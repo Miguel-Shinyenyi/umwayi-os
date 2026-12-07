@@ -101,6 +101,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.node == 'true'
     runs-on: ubuntu-latest
+    # A hung Node test held run 47912507808 for 1 h 17 min on PR 276 (normal: 3 to 4 min); a re-run passed. 15 minutes ends such a hang.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       # The npm download cache of the two Node test steps below. It holds what npm downloads, never node_modules, and

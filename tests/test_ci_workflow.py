@@ -38,6 +38,10 @@ class TriggerTests(unittest.TestCase):
 
 
 class JobTests(unittest.TestCase):
+    def test_the_node_job_has_a_time_limit(self):
+        # G-0142: a hung Node test once held the node job for 1 h 17 min; 15 minutes is about four times a normal run.
+        self.assertRegex(job("node"), re.compile(r"^    timeout-minutes: 15$", re.M))
+
     def test_the_four_jobs(self):
         self.assertEqual(re.findall(r"^  (\w+):\n    ", CODE.split("\njobs:")[1], re.M), ["plan", "test", "node", "result"])
 
