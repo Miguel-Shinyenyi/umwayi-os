@@ -59,7 +59,9 @@ a chat, a file or a screenshot. Builder rule: never ask for the value, never pri
 
 1. This note (docs only).
 2. The `token_env` key and its checks, with the logbook line (owner stop: `agents.yaml` and `agents.py`).
-3. The login check that accepts a token login for an agent with `token_env` (owner stop: it changes a part 7c rule).
+3. The login check that accepts a token login for an agent with `token_env` (owner stop: it changes a part 7c rule). Built: `login_check`
+   in `umwayi/agents.py` accepts exactly the shape the owner measured (Q-s1, decisions log) and only when the agent names `token_env`. Nothing
+   passes the token yet, so in practice a token agent still signs in by its subscription until build 4.
 4. The Seatbelt start passes the named variable (owner stop; `CHECKED_ON_MAC` stays False).
 5. One real tiny session under the profile with the owner's token, recorded, run by the owner in their own terminal so that nobody else holds the token.
 
@@ -68,11 +70,13 @@ a chat, a file or a screenshot. Builder rule: never ask for the value, never pri
 - 2026-11-25 (owner, 12:53): option (b), an owner token through the scrubbed environment; option (a) only as a fallback and only with the owner's word.
 - 2026-11-25 (this note): a new key `token_env`, not `env_keep`; the name only in the logbook; umwayi never reads the value; the three earlier rules
   above are changed only by builds 2 and 3, each an owner stop.
+- 2026-12-07 (Q-s1, measured by the owner in his own terminal with `token-auth-fields.sh`, fresh config folder, the five fields only, never the
+  token): with the token, `auth status --json` exits 0 with `loggedIn` true, `authMethod` `oauth_token`, `apiProvider` `firstParty`, no
+  `apiKeySource` and NO `subscriptionType`; the control without the token exits 1 with `loggedIn` false and `authMethod` `none`. Build 3
+  accepts exactly that, only for an agent with `token_env`, with the fixed plan word `owner token` because no plan is reported. An API key
+  source or another provider next to the token is still refused. Q-s3 is answered by token test one (2026-11-26: `claude -p` answered with
+  the token and a fresh config folder).
 
 ## Open questions
 
-- **Q-s1.** Which words does `auth status --json` report when the token pays? Recommendation: the owner runs step 5 in their own terminal and sends back
-  the five fields that part 7c-1 already reads (never the token), and build 3 accepts exactly those.
 - **Q-s2.** Who runs the first real session? Recommendation: the owner, in their own terminal, so the token is never in the builder's environment.
-- **Q-s3.** Does the token work with `claude -p` for this account (the unofficial 401 reports)? Recommendation: step 5 answers it, and if it fails
-  the next step is option (a), only with the owner's word.
