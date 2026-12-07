@@ -148,6 +148,7 @@ Newest first. Each row names where it was decided.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-11-26 | Two design notes from the self-build failures, nothing built: on a budget stop the supervisor commits the worktree to a local wip branch ([the wip note](goal-wip-design.md)); the stall stop names the last command that ran ([the stall note](goal-stall-design.md)). | Two tasks wrote real files and were stopped before a commit, and one stop could not say what had run. |
 | 2026-12-07 | Step 3 of goal publish is built: `umwayi goal publish GOAL TASK --repo OWNER/NAME` in `umwayi/goal.py` and `umwayi/cli.py` calls the push of `umwayi/goalpush.py`. It opens no pull request. Exit 0, 2, 3 or 64, never 1. | G-0011 T-01. The pull request text and the supervisor publishing by itself are later steps. |
 | 2026-11-26 | `tools/goal_rules.py` reads the repo's `rules.yaml` from git HEAD, not from the working file, so a goal root whose own rules file was changed and marked skip-worktree still gives the same built rules. | The first self-build root failed to rebuild its rules: the changed file had no Ask rules left to drop. |
 | 2026-11-26 | The owner chose option (c) for letting a goal build umwayi-os itself: a reviewed way to make the goal root's rules. It is `tools/goal_rules.py`, which builds them from the repo's pinned `rules.yaml` and does not change it. | The pinned `rules.yaml` asks for every Claude write; rewriting its pins was the larger and riskier change. |
