@@ -76,6 +76,7 @@
   "tests/agents/test_seatbelt_wiring.py": [],
   "tests/agents/test_token_env.py": ["adapters"],
   "tests/agents/test_token_login.py": ["adapters"],
+  "tests/agents/test_token_pass.py": [],
   "tests/agents/test_unchecked_tool_calls.py": ["adapters"],
   "tests/autonomy/test_gates.py": ["rules.yaml"],
   "tests/autonomy/test_guards.py": ["adapters", "rules.yaml"],

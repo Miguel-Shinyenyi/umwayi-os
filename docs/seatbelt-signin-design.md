@@ -61,8 +61,10 @@ a chat, a file or a screenshot. Builder rule: never ask for the value, never pri
 2. The `token_env` key and its checks, with the logbook line (owner stop: `agents.yaml` and `agents.py`).
 3. The login check that accepts a token login for an agent with `token_env` (owner stop: it changes a part 7c rule). Built: `login_check`
    in `umwayi/agents.py` accepts exactly the shape the owner measured (Q-s1, decisions log) and only when the agent names `token_env`. Nothing
-   passes the token yet, so in practice a token agent still signs in by its subscription until build 4.
-4. The Seatbelt start passes the named variable (owner stop; `CHECKED_ON_MAC` stays False).
+   passes the token until a Seatbelt start is allowed (build 4 and the owner's check).
+4. The Seatbelt start passes the named variable (owner stop; `CHECKED_ON_MAC` stays False). Built: `token_pass` in `umwayi/agents.py` copies
+   the variable into the helper's environment and the login check's, only on a Seatbelt start of a token agent under `enforced`; an unset
+   variable is refused as not signed in; the start entry gets the fixed line. Seatbelt still refuses every start, so nothing passes it today.
 5. One real tiny session under the profile with the owner's token, recorded, run by the owner in their own terminal so that nobody else holds the token.
 
 ## Decisions log
