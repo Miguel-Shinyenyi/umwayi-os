@@ -2323,3 +2323,7 @@ These are facts of the code of this change.
 - The builder did not give `tests/test_goalpush.py` an entry in `tools/ci_map.json`, because that is a guard file it may not edit. The entry and the shard registry entry were added afterwards, by hand, in a separate commit of a chat session (4e5dde6), and the CI map, shard and docs tests pass. The builder did not run the tests outside the two named modules.
 - `umwayi/goalpublish.py` checks names with `match` and `$`, so it accepts a name with a newline at its end. `goalpush.py` refuses such names itself. `goalpublish.py` was not changed.
 - `goalpublish.decide` records the kill switch state but does not stop on it. A caller must check the switch itself, as `goalpush.py` does.
+
+### 346. umwayi goal publish is a command anyone can run, without the guard, a terminal or the goal lock
+
+`umwayi goal publish GOAL TASK --repo OWNER/NAME` does not call the guard of W19.1, does not ask for a terminal and does not take the goal lock. What stops a push is the push module itself: the kill switch, the task in review at its reviewed tip, `origin` being the repo, and a Yes rule for `goal_publish` on that repo (no rule is Ask me first). A helper that may run shell commands could run it, so the rules that deny it to a helper matter. The design note recommends that the supervisor publish after the guide accepts (option 1); this command is closer to option 2, and nothing calls it by itself yet. It opens no pull request.
