@@ -788,8 +788,8 @@
       "path": [
         "goal"
       ],
-      "help": "goal orchestration (W9): start, show, approve, run, status, answer, merged, stop, report, docs, guard; exit 0, 2, 3 or 64, never 1",
-      "line": "goal orchestration (W9): start, show, approve, run, status, answer, merged, stop, report, docs, guard",
+      "help": "goal orchestration (W9): start, show, approve, run, status, answer, merged, stop, report, publish, docs, guard; exit 0, 2, 3 or 64, never 1",
+      "line": "goal orchestration (W9): start, show, approve, run, status, answer, merged, stop, report, publish, docs, guard",
       "children": [
         {
           "name": "docs",
@@ -922,6 +922,16 @@
           ],
           "help": "you say a task is merged (needs a terminal), for a squash merge the check cannot see",
           "line": "you say a task is merged (needs a terminal), for a squash merge the check cannot see",
+          "children": []
+        },
+        {
+          "name": "publish",
+          "path": [
+            "goal",
+            "publish"
+          ],
+          "help": "push the branch of a task in review to origin, after the rules say Yes for goal_publish on this repo; opens no pull request; 0, 2, 3 or 64",
+          "line": "push the branch of a task in review to origin, after the rules say Yes for goal_publish on this repo",
           "children": []
         },
         {
