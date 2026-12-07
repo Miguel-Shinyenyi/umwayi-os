@@ -2530,7 +2530,7 @@ class _Run:
         if not self._broker_wanted() or not self.agent.confine:
             return argv
         # macOS: Seatbelt, which refuses (as before) until the owner's check has set seatbelt.CHECKED_ON_MAC
-        seat = seatbelt_start_here()
+        seat = confine.platform_is_not_linux() and seatbelt.start_allowed()[0]
         self.token_seat = token_wanted(self.agent, seat)  # G-0059 build 4: _start passes the token variable only then
         if not seat:
             abi = confine.abi_version()
