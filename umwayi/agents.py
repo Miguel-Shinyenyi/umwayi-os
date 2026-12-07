@@ -177,6 +177,13 @@ LOGIN_FIX_CONSOLE = ("Console is API billing; sign in with your Claude account i
 LOGIN_FIX_PROVIDER = ("unset CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX and CLAUDE_CODE_USE_FOUNDRY, and sign "
                       "out of any gateway, then try again. umwayi uses only your Claude subscription.")
 LOGIN_UNCONFIRMED = "could not be confirmed (the login check gave no answer umwayi can read). " + SIGNIN_TEXT
+# G-0059 build 3 (docs/seatbelt-signin-design.md, Q-s1): an agent with `token_env` may be paid by the owner's long-lived token. The owner
+# measured `auth status --json` with that token on 2026-12-07 (fresh config folder, the five fields only, never the token): exit 0,
+# loggedIn true, authMethod oauth_token, apiProvider firstParty, no apiKeySource and NO subscriptionType. Only exactly that is accepted, and
+# only for such an agent; every other agent still refuses oauth_token. The plan word is fixed, because no plan is reported.
+TOKEN_LOGIN_PLAN = "owner token"
+TOKEN_LOGIN_DETAIL = ("the owner's token from claude setup-token pays (authMethod oauth_token, accepted only because this agent names "
+                      "token_env; no plan is reported)")
 
 # Part 7c-2 (10.R12.9): `umwayi agent login NAME`. The sign-in runs on the owner's terminal with no pipe to umwayi, so
 # umwayi never sees its output, a URL, a code or a token; then the login check decides.
@@ -888,8 +895,11 @@ def opencode_inline_config(agent: Agent, root, token, folder, python, src=None) 
     return text
 
 
-def login_check(code, out: bytes) -> tuple:
+def login_check(code, out: bytes, token_login: bool = False) -> tuple:
     """(passed, detail, plan word or None) for `auth status --json` (10.R12.3, design part 7c). Pure.
+
+    `token_login` (G-0059 build 3) is True only for an agent with `token_env`: then the measured token login (authMethod
+    oauth_token, no apiKeySource, apiProvider firstParty or absent) passes with the fixed plan word TOKEN_LOGIN_PLAN.
 
     Only the five named keys of LOGIN_FIELDS are taken from the JSON; the dict is dropped on return and no other
     field is ever read. Every detail is fixed text plus, at most, a value from a fixed set.
@@ -913,7 +923,8 @@ def login_check(code, out: bytes) -> tuple:
         return False, LOGIN_UNCONFIRMED, None
     if logged_in is not True:
         return False, ("not signed in. " + SIGNIN_TEXT) if logged_in is False else LOGIN_UNCONFIRMED, None
-    if method != "claude.ai":
+    token = token_login and method == "oauth_token"  # G-0059 build 3: then the key source and provider checks below still apply
+    if method != "claude.ai" and not token:
         if method == "api_key":
             return False, "an API key pays, not your Claude subscription; " + LOGIN_FIX_KEY, None
         if method == "api_key_helper":
@@ -940,6 +951,8 @@ def login_check(code, out: bytes) -> tuple:
         if isinstance(f["apiProvider"], str):
             return False, "a cloud provider or gateway pays, not your Claude subscription; " + LOGIN_FIX_PROVIDER, None
         return False, LOGIN_UNCONFIRMED, None
+    if token:
+        return True, TOKEN_LOGIN_DETAIL, TOKEN_LOGIN_PLAN
     plan = f.get("subscriptionType")
     if not (isinstance(plan, str) and _PLAN.match(plan)):
         return False, "no Claude subscription was reported. " + SIGNIN_TEXT, None
@@ -1324,10 +1337,11 @@ def _hook_checks(platform: str, root: Path, src: Path | None, done, env: dict | 
     return done("hook self-test", True, f"the hook started and blocked the self-test event (exit {SELFTEST_EXIT})")
 
 
-def _login_gate(argv: list, cwd: str, env: dict, gate: Gate, done) -> bool:
-    """Run `auth status --json` and record the login check. Its output is never printed, logged or kept."""
+def _login_gate(argv: list, cwd: str, env: dict, gate: Gate, done, token_login: bool = False) -> bool:
+    """Run `auth status --json` and record the login check. Its output is never printed, logged or kept.
+    `token_login` is True only for an agent with `token_env` (G-0059 build 3)."""
     code, out = _run_child(argv, b"", SIGNIN_TIMEOUT, cwd, env=env)
-    ok, detail, plan = login_check(code, out[:MAX_LOGIN_OUTPUT + 1])
+    ok, detail, plan = login_check(code, out[:MAX_LOGIN_OUTPUT + 1], token_login)
     del out
     if ok:
         gate.plan = plan
@@ -1459,7 +1473,8 @@ def _claude_acp_checks(agent: Agent, root: Path, src: Path | None, gate: Gate, l
         return gate
 
     # 7. the login check (10.R12.3): a Claude subscription must be what pays; only six fields are read
-    if not _login_gate(probe_argv(node, adapter, "login"), agent.workdir, env, gate, done) or login_only:
+    if not _login_gate(probe_argv(node, adapter, "login"), agent.workdir, env, gate, done,
+                       agent.token_env is not None) or login_only:
         return gate
 
     # 8. the layer 9 Claude Code hook and its self-test, with the same environment
@@ -1748,7 +1763,7 @@ def gate_checks(agent: Agent, root, src: Path | None = None, home: Path | None =
         return gate
 
     if claude and not _login_gate(_assert_allowed([found, "auth", "status", "--json"]), agent.workdir, env, gate,
-                                  done):
+                                  done, agent.token_env is not None):
         return gate
     if kiro and not _kiro_login_gate(found, agent.workdir, env, done):
         return gate
@@ -2940,7 +2955,9 @@ class _Run:
     # ------------------------------------------------------------ the sign-in (part 7c-2, 10.R12.9)
 
     def _ok_text(self, plan: str | None) -> str:
-        return f"Claude subscription OK (plan: {plan})" if self.agent.platform == "claude-code" else "Kiro login OK"
+        if self.agent.platform != "claude-code":
+            return "Kiro login OK"
+        return "Claude token OK (owner token)" if plan == TOKEN_LOGIN_PLAN else f"Claude subscription OK (plan: {plan})"
 
     def _login(self, gate: Gate, decision) -> Result:
         """`umwayi agent login`: the checks before the login check must pass; then the login check decides whether
@@ -2984,13 +3001,14 @@ class _Run:
         if a.platform == "claude-code":
             node = self.gate.command_path
             _login_gate(probe_argv(node, claude_acp_path(CLAUDE_ACP_ADAPTER), "login"), a.workdir,
-                        child_env(os.environ), gate, done)
+                        child_env(os.environ), gate, done, a.token_env is not None)
         else:
             _kiro_login_gate(self.gate.command_path, a.workdir, kiro_env(os.environ), done)
         check = gate.checks[0]
         if check.ok:
             ok = self._ok_text(gate.plan)
-            short = f"subscription OK (plan: {gate.plan})" if a.platform == "claude-code" else "Kiro login OK"
+            short = ("Kiro login OK" if a.platform != "claude-code" else "token OK (owner token)"
+                     if gate.plan == TOKEN_LOGIN_PLAN else f"subscription OK (plan: {gate.plan})")
             why = self.log(f"Login for agent {a.name} ended: {short}",
                            f"the login exited {_exit_text(code)}; then the login check passed", LOGIN_NOT_LOGGED)
             return self.result(0, [f"{ok}."], why)

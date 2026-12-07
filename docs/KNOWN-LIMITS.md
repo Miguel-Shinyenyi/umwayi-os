@@ -2327,3 +2327,11 @@ These are facts of the code of this change.
 ### 346. umwayi goal publish is a command anyone can run, without the guard, a terminal or the goal lock
 
 `umwayi goal publish GOAL TASK --repo OWNER/NAME` does not call the guard of W19.1, does not ask for a terminal and does not take the goal lock. What stops a push is the push module itself: the kill switch, the task in review at its reviewed tip, `origin` being the repo, and a Yes rule for `goal_publish` on that repo (no rule is Ask me first). A helper that may run shell commands could run it, so the rules that deny it to a helper matter. The design note recommends that the supervisor publish after the guide accepts (option 1); this command is closer to option 2, and nothing calls it by itself yet. It opens no pull request.
+
+## Sign-in
+
+### 347. A token login is accepted on a measured shape, with no plan word to check
+
+- The accepted shape was measured once, on one account, on 2026-12-07. If Claude Code changes what `auth status --json` reports for a token, the check refuses it as not confirmed, and the shape must be measured again.
+- A token login reports no plan, so umwayi cannot tell which subscription the token belongs to. The plan word `owner token` is fixed text, not read.
+- The check passes for a token agent today only if its own environment holds a token login; nothing passes the token yet (build 4), so in practice such an agent still signs in by its subscription.

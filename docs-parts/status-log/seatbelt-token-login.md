@@ -1,0 +1,4 @@
+date: 2026-12-07
+pr: 276
+what: G-0059 build 3, the login check accepts the owner's token login, only for an agent that names `token_env`. The accepted shape is the one the owner measured in his own terminal on 2026-12-07 (the five fields only, never the token): exit 0, `loggedIn` true, `authMethod` `oauth_token`, `apiProvider` `firstParty` or absent, no `apiKeySource`, and no `subscriptionType`; it passes with the fixed plan word `owner token`. Every other agent still refuses `oauth_token`, and an API key source or another provider next to the token is still refused. Nothing passes the token to a start yet (build 4), `CHECKED_ON_MAC` stays False. Code: owner stop.
+tests: `tests/agents/test_token_login.py` (the measured shape passes only for a token agent, other shapes refused, the gate passes the flag) and the existing login tests.
