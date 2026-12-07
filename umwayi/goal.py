@@ -1,4 +1,5 @@
-"""Goal orchestration (W9.8): the `umwayi goal` commands start, show, approve, run, status, answer, merged, stop, report.
+"""Goal orchestration (W9.8): the `umwayi goal` commands start, show, approve, run, status, answer, merged, stop, report,
+and publish (goal publish step 3: it calls `umwayi/goalpush.py`, the one place that pushes).
 
 The commands are thin. They read the arguments, check the terminal for the owner commands, call the guard of W19.1,
 and then call `umwayi/goalstate.py` (the records) and `umwayi/goalrun.py` (the supervisor, the only code that starts a
@@ -13,7 +14,10 @@ Exit codes (W9.R3.2), never 1:
   stop                       nothing changed) or an unexpected error
   run                        0 the loop ended and no task failed or was stopped; 2 a task failed or was stopped, or an
                              error; 3 a task needs the owner, the kill switch is on, the budget or a lock refused
-  any                        64 usage or a config error
+  publish                    0 the task branch was pushed (no pull request is opened); 2 No (a No rule, a task not in
+                             review, a moved branch, another origin, a refused or failed push, an entry not written);
+                             3 Ask me first (no Yes rule, an Ask me first rule, the kill switch on or unknown)
+  any                        64 usage or a config error (publish: a bad goal id, task id or repo, a missing --repo)
 A command with both a 2 and a 3 reason gives 2. A crash is 2 and prints no exception text.
 
 Time: `time.time()` is read once per command and passed in; the date of an entry is the election clock (the latest of
@@ -972,7 +976,48 @@ def report(ctx, goal):
 # ----------------------------------------------------------------------------------------------- the dispatcher
 
 
-COMMANDS = ("start", "show", "approve", "run", "status", "answer", "merged", "stop", "report")
+COMMANDS = ("start", "show", "approve", "run", "status", "answer", "merged", "stop", "report", "publish")
+
+
+# ----------------------------------------------------------------------------------------------- publish
+
+
+_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
+PUBLISH_NO_PR = "No pull request was opened and nothing was merged."
+# The fixed words of umwayi/goalpush.py and what each means here. `name` is a usage error and is not in this table.
+_PUBLISH = {
+    "kill": (ASK, "the kill switch is on or cannot be read, so nothing was pushed"),
+    "ask": (ASK, "no Yes rule for goal_publish on this repo, so nothing was pushed"),
+    "no": (NO, "a No rule refuses goal_publish on this repo, so nothing was pushed"),
+    "state": (NO, "the task is not in review on its branch, or its goal is stopped, so nothing was pushed"),
+    "moved": (NO, "the task branch is not at the reviewed tip, so nothing was pushed"),
+    "origin": (NO, "origin is not this repo, or has more than one push URL, so nothing was pushed"),
+    "unlogged": (NO, "a logbook entry could not be written, so nothing was pushed"),
+    "failed": (NO, "the push ran and git did not report success"),
+    "unrecorded": (NO, "the push ran but its second logbook entry could not be written"),
+}
+
+
+def publish(ctx, goal, task, repo):
+    """`goal publish G T --repo OWNER/NAME`: push the branch of one task in review (umwayi/goalpush.py). It opens no
+    pull request. Usage is checked first (64); the push checks the kill switch, the state, origin and the rules."""
+    from umwayi import goalpush  # late: the other goal commands load nothing of the push
+
+    _need_goal(goal)
+    _need_task(task)
+    if not (isinstance(repo, str) and _REPO.fullmatch(repo)) or repo.endswith(".git"):
+        raise UsageError("goal publish: --repo is OWNER/NAME, for example owner/project")
+    word = goalpush.push(ctx.root, goal, task, repo, when=ctx.when)
+    branch = gp.branch_name(goal, task)
+    if word == goalpush.PUSHED:
+        ctx.say(f"Goal {goal} task {task}: pushed branch {branch} to {repo}. {PUBLISH_NO_PR}")
+        return OK
+    if word == "name":
+        raise UsageError("goal publish: the goal id, the task id or the repo is not in its fixed shape")
+    code, why = _PUBLISH.get(word, (NO, "the push was refused"))
+    lead = rules.ASK if code == ASK else "No"
+    ctx.warn(f"{lead}: goal {goal} task {task}: {why} ({word}). {PUBLISH_NO_PR}")
+    return code
 
 
 # ----------------------------------------------------------------------------------------------- the goal map (W37)
@@ -1236,6 +1281,8 @@ def dispatch(ctx, args):
             return report(ctx, args.goal)
         if c == "map":
             return goal_map(ctx)
+        if c == "publish":
+            return publish(ctx, args.goal, args.task, args.repo)
         raise UsageError("goal: unknown command")
     except (UsageError, ConfigError, guidance.GuidanceError) as e:
         ctx.warn(f"umwayi: error: {e}")
