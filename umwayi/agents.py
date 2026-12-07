@@ -286,9 +286,10 @@ _OPENCODE_TOKEN = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
 # OpenCode replaces {env:NAME} and {file:PATH} in the inline config before it reads it (NOTES, Nov 11).
 _OPENCODE_SUBSTITUTION = re.compile(r"\{(?:env|file):", re.IGNORECASE)
 
-# G-0059 build 2 (docs/seatbelt-signin-design.md): the one variable name an agent may list in `token_env`. The key is checked and recorded and
-# NOTHING passes the variable yet (the Seatbelt start is a later build and CHECKED_ON_MAC stays False); `env_keep` still refuses this name.
+# G-0059 build 2 (docs/seatbelt-signin-design.md): the one variable name an agent may list in `token_env`; `env_keep` still refuses this name.
+# Build 4: only a Seatbelt start passes it (token_pass below), and Seatbelt refuses every start until CHECKED_ON_MAC is set by the owner's check.
 TOKEN_ENV_NAMES = ("CLAUDE_CODE_OAUTH_TOKEN",)
+TOKEN_UNSET = "not signed in (token_env is set in agents.yaml but the variable is not set)"
 
 
 def token_line(name: str) -> str:
@@ -296,6 +297,28 @@ def token_line(name: str) -> str:
     if name not in TOKEN_ENV_NAMES:
         raise ValueError("not a token variable name")
     return f"token variable {name} passed to the helper (the name only; the value was not read)"
+
+
+def seatbelt_start_here() -> bool:
+    """True only where a helper may be started under Seatbelt: macOS, Seatbelt present, and CHECKED_ON_MAC set by the owner's check."""
+    return confine.platform_is_not_linux() and seatbelt.start_allowed()[0]
+
+
+def token_wanted(agent, seat: bool) -> bool:
+    """G-0059 build 4: whether a start passes the owner's token variable. Only a Claude Code agent with `token_env` and `confine: true`, and
+    only on a Seatbelt start (`seat`). The caller also requires a mode file that says `enforced`."""
+    return (seat is True and getattr(agent, "platform", None) == "claude-code" and getattr(agent, "confine", False) is True
+            and getattr(agent, "token_env", None) in TOKEN_ENV_NAMES)
+
+
+def token_pass(environ, agent, seat: bool) -> dict:
+    """{name: value} of the named token variable when `token_wanted` and the variable is set and not empty, else {}. The value is copied
+    from `environ` into the child's environment and nothing else: it is never shown, logged, measured or hashed."""
+    if not token_wanted(agent, seat):
+        return {}
+    name = agent.token_env
+    value = environ.get(name)
+    return {name: value} if isinstance(value, str) and value else {}
 
 
 KEYS = ("name", "platform", "command", "transport", "workdir", "kiro_agent", "trust_tools",
@@ -327,7 +350,7 @@ class Agent:
     model: str | None = None  # platform opencode only: provider/model-id
     env_keep: tuple = ()  # W78 step 2: names (never values) an enforced start passes on besides the allow list
     confine: bool = False  # W78 step 6: an enforced `claude -p` run of this agent starts through Landlock (off by default)
-    token_env: str | None = None  # G-0059 build 2: the NAME of the owner's token variable (docs/seatbelt-signin-design.md); nothing passes it yet
+    token_env: str | None = None  # G-0059 build 2: the NAME of the owner's token variable (docs/seatbelt-signin-design.md); build 4: token_pass
 
 
 @dataclass(frozen=True)
@@ -1734,8 +1757,11 @@ def gate_checks(agent: Agent, root, src: Path | None = None, home: Path | None =
     done = _recorder(gate, order)
     # the environment the agent itself will get: the allow list when it is enforced (W78 step 2), else without the
     # credential names (10.R12.6, 10.R12.13)
+    token_seat = False
     if scrub_applies(root, agent.name, _dt.date.today().isoformat()):
         env = enforced_env(os.environ, agent)
+        token_seat = claude and mode != LOGIN and token_wanted(agent, seatbelt_start_here())  # G-0059 build 4
+        env.update(token_pass(os.environ, agent, token_seat))
     else:
         env = claude_env(os.environ) if claude else kiro_env(os.environ)
 
@@ -1762,6 +1788,9 @@ def gate_checks(agent: Agent, root, src: Path | None = None, home: Path | None =
     if not ok:
         return gate
 
+    if token_seat and agent.token_env not in env:  # G-0059 build 4: the agent is paid by the token, and it is not set
+        done("login", False, TOKEN_UNSET)
+        return gate
     if claude and not _login_gate(_assert_allowed([found, "auth", "status", "--json"]), agent.workdir, env, gate,
                                   done, agent.token_env is not None):
         return gate
@@ -2227,7 +2256,8 @@ class _Run:
                        + (f", plan: {gate.plan})" if gate.plan else ")")
                        + (f"; options: {self.options.text()}" if self.options.used else "")
                        + (f"; working folder: worktree {self.worktree}" if self.worktree else "")
-                       + f"; {enforce.mode_text(root, a.name, today=self.clock())}", NOT_LOGGED)
+                       + f"; {enforce.mode_text(root, a.name, today=self.clock())}"
+                       + (f"; {token_line(a.token_env)}" if getattr(self, "token_seat", False) else ""), NOT_LOGGED)
         if why is not None:
             return self.result(2, [f"{not_started} The logbook could not record the start, so nothing is started "
                                    "(exit 2)."], why)
@@ -2500,7 +2530,8 @@ class _Run:
         if not self._broker_wanted() or not self.agent.confine:
             return argv
         # macOS: Seatbelt, which refuses (as before) until the owner's check has set seatbelt.CHECKED_ON_MAC
-        seat = confine.platform_is_not_linux() and seatbelt.start_allowed()[0]
+        seat = seatbelt_start_here()
+        self.token_seat = token_wanted(self.agent, seat)  # G-0059 build 4: _start passes the token variable only then
         if not seat:
             abi = confine.abi_version()
             confine.plan(abi, False)  # unavailable: no Landlock here
@@ -2730,6 +2761,8 @@ class _Run:
         if enforced and self.mode != LOGIN:  # the names the owner listed for this agent, on top of an allow list
             env.update({k: os.environ[k] for k in self.agent.env_keep
                         if k not in env and isinstance(os.environ.get(k), str) and keep_problem(k) is None})
+            if getattr(self, "token_seat", False):  # G-0059 build 4: a Seatbelt start of a token agent, nothing else
+                env.update(token_pass(os.environ, self.agent, True))
             with_run_marker(env, self.budget["run"] if self.budget else None)
         receiver = self.budget["receiver"] if self.budget else None
         if receiver is not None:  # B.R2.2: this run's own receiver; claude_env and child_env carry no other OTEL_*
