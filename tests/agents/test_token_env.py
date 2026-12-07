@@ -1,4 +1,4 @@
-"""G-0059 build 2 (docs/seatbelt-signin-design.md): the `token_env` key of an agent, checked and recorded, and nothing passes it yet.
+"""G-0059 build 2 (docs/seatbelt-signin-design.md): the `token_env` key of an agent, checked and recorded. Build 4 passes it (test_token_pass.py).
 
 The key holds the NAME of the owner's token variable, never a value. These tests use a planted fake value and show that it never reaches an error, a
 line or a child environment. No token is created, read or asked for, and no helper is started."""
@@ -68,9 +68,9 @@ class NothingPassesItYetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             agents.token_line("ANTHROPIC_API_KEY")
 
-    def test_nothing_in_agents_calls_the_line_yet(self):
+    def test_only_the_start_entry_calls_the_line(self):
         src = open(agents.__file__, encoding="utf-8").read()
-        self.assertEqual(src.count("token_line("), 1)  # its definition only: the start that writes it is a later build
+        self.assertEqual(src.count("token_line("), 2)  # its definition and the start entry of a Seatbelt start (G-0059 build 4)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,4 @@
+date: 2026-12-08
+pr: 278
+what: G-0059 build 4, a Seatbelt start of a Claude Code agent with `token_env` and `confine: true`, under a mode file that says `enforced`, copies the named variable from umwayi's environment into the helper's, and into the environment of its login check. umwayi never shows, logs, measures or hashes the value; the start entry gets the fixed line with the name only. If the variable is not set, the login check refuses with `not signed in (token_env is set in agents.yaml but the variable is not set)`. Seatbelt still refuses every start until `CHECKED_ON_MAC` is set by the owner's check, so nothing passes the token today. `env_keep` still refuses the name. Code: owner stop.
+tests: `tests/agents/test_token_pass.py` (passes only on a Seatbelt start of a token agent, never otherwise, the wiring) and `test_token_env.py`.
