@@ -2758,6 +2758,9 @@ class _Run:
             env = kiro_env(os.environ)  # umwayi's environment minus KIRO_API_KEY (10.R12.13)
         if getattr(self, "confine_tmp", None):  # W78 step 6: the helper's temporary files go to its own folder, not /tmp
             env["TMPDIR"] = self.confine_tmp
+            # Claude Code writes /tmp/claude-UID and ignores TMPDIR for it; under Seatbelt that open is refused (EPERM, measured 2026-12-08)
+            # unless CLAUDE_CODE_TMPDIR names the same private folder.
+            env["CLAUDE_CODE_TMPDIR"] = self.confine_tmp
         if enforced and self.mode != LOGIN:  # the names the owner listed for this agent, on top of an allow list
             env.update({k: os.environ[k] for k in self.agent.env_keep
                         if k not in env and isinstance(os.environ.get(k), str) and keep_problem(k) is None})
