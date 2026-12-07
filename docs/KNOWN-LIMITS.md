@@ -2323,3 +2323,11 @@ These are facts of the code of this change.
 - The builder did not give `tests/test_goalpush.py` an entry in `tools/ci_map.json`, because that is a guard file it may not edit. The entry and the shard registry entry were added afterwards, by hand, in a separate commit of a chat session (4e5dde6), and the CI map, shard and docs tests pass. The builder did not run the tests outside the two named modules.
 - `umwayi/goalpublish.py` checks names with `match` and `$`, so it accepts a name with a newline at its end. `goalpush.py` refuses such names itself. `goalpublish.py` was not changed.
 - `goalpublish.decide` records the kill switch state but does not stop on it. A caller must check the switch itself, as `goalpush.py` does.
+
+## Sign-in
+
+### 346. A token login is accepted on a measured shape, with no plan word to check
+
+- The accepted shape was measured once, on one account, on 2026-12-07. If Claude Code changes what `auth status --json` reports for a token, the check refuses it as not confirmed, and the shape must be measured again.
+- A token login reports no plan, so umwayi cannot tell which subscription the token belongs to. The plan word `owner token` is fixed text, not read.
+- The check passes for a token agent today only if its own environment holds a token login; nothing passes the token yet (build 4), so in practice such an agent still signs in by its subscription.
