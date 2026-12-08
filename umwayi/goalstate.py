@@ -547,9 +547,20 @@ def _list(ids):
     return ",".join(ids) if ids else "none"
 
 
+FIX_MARK = ", fix try"  # G-0047: the end of the added line of a state entry made under the fix try mark
+
+
+def fix_move_ok(old, new):
+    """G-0047: True if a move under the fix try mark is listed in goalpacket FIX_TRANSITIONS. Nothing else is."""
+    return isinstance(old, str) and isinstance(new, str) and new in gp.FIX_TRANSITIONS.get(old, ())
+
+
 def state_entry(when, goal, task, old, new, reason, role=None, agent=None, cap_uu=None, branch=None, tip=None, base=None,
-                commit=None, facts=None, not_done="text"):
-    if not gp.can_move(old, new) or old == "plan" or reason not in gp.REASONS.get(new, ()):
+                commit=None, facts=None, not_done="text", fix_try=False):
+    if fix_try is not True and fix_try is not False:
+        raise ValueError("the fix try mark is True or False")
+    move_ok = fix_move_ok(old, new) if fix_try else (gp.can_move(old, new) and old != "plan")
+    if not move_ok or reason not in gp.REASONS.get(new, ()):
         raise ValueError("not a move of the state table")
     s = f"Goal {_gid(goal)} task {_tid(task)}: {old} to {new} (reason {reason})"
     if (role is None) != (agent is None):
@@ -566,6 +577,8 @@ def state_entry(when, goal, task, old, new, reason, role=None, agent=None, cap_u
         s += f", base {_need(_HEX_RX, base)}"
     if commit is not None:
         s += f", commit {_need(_HEX_RX, commit)}"
+    if fix_try:
+        s += FIX_MARK
     return _entry(when, s, facts or [("none", {})], not_done)
 
 
@@ -673,7 +686,7 @@ _SHAPES = (
         rf"Goal {_G} task {_T}: (?P<old>{_STATE_RX}) to (?P<new>{_STATE_RX}) \(reason (?P<reason>{_REASON_RX})\)"
         rf"(?:, role (?P<role>{_ROLE_RX}), agent (?P<agent>{_NM}))?(?:, cap (?P<cap_uu>{_N}) UU)?"
         rf"(?:, branch (?P<branch>{_BRANCH_RX}), tip (?P<tip>{_HEX_RX}))?(?:, base (?P<base>{_HEX_RX}))?"
-        rf"(?:, commit (?P<commit>{_HEX_RX}))?")),
+        rf"(?:, commit (?P<commit>{_HEX_RX}))?(?P<fix>{re.escape(FIX_MARK)})?")),
     ("started", re.compile(rf"Goal {_G} started: goal text (?P<length>{_N}) characters sha256 (?P<h8>{_H8_RX}), guide "
                            rf"(?P<guide>{_NM}), plan budget (?P<plan_uu>{_N}) UU")),
     ("planned", re.compile(rf"Goal {_G} planned by agent (?P<agent>{_NM}): (?P<packets>{_N}) packets, (?P<minutes>{_N}) "
@@ -720,14 +733,17 @@ def parse_entry(entry):
             raise bad
         rec = SimpleNamespace(kind=kind, goal=d.get("goal"), task=d.get("task") or "", old=None, new=None, reason=None,
                               role=None, agent=None, cap_uu=None, branch=None, tip=None, base=None, commit=None,
-                              deadline=None, answer=None, how=None, fields=d, facts=_parse_checked(entry.checked))
+                              deadline=None, answer=None, how=None, fields=d, facts=_parse_checked(entry.checked),
+                              fix_try=d.get("fix") is not None)
         for k in ("old", "new", "reason", "role", "agent", "branch", "tip", "base", "commit", "deadline", "answer", "how"):
             if d.get(k) is not None:
                 setattr(rec, k, d[k])
         if d.get("cap_uu") is not None:
             rec.cap_uu = int(d["cap_uu"])
-        if kind == "state" and (not gp.can_move(rec.old, rec.new) or rec.reason not in gp.REASONS[rec.new]):
-            raise bad
+        if kind == "state":
+            move_ok = fix_move_ok(rec.old, rec.new) if rec.fix_try else gp.can_move(rec.old, rec.new)
+            if not move_ok or rec.reason not in gp.REASONS[rec.new]:
+                raise bad
         if kind == "state" and (rec.branch is not None) != (rec.tip is not None):
             raise bad
         if kind in ("approval_requested", "approval_answered", "approval_denied"):
@@ -1115,17 +1131,23 @@ def approve_plan(root, goal, *, builder, tester, guide, model, effort, task_budg
 
 def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=None, cap_uu=None, branch=None, tip=None,
                  base=None, commit=None, facts=None, not_done="text", spent_uu=None, pre=(), close_row=None, blocked=None,
-                 recommendation=None, measured_uu=None):
+                 recommendation=None, measured_uu=None, fix_try=False):
     """Move one task to a new state in the fixed write order (W9.R13.1). Raises GoalError for a move the table does not
     allow (nothing changed) and RecordFailed when a record write fails. Returns the new task object.
 
     W56: `blocked` (the fixed words of `block_words`) is kept in the task file of a task that needs the owner because
     the rules gate blocked its builder; any later move drops it. `recommendation` replaces the fixed text of the queue
-    row of a move to `needs owner`."""
+    row of a move to `needs owner`.
+
+    G-0047: `fix_try` (exactly True or False) is the fix try mark. Under it a move is allowed only when goalpacket
+    FIX_TRANSITIONS lists it, and its state entry ends with `, fix try`. Without it the moves are those of TRANSITIONS."""
+    if fix_try is not True and fix_try is not False:
+        raise GoalError("the fix try mark must be True or False")
     g = read_goal(root, goal)
     t = read_task(root, goal, task)
     old = t["state"]
-    if old not in gp.STATES or not gp.can_move(old, new) or reason not in gp.REASONS.get(new, ()):
+    move_ok = fix_move_ok(old, new) if fix_try else gp.can_move(old, new)
+    if old not in gp.STATES or not move_ok or reason not in gp.REASONS.get(new, ()):
         raise GoalError("that move is not in the state table")
     if blocked is not None:
         if new != "needs owner":
@@ -1136,7 +1158,7 @@ def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=N
         raise GoalError("a value of the change is outside its pattern")
     try:
         state = state_entry(when, goal, task, old, new, reason, role=role, agent=agent, cap_uu=cap_uu, branch=branch, tip=tip,
-                            base=base, commit=commit, facts=facts, not_done=not_done)
+                            base=base, commit=commit, facts=facts, not_done=not_done, fix_try=fix_try)
     except ValueError:
         raise GoalError("a value of the change is outside its pattern") from None
     entries = list(pre)
