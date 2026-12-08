@@ -14,11 +14,11 @@ On 2026-11-26 the owner built Project A (a public repo, `mpesa-statement-analyze
 
 ### Sign-in for a real push (found 2026-12-08)
 
-The first goal to reach review on a real GitHub remote (G-0016) showed that `goal publish` cannot sign in yet. Every test used a bare repo on this computer, so nobody saw it.
+The first goal to reach review on a real GitHub remote (G-0016) showed that `goal publish` could not sign in. Every test used a bare repo on this computer, so nobody saw it.
 
-- **The push has no credential.** `umwayi/goalgit.py` starts git with a clean environment: `GIT_CONFIG_GLOBAL=/dev/null`, no `HOME` and no prompt. So the owner's credential helper is never read, and a push over HTTPS cannot authenticate.
+- **The push had no credential.** `umwayi/goalgit.py` starts git with a clean environment: `GIT_CONFIG_GLOBAL=/dev/null`, no `HOME` and no prompt, so the owner's credential helper was never read.
 - **The `gh` account matters.** `goalpr.py` starts `gh` with the owner's login. On the owner's Mac two GitHub accounts are signed in to `gh`, and the active one is not the owner of the umwayi-os repo; that account was refused a push to it on 2026-12-08.
-- **Recommendation (a later owner stop pull request):** the push gets one fixed credential route and nothing else: `-c credential.helper=` (clears any other) then `-c credential.helper=!GH auth git-credential`, where GH is the absolute path of `gh`, and the git environment gains only `HOME` (so `gh` finds its own config). umwayi still never reads, copies or logs a token: `gh` hands it to git directly. Which account `gh` uses is the owner's setting (Q-p4).
+- **Built (owner, in chat, 2026-12-08: create the credential helper):** the push gets one fixed credential route and nothing else: `-c credential.helper=` (clears any other) then `-c credential.helper=!GH auth git-credential`, where GH is the absolute path of `gh`, and the git environment gains only `HOME` (so `gh` finds its own config). umwayi still never reads, copies or logs a token: `gh` hands it to git directly. Which account `gh` uses is the owner's setting (Q-p4).
 
 ### Options
 
