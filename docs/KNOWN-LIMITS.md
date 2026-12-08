@@ -2361,6 +2361,15 @@ On 2026-12-07 the node job of run 47912507808 (PR 276) printed passing tests up 
 
 tests/goal/test_log.py checks that its sample events cover exactly the kinds of goallog.KINDS. That test was outside the scope of task G-0014 T-01, so the new guide_check kind was put in a second table, goallog.ADDED_KINDS. The reader and the writer accept both tables through goallog.kind_spec, which reads KINDS at each call, so a test that patches KINDS still works. A later task that may change tests/goal/test_log.py should move guide_check into KINDS, add a sample for it there, and remove ADDED_KINDS. Until then the table test of test_log.py does not cover guide_check. tests/goal/test_guide_why.py checks the shape of the kind instead.
 
+### 353. The merge tool step of the supervisor reuses the stale reason and runs the worktree's own code unconfined
+
+Task G-0034 T-01 made the supervisor run python -m tools.merge_main in the task's worktree after the scope check. These limits remain:
+
+- A failed merge tool ends the task with the cause main_behind_origin, so the task shows needs owner with the reason stale. A cause of its own needs a row in the CAUSES table of umwayi/goalpacket.py, which was outside the scope of the task. The queue row names tools.merge_main and its exit code.
+- The tool is the copy in the task's worktree, and it runs the regenerate and verify commands of tools/generated_files.json from that worktree. It runs as the supervisor, not confined, and it uses the network for git fetch origin. A builder whose packet lets it change tools/ could change what runs here.
+- The kill switch and a signal are not watched while the tool runs. The tool has a time limit of one hour, then its process group is killed and the task stops. The kill switch is read again before the tester starts.
+- The scope check reads the builder's own commit, before the merge. The in review entry counts those files. When owner records are on, the provenance record lists the changes from BASE to the merged tip, so main's files are in it too.
+
 ## Cloud runs (G-0170), found while building the Modal test app
 
 ### 351. The Modal test app is written but has not run, and Modal spend is not counted
