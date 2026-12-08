@@ -1087,9 +1087,9 @@ class TesterTests(StartCase):
                     mock.patch.object(gr._Run, "fp_all", lambda self, own=(): (lambda: ("same", 0))):
                 self.test_the_tester_that_changes_the_tree_voids_the_run()
 
-    def test_a_tester_that_exits_non_zero_is_failed_builder(self):
+    def test_a_tester_that_exits_non_zero_is_failed_tester(self):  # F2 of G-0012: it was reported as the builder
         goal, out = self.go({"steps": rs.tester_steps() + [{"exit": 2}]})
-        self.result(goal, out, "failed", "builder", 2, 2)
+        self.result(goal, out, "failed", "tester", 2, 2)
 
     def test_the_guide_rejects(self):
         goal, out = self.go({"steps": rs.tester_steps()}, {"steps": rs.check_steps("reject")})
