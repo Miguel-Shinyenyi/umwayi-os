@@ -92,6 +92,10 @@ CAUSES = {
     "task_budget_spent": ("failed", "budget"),
     "agent_timeout": ("failed", "timeout"),
     "readonly_role_changed_tree": ("failed", "readonly"),
+    # G-0036: a fix try whose diff touched a test, workflow, rules, budget or guard file (docs/goal-fix-loop-design.md)
+    "fix_scope": ("failed", "scope"),
+    # G-0036: a fix try of a task whose record holds no valid branch to work on
+    "no_branch": ("failed", "outcome"),
     # stopped
     "kill_switch": ("stopped", "kill"),
     "owner_stop": ("stopped", "owner"),
@@ -143,11 +147,24 @@ def reason_for(cause):
         raise ValueError("unknown cause") from None
 
 
-def can_move(old, new):
-    """True if the table allows the move. `plan` is the state before approval, and it only leads to `queued`."""
+# G-0036: the moves a fix try may make on top of TRANSITIONS (docs/goal-fix-loop-design.md, part 2). Only a move
+# marked as a fix try may use them; W9 still holds for every other move out of `failed` or `in review`.
+FIX_TRANSITIONS = {
+    "failed": ("running",),
+    "in review": ("running",),
+}
+
+
+def can_move(old, new, fix_try=False):
+    """True if the table allows the move. `plan` is the state before approval, and it only leads to `queued`.
+    With `fix_try` True (exactly True), a failed or in review task may also move to `running` for a fix try."""
     if old == "plan":
         return new == "queued"
-    return isinstance(old, str) and isinstance(new, str) and new in TRANSITIONS.get(old, ())
+    if not (isinstance(old, str) and isinstance(new, str)):
+        return False
+    if new in TRANSITIONS.get(old, ()):
+        return True
+    return fix_try is True and new in FIX_TRANSITIONS.get(old, ())
 
 
 def goal_state(states, stopped=False):

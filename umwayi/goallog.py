@@ -55,6 +55,7 @@ def _hex(rx):
 
 
 NO_WHY = "none"  # G-0014: the why of a guide_check event when the guide gave none
+FIX_TRY_RESULTS = ("failed", "passed")  # G-0036: the result words of a fix_try event, as umwayi/goalfix.py reads them
 
 
 def _guide_why(v):
@@ -87,6 +88,8 @@ KINDS = {
 ADDED_KINDS = {
     # G-0014: the guide's check answer in fixed words only: the verdict, the why word and the check numbers, never its reason
     "guide_check": ({"verdict": lambda v: v in CHECK_VERDICTS, "why": _guide_why, "checks": _guide_checks}, True),
+    # G-0036: one fix try of a task and how it ended (docs/goal-fix-loop-design.md); goalfix counts the failed ones
+    "fix_try": ({"try_n": lambda v: _int(v) and v >= 1, "result": lambda v: v in FIX_TRY_RESULTS}, True),
 }
 
 
