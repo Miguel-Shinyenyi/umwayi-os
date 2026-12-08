@@ -2360,3 +2360,14 @@ On 2026-12-07 the node job of run 47912507808 (PR 276) printed passing tests up 
 ### 349. The guide_check event kind sits in a second table of goallog, ADDED_KINDS, not in KINDS
 
 tests/goal/test_log.py checks that its sample events cover exactly the kinds of goallog.KINDS. That test was outside the scope of task G-0014 T-01, so the new guide_check kind was put in a second table, goallog.ADDED_KINDS. The reader and the writer accept both tables through goallog.kind_spec, which reads KINDS at each call, so a test that patches KINDS still works. A later task that may change tests/goal/test_log.py should move guide_check into KINDS, add a sample for it there, and remove ADDED_KINDS. Until then the table test of test_log.py does not cover guide_check. tests/goal/test_guide_why.py checks the shape of the kind instead.
+
+## Cloud runs (G-0170), found while building the Modal test app
+
+### 351. The Modal test app is written but has not run, and Modal spend is not counted
+
+These are facts of the code of this change.
+
+- `deploy/modal_app.py` was not run by this change: CI has no `modal` package and no Modal account, and the builder never signs in. The first run is the owner's.
+- The Modal API calls (`Image.debian_slim`, `add_local_dir` with `ignore`, `Volume.from_name`, `App.function`) are written from Modal's documented interface and are not checked by a test; a Modal release can change them.
+- Modal containers run under gVisor; Landlock may be missing there, and the `landlock` suite may fail or skip for that reason alone.
+- Modal spend is not counted by umwayi's budget governor; each run is bounded by its 30 minute timeout and one CPU.
