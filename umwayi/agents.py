@@ -2765,6 +2765,7 @@ class _Run:
             # with an error when it cannot (measured under Seatbelt, 2026-12-08). The same two names umwayi's own git runner sets.
             env["GIT_CONFIG_GLOBAL"] = os.devnull
             env["GIT_CONFIG_NOSYSTEM"] = "1"
+            env["GIT_OPTIONAL_LOCKS"] = "0"  # git status writes no index refresh into the root's .git, which the helper may only read
         if enforced and self.mode != LOGIN:  # the names the owner listed for this agent, on top of an allow list
             env.update({k: os.environ[k] for k in self.agent.env_keep
                         if k not in env and isinstance(os.environ.get(k), str) and keep_problem(k) is None})

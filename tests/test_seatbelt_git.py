@@ -46,3 +46,53 @@ class RealGitTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GitReadsTests(unittest.TestCase):
+    """confine.git_reads (owner, Q-r4 option A): a task worktree's helper may read the root's .git, never its hooks, never write it."""
+
+    def setUp(self):
+        from umwayi import confine
+        self.confine = confine
+        top = os.path.realpath(tempfile.mkdtemp(prefix="umwayi-gitreads-"))
+        self.addCleanup(shutil.rmtree, top, True)
+        self.root, self.wt = os.path.join(top, "root"), os.path.join(top, "root-worktrees", "g-0001-t-01")
+        os.makedirs(os.path.join(self.root, ".git", "worktrees", "g-0001-t-01"))
+        os.makedirs(self.wt)
+
+    def point(self, target):
+        with open(os.path.join(self.wt, ".git"), "w", encoding="utf-8") as f:
+            f.write(f"gitdir: {target}\n")
+
+    def test_a_worktree_reads_its_admin_folder_and_the_shared_parts_only(self):
+        self.point(os.path.join(self.root, ".git", "worktrees", "g-0001-t-01"))
+        got = self.confine.git_reads(self.wt, self.root)
+        common = os.path.join(self.root, ".git")
+        self.assertIn(os.path.join(common, "worktrees", "g-0001-t-01"), got)
+        self.assertEqual(got - {os.path.join(common, "worktrees", "g-0001-t-01")},
+                         {os.path.join(common, n) for n in ("objects", "refs", "HEAD", "packed-refs", "config", "info")})
+        self.assertNotIn(os.path.join(common, "hooks"), got)
+        self.assertNotIn(common, got)
+
+    def test_anything_else_gives_nothing(self):
+        self.assertEqual(self.confine.git_reads(self.wt, self.root), set())  # no .git file
+        for target in ("/elsewhere/.git/worktrees/x", os.path.join(self.root, ".git"), os.path.join(self.root, ".git", "worktrees")):
+            self.point(target)
+            self.assertEqual(self.confine.git_reads(self.wt, self.root), set(), target)
+        with open(os.path.join(self.wt, ".git"), "w", encoding="utf-8") as f:
+            f.write("not a pointer\n")
+        self.assertEqual(self.confine.git_reads(self.wt, self.root), set())
+
+    def test_run_paths_never_makes_the_roots_git_writable(self):
+        os.makedirs(os.path.join(self.root, ".git", "objects"))
+        self.point(os.path.join(self.root, ".git", "worktrees", "g-0001-t-01"))
+        tmp = tempfile.mkdtemp(prefix="umwayi-gitreads-tmp-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        reads, writes = self.confine.run_paths(sys.executable, self.wt, self.root, tmp, None, sys.executable, os.getcwd(),
+                                               system_read=sb.SYSTEM_READ)
+        self.assertIn(os.path.join(self.root, ".git", "objects"), reads)
+        self.assertFalse(any(w == self.root or w.startswith(self.root + "/") for w in writes), writes)
+
+    def test_a_confined_git_status_takes_no_optional_lock(self):
+        src = Path(agents.__file__).read_text(encoding="utf-8")
+        self.assertIn('env["GIT_OPTIONAL_LOCKS"] = "0"', src)
