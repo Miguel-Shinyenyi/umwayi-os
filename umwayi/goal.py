@@ -807,15 +807,42 @@ def status_lines(ctx, only=None):
     return lines
 
 
+CAUSE_STATES = ("failed", "needs owner")  # the states whose entry names its cause word
+
+
+def _unclear_checks(events):
+    """The numbers of the checks the tester called unclear in its last run, from the check_result events (G-0013). Only
+    the number and the verdict word of an event are read, never evidence. Sorted, without repeats."""
+    last = 0
+    for i, e in enumerate(events):
+        if e["kind"] == "started" and e["data"].get("role") == "tester":
+            last = i
+    out = set()
+    for e in events[last:]:
+        d = e["data"]
+        if e["kind"] == "check_result" and d.get("verdict") == "unclear" and isinstance(d.get("n"), int) \
+                and not isinstance(d.get("n"), bool):
+            out.add(d["n"])
+    return sorted(out)
+
+
+def _unclear_line(cause, events):
+    """`Unclear checks: 1, 7` for a task whose cause is check_unclear, else None. Numbers only."""
+    if cause != "check_unclear":
+        return None
+    numbers = _unclear_checks(events)
+    return "Unclear checks: " + (", ".join(str(n) for n in numbers) if numbers else "none recorded")
+
+
 def _causes(ctx):
-    """{(goal, task): the cause word of its failed entry} from the tamper checked logbook (W55a). A logbook that cannot
-    be read gives none: the cause is shown only when the record holds it."""
+    """{(goal, task): the cause word of its failed or needs owner entry} from the tamper checked logbook (W55a, G-0013).
+    A logbook that cannot be read gives none: the cause is shown only when the record holds it."""
     cached = getattr(ctx, "_w55a_causes", None)
     if cached is not None:
         return cached
     try:
         found = {(goal, task): tv.cause for goal, v in gs.view(ctx.root).items() for task, tv in v.tasks.items()
-                 if tv.cause and tv.state == "failed"}
+                 if tv.cause and tv.state in CAUSE_STATES}
     except UmwayiError:
         found = {}
     ctx._w55a_causes = found  # read once per command: the logbook does not change while status or report reads it
@@ -831,12 +858,18 @@ def _task_lines(ctx, goal, g, t, supervisor_alive):
     if t["state"] == "running":
         age = _age(ctx, _at(started[-1])) if started else None
         head += f"  {role} {agent}  started {gw.ago(age)}"
-    elif t["reason"]:
-        cause = _causes(ctx).get((goal, t["id"])) if t["state"] == "failed" else None
-        head += f" ({t['reason']}: {cause})" if cause else f" ({t['reason']})"
+    cause = None
+    if t["state"] != "running" and t["reason"]:
+        cause = _causes(ctx).get((goal, t["id"])) if t["state"] in CAUSE_STATES else None
+        # a blocked task's Blocked line below names its cause already (W56), so its head stays as it was
+        shown = None if t["state"] == "needs owner" and t.get(gs.BLOCKED_KEY) else cause
+        head += f" ({t['reason']}: {shown})" if shown else f" ({t['reason']})"
     out = [head]
     if t["state"] == "needs owner" and t.get(gs.BLOCKED_KEY):
         out.append(f"  Blocked: {gs.block_sentence(t[gs.BLOCKED_KEY])}.")
+    unclear = _unclear_line(cause, events)
+    if unclear:
+        out.append("  " + unclear)
     real = [e for e in events if goallog.is_real(e)]
     if real:
         last = real[-1]
@@ -906,8 +939,12 @@ def report_lines(ctx, goal):
             {"rejected": "reject", "unclear": "unclear"}.get(t["reason"]) if len(runs) >= 3 else None)
         lines += [f"## {task}: {t['state']}" + (f" ({t['reason']})" if t["reason"] else ""), "",
                   f"- Goal: {p.goal}"]
-        if t["state"] == "failed" and causes.get((goal, task)):
-            lines.append(f"- Cause: {causes[(goal, task)]}")
+        cause = causes.get((goal, task)) if t["state"] in CAUSE_STATES else None
+        if cause:
+            lines.append(f"- Cause: {cause}")
+        unclear = _unclear_line(cause, events)
+        if unclear:
+            lines.append("- " + unclear)
         if t["state"] == "needs owner" and t.get(gs.BLOCKED_KEY):
             lines.append(f"- Blocked: {gs.block_sentence(t[gs.BLOCKED_KEY])}")
         lines += [f"- Check {i}: {c}" for i, c in enumerate(p.checks, 1)]
