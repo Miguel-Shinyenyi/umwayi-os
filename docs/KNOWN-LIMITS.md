@@ -2371,3 +2371,17 @@ These are facts of the code of this change.
 - The Modal API calls (`Image.debian_slim`, `add_local_dir` with `ignore`, `Volume.from_name`, `App.function`) are written from Modal's documented interface and are not checked by a test; a Modal release can change them.
 - Modal containers run under gVisor; Landlock may be missing there, and the `landlock` suite may fail or skip for that reason alone.
 - Modal spend is not counted by umwayi's budget governor; each run is bounded by its 30 minute timeout and one CPU.
+
+## Agents
+
+### 352. tests/agents/test_launch_env.py still expects other credentials to reach a cooperative helper
+
+G-0024-T-01 makes claude_env, kiro_env and muse_env drop every name in OTHER_CREDENTIAL_ENV. Four tests in `tests/agents/test_launch_env.py` assert the old behaviour, so they now fail:
+
+- `EnforcedEnvTests.test_planted_fault_a_deny_list_builder_passes_the_planted_names` (line 74 expects GH_TOKEN and AWS_SECRET_ACCESS_KEY to pass through claude_env)
+- `RealRunTests.test_with_no_mode_file_the_old_environment_is_kept_and_there_is_no_marker`, subtests reviewer and helper (line 290 expects GH_TOKEN)
+- `RealRunTests.test_a_cooperative_agent_keeps_the_old_environment_and_gets_no_marker` (line 300 expects GH_TOKEN)
+
+That file was outside the scope of this task, so it was not changed. A follow-up task should change those assertions so that GH_TOKEN and AWS_SECRET_ACCESS_KEY are absent. The planted-fault test should then plant a name that is not on any deny list.
+
+Also: the `agent check` line "key variables" of a Muse agent lists only the names muse.child_env removes. It does not list the OTHER_CREDENTIAL_ENV names that muse_env now drops as well.
