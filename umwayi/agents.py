@@ -2766,6 +2766,9 @@ class _Run:
             env["GIT_CONFIG_GLOBAL"] = os.devnull
             env["GIT_CONFIG_NOSYSTEM"] = "1"
             env["GIT_OPTIONAL_LOCKS"] = "0"  # git status writes no index refresh into the root's .git, which the helper may only read
+            # git still looks for the user's ignore file (~/.config/git/ignore) and warns twice when the profile refuses it; a tester read
+            # those warnings as a doubt and called two git checks unclear (enforced run 2, 2026-12-08). No ignore file is read at all.
+            env.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.excludesFile", "GIT_CONFIG_VALUE_0": os.devnull})
         if enforced and self.mode != LOGIN:  # the names the owner listed for this agent, on top of an allow list
             env.update({k: os.environ[k] for k in self.agent.env_keep
                         if k not in env and isinstance(os.environ.get(k), str) and keep_problem(k) is None})
