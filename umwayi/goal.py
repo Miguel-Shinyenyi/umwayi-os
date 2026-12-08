@@ -1176,6 +1176,17 @@ def publish(ctx, goal, task, repo):
     _need_task(task)
     if not (isinstance(repo, str) and _REPO.fullmatch(repo)) or repo.endswith(".git"):
         raise UsageError("goal publish: --repo is OWNER/NAME, for example owner/project")
+    shapes_ok = bool(goalpush._GOAL.fullmatch(goal) and goalpush._TASK.fullmatch(task))  # a bad shape is the push's usage error, no git
+    if shapes_ok and goalpr._origin_on_github(ctx.root, repo):  # one pull request at a time (owner, 2026-12-08): wait while any is open
+        busy = goalpr.open_numbers(repo)
+        if busy is None:
+            ctx.warn(f"{rules.ASK}: goal {goal} task {task}: the open pull requests of {repo} could not be read, so nothing was "
+                     f"pushed: umwayi-os opens one pull request at a time. {PUBLISH_NO_PR}")
+            return ASK
+        if busy:
+            ctx.warn(f"{rules.ASK}: goal {goal} task {task} waits: pull request #{busy[0]} is open on {repo}, and umwayi-os opens one "
+                     f"pull request at a time. Nothing was pushed. Publish again after it is merged or closed. {PUBLISH_NO_PR}")
+            return ASK
     word = goalpush.push(ctx.root, goal, task, repo, when=ctx.when)
     branch = gp.branch_name(goal, task)
     if word == goalpush.PUSHED:

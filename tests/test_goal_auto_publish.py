@@ -2,6 +2,7 @@
 pull request with no command from the owner, only when `origin` is one GitHub repo and the rules say Yes. `origin` is a local bare repo
 here, so `origin_repo` is replaced to name it, and the one gh call is replaced: nothing here reaches GitHub."""
 import io
+import json
 import time
 import unittest
 from unittest import mock
@@ -30,6 +31,8 @@ class OriginRepoTests(unittest.TestCase):
 
 
 class AutoPublishTests(Base):
+    open_prs = []
+
     def ctx(self):
         self.out, self.err = io.StringIO(), io.StringIO()
         return gl.make_ctx(self.root, out=lambda line: self.out.write(line + "\n"),
@@ -40,6 +43,8 @@ class AutoPublishTests(Base):
         calls = []
 
         def gh(argv):
+            if "list" in argv:
+                return 0, json.dumps(self.open_prs).encode()
             calls.append(argv)
             return 0, f"https://github.com/{REPO}/pull/7\n".encode()
 
@@ -82,6 +87,32 @@ class AutoPublishTests(Base):
         self.assertEqual(self.auto(), [])
         self.assertEqual(self.refs(), "")
         self.assertEqual(self.out.getvalue(), "")
+
+
+
+class OnePullRequestAtATimeTests(AutoPublishTests):
+    """Owner, 2026-12-08: one pull request at a time, so two branches never race to main and nothing reruns its tests for a conflict."""
+
+    def test_an_open_pull_request_holds_the_publish_and_nothing_is_pushed(self):
+        self.open_prs = [{"number": 296}]
+        self.in_review()
+        self.assertEqual(self.auto(), [])
+        self.assertEqual(self.refs(), "")
+        self.assertIn("waits: pull request #296 is open", self.err.getvalue())
+        self.assertIn("one pull request at a time", self.err.getvalue())
+
+    def test_an_unreadable_list_holds_it_too(self):
+        self.open_prs = {"not": "a list"}
+        self.in_review()
+        self.assertEqual(self.auto(), [])
+        self.assertEqual(self.refs(), "")
+        self.assertIn("could not be read", self.err.getvalue())
+
+    def test_the_list_question_is_read_only_and_fixed(self):
+        self.assertEqual(goalpr.list_argv("/usr/local/bin/gh", REPO),
+                         ["/usr/local/bin/gh", "pr", "list", "--repo", REPO, "--state", "open", "--json", "number", "--limit", "20"])
+        with self.assertRaises(ValueError):
+            goalpr.list_argv("gh", REPO)
 
 
 if __name__ == "__main__":
