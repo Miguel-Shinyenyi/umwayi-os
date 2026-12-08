@@ -2397,3 +2397,10 @@ for word and this task could not change that test or design.md. A later task sho
 commands" and to that test, then decide whether to merge the two lists.
 
 `make_fix` is not called by any command yet. The fix loop (`umwayi goal fix G T --run`) will call it.
+
+### 355. A stacked task does not follow later changes to the branch it was stacked on
+
+A task that starts while an earlier task is in review takes the tip of that task's branch as its base, once, at its start.
+If the earlier branch changes afterwards (a fix try, or the owner's own commit), the later branch keeps the old tip, and
+the owner merges or rebases it. If the owner merges the later branch first, the earlier task is seen as merged too,
+because its tip is then on `main`; a squash merge is not seen, as before.
