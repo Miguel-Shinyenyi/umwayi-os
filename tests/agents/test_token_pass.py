@@ -3,6 +3,7 @@ owner's token variable, by name, into the child's environment. Seatbelt refuses 
 
 The tests use a planted fake value. No token is created, read or asked for, and no helper is started."""
 import os
+import sys
 import unittest
 from unittest import mock
 
@@ -42,9 +43,11 @@ class TokenPassTests(unittest.TestCase):
     def test_seat_must_be_true_not_truthy(self):
         self.assertFalse(agents.token_wanted(agent(), "yes"))
 
-    def test_no_seatbelt_start_here_until_the_owner_check(self):
-        self.assertFalse(seatbelt.CHECKED_ON_MAC)
-        self.assertFalse(agents.seatbelt_start_here())
+    def test_no_seatbelt_start_here_with_the_switch_off_or_off_a_mac(self):  # planted fault: the switch still gates the token
+        with mock.patch.object(seatbelt, "CHECKED_ON_MAC", False):
+            self.assertFalse(agents.seatbelt_start_here())
+        with mock.patch.object(sys, "platform", "linux"):
+            self.assertFalse(agents.seatbelt_start_here())
 
     def test_the_other_environments_still_never_carry_it(self):
         with mock.patch.dict(os.environ, {NAME: PLANTED, "PATH": "/usr/bin"}):

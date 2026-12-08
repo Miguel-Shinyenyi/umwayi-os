@@ -28,7 +28,7 @@ The owner asked (2026-11-26, rows G-0115 to G-0119) that umwayi-os itself watch 
 | 3. Fix agents in a confined run | Fix agents run in the Landlock run on Linux (PR 190). | Built for Linux, but no real enforced run has been done: `REAL_ENFORCED_RUN_DONE` is False, so no text may say enforced. |
 | 4. Credential | The owner's own `gh` login, or a fine grained token limited to named repos. umwayi never reads or stores it. | Not built. |
 
-**The Mac gap, said plainly.** The owner works on a Mac. There is no Landlock on a Mac, and the Seatbelt route is refused until the owner's Mac check. So on the Mac a fix agent is guarded only by the hook gate, which is cooperative, plus the sandbox of its own platform. Nothing here may be called enforced on the Mac. The honest options are in the open questions.
+**The Mac gap, said plainly.** The owner works on a Mac. There is no Landlock on a Mac, and the Seatbelt route is allowed since 2026-12-08 (the owner's Mac check passed) but has no recorded real run yet. So on the Mac a fix agent is guarded only by the hook gate, which is cooperative, plus the sandbox of its own platform. Nothing here may be called enforced on the Mac. The honest options are in the open questions.
 
 ## Decisions log
 

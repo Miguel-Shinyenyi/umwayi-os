@@ -14,7 +14,7 @@ Checked on 2026-11-25 against the code on main and the notes named below.
 **Built and merged:** the mode setting and `umwayi enforce check`; the Claude Code platform sandbox (B1, `--settings` with the fixed sandbox
 block); the broker; tool calls that no hook checked (C2); the scrubbed environment and run marker (W41 A); the watched list; and a Landlock run:
 a `claude -p` run of an agent with `confine: true`, under a mode file that says `enforced`, starts through `umwayi/confine.py`. Confinement is
-off by default. The Seatbelt module `umwayi/seatbelt.py` is built and refused: `CHECKED_ON_MAC` is False and `agents.py` does not use it.
+off by default. The Seatbelt module `umwayi/seatbelt.py` is built and allowed since 2026-12-08 (`CHECKED_ON_MAC` is True after token test two); no real enforced run under it is recorded yet.
 
 ### On a Linux machine
 

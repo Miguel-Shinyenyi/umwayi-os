@@ -21,9 +21,10 @@ from pathlib import Path
 
 from tests.agents.support import AgentCase
 from tests.agents.support import RULES as AGENT_RULES
-from umwayi import agents, confine
+from umwayi import agents, confine, seatbelt
 
 ABI = confine.abi_version()
+SEAT = confine.platform_is_not_linux() and seatbelt.start_allowed()[0]  # a Mac after the owner's check (CHECKED_ON_MAC)
 FAKES = "FAKE_LOG, FAKE_SCRIPT, FAKE_PLANT, FAKE_CLAUDE_AUTH, FAKE_CLAUDE_AUTH_EXIT"
 EACCES = 13
 
@@ -180,6 +181,7 @@ class ConfinedRunTests(RunCase):
 
 @unittest.skipIf(ABI, "this machine can confine: the refusal is tested by the confined runs above")
 class NoLandlockRunTests(RunCase):
+    @unittest.skipIf(SEAT, "a Mac with Seatbelt allowed confines the run: SeatbeltRunTests below")
     def test_an_enforced_run_with_confine_is_refused_and_nothing_is_started(self):
         self.agent(True)
         self.enforced()
@@ -192,6 +194,19 @@ class NoLandlockRunTests(RunCase):
         self.agent(False)
         self.enforced()
         self.assertEqual(self.go().returncode, 0)
+
+
+@unittest.skipUnless(SEAT, "only on a Mac where Seatbelt starts are allowed (CHECKED_ON_MAC and sandbox-exec)")
+class SeatbeltRunTests(RunCase):
+    def test_an_enforced_run_with_confine_starts_under_seatbelt_and_the_folder_is_removed(self):
+        import glob
+        before = set(glob.glob("/tmp/umwayi-t*"))
+        self.agent(True)
+        self.enforced()
+        r = self.go()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len([c for c in self.calls() if c.get("started")]), 1)
+        self.assertEqual(set(glob.glob("/tmp/umwayi-t*")), before)
 
 
 if __name__ == "__main__":
