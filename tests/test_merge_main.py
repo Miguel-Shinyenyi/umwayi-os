@@ -506,6 +506,48 @@ SITE = (
 RULE = "    return before is not None and now is not None and before == now"
 
 
+class AppendOnlyTests(unittest.TestCase):
+    """tools.merge_main.append_only (owner, 2026-12-08: a conflict where both sides only added rows is solved by the tool)."""
+
+    def setUp(self):
+        from tools import merge_main
+        self.f = merge_main.append_only
+
+    def test_two_added_table_rows_are_both_kept_ours_first(self):
+        text = ("| A | B |\n| --- | --- |\n<<<<<<< HEAD\n| ours | 1 |\n=======\n| main | 2 |\n>>>>>>> origin/main\n| old | 0 |\n")
+        self.assertEqual(self.f(text), "| A | B |\n| --- | --- |\n| ours | 1 |\n| main | 2 |\n| old | 0 |\n")
+
+    def test_list_items_and_a_row_both_added_are_kept_once(self):
+        text = "<<<<<<< HEAD\n- a\n- same\n=======\n- same\n- b\n>>>>>>> origin/main\n"
+        self.assertEqual(self.f(text), "- a\n- same\n- b\n")
+
+    def test_anything_but_added_rows_is_left_for_a_person(self):
+        for text in ("<<<<<<< HEAD\nline from A\n=======\nline from B\n>>>>>>> origin/main\n",
+                     "<<<<<<< HEAD\n| a |\n=======\nplain\n>>>>>>> origin/main\n",
+                     "<<<<<<< HEAD\n| a |\n||||||| base\n| old |\n=======\n| b |\n>>>>>>> origin/main\n",
+                     "no conflict at all\n",
+                     "<<<<<<< HEAD\n| a |\n=======\n| b |\n>>>>>>> origin/main\n<<<<<<< HEAD\ntext\n=======\nother\n>>>>>>> origin/main\n"):
+            self.assertIsNone(self.f(text), text)
+
+
+class AddedRowsMergeTests(MergeMainBase):
+    def test_both_branches_added_a_decisions_row_and_the_tool_keeps_both(self):
+        table = "# Notes\n\n| Date | Decision |\n| --- | --- |\n| 2026-01-01 | first |\n"
+        self.advance_main({"NOTES.md": table}, "a table")
+        git(self.b, "pull", "-q", "--no-rebase", "origin", "main")
+        put(self.a, {"NOTES.md": table.replace("| --- | --- |\n", "| --- | --- |\n| 2026-12-08 | from A |\n")}, "a row")
+        self.land(self.a)
+        put(self.b, {"NOTES.md": table.replace("| --- | --- |\n", "| --- | --- |\n| 2026-12-08 | from B |\n")}, "b row")
+        r = self.merge_main(self.b)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("resolved NOTES.md: both sides only added rows, kept both", r.stdout)
+        got = (self.b / "NOTES.md").read_text(encoding="utf-8")
+        self.assertIn("| 2026-12-08 | from A |", got)
+        self.assertIn("| 2026-12-08 | from B |", got)
+        self.assertNotIn("<<<<<<<", got)
+        self.assertFalse((self.b / ".git" / "MERGE_HEAD").exists())
+
+
 class SkipUiVerifyTests(MergeMainBase):
     """W47d. The final pass skips the ui verify when no file of its path list changed since it passed, and runs it
     otherwise. A stand-in for `python -m unittest tests.test_ui_package` (a sitecustomize in PYTHONPATH) counts the runs

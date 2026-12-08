@@ -13,8 +13,10 @@ What it does, in order:
      separate commit named "regenerate generated files after merging main".
   5. Conflicts: when every conflicted path is on the list, takes main's version of each (a file that is only generated
      between two marker lines is merged around the block; a conflict outside the block is refused), runs the regenerate
-     commands in file order, runs every verify and makes one merge commit. When any conflicted path is not on the
-     list it runs `git merge --abort`, prints the paths and stops (exit 3, "Ask me first").
+     commands in file order, runs every verify and makes one merge commit. A hand written markdown page where both sides
+     only ADDED table rows or list items (and the base of the block is empty) is solved too: both kept, ours first, one
+     line `resolved PATH: both sides only added rows, kept both` (owner, 2026-12-08). When any other conflicted path is not
+     on the list it runs `git merge --abort`, prints the paths and stops (exit 3, "Ask me first").
   6. A regenerate or verify that fails, or a file written that is not on the list, puts the tree back as it was and is
      exit 2, with the command and its last 20 lines. A missing node or npm for a ui file is exit 3, never skipped.
   7. W47d. The final pass runs every verify once more, but skips a `python -m unittest tests.NAME` verify when no file
@@ -193,6 +195,32 @@ def merge_around_block(git, path, block):
 
 # ---------------------------------------------------------------- the run
 
+_CONFLICT = re.compile(r"^<<<<<<< [^\n]*\n(.*?)(?:^\|\|\|\|\|\|\| [^\n]*\n(.*?))?^=======\n(.*?)^>>>>>>> [^\n]*\n", re.S | re.M)
+_ROW = re.compile(r"^(?:\| |- )")
+
+
+def append_only(text):
+    """The text with every conflict resolved when both sides only ADDED rows: each side of each conflict is made of markdown table rows
+    (`| `) or list items (`- `), and the common base of the block is empty. Ours first, then main's, a row that both added kept once. None
+    when any conflict is anything else, so a person judges it (owner, 2026-12-08: a conflict of two added rows is automatic)."""
+    out, pos, found = [], 0, False
+    for m in _CONFLICT.finditer(text):
+        ours, base, theirs = m.group(1), m.group(2) or "", m.group(3)
+        rows = (ours + theirs).splitlines()
+        if base.strip() or not rows or not all(_ROW.match(r) for r in rows):
+            return None
+        kept = ours.splitlines(keepends=True)
+        kept += [r for r in theirs.splitlines(keepends=True) if r not in kept]
+        out += [text[pos:m.start()], *kept]
+        pos, found = m.end(), True
+    if not found:
+        return None
+    rest = text[pos:]
+    if "<<<<<<< " in rest or ">>>>>>> " in rest:
+        return None
+    return "".join(out) + rest
+
+
 def covered(path, entries):
     return any(path == p or path.startswith(p + "/") for e in entries for p in [e["path"], *e["writes"]])
 
@@ -254,10 +282,16 @@ def merge_and_repair(git, root):
             raise Stop(USAGE, [f"{gf.LIST_REL}: {e['path']} is listed but is not a file in the merged tree",
                                "The tree was put back as it was."])
     listed = {e["path"]: e for e in entries}
-    refused = [p for p in unmerged if p not in listed]
-    resolved = {}
+    resolved, rows_only = {}, []
+    for p in unmerged:  # a hand written page where both sides only added rows: keep both (append_only)
+        if p not in listed and p.endswith(".md") and (root / p).is_file():
+            text = append_only((root / p).read_text(encoding="utf-8"))
+            if text is not None:
+                resolved[p] = text
+                rows_only.append(p)
+    refused = [p for p in unmerged if p not in listed and p not in rows_only]
     for p in unmerged:
-        if p in listed:
+        if p in listed and p not in rows_only:
             e = listed[p]
             if e["block"]:
                 text = merge_around_block(git, p, e["block"])
@@ -275,7 +309,8 @@ def merge_and_repair(git, root):
                 lines.append(f"refused {p}: conflict, {why}")
         raise Stop(ASK, [*lines, "Ask me first: these paths conflict and a command cannot judge them. "
                          "The merge was aborted and nothing was changed."])
-    conflicted = set(unmerged)
+    lines += [f"resolved {p}: both sides only added rows, kept both" for p in rows_only]
+    conflicted = set(unmerged) - set(rows_only)
     for p in unmerged:
         if p in resolved:
             (root / p).write_text(resolved[p], encoding="utf-8", newline="")
