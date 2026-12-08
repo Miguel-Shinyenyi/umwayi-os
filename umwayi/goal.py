@@ -1,6 +1,7 @@
 """Goal orchestration (W9.8): the `umwayi goal` commands start, show, approve, run, status, answer, merged, stop, report,
-publish (goal publish step 3: it calls `umwayi/goalpush.py`, the one place that pushes) and fix --read (G-0017: it
-prints the try 1 fix packet of `umwayi/goalfix.py` and writes nothing).
+publish (goal publish step 3: it calls `umwayi/goalpush.py`, the one place that pushes), fix --read (G-0017: it
+prints the try 1 fix packet of `umwayi/goalfix.py` and writes nothing) and sync (it records merged pull requests and
+publishes the oldest task in review through publish when no pull request is open).
 
 The commands are thin. They read the arguments, check the terminal for the owner commands, call the guard of W19.1,
 and then call `umwayi/goalstate.py` (the records) and `umwayi/goalrun.py` (the supervisor, the only code that starts a
@@ -20,7 +21,10 @@ Exit codes (W9.R3.2), never 1:
                              3 Ask me first (no Yes rule, an Ask me first rule, the kill switch on or unknown)
   fix --read                 0 printed; 2 a task that is not failed or needs owner, a record that cannot be read, no
                              such goal; nothing is written in any case
-  any                      64 usage or a config error (publish: a bad goal id, task id or repo, a missing --repo)
+  sync                       0 done, nothing to do, or a pull request is still open; 2 refused (no terminal, origin is
+                             not the repo on GitHub, a publish that said No); 3 Ask me first (the kill switch, an answer
+                             of GitHub that cannot be read, a publish that asked first); never merges or marks ready
+  any                      64 usage or a config error (publish, sync: a bad goal id, task id or repo, a missing --repo)
 A command with both a 2 and a 3 reason gives 2. A crash is 2 and prints no exception text.
 
 Time: `time.time()` is read once per command and passed in; the date of an entry is the election clock (the latest of
@@ -1144,7 +1148,7 @@ def fix(ctx, goal, task):
 # ----------------------------------------------------------------------------------------------- the dispatcher
 
 
-COMMANDS = ("start", "show", "approve", "run", "status", "answer", "merged", "stop", "report", "publish", "fix")
+COMMANDS = ("start", "show", "approve", "run", "status", "answer", "merged", "stop", "report", "publish", "fix", "sync")
 
 
 # ----------------------------------------------------------------------------------------------- publish
@@ -1214,6 +1218,117 @@ def publish(ctx, goal, task, repo):
     code, why = _PUBLISH.get(word, (NO, "the push was refused"))
     lead = rules.ASK if code == ASK else "No"
     ctx.warn(f"{lead}: goal {goal} task {task}: {why} ({word}). {PUBLISH_NO_PR}")
+    return code
+
+
+# ----------------------------------------------------------------------------------------------- sync
+
+
+SYNC_NEVER = "Nothing was merged or marked ready."
+
+
+def _review_order(ctx):
+    """{(goal, task): the place in the logbook of its last move to `in review`}. A smaller number is older."""
+    order = {}
+    for i, e in enumerate(logbook.read_checked(ctx.root)):
+        if e.source != gs.SOURCE:
+            continue
+        r = gs.parse_entry(e)
+        if r.kind == "state" and r.new == "in review":
+            order[(r.goal, r.task)] = i
+    return order
+
+
+def _sync_merged(ctx, goalpr, repo):
+    """Step 1 of sync, under the goal lock: every task in review whose branch has a merged pull request on `repo` is recorded
+    merged (reason observed), as `goal merged` records it. Returns True when a merged answer could not be read."""
+    unknown = False
+    lock = _locked(ctx)
+    try:
+        _tamper_check(ctx)
+        _housekeeping(ctx, holding=True)
+        views = gs.view(ctx.root)
+        for goal in sorted(views):
+            for task, tv in sorted(views[goal].tasks.items()):
+                branch = gp.branch_name(goal, task)
+                if tv.state != "in review" or tv.branch != branch:
+                    continue
+                found = goalpr.merged_prs(repo, branch)
+                if found is None:
+                    unknown = True
+                    ctx.warn(f"{rules.ASK}: goal {goal} task {task}: the merged pull requests of {branch} on {repo} could not be "
+                             "read, so it stays in review.")
+                    continue
+                if not found:
+                    continue
+                number, oid = found[-1]
+                t = gs.read_task(ctx.root, goal, task)
+                sha = oid or t["tip"]
+                try:
+                    gs.change_state(ctx.root, goal, task, "merged", "observed", when=ctx.when, now=ctx.now, commit=sha)
+                except gs.RecordFailed:
+                    raise
+                except gs.GoalError as e:
+                    raise Refused(f"{str(e).rstrip('.')}. Goal {goal} task {task} stays in review.") from None
+                cleaned = gr.cleanup_merged(ctx.env(), goal, task, "observed")
+                kept = " Its worktree was kept; remove it with git worktree remove." if cleaned == "kept" else ""
+                ctx.say(f"Goal {goal} task {task} is merged (observed: pull request #{number} on {repo}, commit {sha[:12]}).{kept}")
+    finally:
+        lock.__exit__(None, None, None)
+    return unknown
+
+
+def _oldest_unpublished(ctx):
+    """The oldest task in review of a goal that is not stopped and has no opened draft pull request, as (goal, task), or None."""
+    views = gs.view(ctx.root)
+    order = _review_order(ctx)
+    waiting = [(order.get((goal, task), -1), goal, task) for goal, v in views.items() if not v.stopped
+               for task, tv in v.tasks.items() if tv.state == "in review" and tv.branch == gp.branch_name(goal, task)
+               and not _published(ctx, goal, task)]
+    return min(waiting)[1:] if waiting else None
+
+
+def sync(ctx, repo):
+    """`goal sync --repo OWNER/NAME` (an owner command, it needs a terminal): record every task in review whose branch has a merged
+    pull request on the repo as merged (observed), then, when no pull request of the repo is open, publish the oldest task in review
+    that has no opened draft through `publish`. One line per action. It reads GitHub only through umwayi/goalpr.py and never merges
+    or marks a pull request ready.
+
+    0 done (also: nothing to do, or a pull request is still open); 2 refused (no terminal, origin is not this repo on GitHub, a record
+    that cannot change, a publish that said No); 3 Ask me first (the kill switch, an answer of GitHub that cannot be read, a publish
+    that asked first); 64 usage."""
+    from umwayi import goalpr  # late, as in publish
+
+    if not (isinstance(repo, str) and _REPO.fullmatch(repo)) or repo.endswith(".git"):
+        raise UsageError("goal sync: --repo is OWNER/NAME, for example owner/project")
+    _owner(ctx)
+    switch = kill.state(ctx.root)
+    if kill.stopped(switch):
+        raise AskFirst(f"{rules.ASK}: {kill.reason(switch)} Nothing was recorded or published. {SYNC_NEVER}")
+    if not goalpr._origin_on_github(ctx.root, repo):
+        raise Refused(f"origin is not {repo} on GitHub, so nothing was read, recorded or published. {SYNC_NEVER}")
+    if _sync_merged(ctx, goalpr, repo):
+        ctx.warn(f"{rules.ASK}: goal sync published nothing, because a merged answer could not be read. {SYNC_NEVER}")
+        return ASK
+    busy = goalpr.open_numbers(repo)
+    if busy is None:
+        ctx.warn(f"{rules.ASK}: the open pull requests of {repo} could not be read, so nothing was published. {SYNC_NEVER}")
+        return ASK
+    if busy:
+        ctx.say(f"Goal sync waits: pull request #{busy[0]} is open on {repo}, and umwayi-os opens one pull request at a time. "
+                f"Nothing was published. {SYNC_NEVER}")
+        return OK
+    pick = _oldest_unpublished(ctx)
+    if pick is None:
+        ctx.say(f"Goal sync: no task in review waits to be published on {repo}. {SYNC_NEVER}")
+        return OK
+    goal, task = pick
+    said, warned = [], []
+    sub = Ctx(ctx.root, ctx.now, said.append, warned.append, tty=ctx.tty, gate=ctx.gate, env_kw=ctx.env_kw)
+    code = publish(sub, goal, task, repo)
+    words = " ".join(said + warned)
+    line = f"Goal sync published goal {goal} task {task}, the oldest in review: {words}"
+    (ctx.say if code == OK else ctx.warn)(line)
     return code
 
 
@@ -1485,6 +1600,8 @@ def dispatch(ctx, args):
             return goal_map(ctx)
         if c == "publish":
             return publish(ctx, args.goal, args.task, args.repo)
+        if c == "sync":
+            return sync(ctx, args.repo)
         if c == "fix":
             if getattr(args, "read", False) is not True:
                 raise UsageError("goal fix: --read is needed (only the read of the fix packet is built)")

@@ -21,6 +21,7 @@ Exit codes:
   umwayi goal guard [TASKFILE]: 0 Yes, 3 Ask me first, 64 a bad guidance.yaml, 2 a crash; never 1 (W19.1)
   umwayi goal publish G T --repo OWNER/NAME: 0 pushed (no pull request), 2 No or a refused or failed push, 3 Ask me
     first or the kill switch, 64 usage; never 1
+  umwayi goal sync --repo OWNER/NAME: 0 done or nothing to do, 2 refused, 3 Ask me first, 64 usage; never 1, never merges
   umwayi goal fix G T --read: 0 printed, 2 a task in another state or an unreadable record, 64 usage; writes nothing
   umwayi serve token: create and rotate 0 or 1 (refused) or 2 or 64; revoke 0, 1, 2 or 64; status 0, 2 or 64; never 3 (W6)
 """
@@ -169,6 +170,9 @@ def _goal_commands(glsub) -> None:
     gp_.add_argument("goal", help="the goal id, for example G-0007")
     gp_.add_argument("task", help="the task id, for example T-02")
     gp_.add_argument("--repo", required=True, help="the repo, OWNER/NAME; origin must be this repo")
+    gy_ = glsub.add_parser("sync", help="record the task pull requests merged on GitHub, then publish the oldest task in "
+                                        "review when no pull request is open (needs a terminal); never merges; 0, 2, 3 or 64")
+    gy_.add_argument("--repo", required=True, help="the repo, OWNER/NAME; origin must be this repo")
     gf_ = glsub.add_parser("fix", help="print the try 1 fix packet of a failed or needs-owner task (G-0017); writes "
                                        "nothing; 0, 2 or 64")
     gf_.add_argument("goal", help="the goal id, for example G-0007")
@@ -1071,7 +1075,7 @@ def _cmd_goal_docs(args, out) -> int:
 
 
 GOAL_COMMANDS = ("start", "show", "approve", "run", "status", "answer", "merged", "stop", "report", "map", "publish",
-                 "fix")
+                 "fix", "sync")
 
 
 def _cmd_goal(args, out) -> int:
