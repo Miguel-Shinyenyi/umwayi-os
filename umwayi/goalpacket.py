@@ -542,6 +542,29 @@ def _scope_norm(path):
     return "/".join(parts)
 
 
+MAX_DIFF_FILES = 40  # G-0043: the files of the builder's own diff named in the tester's and the check's prompts
+
+
+def own_diff(changed):
+    """G-0043: the files of the builder's own diff, as the tester and the guide's check are told them. `changed` are the
+    paths of `git diff BASE BUILDER_TIP`, the diff the scope check passed, taken before the supervisor's merge step. A
+    file only the merge step changed is never in it. Returns (shown, left_out): the plain printable paths, sorted, each
+    once, at most MAX_DIFF_FILES, and how many other paths there were. Pure; never raises."""
+    try:
+        items = list(changed or ())
+    except TypeError:
+        return (), 0
+    shown, other = set(), 0
+    for c in items:
+        n = _scope_norm(c)
+        if n is None or not n.isprintable():
+            other += 1
+        else:
+            shown.add(n)
+    ordered = sorted(shown)
+    return tuple(ordered[:MAX_DIFF_FILES]), other + max(len(ordered) - MAX_DIFF_FILES, 0)
+
+
 def scope_violations(changed, files, own=()):
     """The changed paths that the packet does not allow (W9.R8.3). Always a violation: an absolute path, `..`, a backslash,
     a NUL or control character, bytes that are not UTF-8, a protected path unless it is one of the task's own two

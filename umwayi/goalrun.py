@@ -287,7 +287,8 @@ GIT = _Git()
 
 # W9.R5, W9.R8 and design.md "The prompts". Fixed templates with slots. A slot holds packet text, the branch, counts or
 # the tester's words, never text that a helper wrote earlier unless the template says so (the guide's check reads the
-# tester's verdicts). Each prompt ends with the line `Nonce: <16 hex characters>`.
+# tester's verdicts). The tester's and the check's prompts also name the builder's own diff (G-0043): two commits and the
+# paths the scope check passed, never a file only the merge step changed. Each prompt ends with `Nonce: <16 hex characters>`.
 
 _STATUS_FORMAT = (
     "Your status file {status} has these lines, then a blank line and free text:\n"
@@ -435,11 +436,33 @@ def own_files_line(own):
             "changes are these."]
 
 
-def tester_prompt(packet, branch, tip, nonce, mode="", own=(), rules=()):
+def own_diff_lines(diff, tip):
+    """G-0043: the lines that name the builder's own diff for the tester and the guide's check. `diff` is (BASE, the
+    builder's tip, the changed paths) from the scope check, taken before the supervisor's merge step, or None (no lines).
+    When the merge step moved the tip, the lines say that a file only that step changed is not the builder's work. The
+    paths are filtered by `gp.own_diff`; the commits are named by their first 12 characters."""
+    if not diff:
+        return []
+    base, mine, changed = diff
+    if not (isinstance(base, str) and isinstance(mine, str) and base and mine):
+        return []
+    shown, left_out = gp.own_diff(changed)
+    lines = [f"Judge only the builder's own diff: git diff {base[:12]} {mine[:12]}. It changed {len(shown) + left_out} "
+             "files: " + (", ".join(shown) if shown else "(none shown)")
+             + (f", and {left_out} more" if left_out else "") + "."]
+    if isinstance(tip, str) and tip != mine:
+        lines.append(f"After the builder, umwayi's merge step merged origin/main into the branch and made the commit "
+                     f"{tip[:12]}. A file that only the merge step changed or regenerated is not the builder's work: do not "
+                     "judge it, and do not count it as a changed file in any check.")
+    return lines
+
+
+def tester_prompt(packet, branch, tip, nonce, mode="", own=(), rules=(), diff=None):
     lines = ["You are the tester. You did not build this. Change no file. Work only in the current folder, which is on "
              "the branch " + branch + " at the commit " + tip[:12] + ".",
              *task_card("tester", own, mode, rules),
-             "Task that was built: " + packet.goal, "Check each one with your own tools (run or read what you need):"]
+             "Task that was built: " + packet.goal, *own_diff_lines(diff, tip),
+             "Check each one with your own tools (run or read what you need):"]
     lines += [f"{i}. {c}" for i, c in enumerate(packet.checks, 1)]
     lines += [*own_files_line(own), "If you cannot tell, say unclear.",
               'Print exactly one last line: UMWAYI-RESULT <nonce> {"checks":[{"n":1,"verdict":"pass","evidence":"..."}]} '
@@ -456,11 +479,11 @@ def unparsed_facts(role, word):
     return [("unparsed", {"role": role, "word": word})]
 
 
-def check_prompt(packet, branch, tip, nfiles, verdicts, nonce, own=(), mode="", rules=()):
+def check_prompt(packet, branch, tip, nfiles, verdicts, nonce, own=(), mode="", rules=(), diff=None):
     lines = ["You are the guide, checking a result against its packet. Change no file. The branch is " + branch +
              " at the commit " + tip[:12] + ". " + f"{nfiles} files changed, all inside the packet.",
              *task_card("check", own, mode, rules),
-             "Task: " + packet.goal, "Acceptance checks and the tester's verdicts:"]
+             "Task: " + packet.goal, *own_diff_lines(diff, tip), "Acceptance checks and the tester's verdicts:"]
     for (n, verdict, evidence), check in zip(verdicts, packet.checks):
         lines.append(f"{n}. {check} -> {verdict}: {evidence}")
     lines += [*own_files_line(own), "Answer accept, reject or unclear.",
@@ -844,6 +867,7 @@ class _Run:
         self.spent = {}  # role -> UU spent in this process
         self.prior = int(self.t.get("spent_uu") or 0)
         self.nfiles = 0
+        self.own_diff = None  # G-0043: (BASE, the builder's tip, the changed paths) as the scope check passed them
         self.verdicts = ()
         self.blocked = None  # W56: the fixed words of the last call of the builder that the rules blocked
         self.measured = {}  # W54: role -> (UU, every run settled measured), the runs of this process
@@ -1537,6 +1561,8 @@ class _Run:
             self.finish("limits_file_invalid")
         self.tip = git.head(root, path)
         self.nfiles = len(changed)
+        # G-0043: the builder's own diff, kept before the merge step, so the tester and the check judge only it
+        self.own_diff = (self.base, self.tip, tuple(changed))
 
     def merge_main(self):
         """G-0034: after the builder and the scope check, before the tester. When the task's worktree has tools/merge_main.py,
@@ -1583,7 +1609,7 @@ class _Run:
         nonce = self.env.nonce()
         prompt = tester_prompt(self.packet, self.branch, self.tip, nonce,
                                mode=enforce.mode_text(self.env.root, goal=self.goal, today=self.env.when()), own=self.own,
-                               rules=self.card_rules("tester"))
+                               rules=self.card_rules("tester"), diff=getattr(self, "own_diff", None))
         before = self.fp_all()()[0]
         res = self.start_role("tester", prompt)
         self.after_stop("tester", res)
@@ -1607,7 +1633,7 @@ class _Run:
         nonce = self.env.nonce()
         prompt = check_prompt(self.packet, self.branch, self.tip, self.nfiles, self.verdicts, nonce, own=self.own,
                               mode=enforce.mode_text(self.env.root, goal=self.goal, today=self.env.when()),
-                              rules=self.card_rules("check"))
+                              rules=self.card_rules("check"), diff=getattr(self, "own_diff", None))
         before = self.fp_all()()[0]
         res = self.start_role("check", prompt)
         self.after_stop("check", res)
