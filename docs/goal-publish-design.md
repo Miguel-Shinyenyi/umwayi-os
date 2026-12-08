@@ -26,6 +26,7 @@ Option 1, as a small chain of pull requests, each an owner stop: (a) the `goal_p
 ## Decisions log
 
 - 2026-11-26 (owner, in chat): umwayi-os should push and open the pull request on its own. Not yet decided: which option, and the rule that allows it.
+- 2026-12-08 (owner, G-0149, blocker B4): umwayi-os opens the pull request itself after goal publish, with the three part text and the built-by header and trailer; the owner keeps the merge word. Built: option 1 part (c), `umwayi/goalpr.py`, as a draft, behind the same `goal_publish` rule, only for an `origin` on GitHub, with the owner's `gh` login (Q-p2: yes, through `gh` only). Q-p3 stays: the task must be in review, so the guide has accepted it.
 
 ## Open questions
 

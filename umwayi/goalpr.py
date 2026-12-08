@@ -1,0 +1,197 @@
+"""Goal publish, step 3 (docs/goal-publish-design.md, option 1 part c; blocker B4 of G-0149): open a DRAFT pull request for one task branch
+that `umwayi/goalpush.py` has just pushed. It never merges, never marks the pull request ready and never pushes.
+
+`open_draft(root, goal, task, repo, when=...)` runs, in this order:
+
+  1. the kill switch is off;
+  2. the ids and the repo are in their fixed shapes, and the branch is built from the ids;
+  3. the logbook says the task is in review on that branch and its goal is not stopped;
+  4. the rules answer Yes to the same `goal_publish` action as the push (asked again, so a rule changed in between counts);
+  5. a logbook entry is written (no entry, no pull request), `gh pr create --draft` runs, and a second entry is written.
+
+The text of the pull request is built by `pr_text` from the task record only: the packet the owner approved (its goal sentence and checks),
+the tester's verdict counts, the reviewed tip, the files changed and the UU spent. It has the three parts of every pull request (Story, How it
+was built, Record), the built-by header and a built-by trailer. It holds no helper output, no diff and no file content.
+
+`gh` is the owner's own login: umwayi starts `gh` with a short allow list of environment names and never reads, copies or logs a token. The
+argument list is fixed, with no shell; the body goes through a private temporary file. Entries hold ids, counts and fixed words only.
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+
+from umwayi import goalpacket as gp, goalpublish, goalpush, goalstate as gs, kill, logbook
+from umwayi.errors import UmwayiError
+
+SOURCE = goalpush.SOURCE
+OPENED = "opened"
+GH_TIMEOUT = 60
+HEADER = ('<img src="https://raw.githubusercontent.com/Miguel-Shinyenyi/umwayi-os/main/ui/assets/amwayi-logo-512.png" '
+          'alt="umwayi-os logo" width="20" height="20"> Made with umwayi-os')
+_GOAL = re.compile(r"G-[0-9]{4,6}")
+_TASK = re.compile(r"T-[0-9]{2}")
+_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
+_TIP = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+_GH_ENV = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "XDG_CONFIG_HOME", "GH_CONFIG_DIR", "GH_HOST", "GH_TOKEN", "GITHUB_TOKEN")
+
+
+def _clean(text, limit):
+    """One line of plain text: no line breaks, no pipe, no backtick, cut to `limit`. For the guide's sentences in the packet."""
+    t = " ".join(str(text).split()).replace("|", "/").replace("`", "'")
+    return t[:limit]
+
+
+def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int) -> tuple:
+    """(title, body) of the draft pull request of one task. Pure. `t` is the task file, `g` the goal file, `verdicts` the tester's
+    (number, word) pairs and `files` the number of files changed. Only fixed words, ids, counts and the packet's own sentences."""
+    p = t["packet"]
+    sentence = _clean(p.get("goal", ""), 200)
+    checks = [_clean(c, 300) for c in p.get("checks", ())]
+    passed = sum(1 for _n, v in verdicts if v == "pass")
+    builder, tester, guide = (_clean(g.get(k) or "(none)", 40) for k in ("builder", "tester", "guide"))
+    tip = (t.get("tip") or "")[:12]
+    spent, budget = int(t.get("spent_uu") or 0), p.get("budget_uu")
+    title = _clean(f"{goal} {task}: {sentence}", 120)
+    story = [
+        f"umwayi-os built this change itself, as task {task} of goal {goal}. The goal was planned by the guide {guide} and approved by "
+        "the owner, who also chose the budget. The task in one sentence: " + sentence,
+        "",
+        f"The builder {builder} wrote the change in its own git worktree and committed it on the branch of the task. The tester {tester}, "
+        f"which did not build it, checked it against the {len(checks)} acceptance checks of the plan and passed {passed} of them. Then "
+        f"the guide checked the result against the plan and accepted it. umwayi pushed the branch and opened this pull request as a "
+        "draft. It does not merge, and it does not mark the pull request ready.",
+        "",
+        "Like a carpenter's piece that a second carpenter has measured before it leaves the shop. That picture stops being true in "
+        "one place: the second carpenter only measured what the checks name, so a fault outside the checks can still be here.",
+        "",
+        "What the owner checks by hand: the diff, the checks below, and whether the change is what the goal asked for.",
+    ]
+    body = [HEADER, "", "Owner stop: yes. umwayi-os opened this pull request itself; only the owner merges it.",
+            "Video: none from umwayi. The goal run may have been recorded by the owner.",
+            "Limits and honesty: the tester and the guide are AI helpers; their pass is not a proof. Cooperative today.", "",
+            "## Story", "", *story, "",
+            "## How it was built (said plainly)", "",
+            f"By an umwayi-os goal: {goal} {task}, builder {builder}, tester {tester}, guide {guide}. No person edited the code of this "
+            "branch. The derived files a goal cannot make (generated maps, the pull request number) may still need a person.", "",
+            "## Record", "",
+            f"- Branch `{gp.branch_name(goal, task)}`, reviewed tip `{tip}`, {files} files changed.",
+            f"- Spent: {spent} of {budget} UU on this task.",
+            f"- The tester's verdicts: {passed} of {len(checks)} pass.",
+            *[f"- Check {i}: {c}" for i, c in enumerate(checks, 1)],
+            "", "- [ ] The owner read the diff (umwayi cannot tick this)", "",
+            f"Built-by: umwayi-os goal {goal} task {task}"]
+    return title, "\n".join(body) + "\n"
+
+
+def create_argv(gh: str, repo: str, branch: str, title: str, body_file: str) -> list:
+    """The argument list of the draft pull request. Pure. A shape outside its pattern is a ValueError."""
+    if not (isinstance(gh, str) and gh.startswith("/")):
+        raise ValueError("bad gh")
+    if not (isinstance(repo, str) and _REPO.fullmatch(repo)):
+        raise ValueError("bad repo")
+    if branch == "main" or not branch.startswith("umwayi/g-"):
+        raise ValueError("bad branch")
+    return [gh, "pr", "create", "--draft", "--repo", repo, "--base", "main", "--head", branch, "--title", title,
+            "--body-file", body_file]
+
+
+def _gh(argv: list) -> tuple:
+    """The one way this module starts gh: no shell, an allow list of environment names, 60 seconds. A test replaces it."""
+    env = {k: os.environ[k] for k in _GH_ENV if k in os.environ}
+    try:
+        p = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=GH_TIMEOUT, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, b""
+    return p.returncode, p.stdout
+
+
+def _number(out: bytes, repo: str):
+    """The pull request number from gh's answer, which is its URL. None if the answer is not that URL."""
+    try:
+        text = out.decode("utf-8").strip().splitlines()[-1]
+    except (UnicodeDecodeError, IndexError):
+        return None
+    m = re.fullmatch(r"https://github\.com/" + re.escape(repo) + r"/pull/([0-9]{1,7})", text)
+    return int(m.group(1)) if m else None
+
+
+def _log(root, when, goal, task, what, counts, not_done) -> bool:
+    try:
+        logbook.append(root, logbook.Entry(when, SOURCE, f"Goal {goal} task {task}: {what}", counts, not_done))
+    except (UmwayiError, OSError):
+        return False
+    return True
+
+
+def _origin_on_github(root, repo: str) -> bool:
+    """True only if `origin` has one push URL and it is this repo on GitHub. A bare repo on this computer (as in the tests) is False,
+    so no test and no local remote ever reaches GitHub."""
+    from umwayi import goalgit as gg
+    try:
+        code, out = goalpush._git([*goalpush._PREFIX, gg.real_root(root), *goalpush._URLS])
+        lines = out.decode("utf-8").split("\n") if code == 0 else []
+    except (gg.GitError, UnicodeDecodeError, UmwayiError):
+        return False
+    if len(lines) != 2 or lines[1]:
+        return False
+    return any(lines[0] in (h + repo, h + repo + ".git") for h in goalpush._GITHUB)
+
+
+def open_draft(root, goal: str, task: str, repo: str, *, when: str, verdicts=(), files: int = 0) -> tuple:
+    """Open the draft pull request of one pushed task branch. Returns (word, number). Only `opened` has a number.
+
+    Nothing was opened: `kill`, `name`, `state`, `local` (origin is not GitHub), `no`, `ask`, `unlogged`, `gh` (no gh on the PATH).
+    It ran: `failed`, `unrecorded`."""
+    switch = kill.state(root)
+    if kill.stopped(switch):
+        return "kill", None
+    if not (isinstance(goal, str) and _GOAL.fullmatch(goal) and isinstance(task, str) and _TASK.fullmatch(task)
+            and isinstance(repo, str) and _REPO.fullmatch(repo)):
+        return "name", None
+    branch = gp.branch_name(goal, task)
+    try:
+        act = goalpublish.action(goal, task, repo, branch)
+        view = gs.view(root).get(goal)
+    except (goalpublish.PublishRefused, UmwayiError):
+        return "state", None
+    tv = view.tasks.get(task) if view is not None and not view.stopped else None
+    if tv is None or tv.state != "in review" or tv.branch != branch:
+        return "state", None
+    if not _origin_on_github(root, repo):
+        return "local", None
+    answer = goalpublish.decide(root, act, when, kill_state=switch)
+    if answer != "yes":
+        return (answer if answer in ("no", "unlogged") else "ask"), None
+    gh = shutil.which("gh")
+    if not gh or not os.path.isabs(gh):
+        return "gh", None
+    try:
+        title, body = pr_text(goal, task, gs.read_task(root, goal, task), gs.read_goal(root, goal), tuple(verdicts), int(files))
+    except (UmwayiError, KeyError, TypeError, ValueError):
+        return "state", None
+    if not _log(root, when, goal, task, "draft pull request attempt starts", "Pull requests to open: 1.", "None was opened yet."):
+        return "unlogged", None
+    number, ran = None, 0
+    with tempfile.TemporaryDirectory(prefix="umwayi-pr-") as d:
+        path = os.path.join(d, "body.md")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(body)
+        try:
+            if not kill.stopped(kill.state(root)):
+                ran = 1
+                code, out = _gh(create_argv(gh, repo, branch, title, path))
+                number = _number(out, repo) if code == 0 else None
+        finally:
+            recorded = _log(root, when, goal, task, "draft pull request attempt ended",
+                            f"Pull requests asked for: {ran}. Opened as a draft: {1 if number else 0}"
+                            + (f", number {number}." if number else "."),
+                            "Nothing was merged and nothing was marked ready.")
+    if not ran:
+        return "kill", None
+    if not recorded:
+        return "unrecorded", number
+    return (OPENED, number) if number else ("failed", None)

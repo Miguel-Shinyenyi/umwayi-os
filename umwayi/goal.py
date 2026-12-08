@@ -999,9 +999,10 @@ _PUBLISH = {
 
 
 def publish(ctx, goal, task, repo):
-    """`goal publish G T --repo OWNER/NAME`: push the branch of one task in review (umwayi/goalpush.py). It opens no
-    pull request. Usage is checked first (64); the push checks the kill switch, the state, origin and the rules."""
-    from umwayi import goalpush  # late: the other goal commands load nothing of the push
+    """`goal publish G T --repo OWNER/NAME`: push the branch of one task in review (umwayi/goalpush.py), then open it as a DRAFT
+    pull request with the owner's gh login (umwayi/goalpr.py, B4). Usage is checked first (64); the push and the pull request each check
+    the kill switch, the state and the rules. Nothing is merged or marked ready."""
+    from umwayi import goalpr, goalpush  # late: the other goal commands load nothing of the push
 
     _need_goal(goal)
     _need_task(task)
@@ -1010,8 +1011,25 @@ def publish(ctx, goal, task, repo):
     word = goalpush.push(ctx.root, goal, task, repo, when=ctx.when)
     branch = gp.branch_name(goal, task)
     if word == goalpush.PUSHED:
-        ctx.say(f"Goal {goal} task {task}: pushed branch {branch} to {repo}. {PUBLISH_NO_PR}")
-        return OK
+        ctx.say(f"Goal {goal} task {task}: pushed branch {branch} to {repo}.")
+        try:  # what the pull request text needs; a record that cannot be read gives counts of none, and open_draft decides
+            t = gs.read_task(ctx.root, goal, task)
+            events, _skipped = _events(ctx, goal, task)
+            verdicts = tuple((e["data"]["n"], e["data"]["verdict"]) for e in events if e["kind"] == "check_result")
+            files = _files_changed(ctx, goal, t)
+        except UmwayiError:
+            verdicts, files = (), "not counted"
+        pr, number = goalpr.open_draft(ctx.root, goal, task, repo, when=ctx.when, verdicts=verdicts,
+                                       files=int(files) if files.isdigit() else 0)
+        if pr == goalpr.OPENED:
+            ctx.say(f"Opened draft pull request #{number} on {repo}. Nothing was merged or marked ready; only you merge it.")
+            return OK
+        if pr == "local":
+            ctx.say(f"origin is not on GitHub, so no pull request was opened. {PUBLISH_NO_PR}")
+            return OK
+        ctx.warn(f"No: goal {goal} task {task}: the branch is pushed, but no draft pull request was opened ({pr}). "
+                 "Open it yourself with gh pr create --draft, or fix the cause and run goal publish again.")
+        return NO
     if word == "name":
         raise UsageError("goal publish: the goal id, the task id or the repo is not in its fixed shape")
     code, why = _PUBLISH.get(word, (NO, "the push was refused"))
