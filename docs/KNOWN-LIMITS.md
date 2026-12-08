@@ -2397,3 +2397,7 @@ for word and this task could not change that test or design.md. A later task sho
 commands" and to that test, then decide whether to merge the two lists.
 
 `make_fix` is not called by any command yet. The fix loop (`umwayi goal fix G T --run`) will call it.
+
+### 355. the fix try result words are written twice
+
+`FIX_TRY_RESULTS` lives in both `umwayi/goallog.py` and `umwayi/goalfix.py`. `goallog` cannot import `goalfix`, because `goalfix` imports `goallog`. `goalfix.py` was outside the scope of G-0036 T-01, so it still has its own copy. A test in `tests/goal/test_fix_transitions.py` fails if the two lists drift apart. A later task can make `goalfix` read the list from `goallog`.
