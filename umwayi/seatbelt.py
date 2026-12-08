@@ -1,9 +1,9 @@
 """W78 step 7 (Task 9): macOS confinement with Seatbelt (`sandbox-exec`), built behind a refusal.
 
 `sandbox-exec -p PROFILE COMMAND ...` runs COMMAND under a Seatbelt profile. This module makes the profile text and the argument list
-and has a self test for the owner to run on the Mac. `agents.py` asks `start_allowed` and builds a start with `confined_argv` only when it says yes, and `CHECKED_ON_MAC` is False, so `agent run` for an
-agent with `confine: true` on macOS is refused with reason `platform` (as before), and it stays so until the owner has run a real Claude Code
-session under the profile on a Mac and a later pull request sets the constant.
+and has a self test for the owner to run on the Mac. `agents.py` asks `start_allowed` and builds a start with `confined_argv` only when it says yes.
+`CHECKED_ON_MAC` is True since 2026-12-08, after the owner ran a real Claude Code session under the profile on a Mac (token test two), so
+`agent run` for an agent with `confine: true` on macOS starts under Seatbelt. No real enforced run is recorded yet: cooperative today.
 
 Why: CI has no macOS, so nothing here has run on a Mac in a test. Apple marks `sandbox-exec` deprecated and does not document the profile
 language. Whether a profile that allows a real Claude Code (its sign-in in the Keychain, its API, `node`) is right has not been checked.
@@ -23,7 +23,7 @@ import os
 import sys
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
-CHECKED_ON_MAC = False  # a later pull request sets this after the owner's check on a Mac (docs/seatbelt-check.md steps)
+CHECKED_ON_MAC = True  # set 2026-12-08 after the owner's checks on the owner's Mac: the Seatbelt check (2026-11-23) and token test two PASS (docs/seatbelt-check.md)
 SYSTEM_READ = ("/usr", "/bin", "/sbin", "/System", "/Library", "/private/etc", "/private/var/db", "/dev", "/opt")
 BAD = ('"', "\\", "\x00", "\n", "\r")
 
