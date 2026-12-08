@@ -2401,3 +2401,25 @@ commands" and to that test, then decide whether to merge the two lists.
 ### 355. the fix try result words are written twice
 
 `FIX_TRY_RESULTS` lives in both `umwayi/goallog.py` and `umwayi/goalfix.py`. `goallog` cannot import `goalfix`, because `goalfix` imports `goallog`. `goalfix.py` was outside the scope of G-0036 T-01, so it still has its own copy. A test in `tests/goal/test_fix_transitions.py` fails if the two lists drift apart. A later task can make `goalfix` read the list from `goallog`.
+
+### 356. A stacked task does not follow later changes to the branch it was stacked on
+
+A task that starts while an earlier task is in review takes the tip of that task's branch as its base, once, at its start.
+If the earlier branch changes afterwards (a fix try, or the owner's own commit), the later branch keeps the old tip, and
+the owner merges or rebases it. If the owner merges the later branch first, the earlier task is seen as merged too,
+because its tip is then on `main`; a squash merge is not seen, as before.
+
+### 357. The tester and the check are told the builder's own diff, but nothing forces them to use it
+
+G-0043 names the builder's own diff (BASE to the builder's tip, before the merge step) in the tester and check prompts.
+It is guidance, not enforcement: a helper can still run git diff against main or the merged tip, and then see the files
+the merge step regenerated. The provenance record (umwayi/provenance.py) still lists the diff from BASE to the merged
+tip, so when the merge step made a commit it includes the merge step's files.
+
+### 358. what the fix try runner does not yet check or count
+
+- **Only a try that ends `failed` counts.** A fix try that ends `needs owner` (for example `check_unclear`) or `stopped` (kill switch, signal) writes no `fix_try` event, so it does not count toward the cap of 3. The owner's answer decides what happens next.
+- **A reused worktree is checked by commit, not by branch name.** When the task's own worktree is still there, `run_fix_try` uses it if it is clean and its head is the recorded tip (or the recorded base when there is no tip). It does not ask git which branch that worktree has checked out.
+- **The fix scope lists are fixed in `umwayi/goalrun.py`.** A test is a path under a `tests` or `test` folder, or a file named `test_*.py`, `*_test.py`, `*_tests.py` or `conftest.py`. The other classes are a `workflows` folder, a rules file, a budget file (`units.yaml` or a YAML or JSON file with `budget` in its name), and the protected list plus the watched files. Guard code such as `umwayi/rules.py` or an adapter hook is not in the list.
+- **The failing names are check numbers today.** The fix packet of `umwayi/goalfix.py` holds the numbers of the failing checks. The runner also passes a `names` list when a fix packet has one, filtered to plain names with no colon and no `--`, at most 20.
+- **Not wired yet.** No command calls `run_fix_try`. The `goal fix --run` command and the change to the W9 text in `docs/goals.md` are later tasks.

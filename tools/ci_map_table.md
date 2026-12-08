@@ -84,6 +84,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_fake_date.py` | `umwayi.json` |
 | `tests/goal/test_files.py` | `.gitignore`, `umwayi.json` |
 | `tests/goal/test_fix_try_mark.py` | `umwayi.json` |
+| `tests/goal/test_fix_try_runner.py` | `umwayi.json` |
 | `tests/goal/test_gen.py` | `umwayi.json` |
 | `tests/goal/test_goal_fix_cmd.py` | `umwayi.json` |
 | `tests/goal/test_goal_map.py` | `umwayi.json` |
@@ -100,12 +101,14 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_idle.py` | `umwayi.json` |
 | `tests/goal/test_log.py` | `umwayi.json` |
 | `tests/goal/test_opencode_roles.py` | `umwayi.json` |
+| `tests/goal/test_own_diff_only.py` | `umwayi.json` |
 | `tests/goal/test_owner_commands.py` | `umwayi.json` |
 | `tests/goal/test_plan_expiry.py` | `umwayi.json` |
 | `tests/goal/test_planted_words.py` | `umwayi.json` |
 | `tests/goal/test_propose.py` | `umwayi.json` |
 | `tests/goal/test_report.py` | `umwayi.json` |
 | `tests/goal/test_scope_overlay.py` | `umwayi.json` |
+| `tests/goal/test_stacked_tasks.py` | `umwayi.json` |
 | `tests/goal/test_status.py` | `umwayi.json` |
 | `tests/goal/test_supervisor_commit.py` | `umwayi.json` |
 | `tests/goal/test_supervisor_merge_main.py` | `umwayi.json` |

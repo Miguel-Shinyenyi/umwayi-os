@@ -263,6 +263,15 @@ class _Git:
         except (ValueError, UmwayiError):
             return False
 
+    def branch_tip(self, root, branch):
+        """G-0037: the commit an existing task branch points to (`rev-parse --verify --quiet refs/heads/BRANCH`), or None
+        when the branch does not exist or the answer is not a commit name."""
+        r = self._ask("branch_exists", root, BRANCH=branch)
+        sha = r.text()
+        if not r.ok or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
+            return None
+        return sha
+
     def is_ancestor(self, root, tip):
         try:
             return self._ask("is_ancestor", root, TIP=tip).ok
@@ -290,7 +299,8 @@ GIT = _Git()
 
 # W9.R5, W9.R8 and design.md "The prompts". Fixed templates with slots. A slot holds packet text, the branch, counts or
 # the tester's words, never text that a helper wrote earlier unless the template says so (the guide's check reads the
-# tester's verdicts). Each prompt ends with the line `Nonce: <16 hex characters>`.
+# tester's verdicts). The tester's and the check's prompts also name the builder's own diff (G-0043): two commits and the
+# paths the scope check passed, never a file only the merge step changed. Each prompt ends with `Nonce: <16 hex characters>`.
 
 _STATUS_FORMAT = (
     "Your status file {status} has these lines, then a blank line and free text:\n"
@@ -438,11 +448,33 @@ def own_files_line(own):
             "changes are these."]
 
 
-def tester_prompt(packet, branch, tip, nonce, mode="", own=(), rules=()):
+def own_diff_lines(diff, tip):
+    """G-0043: the lines that name the builder's own diff for the tester and the guide's check. `diff` is (BASE, the
+    builder's tip, the changed paths) from the scope check, taken before the supervisor's merge step, or None (no lines).
+    When the merge step moved the tip, the lines say that a file only that step changed is not the builder's work. The
+    paths are filtered by `gp.own_diff`; the commits are named by their first 12 characters."""
+    if not diff:
+        return []
+    base, mine, changed = diff
+    if not (isinstance(base, str) and isinstance(mine, str) and base and mine):
+        return []
+    shown, left_out = gp.own_diff(changed)
+    lines = [f"Judge only the builder's own diff: git diff {base[:12]} {mine[:12]}. It changed {len(shown) + left_out} "
+             "files: " + (", ".join(shown) if shown else "(none shown)")
+             + (f", and {left_out} more" if left_out else "") + "."]
+    if isinstance(tip, str) and tip != mine:
+        lines.append(f"After the builder, umwayi's merge step merged origin/main into the branch and made the commit "
+                     f"{tip[:12]}. A file that only the merge step changed or regenerated is not the builder's work: do not "
+                     "judge it, and do not count it as a changed file in any check.")
+    return lines
+
+
+def tester_prompt(packet, branch, tip, nonce, mode="", own=(), rules=(), diff=None):
     lines = ["You are the tester. You did not build this. Change no file. Work only in the current folder, which is on "
              "the branch " + branch + " at the commit " + tip[:12] + ".",
              *task_card("tester", own, mode, rules),
-             "Task that was built: " + packet.goal, "Check each one with your own tools (run or read what you need):"]
+             "Task that was built: " + packet.goal, *own_diff_lines(diff, tip),
+             "Check each one with your own tools (run or read what you need):"]
     lines += [f"{i}. {c}" for i, c in enumerate(packet.checks, 1)]
     lines += [*own_files_line(own), "If you cannot tell, say unclear.",
               'Print exactly one last line: UMWAYI-RESULT <nonce> {"checks":[{"n":1,"verdict":"pass","evidence":"..."}]} '
@@ -459,11 +491,11 @@ def unparsed_facts(role, word):
     return [("unparsed", {"role": role, "word": word})]
 
 
-def check_prompt(packet, branch, tip, nfiles, verdicts, nonce, own=(), mode="", rules=()):
+def check_prompt(packet, branch, tip, nfiles, verdicts, nonce, own=(), mode="", rules=(), diff=None):
     lines = ["You are the guide, checking a result against its packet. Change no file. The branch is " + branch +
              " at the commit " + tip[:12] + ". " + f"{nfiles} files changed, all inside the packet.",
              *task_card("check", own, mode, rules),
-             "Task: " + packet.goal, "Acceptance checks and the tester's verdicts:"]
+             "Task: " + packet.goal, *own_diff_lines(diff, tip), "Acceptance checks and the tester's verdicts:"]
     for (n, verdict, evidence), check in zip(verdicts, packet.checks):
         lines.append(f"{n}. {check} -> {verdict}: {evidence}")
     lines += [*own_files_line(own), "Answer accept, reject or unclear.",
@@ -829,6 +861,28 @@ class RoleResult:
     unchecked: int = 0  # W78 step 8 (W41 C2): tool calls the platform reported and no hook checked, as the agent's own entry counts them
 
 
+STACK_STATES = ("merged", "in review")  # G-0037: an earlier task in one of these lets a queued task start
+
+
+def stack_base_task(root, goal, task):
+    """G-0037, stacked tasks: may `task` start, and on what? Reads the task files of the earlier tasks (a dropped one is
+    skipped). False when an earlier task is in any state but merged or in review (queued, running, needs owner, failed,
+    stopped): the task stays queued. Else the id of the latest earlier task in review, whose branch tip is the base, or
+    None when every earlier task is merged: the base is `main`, as before."""
+    on = None
+    for earlier in gs.list_tasks(root, goal):
+        if earlier >= task:
+            break
+        e = gs.read_task(root, goal, earlier)
+        if e["dropped"]:
+            continue
+        if e["state"] not in STACK_STATES:
+            return False
+        if e["state"] == "in review":
+            on = earlier
+    return on
+
+
 class _Run:
     """The state of one task through its runs: the builder, the scope check, the tester and the guide's check."""
 
@@ -847,6 +901,7 @@ class _Run:
         self.spent = {}  # role -> UU spent in this process
         self.prior = int(self.t.get("spent_uu") or 0)
         self.nfiles = 0
+        self.own_diff = None  # G-0043: (BASE, the builder's tip, the changed paths) as the scope check passed them
         self.verdicts = ()
         self.blocked = None  # W56: the fixed words of the last call of the builder that the rules blocked
         self.measured = {}  # W54: role -> (UU, every run settled measured), the runs of this process
@@ -1036,12 +1091,9 @@ class _Run:
         if gp.packet_from_dict(t["packet"]).sha256() != t["sha256"]:
             self.finish("packet_changed")
         if role == "builder":
-            for earlier in gs.list_tasks(self.root, self.goal):
-                if earlier >= self.task:
-                    break
-                e = gs.read_task(self.root, self.goal, earlier)
-                if not e["dropped"] and e["state"] != "merged":
-                    raise _Done(Outcome(2, t["state"], "", "order"))
+            self.stack_on = stack_base_task(self.root, self.goal, self.task)
+            if self.stack_on is False:
+                raise _Done(Outcome(2, t["state"], "", "order"))
 
     def step_rules(self, role, agent, platform):  # 3
         e = self.env
@@ -1085,8 +1137,22 @@ class _Run:
 
     def step_worktree_preconditions(self):  # 6, for a builder
         """BASE, `stale`, `leftover` (a folder, a registration, a branch, an unlisted folder, the cap of eight, another
-        task file with the same path or branch), all by `goalgit.start_check`, which creates nothing."""
+        task file with the same path or branch), all by `goalgit.start_check`, which creates nothing.
+
+        G-0037 (stacked tasks): when an earlier task of the goal is in review, BASE is not `main` but the tip of the task
+        branch of the latest earlier task in review, so the new task builds on work the owner has not merged yet. The
+        scope check then counts only the files changed after that tip."""
         self.base = self.check_start()
+        stack_on = getattr(self, "stack_on", None)
+        if stack_on:
+            tip = None
+            try:
+                tip = GIT.branch_tip(self.root, gp.branch_name(self.goal, stack_on))
+            except (UmwayiError, ValueError):
+                pass
+            if tip is None:
+                self.finish("worktree_not_made")
+            self.base = tip
 
     def check_start(self):
         try:
@@ -1540,6 +1606,8 @@ class _Run:
             self.finish("limits_file_invalid")
         self.tip = git.head(root, path)
         self.nfiles = len(changed)
+        # G-0043: the builder's own diff, kept before the merge step, so the tester and the check judge only it
+        self.own_diff = (self.base, self.tip, tuple(changed))
 
     def merge_main(self):
         """G-0034: after the builder and the scope check, before the tester. When the task's worktree has tools/merge_main.py,
@@ -1586,7 +1654,7 @@ class _Run:
         nonce = self.env.nonce()
         prompt = tester_prompt(self.packet, self.branch, self.tip, nonce,
                                mode=enforce.mode_text(self.env.root, goal=self.goal, today=self.env.when()), own=self.own,
-                               rules=self.card_rules("tester"))
+                               rules=self.card_rules("tester"), diff=getattr(self, "own_diff", None))
         before = self.fp_all()()[0]
         res = self.start_role("tester", prompt)
         self.after_stop("tester", res)
@@ -1610,7 +1678,7 @@ class _Run:
         nonce = self.env.nonce()
         prompt = check_prompt(self.packet, self.branch, self.tip, self.nfiles, self.verdicts, nonce, own=self.own,
                               mode=enforce.mode_text(self.env.root, goal=self.goal, today=self.env.when()),
-                              rules=self.card_rules("check"))
+                              rules=self.card_rules("check"), diff=getattr(self, "own_diff", None))
         before = self.fp_all()()[0]
         res = self.start_role("check", prompt)
         self.after_stop("check", res)
@@ -2320,12 +2388,17 @@ def supervise(env, goal):
         g = gs.read_goal(env.root, goal)
         if not g["approved"] or g["stopped"]:
             return Outcome(2, "stopped" if g["stopped"] else "plan", g["stopped"] or "", "not_runnable")
-        earlier_done = True
+        review = None  # G-0037: a task in review no longer holds the next one; it is stacked on it
         for task in gs.list_tasks(env.root, goal):
             t = gs.read_task(env.root, goal, task)
             if t["dropped"] or t["state"] == "merged":
                 continue
-            if t["state"] == "queued" and earlier_done:
+            if t["state"] == "in review":
+                review = review or t
+                continue
+            if t["state"] == "queued":
                 return run_task(env, goal, task)
             return Outcome(EXIT_OF_STATE.get(t["state"], 2), t["state"], t["reason"], "waiting")
+        if review is not None:
+            return Outcome(0, "in review", review["reason"], "waiting")
         return Outcome(0, "merged", "", "all_merged")
