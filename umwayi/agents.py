@@ -2605,7 +2605,14 @@ class _Run:
 
     def _sandbox(self) -> bool:
         """W41 B1: a Claude Code start under a mode file that says `enforced` passes the sandbox settings. The gate check has
-        already refused the start when the settings or the machine cannot do it."""
+        already refused the start when the settings or the machine cannot do it.
+
+        Not on a Seatbelt start (enforced run 4b, 2026-12-08): macOS does not let a sandbox start another one inside it
+        (`sandbox_apply: Operation not permitted`, measured), and Claude Code's own sandbox wraps each shell command in one, with
+        failIfUnavailable and no unsandboxed fallback, so every shell command of a confined helper failed and its git checks came
+        back unclear. umwayi's Seatbelt profile already confines the whole helper process, shell commands included."""
+        if self.agent.confine is True and seatbelt_start_here():
+            return False
         return (self.agent.platform == "claude-code" and self.mode != LOGIN
                 and scrub_applies(self.root, self.agent.name, self.clock()))
 
