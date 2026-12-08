@@ -2328,7 +2328,7 @@ These are facts of the code of this change.
 
 `umwayi goal publish GOAL TASK --repo OWNER/NAME` does not call the guard of W19.1, does not ask for a terminal and does not take the goal lock. What stops a push is the push module itself: the kill switch, the task in review at its reviewed tip, `origin` being the repo, and a Yes rule for `goal_publish` on that repo (no rule is Ask me first). A helper that may run shell commands could run it, so the rules that deny it to a helper matter. The design note recommends that the supervisor publish after the guide accepts (option 1); this command is closer to option 2, and nothing calls it by itself yet. It opens no pull request.
 
-### 349. The push signs in with whatever account gh has active, and no real publish has run yet
+### 350. The push signs in with whatever account gh has active, and no real publish has run yet
 
 These are facts of the code of this change.
 
