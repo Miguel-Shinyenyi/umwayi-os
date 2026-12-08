@@ -300,6 +300,10 @@
    "seconds": 19.5,
    "shard": 1
   },
+  "tests/goal/test_answer_rerun.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/goal/test_approvals.py": {
    "seconds": 0.5,
    "shard": 3
@@ -310,7 +314,7 @@
   },
   "tests/goal/test_broker_lost.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/goal/test_budget.py": {
    "seconds": 0.4,
@@ -318,7 +322,7 @@
   },
   "tests/goal/test_card_commands.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/goal/test_cli.py": {
    "seconds": 6.3,
@@ -332,12 +336,20 @@
    "seconds": 0.5,
    "shard": 1
   },
+  "tests/goal/test_exit_role.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/goal/test_failed_report.py": {
    "seconds": 9.3,
    "shard": 1
   },
   "tests/goal/test_failwrite.py": {
    "seconds": 12.1,
+   "shard": 3
+  },
+  "tests/goal/test_fake_date.py": {
+   "seconds": 19.5,
    "shard": 3
   },
   "tests/goal/test_files.py": {

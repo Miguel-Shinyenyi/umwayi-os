@@ -62,7 +62,8 @@ REASONS = {
     "running": ("start",),
     "in review": ("checked",),
     "merged": ("observed", "declared"),
-    "failed": ("builder", "outcome", "scope", "tests", "rejected", "stalled", "looping", "budget", "timeout", "readonly"),
+    "failed": ("builder", "outcome", "scope", "tests", "rejected", "stalled", "looping", "budget", "timeout", "readonly",
+               "tester", "check"),
     "stopped": ("kill", "owner", "log", "signal", "unanswered", "supervisor"),
     "needs owner": ("ask", "unclear", "busy", "dirty", "leftover", "stale", "config"),
 }
@@ -72,6 +73,11 @@ CAUSES = {
     # failed
     "agent_exit_nonzero": ("failed", "builder"),
     "agent_exit_2": ("failed", "builder"),
+    # F2 of G-0012: a tester or check that exits with a code that is not 0 is named, not reported as the builder
+    "tester_exit_2": ("failed", "tester"),
+    "tester_exit_nonzero": ("failed", "tester"),
+    "check_exit_2": ("failed", "check"),
+    "check_exit_nonzero": ("failed", "check"),
     "no_commit": ("failed", "outcome"),
     "tree_not_clean": ("failed", "outcome"),
     "status_file_missing": ("failed", "outcome"),

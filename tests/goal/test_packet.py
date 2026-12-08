@@ -324,7 +324,8 @@ class StateTableTests(unittest.TestCase):
         gen.run_property(self, make, check, cases=1500, seeds=gen.SEEDS)
 
     def test_reasons_are_a_closed_list_per_state(self):
-        failed = {"builder", "outcome", "scope", "tests", "rejected", "stalled", "looping", "budget", "timeout", "readonly"}
+        failed = {"builder", "outcome", "scope", "tests", "rejected", "stalled", "looping", "budget", "timeout", "readonly",
+                  "tester", "check"}
         stopped = {"kill", "owner", "log", "signal", "unanswered", "supervisor"}
         needs = {"ask", "unclear", "busy", "dirty", "leftover", "stale", "config"}
         self.assertEqual(set(gp.REASONS["failed"]), failed)
