@@ -358,7 +358,11 @@ def task_card(role, own, mode, rules_lines):
     return lines
 
 
-def builder_prompt(packet, goal, task, branch, date, nonce, mode="", rules=()):
+SUPERVISOR_COMMITS_LINE = ("You run confined: you may read git (status, diff, log, show) but not write it. Do not run git add or git "
+                           "commit: umwayi commits your work after you stop. Leave your files in place and stop.")
+
+
+def builder_prompt(packet, goal, task, branch, date, nonce, mode="", rules=(), supervisor_commits=False):
     status, limits = gp.own_files(goal, task)
     lines = ["You are the builder for one task. Work only in the current folder. You are on the branch " + branch + ".",
              *task_card("builder", gp.own_files(goal, task), mode, rules),
@@ -368,9 +372,11 @@ def builder_prompt(packet, goal, task, branch, date, nonce, mode="", rules=()):
     lines += [f"{i}. {c}" for i, c in enumerate(packet.checks, 1)]
     lines += ["You may change only these files and folders (a name that ends with / is the folder and everything in it):"]
     lines += ["- " + f for f in packet.files]
-    lines += ["Create every file listed above that does not exist yet, and your status file below. Commit your work "
-              "on this branch. Do not push. Do not merge. Do not touch any other file. Leave the work tree clean: no "
-              "untracked file at all, such as a __pycache__ folder.",
+    commit = (SUPERVISOR_COMMITS_LINE + " Do not push. Do not merge. Do not touch any other file. Leave no stray file, such as a "
+              "__pycache__ folder." if supervisor_commits else
+              "Commit your work on this branch. Do not push. Do not merge. Do not touch any other file. Leave the work tree clean: no "
+              "untracked file at all, such as a __pycache__ folder.")
+    lines += ["Create every file listed above that does not exist yet, and your status file below. " + commit,
               _STATUS_FORMAT.format(status=status, date=date).rstrip("\n"),
               _LIMITS_FORMAT.format(limits=limits).rstrip("\n"),
               "Write no em dash. When you are done, stop.", "Nonce: " + nonce]
@@ -1407,7 +1413,7 @@ class _Run:
         self.count_mark = logbook_mark(self.root)  # W78 5(g): the counts of this task start here
         prompt = builder_prompt(self.packet, self.goal, self.task, self.branch, e.when(), nonce,
                                 mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
-                                rules=self.card_rules("builder"))
+                                rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits())
         res = self.start_role("builder", prompt)
         self.after_stop("builder", res)
         self.after_block(res)

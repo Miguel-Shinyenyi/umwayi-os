@@ -81,3 +81,26 @@ class WhoCommitsTests(unittest.TestCase):
         self.assertFalse(self.decide(False, True))
         self.assertFalse(self.decide("yes", True))  # only the value True
         self.assertFalse(self.decide(True, True, found=False))
+
+
+class BuilderCardTests(unittest.TestCase):
+    """Enforced run 3 (2026-12-08): the confined builder tried a chained git commit, a rule refused it, and the task stopped. A builder
+    whose work the supervisor commits is told so, and is not told to commit."""
+
+    def prompt(self, supervisor_commits):
+        packet = gr.gp.Packet("T-01", "Do the numbered piece of work now.", (), ("Check one can be answered.",), {}, 30, "sonnet",
+                              "low", ("notes/scratch.md",), 10)
+        return gr.builder_prompt(packet, "G-0001", "T-01", BRANCH, "2026-12-08", "0123456789abcdef",
+                                 supervisor_commits=supervisor_commits)
+
+    def test_a_confined_builder_is_told_umwayi_commits_and_not_to_run_git_add_or_commit(self):
+        text = self.prompt(True)
+        self.assertIn(gr.SUPERVISOR_COMMITS_LINE, text)
+        self.assertIn("Do not run git add or git commit", text)
+        self.assertNotIn("Commit your work on this branch", text)
+        self.assertIn("Do not push", text)
+
+    def test_any_other_builder_still_commits_its_own_work(self):
+        text = self.prompt(False)
+        self.assertIn("Commit your work on this branch", text)
+        self.assertNotIn(gr.SUPERVISOR_COMMITS_LINE, text)
