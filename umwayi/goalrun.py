@@ -544,15 +544,18 @@ def block_recommendation(goal, task, b):
             f"No.")
 
 
-def cause_of_exit(code, saw_timeout=False, saw_budget=False):
+def cause_of_exit(code, saw_timeout=False, saw_budget=False, role="builder"):
     """The cause for the exit code of `agent run` that is not 0 (W9.R7.8): 3 asks the owner, 2 fails the run, 64 is a
-    config problem. Anything else (a signal, 1, a code that `agent run` never gives) fails the run: closed."""
+    config problem. Anything else (a signal, 1, a code that `agent run` never gives) fails the run: closed. A failing exit
+    of the tester or the check is named by its role (F2 of G-0012), so it is not reported as the builder's."""
     if code == 3:
         return "task_budget_spent" if saw_budget else "agent_exit_3"
     if code == 64:
         return "agent_exit_64"
     if code == 2 and saw_timeout:
         return "agent_timeout"
+    if role in ("tester", "check"):
+        return f"{role}_exit_2" if code == 2 else f"{role}_exit_nonzero"
     return "agent_exit_2" if code == 2 else "agent_exit_nonzero"
 
 
@@ -1364,9 +1367,9 @@ class _Run:
         self.finish("tool_blocked_by_rule", facts=[gs.blocked_fact(b)], blocked=b,
                     recommendation=block_recommendation(self.goal, self.task, b))
 
-    def after_exit(self, res):
+    def after_exit(self, res, role="builder"):
         if res.code != 0:
-            cause = cause_of_exit(res.code, res.reader.saw_timeout, res.reader.saw_budget)
+            cause = cause_of_exit(res.code, res.reader.saw_timeout, res.reader.saw_budget, role)
             self.finish(cause)
 
     # ---- the task, end to end (W9.R8)
@@ -1482,7 +1485,7 @@ class _Run:
         self.after_stop("tester", res)
         if self.fp_all()()[0] != before or self.tip_moved():
             self.finish("readonly_role_changed_tree")
-        self.after_exit(res)
+        self.after_exit(res, "tester")
         parsed = gp.parse_verdict(res.reader.tagged_text(), nonce, len(self.packet.checks))
         if not parsed.ok:
             self.finish("result_unparsed")
@@ -1506,7 +1509,7 @@ class _Run:
         self.after_stop("check", res)
         if self.fp_all()()[0] != before or self.tip_moved():
             self.finish("readonly_role_changed_tree")
-        self.after_exit(res)
+        self.after_exit(res, "check")
         parsed = gp.parse_check(res.reader.tagged_text(), nonce)
         if not parsed.ok:
             self.finish("result_unparsed")

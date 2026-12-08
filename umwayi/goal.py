@@ -554,11 +554,26 @@ def answer(ctx, goal, task, word):
         lock.__exit__(None, None, None)
     if word == "yes":
         ctx.say(f"Goal {goal} task {task} is queued again. Answering starts nothing: run it with umwayi goal run {goal}.",
+                *rerun_lines(gs.read_task(ctx.root, goal, task)),
                 "If the task's worktree or branch is still there, the next start stops as leftover until you remove it "
                 "with git worktree remove.")
     else:
         ctx.say(f"Goal {goal} task {task} is stopped. Its worktree stays until you remove it.")
     return OK
+
+
+def rerun_lines(t):
+    """B2 of the self-build blockers: what yes means for a task, said before it runs. Yes runs the task again from its packet: the builder
+    starts over, then the tester and the check. The task budget is not reset by a rerun, so the UU left is said here, from the task file."""
+    budget = t["packet"].get("budget_uu")
+    spent = int(t.get("spent_uu") or 0)
+    lines = ["Yes means run it again: the builder starts the task over from its packet, then the tester and the guide's check."]
+    if isinstance(budget, int) and not isinstance(budget, bool):
+        left = max(budget - spent, 0)
+        lines.append(f"Budget of the rerun: {left} of {budget} UU left ({spent} UU already spent on this task; a rerun does not reset it).")
+        if left == 0:
+            lines.append("Nothing is left of the task budget, so the next start stops at once for budget.")
+    return lines
 
 
 def merged(ctx, goal, task, commit=None):
@@ -744,8 +759,13 @@ def status_lines(ctx, only=None):
         g = gs.read_goal(ctx.root, goal)
         if g["plan"] and g["plan"]["answer"] is None and not g["approved"] and not g["stopped"]:
             a = gw.Approval("plan", goal, "", g["plan"]["asked"], g["plan"]["deadline"])
-            waiting += [f"  Goal {goal} has a plan that waits for you. {gw.approval_sentence(a, ctx.now)}",
-                        f"  Approve with: umwayi goal approve {goal} ...   (read it first: umwayi goal show {goal})"]
+            if ctx.now >= g["plan"]["deadline"]:  # B3: an expired plan is not shown as waiting (G-0010 expired unseen)
+                waiting += [f"  Goal {goal} has a plan that EXPIRED unanswered at {_minute_utc(g['plan']['deadline'])}. It can no "
+                            f"longer be approved: plan the goal again with umwayi goal start."]
+            else:
+                waiting += [f"  Goal {goal} has a plan that waits for you. {gw.approval_sentence(a, ctx.now)} "
+                            f"Approve before {_minute_utc(g['plan']['deadline'])}.",
+                            f"  Approve with: umwayi goal approve {goal} ...   (read it first: umwayi goal show {goal})"]
         for task in gs.list_tasks(ctx.root, goal):
             t = gs.read_task(ctx.root, goal, task)
             if t["state"] == "needs owner" and t["approval"]:
@@ -766,6 +786,8 @@ def status_lines(ctx, only=None):
         lines.append(f"Goal {goal}  {_goal_word(ctx, goal)}  ({n_merged} of {len(kept)} tasks merged, {n_review} in review)")
         if g["refused"]:
             lines.append(f"  The plan was refused ({_refused_words(g, ctx)}).")
+        if g["stopped"] == "unanswered":  # B3: say why a goal with a plan and no task stopped
+            lines.append("  The plan expired unanswered (7 days). Plan the goal again with umwayi goal start.")
         idle = gp.idle_line(goal, [(t["id"], t["state"]) for t in kept]) if g["approved"] and not g["stopped"] else None
         if idle:  # W60: idle while tasks remain, or a task that waits for the owner; read only
             lines.append("  " + idle)
@@ -1087,6 +1109,11 @@ def map_label(text):
         words.append(MAP_HIDDEN if bad else w)
     out = " ".join(words)
     return out if len(out) <= MAP_TITLE else out[:MAP_TITLE - 3].rstrip() + "..."
+
+
+def _minute_utc(epoch):
+    """A deadline for the owner, to the minute: `2026-12-15 02:33 UTC` (B3)."""
+    return datetime.fromtimestamp(int(epoch), timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
 def _map_iso(epoch):
