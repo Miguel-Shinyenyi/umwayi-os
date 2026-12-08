@@ -209,6 +209,15 @@ class _Git:
         return [(parts[i].decode("ascii", "replace"), parts[i + 1].decode("utf-8", "replace"))
                 for i in range(0, len(parts) - 1, 2)]
 
+    def commit_for_builder(self, root, path, branch):
+        """Q-r4: the supervisor commits a confined builder's work (umwayi/goalcommit.py). True if it committed. The scope check that
+        follows reads the commit as it reads a builder's own."""
+        from umwayi import goalcommit  # late: only a confined builder needs it
+        try:
+            return goalcommit.commit_worktree(root, path, branch)
+        except (ValueError, UmwayiError):
+            return False
+
     def is_ancestor(self, root, tip):
         try:
             return self._ask("is_ancestor", root, TIP=tip).ok
@@ -1441,10 +1450,22 @@ class _Run:
             self.finish("provenance_not_recorded", facts=[("cause", {"word": "provenance_not_recorded"})])
 
 
+    def supervisor_commits(self):
+        """True when the builder runs confined (Q-r4): `confine: true` in agents.yaml and a mode file that says enforced for it. Its
+        own git may only read, so the supervisor makes the commit. Anything that cannot be read is False: the old path, no commit."""
+        try:
+            agent = agents.find(agents.load(self.root), self.g["builder"])
+        except (UsageError, ConfigError, KeyError):
+            return False
+        return agent.confine is True and agents.scrub_applies(self.root, agent.name, self.env.when())
+
     def scope_check(self):
         """After the builder exits 0, by umwayi alone (W9.R8.3): a commit, a clean tree, only allowed paths, a status file
         that parses, a limits file that parses if there is one. A failure ends the task and the tester is not started."""
         git, path, root = GIT, self.worktree, self.root
+        if git.count_ahead(root, path, self.base) < 1 and self.supervisor_commits() and git.status(root, path):
+            if git.commit_for_builder(root, path, self.branch):  # Q-r4: a confined builder cannot commit; the supervisor does
+                self.say(f"Goal {self.goal} task {self.task}: the builder ran confined, so umwayi committed its work.")
         if git.count_ahead(root, path, self.base) < 1:
             self.finish("no_commit")
         if git.status(root, path):

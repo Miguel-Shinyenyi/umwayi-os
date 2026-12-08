@@ -1,0 +1,4 @@
+date: 2026-12-08
+pr: 297
+what: Auto publish: after `goal run`, every task of the goal that reached review and has no opened draft pull request in the logbook is pushed and opened as a draft pull request with no command (`auto_publish` in `umwayi/goal.py`, `origin_repo` in `umwayi/goalpush.py`). Only for one GitHub origin; the `goal_publish` rule is still asked, and with no Yes rule nothing is pushed and one line says why. Never merges or marks ready. One pull request at a time: while any pull request is open on the repo (or the list cannot be read), publish pushes nothing and says which one it waits for. Code: owner stop.
+tests: `tests/test_goal_auto_publish.py` (published with no command, no GitHub origin is silent, no Yes rule says why, once per task, an open pull request holds it) and the publish tests.

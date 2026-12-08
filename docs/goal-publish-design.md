@@ -33,6 +33,7 @@ Option 1, as a small chain of pull requests, each an owner stop: (a) the `goal_p
 
 ## Decisions log
 
+- 2026-12-08 (owner, in chat): umwayi-os publishes on its own, not by command every time. Built: `auto_publish` in `umwayi/goal.py`, called after `goal run`; the supervisor still never pushes.
 - 2026-12-08 (owner, at the terminal, Q-p4): `gh auth switch --user Miguel-Shinyenyi`, so the publish of umwayi-os signs in as the repo owner's account.
 - 2026-12-08 (G-0016, the first goal in review on a real remote): a real push cannot sign in under the clean git environment; the fix is designed above (Sign-in for a real push) and waits for Q-p4. G-0016 was landed by hand meanwhile.
 - 2026-11-26 (owner, in chat): umwayi-os should push and open the pull request on its own. Not yet decided: which option, and the rule that allows it.

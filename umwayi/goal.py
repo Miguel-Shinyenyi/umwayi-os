@@ -1,5 +1,6 @@
 """Goal orchestration (W9.8): the `umwayi goal` commands start, show, approve, run, status, answer, merged, stop, report,
-and publish (goal publish step 3: it calls `umwayi/goalpush.py`, the one place that pushes).
+publish (goal publish step 3: it calls `umwayi/goalpush.py`, the one place that pushes) and fix --read (G-0017: it
+prints the try 1 fix packet of `umwayi/goalfix.py` and writes nothing).
 
 The commands are thin. They read the arguments, check the terminal for the owner commands, call the guard of W19.1,
 and then call `umwayi/goalstate.py` (the records) and `umwayi/goalrun.py` (the supervisor, the only code that starts a
@@ -17,7 +18,9 @@ Exit codes (W9.R3.2), never 1:
   publish                    0 the task branch was pushed (no pull request is opened); 2 No (a No rule, a task not in
                              review, a moved branch, another origin, a refused or failed push, an entry not written);
                              3 Ask me first (no Yes rule, an Ask me first rule, the kill switch on or unknown)
-  any                        64 usage or a config error (publish: a bad goal id, task id or repo, a missing --repo)
+  fix --read                 0 printed; 2 a task that is not failed or needs owner, a record that cannot be read, no
+                             such goal; nothing is written in any case
+  any                      64 usage or a config error (publish: a bad goal id, task id or repo, a missing --repo)
 A command with both a 2 and a 3 reason gives 2. A crash is 2 and prints no exception text.
 
 Time: `time.time()` is read once per command and passed in; the date of an entry is the election clock (the latest of
@@ -35,7 +38,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from umwayi import agents, enforce, fsutil, goalbudget, goaldocs, goalgit as gg, goallog, goalpacket as gp, goalrun as gr, goalstate as gs
-from umwayi import goalpropose as gpr
+from umwayi import goalfix, goalpropose as gpr
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
@@ -504,7 +507,46 @@ def run(ctx, goal):
                     + (gw.approval_sentence(_approval(goal, t), ctx.now) if a else ""),
                     f"Answer with: umwayi goal answer {goal} {t['id']} yes   (or no)")
     _print_report(ctx, goal, write=True)
+    auto_publish(ctx, goal)
     return o.exit
+
+
+def _published(ctx, goal, task) -> bool:
+    """True when the logbook says a draft pull request of this task was opened (the second entry of umwayi/goalpr.py)."""
+    want = f"Goal {goal} task {task}: draft pull request attempt ended"
+    try:
+        entries = logbook.read_checked(ctx.root)
+    except (UmwayiError, OSError):
+        return False
+    return any(e.added == want and "Opened as a draft: 1" in e.checked for e in entries)
+
+
+def auto_publish(ctx, goal):
+    """After `goal run`: every task of the goal that is in review and not yet published is published as `goal publish` would do it
+    (push and a DRAFT pull request), with no command from the owner (owner, 2026-12-08). Only when `origin` is one GitHub repo; the push
+    still asks the rules (`goal_publish`), so with no Yes rule nothing is pushed and one line says why. Never merges or marks ready.
+    It does not change the exit code of `goal run`: the task is in review either way."""
+    from umwayi import goalpush  # late, as in publish
+    try:  # the same record the push trusts: the tamper checked logbook view, not the task file
+        view = gs.view(ctx.root).get(goal)
+    except UmwayiError:
+        return
+    if view is None or view.stopped:
+        return
+    tasks = sorted(task for task, tv in view.tasks.items() if tv.state == "in review")
+    if not tasks:
+        return
+    repo = goalpush.origin_repo(ctx.root)
+    if repo is None:
+        return  # no GitHub origin: a local root has nothing to publish to
+    for task in tasks:
+        if _published(ctx, goal, task):
+            continue
+        ctx.say(f"Auto publish: goal {goal} task {task} is in review; publishing it to {repo}.")
+        try:
+            publish(ctx, goal, task, repo)
+        except UmwayiError as e:
+            ctx.warn(f"Auto publish of goal {goal} task {task} stopped: {str(e).rstrip('.')}. Nothing more was tried.")
 
 
 def _waiting_task(ctx, goal):
@@ -1059,10 +1101,50 @@ def report(ctx, goal):
     return OK
 
 
+# ----------------------------------------------------------------------------------------------- fix (read only)
+
+
+FIX_READ_ONLY = "Read only: nothing was written, no helper was started and no state changed."
+
+
+def fix(ctx, goal, task):
+    """`goal fix G T --read`: print the try 1 fix packet of a failed or needs-owner task (umwayi/goalfix.py). Read only:
+    no lock, no write, no process. 0 printed; 2 a task in another state or a record that cannot be read; 64 usage.
+    Only fixed words, numbers and the packet are printed, never log text, a diff or helper output."""
+    _need_goal(goal)
+    _need_task(task)
+    _exists(ctx, goal)
+    try:
+        out = goalfix.read_fix(ctx.root, goal, task, try_n=1)
+    except ValueError as e:
+        if str(e) == "state":
+            raise Refused(f"Task {task} of goal {goal} is not failed or needs owner, so it has no fix packet. "
+                          "Nothing changed.") from None
+        raise Refused(f"The record of task {task} of goal {goal} is not one a fix packet can be made from. "
+                      "Nothing changed.") from None
+    except gs.GoalError as e:
+        raise Refused(f"The record of task {task} of goal {goal} cannot be read ({str(e).rstrip('.')}). "
+                      "Nothing changed.") from None
+    p, f = out["packet"], out["fix"]
+    ctx.say(f"Fix of task {task} of goal {goal}, try {f['try_n']} of {goalfix.MAX_TRIES}.",
+            f"State: {f['state']} (reason: {f['reason']}).",
+            f"Branch: {f['branch'] or '(none)'}, tip {f['tip'][:12] or '(none)'}.",
+            "Failed checks: " + (", ".join(str(n) for n in f["checks"]) or "none recorded") + ".",
+            f"Goal: {p['goal']}")
+    for i, c in enumerate(p["checks"], 1):
+        ctx.say(f"Check {i}: {c}")
+    ctx.say("Files: " + (", ".join(p["files"]) or "(none)"),
+            "Context: " + (", ".join(p["context"]) or "(none)"),
+            f"Size {p['size']} min, model {p['model'] or '(blank)'}, effort {p['effort'] or '(blank)'}, "
+            f"budget {p['budget_uu'] if p['budget_uu'] is not None else '(blank)'} UU.",
+            FIX_READ_ONLY)
+    return OK
+
+
 # ----------------------------------------------------------------------------------------------- the dispatcher
 
 
-COMMANDS = ("start", "show", "approve", "run", "status", "answer", "merged", "stop", "report", "publish")
+COMMANDS = ("start", "show", "approve", "run", "status", "answer", "merged", "stop", "report", "publish", "fix")
 
 
 # ----------------------------------------------------------------------------------------------- publish
@@ -1094,6 +1176,17 @@ def publish(ctx, goal, task, repo):
     _need_task(task)
     if not (isinstance(repo, str) and _REPO.fullmatch(repo)) or repo.endswith(".git"):
         raise UsageError("goal publish: --repo is OWNER/NAME, for example owner/project")
+    shapes_ok = bool(goalpush._GOAL.fullmatch(goal) and goalpush._TASK.fullmatch(task))  # a bad shape is the push's usage error, no git
+    if shapes_ok and goalpr._origin_on_github(ctx.root, repo):  # one pull request at a time (owner, 2026-12-08): wait while any is open
+        busy = goalpr.open_numbers(repo)
+        if busy is None:
+            ctx.warn(f"{rules.ASK}: goal {goal} task {task}: the open pull requests of {repo} could not be read, so nothing was "
+                     f"pushed: umwayi-os opens one pull request at a time. {PUBLISH_NO_PR}")
+            return ASK
+        if busy:
+            ctx.warn(f"{rules.ASK}: goal {goal} task {task} waits: pull request #{busy[0]} is open on {repo}, and umwayi-os opens one "
+                     f"pull request at a time. Nothing was pushed. Publish again after it is merged or closed. {PUBLISH_NO_PR}")
+            return ASK
     word = goalpush.push(ctx.root, goal, task, repo, when=ctx.when)
     branch = gp.branch_name(goal, task)
     if word == goalpush.PUSHED:
@@ -1392,6 +1485,10 @@ def dispatch(ctx, args):
             return goal_map(ctx)
         if c == "publish":
             return publish(ctx, args.goal, args.task, args.repo)
+        if c == "fix":
+            if getattr(args, "read", False) is not True:
+                raise UsageError("goal fix: --read is needed (only the read of the fix packet is built)")
+            return fix(ctx, args.goal, args.task)
         raise UsageError("goal: unknown command")
     except (UsageError, ConfigError, guidance.GuidanceError) as e:
         ctx.warn(f"umwayi: error: {e}")

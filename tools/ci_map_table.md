@@ -84,6 +84,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_fake_date.py` | `umwayi.json` |
 | `tests/goal/test_files.py` | `.gitignore`, `umwayi.json` |
 | `tests/goal/test_gen.py` | `umwayi.json` |
+| `tests/goal/test_goal_fix_cmd.py` | `umwayi.json` |
 | `tests/goal/test_goal_map.py` | `umwayi.json` |
 | `tests/goal/test_goal_words.py` | `umwayi.json` |
 | `tests/goal/test_goalfix.py` | `umwayi.json` |
@@ -104,6 +105,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_report.py` | `umwayi.json` |
 | `tests/goal/test_scope_overlay.py` | `umwayi.json` |
 | `tests/goal/test_status.py` | `umwayi.json` |
+| `tests/goal/test_supervisor_commit.py` | `umwayi.json` |
 | `tests/goal/test_task_card.py` | `umwayi.json` |
 | `tests/goal/test_task_counts.py` | `umwayi.json` |
 | `tests/goal/test_unchecked_calls.py` | `umwayi.json` |
