@@ -759,8 +759,13 @@ def status_lines(ctx, only=None):
         g = gs.read_goal(ctx.root, goal)
         if g["plan"] and g["plan"]["answer"] is None and not g["approved"] and not g["stopped"]:
             a = gw.Approval("plan", goal, "", g["plan"]["asked"], g["plan"]["deadline"])
-            waiting += [f"  Goal {goal} has a plan that waits for you. {gw.approval_sentence(a, ctx.now)}",
-                        f"  Approve with: umwayi goal approve {goal} ...   (read it first: umwayi goal show {goal})"]
+            if ctx.now >= g["plan"]["deadline"]:  # B3: an expired plan is not shown as waiting (G-0010 expired unseen)
+                waiting += [f"  Goal {goal} has a plan that EXPIRED unanswered at {_minute_utc(g['plan']['deadline'])}. It can no "
+                            f"longer be approved: plan the goal again with umwayi goal start."]
+            else:
+                waiting += [f"  Goal {goal} has a plan that waits for you. {gw.approval_sentence(a, ctx.now)} "
+                            f"Approve before {_minute_utc(g['plan']['deadline'])}.",
+                            f"  Approve with: umwayi goal approve {goal} ...   (read it first: umwayi goal show {goal})"]
         for task in gs.list_tasks(ctx.root, goal):
             t = gs.read_task(ctx.root, goal, task)
             if t["state"] == "needs owner" and t["approval"]:
@@ -781,6 +786,8 @@ def status_lines(ctx, only=None):
         lines.append(f"Goal {goal}  {_goal_word(ctx, goal)}  ({n_merged} of {len(kept)} tasks merged, {n_review} in review)")
         if g["refused"]:
             lines.append(f"  The plan was refused ({_refused_words(g, ctx)}).")
+        if g["stopped"] == "unanswered":  # B3: say why a goal with a plan and no task stopped
+            lines.append("  The plan expired unanswered (7 days). Plan the goal again with umwayi goal start.")
         idle = gp.idle_line(goal, [(t["id"], t["state"]) for t in kept]) if g["approved"] and not g["stopped"] else None
         if idle:  # W60: idle while tasks remain, or a task that waits for the owner; read only
             lines.append("  " + idle)
@@ -1084,6 +1091,11 @@ def map_label(text):
         words.append(MAP_HIDDEN if bad else w)
     out = " ".join(words)
     return out if len(out) <= MAP_TITLE else out[:MAP_TITLE - 3].rstrip() + "..."
+
+
+def _minute_utc(epoch):
+    """A deadline for the owner, to the minute: `2026-12-15 02:33 UTC` (B3)."""
+    return datetime.fromtimestamp(int(epoch), timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
 def _map_iso(epoch):
