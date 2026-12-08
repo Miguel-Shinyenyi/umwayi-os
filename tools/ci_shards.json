@@ -368,13 +368,17 @@
    "seconds": 10.1,
    "shard": 2
   },
+  "tests/goal/test_goalfix.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/goal/test_goalrun.py": {
    "seconds": 95.8,
    "shard": 2
   },
   "tests/goal/test_guard_count.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/goal/test_guard_files.py": {
    "seconds": 15.0,
@@ -390,7 +394,7 @@
   },
   "tests/goal/test_guidance_lessons.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/goal/test_guide_why.py": {
    "seconds": 19.5,
