@@ -447,6 +447,8 @@ FACTS = {
     "branch_kept": ("The branch {branch} was kept.", {"branch": _BRANCH_RX}),
     # W55a: the fixed word of the cause of a failed task (a key of goalpacket.CAUSES), never any content
     "cause": ("Cause: {word}.", {"word": "|".join(sorted(gp.CAUSES))}),
+    # the fixed word of the parser for a tester or guide answer that could not be read (result_unparsed), never the answer
+    "unparsed": ("Unparsed answer of the {role}: {word}.", {"role": "tester|check", "word": "|".join(gp.RESULT_WORDS)}),
     # W56: the rule and the action type of the call that blocked the builder, fixed words only (block_words)
     "blocked": ("Blocked: {who} gave {answer} for action type {type}{cmd}.",
                 {"who": rf"no rule|rule {BLOCK_RULE_RX}", "answer": "|".join(BLOCK_ANSWERS),
