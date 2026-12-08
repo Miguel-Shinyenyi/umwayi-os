@@ -12,15 +12,17 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 # The date the test helpers write their logbook entries with: today's UTC date, computed when this module is imported
 # (W34). The supervisor and the goal commands date their own entries by the election clock (the later of the system
 # date and the newest entry), and the logbook refuses an entry dated before its last one, so a fixed day broke every
-# test that mixes the two once the clock passed it.
-DATE = datetime.now(timezone.utc).date().isoformat()
+# test that mixes the two once the clock passed it. F3 of G-0012: the commands take the system date, which is the local date
+# (rules.system_today), so between local midnight and UTC midnight east of Greenwich the UTC date was a day behind and the next
+# helper entry was refused. The later of the two dates is never behind either clock.
+DATE = max(datetime.now(timezone.utc).date().isoformat(), date.today().isoformat())
 EPOCH = 1_794_000_000  # a fixed time of day for the fake clock: 2026-11-06 UTC, far from any test date
 GIT_ENV = {
     "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
