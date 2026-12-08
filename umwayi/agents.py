@@ -2761,6 +2761,10 @@ class _Run:
             # Claude Code writes /tmp/claude-UID and ignores TMPDIR for it; under Seatbelt that open is refused (EPERM, measured 2026-12-08)
             # unless CLAUDE_CODE_TMPDIR names the same private folder.
             env["CLAUDE_CODE_TMPDIR"] = self.confine_tmp
+            # git run by the helper reads no global or system config: a confined run may not read the user's ~/.gitconfig, and git stops
+            # with an error when it cannot (measured under Seatbelt, 2026-12-08). The same two names umwayi's own git runner sets.
+            env["GIT_CONFIG_GLOBAL"] = os.devnull
+            env["GIT_CONFIG_NOSYSTEM"] = "1"
         if enforced and self.mode != LOGIN:  # the names the owner listed for this agent, on top of an allow list
             env.update({k: os.environ[k] for k in self.agent.env_keep
                         if k not in env and isinstance(os.environ.get(k), str) and keep_problem(k) is None})

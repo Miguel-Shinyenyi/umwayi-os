@@ -37,7 +37,7 @@ class ProfileTests(unittest.TestCase):
         self.assertNotIn('(literal "/a/b/c")', p)
 
     def test_no_write_paths_means_no_write_rule(self):
-        self.assertNotIn("file-write*", sb.profile(["/usr"], []))
+        self.assertNotIn("(allow file-write*", sb.profile(["/usr"], []))  # only the device and xcrun cache lines (read and write) remain
 
     def test_a_path_that_could_close_the_string_or_is_not_absolute_is_refused(self):
         for bad in ('/a"b', "/a\\b", "/a\nb", "/a\x00b", "relative", "", None, "/a\x07b"):
