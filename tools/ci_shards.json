@@ -324,6 +324,10 @@
    "seconds": 19.5,
    "shard": 1
   },
+  "tests/goal/test_check_answer_limits.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/goal/test_cli.py": {
    "seconds": 6.3,
    "shard": 1
@@ -338,7 +342,7 @@
   },
   "tests/goal/test_exit_role.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/goal/test_failed_report.py": {
    "seconds": 9.3,
@@ -350,7 +354,7 @@
   },
   "tests/goal/test_fake_date.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/goal/test_files.py": {
    "seconds": 0.3,
@@ -368,13 +372,17 @@
    "seconds": 10.1,
    "shard": 2
   },
+  "tests/goal/test_goalfix.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/goal/test_goalrun.py": {
    "seconds": 95.8,
    "shard": 2
   },
   "tests/goal/test_guard_count.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 3
   },
   "tests/goal/test_guard_files.py": {
    "seconds": 15.0,
@@ -389,6 +397,10 @@
    "shard": 2
   },
   "tests/goal/test_guidance_lessons.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
+  "tests/goal/test_guide_why.py": {
    "seconds": 19.5,
    "shard": 2
   },
