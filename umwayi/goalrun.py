@@ -9,13 +9,16 @@ What it does (W9.R7, W9.R8, W9.R10, W9.R16, W9.R17), and nothing else:
     no shell, in its own process group (`_spawn` is the only place a process is started);
   * the watch of that child, once a second: the kill switch, the logbook and the goal folder, the work fingerprint every
     30 seconds, the stall and loop judge of `goalwatch`, and the stop of W9.R10.5;
-  * the scope check after the builder, the tester run, the guide's check run, `in review`, the merge observation and
-    the cleanup call after merged.
+  * the scope check after the builder; then (G-0034) `python -m tools.merge_main` in the task's worktree when that
+    worktree has tools/merge_main.py, so the tester sees the tip merged with origin/main; then the tester run, the
+    guide's check run, `in review`, the merge observation and the cleanup call after merged.
 
-What it never does: `git push`, `merge`, `rebase`, `pull`, `fetch`, `reset`, `clean`, `checkout`, `switch`, `branch`,
-`commit` or any other git write beyond the worktree functions of `umwayi/goalgit.py` (this module starts no git
-process; every git question goes through `umwayi/goalgit.py`), a force flag, a network call, a pull request.
-It starts no AI helper any other way. It is not wired into the command line: `umwayi/goal.py` (W9.8) calls it.
+What it never does itself: `git push`, `merge`, `rebase`, `pull`, `fetch`, `reset`, `clean`, `checkout`, `switch`,
+`branch`, `commit` or any other git write beyond the worktree functions of `umwayi/goalgit.py` (this module starts no
+git process; every git question goes through `umwayi/goalgit.py`), a force flag, a network call, a pull request. The one
+exception is the repo's own merge tool above: it is started by `_merge_main` through `_spawn`, and it fetches and merges
+origin/main by its own rules (it never pushes, forces or resets). It starts no AI helper any other way. It is not wired
+into the command line: `umwayi/goal.py` (W9.8) calls it.
 
 The return value of a run is an `Outcome` with the exit code the command gives (W9.R3.2): 0 the task is in review (or the
 plan was made), 2 a task failed or stopped or a record could not be written, 3 the owner is needed or the kill switch is
@@ -108,9 +111,47 @@ class _Done(Exception):
 
 def _spawn(argv, cwd, environ):
     """The one place a child is started (W9.R7.9): an argument list, no shell, a pipe for the prompt and for the
-    output, its own process group. Anything else of `argv` than the prefix is data built by `child_argv`."""
+    output, its own process group. `argv` is either built by `child_argv` or is the fixed MERGE_ARGV of `_merge_main`."""
     return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             start_new_session=True, cwd=str(cwd), env=environ, shell=False, close_fds=True)
+
+
+MERGE_TOOL = os.path.join("tools", "merge_main.py")  # G-0034: the repo's own merge tool, relative to the task's worktree
+MERGE_ARGV = (sys.executable, "-m", "tools.merge_main")  # fixed: no word of the packet, the goal or a helper is in it
+MERGE_TIMEOUT_S = 3600.0
+
+
+def has_merge_tool(worktree):
+    """True when the task's worktree holds tools/merge_main.py as a regular file (not a link, not a folder)."""
+    try:
+        return stat.S_ISREG(os.lstat(os.path.join(str(worktree), MERGE_TOOL)).st_mode)
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def _merge_main(worktree, environ):
+    """G-0034: run `python -m tools.merge_main` in the task's worktree, through `_spawn`, and return its exit code, or
+    None when it could not start or passed MERGE_TIMEOUT_S (then its process group is killed). Its output is read and
+    dropped: no text of it reaches a record."""
+    try:
+        proc = _spawn(list(MERGE_ARGV), worktree, environ)
+    except (OSError, ValueError):
+        return None
+    try:
+        proc.communicate(timeout=MERGE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        try:
+            proc.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        return None
+    except OSError:
+        return None
+    return proc.returncode
 
 
 def _gate(root, name, workdir=None):
@@ -153,6 +194,7 @@ class Env:
     policy: object = None
     stop: StopFlag = field(default_factory=StopFlag)
     busy_wait: float = BUSY_WAIT_S
+    merge_main: object = _merge_main  # G-0034: (worktree, environ) -> exit code or None; a test replaces it
 
     def __post_init__(self):
         self.root = Path(os.path.realpath(self.root))
@@ -1419,6 +1461,7 @@ class _Run:
         self.after_block(res)
         self.after_exit(res)
         self.scope_check()
+        self.merge_main()
         self.tester_run()
         self.check_run()
         if self.tip_moved():
@@ -1494,6 +1537,23 @@ class _Run:
             self.finish("limits_file_invalid")
         self.tip = git.head(root, path)
         self.nfiles = len(changed)
+
+    def merge_main(self):
+        """G-0034: after the builder and the scope check, before the tester. When the task's worktree has tools/merge_main.py,
+        `env.merge_main` runs it there and the reviewed tip becomes the worktree's head, so the tester sees the merged tip.
+        An exit other than 0 (or no exit) stops the task as `main_behind_origin` (needs owner, stale): no tester, nothing
+        in review. A worktree without the file runs no command and the task goes on as before."""
+        if not has_merge_tool(self.worktree):
+            return
+        code = self.env.merge_main(str(self.worktree), dict(self.env.child_environ(), PYTHONDONTWRITEBYTECODE="1"))
+        if code != 0:
+            self.finish("main_behind_origin",
+                        recommendation=f"Goal {self.goal} task {self.task}: python -m tools.merge_main in the task's worktree "
+                                       f"ended with exit {code if isinstance(code, int) else 'none'}, so the tester was not "
+                                       "started and nothing is in review. Merge origin/main into the branch yourself, then "
+                                       "answer. Answering this queue item starts nothing.")
+        self.tip = GIT.head(self.root, self.worktree)
+        self.say(f"Goal {self.goal} task {self.task}: tools.merge_main merged origin/main; the tester sees {self.tip[:12]}.")
 
 
     def fp_all(self, own=()):
