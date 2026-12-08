@@ -17,7 +17,8 @@ Rules of the file, all fixed here:
     otherwise). Switching to `enforced` is allowed at any time. Both write one logbook entry.
 
 What this slice does NOT do: nothing is enforced yet. The launcher, the platform sandbox, the confined process, the
-broker and detect-after are not built, so `umwayi enforce check` says `refused (reason)` for every part of enforced.
+broker and detect-after are not built, so `umwayi enforce check` says `refused (reason)` for every part of enforced,
+except Seatbelt confinement on macOS for a claude-code agent with `confine: true` when Seatbelt may start it.
 The setting is only recorded and shown. No page says enforced by default (the one flag REAL_ENFORCED_RUN_DONE below).
 
 Exit codes: 0, 2, 3, 64. Never 1. A crash is 2. Standard library only. Reads and writes only the settings file and the
@@ -34,7 +35,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 
-from umwayi import agents, fsutil, logbook, miniyaml
+from umwayi import agents, fsutil, logbook, miniyaml, seatbelt
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK, USAGE = 0, 2, 3, 64
@@ -246,14 +247,34 @@ def pages_overclaim(root) -> list:
 # ---------------------------------------------------------------- what this machine can enforce
 
 
+def _seatbelt_confinement(agent) -> str | None:
+    """The confinement part on darwin: None (ready) only for a claude-code agent with `confine: true` when
+    `seatbelt.start_allowed()` says (True, ""). Otherwise a reason of the fixed list. `start_allowed` looks at the
+    platform and at /usr/bin/sandbox-exec only: it starts no process and reads no credential."""
+    if getattr(agent, "platform", None) != "claude-code" or getattr(agent, "confine", False) is not True:
+        return "unavailable"
+    ok, why = seatbelt.start_allowed()
+    if ok is True and why == "":
+        return None
+    return why if why in REASONS else "unavailable"
+
+
 def probe(agent, platform: str | None = None) -> dict:
     """{part: reason or None (ready)} for one agent. B1, B2, the broker, the launcher and detect-after are not built,
-    so every part is refused with its honest reason (W78.R14: never `ready` when it is not). Reads nothing."""
+    so those parts are refused with their honest reason (W78.R14: never `ready` when it is not). On darwin the
+    confinement part of a claude-code agent with `confine: true` is ready when Seatbelt may start it
+    (`seatbelt.start_allowed`). Starts nothing and reads no credential."""
     platform = platform or sys.platform
     if not (platform.startswith("linux") or platform == "darwin"):
         return {p: "platform" for p in PARTS}
+    if agent.platform != "claude-code":
+        confinement = "broker"
+    elif platform == "darwin":
+        confinement = _seatbelt_confinement(agent)
+    else:
+        confinement = "unavailable"
     return {"environment": "unavailable",
-            "confinement": "unavailable" if agent.platform == "claude-code" else "broker",
+            "confinement": confinement,
             "detect-after": "unavailable",
             "network": "network",
             "untrusted-read": "unavailable"}
