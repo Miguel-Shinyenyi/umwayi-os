@@ -67,6 +67,10 @@ def profile(read_paths, write_paths, no_network: bool = False) -> str:
         "(allow sysctl-read)",
         "(allow mach-lookup)",
         "(allow signal (target self))",
+        # git needs these (found by the first enforced run, 2026-12-08): every process may open the null and terminal devices, and the
+        # Xcode git shim (/usr/bin/git) writes its lookup cache, files named xcrun_db, to the user's own temp folder. Nothing else there.
+        '(allow file-read* file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty"))',
+        '(allow file-read* file-write* (regex #"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db"))',
     ]
     if writes:
         lines.append(f"(allow file-write* {writes})")

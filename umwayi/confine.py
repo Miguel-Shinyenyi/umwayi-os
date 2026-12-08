@@ -192,6 +192,30 @@ def _inside(child: str, parent: str) -> bool:
     return child == parent or child.startswith(parent.rstrip("/") + "/")
 
 
+_GIT_READS = ("objects", "refs", "HEAD", "packed-refs", "config", "info")  # never hooks: a read path may also be run under Seatbelt
+
+
+def git_reads(work: str, rt: str) -> set:
+    """Read only paths inside the root's `.git` for a work folder that is a git worktree of the root (owner, Q-r4, 2026-12-08): the
+    parts git needs to read the task's branch (objects, refs, HEAD, packed-refs, config, info) and this worktree's own folder under
+    `.git/worktrees`. Nothing is written there: the supervisor commits. Any other work folder gives nothing."""
+    pointer = os.path.join(work, ".git")
+    try:
+        if not os.path.isfile(pointer):
+            return set()
+        with open(pointer, encoding="utf-8") as f:
+            text = f.read(4096).strip()
+    except (OSError, UnicodeDecodeError):
+        return set()
+    if not text.startswith("gitdir: "):
+        return set()
+    common = _real(os.path.join(rt, ".git"))
+    admin = _real(os.path.join(work, text[len("gitdir: "):]))
+    if not _inside(admin, os.path.join(common, "worktrees")) or admin == os.path.join(common, "worktrees"):
+        return set()
+    return {admin} | {os.path.join(common, n) for n in _GIT_READS}
+
+
 def run_paths(command: str, workdir: str, root: str, tmp: str, home: str | None, python: str, source: str,
               config_dir: str | None = None, system_read=None) -> tuple:
     """(read paths, write paths) for one helper run, the paths that exist, sorted. Read and execute: the system folders, the folders
@@ -226,6 +250,7 @@ def run_paths(command: str, workdir: str, root: str, tmp: str, home: str | None,
     # a read path that holds the root is dropped (the command's folders can reach up to a test or install folder that does): the helper
     # then fails where it needs it, which is loud, and the root is not readable
     reads = {p for p in reads if p != "/" and os.path.exists(p) and not _inside(rt, p)}
+    reads |= {p for p in git_reads(work, rt) if os.path.exists(p)}  # inside the root, read only, never written (Q-r4)
     writes = {p for p in writes if os.path.exists(p)}
     return sorted(reads), sorted(writes)
 

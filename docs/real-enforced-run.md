@@ -63,6 +63,7 @@ that follows says which of these it covers.
 
 ## Decisions log
 
+- 2026-12-08 (owner, Q-r4, option A): a confined helper in a task worktree may read the root's `.git` (objects, refs, HEAD, packed-refs, config, info and its own worktree folder; never hooks) and never write it; the supervisor commits the builder's work (`umwayi/goalcommit.py`). Built with the profile fixes for git.
 - 2026-11-25 (owner, 11:07, through the guide G-0050): build macOS Seatbelt behind a refusal that fails closed, not a Linux VM on the Mac.
 - 2026-11-25 (this note): the order is this note, the tests-only `/proc` fix, Seatbelt behind a refusal (owner stop, with the Mac check named in
   the pull request), then the run on Claude Code, then OpenCode, then Muse after M2.
