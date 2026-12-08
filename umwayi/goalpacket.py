@@ -647,12 +647,34 @@ def parse_verdict(text, nonce, count):
     return Parsed(True, tuple(seen[n] for n in sorted(seen)), "", r.raw)
 
 
+CHECK_VERDICTS = ("accept", "reject", "unclear")
+# G-0014: why the guide's check answer is what it is, in fixed words. The guide's reason text is never stored or shown.
+CHECK_WHYS = ("checks", "scope", "tests", "evidence", "diff", "other")
+MAX_WHY_CHECKS = 8  # the check numbers one answer may name
+CHECK_NUMBER_MAX = 20  # a check number the answer names is 1 to this
+
+
+def _why_checks_ok(checks):
+    return (isinstance(checks, list) and len(checks) <= MAX_WHY_CHECKS
+            and all(_int(n) and 1 <= n <= CHECK_NUMBER_MAX for n in checks) and len(set(checks)) == len(checks))
+
+
 def parse_check(text, nonce):
-    """The guide's check answer: `UMWAYI-CHECK NONCE {"verdict": ..., "reason": ...}` (W9.R8.6). value: (verdict, reason)."""
+    """The guide's check answer (W9.R8.6, G-0014): `UMWAYI-CHECK NONCE {"verdict": ..., "reason": ..., "why": ...,
+    "checks": [...]}`. `why` (one of CHECK_WHYS) and `checks` (up to 8 numbers 1 to 20, no repeats) may each be left
+    out, so an answer of the earlier shape parses as before. value: (verdict, reason, why or None, sorted check numbers)."""
     r = parse_result_line(text, "UMWAYI-CHECK", nonce, MAX_CHECK_BYTES)
     if not r.ok:
         return r
     v = r.value
-    if set(v) != {"verdict", "reason"} or v["verdict"] not in ("accept", "reject", "unclear") or not _evidence_ok(v["reason"]):
+    if not {"verdict", "reason"} <= set(v) <= {"verdict", "reason", "why", "checks"}:
         return _fail("shape")
-    return Parsed(True, (v["verdict"], v["reason"]), "", r.raw)
+    if v["verdict"] not in CHECK_VERDICTS or not _evidence_ok(v["reason"]):
+        return _fail("shape")
+    why = v.get("why")
+    if "why" in v and why not in CHECK_WHYS:
+        return _fail("shape")
+    checks = v.get("checks", [])
+    if not _why_checks_ok(checks):
+        return _fail("shape")
+    return Parsed(True, (v["verdict"], v["reason"], why, tuple(sorted(checks))), "", r.raw)

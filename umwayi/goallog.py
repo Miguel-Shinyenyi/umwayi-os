@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from umwayi.errors import UmwayiError
+from umwayi.goalpacket import CHECK_NUMBER_MAX, CHECK_VERDICTS, CHECK_WHYS, MAX_WHY_CHECKS
 
 MAX_LINE = 4096
 MAX_LOG = 8 * 1024 * 1024
@@ -53,6 +54,18 @@ def _hex(rx):
     return lambda v: isinstance(v, str) and bool(rx.fullmatch(v))
 
 
+NO_WHY = "none"  # G-0014: the why of a guide_check event when the guide gave none
+
+
+def _guide_why(v):
+    return v == NO_WHY or v in CHECK_WHYS
+
+
+def _guide_checks(v):
+    return (isinstance(v, list) and len(v) <= MAX_WHY_CHECKS
+            and all(_int(n) and 1 <= n <= CHECK_NUMBER_MAX for n in v) and len(set(v)) == len(v))
+
+
 # kind -> ({key: check}, real). A `fingerprint` is real only when it changed; the others by kind (W9.R11.2).
 KINDS = {
     "state": ({"from": _word, "to": _word, "reason": _word, "recovered": _bool}, True),
@@ -70,6 +83,20 @@ KINDS = {
     "poll": ({}, False),
     "waiting": ({"left_s": _int}, False),
 }
+# Kinds added after the table above, in the same (spec, real) form. The reader and the writer accept KINDS and these.
+ADDED_KINDS = {
+    # G-0014: the guide's check answer in fixed words only: the verdict, the why word and the check numbers, never its reason
+    "guide_check": ({"verdict": lambda v: v in CHECK_VERDICTS, "why": _guide_why, "checks": _guide_checks}, True),
+}
+
+
+def kind_spec(kind):
+    """The (spec, real) of a kind of KINDS or ADDED_KINDS, read from the tables at each call, or None for any other value."""
+    if not isinstance(kind, str):
+        return None
+    return KINDS.get(kind) or ADDED_KINDS.get(kind)
+
+
 FSYNC_KINDS = ("state", "stopped")
 
 
@@ -105,14 +132,14 @@ def _shape_ok(obj):
 
 
 def _data_ok(kind, data):
-    spec = KINDS[kind][0]
+    spec = kind_spec(kind)[0]
     return set(data) == set(spec) and all(check(data[k]) for k, check in spec.items())
 
 
 def valid_event(obj):
     """True if `obj` is a whole, well formed event with a correct crc. Total: any value gives True or False."""
     try:
-        if not _shape_ok(obj) or obj["kind"] not in KINDS or not _data_ok(obj["kind"], obj["data"]):
+        if not _shape_ok(obj) or kind_spec(obj["kind"]) is None or not _data_ok(obj["kind"], obj["data"]):
             return False
         return obj["crc"] == _crc(obj["n"], obj["at"], obj["kind"], obj["data"])
     except Exception:
@@ -125,13 +152,13 @@ def is_real(event):
         return False
     if event["kind"] == "fingerprint":
         return bool(event["data"]["changed"])
-    return KINDS[event["kind"]][1]
+    return kind_spec(event["kind"])[1]
 
 
 def make_line(n, at, kind, data):
     """One event as bytes with its newline. A value that would not read back as valid is a ValueError."""
     obj = {"n": n, "at": at, "kind": kind, "data": data, "crc": ""}
-    if not (_int(n) and n >= 1 and _real_time(at) and kind in KINDS and isinstance(data, dict) and _data_ok(kind, data)):
+    if not (_int(n) and n >= 1 and _real_time(at) and kind_spec(kind) is not None and isinstance(data, dict) and _data_ok(kind, data)):
         raise ValueError("not a valid event")
     obj["crc"] = _crc(n, at, kind, data)
     line = json.dumps(obj, separators=(",", ":"), ensure_ascii=True).encode("ascii") + b"\n"
@@ -175,7 +202,7 @@ def _classify(line, last_n):
         return None, "json"
     if not _shape_ok(obj):
         return None, "shape"
-    if obj["kind"] not in KINDS:
+    if kind_spec(obj["kind"]) is None:
         return None, "kind"
     if not _data_ok(obj["kind"], obj["data"]):
         return None, "shape"
