@@ -882,6 +882,11 @@ class _Run:
         new, reason = gp.reason_for(cause)
         if new == "failed":  # W55a: the fixed cause word goes into the failed entry (a word, never content)
             kw.setdefault("facts", [("cause", {"word": cause})])
+        if new == "needs owner":  # G-0013: the cause word goes into a needs owner entry too; the other facts (blocked) stay
+            facts = list(kw.get("facts") or [])
+            if not any(name == "cause" for name, _d in facts):
+                facts.append(("cause", {"word": cause}))
+            kw["facts"] = facts
         self.discard_unused_worktree()
         self.keep_work(kw)
         self.move(new, reason, **kw)

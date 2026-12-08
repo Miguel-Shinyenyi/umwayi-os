@@ -452,6 +452,10 @@
    "seconds": 19.5,
    "shard": 2
   },
+  "tests/goal/test_unclear_reason.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/goal/test_verdict.py": {
    "seconds": 0.2,
    "shard": 1
@@ -522,7 +526,7 @@
   },
   "tests/test_allowed_next.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/test_archive.py": {
    "seconds": 3.9,
@@ -542,7 +546,7 @@
   },
   "tests/test_broker.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/test_builder_rules.py": {
    "seconds": 20.8,
@@ -554,11 +558,11 @@
   },
   "tests/test_bypass_paths.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/test_channel.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/test_check_log.py": {
    "seconds": 1.9,
@@ -570,7 +574,7 @@
   },
   "tests/test_ci_draft.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/test_ci_map.py": {
    "seconds": 7.5,
@@ -598,7 +602,7 @@
   },
   "tests/test_confine.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/test_docs.py": {
    "seconds": 1.6,
@@ -606,7 +610,7 @@
   },
   "tests/test_election_clock_utc.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/test_elections.py": {
    "seconds": 13.4,
@@ -641,6 +645,14 @@
    "shard": 3
   },
   "tests/test_goal_rules.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
+  "tests/test_goalmerge.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
+  "tests/test_goalpr.py": {
    "seconds": 19.5,
    "shard": 1
   },

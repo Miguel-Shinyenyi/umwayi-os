@@ -290,6 +290,8 @@ class GuardTests(unittest.TestCase):
         for path in self.modules():
             if path.name == "goalgit.py":
                 continue  # the only place git is started (W9.6b); it is checked by its own tests
+            if path.name == "goalpr.py":
+                continue  # the only place gh is started (B4 of G-0149, a draft pull request); tests/test_goalpr.py checks it
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Call):
