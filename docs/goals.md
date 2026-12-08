@@ -94,11 +94,22 @@ umwayi goal fix G-0007 T-02 --read
 umwayi goal docs build | check
 ```
 
-Exit codes: 0 done, 2 No or an unexpected error, 3 Ask me first, 64 usage; never 1. `publish`: 0 pushed (no pull request is opened), 2 a No rule or a refused or failed push, 3 Ask me first or the kill switch, 64 a bad goal id, task id or repo, or a missing `--repo`. `fix --read`: 0 the fix packet was printed, 2 a task that is not failed or needs owner, or a record that cannot be read, 64 usage (a missing `--read` too); it writes nothing. `approve`, `answer` and `merged` need a terminal. `run` does the next task whose turn has come and returns: the next task starts only after the owner merged the one before it.
+Exit codes: 0 done, 2 No or an unexpected error, 3 Ask me first, 64 usage; never 1. `publish`: 0 pushed (no pull request is opened), 2 a No rule or a refused or failed push, 3 Ask me first or the kill switch, 64 a bad goal id, task id or repo, or a missing `--repo`. `fix --read`: 0 the fix packet was printed, 2 a task that is not failed or needs owner, or a record that cannot be read, 64 usage (a missing `--read` too); it writes nothing. `approve`, `answer` and `merged` need a terminal. `run` does the next task whose turn has come and returns: the next task starts once every task before it is merged or in review (see [Stacked tasks](#stacked-tasks-g-0037)).
 
 ### One task, one worktree
 
-A core rule (the owner, Nov 12), not an option. For each task umwayi makes a git worktree and a branch `umwayi/g-0007-t-02` from the local `main` as it is at that moment, in a fixed folder next to the umwayi root (`umwayi-os-worktrees/g-0007-t-02`), and runs the builder, then the tester, then the guide's check in it, each as a fresh `agent run ... --workdir PATH`. `--workdir` accepts only a path umwayi made. The owner's own working copy is never touched. The guide's planning run has a worktree of its own. A start is stopped by a leftover or dirty worktree (and by a local `main` that is behind `origin/main`, as far as the last fetch shows). A worktree is removed only after the owner's merged, never with force, and the branch is kept. Failed and stopped tasks keep theirs until you remove them with `git worktree remove`. At most eight exist under the root.
+A core rule (the owner, Nov 12), not an option. For each task umwayi makes a git worktree and a branch `umwayi/g-0007-t-02` from its base (the local `main` as it is at that moment, or the branch tip of an earlier task in review, see [Stacked tasks](#stacked-tasks-g-0037)), in a fixed folder next to the umwayi root (`umwayi-os-worktrees/g-0007-t-02`), and runs the builder, then the tester, then the guide's check in it, each as a fresh `agent run ... --workdir PATH`. `--workdir` accepts only a path umwayi made. The owner's own working copy is never touched. The guide's planning run has a worktree of its own. A start is stopped by a leftover or dirty worktree (and by a local `main` that is behind `origin/main`, as far as the last fetch shows). A worktree is removed only after the owner's merged, never with force, and the branch is kept. Failed and stopped tasks keep theirs until you remove them with `git worktree remove`. At most eight exist under the root.
+
+### Stacked tasks (G-0037)
+
+A queued task no longer waits for the owner to merge the task before it. `goal run` starts the first queued task of a goal when every earlier task (a dropped one is skipped) is `merged` or `in review`. An earlier task that is `queued`, `running`, `needs owner`, `failed` or `stopped` still holds it queued: `goal run` reports that task and starts nothing, and a direct start is refused with the word `order`.
+
+The rule for choosing the base (`stack_base_task` and `step_worktree_preconditions` in `umwayi/goalrun.py`):
+
+- **Every earlier task merged:** the base is the local `main`, as before.
+- **One or more earlier tasks in review:** the base is the tip of the task branch (`umwayi/g-0007-t-01`) of the latest earlier task in review, read from git at the start. The new task's branch and worktree start at that commit, so it builds on work the owner has not merged yet. A branch that cannot be read is `needs owner` (`config`), and nothing is made.
+
+The start entry and the task file record that base, and the scope check counts only the files changed after it: the files of the earlier task are not counted against the later one. The `stale` and `leftover` checks of `main` still run first. When the owner merges the later branch, the earlier task is seen as merged too, because its tip is an ancestor of `main`. If the owner changes an earlier branch after a later task started on it, the later branch does not follow: that is the owner's to merge or rebase.
 
 ### The task packet
 
@@ -152,6 +163,7 @@ Newest first. Each row names where it was decided.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-09 | Stacked tasks: a queued task may start when every earlier task of its goal is merged or in review; its base is then the branch tip of the latest earlier task in review instead of `main` ([Stacked tasks](#stacked-tasks-g-0037)). | G-0037 T-01: waiting for each merge left the goal idle while a task sat in review. |
 | 2026-12-08 | Auto publish: `goal run` publishes every task that reached review (push and a draft pull request) with no command, behind the same `goal_publish` rule, only for a GitHub origin, once per task. | Owner (chat): umwayi-os auto publishes, not by command every time; it helps self building. |
 | 2026-12-08 | umwayi-os tests run on a Modal Linux container with `modal run deploy/modal_app.py --suite NAME` ([the Modal page](modal-deploy.md)): smoke, the goal suite with fake helpers, Landlock. A real goal on Modal is not built. | Owner (G-0170): test long goals in the cloud, on free credits. |
 | 2026-12-08 | A design note for the self-build fix loop, nothing built: a read only failure reader that turns a failure into a fix packet of names, then fix tries under the gate and the budget, at most 3 failed tries and then the owner ([the fix loop note](goal-fix-loop-design.md)). The W9 no-retry rule stays until part 2 is built. | Owner (G-0149, S2; plan of 2026-12-07: 3 failed fix tries, then the owner). |

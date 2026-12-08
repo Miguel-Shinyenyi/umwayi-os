@@ -2402,7 +2402,14 @@ commands" and to that test, then decide whether to merge the two lists.
 
 `FIX_TRY_RESULTS` lives in both `umwayi/goallog.py` and `umwayi/goalfix.py`. `goallog` cannot import `goalfix`, because `goalfix` imports `goallog`. `goalfix.py` was outside the scope of G-0036 T-01, so it still has its own copy. A test in `tests/goal/test_fix_transitions.py` fails if the two lists drift apart. A later task can make `goalfix` read the list from `goallog`.
 
-### 356. The tester and the check are told the builder's own diff, but nothing forces them to use it
+### 356. A stacked task does not follow later changes to the branch it was stacked on
+
+A task that starts while an earlier task is in review takes the tip of that task's branch as its base, once, at its start.
+If the earlier branch changes afterwards (a fix try, or the owner's own commit), the later branch keeps the old tip, and
+the owner merges or rebases it. If the owner merges the later branch first, the earlier task is seen as merged too,
+because its tip is then on `main`; a squash merge is not seen, as before.
+
+### 357. The tester and the check are told the builder's own diff, but nothing forces them to use it
 
 G-0043 names the builder's own diff (BASE to the builder's tip, before the merge step) in the tester and check prompts.
 It is guidance, not enforcement: a helper can still run git diff against main or the merged tip, and then see the files
