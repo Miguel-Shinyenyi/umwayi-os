@@ -65,7 +65,7 @@ REASONS = {
     "failed": ("builder", "outcome", "scope", "tests", "rejected", "stalled", "looping", "budget", "timeout", "readonly",
                "tester", "check"),
     "stopped": ("kill", "owner", "log", "signal", "unanswered", "supervisor"),
-    "needs owner": ("ask", "unclear", "busy", "dirty", "leftover", "stale", "config"),
+    "needs owner": ("ask", "unclear", "busy", "dirty", "leftover", "stale", "config", "fix_cap"),
 }
 
 # One cause, one (state, reason). `reason_for` is the only function that chooses a reason word (W9.R6.2).
@@ -124,6 +124,7 @@ CAUSES = {
     "agent_cannot_be_gated": ("needs owner", "config"),
     "worktree_not_made": ("needs owner", "config"),
     "agent_exit_64": ("needs owner", "config"),
+    "fix_cap": ("needs owner", "fix_cap"),  # G-0033: the third failed fix try of a task (docs/goal-fix-loop-design.md)
     # the other moves
     "owner_answered_yes": ("queued", "answered"),
     "plan_approved": ("queued", "approved"),

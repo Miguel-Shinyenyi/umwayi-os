@@ -2371,3 +2371,11 @@ These are facts of the code of this change.
 - The Modal API calls (`Image.debian_slim`, `add_local_dir` with `ignore`, `Volume.from_name`, `App.function`) are written from Modal's documented interface and are not checked by a test; a Modal release can change them.
 - Modal containers run under gVisor; Landlock may be missing there, and the `landlock` suite may fail or skip for that reason alone.
 - Modal spend is not counted by umwayi's budget governor; each run is bounded by its 30 minute timeout and one CPU.
+
+## Goals
+
+### 352. Fix try events cannot be written or read from a real event log yet
+
+`umwayi/goalfix.py` counts the tries of a task from `fix_try` events with the data `{"try_n": N, "result": "failed"}` or `"passed"`. `umwayi/goallog.py` does not list `fix_try` in `KINDS` or `ADDED_KINDS`, so the writer refuses such an event and the reader skips it with the reason `kind`. Until a later task adds the kind to `goallog.ADDED_KINDS`, `read_fix` on a real goal folder always sees try 1, and the cap applies only to events passed to `fix_packet` directly.
+
+Two older tests assert the behavior this task changed and now fail: `tests/goal/test_goalfix.py` (`test_a_task_that_is_neither_failed_nor_needs_owner_is_refused`, the `in review` case) and `tests/goal/test_packet.py` (`test_reasons_are_a_closed_list_per_state`, which lacks `fix_cap`). Both files were outside this task's scope.
