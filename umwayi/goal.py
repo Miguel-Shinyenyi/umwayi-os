@@ -834,6 +834,27 @@ def _unclear_line(cause, events):
     return "Unclear checks: " + (", ".join(str(n) for n in numbers) if numbers else "none recorded")
 
 
+GUIDE_CAUSES = ("guide_unclear", "guide_rejected")  # the causes that show the guide's why line (G-0014)
+
+
+def _guide_line(cause, events):
+    """`Guide: unclear (why: tests; checks 2, 5)` for a task whose cause is the guide's unclear or reject, from the last
+    guide_check event after the last check run, else None. Fixed words and numbers only, never the guide's reason."""
+    if cause not in GUIDE_CAUSES:
+        return None
+    found = None
+    for e in events:
+        if e["kind"] == "started" and e["data"].get("role") == "check":
+            found = None
+        elif e["kind"] == "guide_check":
+            found = e["data"]
+    if not found or found.get("verdict") not in ("unclear", "reject"):
+        return None
+    why = found.get("why") if found.get("why") in gp.CHECK_WHYS else goallog.NO_WHY
+    numbers = sorted(n for n in found.get("checks") or () if isinstance(n, int) and not isinstance(n, bool))
+    return f"Guide: {found['verdict']} (why: {why}" + (f"; checks {', '.join(str(n) for n in numbers)}" if numbers else "") + ")"
+
+
 def _causes(ctx):
     """{(goal, task): the cause word of its failed or needs owner entry} from the tamper checked logbook (W55a, G-0013).
     A logbook that cannot be read gives none: the cause is shown only when the record holds it."""
@@ -870,7 +891,10 @@ def _task_lines(ctx, goal, g, t, supervisor_alive):
     unclear = _unclear_line(cause, events)
     if unclear:
         out.append("  " + unclear)
-    real = [e for e in events if goallog.is_real(e)]
+    guide = _guide_line(cause, events)
+    if guide:
+        out.append("  " + guide)
+    real =[e for e in events if goallog.is_real(e)]
     if real:
         last = real[-1]
         age = _age(ctx, _at(last))
@@ -945,6 +969,9 @@ def report_lines(ctx, goal):
         unclear = _unclear_line(cause, events)
         if unclear:
             lines.append("- " + unclear)
+        guide = _guide_line(cause, events)
+        if guide:
+            lines.append("- " + guide)
         if t["state"] == "needs owner" and t.get(gs.BLOCKED_KEY):
             lines.append(f"- Blocked: {gs.block_sentence(t[gs.BLOCKED_KEY])}")
         lines += [f"- Check {i}: {c}" for i, c in enumerate(p.checks, 1)]

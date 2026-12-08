@@ -399,7 +399,10 @@ def check_prompt(packet, branch, tip, nfiles, verdicts, nonce, own=(), mode="", 
     for (n, verdict, evidence), check in zip(verdicts, packet.checks):
         lines.append(f"{n}. {check} -> {verdict}: {evidence}")
     lines += [*own_files_line(own), "Answer accept, reject or unclear.",
-              'Print exactly one last line: UMWAYI-CHECK <nonce> {"verdict":"accept","reason":"..."}',
+              "Say why with one why word: " + ", ".join(gp.CHECK_WHYS) + ". Name the numbers of the acceptance checks your "
+              f"answer is about, up to {gp.MAX_WHY_CHECKS} check numbers, or [] if it is about none.",
+              'Print exactly one last line: UMWAYI-CHECK <nonce> {"verdict":"accept","reason":"...","why":"checks",'
+              '"checks":[]} with your verdict, your why word and your check numbers, such as "why":"tests","checks":[2,5].',
               "Nonce: " + nonce]
     return "\n".join(lines) + "\n"
 
@@ -1518,7 +1521,9 @@ class _Run:
         parsed = gp.parse_check(res.reader.tagged_text(), nonce)
         if not parsed.ok:
             self.finish("result_unparsed")
-        verdict = parsed.value[0]
+        verdict, _reason, why, numbers = parsed.value
+        # G-0014: one event of fixed words: the verdict, the why word and the check numbers. Never the reason text.
+        self.record_event("guide_check", {"verdict": verdict, "why": why or goallog.NO_WHY, "checks": list(numbers)})
         if verdict == "reject":
             self.finish("guide_rejected")
         if verdict != "accept":
