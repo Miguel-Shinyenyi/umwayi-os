@@ -33,13 +33,14 @@ Option 1, as a small chain of pull requests, each an owner stop: (a) the `goal_p
 
 ## Decisions log
 
+- 2026-12-08 (owner, at the terminal, Q-p4): `gh auth switch --user Miguel-Shinyenyi`, so the publish of umwayi-os signs in as the repo owner's account.
 - 2026-12-08 (G-0016, the first goal in review on a real remote): a real push cannot sign in under the clean git environment; the fix is designed above (Sign-in for a real push) and waits for Q-p4. G-0016 was landed by hand meanwhile.
 - 2026-11-26 (owner, in chat): umwayi-os should push and open the pull request on its own. Not yet decided: which option, and the rule that allows it.
 - 2026-12-08 (owner, G-0149, blocker B4): umwayi-os opens the pull request itself after goal publish, with the three part text and the built-by header and trailer; the owner keeps the merge word. Built: option 1 part (c), `umwayi/goalpr.py`, as a draft, behind the same `goal_publish` rule, only for an `origin` on GitHub, with the owner's `gh` login (Q-p2: yes, through `gh` only). Q-p3 stays: the task must be in review, so the guide has accepted it.
 
 ## Open questions
 
-- **Q-p4.** Which GitHub account does umwayi push and open pull requests as? Recommendation: the owner makes the repo owner's account the active `gh` account (`gh auth switch --user OWNER`) once, at the owner's terminal; or, per Q-g2 of the GitHub access note, a fine grained token limited to the repos that opt in. umwayi never chooses or switches the account.
+- **Q-p4.** Answered 2026-12-08: the repo owner's account, made active by the owner in `gh`. Which GitHub account does umwayi push and open pull requests as? Recommendation: the owner makes the repo owner's account the active `gh` account (`gh auth switch --user OWNER`) once, at the owner's terminal; or, per Q-g2 of the GitHub access note, a fine grained token limited to the repos that opt in. umwayi never chooses or switches the account.
 - **Q-p1.** Option 1 or 2? Recommendation: option 1 with a Yes rule per repo that the owner writes by hand.
 - **Q-p2.** May umwayi use the owner's `gh` login for the push? Recommendation: yes, through the `gh` command only; umwayi never reads, copies or logs a token.
 - **Q-p3.** Should a task be published before the guide's check says accept? Recommendation: no, only after accept, so an unreviewed build is not public.
