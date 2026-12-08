@@ -788,8 +788,8 @@
       "path": [
         "goal"
       ],
-      "help": "goal orchestration (W9): start, show, approve, run, status, answer, merged, stop, report, publish, docs, guard; exit 0, 2, 3 or 64, never 1",
-      "line": "goal orchestration (W9): start, show, approve, run, status, answer, merged, stop, report, publish, docs, guard",
+      "help": "goal orchestration (W9): start, show, approve, run, status, answer, merged, stop, report, publish, fix, docs, guard; exit 0, 2, 3 or 64, never 1",
+      "line": "goal orchestration (W9): start, show, approve, run, status, answer, merged, stop, report, publish, fix, docs, guard",
       "children": [
         {
           "name": "docs",
@@ -932,6 +932,16 @@
           ],
           "help": "push the branch of a task in review to origin, after the rules say Yes for goal_publish on this repo; opens no pull request; 0, 2, 3 or 64",
           "line": "push the branch of a task in review to origin, after the rules say Yes for goal_publish on this repo",
+          "children": []
+        },
+        {
+          "name": "fix",
+          "path": [
+            "goal",
+            "fix"
+          ],
+          "help": "print the try 1 fix packet of a failed or needs-owner task (G-0017); writes nothing; 0, 2 or 64",
+          "line": "print the try 1 fix packet of a failed or needs-owner task (G-0017)",
           "children": []
         },
         {

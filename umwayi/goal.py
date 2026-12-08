@@ -1,5 +1,6 @@
 """Goal orchestration (W9.8): the `umwayi goal` commands start, show, approve, run, status, answer, merged, stop, report,
-and publish (goal publish step 3: it calls `umwayi/goalpush.py`, the one place that pushes).
+publish (goal publish step 3: it calls `umwayi/goalpush.py`, the one place that pushes) and fix --read (G-0017: it
+prints the try 1 fix packet of `umwayi/goalfix.py` and writes nothing).
 
 The commands are thin. They read the arguments, check the terminal for the owner commands, call the guard of W19.1,
 and then call `umwayi/goalstate.py` (the records) and `umwayi/goalrun.py` (the supervisor, the only code that starts a
@@ -17,7 +18,9 @@ Exit codes (W9.R3.2), never 1:
   publish                    0 the task branch was pushed (no pull request is opened); 2 No (a No rule, a task not in
                              review, a moved branch, another origin, a refused or failed push, an entry not written);
                              3 Ask me first (no Yes rule, an Ask me first rule, the kill switch on or unknown)
-  any                        64 usage or a config error (publish: a bad goal id, task id or repo, a missing --repo)
+  fix --read                 0 printed; 2 a task that is not failed or needs owner, a record that cannot be read, no
+                             such goal; nothing is written in any case
+  any                      64 usage or a config error (publish: a bad goal id, task id or repo, a missing --repo)
 A command with both a 2 and a 3 reason gives 2. A crash is 2 and prints no exception text.
 
 Time: `time.time()` is read once per command and passed in; the date of an entry is the election clock (the latest of
@@ -35,7 +38,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from umwayi import agents, enforce, fsutil, goalbudget, goaldocs, goalgit as gg, goallog, goalpacket as gp, goalrun as gr, goalstate as gs
-from umwayi import goalpropose as gpr
+from umwayi import goalfix, goalpropose as gpr
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
@@ -1059,10 +1062,50 @@ def report(ctx, goal):
     return OK
 
 
+# ----------------------------------------------------------------------------------------------- fix (read only)
+
+
+FIX_READ_ONLY = "Read only: nothing was written, no helper was started and no state changed."
+
+
+def fix(ctx, goal, task):
+    """`goal fix G T --read`: print the try 1 fix packet of a failed or needs-owner task (umwayi/goalfix.py). Read only:
+    no lock, no write, no process. 0 printed; 2 a task in another state or a record that cannot be read; 64 usage.
+    Only fixed words, numbers and the packet are printed, never log text, a diff or helper output."""
+    _need_goal(goal)
+    _need_task(task)
+    _exists(ctx, goal)
+    try:
+        out = goalfix.read_fix(ctx.root, goal, task, try_n=1)
+    except ValueError as e:
+        if str(e) == "state":
+            raise Refused(f"Task {task} of goal {goal} is not failed or needs owner, so it has no fix packet. "
+                          "Nothing changed.") from None
+        raise Refused(f"The record of task {task} of goal {goal} is not one a fix packet can be made from. "
+                      "Nothing changed.") from None
+    except gs.GoalError as e:
+        raise Refused(f"The record of task {task} of goal {goal} cannot be read ({str(e).rstrip('.')}). "
+                      "Nothing changed.") from None
+    p, f = out["packet"], out["fix"]
+    ctx.say(f"Fix of task {task} of goal {goal}, try {f['try_n']} of {goalfix.MAX_TRIES}.",
+            f"State: {f['state']} (reason: {f['reason']}).",
+            f"Branch: {f['branch'] or '(none)'}, tip {f['tip'][:12] or '(none)'}.",
+            "Failed checks: " + (", ".join(str(n) for n in f["checks"]) or "none recorded") + ".",
+            f"Goal: {p['goal']}")
+    for i, c in enumerate(p["checks"], 1):
+        ctx.say(f"Check {i}: {c}")
+    ctx.say("Files: " + (", ".join(p["files"]) or "(none)"),
+            "Context: " + (", ".join(p["context"]) or "(none)"),
+            f"Size {p['size']} min, model {p['model'] or '(blank)'}, effort {p['effort'] or '(blank)'}, "
+            f"budget {p['budget_uu'] if p['budget_uu'] is not None else '(blank)'} UU.",
+            FIX_READ_ONLY)
+    return OK
+
+
 # ----------------------------------------------------------------------------------------------- the dispatcher
 
 
-COMMANDS = ("start", "show", "approve", "run", "status", "answer", "merged", "stop", "report", "publish")
+COMMANDS = ("start", "show", "approve", "run", "status", "answer", "merged", "stop", "report", "publish", "fix")
 
 
 # ----------------------------------------------------------------------------------------------- publish
@@ -1392,6 +1435,10 @@ def dispatch(ctx, args):
             return goal_map(ctx)
         if c == "publish":
             return publish(ctx, args.goal, args.task, args.repo)
+        if c == "fix":
+            if getattr(args, "read", False) is not True:
+                raise UsageError("goal fix: --read is needed (only the read of the fix packet is built)")
+            return fix(ctx, args.goal, args.task)
         raise UsageError("goal: unknown command")
     except (UsageError, ConfigError, guidance.GuidanceError) as e:
         ctx.warn(f"umwayi: error: {e}")
