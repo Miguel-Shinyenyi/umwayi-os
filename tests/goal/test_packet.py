@@ -327,7 +327,7 @@ class StateTableTests(unittest.TestCase):
         failed = {"builder", "outcome", "scope", "tests", "rejected", "stalled", "looping", "budget", "timeout", "readonly",
                   "tester", "check"}
         stopped = {"kill", "owner", "log", "signal", "unanswered", "supervisor"}
-        needs = {"ask", "unclear", "busy", "dirty", "leftover", "stale", "config"}
+        needs = {"ask", "unclear", "busy", "dirty", "leftover", "stale", "config", "fix_cap"}  # fix_cap: G-0033 T-01
         self.assertEqual(set(gp.REASONS["failed"]), failed)
         self.assertEqual(set(gp.REASONS["stopped"]), stopped)
         self.assertEqual(set(gp.REASONS["needs owner"]), needs)

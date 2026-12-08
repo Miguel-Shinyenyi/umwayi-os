@@ -1,8 +1,15 @@
 """The self-build fix loop, part 1: the failure reader (docs/goal-fix-loop-design.md).
 
-A goal task that failed or needs the owner becomes a fix packet: the task's own packet with one change, its goal
-sentence is the fixed fix sentence, and a fix part of fixed words and numbers. Nothing here starts a helper, writes a
-file or touches git. `fix_packet` is pure. `read_fix` only reads the task file and the task's event log.
+A goal task that failed, needs the owner or is in review becomes a fix packet: the task's own packet with one change,
+its goal sentence is the fixed fix sentence, and a fix part of fixed words and numbers. Nothing here starts a helper,
+writes a file or touches git. `fix_packet` is pure. `read_fix` only reads the task file and the task's event log.
+
+A task in review can be fixed only when its record holds a valid branch and tip: the fix works on that branch. A task
+that needs the owner with the reason `fix_cap` gets no fix packet: the owner decides.
+
+The try number is read from the task's fix try events: `fix_try` events with the data {"try_n": N, "result": WORD},
+where WORD is `failed` or `passed`. The try of a task is its failed tries plus 1, so a task with no such events is on
+try 1. A task with MAX_TRIES failed tries is refused with the cause `fix_cap`.
 
 The fix part holds the try number, the state and the reason word of the task, its branch and tip, and the numbers of
 the checks the tester called fail or unclear in its last run. Never log text, a diff, evidence or helper output.
@@ -16,8 +23,12 @@ import re
 from umwayi import fsutil, goallog, goalpacket as gp, goalstate as gs
 
 MAX_TRIES = 3
-FIX_STATES = ("failed", "needs owner")
+FIX_STATES = ("failed", "needs owner", "in review")
 FIX_VERDICTS = ("fail", "unclear")
+FIX_TRY_KIND = "fix_try"
+FIX_TRY_RESULTS = ("failed", "passed")
+CAP_CAUSE = "fix_cap"
+COUNTED = object()  # the default try: read from the task's fix try events
 _BRANCH = re.compile(r"^umwayi/g-\d{4,}-t-\d{2}$")
 _TIP = re.compile(r"^[0-9a-f]{8,64}$")
 
@@ -51,13 +62,34 @@ def bad_checks(events, count):
     return sorted(last)
 
 
-def fix_packet(goal, record, events=(), try_n=1):
-    """The fix packet of a failed or needs-owner task: {"packet": ..., "fix": ...}. Pure.
+def failed_tries(events):
+    """The number of failed fix tries of a task: its `fix_try` events whose result is `failed`. Only events of the
+    fixed shape count; any other event or a bad one is left out."""
+    count = 0
+    for e in events or ():
+        if not isinstance(e, dict) or e.get("kind") != FIX_TRY_KIND or not isinstance(e.get("data"), dict):
+            continue
+        data = e["data"]
+        if set(data) == {"try_n", "result"} and _whole(data["try_n"]) and data["try_n"] >= 1 \
+                and data["result"] == "failed":
+            count += 1
+    return count
+
+
+def try_count(events):
+    """The try a task is on: its failed fix tries plus 1. A task with no fix try events is on try 1."""
+    return failed_tries(events) + 1
+
+
+def fix_packet(goal, record, events=(), try_n=COUNTED):
+    """The fix packet of a failed, needs-owner or in-review task: {"packet": ..., "fix": ...}. Pure.
 
     `record` is a task file as `goalstate.read_task` gives it, `events` the task's events as `goallog.read` gives them.
-    `packet` has the ten fields of the task packet; only `goal` differs, and it is the fix sentence. A task in another
-    state, a bad record or a try outside 1..MAX_TRIES is a ValueError."""
-    if not _whole(try_n) or not 1 <= try_n <= MAX_TRIES:
+    `packet` has the ten fields of the task packet; only `goal` differs, and it is the fix sentence. With `try_n` left
+    out the try is read from the events (`try_count`). A ValueError for: a task in another state, a needs-owner task
+    whose reason is `fix_cap`, a task in review without a valid branch and tip, a bad record, a try outside
+    1..MAX_TRIES, and a task with MAX_TRIES failed tries (the word `fix_cap`)."""
+    if try_n is not COUNTED and (not _whole(try_n) or not 1 <= try_n <= MAX_TRIES):
         raise ValueError("try")
     if not isinstance(record, dict):
         raise ValueError("record")
@@ -66,24 +98,32 @@ def fix_packet(goal, record, events=(), try_n=1):
         raise ValueError("state")
     if reason not in gp.REASONS[state]:
         raise ValueError("reason")
+    if reason == CAP_CAUSE:
+        raise ValueError(CAP_CAUSE)
+    if failed_tries(events) >= MAX_TRIES:
+        raise ValueError(CAP_CAUSE)
+    if try_n is COUNTED:
+        try_n = try_count(events)
     original = gp.packet_from_dict(record.get("packet"))
     if record.get("id") != original.id:
         raise ValueError("record")
+    branch, tip = record.get("branch"), record.get("tip")
+    branch = branch if isinstance(branch, str) and _BRANCH.fullmatch(branch) else ""
+    tip = tip if isinstance(tip, str) and _TIP.fullmatch(tip) else ""
+    if state == "in review" and not (branch and tip):
+        raise ValueError("branch")
     d = original.to_dict()
     d["goal"] = fix_sentence(goal, original.id)
     packet = gp.packet_from_dict(d).to_dict()
-    branch, tip = record.get("branch"), record.get("tip")
-    fix = {"try_n": try_n, "state": state, "reason": reason,
-           "branch": branch if isinstance(branch, str) and _BRANCH.fullmatch(branch) else "",
-           "tip": tip if isinstance(tip, str) and _TIP.fullmatch(tip) else "",
+    fix = {"try_n": try_n, "state": state, "reason": reason, "branch": branch, "tip": tip,
            "checks": bad_checks(events, len(original.checks))}
     return {"packet": packet, "fix": fix}
 
 
-def read_fix(root, goal, task, try_n=1):
+def read_fix(root, goal, task, try_n=COUNTED):
     """The fix packet of one task, read from its task file and event log. Read only: it writes nothing, makes no
-    folder and starts nothing. A task that cannot be read is a GoalError; one that is not failed or needs owner, or a
-    bad try, is a ValueError."""
+    folder and starts nothing. A task that cannot be read is a GoalError; one that `fix_packet` refuses is a
+    ValueError. With `try_n` left out the try is read from the event log."""
     record = gs.read_task(root, goal, task)
     path = gs.events_path(root, goal, task)
     data = b""
