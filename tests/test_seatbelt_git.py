@@ -25,6 +25,7 @@ class ProfileGitTests(unittest.TestCase):
         block = src.split('if getattr(self, "confine_tmp", None):', 1)[1].split("if enforced and self.mode != LOGIN", 1)[0]
         self.assertIn('env["GIT_CONFIG_GLOBAL"] = os.devnull', block)
         self.assertIn('env["GIT_CONFIG_NOSYSTEM"] = "1"', block)
+        self.assertIn('"GIT_CONFIG_KEY_0": "core.excludesFile", "GIT_CONFIG_VALUE_0": os.devnull', block)
 
 
 @unittest.skipUnless(sys.platform == "darwin" and sb.available() and shutil.which("git"), "a Mac with sandbox-exec and git")
@@ -39,9 +40,11 @@ class RealGitTests(unittest.TestCase):
         git = "/usr/bin/git" if os.path.exists("/usr/bin/git") else shutil.which("git")
         read = sb.SYSTEM_READ + (os.path.realpath(os.path.dirname(git)),)
         write = (os.path.realpath(work), os.path.realpath(tmp))
+        env.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.excludesFile", "GIT_CONFIG_VALUE_0": os.devnull})
         for cmd in (["init", "-q", "-b", "main"], ["status", "--short"]):
             p = subprocess.run(sb.argv(read, write, [git, "-C", os.path.realpath(work), *cmd]), env=env, capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stderr[-300:])
+            self.assertNotIn("unable to access", p.stderr)  # no warning a tester could read as a doubt
 
 
 if __name__ == "__main__":
