@@ -2328,6 +2328,15 @@ These are facts of the code of this change.
 
 `umwayi goal publish GOAL TASK --repo OWNER/NAME` does not call the guard of W19.1, does not ask for a terminal and does not take the goal lock. What stops a push is the push module itself: the kill switch, the task in review at its reviewed tip, `origin` being the repo, and a Yes rule for `goal_publish` on that repo (no rule is Ask me first). A helper that may run shell commands could run it, so the rules that deny it to a helper matter. The design note recommends that the supervisor publish after the guide accepts (option 1); this command is closer to option 2, and nothing calls it by itself yet. It opens no pull request.
 
+### 350. The push signs in with whatever account gh has active, and no real publish has run yet
+
+These are facts of the code of this change.
+
+- The credential helper is `gh auth git-credential`, so the push signs in as the account that is active in the owner's `gh`. On the owner's Mac two accounts are signed in; on 2026-12-08 the owner made the repo owner's account the active one (Q-p4 of docs/goal-publish-design.md). umwayi does not choose or switch the account, so a later switch changes who pushes.
+- No real publish to GitHub has run with this change: the tests push to a bare repo on this computer, where git asks no credential helper.
+- The helper path goes through a shell, as git runs every `!` helper. Only an absolute path of letters, digits and `._/-` is used; any other path gives no helper.
+- `HOME` is passed to the push so `gh` finds its config; `gh` can then read anything its config points at.
+
 ## Sign-in
 
 ### 347. A token login is accepted on a measured shape, with no plan word to check

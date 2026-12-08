@@ -120,6 +120,16 @@ def git_env(environ=None) -> dict:
             "GIT_ATTR_NOSYSTEM": "1"}
 
 
+def spawn_env(home: bool = False, environ=None) -> dict:
+    """`git_env`, plus `HOME` when `home` is True. Only the push of `goal publish` asks for it, so that the one credential helper
+    it names (`gh auth git-credential`) finds the owner's own `gh` config. No other name of the caller's environment is added."""
+    environ = os.environ if environ is None else environ
+    env = git_env(environ)
+    if home and environ.get("HOME", "").startswith("/"):
+        env["HOME"] = environ["HOME"]
+    return env
+
+
 def argv_for(name: str, directory: str, **params) -> list:
     """The argument list of one command. Pure. A parameter that does not match its pattern is a ValueError, and so is
     a missing, extra or unknown one. `PATH` must be given as a string; `run_git` checks it with `check_path` first."""
@@ -166,11 +176,11 @@ class GitResult:
         return t[:-1] if t.endswith("\n") else t
 
 
-def _spawn(argv: list) -> tuple:
-    """Run one argument list: no shell, a clean environment, 20 seconds, 1 MB. Returns (code, output)."""
+def _spawn(argv: list, home: bool = False) -> tuple:
+    """Run one argument list: no shell, a clean environment (with `HOME` only when `home`), 20 seconds, 1 MB. Returns (code, output)."""
     try:
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                env=git_env(), cwd=os.sep, start_new_session=True)
+                                env=spawn_env(home), cwd=os.sep, start_new_session=True)
     except OSError:
         raise GitError("git could not be started") from None
     buf = bytearray()

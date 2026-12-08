@@ -391,6 +391,14 @@ def tester_prompt(packet, branch, tip, nonce, mode="", own=(), rules=()):
     return "\n".join(lines) + "\n"
 
 
+def unparsed_facts(role, word):
+    """The facts of an answer that could not be read: the fixed word of the parser (missing, doubled, nonce, json, shape, size) and
+    whose answer it was. A word outside that list gives no fact. Never the answer's text."""
+    if role not in ("tester", "check") or word not in gp.RESULT_WORDS:
+        return []
+    return [("unparsed", {"role": role, "word": word})]
+
+
 def check_prompt(packet, branch, tip, nfiles, verdicts, nonce, own=(), mode="", rules=()):
     lines = ["You are the guide, checking a result against its packet. Change no file. The branch is " + branch +
              " at the commit " + tip[:12] + ". " + f"{nfiles} files changed, all inside the packet.",
@@ -402,7 +410,8 @@ def check_prompt(packet, branch, tip, nfiles, verdicts, nonce, own=(), mode="", 
               "Say why with one why word: " + ", ".join(gp.CHECK_WHYS) + ". Name the numbers of the acceptance checks your "
               f"answer is about, up to {gp.MAX_WHY_CHECKS} check numbers, or [] if it is about none.",
               'Print exactly one last line: UMWAYI-CHECK <nonce> {"verdict":"accept","reason":"...","why":"checks",'
-              '"checks":[]} with your verdict, your why word and your check numbers, such as "why":"tests","checks":[2,5].',
+              '"checks":[]} with your verdict, your why word and your check numbers, such as "why":"tests","checks":[2,5]. '
+              f"The reason is one line of {gp.EVIDENCE_MIN} to {gp.EVIDENCE_MAX} characters; a longer one makes the whole answer unreadable.",
               "Nonce: " + nonce]
     return "\n".join(lines) + "\n"
 
@@ -1496,7 +1505,7 @@ class _Run:
         self.after_exit(res, "tester")
         parsed = gp.parse_verdict(res.reader.tagged_text(), nonce, len(self.packet.checks))
         if not parsed.ok:
-            self.finish("result_unparsed")
+            self.finish("result_unparsed", facts=unparsed_facts("tester", parsed.word))
         for n, verdict, _evidence in parsed.value:
             self.record_event("check_result", {"n": n, "verdict": verdict})
         self.verdicts = parsed.value
@@ -1520,7 +1529,7 @@ class _Run:
         self.after_exit(res, "check")
         parsed = gp.parse_check(res.reader.tagged_text(), nonce)
         if not parsed.ok:
-            self.finish("result_unparsed")
+            self.finish("result_unparsed", facts=unparsed_facts("check", parsed.word))
         verdict, _reason, why, numbers = parsed.value
         # G-0014: one event of fixed words: the verdict, the why word and the check numbers. Never the reason text.
         self.record_event("guide_check", {"verdict": verdict, "why": why or goallog.NO_WHY, "checks": list(numbers)})
