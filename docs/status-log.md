@@ -22,6 +22,8 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-09 | 312 | The tester and the guide check now judge only the builder's own diff, taken before the merge step | python3 -m unittest tests.goal.test_own_diff_only |
+| 2026-12-09 | 311 | Stacked tasks: a queued task starts when every earlier task is merged or in review, on the branch tip of the latest one in review | python3 -B -m unittest tests.goal.test_stacked_tasks (10 tests, OK) |
 | 2026-12-09 | 310 | a failed or in review task may move to running for a fix try, causes fix_scope and no_branch, event kind fix_try | python3 -m unittest tests.goal.test_fix_transitions (12 tests, OK) |
 | 2026-12-09 | see the pull request | goalstate.change_state takes a fix try mark; under it a move must be listed in goalpacket FIX_TRANSITIONS, and its state entry ends with ", fix try" | python3 -m unittest tests.goal.test_fix_try_mark (16 tests, OK) |
 | 2026-12-08 | 309 | goalgit.make_fix makes a worktree on an existing task branch at its tip, never main, never a new branch | python3 -m unittest tests.goal.test_worktree_fix_branch tests.goal.test_worktree (115 tests, OK) |
