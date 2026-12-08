@@ -2388,3 +2388,12 @@ These are facts of the code of this change.
 `umwayi/goalfix.py` counts the tries of a task from `fix_try` events with the data `{"try_n": N, "result": "failed"}` or `"passed"`. `umwayi/goallog.py` does not list `fix_try` in `KINDS` or `ADDED_KINDS`, so the writer refuses such an event and the reader skips it with the reason `kind`. Until a later task adds the kind to `goallog.ADDED_KINDS`, `read_fix` on a real goal folder always sees try 1, and the cap applies only to events passed to `fix_packet` directly.
 
 Two older tests assert the behavior this task changed and now fail: `tests/goal/test_goalfix.py` (`test_a_task_that_is_neither_failed_nor_needs_owner_is_refused`, the `in review` case) and `tests/goal/test_packet.py` (`test_reasons_are_a_closed_list_per_state`, which lacks `fix_cap`). Both files were outside this task's scope.
+
+### 354. The fix worktree's git write sits outside the design.md list of 18
+
+`goalgit.make_fix` runs a fourth write, `git worktree add PATH BRANCH`, kept in `FIX_COMMANDS` and not in `COMMANDS`.
+This keeps the design.md list of 18 and the three writes unchanged, because `tests/goal/test_worktree.py` checks them word
+for word and this task could not change that test or design.md. A later task should add the write to design.md "The git
+commands" and to that test, then decide whether to merge the two lists.
+
+`make_fix` is not called by any command yet. The fix loop (`umwayi goal fix G T --run`) will call it.
