@@ -23,7 +23,7 @@ import os
 import sys
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
-CHECKED_ON_MAC = False  # a later pull request sets this after the owner's check on a Mac (docs/seatbelt-check.md steps)
+CHECKED_ON_MAC = True  # set 2026-12-08 after the owner's checks on his Mac: the Seatbelt check (2026-11-23) and token test two PASS (docs/seatbelt-check.md)
 SYSTEM_READ = ("/usr", "/bin", "/sbin", "/System", "/Library", "/private/etc", "/private/var/db", "/dev", "/opt")
 BAD = ('"', "\\", "\x00", "\n", "\r")
 

@@ -72,9 +72,12 @@ class ArgvTests(unittest.TestCase):
 
 
 class RefusalTests(unittest.TestCase):
-    def test_it_is_not_checked_on_a_mac_so_a_start_is_refused(self):
-        self.assertFalse(sb.CHECKED_ON_MAC)
-        with mock.patch.object(sb, "available", lambda: True), mock.patch.object(sys, "platform", "darwin"):
+    def test_the_flag_is_set_after_the_owners_check(self):
+        self.assertTrue(sb.CHECKED_ON_MAC)  # set on purpose after token test two PASS on the owner's Mac (2026-12-08)
+
+    def test_a_false_flag_still_refuses_a_start(self):  # planted fault: the refusal path stays alive
+        with mock.patch.object(sb, "available", lambda: True), mock.patch.object(sys, "platform", "darwin"), \
+                mock.patch.object(sb, "CHECKED_ON_MAC", False):
             self.assertEqual(sb.start_allowed(), (False, "platform"))
 
     def test_off_a_mac_the_reason_is_platform_and_without_the_program_unavailable(self):
@@ -91,7 +94,7 @@ class RefusalTests(unittest.TestCase):
     def test_agents_uses_seatbelt_only_behind_start_allowed_and_the_switch_is_off(self):
         agents_src = open(os.path.join(os.path.dirname(sb.__file__), "agents.py"), encoding="utf-8").read()
         self.assertLess(agents_src.index("seatbelt.start_allowed()"), agents_src.index("seatbelt.confined_argv("))
-        self.assertFalse(sb.CHECKED_ON_MAC)  # G-0050: wired, and refused until the owner's check
+        self.assertTrue(sb.CHECKED_ON_MAC)  # G-0050 wired it behind start_allowed; the owner's check set it (2026-12-08)
 
 
 class RunRefusalTests(unittest.TestCase):
@@ -99,10 +102,11 @@ class RunRefusalTests(unittest.TestCase):
 
     ARGS = ["run", "--read", "/usr", "--write", "/tmp/x", "--", "/usr/bin/true"]
 
-    def run_main(self, args, available=True):
+    def run_main(self, args, available=True, checked=False):
         import io
         err = io.StringIO()
         with mock.patch.object(sb, "available", lambda: available), mock.patch.object(sys, "stderr", err), \
+                mock.patch.object(sb, "CHECKED_ON_MAC", checked), mock.patch.object(sys, "platform", "darwin"), \
                 mock.patch.object(os, "posix_spawn", return_value=123) as spawn, mock.patch.object(os, "waitpid", return_value=(123, 0)):
             code = sb.main(args)
         return code, err.getvalue(), spawn

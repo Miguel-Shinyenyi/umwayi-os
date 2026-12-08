@@ -16,10 +16,18 @@ from umwayi import agents, confine, seatbelt
 
 
 class RefusedWhileNotCheckedTests(unittest.TestCase):
-    def test_the_switch_is_still_off(self):
-        self.assertFalse(seatbelt.CHECKED_ON_MAC)  # a pull request that flips it must change this test on purpose, after the owner's check
+    def test_the_switch_is_on_after_the_owners_check(self):
+        self.assertTrue(seatbelt.CHECKED_ON_MAC)  # flipped on purpose after token test two PASS on the owner's Mac (2026-12-08)
 
-    def test_start_is_not_allowed_and_confined_argv_refuses_with_a_fixed_reason(self):
+    def test_with_the_switch_off_start_is_not_allowed_and_confined_argv_refuses_with_a_fixed_reason(self):  # planted fault
+        with mock.patch.object(seatbelt, "CHECKED_ON_MAC", False):
+            self._refused()
+
+    def test_off_a_mac_it_is_still_refused_with_the_switch_on(self):
+        with mock.patch.object(sys, "platform", "linux"):
+            self._refused()
+
+    def _refused(self):
         ok, why = seatbelt.start_allowed()
         self.assertFalse(ok)
         with self.assertRaises(confine.ConfineRefused) as cm:
