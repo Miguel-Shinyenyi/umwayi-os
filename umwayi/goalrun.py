@@ -259,6 +259,8 @@ def planning_prompt(goal_text, nonce):
         "umwayi adds two files to every task by right: docs-parts/status-log/G-NNNN-T-NN.md and "
         "docs-parts/known-limits/G-NNNN-T-NN.md, with the goal and task numbers filled in. Do not list them in the "
         "files. Never name them in a check that says no other file changed or that only some files changed.\n"
+        "A check that runs tests names the command as python3 -m unittest followed by the module names (python3, never python), "
+        "one command with no pipe or chain: the tester may run only the commands its rules allow.\n"
         "Every context file must already exist in the repo and must not be rules.yaml, agents.yaml, units.yaml or "
         "another private file; use [] if there is none.\n"
         "Print exactly one last line: UMWAYI-PLAN <nonce> <json>, where <json> is one object "
@@ -269,6 +271,7 @@ def planning_prompt(goal_text, nonce):
 
 
 CARD_MAX_NO = 12  # the No rules named in a task card; the rest are counted
+CARD_MAX_COMMANDS = 16  # the Yes shell commands named in a task card (G-0012: a tester that was not told them guessed and was refused)
 
 
 def _rule_platforms(rule):
@@ -300,7 +303,31 @@ def rules_card(root, platform):
         lines.append(f"- No, {r.id}: {title}")
     if len(no) > CARD_MAX_NO:
         lines.append(f"- and {len(no) - CARD_MAX_NO} more No rules")
+    commands = yes_commands(mine)
+    if commands:
+        lines.append("Shell commands that a Yes rule allows here, one command per call, with no pipe, chain or redirect: "
+                     + ", ".join(commands) + ". Any other shell command is Ask me first or No, so it does not run. "
+                     "Read and search files with your own read and search tools, not with a shell command.")
     return lines
+
+
+def yes_commands(rule_list):
+    """The shell commands that the Yes rules of `rule_list` allow for `tool_bash`, as written in rules.yaml (the start of a command or the
+    whole command), trimmed, without repeats, in order, at most CARD_MAX_COMMANDS. Only printable values of up to 40 characters are named."""
+    out = []
+    for r in rule_list:
+        if r.verdict != rules.YES:
+            continue
+        types = next((m.values for m in r.matchers if m.field == "type"), ())
+        if "tool_bash" not in types:
+            continue
+        for m in r.matchers:
+            if m.field == "command" and m.op in ("equals", "startswith"):
+                for v in m.values:
+                    v = v.strip() if isinstance(v, str) else ""
+                    if v and len(v) <= 40 and v.isprintable() and v not in out:
+                        out.append(v)
+    return out[:CARD_MAX_COMMANDS]
 
 
 def task_card(role, own, mode, rules_lines):
@@ -517,15 +544,18 @@ def block_recommendation(goal, task, b):
             f"No.")
 
 
-def cause_of_exit(code, saw_timeout=False, saw_budget=False):
+def cause_of_exit(code, saw_timeout=False, saw_budget=False, role="builder"):
     """The cause for the exit code of `agent run` that is not 0 (W9.R7.8): 3 asks the owner, 2 fails the run, 64 is a
-    config problem. Anything else (a signal, 1, a code that `agent run` never gives) fails the run: closed."""
+    config problem. Anything else (a signal, 1, a code that `agent run` never gives) fails the run: closed. A failing exit
+    of the tester or the check is named by its role (F2 of G-0012), so it is not reported as the builder's."""
     if code == 3:
         return "task_budget_spent" if saw_budget else "agent_exit_3"
     if code == 64:
         return "agent_exit_64"
     if code == 2 and saw_timeout:
         return "agent_timeout"
+    if role in ("tester", "check"):
+        return f"{role}_exit_2" if code == 2 else f"{role}_exit_nonzero"
     return "agent_exit_2" if code == 2 else "agent_exit_nonzero"
 
 
@@ -1337,9 +1367,9 @@ class _Run:
         self.finish("tool_blocked_by_rule", facts=[gs.blocked_fact(b)], blocked=b,
                     recommendation=block_recommendation(self.goal, self.task, b))
 
-    def after_exit(self, res):
+    def after_exit(self, res, role="builder"):
         if res.code != 0:
-            cause = cause_of_exit(res.code, res.reader.saw_timeout, res.reader.saw_budget)
+            cause = cause_of_exit(res.code, res.reader.saw_timeout, res.reader.saw_budget, role)
             self.finish(cause)
 
     # ---- the task, end to end (W9.R8)
@@ -1455,7 +1485,7 @@ class _Run:
         self.after_stop("tester", res)
         if self.fp_all()()[0] != before or self.tip_moved():
             self.finish("readonly_role_changed_tree")
-        self.after_exit(res)
+        self.after_exit(res, "tester")
         parsed = gp.parse_verdict(res.reader.tagged_text(), nonce, len(self.packet.checks))
         if not parsed.ok:
             self.finish("result_unparsed")
@@ -1479,7 +1509,7 @@ class _Run:
         self.after_stop("check", res)
         if self.fp_all()()[0] != before or self.tip_moved():
             self.finish("readonly_role_changed_tree")
-        self.after_exit(res)
+        self.after_exit(res, "check")
         parsed = gp.parse_check(res.reader.tagged_text(), nonce)
         if not parsed.ok:
             self.finish("result_unparsed")

@@ -1,5 +1,5 @@
 Waiting for you
-  Goal G-0001 has a plan that waits for you. Asked 7 min ago, denied in 167 h.
+  Goal G-0001 has a plan that waits for you. Asked 7 min ago, denied in 167 h. Approve before 2026-11-13 21:20 UTC.
   Approve with: umwayi goal approve G-0001 ...   (read it first: umwayi goal show G-0001)
   Goal G-0002 task T-01 needs you (busy). Asked 7 min ago, denied in 23 h.
   Answer with: umwayi goal answer G-0002 T-01 yes   (or no)
