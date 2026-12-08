@@ -256,6 +256,14 @@ _LIMITS_FORMAT = (
     "section: the section name\ntitle: one line\n"
 )
 
+# The owner's test scope rule (G-0031): a task runs only its own tests, never a full suite. One fixed line per role.
+PLAN_TEST_SCOPE = ("Each check that runs tests names only the task's own new or changed test files, never a full suite: "
+                   "no bare python3 -m unittest, no discover, no whole test folder.\n")
+BUILDER_TEST_SCOPE = ("Run only the tests of the code you wrote: the new or changed test files of this task. Never run a full "
+                      "suite.")
+TESTER_TEST_SCOPE = ("Run only the tests that a check names, and never a full suite to answer a check: no bare python3 -m "
+                     "unittest, no discover, no whole test folder.")
+
 
 def planning_prompt(goal_text, nonce):
     return (
@@ -270,6 +278,7 @@ def planning_prompt(goal_text, nonce):
         "files. Never name them in a check that says no other file changed or that only some files changed.\n"
         "A check that runs tests names the command as python3 -m unittest followed by the module names (python3, never python), "
         "one command with no pipe or chain: the tester may run only the commands its rules allow.\n"
+        + PLAN_TEST_SCOPE +
         "Every context file must already exist in the repo and must not be rules.yaml, agents.yaml, units.yaml or "
         "another private file; use [] if there is none.\n"
         "Print exactly one last line: UMWAYI-PLAN <nonce> <json>, where <json> is one object "
@@ -379,6 +388,7 @@ def builder_prompt(packet, goal, task, branch, date, nonce, mode="", rules=(), s
     lines += ["Create every file listed above that does not exist yet, and your status file below. " + commit,
               _STATUS_FORMAT.format(status=status, date=date).rstrip("\n"),
               _LIMITS_FORMAT.format(limits=limits).rstrip("\n"),
+              BUILDER_TEST_SCOPE,
               "Write no em dash. When you are done, stop.", "Nonce: " + nonce]
     return "\n".join(lines) + "\n"
 
@@ -399,7 +409,7 @@ def tester_prompt(packet, branch, tip, nonce, mode="", own=(), rules=()):
              *task_card("tester", own, mode, rules),
              "Task that was built: " + packet.goal, "Check each one with your own tools (run or read what you need):"]
     lines += [f"{i}. {c}" for i, c in enumerate(packet.checks, 1)]
-    lines += [*own_files_line(own), "If you cannot tell, say unclear.",
+    lines += [TESTER_TEST_SCOPE, *own_files_line(own), "If you cannot tell, say unclear.",
               'Print exactly one last line: UMWAYI-RESULT <nonce> {"checks":[{"n":1,"verdict":"pass","evidence":"..."}]} '
               "with one entry for each number above, the verdict pass, fail or unclear, and evidence of 5 to 300 "
               "characters.", "Nonce: " + nonce]
