@@ -37,7 +37,7 @@ MAX_COST_UU = 1000000
 # matcher names one cannot opt in.
 NEVER_AUTONOMY = frozenset({"payment", "transfer", "purchase", "withdraw", "deposit", "publish", "post", "send",
                             "publish_draft", "schedule_install", "budget_check", "agent_run", "agent_login",
-                            "acp_permission", "serve_request", "goal_start", "goal_publish"})
+                            "acp_permission", "serve_request", "goal_start", "goal_publish", "goal_merge"})
 MAX_NAMED_FALLBACKS = 10  # the entry of a check names at most this many lapsed rules, then counts the rest
 
 

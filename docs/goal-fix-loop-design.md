@@ -8,7 +8,7 @@ The owner asked (G-0149, step S2; plan of 2026-12-07, B1 and B2) that umwayi-os 
 
 - **A failed task halts the goal and nothing retries** (the W9 rule, `docs/goals.md`, 2026-11-12). The task file keeps a fixed cause word, for example `tester_exit_nonzero`, `budget` or `rejected` (`umwayi/goalpacket.py`, `CAUSES`).
 - **A task that needs the owner can run again.** `umwayi goal answer G T yes` queues it again; the builder starts over from the same packet, and the answer says how much of the task budget is left (PR 284). The budget is not reset.
-- **A finished task can reach GitHub.** `umwayi goal publish` pushes the task branch and opens it as a draft pull request (PR 286). umwayi never merges: `goal_merge` is a question that is always refused (PR 287, if merged).
+- **A finished task can reach GitHub.** `umwayi goal publish` pushes the task branch and opens it as a draft pull request (PR 286). umwayi never merges: `goal_merge` is a question that is always refused (PR 287).
 - **Nothing reads a failure yet.** The owner or a chat session reads the report or the CI log and decides what to do.
 - **[github-access-design.md](github-access-design.md) step 4** designed fix tasks with a cap of 2 tries. The owner decided 3 on 2026-12-07 (plan of that day: "3 failed fix tries then consult the owner"). This note uses 3 and the access note now says so.
 

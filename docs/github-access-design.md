@@ -32,7 +32,12 @@ The owner asked (2026-11-26, rows G-0115 to G-0119) that umwayi-os itself watch 
 
 ## Decisions log
 
+<<<<<<< HEAD
 - 2026-12-08 (the fix loop note): the cap of step 4 is 3 failed fix tries, as the owner decided on 2026-12-07; it was 2 in this note. Design: [goal-fix-loop-design.md](goal-fix-loop-design.md).
+=======
+- 2026-12-08 (owner, G-0149, blocker B5): build only the design and the refusal of step 3 first; the owner keeps the merge word. Built: `umwayi/goalmerge.py` builds the rules action `goal_merge` (goal, task, repo, pull request number), asks the rules once and logs the answer, then refuses whatever the answer was, even a Yes. `goal_merge` is on the never list of graded autonomy. Nothing calls it yet, and it has no `gh`, no git and no network. A real merge is a later pull request that must change that refusal and its test on purpose, after the ruleset read of step 3 is built.
+
+>>>>>>> origin/main
 - 2026-11-26 (owner, 09:20 to 09:30, rows G-0115 to G-0119): umwayi-os should watch, review CI, merge and fix; the design should be enforced where it can be and say plainly where it is not; umwayi must read the repo's ruleset before any merge. This note is the design only.
 - 2026-11-26 (this note): four steps, each its own owner stop pull request; the W9 no-retry rule changes only for fix tasks, at most 2 tries, and only with the owner's yes.
 
