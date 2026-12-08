@@ -2408,3 +2408,10 @@ A task that starts while an earlier task is in review takes the tip of that task
 If the earlier branch changes afterwards (a fix try, or the owner's own commit), the later branch keeps the old tip, and
 the owner merges or rebases it. If the owner merges the later branch first, the earlier task is seen as merged too,
 because its tip is then on `main`; a squash merge is not seen, as before.
+
+### 357. The tester and the check are told the builder's own diff, but nothing forces them to use it
+
+G-0043 names the builder's own diff (BASE to the builder's tip, before the merge step) in the tester and check prompts.
+It is guidance, not enforcement: a helper can still run git diff against main or the merged tip, and then see the files
+the merge step regenerated. The provenance record (umwayi/provenance.py) still lists the diff from BASE to the merged
+tip, so when the merge step made a commit it includes the merge step's files.
