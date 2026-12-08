@@ -192,6 +192,7 @@
   "tests/test_election_clock_utc.py": [],
   "tests/test_elections.py": [],
   "tests/test_enforce.py": ["README.md", "docs"],
+  "tests/test_enforce_seatbelt.py": [],
   "tests/test_exit_codes.py": [],
   "tests/test_feedback.py": [".github", "README.md", "docs"],
   "tests/test_feedback_export.py": [],
