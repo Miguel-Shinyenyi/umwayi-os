@@ -77,6 +77,24 @@ def _gh_path():
     return os.path.realpath(found) if found else None
 
 
+def origin_repo(root):
+    """`owner/name` when `origin` of the root has exactly one push URL and it is a GitHub repo, else None. Reads only. Auto publish
+    (umwayi/goal.py) uses it to name the repo it asks the rules about; a bare repo on this computer, as in the tests, gives None."""
+    try:
+        code, out = _git([*_PREFIX, gg.real_root(root), *_URLS])
+        lines = out.decode("utf-8").split("\n") if code == 0 else []
+    except (gg.GitError, UnicodeDecodeError, UmwayiError):
+        return None
+    if len(lines) != 2 or lines[1]:
+        return None
+    for host in _GITHUB:
+        if lines[0].startswith(host):
+            repo = lines[0][len(host):]
+            repo = repo[:-4] if repo.endswith(".git") else repo
+            return repo if _REPO.fullmatch(repo) and not repo.endswith(".git") else None
+    return None
+
+
 def _origin_is(directory: str, repo: str) -> bool:
     """True if `origin` has exactly one push URL (after git's own rewrites) and it names `repo`: a GitHub URL, or a bare
     repo on this computer whose path ends in `owner/name.git`."""

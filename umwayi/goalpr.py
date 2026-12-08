@@ -18,6 +18,7 @@ argument list is fixed, with no shell; the body goes through a private temporary
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -107,6 +108,32 @@ def _gh(argv: list) -> tuple:
     except (OSError, subprocess.TimeoutExpired):
         return 1, b""
     return p.returncode, p.stdout
+
+
+def list_argv(gh: str, repo: str) -> list:
+    """The argument list that asks GitHub for the open pull requests of the repo. Pure. Reads only."""
+    if not (isinstance(gh, str) and gh.startswith("/")):
+        raise ValueError("bad gh")
+    if not (isinstance(repo, str) and _REPO.fullmatch(repo)):
+        raise ValueError("bad repo")
+    return [gh, "pr", "list", "--repo", repo, "--state", "open", "--json", "number", "--limit", "20"]
+
+
+def open_numbers(repo: str):
+    """The numbers of the open pull requests of the repo, sorted, or None when it cannot be told (no gh, an error, an answer that is not
+    a list of numbers). One pull request at a time (owner, 2026-12-08): a publish waits while any is open, so two branches never race to
+    main and nothing reruns its tests for a conflict."""
+    gh = shutil.which("gh")
+    if not gh or not os.path.isabs(gh):
+        return None
+    try:
+        code, out = _gh(list_argv(gh, repo))
+        data = json.loads(out.decode("utf-8")) if code == 0 else None
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(data, list) or not all(isinstance(d, dict) and isinstance(d.get("number"), int) for d in data):
+        return None
+    return sorted(d["number"] for d in data)
 
 
 def _number(out: bytes, repo: str):

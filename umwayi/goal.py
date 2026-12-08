@@ -507,7 +507,46 @@ def run(ctx, goal):
                     + (gw.approval_sentence(_approval(goal, t), ctx.now) if a else ""),
                     f"Answer with: umwayi goal answer {goal} {t['id']} yes   (or no)")
     _print_report(ctx, goal, write=True)
+    auto_publish(ctx, goal)
     return o.exit
+
+
+def _published(ctx, goal, task) -> bool:
+    """True when the logbook says a draft pull request of this task was opened (the second entry of umwayi/goalpr.py)."""
+    want = f"Goal {goal} task {task}: draft pull request attempt ended"
+    try:
+        entries = logbook.read_checked(ctx.root)
+    except (UmwayiError, OSError):
+        return False
+    return any(e.added == want and "Opened as a draft: 1" in e.checked for e in entries)
+
+
+def auto_publish(ctx, goal):
+    """After `goal run`: every task of the goal that is in review and not yet published is published as `goal publish` would do it
+    (push and a DRAFT pull request), with no command from the owner (owner, 2026-12-08). Only when `origin` is one GitHub repo; the push
+    still asks the rules (`goal_publish`), so with no Yes rule nothing is pushed and one line says why. Never merges or marks ready.
+    It does not change the exit code of `goal run`: the task is in review either way."""
+    from umwayi import goalpush  # late, as in publish
+    try:  # the same record the push trusts: the tamper checked logbook view, not the task file
+        view = gs.view(ctx.root).get(goal)
+    except UmwayiError:
+        return
+    if view is None or view.stopped:
+        return
+    tasks = sorted(task for task, tv in view.tasks.items() if tv.state == "in review")
+    if not tasks:
+        return
+    repo = goalpush.origin_repo(ctx.root)
+    if repo is None:
+        return  # no GitHub origin: a local root has nothing to publish to
+    for task in tasks:
+        if _published(ctx, goal, task):
+            continue
+        ctx.say(f"Auto publish: goal {goal} task {task} is in review; publishing it to {repo}.")
+        try:
+            publish(ctx, goal, task, repo)
+        except UmwayiError as e:
+            ctx.warn(f"Auto publish of goal {goal} task {task} stopped: {str(e).rstrip('.')}. Nothing more was tried.")
 
 
 def _waiting_task(ctx, goal):
@@ -1137,6 +1176,17 @@ def publish(ctx, goal, task, repo):
     _need_task(task)
     if not (isinstance(repo, str) and _REPO.fullmatch(repo)) or repo.endswith(".git"):
         raise UsageError("goal publish: --repo is OWNER/NAME, for example owner/project")
+    shapes_ok = bool(goalpush._GOAL.fullmatch(goal) and goalpush._TASK.fullmatch(task))  # a bad shape is the push's usage error, no git
+    if shapes_ok and goalpr._origin_on_github(ctx.root, repo):  # one pull request at a time (owner, 2026-12-08): wait while any is open
+        busy = goalpr.open_numbers(repo)
+        if busy is None:
+            ctx.warn(f"{rules.ASK}: goal {goal} task {task}: the open pull requests of {repo} could not be read, so nothing was "
+                     f"pushed: umwayi-os opens one pull request at a time. {PUBLISH_NO_PR}")
+            return ASK
+        if busy:
+            ctx.warn(f"{rules.ASK}: goal {goal} task {task} waits: pull request #{busy[0]} is open on {repo}, and umwayi-os opens one "
+                     f"pull request at a time. Nothing was pushed. Publish again after it is merged or closed. {PUBLISH_NO_PR}")
+            return ASK
     word = goalpush.push(ctx.root, goal, task, repo, when=ctx.when)
     branch = gp.branch_name(goal, task)
     if word == goalpush.PUSHED:
