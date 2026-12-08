@@ -18,7 +18,9 @@ never git output or helper text.
 """
 from __future__ import annotations
 
+import os
 import re
+import shutil
 
 from umwayi import goalgit as gg, goalpacket as gp, goalpublish, goalstate as gs, kill, logbook
 from umwayi.errors import UmwayiError
@@ -38,22 +40,41 @@ _PREFIX = ("git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"
            "-C")
 _URLS = ("remote", "get-url", "--push", "--all", "origin")
 _PUSH = ("push", "--no-follow-tags", "--recurse-submodules=no", "origin")
+# Sign-in for a real push (docs/goal-publish-design.md): git runs with no global config, so the push names its one credential helper
+# itself. The first `-c credential.helper=` clears any helper the repo's own config names; the second is the owner's `gh`, which hands the
+# token to git directly. umwayi never reads, copies or logs it. The path goes to a shell (git runs a `!` helper through one), so only an
+# absolute path of plain characters is used; anything else gives no helper, and a push to GitHub then fails as before.
+_GH_PATH = re.compile(r"/[A-Za-z0-9._/-]{1,200}")
 
 
-def push_argv(directory: str, tip: str, branch: str) -> list:
-    """The argument list of the push. Pure. A tip or a branch outside its shape is a ValueError."""
+def credential_args(gh) -> tuple:
+    """The `-c` words of the push's one credential helper, or () when `gh` is not an absolute path of plain characters. Pure."""
+    if not (isinstance(gh, str) and _GH_PATH.fullmatch(gh) and "/../" not in gh + "/"):
+        return ()
+    return ("-c", "credential.helper=", "-c", f"credential.helper=!{gh} auth git-credential")
+
+
+def push_argv(directory: str, tip: str, branch: str, gh=None) -> list:
+    """The argument list of the push. Pure. A tip or a branch outside its shape is a ValueError. With `gh`, the push names the one
+    credential helper of `credential_args`."""
     if not (isinstance(directory, str) and directory.startswith("/")):
         raise ValueError("bad directory")
     if not (isinstance(tip, str) and _TIP.fullmatch(tip)):
         raise ValueError("bad tip")
     if not (isinstance(branch, str) and _BRANCH.fullmatch(branch)):
         raise ValueError("bad branch")
-    return [*_PREFIX, directory, *_PUSH, f"{tip}:refs/heads/{branch}"]
+    return [_PREFIX[0], *credential_args(gh), *_PREFIX[1:], directory, *_PUSH, f"{tip}:refs/heads/{branch}"]
 
 
-def _git(argv: list) -> tuple:
-    """The one way this module starts git. A test replaces it to see every argument list."""
-    return gg._spawn(argv)
+def _git(argv: list, home: bool = False) -> tuple:
+    """The one way this module starts git. A test replaces it to see every argument list. `home` only for the push."""
+    return gg._spawn(argv, home=home)
+
+
+def _gh_path():
+    """The absolute path of `gh`, or None. It is only named in the push's credential helper; this module never starts it."""
+    found = shutil.which("gh")
+    return os.path.realpath(found) if found else None
 
 
 def _origin_is(directory: str, repo: str) -> bool:
@@ -130,7 +151,7 @@ def push(root, goal: str, task: str, repo: str, *, when: str) -> str:
             return "origin"
     except gg.GitError:
         return "origin"
-    argv = push_argv(directory, tip, branch)
+    argv = push_argv(directory, tip, branch, gh=_gh_path())
     answer = goalpublish.decide(root, action, when, kill_state=switch)
     if answer != "yes":
         return answer if answer in ("no", "unlogged") else "ask"
@@ -142,7 +163,7 @@ def push(root, goal: str, task: str, repo: str, *, when: str) -> str:
         if not stopped:
             ran = 1
             try:
-                done = 1 if _git(argv)[0] == 0 else 0
+                done = 1 if _git(argv, home=True)[0] == 0 else 0
             except gg.GitError:
                 done = 0
     finally:

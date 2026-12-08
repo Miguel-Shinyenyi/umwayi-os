@@ -76,15 +76,17 @@ class Base(unittest.TestCase):
     def spy(self, before_push=None, result=None):
         """Record every argument list of the module. `before_push` runs just before the push."""
         calls, real = [], goalpush._git
+        self.kws = []
 
-        def run(argv):
+        def run(argv, **kw):
             calls.append(list(argv))
+            self.kws.append((list(argv), kw))
             if "push" in argv:
                 if before_push:
                     before_push()
                 if result is not None:
                     return result()
-            return real(argv)
+            return real(argv, **kw)
 
         patcher = mock.patch.object(goalpush, "_git", run)
         patcher.start()
@@ -113,11 +115,29 @@ class PushTests(Base):
     def test_the_argument_list_is_fixed_and_never_forced(self):
         self.in_review()
         calls = self.spy()
-        self.assertEqual(self.push(), "pushed")
+        with mock.patch.object(goalpush, "_gh_path", lambda: "/opt/tools/gh"):
+            self.assertEqual(self.push(), "pushed")
         self.assertEqual(self.pushes(calls), [[
-            "git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "remote.origin.mirror=false",
+            "git", "-c", "credential.helper=", "-c", "credential.helper=!/opt/tools/gh auth git-credential",
+            "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "remote.origin.mirror=false",
             "-C", str(self.root), "push", "--no-follow-tags", "--recurse-submodules=no", "origin",
             f"{self.tip}:{REF}"]])
+
+    def test_without_gh_the_push_names_no_helper(self):
+        self.in_review()
+        calls = self.spy()
+        with mock.patch.object(goalpush, "_gh_path", lambda: None):
+            self.assertEqual(self.push(), "pushed")
+        self.assertEqual(self.pushes(calls)[0][:3], ["git", "-c", "core.hooksPath=/dev/null"])
+        self.assertFalse(any("credential" in w for w in self.pushes(calls)[0]))
+
+    def test_only_the_push_gets_home(self):
+        self.in_review()
+        calls = self.spy()
+        self.assertEqual(self.push(), "pushed")
+        homes = [("push" in argv, kw.get("home", False)) for argv, kw in self.kws]
+        self.assertIn((True, True), homes)
+        self.assertNotIn((False, True), homes)
 
     def test_the_runner_uses_no_shell(self):
         self.in_review()
@@ -358,3 +378,25 @@ class LogbookTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SignInTests(unittest.TestCase):
+    """The push names one credential helper, the owner's gh (docs/goal-publish-design.md, sign-in for a real push)."""
+
+    def test_the_helper_is_cleared_first_then_named_once(self):
+        self.assertEqual(goalpush.credential_args("/opt/homebrew/bin/gh"),
+                         ("-c", "credential.helper=", "-c", "credential.helper=!/opt/homebrew/bin/gh auth git-credential"))
+
+    def test_a_path_that_a_shell_could_read_twice_gives_no_helper(self):
+        for gh in (None, "", "gh", "bin/gh", "/opt/my tools/gh", "/opt/gh;rm -rf ~", "/opt/gh$(x)", "/opt/`x`/gh",
+                   "/opt/gh\nx", "/opt/../etc/gh", "/opt/gh|x", "/opt/gh&x", "/opt/'gh'", 5):
+            self.assertEqual(goalpush.credential_args(gh), (), repr(gh))
+
+    def test_home_is_added_only_when_asked_and_nothing_else(self):
+        environ = {"PATH": "/usr/bin", "HOME": "/Users/someone", "GH_TOKEN": "x", "SSH_AUTH_SOCK": "/tmp/s"}
+        plain, with_home = gg.spawn_env(False, environ), gg.spawn_env(True, environ)
+        self.assertNotIn("HOME", plain)
+        self.assertEqual(with_home.pop("HOME"), "/Users/someone")
+        self.assertEqual(with_home, plain)
+        self.assertNotIn("GH_TOKEN", plain)
+        self.assertNotIn("HOME", gg.spawn_env(True, {"PATH": "/usr/bin", "HOME": "relative"}))
