@@ -2449,3 +2449,11 @@ A try that ran exits 0 whether it passed or failed; the printed line says which.
 The task card lets a builder change `tools/ci_map.json`, `tools/ci_shards.json` and `tools/ci_map_table.md`. The rule `cc-no-guard-file-edits-w78` refuses every edit under `tools/`, so the builder of G-0052 T-02 could not add `tests/goal/test_run_refill.py` to them. `tests/test_ci_map.py` and `tests/test_ci_shards.py` fail until the owner runs `python -m tools.ci_map update`, then `python -m tools.ci_shards assign-missing` and `python -m tools.ci_shards rebalance`, at the owner's terminal.
 
 Two readings of the refill are choices, not facts from the spec. The goal budget counts as passed when less is left than the next task's own budget, not only when none is left. With no GitHub origin nothing is published, so the first task in review stays ready and no second task starts by itself.
+
+## Goal loop (G-0052 T-03)
+
+### 363. goal loop is hidden from the help and the command map, and its CI map entries are missing
+
+A new `umwayi goal` command changes `ui/src/data/cli-map.json`, which changes `ui/dist/cli-map.html` and `ui/dist/build.json` (tests/test_cli_map.py and tests/test_ui_package.py pin their hashes). The task card did not list `ui/dist`, and the build needs `node build.mjs`, so `goal loop` is registered with `help=argparse.SUPPRESS`. It works and is documented in docs/goals.md, but `umwayi --help` and the command map page do not list it. To show it, give the parser a help line, run `python ui/tools/cli_map.py` and `node build.mjs` in `ui`.
+
+The task card listed `tools/ci_map.json`, `tools/ci_shards.json` and `tools/ci_map_table.md`, but the rule `cc-no-guard-file-edits-w78` refuses an edit of the tools folder. The entry for `tests/goal/test_goal_loop.py` is therefore not in them, and the checks of `tests/test_ci_map.py` and `tests/test_ci_shards.py` fail until it is added. Run `python -m tools.ci_map update`, `python -m tools.ci_map table --write` and `python -m tools.ci_shards assign-missing` then `rebalance` at the owner's terminal.
