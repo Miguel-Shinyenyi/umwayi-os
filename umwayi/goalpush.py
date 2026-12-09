@@ -111,7 +111,7 @@ def _merge_first(root, when: str, goal: str, task: str, branch: str, tip: str) -
     try:
         if not kill.stopped(kill.state(root)):
             ran = 1
-            code = _merge_tool(path, dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+            code = _merge_tool(path, _tool_environ())
     finally:
         recorded = _log(root, when, goal, task, "merge tool ended",
                         f"Merge tool runs: {ran}. Exit 0: {1 if code == 0 else 0}.", "No push has run yet.")
@@ -141,6 +141,11 @@ def _pr_number_tool(worktree: str, environ: dict, number: int):
 def _has_pr_number_tool(worktree: str) -> bool:
     from umwayi import goalrun
     return goalrun.has_pr_number_tool(worktree)
+
+
+def _tool_environ() -> dict:
+    from umwayi import goalrun  # late: the same fixed list for the merge tool and the number tool
+    return goalrun.tool_environ()
 
 
 def _gh_path():
@@ -278,7 +283,7 @@ def number_pr(root, goal: str, task: str, repo: str, number: int, *, when: str) 
     """After a pull request opened for this task: write its number into the task's status part, commit it as the supervisor and push
     it as a fast-forward of the same branch, so no one has to run `tools.pr_number` by hand (owner, 2026-12-09). Returns one fixed word.
     `numbered`: committed and pushed. `nothing`: the repo has no such tool or the part already holds the number. Not done: `kill`,
-    `name`, `worktree`, `unlogged`, `tool_failed`, `commit_failed`, `moved`, `origin`, `failed`, `unrecorded`."""
+    `name`, `worktree`, `no`, `ask`, `unlogged`, `tool_failed`, `commit_failed`, `path`, `moved`, `origin`, `failed`, `unrecorded`."""
     switch = kill.state(root)
     if kill.stopped(switch):
         return "kill"
@@ -302,14 +307,20 @@ def number_pr(root, goal: str, task: str, repo: str, number: int, *, when: str) 
         return "nothing"
     if not _origin_is(gg.real_root(root), repo):
         return "origin"
-    # no second rule question: this is the last step of the publish that the rule already allowed for this branch
+    try:  # the new commit holds what the repo tool produced after the rule was answered, so the rule is asked again (guide, G-0214)
+        action = goalpublish.action(goal, task, repo, branch)
+    except goalpublish.PublishRefused:
+        return "name"
+    answer = goalpublish.decide(root, action, when, kill_state=switch)
+    if answer != "yes":
+        return answer if answer in ("no", "unlogged") else "ask"
     if not _log(root, when, goal, task, "number tool starts", f"Number tool runs to start: 1, number {number}.", "No push has run yet."):
         return "unlogged"
     ran, code = 0, None
     try:
         if not kill.stopped(kill.state(root)):
             ran = 1
-            code = _pr_number_tool(path, dict(os.environ, PYTHONDONTWRITEBYTECODE="1"), number)
+            code = _pr_number_tool(path, _tool_environ(), number)
     finally:
         recorded = _log(root, when, goal, task, "number tool ended", f"Number tool runs: {ran}. Exit 0: {1 if code == 0 else 0}.",
                         "No push has run yet.")
@@ -323,6 +334,8 @@ def number_pr(root, goal: str, task: str, repo: str, number: int, *, when: str) 
     made = goalcommit.commit_number(root, path, branch, number)
     if made is None:
         return "nothing"
+    if made == "path":
+        return "path"
     if made is not True:
         return "commit_failed"
     try:

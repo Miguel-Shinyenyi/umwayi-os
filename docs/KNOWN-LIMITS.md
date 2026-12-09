@@ -2464,15 +2464,9 @@ That file was outside the scope of this task, so it was not changed. A follow-up
 
 Also: the `agent check` line "key variables" of a Muse agent lists only the names muse.child_env removes. It does not list the OTHER_CREDENTIAL_ENV names that muse_env now drops as well.
 
-## Goal fix loop
-
-### 365. test_goalfix_tries still pins the fix sentence for a task with no failed check
-
-`tests/goal/test_goalfix_tries.py` (`test_in_review_with_branch_and_tip_gets_the_fix_sentence`) builds an in review task with no tester events and expects the fix sentence as the goal. Since G-0057 T-01 such a task keeps its own goal, so that test fails. The file was outside the scope of the task. Update it to give the task a failed check, or to expect the original goal.
-
 ## Goal orchestration (W9)
 
-### 366. A gap row is not added again once the owner closes it, and a failed row write is only said
+### 365. A gap row is not added again once the owner closes it, and a failed row write is only said
 
 The gap row of a known limit or of `fix_cap` is deduplicated by title against open rows only. When the owner answers or closes the row and the same gap shows up at a later end of the task, a new row is added. A known limit that stays in the branch can therefore come back as a new row after each close.
 

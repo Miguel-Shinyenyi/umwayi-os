@@ -133,6 +133,22 @@ def has_merge_tool(worktree):
         return False
 
 
+def tool_environ(environ=None):
+    """The environment of a repo tool (the merge tool, the number tool), a fixed list and nothing else of the caller's (guide, G-0205 and
+    G-0214): the clean words of `goalgit.git_env`, an absolute `HOME` (npm and the credential helper look there), `TMPDIR` when absolute,
+    a `LANG`, and no bytecode. No token, no key and no other name of the parent environment reaches the tool."""
+    environ = os.environ if environ is None else environ
+    env = dict(gg.git_env(environ))
+    for name in ("HOME", "TMPDIR"):
+        value = environ.get(name, "")
+        if isinstance(value, str) and value.startswith("/") and "\x00" not in value:
+            env[name] = value
+    lang = environ.get("LANG", "")
+    env["LANG"] = lang if isinstance(lang, str) and re.fullmatch(r"[A-Za-z0-9_.@-]{1,40}", lang) else "C.UTF-8"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
 def _run_tool(argv, worktree, environ):
     """Start one fixed repo tool in the task's worktree through `_spawn` and return its exit code, or None when it could not start or
     passed MERGE_TIMEOUT_S (then its process group is killed). Its output is read and dropped: no text of it reaches a record."""
@@ -1674,7 +1690,7 @@ class _Run:
         in review. A worktree without the file runs no command and the task goes on as before."""
         if not has_merge_tool(self.worktree):
             return
-        code = self.env.merge_main(str(self.worktree), dict(self.env.child_environ(), PYTHONDONTWRITEBYTECODE="1"))
+        code = self.env.merge_main(str(self.worktree), tool_environ(self.env.child_environ()))
         if code != 0:
             self.finish("main_behind_origin",
                         recommendation=f"Goal {self.goal} task {self.task}: python -m tools.merge_main in the task's worktree "
