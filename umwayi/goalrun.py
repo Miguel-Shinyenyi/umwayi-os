@@ -311,6 +311,14 @@ _LIMITS_FORMAT = (
     "section: the section name\ntitle: one line\n"
 )
 
+# The owner's test scope rule (G-0031): a task runs only its own tests, never a full suite. One fixed line per role.
+PLAN_TEST_SCOPE = ("Each check that runs tests names only the task's own new or changed test files, never a full suite: "
+                   "no bare python3 -m unittest, no discover, no whole test folder.\n")
+BUILDER_TEST_SCOPE = ("Run only the tests of the code you wrote: the new or changed test files of this task. Never run a full "
+                      "suite.")
+TESTER_TEST_SCOPE = ("Run only the tests that a check names, and never a full suite to answer a check: no bare python3 -m "
+                     "unittest, no discover, no whole test folder.")
+
 
 def planning_prompt(goal_text, nonce):
     return (
@@ -318,8 +326,11 @@ def planning_prompt(goal_text, nonce):
         "read, 1 to 8 acceptance checks that someone who did not write the code can answer pass or fail, a size of 15 "
         "to 90 minutes (aim for 60), and the files it may touch. Do not write any file. Do not choose a model, an "
         "effort or a budget.\n"
-        f"Write each acceptance check as one sentence of {gp.TEXT_MIN} to {gp.TEXT_MAX} characters, with no second sentence "
-        "after a full stop and no line break. A plan with a longer check, or one with two sentences, is refused.\n"
+        f"Write each task goal and each acceptance check as one sentence of {gp.TEXT_MIN} to {gp.TEXT_MAX} characters, "
+        "with no second sentence and no line break. A full stop, question mark or exclamation mark followed by more text "
+        "counts as a second sentence, so never put a quoted sentence that ends in a full stop inside a goal or a check. "
+        f"A plan with a goal or a check longer than {gp.TEXT_MAX} characters, shorter than {gp.TEXT_MIN} characters, or "
+        "with two sentences, is refused.\n"
         "umwayi adds two files to every task by right: docs-parts/status-log/G-NNNN-T-NN.md and "
         "docs-parts/known-limits/G-NNNN-T-NN.md, with the goal and task numbers filled in. Do not list them in the "
         "files. Never name them in a check that says no other file changed or that only some files changed.\n"
@@ -329,6 +340,7 @@ def planning_prompt(goal_text, nonce):
         "an old test that asserts the old behavior fails once the change is made.\n"
         "A check that runs tests names the command as python3 -m unittest followed by the module names (python3, never python), "
         "one command with no pipe or chain: the tester may run only the commands its rules allow.\n"
+        + PLAN_TEST_SCOPE +
         "Every context file must already exist in the repo and must not be rules.yaml, agents.yaml, units.yaml or "
         "another private file; use [] if there is none.\n"
         "Print exactly one last line: UMWAYI-PLAN <nonce> <json>, where <json> is one object "
@@ -438,6 +450,7 @@ def builder_prompt(packet, goal, task, branch, date, nonce, mode="", rules=(), s
     lines += ["Create every file listed above that does not exist yet, and your status file below. " + commit,
               _STATUS_FORMAT.format(status=status, date=date).rstrip("\n"),
               _LIMITS_FORMAT.format(limits=limits).rstrip("\n"),
+              BUILDER_TEST_SCOPE,
               "Write no em dash. When you are done, stop.", "Nonce: " + nonce]
     return "\n".join(lines) + "\n"
 
@@ -480,7 +493,7 @@ def tester_prompt(packet, branch, tip, nonce, mode="", own=(), rules=(), diff=No
              "Task that was built: " + packet.goal, *own_diff_lines(diff, tip),
              "Check each one with your own tools (run or read what you need):"]
     lines += [f"{i}. {c}" for i, c in enumerate(packet.checks, 1)]
-    lines += [*own_files_line(own), "If you cannot tell, say unclear.",
+    lines += [TESTER_TEST_SCOPE, *own_files_line(own), "If you cannot tell, say unclear.",
               'Print exactly one last line: UMWAYI-RESULT <nonce> {"checks":[{"n":1,"verdict":"pass","evidence":"..."}]} '
               "with one entry for each number above, the verdict pass, fail or unclear, and evidence of 5 to 300 "
               "characters.", "Nonce: " + nonce]

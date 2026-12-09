@@ -13,6 +13,9 @@ The text of the pull request is built by `pr_text` from the task record only: th
 the tester's verdict counts, the reviewed tip, the files changed and the UU spent. It has the three parts of every pull request (Story, How it
 was built, Record), the built-by header and a built-by trailer. It holds no helper output, no diff and no file content.
 
+For `goal sync` it also reads, and never writes: `open_numbers` asks for the open pull requests of the repo and `merged_prs` asks
+`gh pr list --state merged --head BRANCH` for the merged pull requests of one task branch.
+
 `gh` is the owner's own login: umwayi starts `gh` with a short allow list of environment names and never reads, copies or logs a token. The
 argument list is fixed, with no shell; the body goes through a private temporary file. Entries hold ids, counts and fixed words only.
 """
@@ -37,6 +40,7 @@ _GOAL = re.compile(r"G-[0-9]{4,6}")
 _TASK = re.compile(r"T-[0-9]{2}")
 _REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
 _TIP = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+_BRANCH = re.compile(r"umwayi/g-[0-9]{4,6}-t-[0-9]{2}")
 _GH_ENV = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "XDG_CONFIG_HOME", "GH_CONFIG_DIR", "GH_HOST", "GH_TOKEN", "GITHUB_TOKEN")
 
 
@@ -134,6 +138,136 @@ def open_numbers(repo: str):
     if not isinstance(data, list) or not all(isinstance(d, dict) and isinstance(d.get("number"), int) for d in data):
         return None
     return sorted(d["number"] for d in data)
+
+
+def own_number(root, goal: str, task: str):
+    """The number of the draft pull request that the logbook says was opened for this task (the latest one), or None. Reads only.
+    A task that has one is published again only after a fix, so its new tip goes to that same pull request (G-0056)."""
+    want = f"Goal {goal} task {task}: draft pull request attempt ended"
+    try:
+        entries = logbook.read_checked(root)
+    except (UmwayiError, OSError):
+        return None
+    found = None
+    for e in entries:
+        if e.source == SOURCE and e.added == want:
+            m = re.fullmatch(r"Pull requests asked for: 1\. Opened as a draft: 1, number ([0-9]{1,7})\.", e.checked)
+            if m:
+                found = int(m.group(1))
+    return found
+
+
+def view_argv(gh: str, repo: str, number: int) -> list:
+    """The argument list that asks GitHub for the state of one pull request. Pure. Reads only."""
+    if not (isinstance(gh, str) and gh.startswith("/")):
+        raise ValueError("bad gh")
+    if not (isinstance(repo, str) and _REPO.fullmatch(repo)):
+        raise ValueError("bad repo")
+    if not (isinstance(number, int) and not isinstance(number, bool) and number > 0):
+        raise ValueError("bad number")
+    return [gh, "pr", "view", str(number), "--repo", repo, "--json", "state"]
+
+
+def pr_state(repo: str, number: int):
+    """`OPEN`, `CLOSED` or `MERGED` for one pull request, or None when it cannot be told."""
+    gh = shutil.which("gh")
+    if not gh or not os.path.isabs(gh):
+        return None
+    try:
+        code, out = _gh(view_argv(gh, repo, number))
+        data = json.loads(out.decode("utf-8")) if code == 0 else None
+    except (ValueError, UnicodeDecodeError):
+        return None
+    state = data.get("state") if isinstance(data, dict) else None
+    return state if state in ("OPEN", "CLOSED", "MERGED") else None
+
+
+def reopen_argv(gh: str, repo: str, number: int) -> list:
+    """The argument list that reopens a closed pull request. Pure. It has no merge word and no ready word."""
+    view_argv(gh, repo, number)  # the same shape checks
+    return [gh, "pr", "reopen", str(number), "--repo", repo]
+
+
+def reopen(root, goal: str, task: str, repo: str, number: int, *, when: str) -> str:
+    """Reopen the closed pull request of a task whose fixed branch was just pushed. It opens no new pull request. Returns one word:
+    `reopened`; nothing ran: `kill`, `name`, `state`, `local`, `no`, `ask`, `unlogged`, `gh`; it ran: `failed`, `unrecorded`."""
+    switch = kill.state(root)
+    if kill.stopped(switch):
+        return "kill"
+    if not (isinstance(goal, str) and _GOAL.fullmatch(goal) and isinstance(task, str) and _TASK.fullmatch(task)
+            and isinstance(repo, str) and _REPO.fullmatch(repo) and isinstance(number, int) and number > 0):
+        return "name"
+    branch = gp.branch_name(goal, task)
+    try:
+        act = goalpublish.action(goal, task, repo, branch)
+        view = gs.view(root).get(goal)
+    except (goalpublish.PublishRefused, UmwayiError):
+        return "state"
+    tv = view.tasks.get(task) if view is not None and not view.stopped else None
+    if tv is None or tv.state != "in review" or tv.branch != branch:
+        return "state"
+    if not _origin_on_github(root, repo):
+        return "local"
+    answer = goalpublish.decide(root, act, when, kill_state=switch)
+    if answer != "yes":
+        return answer if answer in ("no", "unlogged") else "ask"
+    gh = shutil.which("gh")
+    if not gh or not os.path.isabs(gh):
+        return "gh"
+    if not _log(root, when, goal, task, "pull request reopen attempt starts", "Pull requests to reopen: 1.", "None was reopened yet."):
+        return "unlogged"
+    ran, done = 0, 0
+    try:
+        if not kill.stopped(kill.state(root)):
+            ran = 1
+            done = 1 if _gh(reopen_argv(gh, repo, number))[0] == 0 else 0
+    finally:
+        recorded = _log(root, when, goal, task, "pull request reopen attempt ended",
+                        f"Pull requests asked to reopen: {ran}. Reopened: {done}, number {number}.",
+                        "Nothing was merged and nothing was marked ready.")
+    if not ran:
+        return "kill"
+    if not recorded:
+        return "unrecorded"
+    return "reopened" if done else "failed"
+
+
+def merged_argv(gh: str, repo: str, branch: str) -> list:
+    """The argument list that asks GitHub for the merged pull requests whose head is one task branch. Pure. Reads only: it is
+    `gh pr list --state merged --head BRANCH` and nothing else."""
+    if not (isinstance(gh, str) and gh.startswith("/")):
+        raise ValueError("bad gh")
+    if not (isinstance(repo, str) and _REPO.fullmatch(repo)):
+        raise ValueError("bad repo")
+    if not (isinstance(branch, str) and _BRANCH.fullmatch(branch)):
+        raise ValueError("bad branch")
+    return [gh, "pr", "list", "--repo", repo, "--state", "merged", "--head", branch, "--json", "number,headRefName,mergeCommit",
+            "--limit", "5"]
+
+
+def merged_prs(repo: str, branch: str):
+    """The merged pull requests of one task branch as a sorted list of (number, merge commit), or None when it cannot be told (no gh,
+    an error, an answer of another shape). The merge commit is None when GitHub gives none of 40 or 64 hex characters. A pull request
+    whose head is another branch is an answer of another shape, so it is None too."""
+    gh = shutil.which("gh")
+    if not gh or not os.path.isabs(gh):
+        return None
+    try:
+        code, out = _gh(merged_argv(gh, repo, branch))
+        data = json.loads(out.decode("utf-8")) if code == 0 else None
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(data, list):
+        return None
+    found = []
+    for d in data:
+        if not (isinstance(d, dict) and isinstance(d.get("number"), int) and not isinstance(d.get("number"), bool)
+                and d.get("headRefName") == branch):
+            return None
+        mc = d.get("mergeCommit")
+        oid = mc.get("oid") if isinstance(mc, dict) else None
+        found.append((d["number"], oid if isinstance(oid, str) and _TIP.fullmatch(oid) else None))
+    return sorted(found)
 
 
 def _number(out: bytes, repo: str):
