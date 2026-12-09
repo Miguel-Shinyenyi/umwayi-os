@@ -2415,3 +2415,11 @@ G-0043 names the builder's own diff (BASE to the builder's tip, before the merge
 It is guidance, not enforcement: a helper can still run git diff against main or the merged tip, and then see the files
 the merge step regenerated. The provenance record (umwayi/provenance.py) still lists the diff from BASE to the merged
 tip, so when the merge step made a commit it includes the merge step's files.
+
+### 358. what the fix try runner does not yet check or count
+
+- **Only a try that ends `failed` counts.** A fix try that ends `needs owner` (for example `check_unclear`) or `stopped` (kill switch, signal) writes no `fix_try` event, so it does not count toward the cap of 3. The owner's answer decides what happens next.
+- **A reused worktree is checked by commit, not by branch name.** When the task's own worktree is still there, `run_fix_try` uses it if it is clean and its head is the recorded tip (or the recorded base when there is no tip). It does not ask git which branch that worktree has checked out.
+- **The fix scope lists are fixed in `umwayi/goalrun.py`.** A test is a path under a `tests` or `test` folder, or a file named `test_*.py`, `*_test.py`, `*_tests.py` or `conftest.py`. The other classes are a `workflows` folder, a rules file, a budget file (`units.yaml` or a YAML or JSON file with `budget` in its name), and the protected list plus the watched files. Guard code such as `umwayi/rules.py` or an adapter hook is not in the list.
+- **The failing names are check numbers today.** The fix packet of `umwayi/goalfix.py` holds the numbers of the failing checks. The runner also passes a `names` list when a fix packet has one, filtered to plain names with no colon and no `--`, at most 20.
+- **Not wired yet.** No command calls `run_fix_try`. The `goal fix --run` command and the change to the W9 text in `docs/goals.md` are later tasks.

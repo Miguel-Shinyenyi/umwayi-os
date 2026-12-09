@@ -84,6 +84,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_fake_date.py` | `umwayi.json` |
 | `tests/goal/test_files.py` | `.gitignore`, `umwayi.json` |
 | `tests/goal/test_fix_try_mark.py` | `umwayi.json` |
+| `tests/goal/test_fix_try_runner.py` | `umwayi.json` |
 | `tests/goal/test_gen.py` | `umwayi.json` |
 | `tests/goal/test_goal_fix_cmd.py` | `umwayi.json` |
 | `tests/goal/test_goal_map.py` | `umwayi.json` |
