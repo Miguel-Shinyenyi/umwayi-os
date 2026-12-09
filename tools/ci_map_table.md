@@ -89,6 +89,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_goal_fix_cmd.py` | `umwayi.json` |
 | `tests/goal/test_goal_fix_run_cmd.py` | `docs`, `umwayi.json` |
 | `tests/goal/test_goal_map.py` | `umwayi.json` |
+| `tests/goal/test_goal_next.py` | `umwayi.json` |
 | `tests/goal/test_goal_words.py` | `umwayi.json` |
 | `tests/goal/test_goalfix.py` | `umwayi.json` |
 | `tests/goal/test_goalfix_tries.py` | `umwayi.json` |
@@ -112,6 +113,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_scope_overlay.py` | `umwayi.json` |
 | `tests/goal/test_stacked_tasks.py` | `umwayi.json` |
 | `tests/goal/test_status.py` | `umwayi.json` |
+| `tests/goal/test_status_buffer.py` | `umwayi.json` |
 | `tests/goal/test_supervisor_commit.py` | `umwayi.json` |
 | `tests/goal/test_supervisor_merge_main.py` | `umwayi.json` |
 | `tests/goal/test_task_card.py` | `umwayi.json` |
