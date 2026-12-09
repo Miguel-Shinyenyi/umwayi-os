@@ -397,8 +397,11 @@ def renumber_clashes(git, root):
     for number, parts in sorted(found.items()):
         if len(parts) < 2 or not any(on_main for *_x, on_main in parts):
             continue
+        # two parts that landed on main separately and now share a number (main itself fails the docs build): the first by
+        # name keeps it, the others give theirs up, so the next build numbers them (2026-12-09, PRs 304 and 320)
+        keep = parts[0][0] if all(on_main for *_x, on_main in parts) else None
         for rel, p, text, m, on_main in parts:
-            if on_main:
+            if rel == keep or (keep is None and on_main):
                 continue
             p.write_text(text[:m.start()] + text[m.end():], encoding="utf-8", newline="")
             lines.append(f"renumbered {rel}: number {number} is taken on main; the build gives it the next free number")
