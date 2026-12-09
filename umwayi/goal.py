@@ -1,7 +1,8 @@
 """Goal orchestration (W9.8): the `umwayi goal` commands start, show, approve, run, status, answer, merged, stop, report,
 publish (goal publish step 3: it calls `umwayi/goalpush.py`, the one place that pushes), fix --read (G-0017: it
-prints the try 1 fix packet of `umwayi/goalfix.py` and writes nothing) and fix --run (G-0047 T-03: one fix try of a
-failed task, by `goalrun.run_fix_try`).
+prints the try 1 fix packet of `umwayi/goalfix.py` and writes nothing), fix --run (G-0047 T-03: one fix try of a
+failed task, by `goalrun.run_fix_try`) and sync (it records merged pull requests and publishes the oldest task in review
+through publish when no pull request is open).
 
 The commands are thin. They read the arguments, check the terminal for the owner commands, call the guard of W19.1,
 and then call `umwayi/goalstate.py` (the records) and `umwayi/goalrun.py` (the supervisor, the only code that starts a
@@ -24,10 +25,14 @@ Exit codes (W9.R3.2), never 1:
                              3 Ask me first (no Yes rule, an Ask me first rule, the kill switch on or unknown)
   fix --read                 0 printed; 2 a task that is not failed or needs owner, a record that cannot be read, no
                              such goal; nothing is written in any case
+  sync                       0 done, nothing to do, or a pull request is still open; 2 refused (no terminal, origin is
+                             not the repo on GitHub, a publish that said No); 3 Ask me first (the kill switch, an answer
+                             of GitHub that cannot be read, a publish that asked first); never merges or marks ready
   fix --run                  0 one fix try ran and ended passed or failed; 2 a task that is not failed (no try starts),
                              or a try that ended with no result; 3 the third failed try (fix_cap), or Ask me first
                              (the guard, the kill switch, a rule, the budget, the goal lock); 64 also both --read and --run
-  any                      64 usage or a config error (publish: a bad goal id, task id or repo, a missing --repo)
+  next                       as start; also 2 when queue.md has no open task row (no goal is made)
+  any                      64 usage or a config error (publish, sync: a bad goal id, task id or repo, a missing --repo)
 A command with both a 2 and a 3 reason gives 2. A crash is 2 and prints no exception text.
 
 Time: `time.time()` is read once per command and passed in; the date of an entry is the election clock (the latest of
@@ -158,14 +163,18 @@ def _tamper_check(ctx):
     gs.view(ctx.root)
 
 
-def _housekeeping(ctx, holding=False):
+def _housekeeping(ctx, holding=False, supervisor=False):
     """Before a writing command does its own work: repair the files from the logbook (W9.R13.5), deny what has expired
-    (W9.R9.5), find a lost supervisor (W9.R19.5) and remove the worktree of a plan that was just denied."""
+    (W9.R9.5), find a lost supervisor (W9.R19.5) and remove the worktree of a plan that was just denied.
+
+    G-0063: a run holds the run lock, not the goal lock, so a task that is running while the run lock is held belongs to a live
+    supervisor and is never marked lost. `supervisor=True` says the caller holds the run lock itself, so a running task is lost."""
     gs.repair(ctx.root, when=ctx.when, now=ctx.now)
     for goal, task in gs.deny_expired(ctx.root, when=ctx.when, now=ctx.now):
         if not task:
             gr.remove_plan_worktree(ctx.env(), goal)
-    gs.mark_lost(ctx.root, when=ctx.when, now=ctx.now, holding=holding)
+    if supervisor or gr.run_free(ctx.root):
+        gs.mark_lost(ctx.root, when=ctx.when, now=ctx.now, holding=holding)
 
 
 def _per_day(ctx):
@@ -192,9 +201,11 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
         raise Refused(f"--plan-budget-uu must be a whole number from 1 to limits.per_run ({_per_run(ctx)} UU). "
                       "Nothing was made.")
     agents.find(agents.load(ctx.root), guide)  # a name that is not in agents.yaml is a usage error (64)
-    with gs.lock(ctx.root):
+    if callable(text):  # `goal next`: the text is read only after the checks above have passed
+        text = text()
+    with gr.run_lock(ctx.root), gs.lock(ctx.root):  # the planning child runs here: no second child on this root (G-0063)
         _tamper_check(ctx)
-        _housekeeping(ctx, holding=True)
+        _housekeeping(ctx, holding=True, supervisor=True)
         try:
             goal = gs.start_goal(ctx.root, text, guide, plan_budget_uu, when=ctx.when, now=ctx.now,
                                  guide_model=guide_model, guide_effort=guide_effort)
@@ -222,6 +233,22 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
     else:
         ctx.warn(f"No: the plan of goal {goal} was refused ({word}). The goal stays without packets; start a new goal.")
     return o.exit
+
+
+def _next_text(ctx):
+    """The goal text of `goal next`: the oldest open task row of queue.md (the lowest Q id), by its id and title."""
+    row = taskqueue.oldest_open_task(ctx.root)
+    if row is None:
+        raise Refused("queue.md has no open task row. Nothing was made.")
+    ctx.say(f"Planning from queue row {row.id}.")
+    return f"Plan the queue task {row.id}: {row.title}"
+
+
+def next_goal(ctx, guide, plan_budget_uu, guide_model="", guide_effort=""):
+    """`goal next --guide NAME --plan-budget-uu N`: `start`, with the goal text taken from the oldest open task row of
+    queue.md. The guard, the kill switch, the plan budget and the guide are checked first, exactly as `start` does, and
+    with no open task row nothing is made (exit 2). The plan waits for the owner: nothing is approved or started."""
+    return start(ctx, lambda: _next_text(ctx), guide, plan_budget_uu, guide_model, guide_effort)
 
 
 def _packets(ctx, goal):
@@ -741,7 +768,7 @@ def stop(ctx, goal):
     _tamper_check(ctx)
     changed = gs.stop_goal(ctx.root, goal, "owner", when=ctx.when, now=ctx.now, queued_too=True)
     gr.remove_plan_worktree(ctx.env(), goal)
-    if gs.lock_free(ctx.root):
+    if gs.lock_free(ctx.root) and gr.run_free(ctx.root):
         gs.mark_lost(ctx.root, when=ctx.when, now=ctx.now)
     ctx.say(f"Goal {goal} is stopped." if changed else f"Goal {goal} was already stopped. Nothing changed.")
     return OK
@@ -914,7 +941,7 @@ def status_lines(ctx, only=None):
                 waiting.append(f"  Answer with: umwayi goal answer {goal} {task} yes   (or no)")
     if waiting:
         lines += ["Waiting for you"] + waiting
-    supervisor_alive = not gs.lock_free(ctx.root)
+    supervisor_alive = not (gs.lock_free(ctx.root) and gr.run_free(ctx.root))  # a run holds the run lock (G-0063)
     for goal in goals:
         g = gs.read_goal(ctx.root, goal)
         tasks = [gs.read_task(ctx.root, goal, t) for t in gs.list_tasks(ctx.root, goal)]
@@ -1290,14 +1317,18 @@ def fix_run(ctx, goal, task):
     _guard(ctx)
     env = ctx.env()
     try:
-        lock = gs.lock(ctx.root)
+        lock = gr.run_lock(ctx.root)  # G-0063: the run lock for the whole try; the goal lock only for the checks and each record write
         lock.__enter__()
     except gs.GoalLockBusy as e:
         raise AskFirst(f"{str(e).rstrip('.')}. No fix try was started.") from None
     try:
-        _tamper_check(ctx)
-        _housekeeping(ctx, holding=True)
-        _fix_needs_failed(ctx, goal, task)
+        try:
+            with gs.lock(ctx.root):
+                _tamper_check(ctx)
+                _housekeeping(ctx, holding=True, supervisor=True)
+                _fix_needs_failed(ctx, goal, task)
+        except gs.GoalLockBusy as e:
+            raise AskFirst(f"{str(e).rstrip('.')}. No fix try was started.") from None
         before = _fix_results(ctx, goal, task)
         o = gr.run_fix_try(env, goal, task)
         after = _fix_results(ctx, goal, task)
@@ -1332,7 +1363,7 @@ def fix_run(ctx, goal, task):
 # ----------------------------------------------------------------------------------------------- the dispatcher
 
 
-COMMANDS = ("start", "show", "approve", "run", "loop", "status", "answer", "merged", "stop", "report", "publish", "fix")
+COMMANDS = ("start", "show", "approve", "run", "loop", "status", "answer", "merged", "stop", "report", "publish", "fix", "sync")
 
 
 # ----------------------------------------------------------------------------------------------- publish
@@ -1364,7 +1395,10 @@ def publish(ctx, goal, task, repo):
     """`goal publish G T --repo OWNER/NAME`: push the branch of one task in review (umwayi/goalpush.py), then open it as a DRAFT
     pull request with the owner's gh login (umwayi/goalpr.py, B4). Usage is checked first (64); the push and the pull request each check
     the kill switch, the state and the rules. A task branch behind origin/main first gets the repo's merge tool in its worktree
-    (goalpush, G-0043 T-02); a tool exit other than 0 pushes nothing and opens no pull request. Nothing is merged or marked ready."""
+    (goalpush, G-0043 T-02); a tool exit other than 0 pushes nothing and opens no pull request. A fixed task (the logbook holds
+    an earlier draft pull request of it, G-0056) pushes its branch as a fast-forward, does not wait for its own open pull request,
+    reopens its own closed one and opens no new one; a different open pull request still gives Ask me first. Nothing is merged or
+    marked ready."""
     from umwayi import goalpr, goalpush  # late: the other goal commands load nothing of the push
 
     _need_goal(goal)
@@ -1372,18 +1406,40 @@ def publish(ctx, goal, task, repo):
     if not (isinstance(repo, str) and _REPO.fullmatch(repo)) or repo.endswith(".git"):
         raise UsageError("goal publish: --repo is OWNER/NAME, for example owner/project")
     shapes_ok = bool(goalpush._GOAL.fullmatch(goal) and goalpush._TASK.fullmatch(task))  # a bad shape is the push's usage error, no git
+    own, own_state = None, None  # G-0056: a fixed task already has its pull request; its new tip goes there
     if shapes_ok and goalpr._origin_on_github(ctx.root, repo):  # one pull request at a time (owner, 2026-12-08): wait while any is open
+        own = goalpr.own_number(ctx.root, goal, task)
         busy = goalpr.open_numbers(repo)
         if busy is None:
             ctx.warn(f"{rules.ASK}: goal {goal} task {task}: the open pull requests of {repo} could not be read, so nothing was "
                      f"pushed: umwayi-os opens one pull request at a time. {PUBLISH_NO_PR}")
             return ASK
-        if busy:
-            ctx.warn(f"{rules.ASK}: goal {goal} task {task} waits: pull request #{busy[0]} is open on {repo}, and umwayi-os opens one "
+        others = [n for n in busy if n != own]  # the task's own open pull request does not make it wait
+        if others:
+            ctx.warn(f"{rules.ASK}: goal {goal} task {task} waits: pull request #{others[0]} is open on {repo}, and umwayi-os opens one "
                      f"pull request at a time. Nothing was pushed. Publish again after it is merged or closed. {PUBLISH_NO_PR}")
             return ASK
+        if own is not None:
+            own_state = "OPEN" if own in busy else goalpr.pr_state(repo, own)
+            if own_state not in ("OPEN", "CLOSED"):
+                ctx.warn(f"{rules.ASK}: goal {goal} task {task}: its pull request #{own} on {repo} is not open or closed (merged, or "
+                         f"its state could not be read), so nothing was pushed. {PUBLISH_NO_PR}")
+                return ASK
     word = goalpush.push(ctx.root, goal, task, repo, when=ctx.when)
     branch = gp.branch_name(goal, task)
+    if word == goalpush.PUSHED and own_state is not None:
+        ctx.say(f"Goal {goal} task {task}: pushed branch {branch} to {repo} as a fast-forward.")
+        if own_state == "CLOSED":
+            done = goalpr.reopen(ctx.root, goal, task, repo, own, when=ctx.when)
+            if done != "reopened":
+                ctx.warn(f"No: goal {goal} task {task}: the branch is pushed, but pull request #{own} was not reopened ({done}). "
+                         "Reopen it yourself, or fix the cause and run goal publish again.")
+                return NO
+            ctx.say(f"Reopened pull request #{own} on {repo}; no new one was opened. Nothing was merged or marked ready.")
+        else:
+            ctx.say(f"Pull request #{own} on {repo} is open and has the new tip; no new one was opened. Nothing was merged or "
+                    "marked ready.")
+        return OK
     if word == goalpush.PUSHED:
         ctx.say(f"Goal {goal} task {task}: pushed branch {branch} to {repo}.")
         try:  # what the pull request text needs; a record that cannot be read gives counts of none, and open_draft decides
@@ -1397,6 +1453,12 @@ def publish(ctx, goal, task, repo):
                                        files=int(files) if files.isdigit() else 0)
         if pr == goalpr.OPENED:
             ctx.say(f"Opened draft pull request #{number} on {repo}. Nothing was merged or marked ready; only you merge it.")
+            num = goalpush.number_pr(ctx.root, goal, task, repo, number, when=ctx.when)  # the number goes into the status part, no hand step
+            if num == "numbered":
+                ctx.say(f"Wrote the number {number} into the status part of task {task} and pushed it as a fast-forward of {branch}.")
+            elif num != "nothing":
+                ctx.warn(f"Goal {goal} task {task}: the number {number} was not written into its status part ({num}). "
+                         f"Run python -m tools.pr_number --pr {number} in the task's worktree, commit and push it.")
             return OK
         if pr == "local":
             ctx.say(f"origin is not on GitHub, so no pull request was opened. {PUBLISH_NO_PR}")
@@ -1409,6 +1471,117 @@ def publish(ctx, goal, task, repo):
     code, why = _PUBLISH.get(word, (NO, "the push was refused"))
     lead = rules.ASK if code == ASK else "No"
     ctx.warn(f"{lead}: goal {goal} task {task}: {why} ({word}). {PUBLISH_NO_PR}")
+    return code
+
+
+# ----------------------------------------------------------------------------------------------- sync
+
+
+SYNC_NEVER = "Nothing was merged or marked ready."
+
+
+def _review_order(ctx):
+    """{(goal, task): the place in the logbook of its last move to `in review`}. A smaller number is older."""
+    order = {}
+    for i, e in enumerate(logbook.read_checked(ctx.root)):
+        if e.source != gs.SOURCE:
+            continue
+        r = gs.parse_entry(e)
+        if r.kind == "state" and r.new == "in review":
+            order[(r.goal, r.task)] = i
+    return order
+
+
+def _sync_merged(ctx, goalpr, repo):
+    """Step 1 of sync, under the goal lock: every task in review whose branch has a merged pull request on `repo` is recorded
+    merged (reason observed), as `goal merged` records it. Returns True when a merged answer could not be read."""
+    unknown = False
+    lock = _locked(ctx)
+    try:
+        _tamper_check(ctx)
+        _housekeeping(ctx, holding=True)
+        views = gs.view(ctx.root)
+        for goal in sorted(views):
+            for task, tv in sorted(views[goal].tasks.items()):
+                branch = gp.branch_name(goal, task)
+                if tv.state != "in review" or tv.branch != branch:
+                    continue
+                found = goalpr.merged_prs(repo, branch)
+                if found is None:
+                    unknown = True
+                    ctx.warn(f"{rules.ASK}: goal {goal} task {task}: the merged pull requests of {branch} on {repo} could not be "
+                             "read, so it stays in review.")
+                    continue
+                if not found:
+                    continue
+                number, oid = found[-1]
+                t = gs.read_task(ctx.root, goal, task)
+                sha = oid or t["tip"]
+                try:
+                    gs.change_state(ctx.root, goal, task, "merged", "observed", when=ctx.when, now=ctx.now, commit=sha)
+                except gs.RecordFailed:
+                    raise
+                except gs.GoalError as e:
+                    raise Refused(f"{str(e).rstrip('.')}. Goal {goal} task {task} stays in review.") from None
+                cleaned = gr.cleanup_merged(ctx.env(), goal, task, "observed")
+                kept = " Its worktree was kept; remove it with git worktree remove." if cleaned == "kept" else ""
+                ctx.say(f"Goal {goal} task {task} is merged (observed: pull request #{number} on {repo}, commit {sha[:12]}).{kept}")
+    finally:
+        lock.__exit__(None, None, None)
+    return unknown
+
+
+def _oldest_unpublished(ctx):
+    """The oldest task in review of a goal that is not stopped and has no opened draft pull request, as (goal, task), or None."""
+    views = gs.view(ctx.root)
+    order = _review_order(ctx)
+    waiting = [(order.get((goal, task), -1), goal, task) for goal, v in views.items() if not v.stopped
+               for task, tv in v.tasks.items() if tv.state == "in review" and tv.branch == gp.branch_name(goal, task)
+               and not _published(ctx, goal, task)]
+    return min(waiting)[1:] if waiting else None
+
+
+def sync(ctx, repo):
+    """`goal sync --repo OWNER/NAME` (an owner command, it needs a terminal): record every task in review whose branch has a merged
+    pull request on the repo as merged (observed), then, when no pull request of the repo is open, publish the oldest task in review
+    that has no opened draft through `publish`. One line per action. It reads GitHub only through umwayi/goalpr.py and never merges
+    or marks a pull request ready.
+
+    0 done (also: nothing to do, or a pull request is still open); 2 refused (no terminal, origin is not this repo on GitHub, a record
+    that cannot change, a publish that said No); 3 Ask me first (the kill switch, an answer of GitHub that cannot be read, a publish
+    that asked first); 64 usage."""
+    from umwayi import goalpr  # late, as in publish
+
+    if not (isinstance(repo, str) and _REPO.fullmatch(repo)) or repo.endswith(".git"):
+        raise UsageError("goal sync: --repo is OWNER/NAME, for example owner/project")
+    _owner(ctx)
+    switch = kill.state(ctx.root)
+    if kill.stopped(switch):
+        raise AskFirst(f"{rules.ASK}: {kill.reason(switch)} Nothing was recorded or published. {SYNC_NEVER}")
+    if not goalpr._origin_on_github(ctx.root, repo):
+        raise Refused(f"origin is not {repo} on GitHub, so nothing was read, recorded or published. {SYNC_NEVER}")
+    if _sync_merged(ctx, goalpr, repo):
+        ctx.warn(f"{rules.ASK}: goal sync published nothing, because a merged answer could not be read. {SYNC_NEVER}")
+        return ASK
+    busy = goalpr.open_numbers(repo)
+    if busy is None:
+        ctx.warn(f"{rules.ASK}: the open pull requests of {repo} could not be read, so nothing was published. {SYNC_NEVER}")
+        return ASK
+    if busy:
+        ctx.say(f"Goal sync waits: pull request #{busy[0]} is open on {repo}, and umwayi-os opens one pull request at a time. "
+                f"Nothing was published. {SYNC_NEVER}")
+        return OK
+    pick = _oldest_unpublished(ctx)
+    if pick is None:
+        ctx.say(f"Goal sync: no task in review waits to be published on {repo}. {SYNC_NEVER}")
+        return OK
+    goal, task = pick
+    said, warned = [], []
+    sub = Ctx(ctx.root, ctx.now, said.append, warned.append, tty=ctx.tty, gate=ctx.gate, env_kw=ctx.env_kw)
+    code = publish(sub, goal, task, repo)
+    words = " ".join(said + warned)
+    line = f"Goal sync published goal {goal} task {task}, the oldest in review: {words}"
+    (ctx.say if code == OK else ctx.warn)(line)
     return code
 
 
@@ -1473,10 +1646,17 @@ def _map_iso(epoch):
 
 
 def _map_lock_holder(root):
-    """(alive, pid_known), or None when it cannot be told. Reads `.umwayi/goal.lock` with lstat and the kernel's table of
-    file locks (/proc/locks) and never takes the lock, so it cannot block a supervisor. A best guess: a holder is a
-    process that holds a flock on that file now."""
-    p = Path(root) / gs.LOCK_REL
+    """(alive, pid_known), or None when it cannot be told. Reads `.umwayi/goal.run.lock` (held by a run for its whole time, G-0063)
+    and `.umwayi/goal.lock` (held for a record write) the same way: with lstat and the kernel's table of file locks (/proc/locks),
+    never taking a lock, so it cannot block a supervisor. A best guess: a holder is a process that holds a flock on one file now."""
+    found = [_map_flock_holder(Path(root) / rel) for rel in (gr.RUN_LOCK_REL, gs.LOCK_REL)]
+    if any(f is None for f in found):
+        return None
+    return any(f[0] for f in found), any(f[1] for f in found)
+
+
+def _map_flock_holder(p):
+    """(alive, pid_known) for one lock file, or None when it cannot be told."""
     try:
         st = os.lstat(p)
     except FileNotFoundError:
@@ -1655,6 +1835,8 @@ def dispatch(ctx, args):
     try:
         if c == "start":
             return start(ctx, args.text, args.guide, args.plan_budget_uu, args.guide_model or "", args.guide_effort or "")
+        if c == "next":
+            return next_goal(ctx, args.guide, args.plan_budget_uu, args.guide_model or "", args.guide_effort or "")
         if c == "show":
             return show(ctx, args.goal, getattr(args, "builder", None), getattr(args, "tester", None),
                         getattr(args, "model", None), getattr(args, "effort", None),
@@ -1683,6 +1865,8 @@ def dispatch(ctx, args):
             return goal_map(ctx)
         if c == "publish":
             return publish(ctx, args.goal, args.task, args.repo)
+        if c == "sync":
+            return sync(ctx, args.repo)
         if c == "fix":
             read, run_ = getattr(args, "read", False) is True, getattr(args, "run", False) is True
             if read and run_:
@@ -1704,7 +1888,7 @@ def dispatch(ctx, args):
         return ASK
     except gs.GoalLockBusy as e:
         ctx.warn(f"{rules.ASK}: {e}")
-        return ASK if c in ("start", "run") else NO
+        return ASK if c in ("start", "next", "run") else NO
     except Refused as e:
         ctx.warn(f"No: {e}")
         return NO

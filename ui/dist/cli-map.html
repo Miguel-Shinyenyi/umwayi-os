@@ -164,6 +164,7 @@
             </ul>
           </details></li>
           <li data-path="goal start"><span class="row"><span class="name">start</span><span class="what">split a goal into packets: the guide runs once and the plan waits for your approval</span></span></li>
+          <li data-path="goal next"><span class="row"><span class="name">next</span><span class="what">like start, but the goal is the oldest open task row of queue.md (the lowest Q id)</span></span></li>
           <li data-path="goal show"><span class="row"><span class="name">show</span><span class="what">print the packets of a goal</span></span></li>
           <li data-path="goal run"><span class="row"><span class="name">run</span><span class="what">run the next task whose turn has come, in the foreground, then the report</span></span></li>
           <li data-path="goal stop"><span class="row"><span class="name">stop</span><span class="what">stop this goal now (open to everyone: it only makes things safer)</span></span></li>
@@ -174,6 +175,7 @@
           <li data-path="goal answer"><span class="row"><span class="name">answer</span><span class="what">your answer to a task that needs you (needs a terminal)</span></span></li>
           <li data-path="goal merged"><span class="row"><span class="name">merged</span><span class="what">you say a task is merged (needs a terminal), for a squash merge the check cannot see</span></span></li>
           <li data-path="goal publish"><span class="row"><span class="name">publish</span><span class="what">push the branch of a task in review to origin, after the rules say Yes for goal_publish on this repo</span></span></li>
+          <li data-path="goal sync"><span class="row"><span class="name">sync</span><span class="what">record the task pull requests merged on GitHub, then publish the oldest task in review when no pull request is open (needs a terminal)</span></span></li>
           <li data-path="goal fix"><span class="row"><span class="name">fix</span><span class="what">--read prints the try 1 fix packet of a failed or needs-owner task (G-0017, writes nothing; 0, 2 or 64)</span></span></li>
           <li data-path="goal guard"><span class="row"><span class="name">guard</span><span class="what">load guidance.yaml and, given a task record (a JSON file), refuse a task that breaks an enforce rule (W19.1)</span></span></li>
         </ul>
@@ -216,7 +218,7 @@
     </ul>
   </nav>
   <footer>
-    <p>28 groups and 84 commands.</p>
+    <p>28 groups and 86 commands.</p>
     <p>Made from the command line when the page was built. To refresh it, run <code>python ui/tools/cli_map.py</code> and then <code>node build.mjs</code> in <code>ui</code>.</p>
   </footer>
 </main>

@@ -2343,6 +2343,10 @@ These are facts of the code of this change.
 - After the merge tool runs, the pushed tip is the merged commit. The tester and the guide reviewed the tip before the merge, and the logbook still records that tip. The pull request's CI checks the merged commit.
 - Because the logbook keeps the reviewed tip, a second `goal publish` of the same task after a merge refuses with `moved`.
 
+### 364. umwayi goal sync trusts the merge commit GitHub names and checks it nowhere on the local main
+
+`umwayi goal sync --repo OWNER/NAME` records a task merged (observed) when `gh pr list --state merged --head BRANCH` names a merged pull request for its branch. It records the merge commit that GitHub gives, or the reviewed tip when GitHub gives none, and it does not check that this commit is on the local `main`, because the local `main` may be behind until the owner pulls. `goal merged` does check it. The answer of `gh` is the owner's own login, read only, and a shape it does not expect is Ask me first, but it is still the word of GitHub, not of git. Sync also asks GitHub once for each task in review, so many tasks in review make many calls. Sync takes the goal lock only while it records merges; the publish after it runs as `goal publish` does, without the lock. Oldest means the first move to `in review` in the logbook, not the goal or task id.
+
 ## Sign-in
 
 ### 347. A token login is accepted on a measured shape, with no plan word to check
@@ -2379,6 +2383,10 @@ Task G-0034 T-01 made the supervisor run python -m tools.merge_main in the task'
 ### 361. A task card may list tools files that the guard rules refuse to edit
 
 The task card of G-0052 T-01 listed `tools/ci_map.json`, `tools/ci_shards.json` and `tools/ci_map_table.md` as files the builder may change. The rule `cc-no-guard-file-edits-w78` refuses any edit in the `tools` folder, so the builder could not make them. A new test file needs an entry in `tools/ci_map.json` and `tools/ci_shards.json`, so `tests.test_ci_map` fails until the owner adds them at the owner's terminal (`python -m tools.ci_map update`, then the shard entry and the table).
+
+### 362. The parser does not refuse a quoted sentence whose full stop is followed by a closing quote
+
+The planning prompt tells the guide never to put a quoted sentence that ends in a full stop inside a goal or a check. The parser (`goalpacket._text_ok`, pattern `[.!?]\s+\S`) refuses a second sentence only when whitespace comes straight after the full stop. So `The tool prints "Done." and then exits` passes the parser. The prompt is stricter than the parser, which is safe, but the two are not the same rule. `tests/goal/test_planning_prompt_limits.py` records today's parser behaviour for this case.
 
 ## Cloud runs (G-0170), found while building the Modal test app
 
@@ -2442,18 +2450,44 @@ Each try gets the task budget. The fix budget named in the approved plan (`--fix
 
 A try that ran exits 0 whether it passed or failed; the printed line says which. A script that wants to know must read the line or `goal status`, not the exit code. The third failed try exits 3 (fix_cap).
 
+## Agents
+
+### 363. tests/agents/test_launch_env.py still expects other credentials to reach a cooperative helper
+
+G-0024-T-01 makes claude_env, kiro_env and muse_env drop every name in OTHER_CREDENTIAL_ENV. Four tests in `tests/agents/test_launch_env.py` assert the old behaviour, so they now fail:
+
+- `EnforcedEnvTests.test_planted_fault_a_deny_list_builder_passes_the_planted_names` (line 74 expects GH_TOKEN and AWS_SECRET_ACCESS_KEY to pass through claude_env)
+- `RealRunTests.test_with_no_mode_file_the_old_environment_is_kept_and_there_is_no_marker`, subtests reviewer and helper (line 290 expects GH_TOKEN)
+- `RealRunTests.test_a_cooperative_agent_keeps_the_old_environment_and_gets_no_marker` (line 300 expects GH_TOKEN)
+
+That file was outside the scope of this task, so it was not changed. A follow-up task should change those assertions so that GH_TOKEN and AWS_SECRET_ACCESS_KEY are absent. The planted-fault test should then plant a name that is not on any deny list.
+
+Also: the `agent check` line "key variables" of a Muse agent lists only the names muse.child_env removes. It does not list the OTHER_CREDENTIAL_ENV names that muse_env now drops as well.
+
+## Goal orchestration (W9)
+
+### 365. A gap row is not added again once the owner closes it, and a failed row write is only said
+
+The gap row of a known limit or of `fix_cap` is deduplicated by title against open rows only. When the owner answers or closes the row and the same gap shows up at a later end of the task, a new row is added. A known limit that stays in the branch can therefore come back as a new row after each close.
+
+The row is added after the task has ended. If queue.md cannot be parsed or written, umwayi says so in one line and does not change the state or the exit code, so the gap then has no row until someone adds one by hand.
+
+A task that fails before the scope check has read its limits part adds no row, even when the builder wrote one, because the part was never read.
+
 ## Goal refill (G-0052)
 
-### 362. The new refill test is not in the CI map and shard files until the owner adds it
+### 366. The new refill test is not in the CI map and shard files until the owner adds it
 
 The task card lets a builder change `tools/ci_map.json`, `tools/ci_shards.json` and `tools/ci_map_table.md`. The rule `cc-no-guard-file-edits-w78` refuses every edit under `tools/`, so the builder of G-0052 T-02 could not add `tests/goal/test_run_refill.py` to them. `tests/test_ci_map.py` and `tests/test_ci_shards.py` fail until the owner runs `python -m tools.ci_map update`, then `python -m tools.ci_shards assign-missing` and `python -m tools.ci_shards rebalance`, at the owner's terminal.
 
 Two readings of the refill are choices, not facts from the spec. The goal budget counts as passed when less is left than the next task's own budget, not only when none is left. With no GitHub origin nothing is published, so the first task in review stays ready and no second task starts by itself.
 
-## Goal loop (G-0052 T-03)
+## Goal run locks (G-0063)
 
-### 363. goal loop is hidden from the help and the command map, and its CI map entries are missing
+### 367. The planning run of goal start still holds the goal lock for its whole time, and the watch writes its events without it
 
-A new `umwayi goal` command changes `ui/src/data/cli-map.json`, which changes `ui/dist/cli-map.html` and `ui/dist/build.json` (tests/test_cli_map.py and tests/test_ui_package.py pin their hashes). The task card did not list `ui/dist`, and the build needs `node build.mjs`, so `goal loop` is registered with `help=argparse.SUPPRESS`. It works and is documented in docs/goals.md, but `umwayi --help` and the command map page do not list it. To show it, give the parser a help line, run `python ui/tools/cli_map.py` and `node build.mjs` in `ui`.
+`goal start` now takes the run lock first, so it cannot overlap a run, but it still holds the goal lock while the guide's planning child runs, as before. During that time `approve`, `answer` and `merged` are refused as "Another umwayi goal command holds the goal lock". Only `goal run` and the fix try were changed.
 
-The task card listed `tools/ci_map.json`, `tools/ci_shards.json` and `tools/ci_map_table.md`, but the rule `cc-no-guard-file-edits-w78` refuses an edit of the tools folder. The entry for `tests/goal/test_goal_loop.py` is therefore not in them, and the checks of `tests/test_ci_map.py` and `tests/test_ci_shards.py` fail until it is added. Run `python -m tools.ci_map update`, `python -m tools.ci_map table --write` and `python -m tools.ci_shards assign-missing` then `rebalance` at the owner's terminal.
+The watch of a run appends its own `poll`, `output`, `fingerprint` and `error` events to the task's event log without the goal lock, once a second at most, because they are not state changes and only the run writes them. A command that repairs the files from the logbook (`repair`) may append a missing `state` event to the same log while a run is going, under the goal lock. Both write whole lines, so the log stays readable, but their order in the file is not guaranteed.
+
+The run lock and the goal lock are two files. A tool that reads only `.umwayi/goal.lock` to find a supervisor sees none during a run. `goal status` and the goal map read both. Not checked by a test: the fix try and `goal start` commands under the new run lock (their test files were not run in this task).

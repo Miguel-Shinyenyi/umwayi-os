@@ -23,6 +23,8 @@ Exit codes:
     first or the kill switch, 64 usage; never 1
   umwayi goal loop G [--wait-seconds N]: 0 the goal was stopped or is done, 2 a task failed or was stopped or an error, 3 Ask me
     first (the kill switch, the guard, a rule or a budget), 64 usage; never 1 (G-0052 T-03)
+  umwayi goal next --guide NAME --plan-budget-uu N: as goal start, from the oldest open task row of queue.md; 2 when none is open
+  umwayi goal sync --repo OWNER/NAME: 0 done or nothing to do, 2 refused, 3 Ask me first, 64 usage; never 1, never merges
   umwayi goal fix G T --read: 0 printed, 2 a task in another state or an unreadable record, 64 usage; writes nothing
   umwayi goal fix G T --run: 0 one fix try ran (passed or failed), 2 a task that is not failed (no try starts), 3 the
     third failed try (fix_cap) or Ask me first, 64 usage (both --read and --run too); never 1
@@ -118,6 +120,12 @@ def _goal_commands(glsub) -> None:
     gs_.add_argument("--plan-budget-uu", type=_whole, required=True, help="the planning run's budget, 1 to limits.per_run")
     gs_.add_argument("--guide-model", help="the guide's model word (optional)")
     gs_.add_argument("--guide-effort", help="the guide's effort: low, medium, high, xhigh or max (optional)")
+    gnx = glsub.add_parser("next", help="like start, but the goal is the oldest open task row of queue.md (the lowest Q id); "
+                                        "the plan waits for your approval; 2 when no task row is open; 0, 2, 3 or 64")
+    gnx.add_argument("--guide", required=True, help="the guide: an agent name from agents.yaml")
+    gnx.add_argument("--plan-budget-uu", type=_whole, required=True, help="the planning run's budget, 1 to limits.per_run")
+    gnx.add_argument("--guide-model", help="the guide's model word (optional)")
+    gnx.add_argument("--guide-effort", help="the guide's effort: low, medium, high, xhigh or max (optional)")
     gsh = glsub.add_parser("show", help="print the packets of a goal; with --builder, --tester, --model and --effort also "
                                         "the proposed budget of each task and its proposal id (changes nothing)")
     gsh.add_argument("goal", help="the goal id, for example G-0007")
@@ -178,6 +186,9 @@ def _goal_commands(glsub) -> None:
     gp_.add_argument("goal", help="the goal id, for example G-0007")
     gp_.add_argument("task", help="the task id, for example T-02")
     gp_.add_argument("--repo", required=True, help="the repo, OWNER/NAME; origin must be this repo")
+    gy_ = glsub.add_parser("sync", help="record the task pull requests merged on GitHub, then publish the oldest task in "
+                                        "review when no pull request is open (needs a terminal); never merges; 0, 2, 3 or 64")
+    gy_.add_argument("--repo", required=True, help="the repo, OWNER/NAME; origin must be this repo")
     gf_ = glsub.add_parser("fix", help="--read prints the try 1 fix packet of a failed or needs-owner task (G-0017, "
                                        "writes nothing; 0, 2 or 64); --run runs one fix try of a failed task "
                                        "(G-0047; 0, 2, 3 or 64)")
@@ -1083,8 +1094,8 @@ def _cmd_goal_docs(args, out) -> int:
         return _crashed(e)
 
 
-GOAL_COMMANDS = ("start", "show", "approve", "run", "loop", "status", "answer", "merged", "stop", "report", "map", "publish",
-                 "fix")
+GOAL_COMMANDS = ("start", "next", "show", "approve", "run", "loop", "status", "answer", "merged", "stop", "report", "map", "publish",
+                 "fix", "sync")
 
 
 def _cmd_goal(args, out) -> int:

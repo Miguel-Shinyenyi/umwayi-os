@@ -835,6 +835,16 @@
           "children": []
         },
         {
+          "name": "next",
+          "path": [
+            "goal",
+            "next"
+          ],
+          "help": "like start, but the goal is the oldest open task row of queue.md (the lowest Q id); the plan waits for your approval; 2 when no task row is open; 0, 2, 3 or 64",
+          "line": "like start, but the goal is the oldest open task row of queue.md (the lowest Q id)",
+          "children": []
+        },
+        {
           "name": "show",
           "path": [
             "goal",
@@ -932,6 +942,16 @@
           ],
           "help": "push the branch of a task in review to origin, after the rules say Yes for goal_publish on this repo; opens no pull request; 0, 2, 3 or 64",
           "line": "push the branch of a task in review to origin, after the rules say Yes for goal_publish on this repo",
+          "children": []
+        },
+        {
+          "name": "sync",
+          "path": [
+            "goal",
+            "sync"
+          ],
+          "help": "record the task pull requests merged on GitHub, then publish the oldest task in review when no pull request is open (needs a terminal); never merges; 0, 2, 3 or 64",
+          "line": "record the task pull requests merged on GitHub, then publish the oldest task in review when no pull request is open (needs a terminal)",
           "children": []
         },
         {

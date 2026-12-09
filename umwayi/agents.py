@@ -212,6 +212,12 @@ KIRO_CREDENTIAL_ENV = ("KIRO_API_KEY",)
 # W64 (10.R12.6, 10.R12.13): the owner's SSH agent. With these a helper could ask the owner's agent to sign or to log in
 # somewhere as the owner. Removed from every helper environment umwayi builds; the allow lists never pass them.
 AGENT_SOCKET_ENV = ("SSH_AUTH_SOCK", "SSH_AGENT_PID")
+# G-0024: credentials of other services (code hosts, package registries, clouds, model providers). No helper start inherits
+# one: claude_env, kiro_env and muse_env drop them, and keep_problem refuses them in `env_keep`. Values are never read.
+OTHER_CREDENTIAL_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GITLAB_TOKEN",
+                        "NPM_TOKEN", "NODE_AUTH_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+                        "GOOGLE_APPLICATION_CREDENTIALS", "AZURE_CLIENT_SECRET", "OPENAI_API_KEY", "HF_TOKEN",
+                        "HUGGING_FACE_HUB_TOKEN", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET")
 KIRO_SIGNIN_TEXT = "Sign in to Kiro first (kiro-cli login), then try again."
 
 # W78 step 2 (W41 A, W68 option 3): in `enforced` mode a start gets an allow list, not the owner's whole environment minus a
@@ -760,7 +766,8 @@ def login_env(environ) -> dict:
 def kiro_env(environ) -> dict:
     """umwayi's environment minus KIRO_API_KEY (10.R12.13) and the SSH agent names (W64), for every Kiro start,
     `whoami` and `login`."""
-    return {k: v for k, v in environ.items() if k not in KIRO_CREDENTIAL_ENV and k not in AGENT_SOCKET_ENV}
+    return {k: v for k, v in environ.items()
+            if k not in KIRO_CREDENTIAL_ENV and k not in AGENT_SOCKET_ENV and k not in OTHER_CREDENTIAL_ENV}
 
 
 def can_login(agent: Agent) -> bool:
@@ -780,7 +787,8 @@ def keep_problem(name) -> str | None:
     the billing check relies on, the SSH agent, the telemetry names, its own marker and inline config)."""
     if not (isinstance(name, str) and _ENV_NAME.match(name)):
         return "is not a plain name of letters, digits and '_' (up to 64)"
-    if (name in CLAUDE_CREDENTIAL_ENV or name in KIRO_CREDENTIAL_ENV or name in AGENT_SOCKET_ENV or name == RUN_MARKER
+    if (name in CLAUDE_CREDENTIAL_ENV or name in KIRO_CREDENTIAL_ENV or name in AGENT_SOCKET_ENV
+            or name in OTHER_CREDENTIAL_ENV or name == RUN_MARKER
             or name == OPENCODE_CONFIG_VAR or name.startswith("UMWAYI_") or telemetry.removed(name)):
         return "is a name umwayi never passes to a helper"
     return None
@@ -819,7 +827,8 @@ def claude_env(environ) -> dict:
     receiver.
     """
     return {k: v for k, v in environ.items()
-            if k not in CLAUDE_CREDENTIAL_ENV and k not in AGENT_SOCKET_ENV and not telemetry.removed(k)}
+            if k not in CLAUDE_CREDENTIAL_ENV and k not in AGENT_SOCKET_ENV and k not in OTHER_CREDENTIAL_ENV
+            and not telemetry.removed(k)}
 
 
 class OpenCodeRefused(RuntimeError):
@@ -1620,8 +1629,8 @@ def _opencode_other_config(workdir: str, home: str) -> str | None:
 
 def muse_env(environ) -> dict:
     """The environment of a Muse start: `environ` minus every Muse and Meta variable whose name says it holds a key, a token or a secret. `environ` is not
-    changed and no value is read into a line; the removed NAMES are what `agent check` shows."""
-    return muse.child_env(environ)[0]
+    changed and no value is read into a line; the removed NAMES are what `agent check` shows. The names of OTHER_CREDENTIAL_ENV are dropped too."""
+    return {k: v for k, v in muse.child_env(environ)[0].items() if k not in OTHER_CREDENTIAL_ENV}
 
 
 def muse_gate_command(root, src: Path | None = None) -> str:
