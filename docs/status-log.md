@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-09 | 326 | Added umwayi goal loop (umwayi/goalloop.py): passes that observe merges, publish a ready task when the slot is free and run the next task, waiting only at owner gates; the CI map files hold its test and the command map hides it | python3 -m unittest tests.goal.test_goal_loop (26 tests) |
 | 2026-12-09 | 325 | goal run holds the goal lock only around its own record writes and a separate run lock refuses a second run, so approve and answer work during a run | tests.goal.test_run_lock_scope, test_owner_commands, test_cli and test_goalrun pass (283 tests) |
 | 2026-12-09 | 324 | goal run refills: after a task ends in review it starts the next queued task of any approved goal until one unpublished task is ready, within budgets | tests.goal.test_run_refill 11 pass; ci_map and ci_shards tests fail until the owner maps the new test file |
 | 2026-12-09 | 323 | umwayi goal next plans a goal from the oldest open task row of queue.md and leaves the plan waiting for approval | python3 -m unittest tests.goal.test_goal_next |
@@ -37,7 +38,6 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-09 | 312 | The tester and the guide check now judge only the builder's own diff, taken before the merge step | python3 -m unittest tests.goal.test_own_diff_only |
 | 2026-12-09 | 311 | Stacked tasks: a queued task starts when every earlier task is merged or in review, on the branch tip of the latest one in review | python3 -B -m unittest tests.goal.test_stacked_tasks (10 tests, OK) |
 | 2026-12-09 | 310 | a failed or in review task may move to running for a fix try, causes fix_scope and no_branch, event kind fix_try | python3 -m unittest tests.goal.test_fix_transitions (12 tests, OK) |
-| 2026-12-09 | see the pull request | Added umwayi goal loop (umwayi/goalloop.py): passes that observe merges, publish a ready task when the slot is free and run the next task, waiting only at owner gates; tools/ci files and the command map were not updated | python3 -m unittest tests.goal.test_goal_loop (26 tests) |
 | 2026-12-08 | 320 | umwayi goal sync --repo OWNER/NAME records merged task pull requests (observed) and publishes the oldest unpublished task in review when no pull request is open | python3 -m unittest tests.test_goal_sync tests.test_goal_auto_publish tests.goal.test_cli (86 tests, OK) |
 | 2026-12-08 | 309 | goalgit.make_fix makes a worktree on an existing task branch at its tip, never main, never a new branch | python3 -m unittest tests.goal.test_worktree_fix_branch tests.goal.test_worktree (115 tests, OK) |
 | 2026-12-08 | 308 | The supervisor runs python -m tools.merge_main in the task worktree after the scope check and before the tester, and the tester sees the merged tip. | python3 -m unittest tests.goal.test_supervisor_merge_main (11 tests) and tests.goal.test_goalrun plus tests.goal.test_supervisor_commit (222 tests) pass |
