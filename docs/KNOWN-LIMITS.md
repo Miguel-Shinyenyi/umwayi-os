@@ -2437,3 +2437,9 @@ tip, so when the merge step made a commit it includes the merge step's files.
 Each try gets the task budget. The fix budget named in the approved plan (`--fix-budget-uu`) is not built, so the owner cannot set a smaller budget per try from the command line.
 
 A try that ran exits 0 whether it passed or failed; the printed line says which. A script that wants to know must read the line or `goal status`, not the exit code. The third failed try exits 3 (fix_cap).
+
+## Goal fix loop
+
+### 361. test_goalfix_tries still pins the fix sentence for a task with no failed check
+
+`tests/goal/test_goalfix_tries.py` (`test_in_review_with_branch_and_tip_gets_the_fix_sentence`) builds an in review task with no tester events and expects the fix sentence as the goal. Since G-0057 T-01 such a task keeps its own goal, so that test fails. The file was outside the scope of the task. Update it to give the task a failed check, or to expect the original goal.
