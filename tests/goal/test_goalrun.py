@@ -1697,13 +1697,14 @@ class MergeTests(StartCase):
         wt2 = Path(self.port.worktree_path(self.root, goal, "T-02"))
         self.assertTrue((wt2 / "umwayi" / "piece1.py").exists())  # the first task's work is in the second's base
 
-    def test_the_second_task_does_not_start_while_the_first_waits_in_review(self):
+    def test_the_second_task_starts_stacked_while_the_first_waits_in_review(self):
+        # G-0037 (stacked tasks): a task in review no longer holds the next one; T-02 starts on T-01's branch tip
         goal = self.approved(2)
         self.run_task(goal, "T-01", self.good_scripts())
         self.make_env(self.good_scripts())
-        out = gr.supervise(self.env, goal)
-        self.assertEqual((out.exit, out.state), (0, "in review"))
-        self.assertEqual(self.children.started(), 0)
+        gr.supervise(self.env, goal)
+        self.assertGreater(self.children.started(), 0)
+        self.assertNotEqual(gs.read_task(self.root, goal, "T-02")["state"], "queued")
 
 
 # ----------------------------------------------------------------------------------------------------- the planning run

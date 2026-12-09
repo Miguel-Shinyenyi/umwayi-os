@@ -771,20 +771,19 @@ class GoalWholeSystemTests(unittest.TestCase):
         self.assertIn(f"# Report of goal {goal}", r.stdout)  # run prints the report at its end
         self.assertNotIn(SENTINEL, r.stdout + r.stderr)
         self.assertEqual(w.state(goal, "T-02"), ("queued", "approved"))  # one task per run
-        # a run before the owner merges does nothing new
-        self.goal_cmd("run", goal, code=0)
-        self.assertEqual(len(self.roles()), 4)
-        # the owner merges; the next run observes it, cleans up, and runs the second task from the new main
-        self.merge(goal)
-        main_tip = w.git("rev-parse", "main")
+        # G-0037, stacked tasks: the next run does not wait for the owner's merge; T-02 starts on T-01's branch tip
+        t01_tip = w.task(goal, "T-01")["tip"]
         self.good(goal, "T-02", 2)
         self.goal_cmd("run", goal, code=0)
-        self.assertEqual(w.state(goal), ("merged", "observed"))
         self.assertEqual(w.state(goal, "T-02"), ("in review", "checked"))
-        self.assertEqual(w.task(goal, "T-02")["base"], main_tip)
+        self.assertEqual(w.task(goal, "T-02")["base"], t01_tip)
+        self.assertTrue((Path(str(w.root) + "-worktrees") / f"{goal.lower()}-t-02" / "umwayi" / "piece1.py").exists())
+        # the owner merges T-01; the next run observes it and cleans up its worktree
+        self.merge(goal)
+        self.goal_cmd("run", goal, code=0)
+        self.assertEqual(w.state(goal), ("merged", "observed"))
         self.assertFalse((Path(str(w.root) + "-worktrees") / f"{goal.lower()}-t-01").exists())
         self.assertIn(f"umwayi/{goal.lower()}-t-01", w.git("branch", "--list"))
-        self.assertTrue((Path(str(w.root) + "-worktrees") / f"{goal.lower()}-t-02" / "umwayi" / "piece1.py").exists())
         self.merge(goal, "T-02")
         r = self.goal_cmd("run", goal, code=0)
         self.assertEqual(w.state(goal, "T-02"), ("merged", "observed"))

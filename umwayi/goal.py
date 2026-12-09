@@ -1,7 +1,8 @@
 """Goal orchestration (W9.8): the `umwayi goal` commands start, show, approve, run, status, answer, merged, stop, report,
 publish (goal publish step 3: it calls `umwayi/goalpush.py`, the one place that pushes), fix --read (G-0017: it
-prints the try 1 fix packet of `umwayi/goalfix.py` and writes nothing) and sync (it records merged pull requests and
-publishes the oldest task in review through publish when no pull request is open).
+prints the try 1 fix packet of `umwayi/goalfix.py` and writes nothing), fix --run (G-0047 T-03: one fix try of a
+failed task, by `goalrun.run_fix_try`) and sync (it records merged pull requests and publishes the oldest task in review
+through publish when no pull request is open).
 
 The commands are thin. They read the arguments, check the terminal for the owner commands, call the guard of W19.1,
 and then call `umwayi/goalstate.py` (the records) and `umwayi/goalrun.py` (the supervisor, the only code that starts a
@@ -17,13 +18,17 @@ Exit codes (W9.R3.2), never 1:
   run                        0 the loop ended and no task failed or was stopped; 2 a task failed or was stopped, or an
                              error; 3 a task needs the owner, the kill switch is on, the budget or a lock refused
   publish                    0 the task branch was pushed (no pull request is opened); 2 No (a No rule, a task not in
-                             review, a moved branch, another origin, a refused or failed push, an entry not written);
+                             review, a moved branch, another origin, a refused or failed push, an entry not written,
+                             a merge tool that did not exit 0 on a branch behind origin/main);
                              3 Ask me first (no Yes rule, an Ask me first rule, the kill switch on or unknown)
   fix --read                 0 printed; 2 a task that is not failed or needs owner, a record that cannot be read, no
                              such goal; nothing is written in any case
   sync                       0 done, nothing to do, or a pull request is still open; 2 refused (no terminal, origin is
                              not the repo on GitHub, a publish that said No); 3 Ask me first (the kill switch, an answer
                              of GitHub that cannot be read, a publish that asked first); never merges or marks ready
+  fix --run                  0 one fix try ran and ended passed or failed; 2 a task that is not failed (no try starts),
+                             or a try that ended with no result; 3 the third failed try (fix_cap), or Ask me first
+                             (the guard, the kill switch, a rule, the budget, the goal lock); 64 also both --read and --run
   any                      64 usage or a config error (publish, sync: a bad goal id, task id or repo, a missing --repo)
 A command with both a 2 and a 3 reason gives 2. A crash is 2 and prints no exception text.
 
@@ -791,6 +796,20 @@ def _docs_line(ctx):
             "Docs: the shared files are not current (run umwayi goal docs build)")
 
 
+def _buffer_lines(ctx, goal, review):
+    """The ready buffer (G-0052): `Ready: N` counts the tasks in review with no draft pull request in the logbook, and
+    `Queue low` says that none is ready while a published task is still in review (its pull request is open, not merged).
+    Nothing is printed for a goal with no task in review. Reads the logbook only; no network call."""
+    if not review:
+        return []
+    published = [t for t in review if _published(ctx, goal, t)]
+    ready = len(review) - len(published)
+    lines = [f"  Ready: {ready} {'task' if ready == 1 else 'tasks'} in review, not yet published."]
+    if ready == 0 and published:
+        lines.append(f"  Queue low: no task is ready and a published pull request is still open ({', '.join(published)}).")
+    return lines
+
+
 def status_lines(ctx, only=None):
     """The status text of W9.R11.1, in its order: what waits for the owner, the task and its state, the last real event
     and its age, the supervisor line after it, the child's line, the spend, the skipped lines. Reads, never writes."""
@@ -837,6 +856,7 @@ def status_lines(ctx, only=None):
         idle = gp.idle_line(goal, [(t["id"], t["state"]) for t in kept]) if g["approved"] and not g["stopped"] else None
         if idle:  # W60: idle while tasks remain, or a task that waits for the owner; read only
             lines.append("  " + idle)
+        lines += _buffer_lines(ctx, goal, [t["id"] for t in kept if t["state"] == "in review"])
         for t in kept:
             if t["state"] in ("merged", "queued"):
                 continue
@@ -901,6 +921,21 @@ def _guide_line(cause, events):
     return f"Guide: {found['verdict']} (why: {why}" + (f"; checks {', '.join(str(n) for n in numbers)}" if numbers else "") + ")"
 
 
+def _fix_tries_line(t, events):
+    """`Fix tries: 2 (1 failed, 1 passed). The cap is 3 failed tries.` for a task that has had fix tries (G-0047 T-03),
+    or for a task stopped at the cap `Fix tries: 3 (3 failed, 0 passed). Cause fix_cap: ...`. None for a task with no
+    fix try. Counts from the `fix_try` events only, never their text."""
+    results = goalfix.try_results(events)
+    if not results:
+        return None
+    failed = results.count("failed")
+    line = f"Fix tries: {len(results)} ({failed} failed, {len(results) - failed} passed)."
+    if t["state"] == "needs owner" and t["reason"] == goalfix.CAP_CAUSE:
+        return (f"{line} Cause {goalfix.CAP_CAUSE}: the cap of {goalfix.MAX_TRIES} failed tries is reached, so umwayi "
+                "tries no more.")
+    return f"{line} The cap is {goalfix.MAX_TRIES} failed tries."
+
+
 def _causes(ctx):
     """{(goal, task): the cause word of its failed or needs owner entry} from the tamper checked logbook (W55a, G-0013).
     A logbook that cannot be read gives none: the cause is shown only when the record holds it."""
@@ -940,6 +975,9 @@ def _task_lines(ctx, goal, g, t, supervisor_alive):
     guide = _guide_line(cause, events)
     if guide:
         out.append("  " + guide)
+    fixed = _fix_tries_line(t, events)
+    if fixed:
+        out.append("  " + fixed)
     real =[e for e in events if goallog.is_real(e)]
     if real:
         last = real[-1]
@@ -1145,6 +1183,79 @@ def fix(ctx, goal, task):
     return OK
 
 
+# ----------------------------------------------------------------------------------------------- fix --run (one try)
+
+
+def _fix_needs_failed(ctx, goal, task):
+    """`goal fix --run` starts a try only for a task that is `failed` (G-0047 T-03). Read only; a refusal is exit 2."""
+    try:
+        t = gs.read_task(ctx.root, goal, task)
+    except gs.GoalError as e:
+        raise Refused(f"The record of task {task} of goal {goal} cannot be read ({str(e).rstrip('.')}). No fix try was "
+                      "started. Nothing changed.") from None
+    if t["dropped"] or t["state"] != "failed":
+        state = "dropped" if t["dropped"] else t["state"]
+        raise Refused(f"Task {task} of goal {goal} is {state}, not failed, so no fix try was started. Nothing changed.")
+    return t
+
+
+def _fix_results(ctx, goal, task):
+    return goalfix.try_results(_events(ctx, goal, task)[0])
+
+
+def fix_run(ctx, goal, task):
+    """`goal fix G T --run`: one fix try of a failed task (docs/goal-fix-loop-design.md, part 2), by the supervisor's
+    `run_fix_try` under the goal lock. The W9 rule changes for fix tries only: nothing retries by itself, and each try
+    is one command of the owner. 0 the try ran and ended passed (in review) or failed; 3 the try was the third failed
+    one (needs owner, cause fix_cap), or it could not start for an Ask me first reason (the guard, the kill switch, a
+    rule, the budget, the goal lock); 2 a task that is not failed (nothing starts), or a try that ended for another
+    reason without a result; 64 usage. Fixed words and numbers only."""
+    _need_goal(goal)
+    _need_task(task)
+    _exists(ctx, goal)
+    _fix_needs_failed(ctx, goal, task)  # before the guard: a task that is not failed is 2 and nothing is asked
+    _guard(ctx)
+    env = ctx.env()
+    try:
+        lock = gs.lock(ctx.root)
+        lock.__enter__()
+    except gs.GoalLockBusy as e:
+        raise AskFirst(f"{str(e).rstrip('.')}. No fix try was started.") from None
+    try:
+        _tamper_check(ctx)
+        _housekeeping(ctx, holding=True)
+        _fix_needs_failed(ctx, goal, task)
+        before = _fix_results(ctx, goal, task)
+        o = gr.run_fix_try(env, goal, task)
+        after = _fix_results(ctx, goal, task)
+    finally:
+        lock.__exit__(None, None, None)
+    counted = len(after) == len(before) + 1 and after[:len(before)] == before
+    failed = after.count("failed")
+    head = f"Fix try {len(after)} of task {task} of goal {goal}"
+    if counted and after[-1] == "passed":
+        t = gs.read_task(ctx.root, goal, task)
+        ctx.say(f"{head} passed: the task is in review again on branch {t['branch']}, tip {t['tip'][:12]}. Merge it "
+                "yourself; umwayi never merges.",
+                f"Fix tries: {len(after)} ({failed} failed). The cap is {goalfix.MAX_TRIES} failed tries.")
+        return OK
+    if counted and o.state == "needs owner" and o.reason == goalfix.CAP_CAUSE:
+        ctx.warn(f"{head} failed ({o.word}). Fix tries: {len(after)} ({failed} failed). The cap of {goalfix.MAX_TRIES} "
+                 "failed tries is reached, so the task needs you (cause fix_cap) and umwayi tries no more.")
+        return ASK
+    if counted:
+        ctx.say(f"{head} failed ({o.word}). Fix tries: {len(after)} ({failed} failed). The cap is {goalfix.MAX_TRIES} "
+                "failed tries.",
+                f"Read it with: umwayi goal fix {goal} {task} --read. Run one more try with: umwayi goal fix {goal} {task} "
+                "--run")
+        return OK
+    code = o.exit if o.exit in (NO, ASK) else NO
+    lead = rules.ASK if code == ASK else "No"
+    ctx.warn(f"{lead}: no fix try of task {task} of goal {goal} was counted ({o.word or 'refused'}). "
+             f"Fix tries: {len(after)} ({failed} failed).")
+    return code
+
+
 # ----------------------------------------------------------------------------------------------- the dispatcher
 
 
@@ -1167,13 +1278,20 @@ _PUBLISH = {
     "unlogged": (NO, "a logbook entry could not be written, so nothing was pushed"),
     "failed": (NO, "the push ran and git did not report success"),
     "unrecorded": (NO, "the push ran but its second logbook entry could not be written"),
+    "worktree": (NO, "the task branch is behind origin/main and its worktree is missing, not clean or not at the reviewed "
+                     "tip, so the merge tool did not run and nothing was pushed"),
+    "merge_failed": (NO, "the task branch is behind origin/main and the merge tool did not exit 0, so nothing was pushed: "
+                         "run python -m tools.merge_main in the task's worktree yourself"),
+    "merge_moved": (NO, "after the merge tool the task branch lost the reviewed tip or still lacks origin/main, so nothing "
+                        "was pushed"),
 }
 
 
 def publish(ctx, goal, task, repo):
     """`goal publish G T --repo OWNER/NAME`: push the branch of one task in review (umwayi/goalpush.py), then open it as a DRAFT
     pull request with the owner's gh login (umwayi/goalpr.py, B4). Usage is checked first (64); the push and the pull request each check
-    the kill switch, the state and the rules. Nothing is merged or marked ready."""
+    the kill switch, the state and the rules. A task branch behind origin/main first gets the repo's merge tool in its worktree
+    (goalpush, G-0043 T-02); a tool exit other than 0 pushes nothing and opens no pull request. Nothing is merged or marked ready."""
     from umwayi import goalpr, goalpush  # late: the other goal commands load nothing of the push
 
     _need_goal(goal)
@@ -1603,8 +1721,13 @@ def dispatch(ctx, args):
         if c == "sync":
             return sync(ctx, args.repo)
         if c == "fix":
-            if getattr(args, "read", False) is not True:
-                raise UsageError("goal fix: --read is needed (only the read of the fix packet is built)")
+            read, run_ = getattr(args, "read", False) is True, getattr(args, "run", False) is True
+            if read and run_:
+                raise UsageError("goal fix: give --read or --run, not both")
+            if run_:
+                return fix_run(ctx, args.goal, args.task)
+            if not read:
+                raise UsageError("goal fix: --read or --run is needed")
             return fix(ctx, args.goal, args.task)
         raise UsageError("goal: unknown command")
     except (UsageError, ConfigError, guidance.GuidanceError) as e:
