@@ -2433,3 +2433,11 @@ tip, so when the merge step made a commit it includes the merge step's files.
 - **The fix scope lists are fixed in `umwayi/goalrun.py`.** A test is a path under a `tests` or `test` folder, or a file named `test_*.py`, `*_test.py`, `*_tests.py` or `conftest.py`. The other classes are a `workflows` folder, a rules file, a budget file (`units.yaml` or a YAML or JSON file with `budget` in its name), and the protected list plus the watched files. Guard code such as `umwayi/rules.py` or an adapter hook is not in the list.
 - **The failing names are check numbers today.** The fix packet of `umwayi/goalfix.py` holds the numbers of the failing checks. The runner also passes a `names` list when a fix packet has one, filtered to plain names with no colon and no `--`, at most 20.
 - **Not wired yet.** No command calls `run_fix_try`. The `goal fix --run` command and the change to the W9 text in `docs/goals.md` are later tasks.
+
+### 360. goal fix --run starts a try only for a failed task, with the task budget
+
+`umwayi goal fix G T --run` refuses a task that is in review, even when its pull request failed in CI: the reader of a failed CI run is not built, so there would be no failing names to hand to the builder. The supervisor's `run_fix_try` can fix a task in review; only the command does not offer it yet.
+
+Each try gets the task budget. The fix budget named in the approved plan (`--fix-budget-uu`) is not built, so the owner cannot set a smaller budget per try from the command line.
+
+A try that ran exits 0 whether it passed or failed; the printed line says which. A script that wants to know must read the line or `goal status`, not the exit code. The third failed try exits 3 (fix_cap).

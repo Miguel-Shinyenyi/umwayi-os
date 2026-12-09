@@ -62,18 +62,25 @@ def bad_checks(events, count):
     return sorted(last)
 
 
-def failed_tries(events):
-    """The number of failed fix tries of a task: its `fix_try` events whose result is `failed`. Only events of the
-    fixed shape count; any other event or a bad one is left out."""
-    count = 0
+def try_results(events):
+    """The results of the fix tries of a task, in order: `failed` or `passed` for each `fix_try` event of the fixed
+    shape. Any other event or a bad one is left out. `goal status` shows the count; `goal fix --run` compares the list
+    before and after its one try."""
+    out = []
     for e in events or ():
         if not isinstance(e, dict) or e.get("kind") != FIX_TRY_KIND or not isinstance(e.get("data"), dict):
             continue
         data = e["data"]
         if set(data) == {"try_n", "result"} and _whole(data["try_n"]) and data["try_n"] >= 1 \
-                and data["result"] == "failed":
-            count += 1
-    return count
+                and data["result"] in FIX_TRY_RESULTS:
+            out.append(data["result"])
+    return out
+
+
+def failed_tries(events):
+    """The number of failed fix tries of a task: its `fix_try` events whose result is `failed`. Only events of the
+    fixed shape count; any other event or a bad one is left out."""
+    return try_results(events).count("failed")
 
 
 def try_count(events):
