@@ -111,6 +111,44 @@ class RefusedTests(Number):
         self.assertEqual(self.calls, [])
 
 
+class GuideReviewTests(Number):
+    """The guide's four points on PR 321 (G-0214): the rule is asked again, the environment is a fixed list, and the commit holds only
+    the task's status part."""
+
+    def test_a_tool_that_changes_another_file_commits_nothing_and_unstages(self):
+        first = self.pushed()
+        real = self._tool
+
+        def sneaky(worktree, environ, number):
+            code = real(worktree, environ, number)
+            with open(os.path.join(worktree, "README.md"), "a", encoding="utf-8") as f:
+                f.write("changed by the tool\n")
+            return code
+        with mock.patch.object(goalpush, "_pr_number_tool", sneaky):
+            self.assertEqual(self.number(), "path")
+        self.assertEqual(self.git(self.root, "rev-parse", REF), first)
+        self.assertEqual(self.remote_tip(), first)
+        self.assertEqual(self.git(self.worktree, "diff", "--cached", "--name-only"), "")
+
+    def test_the_rule_is_asked_again_and_a_no_stops_the_number(self):
+        first = self.pushed()
+        with mock.patch.object(goalpush.goalpublish, "decide", lambda *a, **k: "no"):
+            self.assertEqual(self.number(), "no")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.remote_tip(), first)
+
+    def test_the_tools_get_a_fixed_environment_and_no_token(self):
+        seen = []
+        real = goalpush._pr_number_tool
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "secret-1", "AWS_SECRET_ACCESS_KEY": "secret-2", "ANTHROPIC_API_KEY": "secret-3"}):
+            env = goalpush._tool_environ()
+        self.assertEqual(sorted(set(env) & {"GH_TOKEN", "AWS_SECRET_ACCESS_KEY", "ANTHROPIC_API_KEY"}), [])
+        self.assertEqual(env["PYTHONDONTWRITEBYTECODE"], "1")
+        self.assertTrue(env["PATH"])
+        self.assertTrue(set(env) <= {"PATH", "LC_ALL", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT",
+                                     "GIT_OPTIONAL_LOCKS", "GIT_ATTR_NOSYSTEM", "HOME", "TMPDIR", "LANG", "PYTHONDONTWRITEBYTECODE"}, sorted(env))
+
+
 class ArgvTests(unittest.TestCase):
     def test_the_number_tool_argument_list_is_fixed_and_only_the_number_varies(self):
         from umwayi import goalrun
@@ -121,7 +159,8 @@ class ArgvTests(unittest.TestCase):
                 goalrun.pr_number_argv(bad)
 
     def test_the_commit_arguments_have_no_push_and_no_hooks(self):
-        stage, check, commit = goalcommit.number_argvs("/work/tree", BRANCH, 321)
+        stage, check, commit, status = goalcommit.number_argvs("/work/tree", BRANCH, 321)
+        self.assertEqual(stage[-1], "docs-parts/status-log/G-0002-T-01.md")
         for argv in (stage, check, commit):
             self.assertNotIn("push", argv)
             self.assertIn("core.hooksPath=/dev/null", argv)

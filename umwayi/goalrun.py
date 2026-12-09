@@ -65,6 +65,7 @@ MAX_FILE_READ = 2 * 1024 * 1024  # the fingerprint reads a file up to this size 
 MAX_PART_FILE = 64 * 1024  # a status or limits part is read up to this size
 CHILD_PREFIX = [sys.executable, "-m", "umwayi", "agent", "run"]
 RECORD_FAILED = gs.RECORD_FAILED
+GAP_NOT_QUEUED = "umwayi could not add the queue row that names the gap of this task. Nothing else changed."
 PLATFORM_OPTIONS = ("claude-code", "kiro")  # the platform table of W9.R15.6: these take a model and an effort
 
 TAGS = {"guide": "UMWAYI-PLAN", "tester": "UMWAYI-RESULT", "check": "UMWAYI-CHECK"}
@@ -130,6 +131,22 @@ def has_merge_tool(worktree):
         return stat.S_ISREG(os.lstat(os.path.join(str(worktree), MERGE_TOOL)).st_mode)
     except (OSError, TypeError, ValueError):
         return False
+
+
+def tool_environ(environ=None):
+    """The environment of a repo tool (the merge tool, the number tool), a fixed list and nothing else of the caller's (guide, G-0205 and
+    G-0214): the clean words of `goalgit.git_env`, an absolute `HOME` (npm and the credential helper look there), `TMPDIR` when absolute,
+    a `LANG`, and no bytecode. No token, no key and no other name of the parent environment reaches the tool."""
+    environ = os.environ if environ is None else environ
+    env = dict(gg.git_env(environ))
+    for name in ("HOME", "TMPDIR"):
+        value = environ.get(name, "")
+        if isinstance(value, str) and value.startswith("/") and "\x00" not in value:
+            env[name] = value
+    lang = environ.get("LANG", "")
+    env["LANG"] = lang if isinstance(lang, str) and re.fullmatch(r"[A-Za-z0-9_.@-]{1,40}", lang) else "C.UTF-8"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
 
 
 def _run_tool(argv, worktree, environ):
@@ -1022,13 +1039,24 @@ class _Run:
             if got is not None:
                 kw["pre"] = [gs.counts_entry(self.env.when(), self.goal, self.task, got[0], got[1], getattr(self, "guard_n", 0))]
         try:
-            return gs.change_state(self.root, self.goal, self.task, new, reason, when=self.env.when(), now=self.env.now(),
-                                   spent_uu=self.spent_total(), measured_uu=self.measured_record(), **kw)
+            obj = gs.change_state(self.root, self.goal, self.task, new, reason, when=self.env.when(), now=self.env.now(),
+                                  spent_uu=self.spent_total(), measured_uu=self.measured_record(), **kw)
         except gs.RecordFailed:
             self.say(RECORD_FAILED)
             raise _Done(Outcome(2, "", "", "record")) from None
         except gs.GoalError:
             raise _Done(Outcome(2, "", "", "state")) from None
+        if new in COUNT_STATES and getattr(self, "limits_found", False):
+            self.queue_gap("known_limit")
+        return obj
+
+    def queue_gap(self, gap):
+        """G-0053: one open task row that names the gap (the goal id, the task id and a fixed phrase), once per gap while it is
+        open. The task has already ended, so a row that cannot be written is said in one line and changes no outcome."""
+        try:
+            taskqueue.add_gap(self.root, self.goal, self.task, gap, self.env.when())
+        except UmwayiError:
+            self.say(GAP_NOT_QUEUED)
 
     def work_found(self):
         """R1 of F1: (branch, tip) of the builder's work when the task ends, else None. The branch is computed from the ids
@@ -1646,7 +1674,8 @@ class _Run:
         if part is None:
             self.finish("status_file_missing")
         try:
-            _read_part(path, self.own[1], goaldocs.read_limits_part, name)
+            # G-0053: a limits part that parses has a body, so a part that is there is a known limit
+            self.limits_found = _read_part(path, self.own[1], goaldocs.read_limits_part, name) is not None
         except goaldocs.PartError:
             self.finish("limits_file_invalid")
         self.tip = git.head(root, path)
@@ -1661,7 +1690,7 @@ class _Run:
         in review. A worktree without the file runs no command and the task goes on as before."""
         if not has_merge_tool(self.worktree):
             return
-        code = self.env.merge_main(str(self.worktree), dict(self.env.child_environ(), PYTHONDONTWRITEBYTECODE="1"))
+        code = self.env.merge_main(str(self.worktree), tool_environ(self.env.child_environ()))
         if code != 0:
             self.finish("main_behind_origin",
                         recommendation=f"Goal {self.goal} task {self.task}: python -m tools.merge_main in the task's worktree "
@@ -1939,6 +1968,8 @@ class _FixRun(_Run):
                                         "starts nothing.")
         out = super().move(new, reason, **kw)
         self.capped = self.capped or cap
+        if cap:
+            self.queue_gap("fix_cap")  # G-0053: the third failed try names its gap
         return out
 
     # ---- the start steps that differ from a task's
