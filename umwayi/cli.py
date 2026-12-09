@@ -21,6 +21,7 @@ Exit codes:
   umwayi goal guard [TASKFILE]: 0 Yes, 3 Ask me first, 64 a bad guidance.yaml, 2 a crash; never 1 (W19.1)
   umwayi goal publish G T --repo OWNER/NAME: 0 pushed (no pull request), 2 No or a refused or failed push, 3 Ask me
     first or the kill switch, 64 usage; never 1
+  umwayi goal next --guide NAME --plan-budget-uu N: as goal start, from the oldest open task row of queue.md; 2 when none is open
   umwayi goal sync --repo OWNER/NAME: 0 done or nothing to do, 2 refused, 3 Ask me first, 64 usage; never 1, never merges
   umwayi goal fix G T --read: 0 printed, 2 a task in another state or an unreadable record, 64 usage; writes nothing
   umwayi goal fix G T --run: 0 one fix try ran (passed or failed), 2 a task that is not failed (no try starts), 3 the
@@ -117,6 +118,12 @@ def _goal_commands(glsub) -> None:
     gs_.add_argument("--plan-budget-uu", type=_whole, required=True, help="the planning run's budget, 1 to limits.per_run")
     gs_.add_argument("--guide-model", help="the guide's model word (optional)")
     gs_.add_argument("--guide-effort", help="the guide's effort: low, medium, high, xhigh or max (optional)")
+    gnx = glsub.add_parser("next", help="like start, but the goal is the oldest open task row of queue.md (the lowest Q id); "
+                                        "the plan waits for your approval; 2 when no task row is open; 0, 2, 3 or 64")
+    gnx.add_argument("--guide", required=True, help="the guide: an agent name from agents.yaml")
+    gnx.add_argument("--plan-budget-uu", type=_whole, required=True, help="the planning run's budget, 1 to limits.per_run")
+    gnx.add_argument("--guide-model", help="the guide's model word (optional)")
+    gnx.add_argument("--guide-effort", help="the guide's effort: low, medium, high, xhigh or max (optional)")
     gsh = glsub.add_parser("show", help="print the packets of a goal; with --builder, --tester, --model and --effort also "
                                         "the proposed budget of each task and its proposal id (changes nothing)")
     gsh.add_argument("goal", help="the goal id, for example G-0007")
@@ -1080,7 +1087,7 @@ def _cmd_goal_docs(args, out) -> int:
         return _crashed(e)
 
 
-GOAL_COMMANDS = ("start", "show", "approve", "run", "status", "answer", "merged", "stop", "report", "map", "publish",
+GOAL_COMMANDS = ("start", "next", "show", "approve", "run", "status", "answer", "merged", "stop", "report", "map", "publish",
                  "fix", "sync")
 
 
