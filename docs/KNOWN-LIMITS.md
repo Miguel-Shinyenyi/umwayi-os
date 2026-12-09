@@ -2473,3 +2473,11 @@ The gap row of a known limit or of `fix_cap` is deduplicated by title against op
 The row is added after the task has ended. If queue.md cannot be parsed or written, umwayi says so in one line and does not change the state or the exit code, so the gap then has no row until someone adds one by hand.
 
 A task that fails before the scope check has read its limits part adds no row, even when the builder wrote one, because the part was never read.
+
+## Goal refill (G-0052)
+
+### 366. The new refill test is not in the CI map and shard files until the owner adds it
+
+The task card lets a builder change `tools/ci_map.json`, `tools/ci_shards.json` and `tools/ci_map_table.md`. The rule `cc-no-guard-file-edits-w78` refuses every edit under `tools/`, so the builder of G-0052 T-02 could not add `tests/goal/test_run_refill.py` to them. `tests/test_ci_map.py` and `tests/test_ci_shards.py` fail until the owner runs `python -m tools.ci_map update`, then `python -m tools.ci_shards assign-missing` and `python -m tools.ci_shards rebalance`, at the owner's terminal.
+
+Two readings of the refill are choices, not facts from the spec. The goal budget counts as passed when less is left than the next task's own budget, not only when none is left. With no GitHub origin nothing is published, so the first task in review stays ready and no second task starts by itself.

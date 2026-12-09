@@ -62,14 +62,17 @@ def number_part(branch: str) -> str:
     return "docs-parts/status-log/" + branch.split("/", 1)[1].upper() + ".md"
 
 
+STATUS_LOG = "docs/status-log.md"  # the number tool rebuilds this generated file from the parts
+
+
 def number_argvs(directory: str, branch: str, number: int) -> tuple:
-    """(stage, check, commit, status) for the commit that holds a pull request number. Pure. The stage names the status part and nothing else."""
+    """(stage, check, commit, status) for the commit that holds a pull request number. Pure. The stage names the status part and the status log it is rebuilt into, and nothing else."""
     if not (isinstance(number, int) and not isinstance(number, bool) and 0 < number < 10_000_000):
         raise ValueError("bad number")
     if not (isinstance(directory, str) and directory.startswith("/") and "\x00" not in directory and "\n" not in directory):
         raise ValueError("bad directory")
     pre = [*_PREFIX, directory]
-    return ([*pre, "add", "--all", "--", number_part(branch)], [*pre, "diff", "--cached", "--quiet"],
+    return ([*pre, "add", "--all", "--", number_part(branch), STATUS_LOG], [*pre, "diff", "--cached", "--quiet"],
             [*pre, "commit", "--no-verify", "--quiet", "--message", f"{AUTHOR}: the number {number} of the pull request of {branch}"],
             [*pre, "status", "--porcelain", "--untracked-files=all"])
 
@@ -81,14 +84,15 @@ def commit_number(root, worktree: str, branch: str, number: int):
     directory = gg.check_path(root, worktree)
     stage, check, commit, status = number_argvs(directory, branch, number)
     try:
-        if os.path.exists(os.path.join(directory, number_part(branch))) and _git(stage)[0] != 0:  # a part that is not there is nothing to stage
+        present = [x for x in (number_part(branch), STATUS_LOG) if os.path.exists(os.path.join(directory, x))]  # a path that is not there is nothing to stage
+        if present and _git([*stage[:-2], *present])[0] != 0:
             return False
         code = _git(check)[0]
         code_s, out = _git(status)
         if code_s != 0:
             return False
         part = number_part(branch)
-        others = [ln for ln in out.decode("utf-8", "replace").splitlines() if ln[3:].strip() != part]
+        others = [ln for ln in out.decode("utf-8", "replace").splitlines() if ln[3:].strip() not in (part, STATUS_LOG)]
         if others:
             _git([*_PREFIX, directory, "reset", "--quiet"])
             return "path"

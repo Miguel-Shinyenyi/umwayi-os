@@ -111,6 +111,28 @@ class RefusedTests(Number):
         self.assertEqual(self.calls, [])
 
 
+class StatusLogTests(Number):
+    """PR 324: the number tool rebuilds docs/status-log.md, so that generated file may be in the number commit, and nothing else."""
+
+    def test_a_tool_that_rebuilds_the_status_log_is_committed_with_the_part(self):
+        self.pushed()
+        real = self._tool
+
+        def rebuilding(worktree, environ, number):
+            code = real(worktree, environ, number)
+            with open(os.path.join(worktree, "docs", "status-log.md"), "a", encoding="utf-8") as f:
+                f.write("rebuilt\n")
+            return code
+        os.makedirs(os.path.join(self.worktree, "docs"), exist_ok=True)
+        with open(os.path.join(self.worktree, "docs", "status-log.md"), "w", encoding="utf-8") as f:
+            f.write("log\n")
+        self.git(self.worktree, "add", "docs/status-log.md")
+        self.git(self.worktree, "commit", "-q", "-m", "log")
+        with mock.patch.object(goalpush, "_pr_number_tool", rebuilding):
+            self.assertEqual(self.number(), "numbered")
+        self.assertEqual(self.git(self.worktree, "status", "--porcelain"), "")
+
+
 class GuideReviewTests(Number):
     """The guide's four points on PR 321 (G-0214): the rule is asked again, the environment is a fixed list, and the commit holds only
     the task's status part."""
@@ -160,7 +182,7 @@ class ArgvTests(unittest.TestCase):
 
     def test_the_commit_arguments_have_no_push_and_no_hooks(self):
         stage, check, commit, status = goalcommit.number_argvs("/work/tree", BRANCH, 321)
-        self.assertEqual(stage[-1], "docs-parts/status-log/G-0002-T-01.md")
+        self.assertEqual(stage[-2:], ["docs-parts/status-log/G-0002-T-01.md", "docs/status-log.md"])
         for argv in (stage, check, commit):
             self.assertNotIn("push", argv)
             self.assertIn("core.hooksPath=/dev/null", argv)

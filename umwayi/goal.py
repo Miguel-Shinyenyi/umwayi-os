@@ -522,6 +522,23 @@ def run(ctx, goal):
     _need_goal(goal)
     _guard(ctx)
     _exists(ctx, goal)
+    o = _run_one(ctx, goal)
+    skipped = set()
+    current = goal
+    while _refillable(o):  # G-0052 T-02: a task ended in review, so look for the next one
+        if _ready_count(ctx) >= 1:
+            break  # one task beyond the open pull request is ready
+        pick = _next_runnable(ctx, current, skipped)
+        if pick is None:
+            break
+        current, task = pick
+        ctx.say(f"Refill: goal {current} task {task} starts next.")
+        o = _run_one(ctx, current)
+    return o.exit
+
+
+def _run_one(ctx, goal):
+    """One supervised run of the next task of `goal`, then the owner line, the report and the auto publish."""
     env = ctx.env()
     try:
         o = gr.supervise(env, goal)
@@ -536,7 +553,52 @@ def run(ctx, goal):
                     f"Answer with: umwayi goal answer {goal} {t['id']} yes   (or no)")
     _print_report(ctx, goal, write=True)
     auto_publish(ctx, goal)
-    return o.exit
+    return o
+
+
+def _refillable(o):
+    """True only when a task just ended in review. A failed, stopped or needs-owner task, a refusal, and a run that started
+    nothing (`waiting`, `all_merged`) end the refill."""
+    return o.exit == OK and o.state == "in review" and o.word not in ("waiting", "all_merged")
+
+
+def _ready_count(ctx):
+    """Tasks in review, of any goal that is not stopped, with no draft pull request in the logbook. A logbook view that cannot
+    be read counts as one ready task, so nothing more starts."""
+    try:
+        views = gs.view(ctx.root)
+    except UmwayiError:
+        return 1
+    n = 0
+    for goal, view in views.items():
+        if view.stopped:
+            continue
+        n += sum(1 for task, tv in view.tasks.items() if tv.state == "in review" and not _published(ctx, goal, task))
+    return n
+
+
+def _next_runnable(ctx, first, skipped):
+    """(goal, task) of the next queued task that may start: the goal just run first, then the others in order. A goal that is
+    not approved or is stopped is skipped. A task whose task budget or goal budget would be passed is not started: one line
+    names that budget, once, and the search goes on."""
+    goals = [first] + [g for g in gs.list_goals(ctx.root) if g != first]
+    for goal in goals:
+        try:
+            g = gs.read_goal(ctx.root, goal)
+            if not g["approved"] or g["stopped"]:
+                continue
+            task = gr.next_queued(ctx.root, goal)
+        except UmwayiError:
+            continue
+        if task is None:
+            continue
+        which = gr.budget_block(ctx.root, goal, task)
+        if which is None:
+            return goal, task
+        if (goal, task) not in skipped:
+            skipped.add((goal, task))
+            ctx.say(f"Refill: goal {goal} task {task} is not started, it would pass its {which} budget.")
+    return None
 
 
 def _published(ctx, goal, task) -> bool:
