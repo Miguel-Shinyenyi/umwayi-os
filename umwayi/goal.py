@@ -16,7 +16,8 @@ Exit codes (W9.R3.2), never 1:
   run                        0 the loop ended and no task failed or was stopped; 2 a task failed or was stopped, or an
                              error; 3 a task needs the owner, the kill switch is on, the budget or a lock refused
   publish                    0 the task branch was pushed (no pull request is opened); 2 No (a No rule, a task not in
-                             review, a moved branch, another origin, a refused or failed push, an entry not written);
+                             review, a moved branch, another origin, a refused or failed push, an entry not written,
+                             a merge tool that did not exit 0 on a branch behind origin/main);
                              3 Ask me first (no Yes rule, an Ask me first rule, the kill switch on or unknown)
   fix --read                 0 printed; 2 a task that is not failed or needs owner, a record that cannot be read, no
                              such goal; nothing is written in any case
@@ -1163,13 +1164,20 @@ _PUBLISH = {
     "unlogged": (NO, "a logbook entry could not be written, so nothing was pushed"),
     "failed": (NO, "the push ran and git did not report success"),
     "unrecorded": (NO, "the push ran but its second logbook entry could not be written"),
+    "worktree": (NO, "the task branch is behind origin/main and its worktree is missing, not clean or not at the reviewed "
+                     "tip, so the merge tool did not run and nothing was pushed"),
+    "merge_failed": (NO, "the task branch is behind origin/main and the merge tool did not exit 0, so nothing was pushed: "
+                         "run python -m tools.merge_main in the task's worktree yourself"),
+    "merge_moved": (NO, "after the merge tool the task branch lost the reviewed tip or still lacks origin/main, so nothing "
+                        "was pushed"),
 }
 
 
 def publish(ctx, goal, task, repo):
     """`goal publish G T --repo OWNER/NAME`: push the branch of one task in review (umwayi/goalpush.py), then open it as a DRAFT
     pull request with the owner's gh login (umwayi/goalpr.py, B4). Usage is checked first (64); the push and the pull request each check
-    the kill switch, the state and the rules. Nothing is merged or marked ready."""
+    the kill switch, the state and the rules. A task branch behind origin/main first gets the repo's merge tool in its worktree
+    (goalpush, G-0043 T-02); a tool exit other than 0 pushes nothing and opens no pull request. Nothing is merged or marked ready."""
     from umwayi import goalpr, goalpush  # late: the other goal commands load nothing of the push
 
     _need_goal(goal)
