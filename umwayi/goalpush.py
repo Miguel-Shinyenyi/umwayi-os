@@ -111,7 +111,7 @@ def _merge_first(root, when: str, goal: str, task: str, branch: str, tip: str) -
     try:
         if not kill.stopped(kill.state(root)):
             ran = 1
-            code = _merge_tool(path, dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+            code = _merge_tool(path, _tool_environ())
     finally:
         recorded = _log(root, when, goal, task, "merge tool ended",
                         f"Merge tool runs: {ran}. Exit 0: {1 if code == 0 else 0}.", "No push has run yet.")
@@ -130,6 +130,22 @@ def _merge_first(root, when: str, goal: str, task: str, branch: str, tip: str) -
     except (gg.GitError, gg.Refused):
         return "merge_moved", tip
     return None, new
+
+
+def _pr_number_tool(worktree: str, environ: dict, number: int):
+    """The one way this module starts the PR number tool: goalrun's `_pr_number` (fixed argument list, no shell). A test replaces it."""
+    from umwayi import goalrun
+    return goalrun._pr_number(worktree, environ, number)
+
+
+def _has_pr_number_tool(worktree: str) -> bool:
+    from umwayi import goalrun
+    return goalrun.has_pr_number_tool(worktree)
+
+
+def _tool_environ() -> dict:
+    from umwayi import goalrun  # late: the same fixed list for the merge tool and the number tool
+    return goalrun.tool_environ()
 
 
 def _gh_path():
@@ -261,3 +277,90 @@ def push(root, goal: str, task: str, repo: str, *, when: str) -> str:
     if not recorded:
         return "unrecorded"
     return PUSHED if done else "failed"
+
+
+def number_pr(root, goal: str, task: str, repo: str, number: int, *, when: str) -> str:
+    """After a pull request opened for this task: write its number into the task's status part, commit it as the supervisor and push
+    it as a fast-forward of the same branch, so no one has to run `tools.pr_number` by hand (owner, 2026-12-09). Returns one fixed word.
+    `numbered`: committed and pushed. `nothing`: the repo has no such tool or the part already holds the number. Not done: `kill`,
+    `name`, `worktree`, `no`, `ask`, `unlogged`, `tool_failed`, `commit_failed`, `path`, `moved`, `origin`, `failed`, `unrecorded`."""
+    switch = kill.state(root)
+    if kill.stopped(switch):
+        return "kill"
+    if not (isinstance(goal, str) and _GOAL.fullmatch(goal) and isinstance(task, str) and _TASK.fullmatch(task)
+            and isinstance(repo, str) and _REPO.fullmatch(repo) and isinstance(number, int) and not isinstance(number, bool)
+            and 0 < number < 10_000_000):
+        return "name"
+    branch = gp.branch_name(goal, task)
+    try:
+        head = gg.run_git("branch_exists", root, BRANCH=branch)
+        old = head.text()
+        if not head.ok or not _TIP.fullmatch(old):
+            return "worktree"
+        path = gg.worktree_path(gg.real_root(root), goal, task)
+        gg.verify_tree(root, path)
+        if gg.dirty(root, goal, task, tip=old) is not None:
+            return "worktree"
+    except (gg.GitError, gg.Refused, gg.PathRefused):
+        return "worktree"
+    if not _has_pr_number_tool(path):
+        return "nothing"
+    if not _origin_is(gg.real_root(root), repo):
+        return "origin"
+    try:  # the new commit holds what the repo tool produced after the rule was answered, so the rule is asked again (guide, G-0214)
+        action = goalpublish.action(goal, task, repo, branch)
+    except goalpublish.PublishRefused:
+        return "name"
+    answer = goalpublish.decide(root, action, when, kill_state=switch)
+    if answer != "yes":
+        return answer if answer in ("no", "unlogged") else "ask"
+    if not _log(root, when, goal, task, "number tool starts", f"Number tool runs to start: 1, number {number}.", "No push has run yet."):
+        return "unlogged"
+    ran, code = 0, None
+    try:
+        if not kill.stopped(kill.state(root)):
+            ran = 1
+            code = _pr_number_tool(path, _tool_environ(), number)
+    finally:
+        recorded = _log(root, when, goal, task, "number tool ended", f"Number tool runs: {ran}. Exit 0: {1 if code == 0 else 0}.",
+                        "No push has run yet.")
+    if not ran:
+        return "kill"
+    if not recorded:
+        return "unlogged"
+    if code != 0:
+        return "tool_failed"
+    from umwayi import goalcommit
+    made = goalcommit.commit_number(root, path, branch, number)
+    if made is None:
+        return "nothing"
+    if made == "path":
+        return "path"
+    if made is not True:
+        return "commit_failed"
+    try:
+        head = gg.run_git("branch_exists", root, BRANCH=branch)
+        new = head.text()
+        if not head.ok or not _TIP.fullmatch(new) or new == old or not gg.branch_has_tip(root, branch, old):
+            return "moved"
+        argv = push_argv(gg.real_root(root), new, branch, gh=_gh_path())
+    except (gg.GitError, gg.Refused):
+        return "moved"
+    if not _log(root, when, goal, task, "number push starts", "Branches to push: 1.", "No push has run yet."):
+        return "unlogged"
+    done, stopped = 0, False
+    try:
+        stopped = kill.stopped(kill.state(root))
+        if not stopped:
+            try:
+                done = 1 if _git(argv, home=True)[0] == 0 else 0
+            except gg.GitError:
+                done = 0
+    finally:
+        recorded = _log(root, when, goal, task, "number push ended", f"Branches confirmed pushed: {done}.",
+                        "No pull request was opened and nothing was merged.")
+    if stopped:
+        return "kill"
+    if not recorded:
+        return "unrecorded"
+    return "numbered" if done else "failed"

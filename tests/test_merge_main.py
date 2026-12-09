@@ -711,3 +711,31 @@ class SourceGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RenumberBothOnMainTests(unittest.TestCase):
+    """2026-12-09: two parts that landed on main separately (PRs 304 and 320) both carried number 363, and main failed the docs
+    build. The merge tool now gives the number up on every such part but the first by name."""
+
+    class AllOnMain:
+        def run(self, *args):
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+    def part(self, folder, name, number):
+        (folder / f"{name}.md").write_text(f"section: S\ntitle: T {name}\nnumber: {number}\n\nBody of {name}.\n", encoding="utf-8")
+
+    def test_the_second_of_two_parts_on_main_with_the_same_number_gives_its_number_up(self):
+        from tools import merge_main
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            folder = root / "docs-parts" / "known-limits"
+            folder.mkdir(parents=True)
+            self.part(folder, "G-0024-T-01", 363)
+            self.part(folder, "G-0027-T-01", 363)
+            self.part(folder, "G-0030-T-01", 364)
+            lines = merge_main.renumber_clashes(self.AllOnMain(), root)
+            self.assertEqual(len(lines), 1, lines)
+            self.assertIn("G-0027-T-01.md", lines[0])
+            self.assertIn("number: 363", (folder / "G-0024-T-01.md").read_text())
+            self.assertNotIn("number:", (folder / "G-0027-T-01.md").read_text())
+            self.assertIn("number: 364", (folder / "G-0030-T-01.md").read_text())

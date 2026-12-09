@@ -160,41 +160,45 @@
    "seconds": 19.5,
    "shard": 2
   },
-  "tests/agents/test_proc_fallback.py": {
+  "tests/agents/test_other_credentials.py": {
    "seconds": 19.5,
    "shard": 3
+  },
+  "tests/agents/test_proc_fallback.py": {
+   "seconds": 19.5,
+   "shard": 1
   },
   "tests/agents/test_sandbox_settings.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/agents/test_seatbelt_claude_tmpdir.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/agents/test_seatbelt_no_nested_sandbox.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/agents/test_seatbelt_wiring.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/agents/test_token_env.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/agents/test_token_login.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/agents/test_token_pass.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/agents/test_unchecked_tool_calls.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/autonomy/test_gates.py": {
    "seconds": 53.3,
@@ -234,11 +238,11 @@
   },
   "tests/budget/test_change_values.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/budget/test_credits.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/budget/test_end_to_end.py": {
    "seconds": 12.4,
@@ -246,11 +250,11 @@
   },
   "tests/budget/test_goal_shares.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/budget/test_goal_shares_yaml.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/budget/test_ledger.py": {
    "seconds": 8.4,
@@ -262,15 +266,15 @@
   },
   "tests/budget/test_pacing.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/budget/test_providers.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/budget/test_public_mark.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/budget/test_readings.py": {
    "seconds": 7.3,
@@ -290,7 +294,7 @@
   },
   "tests/budget/test_stop_and_heads_up.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/budget/test_telemetry.py": {
    "seconds": 60.3,
@@ -302,11 +306,11 @@
   },
   "tests/budget/test_video_gate.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/goal/test_answer_rerun.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/goal/test_approvals.py": {
    "seconds": 0.5,
@@ -318,7 +322,7 @@
   },
   "tests/goal/test_broker_lost.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/goal/test_budget.py": {
    "seconds": 0.4,
@@ -326,11 +330,11 @@
   },
   "tests/goal/test_card_commands.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/goal/test_check_answer_limits.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/goal/test_cli.py": {
    "seconds": 6.3,
@@ -346,7 +350,7 @@
   },
   "tests/goal/test_exit_role.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/goal/test_failed_report.py": {
    "seconds": 9.3,
@@ -358,7 +362,7 @@
   },
   "tests/goal/test_fake_date.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/goal/test_files.py": {
    "seconds": 0.3,
@@ -366,15 +370,15 @@
   },
   "tests/goal/test_fix_transitions.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/goal/test_fix_try_mark.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/goal/test_fix_try_runner.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/goal/test_gen.py": {
    "seconds": 0.6,
@@ -382,15 +386,19 @@
   },
   "tests/goal/test_goal_fix_cmd.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/goal/test_goal_fix_run_cmd.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/goal/test_goal_map.py": {
    "seconds": 1.2,
    "shard": 2
+  },
+  "tests/goal/test_goal_next.py": {
+   "seconds": 19.5,
+   "shard": 3
   },
   "tests/goal/test_goal_words.py": {
    "seconds": 10.1,
@@ -398,11 +406,19 @@
   },
   "tests/goal/test_goalfix.py": {
    "seconds": 19.5,
+   "shard": 1
+  },
+  "tests/goal/test_goalfix_finish.py": {
+   "seconds": 19.5,
    "shard": 2
   },
   "tests/goal/test_goalfix_tries.py": {
    "seconds": 19.5,
    "shard": 3
+  },
+  "tests/goal/test_goalpush_fix.py": {
+   "seconds": 19.5,
+   "shard": 1
   },
   "tests/goal/test_goalrun.py": {
    "seconds": 95.8,
@@ -410,7 +426,7 @@
   },
   "tests/goal/test_guard_count.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/goal/test_guard_files.py": {
    "seconds": 15.0,
@@ -426,11 +442,11 @@
   },
   "tests/goal/test_guidance_lessons.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/goal/test_guide_why.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/goal/test_idle.py": {
    "seconds": 4.0,
@@ -446,7 +462,7 @@
   },
   "tests/goal/test_own_diff_only.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/goal/test_owner_commands.py": {
    "seconds": 2.2,
@@ -458,11 +474,15 @@
   },
   "tests/goal/test_plan_expiry.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/goal/test_plan_prompt_files.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
+  },
+  "tests/goal/test_planning_prompt_limits.py": {
+   "seconds": 19.5,
+   "shard": 2
   },
   "tests/goal/test_planted_words.py": {
    "seconds": 20.8,
@@ -471,6 +491,10 @@
   "tests/goal/test_propose.py": {
    "seconds": 20.5,
    "shard": 1
+  },
+  "tests/goal/test_queue_gap.py": {
+   "seconds": 19.5,
+   "shard": 3
   },
   "tests/goal/test_report.py": {
    "seconds": 1.7,
@@ -516,13 +540,17 @@
    "seconds": 4.0,
    "shard": 3
   },
-  "tests/goal/test_unchecked_calls.py": {
+  "tests/goal/test_test_scope_prompts.py": {
    "seconds": 19.5,
    "shard": 1
   },
-  "tests/goal/test_unclear_reason.py": {
+  "tests/goal/test_unchecked_calls.py": {
    "seconds": 19.5,
    "shard": 2
+  },
+  "tests/goal/test_unclear_reason.py": {
+   "seconds": 19.5,
+   "shard": 3
   },
   "tests/goal/test_verdict.py": {
    "seconds": 0.2,
@@ -538,7 +566,7 @@
   },
   "tests/goal/test_worktree_fix_branch.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/goal/test_worktree_golden.py": {
    "seconds": 3.3,
@@ -598,7 +626,7 @@
   },
   "tests/test_allowed_next.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/test_archive.py": {
    "seconds": 3.9,
@@ -618,7 +646,7 @@
   },
   "tests/test_broker.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/test_builder_rules.py": {
    "seconds": 20.8,
@@ -630,11 +658,11 @@
   },
   "tests/test_bypass_paths.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/test_channel.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/test_check_log.py": {
    "seconds": 1.9,
@@ -646,7 +674,7 @@
   },
   "tests/test_ci_draft.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/test_ci_map.py": {
    "seconds": 7.5,
@@ -674,7 +702,7 @@
   },
   "tests/test_confine.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/test_docs.py": {
    "seconds": 1.6,
@@ -682,7 +710,7 @@
   },
   "tests/test_election_clock_utc.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/test_elections.py": {
    "seconds": 13.4,
@@ -694,7 +722,7 @@
   },
   "tests/test_enforce_seatbelt.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/test_exit_codes.py": {
    "seconds": 2.9,
@@ -722,29 +750,37 @@
   },
   "tests/test_goal_auto_publish.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/test_goal_rules.py": {
    "seconds": 19.5,
-   "shard": 1
-  },
-  "tests/test_goalmerge.py": {
-   "seconds": 19.5,
    "shard": 2
   },
-  "tests/test_goalpr.py": {
+  "tests/test_goal_sync.py": {
    "seconds": 19.5,
    "shard": 3
   },
-  "tests/test_goalpublish.py": {
+  "tests/test_goalmerge.py": {
    "seconds": 19.5,
    "shard": 1
   },
-  "tests/test_goalpublish_behind.py": {
+  "tests/test_goalpr.py": {
    "seconds": 19.5,
    "shard": 2
   },
+  "tests/test_goalpublish.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
+  "tests/test_goalpublish_behind.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/test_goalpublish_cmd.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
+  "tests/test_goalpublish_number.py": {
    "seconds": 19.5,
    "shard": 3
   },

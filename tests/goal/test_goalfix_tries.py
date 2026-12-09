@@ -39,7 +39,9 @@ def tries(*results):
 
 class InReviewTests(unittest.TestCase):
     def test_in_review_with_branch_and_tip_gets_the_fix_sentence(self):
-        out = gf.fix_packet(GOAL, record())
+        # G-0057: the fix sentence names failing checks, so it goes with a failed check; with none recorded the packet keeps the
+        # task's own goal and the fix holds a finish line (see tests/goal/test_goalfix_finish.py)
+        out = gf.fix_packet(GOAL, record(), [ev("check_result", n=1, verdict="fail")])
         self.assertEqual(out["packet"]["goal"], SENTENCE)
         self.assertEqual(gp.packet_from_dict(out["packet"]).goal, SENTENCE)
         fix = out["fix"]

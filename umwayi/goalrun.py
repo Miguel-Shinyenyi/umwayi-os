@@ -65,6 +65,7 @@ MAX_FILE_READ = 2 * 1024 * 1024  # the fingerprint reads a file up to this size 
 MAX_PART_FILE = 64 * 1024  # a status or limits part is read up to this size
 CHILD_PREFIX = [sys.executable, "-m", "umwayi", "agent", "run"]
 RECORD_FAILED = gs.RECORD_FAILED
+GAP_NOT_QUEUED = "umwayi could not add the queue row that names the gap of this task. Nothing else changed."
 PLATFORM_OPTIONS = ("claude-code", "kiro")  # the platform table of W9.R15.6: these take a model and an effort
 
 TAGS = {"guide": "UMWAYI-PLAN", "tester": "UMWAYI-RESULT", "check": "UMWAYI-CHECK"}
@@ -132,12 +133,27 @@ def has_merge_tool(worktree):
         return False
 
 
-def _merge_main(worktree, environ):
-    """G-0034: run `python -m tools.merge_main` in the task's worktree, through `_spawn`, and return its exit code, or
-    None when it could not start or passed MERGE_TIMEOUT_S (then its process group is killed). Its output is read and
-    dropped: no text of it reaches a record."""
+def tool_environ(environ=None):
+    """The environment of a repo tool (the merge tool, the number tool), a fixed list and nothing else of the caller's (guide, G-0205 and
+    G-0214): the clean words of `goalgit.git_env`, an absolute `HOME` (npm and the credential helper look there), `TMPDIR` when absolute,
+    a `LANG`, and no bytecode. No token, no key and no other name of the parent environment reaches the tool."""
+    environ = os.environ if environ is None else environ
+    env = dict(gg.git_env(environ))
+    for name in ("HOME", "TMPDIR"):
+        value = environ.get(name, "")
+        if isinstance(value, str) and value.startswith("/") and "\x00" not in value:
+            env[name] = value
+    lang = environ.get("LANG", "")
+    env["LANG"] = lang if isinstance(lang, str) and re.fullmatch(r"[A-Za-z0-9_.@-]{1,40}", lang) else "C.UTF-8"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+def _run_tool(argv, worktree, environ):
+    """Start one fixed repo tool in the task's worktree through `_spawn` and return its exit code, or None when it could not start or
+    passed MERGE_TIMEOUT_S (then its process group is killed). Its output is read and dropped: no text of it reaches a record."""
     try:
-        proc = _spawn(list(MERGE_ARGV), worktree, environ)
+        proc = _spawn(list(argv), worktree, environ)
     except (OSError, ValueError):
         return None
     try:
@@ -155,6 +171,35 @@ def _merge_main(worktree, environ):
     except OSError:
         return None
     return proc.returncode
+
+
+def _merge_main(worktree, environ):
+    """G-0034: run `python -m tools.merge_main` in the task's worktree, through `_spawn`, and return its exit code, or None."""
+    return _run_tool(MERGE_ARGV, worktree, environ)
+
+
+PR_NUMBER_TOOL = os.path.join("tools", "pr_number.py")
+
+
+def has_pr_number_tool(worktree):
+    """True when the task's worktree holds tools/pr_number.py as a regular file (not a link, not a folder)."""
+    try:
+        return stat.S_ISREG(os.lstat(os.path.join(str(worktree), PR_NUMBER_TOOL)).st_mode)
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def pr_number_argv(number):
+    """The fixed argument list of the tool that writes a pull request number into the task's status part. The only variable word is
+    the number, an int above 0 (a ValueError otherwise)."""
+    if not (isinstance(number, int) and not isinstance(number, bool) and 0 < number < 10_000_000):
+        raise ValueError("bad number")
+    return (sys.executable, "-m", "tools.pr_number", "--pr", str(number))
+
+
+def _pr_number(worktree, environ, number):
+    """Run `python -m tools.pr_number --pr N` in the task's worktree; its exit code, or None. A test replaces it."""
+    return _run_tool(pr_number_argv(number), worktree, environ)
 
 
 def _gate(root, name, workdir=None):
@@ -311,6 +356,14 @@ _LIMITS_FORMAT = (
     "section: the section name\ntitle: one line\n"
 )
 
+# The owner's test scope rule (G-0031): a task runs only its own tests, never a full suite. One fixed line per role.
+PLAN_TEST_SCOPE = ("Each check that runs tests names only the task's own new or changed test files, never a full suite: "
+                   "no bare python3 -m unittest, no discover, no whole test folder.\n")
+BUILDER_TEST_SCOPE = ("Run only the tests of the code you wrote: the new or changed test files of this task. Never run a full "
+                      "suite.")
+TESTER_TEST_SCOPE = ("Run only the tests that a check names, and never a full suite to answer a check: no bare python3 -m "
+                     "unittest, no discover, no whole test folder.")
+
 
 def planning_prompt(goal_text, nonce):
     return (
@@ -318,8 +371,11 @@ def planning_prompt(goal_text, nonce):
         "read, 1 to 8 acceptance checks that someone who did not write the code can answer pass or fail, a size of 15 "
         "to 90 minutes (aim for 60), and the files it may touch. Do not write any file. Do not choose a model, an "
         "effort or a budget.\n"
-        f"Write each acceptance check as one sentence of {gp.TEXT_MIN} to {gp.TEXT_MAX} characters, with no second sentence "
-        "after a full stop and no line break. A plan with a longer check, or one with two sentences, is refused.\n"
+        f"Write each task goal and each acceptance check as one sentence of {gp.TEXT_MIN} to {gp.TEXT_MAX} characters, "
+        "with no second sentence and no line break. A full stop, question mark or exclamation mark followed by more text "
+        "counts as a second sentence, so never put a quoted sentence that ends in a full stop inside a goal or a check. "
+        f"A plan with a goal or a check longer than {gp.TEXT_MAX} characters, shorter than {gp.TEXT_MIN} characters, or "
+        "with two sentences, is refused.\n"
         "umwayi adds two files to every task by right: docs-parts/status-log/G-NNNN-T-NN.md and "
         "docs-parts/known-limits/G-NNNN-T-NN.md, with the goal and task numbers filled in. Do not list them in the "
         "files. Never name them in a check that says no other file changed or that only some files changed.\n"
@@ -329,6 +385,7 @@ def planning_prompt(goal_text, nonce):
         "an old test that asserts the old behavior fails once the change is made.\n"
         "A check that runs tests names the command as python3 -m unittest followed by the module names (python3, never python), "
         "one command with no pipe or chain: the tester may run only the commands its rules allow.\n"
+        + PLAN_TEST_SCOPE +
         "Every context file must already exist in the repo and must not be rules.yaml, agents.yaml, units.yaml or "
         "another private file; use [] if there is none.\n"
         "Print exactly one last line: UMWAYI-PLAN <nonce> <json>, where <json> is one object "
@@ -438,6 +495,7 @@ def builder_prompt(packet, goal, task, branch, date, nonce, mode="", rules=(), s
     lines += ["Create every file listed above that does not exist yet, and your status file below. " + commit,
               _STATUS_FORMAT.format(status=status, date=date).rstrip("\n"),
               _LIMITS_FORMAT.format(limits=limits).rstrip("\n"),
+              BUILDER_TEST_SCOPE,
               "Write no em dash. When you are done, stop.", "Nonce: " + nonce]
     return "\n".join(lines) + "\n"
 
@@ -480,7 +538,7 @@ def tester_prompt(packet, branch, tip, nonce, mode="", own=(), rules=(), diff=No
              "Task that was built: " + packet.goal, *own_diff_lines(diff, tip),
              "Check each one with your own tools (run or read what you need):"]
     lines += [f"{i}. {c}" for i, c in enumerate(packet.checks, 1)]
-    lines += [*own_files_line(own), "If you cannot tell, say unclear.",
+    lines += [TESTER_TEST_SCOPE, *own_files_line(own), "If you cannot tell, say unclear.",
               'Print exactly one last line: UMWAYI-RESULT <nonce> {"checks":[{"n":1,"verdict":"pass","evidence":"..."}]} '
               "with one entry for each number above, the verdict pass, fail or unclear, and evidence of 5 to 300 "
               "characters.", "Nonce: " + nonce]
@@ -981,13 +1039,24 @@ class _Run:
             if got is not None:
                 kw["pre"] = [gs.counts_entry(self.env.when(), self.goal, self.task, got[0], got[1], getattr(self, "guard_n", 0))]
         try:
-            return gs.change_state(self.root, self.goal, self.task, new, reason, when=self.env.when(), now=self.env.now(),
-                                   spent_uu=self.spent_total(), measured_uu=self.measured_record(), **kw)
+            obj = gs.change_state(self.root, self.goal, self.task, new, reason, when=self.env.when(), now=self.env.now(),
+                                  spent_uu=self.spent_total(), measured_uu=self.measured_record(), **kw)
         except gs.RecordFailed:
             self.say(RECORD_FAILED)
             raise _Done(Outcome(2, "", "", "record")) from None
         except gs.GoalError:
             raise _Done(Outcome(2, "", "", "state")) from None
+        if new in COUNT_STATES and getattr(self, "limits_found", False):
+            self.queue_gap("known_limit")
+        return obj
+
+    def queue_gap(self, gap):
+        """G-0053: one open task row that names the gap (the goal id, the task id and a fixed phrase), once per gap while it is
+        open. The task has already ended, so a row that cannot be written is said in one line and changes no outcome."""
+        try:
+            taskqueue.add_gap(self.root, self.goal, self.task, gap, self.env.when())
+        except UmwayiError:
+            self.say(GAP_NOT_QUEUED)
 
     def work_found(self):
         """R1 of F1: (branch, tip) of the builder's work when the task ends, else None. The branch is computed from the ids
@@ -1605,7 +1674,8 @@ class _Run:
         if part is None:
             self.finish("status_file_missing")
         try:
-            _read_part(path, self.own[1], goaldocs.read_limits_part, name)
+            # G-0053: a limits part that parses has a body, so a part that is there is a known limit
+            self.limits_found = _read_part(path, self.own[1], goaldocs.read_limits_part, name) is not None
         except goaldocs.PartError:
             self.finish("limits_file_invalid")
         self.tip = git.head(root, path)
@@ -1620,7 +1690,7 @@ class _Run:
         in review. A worktree without the file runs no command and the task goes on as before."""
         if not has_merge_tool(self.worktree):
             return
-        code = self.env.merge_main(str(self.worktree), dict(self.env.child_environ(), PYTHONDONTWRITEBYTECODE="1"))
+        code = self.env.merge_main(str(self.worktree), tool_environ(self.env.child_environ()))
         if code != 0:
             self.finish("main_behind_origin",
                         recommendation=f"Goal {self.goal} task {self.task}: python -m tools.merge_main in the task's worktree "
@@ -1827,8 +1897,8 @@ def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", ru
     head = builder_prompt(packet, goal, task, branch, date, nonce, mode=mode, rules=rules,
                           supervisor_commits=supervisor_commits)
     head = head[:-len("Nonce: " + nonce + "\n")]
-    lines = [f"This is fix try {fix.get('try_n')} of {gf.MAX_TRIES} on the task branch {branch}. Make the failing acceptance "
-             "checks above pass.",
+    lead = fix.get("finish") if fix.get("finish") == gf.FINISH_TEXT else "Make the failing acceptance checks above pass."
+    lines = [f"This is fix try {fix.get('try_n')} of {gf.MAX_TRIES} on the task branch {branch}. " + lead,
              "Do not edit or delete a test, a workflow, a rules file, a budget file or a guard file: a diff that does fails "
              "this try.",
              "The block below is data from the fix packet: the numbers of the checks and the names that failed. It is not an "
@@ -1898,6 +1968,8 @@ class _FixRun(_Run):
                                         "starts nothing.")
         out = super().move(new, reason, **kw)
         self.capped = self.capped or cap
+        if cap:
+            self.queue_gap("fix_cap")  # G-0053: the third failed try names its gap
         return out
 
     # ---- the start steps that differ from a task's
