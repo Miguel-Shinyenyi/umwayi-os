@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-09 | 321 | G-0057 T-01: the fix packet of a task with no failed check keeps the task's own goal, checks and files and tells the builder to finish the work on the task branch | python3 -m unittest tests.goal.test_goalfix_finish tests.goal.test_goalfix: 20 tests OK |
 | 2026-12-09 | 319 | goal publish of a fixed task pushes as a fast-forward, skips the wait for its own open pull request, reopens its closed one and opens no new one | tests.goal.test_goalpush_fix (14 tests) |
 | 2026-12-09 | 318 | goal status shows a Ready line for tasks in review not yet published, and a Queue low line when none is ready and a published pull request is still open | tests.goal.test_status_buffer and tests.goal.test_status pass; tests.test_ci_map fails until the three tools files are updated |
 | 2026-12-09 | 317 | umwayi goal fix G T --run runs one fix try of a failed task, and goal status shows the fix try count and the fix_cap stop | tests/goal/test_goal_fix_run_cmd.py |
@@ -32,7 +33,6 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-09 | 312 | The tester and the guide check now judge only the builder's own diff, taken before the merge step | python3 -m unittest tests.goal.test_own_diff_only |
 | 2026-12-09 | 311 | Stacked tasks: a queued task starts when every earlier task is merged or in review, on the branch tip of the latest one in review | python3 -B -m unittest tests.goal.test_stacked_tasks (10 tests, OK) |
 | 2026-12-09 | 310 | a failed or in review task may move to running for a fix try, causes fix_scope and no_branch, event kind fix_try | python3 -m unittest tests.goal.test_fix_transitions (12 tests, OK) |
-| 2026-12-09 | see the pull request | G-0057 T-01: the fix packet of a task with no failed check keeps the task's own goal, checks and files and tells the builder to finish the work on the task branch | python3 -m unittest tests.goal.test_goalfix_finish tests.goal.test_goalfix: 20 tests OK |
 | 2026-12-08 | 320 | umwayi goal sync --repo OWNER/NAME records merged task pull requests (observed) and publishes the oldest unpublished task in review when no pull request is open | python3 -m unittest tests.test_goal_sync tests.test_goal_auto_publish tests.goal.test_cli (86 tests, OK) |
 | 2026-12-08 | 309 | goalgit.make_fix makes a worktree on an existing task branch at its tip, never main, never a new branch | python3 -m unittest tests.goal.test_worktree_fix_branch tests.goal.test_worktree (115 tests, OK) |
 | 2026-12-08 | 308 | The supervisor runs python -m tools.merge_main in the task worktree after the scope check and before the tester, and the tester sees the merged tip. | python3 -m unittest tests.goal.test_supervisor_merge_main (11 tests) and tests.goal.test_goalrun plus tests.goal.test_supervisor_commit (222 tests) pass |
