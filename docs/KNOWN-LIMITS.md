@@ -2473,3 +2473,13 @@ The gap row of a known limit or of `fix_cap` is deduplicated by title against op
 The row is added after the task has ended. If queue.md cannot be parsed or written, umwayi says so in one line and does not change the state or the exit code, so the gap then has no row until someone adds one by hand.
 
 A task that fails before the scope check has read its limits part adds no row, even when the builder wrote one, because the part was never read.
+
+## Goal run locks (G-0063)
+
+### 366. The planning run of goal start still holds the goal lock for its whole time, and the watch writes its events without it
+
+`goal start` now takes the run lock first, so it cannot overlap a run, but it still holds the goal lock while the guide's planning child runs, as before. During that time `approve`, `answer` and `merged` are refused as "Another umwayi goal command holds the goal lock". Only `goal run` and the fix try were changed.
+
+The watch of a run appends its own `poll`, `output`, `fingerprint` and `error` events to the task's event log without the goal lock, once a second at most, because they are not state changes and only the run writes them. A command that repairs the files from the logbook (`repair`) may append a missing `state` event to the same log while a run is going, under the goal lock. Both write whole lines, so the log stays readable, but their order in the file is not guaranteed.
+
+The run lock and the goal lock are two files. A tool that reads only `.umwayi/goal.lock` to find a supervisor sees none during a run. `goal status` and the goal map read both. Not checked by a test: the fix try and `goal start` commands under the new run lock (their test files were not run in this task).
