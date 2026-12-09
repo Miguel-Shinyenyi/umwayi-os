@@ -213,6 +213,7 @@
   "tests/test_goalmerge.py": [],
   "tests/test_goalpr.py": [],
   "tests/test_goalpublish.py": [],
+  "tests/test_goalpublish_behind.py": [],
   "tests/test_goalpublish_cmd.py": [],
   "tests/test_goalpush.py": [],
   "tests/test_helpers.py": ["rules.yaml"],

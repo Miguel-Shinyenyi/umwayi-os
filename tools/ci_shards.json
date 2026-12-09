@@ -728,9 +728,13 @@
    "seconds": 19.5,
    "shard": 1
   },
-  "tests/test_goalpublish_cmd.py": {
+  "tests/test_goalpublish_behind.py": {
    "seconds": 19.5,
    "shard": 2
+  },
+  "tests/test_goalpublish_cmd.py": {
+   "seconds": 19.5,
+   "shard": 3
   },
   "tests/test_goalpush.py": {
    "seconds": 19.5,
