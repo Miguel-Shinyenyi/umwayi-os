@@ -11,7 +11,7 @@ Rules this module keeps (requirements W9.R8.1 and W9.R8.9 to W9.R8.16):
   `-c core.fsmonitor=false`, `-C DIR`) and runs with a clean environment (`GIT_CONFIG_GLOBAL=/dev/null` and the rest).
 * Three writes exist in `COMMANDS`: `worktree add -b`, `worktree add --detach` and `worktree remove`. Each appears
   once. A fourth, `worktree add PATH BRANCH` of an existing task branch (`make_fix`), is the one entry of
-  `FIX_COMMANDS`. No list
+  `FIX_COMMANDS`. `PUBLISH_COMMANDS` holds two reads of `goal publish` and no write. No list
   holds push, merge, rebase, pull, fetch, reset, clean, checkout, switch, branch, tag, stash, commit, prune, lock,
   move, repair, --force or -f. There is no force flag anywhere, and no function here deletes a branch.
 * A name or a path that enters a list matches a fixed pattern first. A path comes only from `worktree_path` and passes
@@ -117,6 +117,13 @@ WRITES = tuple(name for name, (_, _, writes) in COMMANDS.items() if writes)
 FIX_COMMANDS = {
     "worktree_add_existing": ("root", ("worktree", "add", "{PATH}", "{BRANCH}"), True),
 }
+# The two reads of `goal publish` (G-0043 T-02): does the task branch hold origin/main, and does it still hold the
+# reviewed tip after the merge tool ran. Reads only. Kept apart from COMMANDS for the same reason as FIX_COMMANDS.
+PUBLISH_COMMANDS = {
+    "branch_has_origin_main": ("root", ("merge-base", "--is-ancestor", "refs/remotes/origin/main", "refs/heads/{BRANCH}"),
+                               False),
+    "branch_has_tip": ("root", ("merge-base", "--is-ancestor", "{TIP}", "refs/heads/{BRANCH}"), False),
+}
 _PREFIX = ("git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C")
 _PATTERNS = {"BRANCH": _BRANCH, "BASE": _SHA, "TIP": _SHA, "SHA": _SHA}
 
@@ -140,12 +147,14 @@ def spawn_env(home: bool = False, environ=None) -> dict:
 
 
 def _command(name: str) -> tuple:
-    """The entry of `COMMANDS` or `FIX_COMMANDS` for `name`. ValueError for any other name."""
+    """The entry of `COMMANDS`, `FIX_COMMANDS` or `PUBLISH_COMMANDS` for `name`. ValueError for any other name."""
     if isinstance(name, str):
         if name in COMMANDS:
             return COMMANDS[name]
         if name in FIX_COMMANDS:
             return FIX_COMMANDS[name]
+        if name in PUBLISH_COMMANDS:
+            return PUBLISH_COMMANDS[name]
     raise ValueError("unknown git command")
 
 
@@ -406,6 +415,29 @@ def stale(root) -> bool:
     if not r.ok or not r.text().isascii() or not r.text().isdigit():
         raise Refused("config")
     return int(r.text()) > 0
+
+
+def _ancestor(name: str, root, **params) -> bool:
+    """`merge-base --is-ancestor`: exit 0 is True, exit 1 is False, anything else is Refused `config`."""
+    r = run_git(name, root, **params)
+    if r.code not in (0, 1):
+        raise Refused("config")
+    return r.code == 0
+
+
+def branch_behind_origin(root, branch: str) -> bool:
+    """True when `refs/remotes/origin/main` exists and the task branch does not hold it (G-0043 T-02). A root with no
+    `origin/main` is never behind. Reads only; umwayi never fetches here, so it is as fresh as the last fetch."""
+    if not (isinstance(branch, str) and _BRANCH.fullmatch(branch)):
+        raise ValueError("bad BRANCH")
+    if not run_git("has_origin_main", root).ok:
+        return False
+    return not _ancestor("branch_has_origin_main", root, BRANCH=branch)
+
+
+def branch_has_tip(root, branch: str, tip: str) -> bool:
+    """True when the task branch still holds `tip` (the merge tool only added commits on top of it). Reads only."""
+    return _ancestor("branch_has_tip", root, BRANCH=branch, TIP=tip)
 
 
 def listed(root) -> list:
