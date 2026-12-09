@@ -935,6 +935,16 @@
           "children": []
         },
         {
+          "name": "sync",
+          "path": [
+            "goal",
+            "sync"
+          ],
+          "help": "record the task pull requests merged on GitHub, then publish the oldest task in review when no pull request is open (needs a terminal); never merges; 0, 2, 3 or 64",
+          "line": "record the task pull requests merged on GitHub, then publish the oldest task in review when no pull request is open (needs a terminal)",
+          "children": []
+        },
+        {
           "name": "fix",
           "path": [
             "goal",

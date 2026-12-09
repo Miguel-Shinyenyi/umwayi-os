@@ -92,6 +92,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_goal_next.py` | `umwayi.json` |
 | `tests/goal/test_goal_words.py` | `umwayi.json` |
 | `tests/goal/test_goalfix.py` | `umwayi.json` |
+| `tests/goal/test_goalfix_finish.py` | `umwayi.json` |
 | `tests/goal/test_goalfix_tries.py` | `umwayi.json` |
 | `tests/goal/test_goalrun.py` | `umwayi.json` |
 | `tests/goal/test_guard_count.py` | `umwayi.json` |
@@ -150,6 +151,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_frontier_practices.py` | `.kiro`, `docs`, `guidance.yaml` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_rules.py` | `rules.yaml` |
+| `tests/test_goal_sync.py` | `umwayi.json` |
 | `tests/test_helpers.py` | `rules.yaml` |
 | `tests/test_honest.py` | `.kiro`, `adapters`, `docs`, `rules.yaml` |
 | `tests/test_lessons_as_checks.py` | `docs`, `docs-parts` |

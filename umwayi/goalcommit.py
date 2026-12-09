@@ -10,6 +10,7 @@ no signing, a fixed author and message, never a push.
 """
 from __future__ import annotations
 
+import os
 import re
 
 from umwayi import goalgit as gg
@@ -48,6 +49,52 @@ def commit_worktree(root, worktree: str, branch: str) -> bool:
     stage, commit = argvs(directory, branch)
     try:
         if _git(stage)[0] != 0:
+            return False
+        return _git(commit)[0] == 0
+    except gg.GitError:
+        return False
+
+
+def number_part(branch: str) -> str:
+    """The one path a number commit may hold: the task's status part. `umwayi/g-0002-t-01` gives `docs-parts/status-log/G-0002-T-01.md`."""
+    if not (isinstance(branch, str) and _BRANCH.fullmatch(branch)):
+        raise ValueError("bad branch")
+    return "docs-parts/status-log/" + branch.split("/", 1)[1].upper() + ".md"
+
+
+def number_argvs(directory: str, branch: str, number: int) -> tuple:
+    """(stage, check, commit, status) for the commit that holds a pull request number. Pure. The stage names the status part and nothing else."""
+    if not (isinstance(number, int) and not isinstance(number, bool) and 0 < number < 10_000_000):
+        raise ValueError("bad number")
+    if not (isinstance(directory, str) and directory.startswith("/") and "\x00" not in directory and "\n" not in directory):
+        raise ValueError("bad directory")
+    pre = [*_PREFIX, directory]
+    return ([*pre, "add", "--all", "--", number_part(branch)], [*pre, "diff", "--cached", "--quiet"],
+            [*pre, "commit", "--no-verify", "--quiet", "--message", f"{AUTHOR}: the number {number} of the pull request of {branch}"],
+            [*pre, "status", "--porcelain", "--untracked-files=all"])
+
+
+def commit_number(root, worktree: str, branch: str, number: int):
+    """After a pull request opened: stage the task's status part in its worktree (it was clean before the number tool ran) and commit it.
+    True when a commit was made, None when nothing changed (the part already holds the number), False when git failed, and "path"
+    when the tool changed anything but that one file: then nothing is committed and the stage is undone."""
+    directory = gg.check_path(root, worktree)
+    stage, check, commit, status = number_argvs(directory, branch, number)
+    try:
+        if os.path.exists(os.path.join(directory, number_part(branch))) and _git(stage)[0] != 0:  # a part that is not there is nothing to stage
+            return False
+        code = _git(check)[0]
+        code_s, out = _git(status)
+        if code_s != 0:
+            return False
+        part = number_part(branch)
+        others = [ln for ln in out.decode("utf-8", "replace").splitlines() if ln[3:].strip() != part]
+        if others:
+            _git([*_PREFIX, directory, "reset", "--quiet"])
+            return "path"
+        if code == 0:
+            return None
+        if code != 1:
             return False
         return _git(commit)[0] == 0
     except gg.GitError:

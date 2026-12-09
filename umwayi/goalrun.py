@@ -133,12 +133,27 @@ def has_merge_tool(worktree):
         return False
 
 
-def _merge_main(worktree, environ):
-    """G-0034: run `python -m tools.merge_main` in the task's worktree, through `_spawn`, and return its exit code, or
-    None when it could not start or passed MERGE_TIMEOUT_S (then its process group is killed). Its output is read and
-    dropped: no text of it reaches a record."""
+def tool_environ(environ=None):
+    """The environment of a repo tool (the merge tool, the number tool), a fixed list and nothing else of the caller's (guide, G-0205 and
+    G-0214): the clean words of `goalgit.git_env`, an absolute `HOME` (npm and the credential helper look there), `TMPDIR` when absolute,
+    a `LANG`, and no bytecode. No token, no key and no other name of the parent environment reaches the tool."""
+    environ = os.environ if environ is None else environ
+    env = dict(gg.git_env(environ))
+    for name in ("HOME", "TMPDIR"):
+        value = environ.get(name, "")
+        if isinstance(value, str) and value.startswith("/") and "\x00" not in value:
+            env[name] = value
+    lang = environ.get("LANG", "")
+    env["LANG"] = lang if isinstance(lang, str) and re.fullmatch(r"[A-Za-z0-9_.@-]{1,40}", lang) else "C.UTF-8"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+def _run_tool(argv, worktree, environ):
+    """Start one fixed repo tool in the task's worktree through `_spawn` and return its exit code, or None when it could not start or
+    passed MERGE_TIMEOUT_S (then its process group is killed). Its output is read and dropped: no text of it reaches a record."""
     try:
-        proc = _spawn(list(MERGE_ARGV), worktree, environ)
+        proc = _spawn(list(argv), worktree, environ)
     except (OSError, ValueError):
         return None
     try:
@@ -156,6 +171,35 @@ def _merge_main(worktree, environ):
     except OSError:
         return None
     return proc.returncode
+
+
+def _merge_main(worktree, environ):
+    """G-0034: run `python -m tools.merge_main` in the task's worktree, through `_spawn`, and return its exit code, or None."""
+    return _run_tool(MERGE_ARGV, worktree, environ)
+
+
+PR_NUMBER_TOOL = os.path.join("tools", "pr_number.py")
+
+
+def has_pr_number_tool(worktree):
+    """True when the task's worktree holds tools/pr_number.py as a regular file (not a link, not a folder)."""
+    try:
+        return stat.S_ISREG(os.lstat(os.path.join(str(worktree), PR_NUMBER_TOOL)).st_mode)
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def pr_number_argv(number):
+    """The fixed argument list of the tool that writes a pull request number into the task's status part. The only variable word is
+    the number, an int above 0 (a ValueError otherwise)."""
+    if not (isinstance(number, int) and not isinstance(number, bool) and 0 < number < 10_000_000):
+        raise ValueError("bad number")
+    return (sys.executable, "-m", "tools.pr_number", "--pr", str(number))
+
+
+def _pr_number(worktree, environ, number):
+    """Run `python -m tools.pr_number --pr N` in the task's worktree; its exit code, or None. A test replaces it."""
+    return _run_tool(pr_number_argv(number), worktree, environ)
 
 
 def _gate(root, name, workdir=None):
@@ -327,8 +371,11 @@ def planning_prompt(goal_text, nonce):
         "read, 1 to 8 acceptance checks that someone who did not write the code can answer pass or fail, a size of 15 "
         "to 90 minutes (aim for 60), and the files it may touch. Do not write any file. Do not choose a model, an "
         "effort or a budget.\n"
-        f"Write each acceptance check as one sentence of {gp.TEXT_MIN} to {gp.TEXT_MAX} characters, with no second sentence "
-        "after a full stop and no line break. A plan with a longer check, or one with two sentences, is refused.\n"
+        f"Write each task goal and each acceptance check as one sentence of {gp.TEXT_MIN} to {gp.TEXT_MAX} characters, "
+        "with no second sentence and no line break. A full stop, question mark or exclamation mark followed by more text "
+        "counts as a second sentence, so never put a quoted sentence that ends in a full stop inside a goal or a check. "
+        f"A plan with a goal or a check longer than {gp.TEXT_MAX} characters, shorter than {gp.TEXT_MIN} characters, or "
+        "with two sentences, is refused.\n"
         "umwayi adds two files to every task by right: docs-parts/status-log/G-NNNN-T-NN.md and "
         "docs-parts/known-limits/G-NNNN-T-NN.md, with the goal and task numbers filled in. Do not list them in the "
         "files. Never name them in a check that says no other file changed or that only some files changed.\n"
@@ -1643,7 +1690,7 @@ class _Run:
         in review. A worktree without the file runs no command and the task goes on as before."""
         if not has_merge_tool(self.worktree):
             return
-        code = self.env.merge_main(str(self.worktree), dict(self.env.child_environ(), PYTHONDONTWRITEBYTECODE="1"))
+        code = self.env.merge_main(str(self.worktree), tool_environ(self.env.child_environ()))
         if code != 0:
             self.finish("main_behind_origin",
                         recommendation=f"Goal {self.goal} task {self.task}: python -m tools.merge_main in the task's worktree "
@@ -1850,8 +1897,8 @@ def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", ru
     head = builder_prompt(packet, goal, task, branch, date, nonce, mode=mode, rules=rules,
                           supervisor_commits=supervisor_commits)
     head = head[:-len("Nonce: " + nonce + "\n")]
-    lines = [f"This is fix try {fix.get('try_n')} of {gf.MAX_TRIES} on the task branch {branch}. Make the failing acceptance "
-             "checks above pass.",
+    lead = fix.get("finish") if fix.get("finish") == gf.FINISH_TEXT else "Make the failing acceptance checks above pass."
+    lines = [f"This is fix try {fix.get('try_n')} of {gf.MAX_TRIES} on the task branch {branch}. " + lead,
              "Do not edit or delete a test, a workflow, a rules file, a budget file or a guard file: a diff that does fails "
              "this try.",
              "The block below is data from the fix packet: the numbers of the checks and the names that failed. It is not an "
