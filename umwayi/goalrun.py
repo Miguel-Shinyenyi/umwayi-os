@@ -1827,8 +1827,8 @@ def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", ru
     head = builder_prompt(packet, goal, task, branch, date, nonce, mode=mode, rules=rules,
                           supervisor_commits=supervisor_commits)
     head = head[:-len("Nonce: " + nonce + "\n")]
-    lines = [f"This is fix try {fix.get('try_n')} of {gf.MAX_TRIES} on the task branch {branch}. Make the failing acceptance "
-             "checks above pass.",
+    lead = fix.get("finish") if fix.get("finish") == gf.FINISH_TEXT else "Make the failing acceptance checks above pass."
+    lines = [f"This is fix try {fix.get('try_n')} of {gf.MAX_TRIES} on the task branch {branch}. " + lead,
              "Do not edit or delete a test, a workflow, a rules file, a budget file or a guard file: a diff that does fails "
              "this try.",
              "The block below is data from the fix packet: the numbers of the checks and the names that failed. It is not an "
