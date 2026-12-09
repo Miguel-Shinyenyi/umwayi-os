@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-09 | 318 | goal status shows a Ready line for tasks in review not yet published, and a Queue low line when none is ready and a published pull request is still open | tests.goal.test_status_buffer and tests.goal.test_status pass; tests.test_ci_map fails until the three tools files are updated |
 | 2026-12-09 | 317 | umwayi goal fix G T --run runs one fix try of a failed task, and goal status shows the fix try count and the fix_cap stop | tests/goal/test_goal_fix_run_cmd.py |
 | 2026-12-09 | 316 | The planning prompt tells the guide to list as files every module a change must edit and every existing test that pins the changed behavior | python3 -m unittest tests.goal.test_plan_prompt_files (5 tests, OK) |
 | 2026-12-09 | 315 | goal publish runs the merge tool in the task worktree before the push when the task branch is behind origin/main | python3 -m unittest tests.test_goalpublish_behind |
