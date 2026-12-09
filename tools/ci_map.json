@@ -223,6 +223,7 @@
   "tests/test_goalpublish.py": [],
   "tests/test_goalpublish_behind.py": [],
   "tests/test_goalpublish_cmd.py": [],
+  "tests/test_goalpublish_number.py": [],
   "tests/test_goalpush.py": [],
   "tests/test_helpers.py": ["rules.yaml"],
   "tests/test_honest.py": [".kiro", "adapters", "docs", "rules.yaml"],

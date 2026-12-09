@@ -132,12 +132,11 @@ def has_merge_tool(worktree):
         return False
 
 
-def _merge_main(worktree, environ):
-    """G-0034: run `python -m tools.merge_main` in the task's worktree, through `_spawn`, and return its exit code, or
-    None when it could not start or passed MERGE_TIMEOUT_S (then its process group is killed). Its output is read and
-    dropped: no text of it reaches a record."""
+def _run_tool(argv, worktree, environ):
+    """Start one fixed repo tool in the task's worktree through `_spawn` and return its exit code, or None when it could not start or
+    passed MERGE_TIMEOUT_S (then its process group is killed). Its output is read and dropped: no text of it reaches a record."""
     try:
-        proc = _spawn(list(MERGE_ARGV), worktree, environ)
+        proc = _spawn(list(argv), worktree, environ)
     except (OSError, ValueError):
         return None
     try:
@@ -155,6 +154,35 @@ def _merge_main(worktree, environ):
     except OSError:
         return None
     return proc.returncode
+
+
+def _merge_main(worktree, environ):
+    """G-0034: run `python -m tools.merge_main` in the task's worktree, through `_spawn`, and return its exit code, or None."""
+    return _run_tool(MERGE_ARGV, worktree, environ)
+
+
+PR_NUMBER_TOOL = os.path.join("tools", "pr_number.py")
+
+
+def has_pr_number_tool(worktree):
+    """True when the task's worktree holds tools/pr_number.py as a regular file (not a link, not a folder)."""
+    try:
+        return stat.S_ISREG(os.lstat(os.path.join(str(worktree), PR_NUMBER_TOOL)).st_mode)
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def pr_number_argv(number):
+    """The fixed argument list of the tool that writes a pull request number into the task's status part. The only variable word is
+    the number, an int above 0 (a ValueError otherwise)."""
+    if not (isinstance(number, int) and not isinstance(number, bool) and 0 < number < 10_000_000):
+        raise ValueError("bad number")
+    return (sys.executable, "-m", "tools.pr_number", "--pr", str(number))
+
+
+def _pr_number(worktree, environ, number):
+    """Run `python -m tools.pr_number --pr N` in the task's worktree; its exit code, or None. A test replaces it."""
+    return _run_tool(pr_number_argv(number), worktree, environ)
 
 
 def _gate(root, name, workdir=None):

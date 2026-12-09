@@ -52,3 +52,31 @@ def commit_worktree(root, worktree: str, branch: str) -> bool:
         return _git(commit)[0] == 0
     except gg.GitError:
         return False
+
+
+def number_argvs(directory: str, branch: str, number: int) -> tuple:
+    """(stage, check, commit) for the commit that holds a pull request number. Pure."""
+    stage, _commit = argvs(directory, branch)  # the worktree was clean before the tool ran, so everything it changed is the number
+    if not (isinstance(number, int) and not isinstance(number, bool) and 0 < number < 10_000_000):
+        raise ValueError("bad number")
+    pre = [*_PREFIX, directory]
+    return (stage, [*pre, "diff", "--cached", "--quiet"],
+            [*pre, "commit", "--no-verify", "--quiet", "--message", f"{AUTHOR}: the number {number} of the pull request of {branch}"])
+
+
+def commit_number(root, worktree: str, branch: str, number: int):
+    """After a pull request opened: stage what the number tool changed in the task's worktree (it was clean before) and commit it. True when a commit was made, None
+    when nothing changed (the part already holds the number), False when git failed."""
+    directory = gg.check_path(root, worktree)
+    stage, check, commit = number_argvs(directory, branch, number)
+    try:
+        if _git(stage)[0] != 0:
+            return False
+        code = _git(check)[0]
+        if code == 0:
+            return None
+        if code != 1:
+            return False
+        return _git(commit)[0] == 0
+    except gg.GitError:
+        return False
