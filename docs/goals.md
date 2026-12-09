@@ -111,6 +111,17 @@ The rule for choosing the base (`stack_base_task` and `step_worktree_preconditio
 
 The start entry and the task file record that base, and the scope check counts only the files changed after it: the files of the earlier task are not counted against the later one. The `stale` and `leftover` checks of `main` still run first. When the owner merges the later branch, the earlier task is seen as merged too, because its tip is an ancestor of `main`. If the owner changes an earlier branch after a later task started on it, the later branch does not follow: that is the owner's to merge or rebase.
 
+### A gap becomes a queue task (G-0053)
+
+A limit that a task leaves behind is not left in a part file alone. The supervisor adds one open `task` row to `queue.md` for it (`taskqueue.add_gap`, called by `queue_gap` in `umwayi/goalrun.py`). There are two gaps:
+
+- **`known_limit`: the task's known-limits part is there.** The scope check reads `docs-parts/known-limits/G-0007-T-02.md`; a part that parses always has a body, so a part that is there is a limit. The row is added when the task leaves `running` for `in review`, `failed`, `needs owner` or `stopped` after that check passed. A task that ends before the scope check has read the part (a builder that exits 2, no commit) adds nothing. A task with no limits part adds nothing.
+- **`fix_cap`: the third failed fix try.** When a fix try ends `failed` and it is the third failed try (`goalfix.MAX_TRIES`), the task goes to `needs owner` with the cause `fix_cap`, and the row is added in the same move. A try below the cap adds nothing. A task already at the cap is refused before any move and adds nothing.
+
+The row names the goal id, the task id and a fixed phrase, for example `Goal G-0007 task T-02 ended with a known limit` or `Goal G-0007 task T-02 hit fix_cap, three fix tries failed`. The recommendation column says which file or branch to read. Nothing a helper wrote, no diff and no log text reaches the row, because it is built from the two ids and fixed words only.
+
+The same gap adds one row only: while an open row with the same title exists, a second end of the same task adds nothing. Once the owner has answered or closed the row, the same gap may add a new one. This row is in addition to the `decision` row that a move to `needs owner` already adds. A row that cannot be written is said in one line and changes neither the state nor the exit code of the run, because the task has already ended. Answering the row starts nothing.
+
 ### The task packet
 
 Ten fields: the goal in one sentence, context files, acceptance checks (1 to 8), where the outcome is recorded (the task's own status file and branch), a size of 15 to 90 builder minutes (aim for 60), the model and the effort (the owner's, blank until approved), the files the task may touch (never the protected ones: `rules.yaml`, `agents.yaml`, `units.yaml`, the logbook, the steering files, the CI workflow, `docs/status-log.md`, `docs/KNOWN-LIMITS.md`), and the budget in UU (the owner's).

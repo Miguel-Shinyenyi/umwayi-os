@@ -65,6 +65,7 @@ MAX_FILE_READ = 2 * 1024 * 1024  # the fingerprint reads a file up to this size 
 MAX_PART_FILE = 64 * 1024  # a status or limits part is read up to this size
 CHILD_PREFIX = [sys.executable, "-m", "umwayi", "agent", "run"]
 RECORD_FAILED = gs.RECORD_FAILED
+GAP_NOT_QUEUED = "umwayi could not add the queue row that names the gap of this task. Nothing else changed."
 PLATFORM_OPTIONS = ("claude-code", "kiro")  # the platform table of W9.R15.6: these take a model and an effort
 
 TAGS = {"guide": "UMWAYI-PLAN", "tester": "UMWAYI-RESULT", "check": "UMWAYI-CHECK"}
@@ -981,13 +982,24 @@ class _Run:
             if got is not None:
                 kw["pre"] = [gs.counts_entry(self.env.when(), self.goal, self.task, got[0], got[1], getattr(self, "guard_n", 0))]
         try:
-            return gs.change_state(self.root, self.goal, self.task, new, reason, when=self.env.when(), now=self.env.now(),
-                                   spent_uu=self.spent_total(), measured_uu=self.measured_record(), **kw)
+            obj = gs.change_state(self.root, self.goal, self.task, new, reason, when=self.env.when(), now=self.env.now(),
+                                  spent_uu=self.spent_total(), measured_uu=self.measured_record(), **kw)
         except gs.RecordFailed:
             self.say(RECORD_FAILED)
             raise _Done(Outcome(2, "", "", "record")) from None
         except gs.GoalError:
             raise _Done(Outcome(2, "", "", "state")) from None
+        if new in COUNT_STATES and getattr(self, "limits_found", False):
+            self.queue_gap("known_limit")
+        return obj
+
+    def queue_gap(self, gap):
+        """G-0053: one open task row that names the gap (the goal id, the task id and a fixed phrase), once per gap while it is
+        open. The task has already ended, so a row that cannot be written is said in one line and changes no outcome."""
+        try:
+            taskqueue.add_gap(self.root, self.goal, self.task, gap, self.env.when())
+        except UmwayiError:
+            self.say(GAP_NOT_QUEUED)
 
     def work_found(self):
         """R1 of F1: (branch, tip) of the builder's work when the task ends, else None. The branch is computed from the ids
@@ -1605,7 +1617,8 @@ class _Run:
         if part is None:
             self.finish("status_file_missing")
         try:
-            _read_part(path, self.own[1], goaldocs.read_limits_part, name)
+            # G-0053: a limits part that parses has a body, so a part that is there is a known limit
+            self.limits_found = _read_part(path, self.own[1], goaldocs.read_limits_part, name) is not None
         except goaldocs.PartError:
             self.finish("limits_file_invalid")
         self.tip = git.head(root, path)
@@ -1898,6 +1911,8 @@ class _FixRun(_Run):
                                         "starts nothing.")
         out = super().move(new, reason, **kw)
         self.capped = self.capped or cap
+        if cap:
+            self.queue_gap("fix_cap")  # G-0053: the third failed try names its gap
         return out
 
     # ---- the start steps that differ from a task's
