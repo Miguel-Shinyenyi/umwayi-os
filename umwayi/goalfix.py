@@ -1,7 +1,9 @@
 """The self-build fix loop, part 1: the failure reader (docs/goal-fix-loop-design.md).
 
 A goal task that failed, needs the owner or is in review becomes a fix packet: the task's own packet with one change,
-its goal sentence is the fixed fix sentence, and a fix part of fixed words and numbers. Nothing here starts a helper,
+its goal sentence is the fixed fix sentence, and a fix part of fixed words and numbers. A task with no failed check
+(the builder or a run ended before the tester named one) keeps its own goal, checks and files, and its fix part has a
+`finish` line that tells the builder to finish the work on the task branch. Nothing here starts a helper,
 writes a file or touches git. `fix_packet` is pure. `read_fix` only reads the task file and the task's event log.
 
 A task in review can be fixed only when its record holds a valid branch and tip: the fix works on that branch. A task
@@ -28,6 +30,7 @@ FIX_VERDICTS = ("fail", "unclear")
 FIX_TRY_KIND = "fix_try"
 FIX_TRY_RESULTS = ("failed", "passed")
 CAP_CAUSE = "fix_cap"
+FINISH_TEXT = "No check failed, so the work of the task is not finished: finish it on the task branch."
 COUNTED = object()  # the default try: read from the task's fix try events
 _BRANCH = re.compile(r"^umwayi/g-\d{4,}-t-\d{2}$")
 _TIP = re.compile(r"^[0-9a-f]{8,64}$")
@@ -92,7 +95,8 @@ def fix_packet(goal, record, events=(), try_n=COUNTED):
     """The fix packet of a failed, needs-owner or in-review task: {"packet": ..., "fix": ...}. Pure.
 
     `record` is a task file as `goalstate.read_task` gives it, `events` the task's events as `goallog.read` gives them.
-    `packet` has the ten fields of the task packet; only `goal` differs, and it is the fix sentence. With `try_n` left
+    `packet` has the ten fields of the task packet; only `goal` differs, and it is the fix sentence, unless no check
+    failed: then the packet is the original and `fix` holds a `finish` line. With `try_n` left
     out the try is read from the events (`try_count`). A ValueError for: a task in another state, a needs-owner task
     whose reason is `fix_cap`, a task in review without a valid branch and tip, a bad record, a try outside
     1..MAX_TRIES, and a task with MAX_TRIES failed tries (the word `fix_cap`)."""
@@ -119,11 +123,14 @@ def fix_packet(goal, record, events=(), try_n=COUNTED):
     tip = tip if isinstance(tip, str) and _TIP.fullmatch(tip) else ""
     if state == "in review" and not (branch and tip):
         raise ValueError("branch")
+    checks = bad_checks(events, len(original.checks))
     d = original.to_dict()
-    d["goal"] = fix_sentence(goal, original.id)
+    if checks:
+        d["goal"] = fix_sentence(goal, original.id)
     packet = gp.packet_from_dict(d).to_dict()
-    fix = {"try_n": try_n, "state": state, "reason": reason, "branch": branch, "tip": tip,
-           "checks": bad_checks(events, len(original.checks))}
+    fix = {"try_n": try_n, "state": state, "reason": reason, "branch": branch, "tip": tip, "checks": checks}
+    if not checks:
+        fix["finish"] = FINISH_TEXT
     return {"packet": packet, "fix": fix}
 
 

@@ -71,7 +71,10 @@ class EnforcedEnvTests(unittest.TestCase):
     def test_planted_fault_a_deny_list_builder_passes_the_planted_names(self):
         with mock.patch.object(agents, "enforced_env", lambda environ, a: agents.claude_env(environ)):
             got = set(PLANTED) & set(agents.enforced_env(dict(OWNER), agent()))
-        self.assertTrue({"GH_TOKEN", "AWS_SECRET_ACCESS_KEY", "S78_SECRET_TOKEN", "NODE_OPTIONS"} <= got, got)
+        # G-0024: a deny list now drops the credentials it names (GH_TOKEN, AWS_SECRET_ACCESS_KEY) but still passes a name it
+        # does not know: that is the planted fault an allow list does not have
+        self.assertTrue({"S78_SECRET_TOKEN", "NODE_OPTIONS"} <= got, got)
+        self.assertFalse({"GH_TOKEN", "AWS_SECRET_ACCESS_KEY"} & got, got)
 
     def test_env_keep_passes_a_listed_name_only_if_it_is_set(self):
         env = agents.enforced_env(dict(OWNER), agent(keep=("S78_KEEP", "NOT_SET_ANYWHERE")))
@@ -281,13 +284,13 @@ class RealRunTests(AgentCase):
                 self.assertNotIn("GH_TOKEN", c["env_keys"])
 
     def test_with_no_mode_file_the_old_environment_is_kept_and_there_is_no_marker(self):
-        """Today's default. KEEP_ME and the planted names reach the helper as before; the W64 names are still removed."""
+        """Today's default. KEEP_ME and the planted names reach the helper as before; the W64 names and, since G-0024, the credentials of other services are removed."""
         for name in ("reviewer", "helper"):
             with self.subTest(agent=name):
                 r, started = self.run_one(name)
                 keys = set(started["env_keys"])
                 self.assertIn("KEEP_ME", keys)
-                self.assertIn("GH_TOKEN", keys)
+                self.assertNotIn("GH_TOKEN", keys)  # G-0024: no helper start inherits a credential of another service
                 self.assertNotIn("SSH_AUTH_SOCK", keys)
                 self.assertIsNone(started["run_marker"])
                 self.assertNotIn("UMWAYI_RUN", keys)
@@ -297,7 +300,7 @@ class RealRunTests(AgentCase):
         r, started = self.run_one("reviewer")
         keys = set(started["env_keys"])
         self.assertIn("KEEP_ME", keys)  # today's behaviour for a cooperative agent
-        self.assertIn("GH_TOKEN", keys)
+        self.assertNotIn("GH_TOKEN", keys)  # G-0024: no helper start inherits a credential of another service
         self.assertNotIn("SSH_AUTH_SOCK", keys)  # the W64 deny list still holds
         self.assertNotIn("ANTHROPIC_API_KEY", keys)
         self.assertIsNone(started["run_marker"])
