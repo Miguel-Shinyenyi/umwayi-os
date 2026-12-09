@@ -2481,3 +2481,13 @@ A task that fails before the scope check has read its limits part adds no row, e
 The task card lets a builder change `tools/ci_map.json`, `tools/ci_shards.json` and `tools/ci_map_table.md`. The rule `cc-no-guard-file-edits-w78` refuses every edit under `tools/`, so the builder of G-0052 T-02 could not add `tests/goal/test_run_refill.py` to them. `tests/test_ci_map.py` and `tests/test_ci_shards.py` fail until the owner runs `python -m tools.ci_map update`, then `python -m tools.ci_shards assign-missing` and `python -m tools.ci_shards rebalance`, at the owner's terminal.
 
 Two readings of the refill are choices, not facts from the spec. The goal budget counts as passed when less is left than the next task's own budget, not only when none is left. With no GitHub origin nothing is published, so the first task in review stays ready and no second task starts by itself.
+
+## Goal run locks (G-0063)
+
+### 367. The planning run of goal start still holds the goal lock for its whole time, and the watch writes its events without it
+
+`goal start` now takes the run lock first, so it cannot overlap a run, but it still holds the goal lock while the guide's planning child runs, as before. During that time `approve`, `answer` and `merged` are refused as "Another umwayi goal command holds the goal lock". Only `goal run` and the fix try were changed.
+
+The watch of a run appends its own `poll`, `output`, `fingerprint` and `error` events to the task's event log without the goal lock, once a second at most, because they are not state changes and only the run writes them. A command that repairs the files from the logbook (`repair`) may append a missing `state` event to the same log while a run is going, under the goal lock. Both write whole lines, so the log stays readable, but their order in the file is not guaranteed.
+
+The run lock and the goal lock are two files. A tool that reads only `.umwayi/goal.lock` to find a supervisor sees none during a run. `goal status` and the goal map read both. Not checked by a test: the fix try and `goal start` commands under the new run lock (their test files were not run in this task).
