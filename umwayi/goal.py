@@ -16,6 +16,8 @@ Exit codes (W9.R3.2), never 1:
   stop                       nothing changed) or an unexpected error
   run                        0 the loop ended and no task failed or was stopped; 2 a task failed or was stopped, or an
                              error; 3 a task needs the owner, the kill switch is on, the budget or a lock refused
+  loop                       0 the goal was stopped or is done (every task merged); 2 a task failed or was stopped, or an
+                             error; 3 the kill switch, the guard, a rule or a budget said Ask me first; 64 usage
   publish                    0 the task branch was pushed (no pull request is opened); 2 No (a No rule, a task not in
                              review, a moved branch, another origin, a refused or failed push, an entry not written,
                              a merge tool that did not exit 0 on a branch behind origin/main);
@@ -512,6 +514,19 @@ def run(ctx, goal):
         ctx.say(f"Refill: goal {current} task {task} starts next.")
         o = _run_one(ctx, current)
     return o.exit
+
+
+def loop(ctx, goal, wait_seconds=60):
+    """`goal loop G [--wait-seconds N]` (G-0052 T-03): passes that observe merges, publish a ready task when the slot is free and
+    run the next runnable task, until the goal is stopped, the kill switch is on, the goal is done or a task fails. It waits only
+    at owner gates. The steps are in `umwayi/goalloop.py`. Exit 0, 2, 3 or 64, never 1."""
+    from umwayi import goalloop  # late: the other goal commands load nothing of the loop
+
+    _need_goal(goal)
+    goalloop.check_wait(wait_seconds)
+    _guard(ctx)
+    _exists(ctx, goal)
+    return goalloop.run_loop(ctx, goal, wait_seconds)
 
 
 def _run_one(ctx, goal):
@@ -1317,7 +1332,7 @@ def fix_run(ctx, goal, task):
 # ----------------------------------------------------------------------------------------------- the dispatcher
 
 
-COMMANDS = ("start", "show", "approve", "run", "status", "answer", "merged", "stop", "report", "publish", "fix")
+COMMANDS = ("start", "show", "approve", "run", "loop", "status", "answer", "merged", "stop", "report", "publish", "fix")
 
 
 # ----------------------------------------------------------------------------------------------- publish
@@ -1651,6 +1666,9 @@ def dispatch(ctx, args):
                            getattr(args, "accept_proposed", None))
         if c == "run":
             return run(ctx, args.goal)
+        if c == "loop":
+            wait = getattr(args, "wait_seconds", None)
+            return loop(ctx, args.goal, 60 if wait is None else wait)
         if c == "status":
             return status(ctx, args.goal)
         if c == "answer":
