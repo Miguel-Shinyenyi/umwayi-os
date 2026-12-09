@@ -87,8 +87,9 @@ class FixPacketTests(unittest.TestCase):
                                    ev("check_result", n="2", verdict="fail"), ev("check_result", n=2, verdict="fail")]
         self.assertEqual(gf.fix_packet(GOAL, record(), events, 1)["fix"]["checks"], [2])
 
-    def test_a_task_that_is_neither_failed_nor_needs_owner_is_refused(self):
-        for state, reason in (("queued", "approved"), ("running", "start"), ("in review", "checked"),
+    def test_a_task_that_is_not_failed_needs_owner_or_in_review_is_refused(self):
+        # G-0033 T-01: a task in review takes a fix too (its pull request failed CI), so in review is not in this list
+        for state, reason in (("queued", "approved"), ("running", "start"),
                               ("merged", "observed"), ("stopped", "owner"), ("plan", ""), ("dropped", "")):
             with self.subTest(state=state):
                 with self.assertRaises(ValueError):

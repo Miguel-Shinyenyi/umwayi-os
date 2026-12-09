@@ -9,7 +9,14 @@ pull request and nothing calls it yet.
      the tip that was reviewed;
   4. `origin` has one push URL and it is the repo that the rules are asked about;
   5. `goalpublish.decide` says yes;
-  6. a logbook entry is written (no entry, no push), the push runs, and a second entry is written.
+  6. (G-0043 T-02) when the task branch does not hold `origin/main`, the repo's merge tool (`python -m tools.merge_main`)
+     runs in the task's worktree first, between two logbook entries, if that worktree holds tools/merge_main.py. An exit
+     other than 0 stops here: no push. After it, the branch must still hold the reviewed tip and now hold `origin/main`,
+     and the push sends the branch's new tip;
+  7. a logbook entry is written (no entry, no push), the push runs, and a second entry is written.
+
+The merge tool is started by `umwayi/goalrun.py` (`_merge_main`, through its one `_spawn`): the fixed argument list
+`MERGE_ARGV`, no shell, in the worktree. Its output is dropped.
 
 The push is a fixed argument list with no shell. It has no force option, and its one refspec is the reviewed commit and the
 task branch, so no `+` and no `main` can be in it. git runs through the one runner of `umwayi/goalgit.py`: a clean
@@ -69,6 +76,60 @@ def push_argv(directory: str, tip: str, branch: str, gh=None) -> list:
 def _git(argv: list, home: bool = False) -> tuple:
     """The one way this module starts git. A test replaces it to see every argument list. `home` only for the push."""
     return gg._spawn(argv, home=home)
+
+
+def _merge_tool(worktree: str, environ: dict):
+    """The one way this module starts the merge tool: goalrun's `_merge_main` (fixed argument list, no shell). Returns its
+    exit code, or None when it could not start or ran too long. A test replaces it."""
+    from umwayi import goalrun  # late: only a branch behind origin/main needs it
+    return goalrun._merge_main(worktree, environ)
+
+
+def _has_merge_tool(worktree: str) -> bool:
+    from umwayi import goalrun
+    return goalrun.has_merge_tool(worktree)
+
+
+def _merge_first(root, when: str, goal: str, task: str, branch: str, tip: str) -> tuple:
+    """Step 6. Returns (word, tip to push). Word None: go on and push that tip. Otherwise a refusal word and nothing was
+    pushed: `kill`, `worktree` (the task's worktree is missing, not clean or not at the reviewed tip), `unlogged`,
+    `merge_failed` (the tool did not exit 0), `merge_moved` (after it the branch lost the tip or still lacks origin/main)."""
+    try:
+        if not gg.branch_behind_origin(root, branch):
+            return None, tip
+        path = gg.worktree_path(gg.real_root(root), goal, task)
+        gg.verify_tree(root, path)
+        if gg.dirty(root, goal, task, tip=tip) is not None:
+            return "worktree", tip
+    except (gg.GitError, gg.Refused, gg.PathRefused):
+        return "worktree", tip
+    if not _has_merge_tool(path):
+        return None, tip  # a repo without the tool pushes as before (as goalrun does)
+    if not _log(root, when, goal, task, "merge tool starts", "Merge tool runs to start: 1.", "No push has run yet."):
+        return "unlogged", tip
+    ran, code = 0, None
+    try:
+        if not kill.stopped(kill.state(root)):
+            ran = 1
+            code = _merge_tool(path, dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+    finally:
+        recorded = _log(root, when, goal, task, "merge tool ended",
+                        f"Merge tool runs: {ran}. Exit 0: {1 if code == 0 else 0}.", "No push has run yet.")
+    if not ran:
+        return "kill", tip
+    if not recorded:
+        return "unlogged", tip
+    if code != 0:
+        return "merge_failed", tip
+    try:
+        head = gg.run_git("branch_exists", root, BRANCH=branch)
+        new = head.text()
+        if not head.ok or not _TIP.fullmatch(new) or not gg.branch_has_tip(root, branch, tip) \
+                or gg.branch_behind_origin(root, branch):
+            return "merge_moved", tip
+    except (gg.GitError, gg.Refused):
+        return "merge_moved", tip
+    return None, new
 
 
 def _gh_path():
@@ -137,7 +198,8 @@ def push(root, goal: str, task: str, repo: str, *, when: str) -> str:
     """Push the branch of one task in review. Returns one fixed word. Only `pushed` means a push that git reported as done
     and that both entries record.
 
-    Nothing was pushed: `kill`, `name`, `state`, `moved`, `origin`, `no`, `ask`, `unlogged`.
+    Nothing was pushed: `kill`, `name`, `state`, `moved`, `origin`, `no`, `ask`, `unlogged`, `worktree`,
+    `merge_failed`, `merge_moved`.
     The push ran: `failed` (git did not report success), `unrecorded` (the entry after it could not be written, whatever
     git said)."""
     switch = kill.state(root)
@@ -173,6 +235,11 @@ def push(root, goal: str, task: str, repo: str, *, when: str) -> str:
     answer = goalpublish.decide(root, action, when, kill_state=switch)
     if answer != "yes":
         return answer if answer in ("no", "unlogged") else "ask"
+    refused, pushed_tip = _merge_first(root, when, goal, task, branch, tip)
+    if refused is not None:
+        return refused
+    if pushed_tip != tip:
+        argv = push_argv(directory, pushed_tip, branch, gh=_gh_path())
     if not _log(root, when, goal, task, "push attempt starts", "Branches to push: 1.", "No push has run yet."):
         return "unlogged"
     ran, done, stopped = 0, 0, False
