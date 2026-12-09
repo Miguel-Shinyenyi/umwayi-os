@@ -2441,3 +2441,11 @@ tip, so when the merge step made a commit it includes the merge step's files.
 Each try gets the task budget. The fix budget named in the approved plan (`--fix-budget-uu`) is not built, so the owner cannot set a smaller budget per try from the command line.
 
 A try that ran exits 0 whether it passed or failed; the printed line says which. A script that wants to know must read the line or `goal status`, not the exit code. The third failed try exits 3 (fix_cap).
+
+## Goal refill (G-0052)
+
+### 362. The new refill test is not in the CI map and shard files until the owner adds it
+
+The task card lets a builder change `tools/ci_map.json`, `tools/ci_shards.json` and `tools/ci_map_table.md`. The rule `cc-no-guard-file-edits-w78` refuses every edit under `tools/`, so the builder of G-0052 T-02 could not add `tests/goal/test_run_refill.py` to them. `tests/test_ci_map.py` and `tests/test_ci_shards.py` fail until the owner runs `python -m tools.ci_map update`, then `python -m tools.ci_shards assign-missing` and `python -m tools.ci_shards rebalance`, at the owner's terminal.
+
+Two readings of the refill are choices, not facts from the spec. The goal budget counts as passed when less is left than the next task's own budget, not only when none is left. With no GitHub origin nothing is published, so the first task in review stays ready and no second task starts by itself.
