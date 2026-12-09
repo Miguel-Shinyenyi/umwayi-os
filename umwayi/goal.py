@@ -788,6 +788,20 @@ def _docs_line(ctx):
             "Docs: the shared files are not current (run umwayi goal docs build)")
 
 
+def _buffer_lines(ctx, goal, review):
+    """The ready buffer (G-0052): `Ready: N` counts the tasks in review with no draft pull request in the logbook, and
+    `Queue low` says that none is ready while a published task is still in review (its pull request is open, not merged).
+    Nothing is printed for a goal with no task in review. Reads the logbook only; no network call."""
+    if not review:
+        return []
+    published = [t for t in review if _published(ctx, goal, t)]
+    ready = len(review) - len(published)
+    lines = [f"  Ready: {ready} {'task' if ready == 1 else 'tasks'} in review, not yet published."]
+    if ready == 0 and published:
+        lines.append(f"  Queue low: no task is ready and a published pull request is still open ({', '.join(published)}).")
+    return lines
+
+
 def status_lines(ctx, only=None):
     """The status text of W9.R11.1, in its order: what waits for the owner, the task and its state, the last real event
     and its age, the supervisor line after it, the child's line, the spend, the skipped lines. Reads, never writes."""
@@ -834,6 +848,7 @@ def status_lines(ctx, only=None):
         idle = gp.idle_line(goal, [(t["id"], t["state"]) for t in kept]) if g["approved"] and not g["stopped"] else None
         if idle:  # W60: idle while tasks remain, or a task that waits for the owner; read only
             lines.append("  " + idle)
+        lines += _buffer_lines(ctx, goal, [t["id"] for t in kept if t["state"] == "in review"])
         for t in kept:
             if t["state"] in ("merged", "queued"):
                 continue

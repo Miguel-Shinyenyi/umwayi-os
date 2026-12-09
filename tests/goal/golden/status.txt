@@ -13,6 +13,7 @@ Goal G-0002  waiting  (0 of 1 tasks merged, 0 in review)
   Skipped log lines: 0
   Spent: 5 of 100 UU on the goal.
 Goal G-0003  waiting  (0 of 1 tasks merged, 1 in review)
+  Ready: 1 task in review, not yet published.
   Task T-01  in review (checked)
   Last event: state: running to in review (checked), 7 min ago
   Spent: 17 of 30 UU on this task.
