@@ -2463,3 +2463,9 @@ G-0024-T-01 makes claude_env, kiro_env and muse_env drop every name in OTHER_CRE
 That file was outside the scope of this task, so it was not changed. A follow-up task should change those assertions so that GH_TOKEN and AWS_SECRET_ACCESS_KEY are absent. The planted-fault test should then plant a name that is not on any deny list.
 
 Also: the `agent check` line "key variables" of a Muse agent lists only the names muse.child_env removes. It does not list the OTHER_CREDENTIAL_ENV names that muse_env now drops as well.
+
+## Goal fix loop
+
+### 365. test_goalfix_tries still pins the fix sentence for a task with no failed check
+
+`tests/goal/test_goalfix_tries.py` (`test_in_review_with_branch_and_tip_gets_the_fix_sentence`) builds an in review task with no tester events and expects the fix sentence as the goal. Since G-0057 T-01 such a task keeps its own goal, so that test fails. The file was outside the scope of the task. Update it to give the task a failed check, or to expect the original goal.

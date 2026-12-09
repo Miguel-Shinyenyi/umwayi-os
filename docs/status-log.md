@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-09 | 321 | G-0057 T-01: the fix packet of a task with no failed check keeps the task's own goal, checks and files and tells the builder to finish the work on the task branch | python3 -m unittest tests.goal.test_goalfix_finish tests.goal.test_goalfix: 20 tests OK |
 | 2026-12-09 | 319 | goal publish of a fixed task pushes as a fast-forward, skips the wait for its own open pull request, reopens its closed one and opens no new one | tests.goal.test_goalpush_fix (14 tests) |
 | 2026-12-09 | 318 | goal status shows a Ready line for tasks in review not yet published, and a Queue low line when none is ready and a published pull request is still open | tests.goal.test_status_buffer and tests.goal.test_status pass; tests.test_ci_map fails until the three tools files are updated |
 | 2026-12-09 | 317 | umwayi goal fix G T --run runs one fix try of a failed task, and goal status shows the fix try count and the fix_cap stop | tests/goal/test_goal_fix_run_cmd.py |

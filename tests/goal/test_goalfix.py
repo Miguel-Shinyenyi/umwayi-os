@@ -55,7 +55,7 @@ class FixPacketTests(unittest.TestCase):
 
     def test_every_other_field_equals_the_original_packet(self):
         original = packet()
-        out = gf.fix_packet(GOAL, record(), (), 2)["packet"]
+        out = gf.fix_packet(GOAL, record(), tester_run(("fail", "pass", "pass")), 2)["packet"]
         self.assertEqual(set(out), set(gp.PACKET_KEYS))
         for key in gp.PACKET_KEYS:
             if key == "goal":

@@ -1349,6 +1349,12 @@ def publish(ctx, goal, task, repo):
                                        files=int(files) if files.isdigit() else 0)
         if pr == goalpr.OPENED:
             ctx.say(f"Opened draft pull request #{number} on {repo}. Nothing was merged or marked ready; only you merge it.")
+            num = goalpush.number_pr(ctx.root, goal, task, repo, number, when=ctx.when)  # the number goes into the status part, no hand step
+            if num == "numbered":
+                ctx.say(f"Wrote the number {number} into the status part of task {task} and pushed it as a fast-forward of {branch}.")
+            elif num != "nothing":
+                ctx.warn(f"Goal {goal} task {task}: the number {number} was not written into its status part ({num}). "
+                         f"Run python -m tools.pr_number --pr {number} in the task's worktree, commit and push it.")
             return OK
         if pr == "local":
             ctx.say(f"origin is not on GitHub, so no pull request was opened. {PUBLISH_NO_PR}")

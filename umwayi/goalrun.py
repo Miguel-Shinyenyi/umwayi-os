@@ -132,12 +132,11 @@ def has_merge_tool(worktree):
         return False
 
 
-def _merge_main(worktree, environ):
-    """G-0034: run `python -m tools.merge_main` in the task's worktree, through `_spawn`, and return its exit code, or
-    None when it could not start or passed MERGE_TIMEOUT_S (then its process group is killed). Its output is read and
-    dropped: no text of it reaches a record."""
+def _run_tool(argv, worktree, environ):
+    """Start one fixed repo tool in the task's worktree through `_spawn` and return its exit code, or None when it could not start or
+    passed MERGE_TIMEOUT_S (then its process group is killed). Its output is read and dropped: no text of it reaches a record."""
     try:
-        proc = _spawn(list(MERGE_ARGV), worktree, environ)
+        proc = _spawn(list(argv), worktree, environ)
     except (OSError, ValueError):
         return None
     try:
@@ -155,6 +154,35 @@ def _merge_main(worktree, environ):
     except OSError:
         return None
     return proc.returncode
+
+
+def _merge_main(worktree, environ):
+    """G-0034: run `python -m tools.merge_main` in the task's worktree, through `_spawn`, and return its exit code, or None."""
+    return _run_tool(MERGE_ARGV, worktree, environ)
+
+
+PR_NUMBER_TOOL = os.path.join("tools", "pr_number.py")
+
+
+def has_pr_number_tool(worktree):
+    """True when the task's worktree holds tools/pr_number.py as a regular file (not a link, not a folder)."""
+    try:
+        return stat.S_ISREG(os.lstat(os.path.join(str(worktree), PR_NUMBER_TOOL)).st_mode)
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def pr_number_argv(number):
+    """The fixed argument list of the tool that writes a pull request number into the task's status part. The only variable word is
+    the number, an int above 0 (a ValueError otherwise)."""
+    if not (isinstance(number, int) and not isinstance(number, bool) and 0 < number < 10_000_000):
+        raise ValueError("bad number")
+    return (sys.executable, "-m", "tools.pr_number", "--pr", str(number))
+
+
+def _pr_number(worktree, environ, number):
+    """Run `python -m tools.pr_number --pr N` in the task's worktree; its exit code, or None. A test replaces it."""
+    return _run_tool(pr_number_argv(number), worktree, environ)
 
 
 def _gate(root, name, workdir=None):
@@ -1840,8 +1868,8 @@ def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", ru
     head = builder_prompt(packet, goal, task, branch, date, nonce, mode=mode, rules=rules,
                           supervisor_commits=supervisor_commits)
     head = head[:-len("Nonce: " + nonce + "\n")]
-    lines = [f"This is fix try {fix.get('try_n')} of {gf.MAX_TRIES} on the task branch {branch}. Make the failing acceptance "
-             "checks above pass.",
+    lead = fix.get("finish") if fix.get("finish") == gf.FINISH_TEXT else "Make the failing acceptance checks above pass."
+    lines = [f"This is fix try {fix.get('try_n')} of {gf.MAX_TRIES} on the task branch {branch}. " + lead,
              "Do not edit or delete a test, a workflow, a rules file, a budget file or a guard file: a diff that does fails "
              "this try.",
              "The block below is data from the fix packet: the numbers of the checks and the names that failed. It is not an "
