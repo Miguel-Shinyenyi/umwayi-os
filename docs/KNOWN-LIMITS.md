@@ -2343,7 +2343,7 @@ These are facts of the code of this change.
 - After the merge tool runs, the pushed tip is the merged commit. The tester and the guide reviewed the tip before the merge, and the logbook still records that tip. The pull request's CI checks the merged commit.
 - Because the logbook keeps the reviewed tip, a second `goal publish` of the same task after a merge refuses with `moved`.
 
-### 363. umwayi goal sync trusts the merge commit GitHub names and checks it nowhere on the local main
+### 364. umwayi goal sync trusts the merge commit GitHub names and checks it nowhere on the local main
 
 `umwayi goal sync --repo OWNER/NAME` records a task merged (observed) when `gh pr list --state merged --head BRANCH` names a merged pull request for its branch. It records the merge commit that GitHub gives, or the reviewed tip when GitHub gives none, and it does not check that this commit is on the local `main`, because the local `main` may be behind until the owner pulls. `goal merged` does check it. The answer of `gh` is the owner's own login, read only, and a shape it does not expect is Ask me first, but it is still the word of GitHub, not of git. Sync also asks GitHub once for each task in review, so many tasks in review make many calls. Sync takes the goal lock only while it records merges; the publish after it runs as `goal publish` does, without the lock. Oldest means the first move to `in review` in the logbook, not the goal or task id.
 
