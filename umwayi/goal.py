@@ -25,6 +25,7 @@ Exit codes (W9.R3.2), never 1:
   fix --run                  0 one fix try ran and ended passed or failed; 2 a task that is not failed (no try starts),
                              or a try that ended with no result; 3 the third failed try (fix_cap), or Ask me first
                              (the guard, the kill switch, a rule, the budget, the goal lock); 64 also both --read and --run
+  next                       as start; also 2 when queue.md has no open task row (no goal is made)
   any                      64 usage or a config error (publish: a bad goal id, task id or repo, a missing --repo)
 A command with both a 2 and a 3 reason gives 2. A crash is 2 and prints no exception text.
 
@@ -190,6 +191,8 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
         raise Refused(f"--plan-budget-uu must be a whole number from 1 to limits.per_run ({_per_run(ctx)} UU). "
                       "Nothing was made.")
     agents.find(agents.load(ctx.root), guide)  # a name that is not in agents.yaml is a usage error (64)
+    if callable(text):  # `goal next`: the text is read only after the checks above have passed
+        text = text()
     with gs.lock(ctx.root):
         _tamper_check(ctx)
         _housekeeping(ctx, holding=True)
@@ -220,6 +223,22 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
     else:
         ctx.warn(f"No: the plan of goal {goal} was refused ({word}). The goal stays without packets; start a new goal.")
     return o.exit
+
+
+def _next_text(ctx):
+    """The goal text of `goal next`: the oldest open task row of queue.md (the lowest Q id), by its id and title."""
+    row = taskqueue.oldest_open_task(ctx.root)
+    if row is None:
+        raise Refused("queue.md has no open task row. Nothing was made.")
+    ctx.say(f"Planning from queue row {row.id}.")
+    return f"Plan the queue task {row.id}: {row.title}"
+
+
+def next_goal(ctx, guide, plan_budget_uu, guide_model="", guide_effort=""):
+    """`goal next --guide NAME --plan-budget-uu N`: `start`, with the goal text taken from the oldest open task row of
+    queue.md. The guard, the kill switch, the plan budget and the guide are checked first, exactly as `start` does, and
+    with no open task row nothing is made (exit 2). The plan waits for the owner: nothing is approved or started."""
+    return start(ctx, lambda: _next_text(ctx), guide, plan_budget_uu, guide_model, guide_effort)
 
 
 def _packets(ctx, goal):
@@ -1563,6 +1582,8 @@ def dispatch(ctx, args):
     try:
         if c == "start":
             return start(ctx, args.text, args.guide, args.plan_budget_uu, args.guide_model or "", args.guide_effort or "")
+        if c == "next":
+            return next_goal(ctx, args.guide, args.plan_budget_uu, args.guide_model or "", args.guide_effort or "")
         if c == "show":
             return show(ctx, args.goal, getattr(args, "builder", None), getattr(args, "tester", None),
                         getattr(args, "model", None), getattr(args, "effort", None),
@@ -1609,7 +1630,7 @@ def dispatch(ctx, args):
         return ASK
     except gs.GoalLockBusy as e:
         ctx.warn(f"{rules.ASK}: {e}")
-        return ASK if c in ("start", "run") else NO
+        return ASK if c in ("start", "next", "run") else NO
     except Refused as e:
         ctx.warn(f"No: {e}")
         return NO

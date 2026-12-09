@@ -22,6 +22,7 @@
 
 ```
 umwayi goal start TEXT --guide NAME --plan-budget-uu N [--guide-model M] [--guide-effort E]
+umwayi goal next --guide NAME --plan-budget-uu N [--guide-model M] [--guide-effort E]
 umwayi goal show G-0007 [--builder NAME --tester NAME --model M --effort E [--tester-model M] [--tester-effort E]]
 umwayi goal approve G-0007 --builder NAME --tester NAME --model M --effort E (--task-budget-uu N --goal-budget-uu N | --accept-proposed ID)
                    [--budget T-02=N ...] [--keep T-01 ...] [--tester-model M] [--tester-effort E] [--plan-hours N] [--wait-hours N]
@@ -38,6 +39,7 @@ umwayi goal fix G-0007 T-02 --run
 
 - **The commands start no process themselves.** `start` and `run` call the supervisor (`umwayi/goalrun.py`), the only code that starts one; every git question goes through it to `umwayi/goalgit.py`.
 - **The guard first.** `start`, `approve` and `run` call the guard of W19.1 (`guidance.guard`) before they do anything else, without a task record: a missing `guidance.yaml` or a changed source is Ask me first (3), a malformed one is 64.
+- **`next`** (G-0053 T-02) is `start` with the goal text taken from `queue.md`: the open row of kind `task` with the lowest Q id (the oldest, because ids are never reused), as `Plan the queue task Q-0003: TITLE`. It takes the same options as `start` and runs the same steps in the same order (the guard, the kill switch, the plan budget, the guide name, the goal lock, the rules and the plan run), because it calls `start`. It reads `queue.md` only after the guard, the kill switch, the plan budget and the guide name have passed, and before anything is made. The plan waits for the owner exactly as after `start`: no task is approved, queued or started, and the row stays open. With no open task row, or no `queue.md`, it makes no goal, starts nothing and exits 2. Exit codes: 0 a plan was made and waits for approval, 2 No (no open task row, a refused or invalid plan, an error), 3 Ask me first (the guard, the kill switch, a rule, the budget, a lock), 64 usage; never 1.
 - **Owner commands.** `approve`, `answer` and `merged` need a terminal on standard input and output. Without one they are exit 2 and change nothing. `stop` is open to everyone; a running `run` sees it within a second and stops its child.
 - **`approve`** checks the roles (the tester and the guide are not the builder), that the three agents pass `agent check`, the model and effort words for the platform, that the root is a git work tree with a local `main`, that the builder's `timeout_minutes` is at least 1.5 times the largest task kept (the refusal names the number), and that the goal budget covers the task budgets and the planning budget. A same platform and model for the builder and the tester is a warning. It removes the plan's worktree and starts nothing.
 - **What the commands say (R2.2, R2.3).** `approve` prints, once every check has passed and before it changes anything, `Approving goal G-0007: N tasks, M dropped`, the three agents, the model and effort, each task budget and the goal budget. `start`, `show` and `approve` print one `enforcement for ROLE NAME: ...` line for the guide, and for the builder and the tester once they are known, because the mode can differ per agent. `show` of a refused goal gives the reason in brackets, as `status` does. A plan refused as `protected` names the task and the entry of the protected list that matched, for example `protected: task 2, docs-parts/`. It never prints the plan's own path (W55b).
@@ -83,6 +85,7 @@ umwayi goal fix G-0007 T-02 --run
 
 ```
 umwayi goal start TEXT [--guide NAME]
+umwayi goal next --guide NAME --plan-budget-uu N
 umwayi goal show G-0007
 umwayi goal approve G-0007 --builder NAME --tester NAME [--model M] [--effort E] [--task-budget-uu N] [--goal-budget-uu N]
 umwayi goal run G-0007
@@ -97,7 +100,7 @@ umwayi goal fix G-0007 T-02 --run
 umwayi goal docs build | check
 ```
 
-Exit codes: 0 done, 2 No or an unexpected error, 3 Ask me first, 64 usage; never 1. `publish`: 0 pushed (no pull request is opened), 2 a No rule or a refused or failed push, 3 Ask me first or the kill switch, 64 a bad goal id, task id or repo, or a missing `--repo`. `fix --read`: 0 the fix packet was printed, 2 a task that is not failed or needs owner, or a record that cannot be read, 64 usage (neither `--read` nor `--run`, or both); it writes nothing. `fix --run`: 0 one fix try ran (passed or failed), 2 a task that is not failed (no try starts), 3 the third failed try (`fix_cap`) or Ask me first, 64 usage. `approve`, `answer` and `merged` need a terminal. `run` does the next task whose turn has come and returns: the next task starts once every task before it is merged or in review (see [Stacked tasks](#stacked-tasks-g-0037)).
+Exit codes: 0 done, 2 No or an unexpected error, 3 Ask me first, 64 usage; never 1. `next`: 0 a plan was made and waits for approval, 2 no open task row in `queue.md` (no goal is made) or a refused plan, 3 Ask me first, 64 usage. `publish`: 0 pushed (no pull request is opened), 2 a No rule or a refused or failed push, 3 Ask me first or the kill switch, 64 a bad goal id, task id or repo, or a missing `--repo`. `fix --read`: 0 the fix packet was printed, 2 a task that is not failed or needs owner, or a record that cannot be read, 64 usage (neither `--read` nor `--run`, or both); it writes nothing. `fix --run`: 0 one fix try ran (passed or failed), 2 a task that is not failed (no try starts), 3 the third failed try (`fix_cap`) or Ask me first, 64 usage. `approve`, `answer` and `merged` need a terminal. `run` does the next task whose turn has come and returns: the next task starts once every task before it is merged or in review (see [Stacked tasks](#stacked-tasks-g-0037)).
 
 ### One task, one worktree
 

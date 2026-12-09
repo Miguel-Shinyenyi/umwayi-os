@@ -1,0 +1,180 @@
+"""G-0053 T-02: `umwayi goal next` plans a goal from the oldest open task row of queue.md and leaves the plan waiting.
+
+The command is called as a function with the fake agent of tests/goal/fake_agent.py as a real child process, as the other
+goal command tests do. Standard library only, no network, no real AI helper.
+"""
+
+import io
+from unittest import mock
+
+from tests.goal import cmdsupport as cs
+from umwayi import cli
+from umwayi import goal as gl
+from umwayi import goalstate as gs
+from umwayi import guidance, kill, taskqueue
+
+
+def row(qid, kind="task", title="Add a thing", status="open"):
+    return f"| {qid} | {kind} | {title} | {status} | | | |\n" if status == "open" else (
+        f"| {qid} | {kind} | {title} | {status} | | done | 2026-12-01 |\n")
+
+
+def next_args(guide="claude-guide", n=20, model="", effort=""):
+    return cs.ns(goal_command="next", guide=guide, plan_budget_uu=n, guide_model=model, guide_effort=effort)
+
+
+class NextCase(cs.CmdCase):
+    def queue(self, *rows):
+        (self.root / "queue.md").write_text(taskqueue.TEMPLATE + "".join(rows), encoding="utf-8")
+
+    def call_next(self, *args, scripts=(), **kw):
+        return gl.dispatch(self.ctx(scripts), next_args(*args, **kw))
+
+    def plan_scripts(self):
+        return [{"steps": [cs.plan_line(1)], "spend": 5}]
+
+
+class GoalNextTests(NextCase):
+    def test_two_open_rows_plan_from_the_lowest_q_id(self):
+        self.queue(row("Q-0007", title="Later work item"), row("Q-0003", title="Oldest work item"),
+                   row("Q-0005", title="Middle work item"))
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 0, self.err)
+        goal = gs.list_goals(self.root)[-1]
+        text = gs.read_goal(self.root, goal)["text"]
+        self.assertIn("Q-0003", text)
+        self.assertIn("Oldest work item", text)
+        self.assertNotIn("Q-0005", text)
+        self.assertNotIn("Q-0007", text)
+
+    def test_answered_closed_and_decision_rows_are_not_picked(self):
+        self.queue(row("Q-0001", status="answered"), row("Q-0002", status="closed"),
+                   row("Q-0003", kind="decision", title="A decision"), row("Q-0004", title="The open task"))
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 0, self.err)
+        self.assertIn("Q-0004", gs.read_goal(self.root, gs.list_goals(self.root)[-1])["text"])
+
+    def test_the_goal_waits_for_approval_and_no_task_is_approved_or_started(self):
+        self.queue(row("Q-0001"))
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 0, self.err)
+        goal = gs.list_goals(self.root)[-1]
+        g = gs.read_goal(self.root, goal)
+        self.assertIsNotNone(g["plan"])
+        self.assertIsNone(g["plan"]["answer"])
+        self.assertFalse(g["approved"])
+        self.assertFalse(g["stopped"])
+        self.assertEqual(gs.list_tasks(self.root, goal), [])  # no task file: none approved, none queued, none started
+        self.assertEqual(self.children.started(), 1)  # only the guide's planning run
+        self.assertIn(f"Goal {goal} has a plan that waits for you.", "\n".join(self.out))
+
+    def test_the_task_row_stays_open(self):
+        """Only the decision row that every waiting plan adds is new; the task row is neither answered nor closed."""
+        self.queue(row("Q-0001"))
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 0, self.err)
+        rows = {r.id: r for r in taskqueue.list_rows(self.root)}
+        self.assertEqual((rows["Q-0001"].kind, rows["Q-0001"].status), ("task", "open"))
+
+    def test_no_open_task_row_makes_no_goal_and_exits_2(self):
+        self.queue(row("Q-0001", status="answered"), row("Q-0002", kind="decision"))
+        self.assertEqual(self.call_next(), 2)
+        self.assertEqual(gs.list_goals(self.root), [])
+        self.assertEqual(self.children.started(), 0)
+
+    def test_a_missing_queue_file_makes_no_goal_and_exits_2(self):
+        self.assertFalse((self.root / "queue.md").exists())
+        self.assertEqual(self.call_next(), 2)
+        self.assertEqual(gs.list_goals(self.root), [])
+        self.assertEqual(self.children.started(), 0)
+
+
+class GoalNextChecksTests(NextCase):
+    """The same guard, rules and plan budget checks as `goal start`, before any plan run."""
+
+    def setUp(self):
+        super().setUp()
+        self.queue(row("Q-0001"))
+
+    def nothing_started(self):
+        self.assertEqual(gs.list_goals(self.root), [])
+        self.assertEqual(self.children.started(), 0)
+
+    def test_the_guard_runs_first_and_stops_the_command(self):
+        with mock.patch.object(guidance, "guard", side_effect=guidance.AskFirst("guidance.yaml is missing")) as g:
+            with mock.patch.object(gs, "lock", side_effect=AssertionError("the lock came before the guard")):
+                self.assertEqual(self.call_next(scripts=self.plan_scripts()), 3)
+        self.assertEqual(g.call_count, 1)
+        self.nothing_started()
+
+    def test_the_guard_comes_before_the_queue_is_read(self):
+        (self.root / "queue.md").unlink()
+        with mock.patch.object(guidance, "guard", side_effect=guidance.AskFirst("missing")):
+            self.assertEqual(self.call_next(), 3)  # not 2: the guard answered first
+
+    def test_a_missing_or_bad_guidance_file(self):
+        (self.root / "guidance.yaml").unlink()
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 3)
+        (self.root / "guidance.yaml").write_text("not: [valid\n", encoding="utf-8")
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 64)
+        self.nothing_started()
+
+    def test_the_kill_switch_is_exit_3(self):
+        kill.turn_on(self.root, self.when)
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 3)
+        self.nothing_started()
+
+    def test_no_rule_for_goal_start_is_exit_3(self):
+        (self.root / "rules.yaml").write_text("rules: []\n", encoding="utf-8")
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 3)
+        self.assertEqual(self.children.started(), 0)
+
+    def test_the_plan_budget_is_checked_as_start_checks_it(self):
+        self.assertEqual(self.call_next(n=101), 2)
+        self.assertEqual(self.call_next(n=0), 2)
+        self.nothing_started()
+
+    def test_a_guide_that_is_not_an_agent_is_64(self):
+        self.assertEqual(self.call_next("nobody"), 64)
+        self.nothing_started()
+
+    def test_bad_model_or_effort_is_64(self):
+        self.assertEqual(self.call_next(model="a b"), 64)
+        self.assertEqual(self.call_next(effort="extreme"), 64)
+        self.nothing_started()
+
+    def test_a_held_goal_lock_is_exit_3(self):
+        with gs.lock(self.root):
+            self.assertEqual(self.call_next(scripts=self.plan_scripts()), 3)
+        self.nothing_started()
+
+    def test_a_refused_plan_is_exit_2_as_for_start(self):
+        code = self.call_next(scripts=[{"steps": [{"print": "no plan"}]}])
+        self.assertEqual(code, 2)
+        self.assertEqual(gs.read_goal(self.root, gs.list_goals(self.root)[-1])["refused"], "unclear")
+
+
+class GoalNextParserTests(NextCase):
+    def test_the_parser_reads_goal_next(self):
+        args = cli.build_parser().parse_args(["goal", "next", "--guide", "g", "--plan-budget-uu", "20",
+                                              "--guide-model", "m", "--guide-effort", "high"])
+        self.assertEqual((args.command, args.goal_command), ("goal", "next"))
+        self.assertEqual((args.guide, args.plan_budget_uu, args.guide_model, args.guide_effort), ("g", 20, "m", "high"))
+        self.assertIn("next", cli.GOAL_COMMANDS)
+
+    def test_the_command_line_reaches_goal_dispatch(self):
+        seen = []
+        with mock.patch.object(gl, "dispatch", lambda ctx, args: seen.append(args) or 0):
+            code = cli.main(["--root", str(self.root), "goal", "next", "--guide", "claude-guide",
+                             "--plan-budget-uu", "20"], out=io.StringIO())
+        self.assertEqual(code, 0)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual((seen[0].goal_command, seen[0].guide, seen[0].plan_budget_uu), ("next", "claude-guide", 20))
+
+    def test_next_needs_a_guide_and_a_plan_budget(self):
+        for argv in (["goal", "next"], ["goal", "next", "--guide", "g"], ["goal", "next", "--plan-budget-uu", "20"],
+                     ["goal", "next", "--guide", "g", "--plan-budget-uu", "x"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(cli.main(["--root", str(self.root), *argv], out=io.StringIO()), 64)
+
+    def test_the_real_command_with_no_open_row_is_exit_2(self):
+        self.queue(row("Q-0001", status="closed"))
+        r = self.umwayi("next", "--guide", "claude-guide", "--plan-budget-uu", "20")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(gs.list_goals(self.root), [])
