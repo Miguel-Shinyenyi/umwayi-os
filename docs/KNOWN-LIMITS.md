@@ -2376,6 +2376,10 @@ Task G-0034 T-01 made the supervisor run python -m tools.merge_main in the task'
 - The kill switch and a signal are not watched while the tool runs. The tool has a time limit of one hour, then its process group is killed and the task stops. The kill switch is read again before the tester starts.
 - The scope check reads the builder's own commit, before the merge. The in review entry counts those files. When owner records are on, the provenance record lists the changes from BASE to the merged tip, so main's files are in it too.
 
+### 360. A task card may list tools files that the guard rules refuse to edit
+
+The task card of G-0052 T-01 listed `tools/ci_map.json`, `tools/ci_shards.json` and `tools/ci_map_table.md` as files the builder may change. The rule `cc-no-guard-file-edits-w78` refuses any edit in the `tools` folder, so the builder could not make them. A new test file needs an entry in `tools/ci_map.json` and `tools/ci_shards.json`, so `tests.test_ci_map` fails until the owner adds them at the owner's terminal (`python -m tools.ci_map update`, then the shard entry and the table).
+
 ## Cloud runs (G-0170), found while building the Modal test app
 
 ### 351. The Modal test app is written but has not run, and Modal spend is not counted
