@@ -164,6 +164,7 @@
             </ul>
           </details></li>
           <li data-path="goal start"><span class="row"><span class="name">start</span><span class="what">split a goal into packets: the guide runs once and the plan waits for your approval</span></span></li>
+          <li data-path="goal next"><span class="row"><span class="name">next</span><span class="what">like start, but the goal is the oldest open task row of queue.md (the lowest Q id)</span></span></li>
           <li data-path="goal show"><span class="row"><span class="name">show</span><span class="what">print the packets of a goal</span></span></li>
           <li data-path="goal run"><span class="row"><span class="name">run</span><span class="what">run the next task whose turn has come, in the foreground, then the report</span></span></li>
           <li data-path="goal stop"><span class="row"><span class="name">stop</span><span class="what">stop this goal now (open to everyone: it only makes things safer)</span></span></li>
@@ -217,7 +218,7 @@
     </ul>
   </nav>
   <footer>
-    <p>28 groups and 85 commands.</p>
+    <p>28 groups and 86 commands.</p>
     <p>Made from the command line when the page was built. To refresh it, run <code>python ui/tools/cli_map.py</code> and then <code>node build.mjs</code> in <code>ui</code>.</p>
   </footer>
 </main>
