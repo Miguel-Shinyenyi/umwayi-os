@@ -2380,6 +2380,10 @@ Task G-0034 T-01 made the supervisor run python -m tools.merge_main in the task'
 
 The task card of G-0052 T-01 listed `tools/ci_map.json`, `tools/ci_shards.json` and `tools/ci_map_table.md` as files the builder may change. The rule `cc-no-guard-file-edits-w78` refuses any edit in the `tools` folder, so the builder could not make them. A new test file needs an entry in `tools/ci_map.json` and `tools/ci_shards.json`, so `tests.test_ci_map` fails until the owner adds them at the owner's terminal (`python -m tools.ci_map update`, then the shard entry and the table).
 
+### 362. The parser does not refuse a quoted sentence whose full stop is followed by a closing quote
+
+The planning prompt tells the guide never to put a quoted sentence that ends in a full stop inside a goal or a check. The parser (`goalpacket._text_ok`, pattern `[.!?]\s+\S`) refuses a second sentence only when whitespace comes straight after the full stop. So `The tool prints "Done." and then exits` passes the parser. The prompt is stricter than the parser, which is safe, but the two are not the same rule. `tests/goal/test_planning_prompt_limits.py` records today's parser behaviour for this case.
+
 ## Cloud runs (G-0170), found while building the Modal test app
 
 ### 351. The Modal test app is written but has not run, and Modal spend is not counted
