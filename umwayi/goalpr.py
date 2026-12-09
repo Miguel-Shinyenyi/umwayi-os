@@ -13,6 +13,9 @@ The text of the pull request is built by `pr_text` from the task record only: th
 the tester's verdict counts, the reviewed tip, the files changed and the UU spent. It has the three parts of every pull request (Story, How it
 was built, Record), the built-by header and a built-by trailer. It holds no helper output, no diff and no file content.
 
+For `goal sync` it also reads, and never writes: `open_numbers` asks for the open pull requests of the repo and `merged_prs` asks
+`gh pr list --state merged --head BRANCH` for the merged pull requests of one task branch.
+
 `gh` is the owner's own login: umwayi starts `gh` with a short allow list of environment names and never reads, copies or logs a token. The
 argument list is fixed, with no shell; the body goes through a private temporary file. Entries hold ids, counts and fixed words only.
 """
@@ -37,6 +40,7 @@ _GOAL = re.compile(r"G-[0-9]{4,6}")
 _TASK = re.compile(r"T-[0-9]{2}")
 _REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
 _TIP = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+_BRANCH = re.compile(r"umwayi/g-[0-9]{4,6}-t-[0-9]{2}")
 _GH_ENV = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "XDG_CONFIG_HOME", "GH_CONFIG_DIR", "GH_HOST", "GH_TOKEN", "GITHUB_TOKEN")
 
 
@@ -134,6 +138,44 @@ def open_numbers(repo: str):
     if not isinstance(data, list) or not all(isinstance(d, dict) and isinstance(d.get("number"), int) for d in data):
         return None
     return sorted(d["number"] for d in data)
+
+
+def merged_argv(gh: str, repo: str, branch: str) -> list:
+    """The argument list that asks GitHub for the merged pull requests whose head is one task branch. Pure. Reads only: it is
+    `gh pr list --state merged --head BRANCH` and nothing else."""
+    if not (isinstance(gh, str) and gh.startswith("/")):
+        raise ValueError("bad gh")
+    if not (isinstance(repo, str) and _REPO.fullmatch(repo)):
+        raise ValueError("bad repo")
+    if not (isinstance(branch, str) and _BRANCH.fullmatch(branch)):
+        raise ValueError("bad branch")
+    return [gh, "pr", "list", "--repo", repo, "--state", "merged", "--head", branch, "--json", "number,headRefName,mergeCommit",
+            "--limit", "5"]
+
+
+def merged_prs(repo: str, branch: str):
+    """The merged pull requests of one task branch as a sorted list of (number, merge commit), or None when it cannot be told (no gh,
+    an error, an answer of another shape). The merge commit is None when GitHub gives none of 40 or 64 hex characters. A pull request
+    whose head is another branch is an answer of another shape, so it is None too."""
+    gh = shutil.which("gh")
+    if not gh or not os.path.isabs(gh):
+        return None
+    try:
+        code, out = _gh(merged_argv(gh, repo, branch))
+        data = json.loads(out.decode("utf-8")) if code == 0 else None
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(data, list):
+        return None
+    found = []
+    for d in data:
+        if not (isinstance(d, dict) and isinstance(d.get("number"), int) and not isinstance(d.get("number"), bool)
+                and d.get("headRefName") == branch):
+            return None
+        mc = d.get("mergeCommit")
+        oid = mc.get("oid") if isinstance(mc, dict) else None
+        found.append((d["number"], oid if isinstance(oid, str) and _TIP.fullmatch(oid) else None))
+    return sorted(found)
 
 
 def _number(out: bytes, repo: str):

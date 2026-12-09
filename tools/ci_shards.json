@@ -736,6 +736,10 @@
    "seconds": 19.5,
    "shard": 3
   },
+  "tests/test_goal_sync.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/test_goalmerge.py": {
    "seconds": 19.5,
    "shard": 1

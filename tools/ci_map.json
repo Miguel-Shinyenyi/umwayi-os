@@ -215,6 +215,7 @@
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_rules.py": ["rules.yaml"],
+  "tests/test_goal_sync.py": ["umwayi.json"],
   "tests/test_goalmerge.py": [],
   "tests/test_goalpr.py": [],
   "tests/test_goalpublish.py": [],
