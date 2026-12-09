@@ -2463,3 +2463,12 @@ G-0024-T-01 makes claude_env, kiro_env and muse_env drop every name in OTHER_CRE
 That file was outside the scope of this task, so it was not changed. A follow-up task should change those assertions so that GH_TOKEN and AWS_SECRET_ACCESS_KEY are absent. The planted-fault test should then plant a name that is not on any deny list.
 
 Also: the `agent check` line "key variables" of a Muse agent lists only the names muse.child_env removes. It does not list the OTHER_CREDENTIAL_ENV names that muse_env now drops as well.
+
+## Worktree cleanup (G-0061)
+
+### 365. A task in review has no worktree, and other tests were not run
+
+A task that reaches review clean now has its worktree removed at once. Two things follow.
+
+- The builder's files are only on the task branch until a fix try makes the worktree again. A tester or the owner who looks for the folder finds none.
+- Only the two test files of this task were run. Other tests that may assume a worktree for a task in review (for example report, status, whole system and publish tests) were not run and may need the same update.
