@@ -2337,6 +2337,12 @@ These are facts of the code of this change.
 - The helper path goes through a shell, as git runs every `!` helper. Only an absolute path of letters, digits and `._/-` is used; any other path gives no helper.
 - `HOME` is passed to the push so `gh` finds its config; `gh` can then read anything its config points at.
 
+### 358. goal publish checks behind against the last fetch, and a merged tip is not reviewed again
+
+- The check for a branch behind origin/main reads the local `refs/remotes/origin/main`. umwayi does not fetch before the check, so a stale ref can say "not behind" when GitHub's main has moved. The merge tool fetches by itself once it runs.
+- After the merge tool runs, the pushed tip is the merged commit. The tester and the guide reviewed the tip before the merge, and the logbook still records that tip. The pull request's CI checks the merged commit.
+- Because the logbook keeps the reviewed tip, a second `goal publish` of the same task after a merge refuses with `moved`.
+
 ## Sign-in
 
 ### 347. A token login is accepted on a measured shape, with no plan word to check
