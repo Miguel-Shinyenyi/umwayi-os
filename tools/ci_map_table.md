@@ -83,11 +83,15 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_failwrite.py` | `umwayi.json` |
 | `tests/goal/test_fake_date.py` | `umwayi.json` |
 | `tests/goal/test_files.py` | `.gitignore`, `umwayi.json` |
+| `tests/goal/test_fix_try_mark.py` | `umwayi.json` |
+| `tests/goal/test_fix_try_runner.py` | `umwayi.json` |
 | `tests/goal/test_gen.py` | `umwayi.json` |
 | `tests/goal/test_goal_fix_cmd.py` | `umwayi.json` |
+| `tests/goal/test_goal_fix_run_cmd.py` | `docs`, `umwayi.json` |
 | `tests/goal/test_goal_map.py` | `umwayi.json` |
 | `tests/goal/test_goal_words.py` | `umwayi.json` |
 | `tests/goal/test_goalfix.py` | `umwayi.json` |
+| `tests/goal/test_goalfix_tries.py` | `umwayi.json` |
 | `tests/goal/test_goalrun.py` | `umwayi.json` |
 | `tests/goal/test_guard_count.py` | `umwayi.json` |
 | `tests/goal/test_guard_files.py` | `umwayi.json` |
@@ -98,19 +102,24 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_idle.py` | `umwayi.json` |
 | `tests/goal/test_log.py` | `umwayi.json` |
 | `tests/goal/test_opencode_roles.py` | `umwayi.json` |
+| `tests/goal/test_own_diff_only.py` | `umwayi.json` |
 | `tests/goal/test_owner_commands.py` | `umwayi.json` |
 | `tests/goal/test_plan_expiry.py` | `umwayi.json` |
 | `tests/goal/test_planted_words.py` | `umwayi.json` |
 | `tests/goal/test_propose.py` | `umwayi.json` |
 | `tests/goal/test_report.py` | `umwayi.json` |
 | `tests/goal/test_scope_overlay.py` | `umwayi.json` |
+| `tests/goal/test_stacked_tasks.py` | `umwayi.json` |
 | `tests/goal/test_status.py` | `umwayi.json` |
+| `tests/goal/test_status_buffer.py` | `umwayi.json` |
 | `tests/goal/test_supervisor_commit.py` | `umwayi.json` |
+| `tests/goal/test_supervisor_merge_main.py` | `umwayi.json` |
 | `tests/goal/test_task_card.py` | `umwayi.json` |
 | `tests/goal/test_task_counts.py` | `umwayi.json` |
 | `tests/goal/test_unchecked_calls.py` | `umwayi.json` |
 | `tests/goal/test_unclear_reason.py` | `umwayi.json` |
 | `tests/goal/test_worktree.py` | `adapters`, `umwayi.json` |
+| `tests/goal/test_worktree_fix_branch.py` | `adapters`, `umwayi.json` |
 | `tests/goal/test_worktree_golden.py` | `adapters` |
 | `tests/serve/test_gate_properties.py` | `docs` |
 | `tests/serve/test_goal_map_page.py` | `ui`, `ui/dist` |

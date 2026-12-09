@@ -940,8 +940,8 @@
             "goal",
             "fix"
           ],
-          "help": "print the try 1 fix packet of a failed or needs-owner task (G-0017); writes nothing; 0, 2 or 64",
-          "line": "print the try 1 fix packet of a failed or needs-owner task (G-0017)",
+          "help": "--read prints the try 1 fix packet of a failed or needs-owner task (G-0017, writes nothing; 0, 2 or 64); --run runs one fix try of a failed task (G-0047; 0, 2, 3 or 64)",
+          "line": "--read prints the try 1 fix packet of a failed or needs-owner task (G-0017, writes nothing; 0, 2 or 64)",
           "children": []
         },
         {

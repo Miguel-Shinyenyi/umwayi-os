@@ -9,7 +9,9 @@ Rules this module keeps (requirements W9.R8.1 and W9.R8.9 to W9.R8.16):
 
 * Argument lists only, never a shell, no network. Every list begins with the same words (`-c core.hooksPath=/dev/null`,
   `-c core.fsmonitor=false`, `-C DIR`) and runs with a clean environment (`GIT_CONFIG_GLOBAL=/dev/null` and the rest).
-* Three writes exist: `worktree add -b`, `worktree add --detach` and `worktree remove`. Each appears once. No list
+* Three writes exist in `COMMANDS`: `worktree add -b`, `worktree add --detach` and `worktree remove`. Each appears
+  once. A fourth, `worktree add PATH BRANCH` of an existing task branch (`make_fix`), is the one entry of
+  `FIX_COMMANDS`. `PUBLISH_COMMANDS` holds two reads of `goal publish` and no write. No list
   holds push, merge, rebase, pull, fetch, reset, clean, checkout, switch, branch, tag, stash, commit, prune, lock,
   move, repair, --force or -f. There is no force flag anywhere, and no function here deletes a branch.
 * A name or a path that enters a list matches a fixed pattern first. A path comes only from `worktree_path` and passes
@@ -53,6 +55,7 @@ SENTENCES = {
     "stale": "main is behind origin/main: update main, then answer",
     "leftover": "a worktree, branch or folder of this task is left over, or the worktree root is full: remove it "
                 "with git worktree remove, then answer",
+    "no_branch": "the task branch does not exist: check the task, then answer",
     "dirty": "the worktree is not clean, or its tip moved: look at it, then answer",
     "config": "the worktree could not be made or checked: check the repo and the worktree root, then answer",
 }
@@ -108,6 +111,19 @@ COMMANDS = {
     "commit_exists": ("root", ("cat-file", "-e", "{SHA}^{commit}"), False),
 }
 WRITES = tuple(name for name, (_, _, writes) in COMMANDS.items() if writes)
+# The fix try's one write (G-0033 T-02, docs/goal-fix-loop-design.md part 2): a worktree of an existing task branch,
+# checked out at its tip. No -b (it never makes a branch) and no --detach (it is never at main or a bare commit). It is
+# kept apart from COMMANDS, the design.md list of 18, so that list stays word for word. `run_git` runs both.
+FIX_COMMANDS = {
+    "worktree_add_existing": ("root", ("worktree", "add", "{PATH}", "{BRANCH}"), True),
+}
+# The two reads of `goal publish` (G-0043 T-02): does the task branch hold origin/main, and does it still hold the
+# reviewed tip after the merge tool ran. Reads only. Kept apart from COMMANDS for the same reason as FIX_COMMANDS.
+PUBLISH_COMMANDS = {
+    "branch_has_origin_main": ("root", ("merge-base", "--is-ancestor", "refs/remotes/origin/main", "refs/heads/{BRANCH}"),
+                               False),
+    "branch_has_tip": ("root", ("merge-base", "--is-ancestor", "{TIP}", "refs/heads/{BRANCH}"), False),
+}
 _PREFIX = ("git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C")
 _PATTERNS = {"BRANCH": _BRANCH, "BASE": _SHA, "TIP": _SHA, "SHA": _SHA}
 
@@ -130,14 +146,24 @@ def spawn_env(home: bool = False, environ=None) -> dict:
     return env
 
 
+def _command(name: str) -> tuple:
+    """The entry of `COMMANDS`, `FIX_COMMANDS` or `PUBLISH_COMMANDS` for `name`. ValueError for any other name."""
+    if isinstance(name, str):
+        if name in COMMANDS:
+            return COMMANDS[name]
+        if name in FIX_COMMANDS:
+            return FIX_COMMANDS[name]
+        if name in PUBLISH_COMMANDS:
+            return PUBLISH_COMMANDS[name]
+    raise ValueError("unknown git command")
+
+
 def argv_for(name: str, directory: str, **params) -> list:
     """The argument list of one command. Pure. A parameter that does not match its pattern is a ValueError, and so is
     a missing, extra or unknown one. `PATH` must be given as a string; `run_git` checks it with `check_path` first."""
-    if name not in COMMANDS:
-        raise ValueError("unknown git command")
+    words = _command(name)[1]
     if not isinstance(directory, str) or not directory.startswith("/") or "\x00" in directory:
         raise ValueError("bad directory")
-    words = COMMANDS[name][1]
     wanted = {m for w in words for m in re.findall(r"\{([A-Z]+)\}", w)}
     if set(params) != wanted:
         raise ValueError("wrong parameters")
@@ -228,9 +254,7 @@ def run_git(name: str, root, worktree: str | None = None, at_root: bool = False,
     """Run one command of the list. `root` is the umwayi root. A command about a tree needs `worktree`, which must pass
     `check_path` first (or `at_root=True`, to ask the root repo itself, as the path check does for the common dir).
     GitError if git cannot be run; a non-zero exit is a result, not an error."""
-    if name not in COMMANDS:
-        raise ValueError("unknown git command")
-    kind, words, _ = COMMANDS[name]
+    kind, words, _ = _command(name)
     base = real_root(root)
     if kind == "tree" and not at_root:
         if worktree is None:
@@ -391,6 +415,29 @@ def stale(root) -> bool:
     if not r.ok or not r.text().isascii() or not r.text().isdigit():
         raise Refused("config")
     return int(r.text()) > 0
+
+
+def _ancestor(name: str, root, **params) -> bool:
+    """`merge-base --is-ancestor`: exit 0 is True, exit 1 is False, anything else is Refused `config`."""
+    r = run_git(name, root, **params)
+    if r.code not in (0, 1):
+        raise Refused("config")
+    return r.code == 0
+
+
+def branch_behind_origin(root, branch: str) -> bool:
+    """True when `refs/remotes/origin/main` exists and the task branch does not hold it (G-0043 T-02). A root with no
+    `origin/main` is never behind. Reads only; umwayi never fetches here, so it is as fresh as the last fetch."""
+    if not (isinstance(branch, str) and _BRANCH.fullmatch(branch)):
+        raise ValueError("bad BRANCH")
+    if not run_git("has_origin_main", root).ok:
+        return False
+    return not _ancestor("branch_has_origin_main", root, BRANCH=branch)
+
+
+def branch_has_tip(root, branch: str, tip: str) -> bool:
+    """True when the task branch still holds `tip` (the merge tool only added commits on top of it). Reads only."""
+    return _ancestor("branch_has_tip", root, BRANCH=branch, TIP=tip)
 
 
 def listed(root) -> list:
@@ -624,6 +671,73 @@ def make(root, goal: str, task: str, base: str) -> Made:
 def make_plan(root, goal: str, base: str) -> Made:
     """Make the plan's worktree: `worktree add --detach PATH BASE`, no branch (W9.R8.15)."""
     return _make(root, goal, None, base)
+
+
+_FIX_BRANCH = re.compile(r"umwayi/g-([0-9]{4,})-t-([0-9]{2})")
+
+
+def fix_ids(branch) -> tuple:
+    """(goal, task) of a task branch `umwayi/g-NNNN-t-NN`. Pure; it starts no git. ValueError for any other name."""
+    m = _FIX_BRANCH.fullmatch(branch) if isinstance(branch, str) else None
+    if m is None:
+        raise ValueError("bad task branch")
+    goal, task = "G-" + m.group(1), "T-" + m.group(2)
+    if task_branch(goal, task) != branch:
+        raise ValueError("bad task branch")
+    return goal, task
+
+
+def _branch_tip(root, branch: str) -> str:
+    """The commit the existing task branch points to. Refused `no_branch` if it does not exist."""
+    r = run_git("branch_exists", root, BRANCH=branch)
+    if not r.ok:
+        raise Refused("no_branch")
+    sha = r.text()
+    if _SHA.fullmatch(sha) is None:
+        raise Refused("config")
+    return sha
+
+
+def _verify_fix(root, path, branch, tip) -> bool:
+    """True if the new worktree is wrong: not the right folder or repo, not on the branch, not at its tip, not clean."""
+    if _verify_new(root, path, tip):
+        return True
+    try:
+        records = listed(root)
+    except Refused:
+        return True
+    recs = [rec for rec in records if rec["worktree"] == path or os.path.realpath(rec["worktree"]) == path]
+    return len(recs) != 1 or recs[0].get("branch") != "refs/heads/" + branch or "detached" in recs[0]
+
+
+def make_fix(root, branch: str) -> Made:
+    """Make the worktree of a fix try (docs/goal-fix-loop-design.md part 2): the task's own worktree path, checked out
+    on the existing task branch at its tip, with `worktree add PATH BRANCH`. Never `main`, never a new branch.
+
+    The name must be `umwayi/g-NNNN-t-NN` before any git starts (ValueError). The root must be a git work tree with a
+    local `main` (`config`). The branch must exist (`no_branch`). Every `leftover` of the task stops it, apart from the
+    branch itself, and the cap of eight worktrees still applies (`leftover`). A failed add is `config`. A wrong new
+    worktree is removed (no force) and is `dirty`. `Made.base` is the tip of the branch the tree was checked out at."""
+    goal, task = fix_ids(branch)
+    try:
+        if not is_repo(root) or not has_main(root):
+            raise Refused("config")
+        tip = _branch_tip(root, branch)
+        found = [f for f in leftover(root, goal, task) if f != ("task-branch", branch)]
+        if found:
+            raise Refused("leftover", found)
+        _ensure_root(root)
+        path = worktree_path(real_root(root), goal, task)
+        added = run_git("worktree_add_existing", root, PATH=path, BRANCH=branch)
+        if not added.ok:
+            raise Refused("config")  # nothing else is touched
+        problem = _verify_fix(root, path, branch, tip)
+    except GitError:
+        raise Refused("config") from None
+    if problem:
+        _undo(root, path)
+        raise Refused("dirty")
+    return Made(path, tip, branch)
 
 
 @dataclass(frozen=True)

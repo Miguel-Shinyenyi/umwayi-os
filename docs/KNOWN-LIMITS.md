@@ -2337,6 +2337,12 @@ These are facts of the code of this change.
 - The helper path goes through a shell, as git runs every `!` helper. Only an absolute path of letters, digits and `._/-` is used; any other path gives no helper.
 - `HOME` is passed to the push so `gh` finds its config; `gh` can then read anything its config points at.
 
+### 359. goal publish checks behind against the last fetch, and a merged tip is not reviewed again
+
+- The check for a branch behind origin/main reads the local `refs/remotes/origin/main`. umwayi does not fetch before the check, so a stale ref can say "not behind" when GitHub's main has moved. The merge tool fetches by itself once it runs.
+- After the merge tool runs, the pushed tip is the merged commit. The tester and the guide reviewed the tip before the merge, and the logbook still records that tip. The pull request's CI checks the merged commit.
+- Because the logbook keeps the reviewed tip, a second `goal publish` of the same task after a merge refuses with `moved`.
+
 ## Sign-in
 
 ### 347. A token login is accepted on a measured shape, with no plan word to check
@@ -2361,6 +2367,19 @@ On 2026-12-07 the node job of run 47912507808 (PR 276) printed passing tests up 
 
 tests/goal/test_log.py checks that its sample events cover exactly the kinds of goallog.KINDS. That test was outside the scope of task G-0014 T-01, so the new guide_check kind was put in a second table, goallog.ADDED_KINDS. The reader and the writer accept both tables through goallog.kind_spec, which reads KINDS at each call, so a test that patches KINDS still works. A later task that may change tests/goal/test_log.py should move guide_check into KINDS, add a sample for it there, and remove ADDED_KINDS. Until then the table test of test_log.py does not cover guide_check. tests/goal/test_guide_why.py checks the shape of the kind instead.
 
+### 353. The merge tool step of the supervisor reuses the stale reason and runs the worktree's own code unconfined
+
+Task G-0034 T-01 made the supervisor run python -m tools.merge_main in the task's worktree after the scope check. These limits remain:
+
+- A failed merge tool ends the task with the cause main_behind_origin, so the task shows needs owner with the reason stale. A cause of its own needs a row in the CAUSES table of umwayi/goalpacket.py, which was outside the scope of the task. The queue row names tools.merge_main and its exit code.
+- The tool is the copy in the task's worktree, and it runs the regenerate and verify commands of tools/generated_files.json from that worktree. It runs as the supervisor, not confined, and it uses the network for git fetch origin. A builder whose packet lets it change tools/ could change what runs here.
+- The kill switch and a signal are not watched while the tool runs. The tool has a time limit of one hour, then its process group is killed and the task stops. The kill switch is read again before the tester starts.
+- The scope check reads the builder's own commit, before the merge. The in review entry counts those files. When owner records are on, the provenance record lists the changes from BASE to the merged tip, so main's files are in it too.
+
+### 361. A task card may list tools files that the guard rules refuse to edit
+
+The task card of G-0052 T-01 listed `tools/ci_map.json`, `tools/ci_shards.json` and `tools/ci_map_table.md` as files the builder may change. The rule `cc-no-guard-file-edits-w78` refuses any edit in the `tools` folder, so the builder could not make them. A new test file needs an entry in `tools/ci_map.json` and `tools/ci_shards.json`, so `tests.test_ci_map` fails until the owner adds them at the owner's terminal (`python -m tools.ci_map update`, then the shard entry and the table).
+
 ## Cloud runs (G-0170), found while building the Modal test app
 
 ### 351. The Modal test app is written but has not run, and Modal spend is not counted
@@ -2371,3 +2390,54 @@ These are facts of the code of this change.
 - The Modal API calls (`Image.debian_slim`, `add_local_dir` with `ignore`, `Volume.from_name`, `App.function`) are written from Modal's documented interface and are not checked by a test; a Modal release can change them.
 - Modal containers run under gVisor; Landlock may be missing there, and the `landlock` suite may fail or skip for that reason alone.
 - Modal spend is not counted by umwayi's budget governor; each run is bounded by its 30 minute timeout and one CPU.
+
+## Goals
+
+### 352. Fix try events cannot be written or read from a real event log yet
+
+`umwayi/goalfix.py` counts the tries of a task from `fix_try` events with the data `{"try_n": N, "result": "failed"}` or `"passed"`. `umwayi/goallog.py` does not list `fix_try` in `KINDS` or `ADDED_KINDS`, so the writer refuses such an event and the reader skips it with the reason `kind`. Until a later task adds the kind to `goallog.ADDED_KINDS`, `read_fix` on a real goal folder always sees try 1, and the cap applies only to events passed to `fix_packet` directly.
+
+Two older tests assert the behavior this task changed and now fail: `tests/goal/test_goalfix.py` (`test_a_task_that_is_neither_failed_nor_needs_owner_is_refused`, the `in review` case) and `tests/goal/test_packet.py` (`test_reasons_are_a_closed_list_per_state`, which lacks `fix_cap`). Both files were outside this task's scope.
+
+### 354. The fix worktree's git write sits outside the design.md list of 18
+
+`goalgit.make_fix` runs a fourth write, `git worktree add PATH BRANCH`, kept in `FIX_COMMANDS` and not in `COMMANDS`.
+This keeps the design.md list of 18 and the three writes unchanged, because `tests/goal/test_worktree.py` checks them word
+for word and this task could not change that test or design.md. A later task should add the write to design.md "The git
+commands" and to that test, then decide whether to merge the two lists.
+
+`make_fix` is not called by any command yet. The fix loop (`umwayi goal fix G T --run`) will call it.
+
+### 355. the fix try result words are written twice
+
+`FIX_TRY_RESULTS` lives in both `umwayi/goallog.py` and `umwayi/goalfix.py`. `goallog` cannot import `goalfix`, because `goalfix` imports `goallog`. `goalfix.py` was outside the scope of G-0036 T-01, so it still has its own copy. A test in `tests/goal/test_fix_transitions.py` fails if the two lists drift apart. A later task can make `goalfix` read the list from `goallog`.
+
+### 356. A stacked task does not follow later changes to the branch it was stacked on
+
+A task that starts while an earlier task is in review takes the tip of that task's branch as its base, once, at its start.
+If the earlier branch changes afterwards (a fix try, or the owner's own commit), the later branch keeps the old tip, and
+the owner merges or rebases it. If the owner merges the later branch first, the earlier task is seen as merged too,
+because its tip is then on `main`; a squash merge is not seen, as before.
+
+### 357. The tester and the check are told the builder's own diff, but nothing forces them to use it
+
+G-0043 names the builder's own diff (BASE to the builder's tip, before the merge step) in the tester and check prompts.
+It is guidance, not enforcement: a helper can still run git diff against main or the merged tip, and then see the files
+the merge step regenerated. The provenance record (umwayi/provenance.py) still lists the diff from BASE to the merged
+tip, so when the merge step made a commit it includes the merge step's files.
+
+### 358. what the fix try runner does not yet check or count
+
+- **Only a try that ends `failed` counts.** A fix try that ends `needs owner` (for example `check_unclear`) or `stopped` (kill switch, signal) writes no `fix_try` event, so it does not count toward the cap of 3. The owner's answer decides what happens next.
+- **A reused worktree is checked by commit, not by branch name.** When the task's own worktree is still there, `run_fix_try` uses it if it is clean and its head is the recorded tip (or the recorded base when there is no tip). It does not ask git which branch that worktree has checked out.
+- **The fix scope lists are fixed in `umwayi/goalrun.py`.** A test is a path under a `tests` or `test` folder, or a file named `test_*.py`, `*_test.py`, `*_tests.py` or `conftest.py`. The other classes are a `workflows` folder, a rules file, a budget file (`units.yaml` or a YAML or JSON file with `budget` in its name), and the protected list plus the watched files. Guard code such as `umwayi/rules.py` or an adapter hook is not in the list.
+- **The failing names are check numbers today.** The fix packet of `umwayi/goalfix.py` holds the numbers of the failing checks. The runner also passes a `names` list when a fix packet has one, filtered to plain names with no colon and no `--`, at most 20.
+- **Not wired yet.** No command calls `run_fix_try`. The `goal fix --run` command and the change to the W9 text in `docs/goals.md` are later tasks.
+
+### 360. goal fix --run starts a try only for a failed task, with the task budget
+
+`umwayi goal fix G T --run` refuses a task that is in review, even when its pull request failed in CI: the reader of a failed CI run is not built, so there would be no failing names to hand to the builder. The supervisor's `run_fix_try` can fix a task in review; only the command does not offer it yet.
+
+Each try gets the task budget. The fix budget named in the approved plan (`--fix-budget-uu`) is not built, so the owner cannot set a smaller budget per try from the command line.
+
+A try that ran exits 0 whether it passed or failed; the printed line says which. A script that wants to know must read the line or `goal status`, not the exit code. The third failed try exits 3 (fix_cap).
