@@ -2343,6 +2343,10 @@ These are facts of the code of this change.
 - After the merge tool runs, the pushed tip is the merged commit. The tester and the guide reviewed the tip before the merge, and the logbook still records that tip. The pull request's CI checks the merged commit.
 - Because the logbook keeps the reviewed tip, a second `goal publish` of the same task after a merge refuses with `moved`.
 
+### 363. umwayi goal sync trusts the merge commit GitHub names and checks it nowhere on the local main
+
+`umwayi goal sync --repo OWNER/NAME` records a task merged (observed) when `gh pr list --state merged --head BRANCH` names a merged pull request for its branch. It records the merge commit that GitHub gives, or the reviewed tip when GitHub gives none, and it does not check that this commit is on the local `main`, because the local `main` may be behind until the owner pulls. `goal merged` does check it. The answer of `gh` is the owner's own login, read only, and a shape it does not expect is Ask me first, but it is still the word of GitHub, not of git. Sync also asks GitHub once for each task in review, so many tasks in review make many calls. Sync takes the goal lock only while it records merges; the publish after it runs as `goal publish` does, without the lock. Oldest means the first move to `in review` in the logbook, not the goal or task id.
+
 ## Sign-in
 
 ### 347. A token login is accepted on a measured shape, with no plan word to check
@@ -2445,3 +2449,17 @@ tip, so when the merge step made a commit it includes the merge step's files.
 Each try gets the task budget. The fix budget named in the approved plan (`--fix-budget-uu`) is not built, so the owner cannot set a smaller budget per try from the command line.
 
 A try that ran exits 0 whether it passed or failed; the printed line says which. A script that wants to know must read the line or `goal status`, not the exit code. The third failed try exits 3 (fix_cap).
+
+## Agents
+
+### 363. tests/agents/test_launch_env.py still expects other credentials to reach a cooperative helper
+
+G-0024-T-01 makes claude_env, kiro_env and muse_env drop every name in OTHER_CREDENTIAL_ENV. Four tests in `tests/agents/test_launch_env.py` assert the old behaviour, so they now fail:
+
+- `EnforcedEnvTests.test_planted_fault_a_deny_list_builder_passes_the_planted_names` (line 74 expects GH_TOKEN and AWS_SECRET_ACCESS_KEY to pass through claude_env)
+- `RealRunTests.test_with_no_mode_file_the_old_environment_is_kept_and_there_is_no_marker`, subtests reviewer and helper (line 290 expects GH_TOKEN)
+- `RealRunTests.test_a_cooperative_agent_keeps_the_old_environment_and_gets_no_marker` (line 300 expects GH_TOKEN)
+
+That file was outside the scope of this task, so it was not changed. A follow-up task should change those assertions so that GH_TOKEN and AWS_SECRET_ACCESS_KEY are absent. The planted-fault test should then plant a name that is not on any deny list.
+
+Also: the `agent check` line "key variables" of a Muse agent lists only the names muse.child_env removes. It does not list the OTHER_CREDENTIAL_ENV names that muse_env now drops as well.
