@@ -468,6 +468,10 @@
    "seconds": 19.5,
    "shard": 1
   },
+  "tests/goal/test_planning_prompt_limits.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/goal/test_planted_words.py": {
    "seconds": 20.8,
    "shard": 2
