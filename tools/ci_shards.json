@@ -516,9 +516,13 @@
    "seconds": 4.0,
    "shard": 3
   },
-  "tests/goal/test_unchecked_calls.py": {
+  "tests/goal/test_test_scope_prompts.py": {
    "seconds": 19.5,
    "shard": 1
+  },
+  "tests/goal/test_unchecked_calls.py": {
+   "seconds": 19.5,
+   "shard": 2
   },
   "tests/goal/test_unclear_reason.py": {
    "seconds": 19.5,
