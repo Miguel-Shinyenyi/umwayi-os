@@ -161,14 +161,18 @@ def _tamper_check(ctx):
     gs.view(ctx.root)
 
 
-def _housekeeping(ctx, holding=False):
+def _housekeeping(ctx, holding=False, supervisor=False):
     """Before a writing command does its own work: repair the files from the logbook (W9.R13.5), deny what has expired
-    (W9.R9.5), find a lost supervisor (W9.R19.5) and remove the worktree of a plan that was just denied."""
+    (W9.R9.5), find a lost supervisor (W9.R19.5) and remove the worktree of a plan that was just denied.
+
+    G-0063: a run holds the run lock, not the goal lock, so a task that is running while the run lock is held belongs to a live
+    supervisor and is never marked lost. `supervisor=True` says the caller holds the run lock itself, so a running task is lost."""
     gs.repair(ctx.root, when=ctx.when, now=ctx.now)
     for goal, task in gs.deny_expired(ctx.root, when=ctx.when, now=ctx.now):
         if not task:
             gr.remove_plan_worktree(ctx.env(), goal)
-    gs.mark_lost(ctx.root, when=ctx.when, now=ctx.now, holding=holding)
+    if supervisor or gr.run_free(ctx.root):
+        gs.mark_lost(ctx.root, when=ctx.when, now=ctx.now, holding=holding)
 
 
 def _per_day(ctx):
@@ -197,9 +201,9 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
     agents.find(agents.load(ctx.root), guide)  # a name that is not in agents.yaml is a usage error (64)
     if callable(text):  # `goal next`: the text is read only after the checks above have passed
         text = text()
-    with gs.lock(ctx.root):
+    with gr.run_lock(ctx.root), gs.lock(ctx.root):  # the planning child runs here: no second child on this root (G-0063)
         _tamper_check(ctx)
-        _housekeeping(ctx, holding=True)
+        _housekeeping(ctx, holding=True, supervisor=True)
         try:
             goal = gs.start_goal(ctx.root, text, guide, plan_budget_uu, when=ctx.when, now=ctx.now,
                                  guide_model=guide_model, guide_effort=guide_effort)
@@ -687,7 +691,7 @@ def stop(ctx, goal):
     _tamper_check(ctx)
     changed = gs.stop_goal(ctx.root, goal, "owner", when=ctx.when, now=ctx.now, queued_too=True)
     gr.remove_plan_worktree(ctx.env(), goal)
-    if gs.lock_free(ctx.root):
+    if gs.lock_free(ctx.root) and gr.run_free(ctx.root):
         gs.mark_lost(ctx.root, when=ctx.when, now=ctx.now)
     ctx.say(f"Goal {goal} is stopped." if changed else f"Goal {goal} was already stopped. Nothing changed.")
     return OK
@@ -860,7 +864,7 @@ def status_lines(ctx, only=None):
                 waiting.append(f"  Answer with: umwayi goal answer {goal} {task} yes   (or no)")
     if waiting:
         lines += ["Waiting for you"] + waiting
-    supervisor_alive = not gs.lock_free(ctx.root)
+    supervisor_alive = not (gs.lock_free(ctx.root) and gr.run_free(ctx.root))  # a run holds the run lock (G-0063)
     for goal in goals:
         g = gs.read_goal(ctx.root, goal)
         tasks = [gs.read_task(ctx.root, goal, t) for t in gs.list_tasks(ctx.root, goal)]
@@ -1236,14 +1240,18 @@ def fix_run(ctx, goal, task):
     _guard(ctx)
     env = ctx.env()
     try:
-        lock = gs.lock(ctx.root)
+        lock = gr.run_lock(ctx.root)  # G-0063: the run lock for the whole try; the goal lock only for the checks and each record write
         lock.__enter__()
     except gs.GoalLockBusy as e:
         raise AskFirst(f"{str(e).rstrip('.')}. No fix try was started.") from None
     try:
-        _tamper_check(ctx)
-        _housekeeping(ctx, holding=True)
-        _fix_needs_failed(ctx, goal, task)
+        try:
+            with gs.lock(ctx.root):
+                _tamper_check(ctx)
+                _housekeeping(ctx, holding=True, supervisor=True)
+                _fix_needs_failed(ctx, goal, task)
+        except gs.GoalLockBusy as e:
+            raise AskFirst(f"{str(e).rstrip('.')}. No fix try was started.") from None
         before = _fix_results(ctx, goal, task)
         o = gr.run_fix_try(env, goal, task)
         after = _fix_results(ctx, goal, task)
@@ -1561,10 +1569,17 @@ def _map_iso(epoch):
 
 
 def _map_lock_holder(root):
-    """(alive, pid_known), or None when it cannot be told. Reads `.umwayi/goal.lock` with lstat and the kernel's table of
-    file locks (/proc/locks) and never takes the lock, so it cannot block a supervisor. A best guess: a holder is a
-    process that holds a flock on that file now."""
-    p = Path(root) / gs.LOCK_REL
+    """(alive, pid_known), or None when it cannot be told. Reads `.umwayi/goal.run.lock` (held by a run for its whole time, G-0063)
+    and `.umwayi/goal.lock` (held for a record write) the same way: with lstat and the kernel's table of file locks (/proc/locks),
+    never taking a lock, so it cannot block a supervisor. A best guess: a holder is a process that holds a flock on one file now."""
+    found = [_map_flock_holder(Path(root) / rel) for rel in (gr.RUN_LOCK_REL, gs.LOCK_REL)]
+    if any(f is None for f in found):
+        return None
+    return any(f[0] for f in found), any(f[1] for f in found)
+
+
+def _map_flock_holder(p):
+    """(alive, pid_known) for one lock file, or None when it cannot be told."""
     try:
         st = os.lstat(p)
     except FileNotFoundError:

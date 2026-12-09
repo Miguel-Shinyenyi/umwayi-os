@@ -45,6 +45,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -54,6 +55,14 @@ from umwayi import goalwatch as gw
 from umwayi import enforce, kill, logbook, rules, runlock, taskqueue, units, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
+try:
+    import fcntl
+except ImportError:  # for example on Windows
+    fcntl = None
+
+RUN_LOCK_REL = ".umwayi/goal.run.lock"  # G-0063: held for a whole run, so a second run on the same root is refused
+LOCK_TRIES = 100  # a record write waits this many times for the goal lock (another command holds it for a moment)
+LOCK_WAIT_S = 0.1
 POLL_S = 1.0  # the watch wakes this often
 FINGERPRINT_S = 30.0
 OUTPUT_S = 5.0
@@ -73,6 +82,54 @@ TAG_LIMITS = {"UMWAYI-PLAN": gp.MAX_PLAN_BYTES, "UMWAYI-RESULT": gp.MAX_RESULT_B
 
 _TIMEOUT_TEXT = re.compile(r"was stopped after its timeout of \d+ min")
 _BUDGET_TEXT = re.compile(r"was stopped: it passed its budget of \d+ UU")
+
+
+# ----------------------------------------------------------------------------------------------- the run lock
+
+
+@contextmanager
+def run_lock(root):
+    """G-0063: the one run per root. A flock on `.umwayi/goal.run.lock`, held by `supervise`, `run_fix_try`'s command and `goal start` for
+    the whole time their child may run. It is not the goal lock: that one is taken only around a record write, so `approve` and `answer`
+    work during a run. Held means `GoalLockBusy` (exit 3). Always taken before the goal lock, never the other way round."""
+    if fcntl is None:
+        raise gs.GoalError("file locking is not available here, so nothing was done")
+    gs._real_dir(Path(root) / ".umwayi", True)
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(Path(root) / RUN_LOCK_REL, flags, 0o600)
+    except OSError:
+        raise gs.GoalError("the run lock cannot be opened (is it a link or a folder?)") from None
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as e:
+            if e.errno in gs._BUSY:
+                raise gs.GoalLockBusy("another umwayi goal run holds the run lock (.umwayi/goal.run.lock). "
+                                      "Nothing was done.") from None
+            raise gs.GoalError("the operating system refused the run lock") from None
+        try:
+            yield
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+    finally:
+        os.close(fd)
+
+
+def run_free(root):
+    """True when no run holds the run lock (or there is no lock file). A probe: the lock is taken and let go at once."""
+    if not os.path.lexists(Path(root) / RUN_LOCK_REL):
+        return True
+    try:
+        with run_lock(root):
+            return True
+    except gs.GoalLockBusy:
+        return False
+    except gs.GoalError:
+        return False
 
 
 # ----------------------------------------------------------------------------------------------- the outcome
@@ -1033,30 +1090,65 @@ class _Run:
             prior[role] = before + uu if ok and before is not None else None
         return prior
 
-    def move(self, new, reason, **kw):
-        if new in COUNT_STATES and "pre" not in kw:  # W78 5(g): three numbers when a task leaves running, counts only
-            got = count_since(self.root, getattr(self, "count_mark", None))
-            if got is not None:
-                kw["pre"] = [gs.counts_entry(self.env.when(), self.goal, self.task, got[0], got[1], getattr(self, "guard_n", 0))]
+    # ---- the goal lock (G-0063): taken for one record write and let go at once, never held while a child runs
+
+    @contextmanager
+    def locked(self):
+        """The goal lock around one record write of this run. It is taken here and let go at the end of the block, so a child never
+        runs with it held and `approve` and `answer` work during a run. Re-entrant for this run: a write that calls another write
+        takes the lock once. A lock that stays busy is a record that cannot be written: exit 2, the same end as any failed write."""
+        depth = getattr(self, "_lock_depth", 0)
+        if depth == 0:
+            self._lock_cm = self.take_goal_lock()
+        self._lock_depth = depth + 1
         try:
-            obj = gs.change_state(self.root, self.goal, self.task, new, reason, when=self.env.when(), now=self.env.now(),
-                                  spent_uu=self.spent_total(), measured_uu=self.measured_record(), **kw)
-        except gs.RecordFailed:
-            self.say(RECORD_FAILED)
-            raise _Done(Outcome(2, "", "", "record")) from None
-        except gs.GoalError:
-            raise _Done(Outcome(2, "", "", "state")) from None
-        if new in COUNT_STATES and getattr(self, "limits_found", False):
-            self.queue_gap("known_limit")
-        return obj
+            yield
+        finally:
+            self._lock_depth -= 1
+            if self._lock_depth == 0:
+                cm, self._lock_cm = self._lock_cm, None
+                cm.__exit__(None, None, None)
+
+    def take_goal_lock(self):
+        for i in range(LOCK_TRIES):
+            cm = gs.lock(self.root)
+            try:
+                cm.__enter__()
+                return cm
+            except gs.GoalLockBusy:
+                if i + 1 < LOCK_TRIES:
+                    self.env.sleep(LOCK_WAIT_S)
+            except gs.GoalError:
+                break
+        self.say(RECORD_FAILED)
+        raise _Done(Outcome(2, "", "", "record"))
+
+    def move(self, new, reason, **kw):
+        with self.locked():
+            if new in COUNT_STATES and "pre" not in kw:  # W78 5(g): three numbers when a task leaves running, counts only
+                got = count_since(self.root, getattr(self, "count_mark", None))
+                if got is not None:
+                    kw["pre"] = [gs.counts_entry(self.env.when(), self.goal, self.task, got[0], got[1], getattr(self, "guard_n", 0))]
+            try:
+                obj = gs.change_state(self.root, self.goal, self.task, new, reason, when=self.env.when(), now=self.env.now(),
+                                      spent_uu=self.spent_total(), measured_uu=self.measured_record(), **kw)
+            except gs.RecordFailed:
+                self.say(RECORD_FAILED)
+                raise _Done(Outcome(2, "", "", "record")) from None
+            except gs.GoalError:
+                raise _Done(Outcome(2, "", "", "state")) from None
+            if new in COUNT_STATES and getattr(self, "limits_found", False):
+                self.queue_gap("known_limit")
+            return obj
 
     def queue_gap(self, gap):
         """G-0053: one open task row that names the gap (the goal id, the task id and a fixed phrase), once per gap while it is
         open. The task has already ended, so a row that cannot be written is said in one line and changes no outcome."""
-        try:
-            taskqueue.add_gap(self.root, self.goal, self.task, gap, self.env.when())
-        except UmwayiError:
-            self.say(GAP_NOT_QUEUED)
+        with self.locked():
+            try:
+                taskqueue.add_gap(self.root, self.goal, self.task, gap, self.env.when())
+            except UmwayiError:
+                self.say(GAP_NOT_QUEUED)
 
     def work_found(self):
         """R1 of F1: (branch, tip) of the builder's work when the task ends, else None. The branch is computed from the ids
@@ -1093,11 +1185,12 @@ class _Run:
         raise _Done(Outcome(EXIT_OF_STATE[new], new, reason, cause))
 
     def record_event(self, kind, data):
-        try:
-            self.events().append(kind, data)
-        except goallog.LogWriteFailed:
-            self.say(RECORD_FAILED)
-            raise _Done(Outcome(2, "", "", "record")) from None
+        with self.locked():
+            try:
+                self.events().append(kind, data)
+            except goallog.LogWriteFailed:
+                self.say(RECORD_FAILED)
+                raise _Done(Outcome(2, "", "", "record")) from None
 
     # ---- the start steps (W9.R7), in this order
 
@@ -1109,7 +1202,8 @@ class _Run:
         self.move(new, reason, **kw)
         self.t = gs.read_task(self.root, self.goal, self.task)
         if cause == "kill_switch":
-            kill_all(self.env)
+            with self.locked():
+                kill_all(self.env)
         raise _Done(Outcome(EXIT_OF_STATE[new], new, reason, cause))
 
     def step_kill(self):  # 1
@@ -1120,7 +1214,8 @@ class _Run:
             return
         if gs.read_task(self.root, self.goal, self.task)["state"] == "running":
             self.stop_running("kill_switch")
-        kill_all(self.env)
+        with self.locked():
+            kill_all(self.env)
         raise _Done(Outcome(3, self.t["state"], "kill", "kill_switch"))
 
     def card_rules(self, role):
@@ -1262,13 +1357,14 @@ class _Run:
     def stop_goal_for_budget(self):
         """The goal budget is spent: no run starts; the goal is stopped with `budget`, one entry, one queue decision
         (W9.R15.4). A task that was running cannot stay running: it is failed with `budget` first."""
-        taskqueue.add_once(self.root, "decision", f"Goal {self.goal} stopped: its budget is spent",
-                           "Raise the budget with a new umwayi goal approve, or leave it stopped. Answering this item "
-                           "starts nothing.", self.env.when())
-        if gs.read_task(self.root, self.goal, self.task)["state"] == "running":
-            self.discard_unused_worktree()
-            self.move("failed", "budget")
-        gs.stop_goal(self.root, self.goal, "budget", when=self.env.when(), now=self.env.now())
+        with self.locked():
+            taskqueue.add_once(self.root, "decision", f"Goal {self.goal} stopped: its budget is spent",
+                               "Raise the budget with a new umwayi goal approve, or leave it stopped. Answering this item "
+                               "starts nothing.", self.env.when())
+            if gs.read_task(self.root, self.goal, self.task)["state"] == "running":
+                self.discard_unused_worktree()
+                self.move("failed", "budget")
+            gs.stop_goal(self.root, self.goal, "budget", when=self.env.when(), now=self.env.now())
         raise _Done(Outcome(2, "stopped", "budget", "goal_budget_spent"))
 
     # ---- the child and its watch
@@ -1341,12 +1437,13 @@ class _Run:
         self.worktree = made.path
 
     def append_worktree_entry(self, action, how=None):
-        try:
-            entry = gs.worktree_entry(self.env.when(), self.goal, self.task, action, base=self.base, how=how)
-            logbook.append(self.root, entry)
-        except (UmwayiError, ValueError):
-            self.say(RECORD_FAILED)
-            raise _Done(Outcome(2, "", "", "record")) from None
+        with self.locked():
+            try:
+                entry = gs.worktree_entry(self.env.when(), self.goal, self.task, action, base=self.base, how=how)
+                logbook.append(self.root, entry)
+            except (UmwayiError, ValueError):
+                self.say(RECORD_FAILED)
+                raise _Done(Outcome(2, "", "", "record")) from None
 
     def discard_unused_worktree(self):
         """A worktree that was made and in which no builder ever started is removed at once (W9.R8.13), by
@@ -1826,8 +1923,9 @@ def _read_part(folder, rel, reader, name):
 
 # ----------------------------------------------------------------------------------------------- the task, end to end
 def run_task(env, goal, task):
-    """Run one queued task from `queued` to `in review`, or to whatever ends it. The caller holds the goal lock and has
-    done the first steps of the supervisor (the tamper check, repair, expired approvals, lost supervisors). Returns an
+    """Run one queued task from `queued` to `in review`, or to whatever ends it. The caller holds the run lock (not the goal
+    lock: the run takes that for each of its own record writes, G-0063) and has done the first steps of the supervisor (the tamper
+    check, repair, expired approvals, lost supervisors). Returns an
     Outcome; raises nothing for a refusal, a failure or a stop. An unexpected error propagates: the caller exits 2."""
     run = _Run(env, goal, task)
     with _Signals(env):
@@ -2101,7 +2199,7 @@ class _FixRun(_Run):
 
 def run_fix_try(env, goal, task, fix_budget_uu=None):
     """Run one fix try of a failed or in review task (docs/goal-fix-loop-design.md, part 2) and return its Outcome. The
-    caller holds the goal lock, as for `run_task`. `fix_budget_uu` is the budget of this try (default: the task budget),
+    caller holds the run lock and not the goal lock, as for `run_task`. `fix_budget_uu` is the budget of this try (default: the task budget),
     counted in the goal budget. A task at the cap, in another state, or whose fix packet cannot be read is refused with
     no change. Raises nothing for a refusal, a failure or a stop; ValueError for a fix budget under 1."""
     try:
@@ -2139,6 +2237,11 @@ class _PlanRun(_Run):
         self.spent = {}
         self.prior = 0
         self.own = ()
+
+    @contextmanager
+    def locked(self):
+        """The planning run belongs to `goal start`, which holds the goal lock itself (G-0063 changes the task runs only)."""
+        yield
 
     def events(self):
         if self.writer is None:
@@ -2448,14 +2551,28 @@ def supervise(env, goal):
     """`goal run G` (design.md, "The supervisor, step by step", steps 2 to 10). The tamper check of the logbook and the
     strict parse of the goal entries come first; either failing raises and nothing starts. Then repair, expired
     approvals, a lost supervisor, the kill switch, the merge observation, the pick, and one task. The caller prints
-    the report and maps an unexpected error to exit 2. A held goal lock raises `GoalLockBusy` (exit 3)."""
+    the report and maps an unexpected error to exit 2. A held run lock (a run is going) or a held goal lock raises `GoalLockBusy`
+    (exit 3).
+
+    G-0063: the run lock is held for the whole run, so a second run on the same root is refused and starts no child. The goal
+    lock is held only for the start steps below (the repair, the merge observation and the pick) and then let go; `run_task` takes
+    it again for each of its own record writes and never holds it while a child runs, so `approve` and `answer` work during a run."""
+    with run_lock(env.root):
+        task = _pick_task(env, goal)
+        if isinstance(task, Outcome):
+            return task
+        return run_task(env, goal, task)
+
+
+def _pick_task(env, goal):
+    """The start steps of a run, under the goal lock: an Outcome when the run ends here, else the id of the queued task to run."""
     with gs.lock(env.root):
         logbook.read_checked_chain(env.root)  # a broken chain or record stops everything (exit 2 by the caller)
         gs.view(env.root)
         when, now = env.when(), env.now()
         gs.repair(env.root, when=when, now=now)
         gs.deny_expired(env.root, when=when, now=now)
-        gs.mark_lost(env.root, when=when, now=now, holding=True)
+        gs.mark_lost(env.root, when=when, now=now, holding=True)  # the run lock is ours: a running task has no supervisor
         sweep_unused(env)
         if kill.stopped(kill.state(env.root)):
             kill_all(env)
@@ -2473,7 +2590,7 @@ def supervise(env, goal):
                 review = review or t
                 continue
             if t["state"] == "queued":
-                return run_task(env, goal, task)
+                return task
             return Outcome(EXIT_OF_STATE.get(t["state"], 2), t["state"], t["reason"], "waiting")
         if review is not None:
             return Outcome(0, "in review", review["reason"], "waiting")
