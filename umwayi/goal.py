@@ -1272,7 +1272,10 @@ def publish(ctx, goal, task, repo):
     """`goal publish G T --repo OWNER/NAME`: push the branch of one task in review (umwayi/goalpush.py), then open it as a DRAFT
     pull request with the owner's gh login (umwayi/goalpr.py, B4). Usage is checked first (64); the push and the pull request each check
     the kill switch, the state and the rules. A task branch behind origin/main first gets the repo's merge tool in its worktree
-    (goalpush, G-0043 T-02); a tool exit other than 0 pushes nothing and opens no pull request. Nothing is merged or marked ready."""
+    (goalpush, G-0043 T-02); a tool exit other than 0 pushes nothing and opens no pull request. A fixed task (the logbook holds
+    an earlier draft pull request of it, G-0056) pushes its branch as a fast-forward, does not wait for its own open pull request,
+    reopens its own closed one and opens no new one; a different open pull request still gives Ask me first. Nothing is merged or
+    marked ready."""
     from umwayi import goalpr, goalpush  # late: the other goal commands load nothing of the push
 
     _need_goal(goal)
@@ -1280,18 +1283,40 @@ def publish(ctx, goal, task, repo):
     if not (isinstance(repo, str) and _REPO.fullmatch(repo)) or repo.endswith(".git"):
         raise UsageError("goal publish: --repo is OWNER/NAME, for example owner/project")
     shapes_ok = bool(goalpush._GOAL.fullmatch(goal) and goalpush._TASK.fullmatch(task))  # a bad shape is the push's usage error, no git
+    own, own_state = None, None  # G-0056: a fixed task already has its pull request; its new tip goes there
     if shapes_ok and goalpr._origin_on_github(ctx.root, repo):  # one pull request at a time (owner, 2026-12-08): wait while any is open
+        own = goalpr.own_number(ctx.root, goal, task)
         busy = goalpr.open_numbers(repo)
         if busy is None:
             ctx.warn(f"{rules.ASK}: goal {goal} task {task}: the open pull requests of {repo} could not be read, so nothing was "
                      f"pushed: umwayi-os opens one pull request at a time. {PUBLISH_NO_PR}")
             return ASK
-        if busy:
-            ctx.warn(f"{rules.ASK}: goal {goal} task {task} waits: pull request #{busy[0]} is open on {repo}, and umwayi-os opens one "
+        others = [n for n in busy if n != own]  # the task's own open pull request does not make it wait
+        if others:
+            ctx.warn(f"{rules.ASK}: goal {goal} task {task} waits: pull request #{others[0]} is open on {repo}, and umwayi-os opens one "
                      f"pull request at a time. Nothing was pushed. Publish again after it is merged or closed. {PUBLISH_NO_PR}")
             return ASK
+        if own is not None:
+            own_state = "OPEN" if own in busy else goalpr.pr_state(repo, own)
+            if own_state not in ("OPEN", "CLOSED"):
+                ctx.warn(f"{rules.ASK}: goal {goal} task {task}: its pull request #{own} on {repo} is not open or closed (merged, or "
+                         f"its state could not be read), so nothing was pushed. {PUBLISH_NO_PR}")
+                return ASK
     word = goalpush.push(ctx.root, goal, task, repo, when=ctx.when)
     branch = gp.branch_name(goal, task)
+    if word == goalpush.PUSHED and own_state is not None:
+        ctx.say(f"Goal {goal} task {task}: pushed branch {branch} to {repo} as a fast-forward.")
+        if own_state == "CLOSED":
+            done = goalpr.reopen(ctx.root, goal, task, repo, own, when=ctx.when)
+            if done != "reopened":
+                ctx.warn(f"No: goal {goal} task {task}: the branch is pushed, but pull request #{own} was not reopened ({done}). "
+                         "Reopen it yourself, or fix the cause and run goal publish again.")
+                return NO
+            ctx.say(f"Reopened pull request #{own} on {repo}; no new one was opened. Nothing was merged or marked ready.")
+        else:
+            ctx.say(f"Pull request #{own} on {repo} is open and has the new tip; no new one was opened. Nothing was merged or "
+                    "marked ready.")
+        return OK
     if word == goalpush.PUSHED:
         ctx.say(f"Goal {goal} task {task}: pushed branch {branch} to {repo}.")
         try:  # what the pull request text needs; a record that cannot be read gives counts of none, and open_draft decides
