@@ -2372,6 +2372,45 @@ def sweep_unused(env):
 # ----------------------------------------------------------------------------------------------- the supervisor
 
 
+def next_queued(root, goal):
+    """G-0052 T-02 (refill): the queued task that `supervise` would start for `goal`, or None when it would start nothing
+    (the first task that is not dropped, merged or in review is not queued, or none is left). Reads the task files only."""
+    for task in gs.list_tasks(root, goal):
+        t = gs.read_task(root, goal, task)
+        if t["dropped"] or t["state"] in ("merged", "in review"):
+            continue
+        return task if t["state"] == "queued" else None
+    return None
+
+
+def budget_block(root, goal, task):
+    """G-0052 T-02 (refill): `task` or `goal` when starting `task` would pass its task budget or the goal budget, else None.
+    The task budget is passed when nothing of it is left. The goal budget is passed when nothing is left or when less is left
+    than the task's own budget. A record that cannot be read or has no budget counts as the task budget (closed)."""
+    try:
+        g = gs.read_goal(root, goal)
+        budgets, spent = {}, {}
+        for tk in gs.list_tasks(root, goal):
+            t = gs.read_task(root, goal, tk)
+            if t["dropped"] or t["packet"].get("budget_uu") in (None, ""):
+                continue
+            budgets[tk] = int(t["packet"]["budget_uu"])
+            spent[tk] = int(t.get("spent_uu") or 0)
+        if task not in budgets:
+            return "task"
+        acct = goalbudget.Account(int(g["goal_budget_uu"]), int(g["plan_budget_uu"]), budgets)
+        for tk, uu in spent.items():
+            if uu:
+                acct.record(tk, "builder", uu)
+    except (UmwayiError, ValueError, TypeError, KeyError):
+        return "task"
+    if acct.task_left(task) < 1:
+        return "task"
+    if acct.goal_left() < 1 or acct.task_left(task) > acct.goal_left():
+        return "goal"
+    return None
+
+
 def supervise(env, goal):
     """`goal run G` (design.md, "The supervisor, step by step", steps 2 to 10). The tamper check of the logbook and the
     strict parse of the goal entries come first; either failing raises and nothing starts. Then repair, expired
