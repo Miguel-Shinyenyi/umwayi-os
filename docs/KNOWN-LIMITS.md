@@ -2598,3 +2598,12 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 - It runs only when a task is about to start. A loop that waits for a merge does not fetch.
 - git's own error text is dropped, so a refused fetch does not say whether the network, the sign-in or the history was the cause.
 - The new test file has no row in `tools/ci_map.json`, because this task may not change the tools folder. `tests/test_ci_map.py` is expected to fail until `python -m tools.ci_map update` is run.
+
+## Goal loop fix publish (G-0090)
+
+### 380. The loop tries to publish a fix tip once and does not fetch main first
+
+- The loop does not fetch before it publishes. "Lacks origin/main" means as of the last fetch. A pull request that then conflicts is left to the main merge step.
+- A tip is marked before the publish. A push that fails, or a kill switch turned on in that moment, is not retried by the loop. The owner runs `goal publish`.
+- When main was merged and the push then failed, the local branch is past the recorded tip. `goal publish` by hand then answers `moved`, and the owner pushes the branch.
+- While a task of any goal needs the owner, the loop publishes no fix.
