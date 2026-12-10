@@ -15,7 +15,8 @@ The loop repeats passes until it is stopped. Each pass does these steps, in this
   5. the end check: a task that failed or was stopped, or a goal whose every task is merged, ends the loop;
   6. the owner gate: a task that needs the owner starts no work; the loop prints which goal and task wait and waits;
   7. (G-0077, `umwayi/goalci.py`) read the CI of the one open published pull request: rerun a failed shard once, then
-     note a flake, or start a fix try on that task's branch (then the pass ends here);
+     note a flake, or start a fix try on that task's branch (then the pass ends here). (G-0090) When a fix try passed and
+     the pull request does not have its tip yet, `goal.publish` pushes it there first, once for that tip;
   8. run the next runnable task: the same pick, budget check and run as the refill of `goal run`, when no task beyond the
      open pull request is ready. Before it starts (G-0084, `umwayi/goalsync.py`) the root's clean `main` is
      fast-forwarded to a freshly fetched `origin/main`, or one line says why not; after a move the guard runs again.
@@ -24,8 +25,8 @@ Waiting happens only for the owner: for an answer at a gate, or for a merge whil
 A wait is `wait_s` seconds, in slices of one second that look for a stop, so a stop or the kill switch ends the loop within
 one second of the wait and within the next pass otherwise. Nothing is slept between two passes that did work.
 
-What it never does: merge a pull request, mark one ready, or push by itself (a push stays with `goal.auto_publish` and
-`goalpush.merge_open`, both under the `goal_publish` rule). It starts no process of its own; `goalrun` starts the helpers
+What it never does: merge a pull request, mark one ready, or push by itself (a push stays with `goal.auto_publish`,
+`goal.publish` and `goalpush.merge_open`, all under the `goal_publish` rule). It starts no process of its own; `goalrun` starts the helpers
 and repo tools, `goalgit`, `goalsync` and `goalpush` start git and `goalpr` starts `gh`.
 
 Exit codes, never 1: 0 the loop was stopped (the goal stopped, Ctrl-C) or the goal is done (every task merged); 2 a task
@@ -366,7 +367,7 @@ def _pass(ctx, goal, st):
             st.note(ctx, line)
         return None
     if goalci.step(ctx, lambda line: st.note(ctx, line), st.held):
-        return None  # a fix try ran: the next pass looks at how it ended
+        return None  # a fix try or its publish ran: the next pass looks at how it ended
     if gl._ready_count(ctx) >= 1:
         st.idle = True
         st.note(ctx, "Loop: a task in review is ready and not published. Nothing more starts until it is published and merged.")

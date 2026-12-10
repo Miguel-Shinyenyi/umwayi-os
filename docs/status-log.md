@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-10 | 339 | The goal loop publishes a passed fix try to its open pull request with goal publish, once per tip | tests.goal.test_loop_publish_fix, 9 tests passed |
 | 2026-12-10 | 338 | goal publish makes a gone task worktree again to write the pull request number, then removes it | python3 -B -m unittest tests.test_goalpublish_number_worktree tests.test_goalpublish_number, 27 passed |
 | 2026-12-10 | 337 | goal publish runs the task's test files after it merges main, and a failure becomes a failed fix try with the test ids | tests.test_goalpublish_tests and tests.goal.test_fix_transitions, 24 pass; the full suite was not run |
 | 2026-12-10 | 336 | The goal loop fetches origin and fast-forwards the root's clean main before it starts a task, or says why not | tests.goal.test_loop_take_main, 22 tests passed |
