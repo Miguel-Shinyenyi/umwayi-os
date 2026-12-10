@@ -1142,11 +1142,11 @@ def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=N
     G-0047: `fix_try` (exactly True or False) is the fix try mark. Under it a move is allowed only when goalpacket
     FIX_TRANSITIONS lists it, and its state entry ends with `, fix try`. Without it the moves are those of TRANSITIONS.
 
-    G-0073: `error` (the checker's error line of an invalid part file, `goallog.error_line`) goes into the state event
-    only, never into the logbook entry or the task file."""
+    G-0073: `error` (the checker's error line of an invalid part file, or the publish test line of G-0087,
+    `goallog.state_error`) goes into the state event only, never into the logbook entry or the task file."""
     if fix_try is not True and fix_try is not False:
         raise GoalError("the fix try mark must be True or False")
-    if error is not None and not goallog.error_line(error):
+    if error is not None and not goallog.state_error(error):
         raise GoalError("a value of the change is outside its pattern")
     g = read_goal(root, goal)
     t = read_task(root, goal, task)

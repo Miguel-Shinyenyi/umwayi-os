@@ -16,7 +16,8 @@ try 1. A task with MAX_TRIES failed tries is refused with the cause `fix_cap`.
 The fix part holds the try number, the state and the reason word of the task, its branch and tip, and the numbers of
 the checks the tester called fail or unclear in its last run. When the last state event holds the checker's error line
 of an invalid part file, it holds that line as `failure`. When the goal loop recorded failing tests of the pull request's
-CI (G-0077), it holds their ids as `names` and in the `failure` line. Never log text, a diff, evidence or helper output.
+CI (G-0077), it holds their ids as `names` and in the `failure` line. The same holds for the task's tests that failed
+after publish merged main (G-0087). Never log text, a diff, evidence or helper output.
 """
 
 from __future__ import annotations
@@ -94,13 +95,13 @@ def try_count(events):
 
 
 def last_failure(events):
-    """G-0073: the checker's error line of the last state event, or None. An earlier error is not shown once the task
-    has moved again."""
+    """G-0073: the checker's error line, or the publish test line (G-0087), of the last state event, or None. An earlier
+    error is not shown once the task has moved again."""
     line = None
     for e in events or ():
         if isinstance(e, dict) and e.get("kind") == "state" and isinstance(e.get("data"), dict):
             line = e["data"].get("error")
-    return line if goallog.error_line(line) else None
+    return line if goallog.state_error(line) else None
 
 
 def ci_failure(events):
@@ -158,15 +159,19 @@ def fix_packet(goal, record, events=(), try_n=COUNTED):
         d["goal"] = fix_sentence(goal, original.id)
     packet = gp.packet_from_dict(d).to_dict()
     fix = {"try_n": try_n, "state": state, "reason": reason, "branch": branch, "tip": tip, "checks": checks}
-    names = ci_failure(events)
+    last = last_failure(events)
+    published = goallog.publish_names(last)  # G-0087: they win over older CI names
+    names = published or ci_failure(events)
     if names:
         fix["names"] = names
     if not checks:
-        if names:
+        if published:
+            fix["publish"] = True  # the checks passed; what failed is the tests after publish merged main
+        elif names:
             fix["ci"] = True  # the checks passed; what failed is the CI of the pull request
         else:
             fix["finish"] = FINISH_TEXT
-    failure = last_failure(events) or goallog.ci_line(names)
+    failure = last or goallog.ci_line(names)
     if failure:
         fix["failure"] = failure
     return {"packet": packet, "fix": fix}

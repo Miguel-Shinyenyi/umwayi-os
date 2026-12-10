@@ -237,6 +237,7 @@
   "tests/test_goalpublish_cmd.py": [],
   "tests/test_goalpublish_number.py": [],
   "tests/test_goalpublish_number_worktree.py": [],
+  "tests/test_goalpublish_tests.py": ["umwayi.json"],
   "tests/test_goalpush.py": [],
   "tests/test_goalpush_conflict.py": [],
   "tests/test_goalpush_worktree.py": [],

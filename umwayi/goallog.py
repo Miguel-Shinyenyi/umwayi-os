@@ -139,14 +139,41 @@ def error_line(v):
     return isinstance(v, str) and bool(_ERROR_LINE.fullmatch(v))
 
 
+_PUBLISH_LINE = "Publish tests failed: "  # G-0087: the tests of the task after publish merged main
+# a test id, or the id of a whole test module (`tests.test_x`) when its output named no single test
+_TEST_ID = re.compile(r"tests(?:\.[A-Za-z_][A-Za-z0-9_]{0,99}){1,10}")
+
+
+def publish_names(v):
+    """The test ids of a `Publish tests failed: ...` line, or [] for anything else."""
+    if not (isinstance(v, str) and v.startswith(_PUBLISH_LINE)):
+        return []
+    names = v[len(_PUBLISH_LINE):].split(", ")
+    return names if publish_line(names) == v else []
+
+
+def publish_line(names):
+    """`Publish tests failed: tests.a.B.test_c, ...` for 1 to MAX_CI_NAMES test ids, else None."""
+    if not (isinstance(names, list) and 0 < len(names) <= MAX_CI_NAMES
+            and all(isinstance(n, str) and len(n) <= 200 and _TEST_ID.fullmatch(n) for n in names)):
+        return None
+    return _PUBLISH_LINE + ", ".join(names)
+
+
+def state_error(v):
+    """True for what a state event may keep as `error`: the checker's error line or the publish test line."""
+    return error_line(v) or bool(publish_names(v))
+
+
 def failure_line(v):
-    """True for a line a fix try may show as its Failure: the checker's error line, or the CI line of test ids."""
-    return error_line(v) or (isinstance(v, str) and v.startswith(_CI_LINE)
-                             and ci_line(v[len(_CI_LINE):].split(", ")) == v)
+    """True for a line a fix try may show as its Failure: the checker's error line, the publish test line or the CI line
+    of test ids."""
+    return state_error(v) or (isinstance(v, str) and v.startswith(_CI_LINE)
+                              and ci_line(v[len(_CI_LINE):].split(", ")) == v)
 
 
 # kind -> {key: check} of the keys an event may have and need not: an event written before the key still reads.
-OPTIONAL_KEYS = {"state": {"error": error_line}}
+OPTIONAL_KEYS = {"state": {"error": state_error}}
 
 
 def kind_spec(kind):

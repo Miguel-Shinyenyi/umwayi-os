@@ -30,10 +30,16 @@ class FixMoveTests(unittest.TestCase):
         for old in gp.STATES:
             for new in gp.STATES:
                 if gp.can_move(old, new, fix_try=True) and not gp.can_move(old, new):
-                    self.assertIn((old, new), (("failed", "running"), ("in review", "running")))
+                    self.assertIn((old, new), (("failed", "running"), ("in review", "running"), ("in review", "failed"),
+                                               ("in review", "needs owner")))
         self.assertFalse(gp.can_move("failed", "queued", fix_try=True))
         self.assertFalse(gp.can_move("merged", "running", fix_try=True))
         self.assertFalse(gp.can_move("stopped", "running", fix_try=True))
+
+    def test_in_review_may_fail_only_as_a_fix_try(self):
+        for new in ("failed", "needs owner"):
+            self.assertTrue(gp.can_move("in review", new, fix_try=True))
+            self.assertFalse(gp.can_move("in review", new))
 
     def test_earlier_moves_unchanged(self):
         self.assertTrue(gp.can_move("in review", "merged"))

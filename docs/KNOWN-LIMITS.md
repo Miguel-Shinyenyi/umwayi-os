@@ -2363,7 +2363,15 @@ The task's own check is each acceptance check of the approved packet that is exa
 
 After the resolution the generated files are not rebuilt, so a clean part of the merge can leave one stale until `python -m tools.merge_main` runs again. A file that the check creates stays in the task's worktree after a refusal. If the push fails after the merge was committed, the branch is no longer at the reviewed tip and the next publish says `moved`, as it does after the merge tool.
 
-### 378. The number step can leave a worktree behind
+### 378. The tests after the merge of main run only when publish itself merges
+
+- Publish runs the task's test files only after its own merge. After a fix try passes, the branch already holds that main, so the next publish merges nothing and runs no test unless main has moved again. The tester of the fix try judges only the acceptance checks.
+- A fix try may not edit a test file. When the failing test itself is wrong for the new main, the tries cannot fix it.
+- When the merge has a conflict, a failing acceptance check of the conflict step still asks the owner, as before. It is not a failed fix try.
+- The goal loop's merge into a conflicting pull request does not run these test files. It runs the acceptance checks, as before.
+- A listed folder such as `tests/` runs every test file in it. Each file has the time limit of a repo tool, one hour.
+
+### 379. The number step can leave a worktree behind
 
 The number step removes only a worktree that it made itself, and only a clean one.
 
