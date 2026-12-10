@@ -2371,6 +2371,14 @@ After the resolution the generated files are not rebuilt, so a clean part of the
 - The goal loop's merge into a conflicting pull request does not run these test files. It runs the acceptance checks, as before.
 - A listed folder such as `tests/` runs every test file in it. Each file has the time limit of a repo tool, one hour.
 
+### 379. The number step can leave a worktree behind
+
+The number step removes only a worktree that it made itself, and only a clean one.
+
+- When publish first merged `origin/main`, the merge step made the worktree. The number step finds it there and leaves it.
+- A number tool that fails or changes another file can leave the tree with a change. It then stays until you remove it.
+- By reading the code, not by a test: the real `tools.pr_number` runs `umwayi goal docs build`, which can also write limits parts and `docs/KNOWN-LIMITS.md`. The step then refuses with `path`, so a task with a new limits part may keep its worktree and get no number.
+
 ## Sign-in
 
 ### 347. A token login is accepted on a measured shape, with no plan word to check

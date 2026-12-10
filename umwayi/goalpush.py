@@ -562,7 +562,12 @@ def number_pr(root, goal: str, task: str, repo: str, number: int, *, when: str) 
     """After a pull request opened for this task: write its number into the task's status part, commit it as the supervisor and push
     it as a fast-forward of the same branch, so no one has to run `tools.pr_number` by hand (owner, 2026-12-09). Returns one fixed word.
     `numbered`: committed and pushed. `nothing`: the repo has no such tool or the part already holds the number. Not done: `kill`,
-    `name`, `worktree`, `no`, `ask`, `unlogged`, `tool_failed`, `commit_failed`, `path`, `moved`, `origin`, `failed`, `unrecorded`."""
+    `name`, `state` (the task is not in review), `moved` (the branch lost the reviewed tip), `dirty` (the worktree has a change),
+    `worktree` (it could not be made or used), `no`, `ask`, `unlogged`, `tool_failed`, `commit_failed`, `path`, `origin`,
+    `failed`, `unrecorded`.
+
+    A task in review usually has no worktree (G-0061 T-02). A missing one is made again with `goalworktree.ensure`, and the one
+    made here is removed again at the end, if it is clean; a worktree that was already there stays (G-0088)."""
     switch = kill.state(root)
     if kill.stopped(switch):
         return "kill"
@@ -572,14 +577,37 @@ def number_pr(root, goal: str, task: str, repo: str, number: int, *, when: str) 
         return "name"
     branch = gp.branch_name(goal, task)
     try:
+        tip = _in_review(root, goal, task, branch)
+        if tip is None:
+            return "state"
         head = gg.run_git("branch_exists", root, BRANCH=branch)
         old = head.text()
-        if not head.ok or not _TIP.fullmatch(old):
-            return "worktree"
+        if not head.ok or not _TIP.fullmatch(old) or not gg.branch_has_tip(root, branch, tip):
+            return "moved"
         path = gg.worktree_path(gg.real_root(root), goal, task)
+    except (gg.GitError, gg.Refused, gg.PathRefused):
+        return "worktree"
+    except UmwayiError:
+        return "state"
+    made = not os.path.lexists(path)
+    if made:
+        word = goalworktree.ensure(root, goal, task)
+        if word is not None:
+            return word
+    try:
+        return _number_in(root, goal, task, repo, number, branch, path, old, switch, when)
+    finally:
+        if made:
+            goalworktree.remove(root, goal, task)
+
+
+def _number_in(root, goal: str, task: str, repo: str, number: int, branch: str, path: str, old: str, switch, when: str) -> str:
+    """The part of `number_pr` that runs in the task's worktree at `path`, whose head must be the branch tip `old`."""
+    try:
         gg.verify_tree(root, path)
-        if gg.dirty(root, goal, task, tip=old) is not None:
-            return "worktree"
+        found = gg.dirty(root, goal, task, tip=old)
+        if found is not None:
+            return "dirty" if found == "uncommitted" else "worktree"
     except (gg.GitError, gg.Refused, gg.PathRefused):
         return "worktree"
     if not _has_pr_number_tool(path):

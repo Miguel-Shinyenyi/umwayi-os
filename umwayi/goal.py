@@ -1414,6 +1414,23 @@ _PUBLISH = {
     "tests_unrecorded": (NO, "the task's tests failed after origin/main was merged, so nothing was pushed, but the failure "
                              "could not be recorded on the task"),
 }
+# Why `goalpush.number_pr` did not write the pull request number, by its fixed word. It only warns.
+_NUMBER_WHY = {
+    "kill": "the kill switch is on or cannot be read",
+    "state": "the task is not in review on its branch, or its goal is stopped",
+    "moved": "the task branch no longer holds the expected commits",
+    "dirty": "the task's worktree has a change",
+    "worktree": "the task's worktree could not be made or used",
+    "no": "a No rule refuses goal_publish on this repo",
+    "ask": "no Yes rule for goal_publish on this repo",
+    "unlogged": "a logbook entry could not be written",
+    "tool_failed": "the number tool did not exit 0",
+    "commit_failed": "git did not make the commit",
+    "path": "the number tool changed another file",
+    "origin": "origin is not this repo, or has more than one push URL",
+    "failed": "the push ran and git did not report success",
+    "unrecorded": "the push ran but its second logbook entry could not be written",
+}
 
 
 def publish(ctx, goal, task, repo):
@@ -1484,8 +1501,9 @@ def publish(ctx, goal, task, repo):
             if num == "numbered":
                 ctx.say(f"Wrote the number {number} into the status part of task {task} and pushed it as a fast-forward of {branch}.")
             elif num != "nothing":
-                ctx.warn(f"Goal {goal} task {task}: the number {number} was not written into its status part ({num}). "
-                         f"Run python -m tools.pr_number --pr {number} in the task's worktree, commit and push it.")
+                ctx.warn(f"Goal {goal} task {task}: the number {number} was not written into its status part ({num}: "
+                         f"{_NUMBER_WHY.get(num, 'refused')}). Run python -m tools.pr_number --pr {number} in a worktree of "
+                         f"{branch}, commit and push it.")
             return OK
         if pr == "local":
             ctx.say(f"origin is not on GitHub, so no pull request was opened. {PUBLISH_NO_PR}")

@@ -90,9 +90,11 @@ class RefusedTests(Number):
         self.assertEqual(self.remote_tip(), first)
         self.assertEqual(self.git(self.root, "rev-parse", REF), first)
 
-    def test_a_missing_worktree_runs_no_tool(self):
+    def test_a_folder_that_is_not_a_worktree_runs_no_tool(self):
+        # a missing worktree is made again (tests/test_goalpublish_number_worktree.py); a folder git does not know is not used
         first = self.pushed()
         self.git(self.root, "worktree", "remove", self.worktree)
+        os.mkdir(self.worktree)
         self.assertEqual(self.number(), "worktree")
         self.assertEqual(self.calls, [])
         self.assertEqual(self.remote_tip(), first)
