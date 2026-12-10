@@ -24,7 +24,8 @@ Exit codes (W9.R3.2), never 1:
   publish                   0 the task branch was pushed (no pull request is opened); 2 No (a No rule, a task not in
                              review, a moved branch, another origin, a refused or failed push, an entry not written,
                              a merge tool that did not exit 0 on a branch behind origin/main);
-                             3 Ask me first (no Yes rule, an Ask me first rule, the kill switch on or unknown)
+                             3 Ask me first (no Yes rule, an Ask me first rule, the kill switch on or unknown, a merge
+                             conflict that is not resolved)
   fix --read                 0 printed; 2 a task that is not failed or needs owner, a record that cannot be read, no
                              such goal; nothing is written in any case
   sync                       0 done, nothing to do, or a pull request is still open; 2 refused (no terminal, origin is
@@ -1397,6 +1398,12 @@ _PUBLISH = {
                          "run python -m tools.merge_main in the task's worktree yourself"),
     "merge_moved": (NO, "after the merge tool the task branch lost the reviewed tip or still lacks origin/main, so nothing "
                         "was pushed"),
+    "conflict": (ASK, "merging origin/main conflicts, and umwayi resolves only a conflict where both sides only add lines, "
+                      "so nothing was pushed: resolve it in the task's worktree yourself"),
+    "conflict_no_check": (ASK, "both sides of the conflict only add lines, but the task has no check that is a python3 -m "
+                               "unittest sentence, so nothing was pushed: resolve it in the task's worktree yourself"),
+    "conflict_check": (ASK, "both sides of the conflict were kept, but the task's own check did not pass, so the merge was "
+                            "aborted and nothing was pushed: resolve it in the task's worktree yourself"),
 }
 
 
@@ -1404,7 +1411,8 @@ def publish(ctx, goal, task, repo):
     """`goal publish G T --repo OWNER/NAME`: push the branch of one task in review (umwayi/goalpush.py), then open it as a DRAFT
     pull request with the owner's gh login (umwayi/goalpr.py, B4). Usage is checked first (64); the push and the pull request each check
     the kill switch, the state and the rules. A task branch behind origin/main first gets the repo's merge tool in its worktree
-    (goalpush, G-0043 T-02); a tool exit other than 0 pushes nothing and opens no pull request. A fixed task (the logbook holds
+    (goalpush, G-0043 T-02); a tool exit other than 0 pushes nothing and opens no pull request, except that on exit 3 a conflict
+    where both sides only add lines is resolved and checked first (goalconflict, G-0069 T-02). A fixed task (the logbook holds
     an earlier draft pull request of it, G-0056) pushes its branch as a fast-forward, does not wait for its own open pull request,
     reopens its own closed one and opens no new one; a different open pull request still gives Ask me first. Nothing is merged or
     marked ready."""
