@@ -1,0 +1,297 @@
+"""G-0052 T-03: `umwayi goal loop G-0007`, the goal loop.
+
+The loop repeats passes until it is stopped. Each pass does these steps, in this order, and nothing else:
+
+  1. the halt check: the kill switch and the goal's own stop (a stop ends the loop at once, before any other step);
+  2. the guard of W19.1, as `goal run` calls it;
+  3. observe merges: the read-only question `git merge-base --is-ancestor` for each task in review (`goalrun.observe_merges`),
+     and the housekeeping of every goal command that writes (repair, expired approvals, a lost supervisor);
+  4. publish a ready task when the slot is free: when `origin` is one GitHub repo, a task is in review with no draft pull
+     request, and no pull request is open, `goal.auto_publish` pushes it and opens a DRAFT pull request, still asking the
+     `goal_publish` rule; while a pull request is open (or the list cannot be read) nothing is pushed and one line says so;
+  5. the end check: a task that failed or was stopped, or a goal whose every task is merged, ends the loop;
+  6. the owner gate: a task that needs the owner starts no work; the loop prints which goal and task wait and waits;
+  7. run the next runnable task: the same pick, budget check and run as the refill of `goal run`, when no task beyond the
+     open pull request is ready.
+
+Waiting happens only for the owner: for an answer at a gate, or for a merge while a task in review is ready and unpublished.
+A wait is `wait_s` seconds, in slices of one second that look for a stop, so a stop or the kill switch ends the loop within
+one second of the wait and within the next pass otherwise. Nothing is slept between two passes that did work.
+
+What it never does: merge, mark a pull request ready, or push by itself (the push stays with `goal.auto_publish` under the
+rules). It starts no process of its own; `goalrun` starts the helpers and `goalgit` asks git.
+
+Exit codes, never 1: 0 the loop was stopped (the goal stopped, Ctrl-C) or the goal is done (every task merged); 2 a task
+failed or was stopped, a record could not be read or written, or the goal has no approved plan; 3 Ask me first (the kill
+switch, the guard, a rule or the budget refused a start); 64 usage (a bad goal id, a bad `--wait-seconds`).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import sys
+import time
+
+from umwayi import goal as gl, goalpr, goalpush, goalrun as gr, goalstate as gs, guidance, kill, rules
+from umwayi.errors import ConfigError, UmwayiError, UsageError
+
+OK, NO, ASK = gl.OK, gl.NO, gl.ASK
+DEFAULT_WAIT_S = 60
+MAX_WAIT_S = 3600
+
+
+def check_wait(wait_s):
+    """The seconds of one wait: a whole number from 1 to 3600. A bad one is a usage error (64) and nothing starts."""
+    if isinstance(wait_s, bool) or not isinstance(wait_s, int) or not 1 <= wait_s <= MAX_WAIT_S:
+        raise UsageError(f"goal loop: --wait-seconds is a whole number from 1 to {MAX_WAIT_S}")
+    return wait_s
+
+
+class _State:
+    """What the loop remembers between passes: the budget lines already said, and the lines of the last pass (a line is
+    printed again only when it was not in the pass before, so a wait does not repeat itself)."""
+
+    def __init__(self):
+        self.skipped = set()
+        self.prev = []
+        self.now = []
+        self.idle = False
+
+    def begin(self):
+        self.prev, self.now, self.idle = self.now, [], False
+
+    def note(self, ctx, line):
+        self.now.append(line)
+        if line not in self.prev:
+            ctx.say(line)
+
+
+def _flush():
+    try:
+        sys.stdout.flush()
+    except (AttributeError, ValueError, OSError):
+        pass
+
+
+# ----------------------------------------------------------------------------------------------- the steps
+
+
+def _halt(ctx, goal):
+    """None, or (exit code, line): the loop ends now because the kill switch is on or unreadable, or the goal is stopped."""
+    ks = kill.state(ctx.root)
+    if kill.stopped(ks):
+        return ASK, f"{rules.ASK}: {kill.reason(ks)} The goal loop of {goal} ends. Nothing more starts."
+    try:
+        g = gs.read_goal(ctx.root, goal)
+    except UmwayiError:
+        return NO, f"No: the goal file of {goal} cannot be read. The goal loop ends."
+    if g["stopped"]:
+        return OK, f"Goal {goal} is stopped. The goal loop ends."
+    return None
+
+
+def _observe(ctx):
+    """Step 3: housekeeping, then `observe_merges` for every approved goal that is not stopped, under the goal lock."""
+    with gs.lock(ctx.root):
+        gl._tamper_check(ctx)
+        gl._housekeeping(ctx, holding=True)
+        env = ctx.env()
+        for goal in gs.list_goals(ctx.root):
+            g = gs.read_goal(ctx.root, goal)
+            if g["approved"] and not g["stopped"]:
+                gr.observe_merges(env, goal)
+
+
+def _unpublished(ctx):
+    """The goals, in order, that have a task in review with no draft pull request in the logbook (a goal that is stopped is left out)."""
+    try:
+        views = gs.view(ctx.root)
+    except UmwayiError:
+        return []
+    found = []
+    for goal in sorted(views):
+        view = views[goal]
+        if view.stopped:
+            continue
+        if any(tv.state == "in review" and not gl._published(ctx, goal, task) for task, tv in view.tasks.items()):
+            found.append(goal)
+    return found
+
+
+def _publish(ctx, st):
+    """Step 4: publish one ready task when the slot is free. One pull request at a time: the open list is asked first."""
+    try:
+        repo = goalpush.origin_repo(ctx.root)
+    except UmwayiError:
+        return
+    if repo is None:
+        return  # no GitHub origin: a local root has nothing to publish to
+    pending = _unpublished(ctx)
+    if not pending:
+        return
+    try:
+        busy = goalpr.open_numbers(repo)
+    except (UmwayiError, OSError):
+        busy = None
+    if busy is None:
+        st.note(ctx, f"Publish waits: the open pull requests of {repo} could not be read, so nothing was pushed.")
+        return
+    if busy:
+        st.note(ctx, f"Publish waits: pull request #{busy[0]} is open on {repo}. A ready task is published after it is merged or closed.")
+        return
+    gl.auto_publish(ctx, pending[0])  # the push still asks the goal_publish rule; it never merges or marks ready
+
+
+def _end(ctx, goal):
+    """Step 5: None, or (exit code, line) when the loop has nothing more to do for this goal."""
+    try:
+        g = gs.read_goal(ctx.root, goal)
+        if not g["approved"]:
+            return NO, f"No: goal {goal} has no approved plan, so the loop has nothing to run."
+        kept = [gs.read_task(ctx.root, goal, t) for t in gs.list_tasks(ctx.root, goal)]
+    except UmwayiError:
+        return NO, f"No: the records of goal {goal} cannot be read. The goal loop ends."
+    kept = [t for t in kept if not t["dropped"]]
+    for t in kept:
+        if t["state"] in ("failed", "stopped"):
+            return NO, (f"No: goal {goal} task {t['id']} is {t['state']}. The goal loop ends and starts nothing more. "
+                        f"Read it with: umwayi goal report {goal}")
+    if kept and all(t["state"] == "merged" for t in kept):
+        return OK, f"Goal {goal} is done: every task is merged. The goal loop ends."
+    return None
+
+
+def _gate(ctx):
+    """Step 6: one line pair for each task, of any approved goal that is not stopped, that needs the owner."""
+    lines = []
+    for goal in gs.list_goals(ctx.root):
+        try:
+            g = gs.read_goal(ctx.root, goal)
+            if not g["approved"] or g["stopped"]:
+                continue
+            for task in gs.list_tasks(ctx.root, goal):
+                t = gs.read_task(ctx.root, goal, task)
+                if t["state"] == "needs owner":
+                    lines.append(f"Waiting for you: goal {goal} task {task} needs you ({t['reason']}). Nothing more starts until you "
+                                 f"answer. Answer with: umwayi goal answer {goal} {task} yes   (or no)")
+        except UmwayiError:
+            lines.append(f"Waiting for you: the records of goal {goal} cannot be read. Nothing more starts.")
+    return lines
+
+
+def _after(ctx, o):
+    """What a run that started means for the loop: None to go on, or (exit code, line) to end."""
+    if o.exit == 0:
+        return None
+    if o.exit == ASK:
+        if o.word == "kill_switch" or o.reason == "kill":
+            return ASK, f"{rules.ASK}: the kill switch is on. The goal loop ends."
+        if o.state == "needs owner":
+            return None  # the gate of the next pass says which task waits
+        return ASK, f"{rules.ASK}: a task could not start ({o.word or 'refused'}). The goal loop ends."
+    return NO, f"No: a task ended as {o.state or 'failed'} ({o.word or 'unknown'}). The goal loop ends."
+
+
+def _pass(ctx, goal, st):
+    """One pass. None to go on (st.idle says whether to wait first), or the exit code that ends the loop."""
+    st.begin()
+    halt = _halt(ctx, goal)
+    if halt:
+        (ctx.say if halt[0] == OK else ctx.warn)(halt[1])
+        return halt[0]
+    gl._guard(ctx)
+    try:
+        _observe(ctx)
+    except gs.GoalLockBusy:
+        st.idle = True
+        st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
+        return None
+    _publish(ctx, st)
+    end = _end(ctx, goal)
+    if end:
+        (ctx.say if end[0] == OK else ctx.warn)(end[1])
+        return end[0]
+    gate = _gate(ctx)
+    if gate:
+        st.idle = True
+        for line in gate:
+            st.note(ctx, line)
+        return None
+    if gl._ready_count(ctx) >= 1:
+        st.idle = True
+        st.note(ctx, "Loop: a task in review is ready and not published. Nothing more starts until it is published and merged.")
+        return None
+    pick = gl._next_runnable(ctx, goal, st.skipped)
+    if pick is None:
+        st.idle = True
+        st.note(ctx, "Loop: no task can start now. Waiting for a merge.")
+        return None
+    picked_goal, task = pick
+    ctx.say(f"Loop: goal {picked_goal} task {task} starts next.")
+    try:
+        o = gl._run_one(ctx, picked_goal)
+    except gl.AskFirst:
+        st.idle = True
+        st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
+        return None
+    end = _after(ctx, o)
+    if end:
+        ctx.warn(end[1])
+        return end[0]
+    st.idle = o.word in ("waiting", "all_merged")  # a run that started nothing waits; a task that reached review goes on at once
+    return None
+
+
+def _wait(ctx, goal, wait_s, sleep):
+    """Wait `wait_s` seconds in slices of one, looking for a stop after each. None, or the exit code that ends the loop."""
+    for _ in range(wait_s):
+        sleep(1)
+        halt = _halt(ctx, goal)
+        if halt:
+            (ctx.say if halt[0] == OK else ctx.warn)(halt[1])
+            return halt[0]
+    return None
+
+
+def run_loop(ctx, goal, wait_s=DEFAULT_WAIT_S, max_passes=None, sleep=None):
+    """Repeat passes until one ends the loop (see the module text). `max_passes` and `sleep` are for a test: a loop that is
+    given a number of passes ends with 0 after the last one. Every error is an exit code; usage errors are left for the
+    dispatcher (64)."""
+    check_wait(wait_s)
+    sleep = sleep or time.sleep
+    st = _State()
+    passes = 0
+    try:
+        while True:
+            passes += 1
+            pctx = dataclasses.replace(ctx, now=ctx.env().now())  # a fresh time for each pass
+            code = _pass(pctx, goal, st)
+            _flush()
+            if code is not None:
+                return code
+            if max_passes is not None and passes >= max_passes:
+                return OK
+            if st.idle:
+                code = _wait(pctx, goal, wait_s, sleep)
+                if code is not None:
+                    return code
+    except (UsageError, ConfigError, guidance.GuidanceError):
+        raise
+    except (gl.AskFirst, guidance.AskFirst) as e:
+        ctx.warn(str(e) if str(e).startswith(rules.ASK) else f"{rules.ASK}: {e}")
+        return ASK
+    except gs.GoalLockBusy as e:
+        ctx.warn(f"{rules.ASK}: {e}")
+        return ASK
+    except gs.RecordFailed:
+        ctx.warn(gs.RECORD_FAILED)
+        return NO
+    except gl.Refused as e:
+        ctx.warn(f"No: {e}")
+        return NO
+    except UmwayiError as e:
+        ctx.warn(f"umwayi: {e}")
+        return NO
+    except KeyboardInterrupt:
+        ctx.say(f"The goal loop of {goal} was stopped by you. A running task, if any, was stopped by its supervisor.")
+        return OK

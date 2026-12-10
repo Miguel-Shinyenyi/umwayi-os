@@ -392,15 +392,27 @@
    "seconds": 19.5,
    "shard": 2
   },
+  "tests/goal/test_goal_loop.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/goal/test_goal_map.py": {
    "seconds": 1.2,
    "shard": 2
+  },
+  "tests/goal/test_goal_next.py": {
+   "seconds": 19.5,
+   "shard": 1
   },
   "tests/goal/test_goal_words.py": {
    "seconds": 10.1,
    "shard": 1
   },
   "tests/goal/test_goalfix.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
+  "tests/goal/test_goalfix_finish.py": {
    "seconds": 19.5,
    "shard": 3
   },
@@ -488,12 +500,24 @@
    "seconds": 20.5,
    "shard": 1
   },
+  "tests/goal/test_queue_gap.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/goal/test_report.py": {
    "seconds": 1.7,
    "shard": 2
   },
   "tests/goal/test_roles.py": {
    "seconds": 0.1,
+   "shard": 1
+  },
+  "tests/goal/test_run_lock_scope.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
+  "tests/goal/test_run_refill.py": {
+   "seconds": 19.5,
    "shard": 1
   },
   "tests/goal/test_scope_overlay.py": {
@@ -744,35 +768,47 @@
    "seconds": 19.5,
    "shard": 2
   },
-  "tests/test_goal_rules.py": {
+  "tests/test_goal_fix_failure_line.py": {
    "seconds": 19.5,
    "shard": 3
+  },
+  "tests/test_goal_rules.py": {
+   "seconds": 19.5,
+   "shard": 1
   },
   "tests/test_goal_sync.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/test_goalmerge.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/test_goalpr.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/test_goalpublish.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/test_goalpublish_behind.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/test_goalpublish_cmd.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
+  },
+  "tests/test_goalpublish_number.py": {
+   "seconds": 19.5,
+   "shard": 2
   },
   "tests/test_goalpush.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
+  "tests/test_goalpush_worktree.py": {
    "seconds": 19.5,
    "shard": 1
   },

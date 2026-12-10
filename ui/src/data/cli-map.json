@@ -835,6 +835,16 @@
           "children": []
         },
         {
+          "name": "next",
+          "path": [
+            "goal",
+            "next"
+          ],
+          "help": "like start, but the goal is the oldest open task row of queue.md (the lowest Q id); the plan waits for your approval; 2 when no task row is open; 0, 2, 3 or 64",
+          "line": "like start, but the goal is the oldest open task row of queue.md (the lowest Q id)",
+          "children": []
+        },
+        {
           "name": "show",
           "path": [
             "goal",
