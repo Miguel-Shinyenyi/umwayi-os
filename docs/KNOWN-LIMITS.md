@@ -2420,7 +2420,7 @@ The task card of G-0052 T-01 listed `tools/ci_map.json`, `tools/ci_shards.json` 
 
 The planning prompt tells the guide never to put a quoted sentence that ends in a full stop inside a goal or a check. The parser (`goalpacket._text_ok`, pattern `[.!?]\s+\S`) refuses a second sentence only when whitespace comes straight after the full stop. So `The tool prints "Done." and then exits` passes the parser. The prompt is stricter than the parser, which is safe, but the two are not the same rule. `tests/goal/test_planning_prompt_limits.py` records today's parser behaviour for this case.
 
-### 380. A resumed stale task has limits on what it resumes and what it checks
+### 381. A resumed stale task has limits on what it resumes and what it checks
 
 - The scope check of a resumed task judges the builder's recorded commit only. Commits added to the task branch after it, by hand or by the merge tool, are not scope checked. The tester sees them in the tip, and you see them in the pull request.
 - A stale stop of a fix try is not resumed. Neither is a task in a repo with no `tools/merge_main.py`, or with a removed worktree. Each takes the old path after `yes`.
@@ -2604,3 +2604,12 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 - It runs only when a task is about to start. A loop that waits for a merge does not fetch.
 - git's own error text is dropped, so a refused fetch does not say whether the network, the sign-in or the history was the cause.
 - The new test file has no row in `tools/ci_map.json`, because this task may not change the tools folder. `tests/test_ci_map.py` is expected to fail until `python -m tools.ci_map update` is run.
+
+## Goal loop fix publish (G-0090)
+
+### 380. The loop tries to publish a fix tip once and does not fetch main first
+
+- The loop does not fetch before it publishes. "Lacks origin/main" means as of the last fetch. A pull request that then conflicts is left to the main merge step.
+- A tip is marked before the publish. A push that fails, or a kill switch turned on in that moment, is not retried by the loop. The owner runs `goal publish`.
+- When main was merged and the push then failed, the local branch is past the recorded tip. `goal publish` by hand then answers `moved`, and the owner pushes the branch.
+- While a task of any goal needs the owner, the loop publishes no fix.

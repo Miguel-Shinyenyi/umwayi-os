@@ -1448,7 +1448,7 @@ _NUMBER_WHY = {
 }
 
 
-def publish(ctx, goal, task, repo):
+def publish(ctx, goal, task, repo, own_only=False):
     """`goal publish G T --repo OWNER/NAME`: push the branch of one task in review (umwayi/goalpush.py), then open it as a DRAFT
     pull request with the owner's gh login (umwayi/goalpr.py, B4). Usage is checked first (64); the push and the pull request each check
     the kill switch, the state and the rules. A task branch behind origin/main first gets the repo's merge tool in its worktree
@@ -1457,7 +1457,8 @@ def publish(ctx, goal, task, repo):
     files run (G-0087); a failure pushes nothing and makes the task a failed fix try (exit 2, or 3 at the cap). A fixed task (the logbook holds
     an earlier draft pull request of it, G-0056) pushes its branch as a fast-forward, does not wait for its own open pull request,
     reopens its own closed one and opens no new one; a different open pull request still gives Ask me first. Nothing is merged or
-    marked ready."""
+    marked ready. `own_only` (G-0090, the goal loop) pushes only to the task's own open pull request: with anything else nothing
+    is pushed, so no pull request is opened or reopened."""
     from umwayi import goalpr, goalpush  # late: the other goal commands load nothing of the push
 
     _need_goal(goal)
@@ -1484,6 +1485,10 @@ def publish(ctx, goal, task, repo):
                 ctx.warn(f"{rules.ASK}: goal {goal} task {task}: its pull request #{own} on {repo} is not open or closed (merged, or "
                          f"its state could not be read), so nothing was pushed. {PUBLISH_NO_PR}")
                 return ASK
+    if own_only and own_state != "OPEN":
+        ctx.warn(f"{rules.ASK}: goal {goal} task {task}: its own open pull request on {repo} was not found, so nothing was "
+                 f"pushed. {PUBLISH_NO_PR}")
+        return ASK
     word = goalpush.push(ctx.root, goal, task, repo, when=ctx.when)
     branch = gp.branch_name(goal, task)
     if word == goalpush.PUSHED and own_state is not None:
