@@ -1404,6 +1404,15 @@ _PUBLISH = {
                                "unittest sentence, so nothing was pushed: resolve it in the task's worktree yourself"),
     "conflict_check": (ASK, "both sides of the conflict were kept, but the task's own check did not pass, so the merge was "
                             "aborted and nothing was pushed: resolve it in the task's worktree yourself"),
+    "tests_record": (NO, "the task branch is behind origin/main and the task file cannot be read or does not fit its hash, "
+                         "so its tests are not known, nothing was merged and nothing was pushed"),
+    "tests_failed": (NO, "the task's tests failed after origin/main was merged, so nothing was pushed and the task is failed "
+                         "with one more failed fix try: read it with umwayi goal fix GOAL TASK --read, then run a try with "
+                         "umwayi goal fix GOAL TASK --run"),
+    "tests_capped": (ASK, "the task's tests failed after origin/main was merged, so nothing was pushed: that was the last "
+                          "failed fix try of the cap, so the task needs you (fix_cap)"),
+    "tests_unrecorded": (NO, "the task's tests failed after origin/main was merged, so nothing was pushed, but the failure "
+                             "could not be recorded on the task"),
 }
 
 
@@ -1412,7 +1421,8 @@ def publish(ctx, goal, task, repo):
     pull request with the owner's gh login (umwayi/goalpr.py, B4). Usage is checked first (64); the push and the pull request each check
     the kill switch, the state and the rules. A task branch behind origin/main first gets the repo's merge tool in its worktree
     (goalpush, G-0043 T-02); a tool exit other than 0 pushes nothing and opens no pull request, except that on exit 3 a conflict
-    where both sides only add lines is resolved and checked first (goalconflict, G-0069 T-02). A fixed task (the logbook holds
+    where both sides only add lines is resolved and checked first (goalconflict, G-0069 T-02). After the merge the task's test
+    files run (G-0087); a failure pushes nothing and makes the task a failed fix try (exit 2, or 3 at the cap). A fixed task (the logbook holds
     an earlier draft pull request of it, G-0056) pushes its branch as a fast-forward, does not wait for its own open pull request,
     reopens its own closed one and opens no new one; a different open pull request still gives Ask me first. Nothing is merged or
     marked ready."""
@@ -1486,6 +1496,7 @@ def publish(ctx, goal, task, repo):
     if word == "name":
         raise UsageError("goal publish: the goal id, the task id or the repo is not in its fixed shape")
     code, why = _PUBLISH.get(word, (NO, "the push was refused"))
+    why = why.replace("GOAL TASK", f"{goal} {task}")
     lead = rules.ASK if code == ASK else "No"
     ctx.warn(f"{lead}: goal {goal} task {task}: {why} ({word}). {PUBLISH_NO_PR}")
     return code

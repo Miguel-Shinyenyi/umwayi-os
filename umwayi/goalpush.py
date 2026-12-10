@@ -16,10 +16,15 @@ pull request. `merge_open` (G-0081) is the goal loop's way to bring a conflictin
      the task's own check and commits the merge. Any other exit than 0, and a conflict it does not resolve, stops here: no
      push. After it, the branch must still hold the reviewed tip and now hold `origin/main`, and the push sends the
      branch's new tip;
-  7. a logbook entry is written (no entry, no push), the push runs, and a second entry is written.
+  7. (G-0087) when step 6 merged, each test file under tests/ that the approved packet lists runs once in the worktree,
+     between two logbook entries (a file that the conflict check of step 6 already ran is not run again). The kill
+     switch is looked at before and after each one. A failure stops here: no push, and the task is `failed` with one
+     more failed fix try and the failing test ids for the fix loop (`needs owner`, `fix_cap`, when it is the last);
+  8. a logbook entry is written (no entry, no push), the push runs, and a second entry is written.
 
 The merge tool is started by `umwayi/goalrun.py` (`_merge_main`, through its one `_spawn`): the fixed argument list
-`MERGE_ARGV`, no shell, in the worktree. Its output is dropped.
+`MERGE_ARGV`, no shell, in the worktree. Its output is dropped. A test file is started by `goalrun._run_test`, the same
+way; only test ids are kept from its output.
 
 The push is a fixed argument list with no shell. It has no force option, and its one refspec is the reviewed commit and the
 task branch, so no `+` and no `main` can be in it. git runs through the one runner of `umwayi/goalgit.py`: a clean
@@ -31,11 +36,15 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import time
 
-from umwayi import goalconflict, goalgit as gg, goalpacket as gp, goalpublish, goalstate as gs, goalworktree, kill, logbook
+from umwayi import fsutil, goalconflict, goalfix, goalgit as gg, goallog, goalpacket as gp, goalpublish, goalstate as gs
+from umwayi import goalworktree, kill, logbook, taskqueue
 from umwayi.errors import UmwayiError
 
 ASK_FIRST = 3  # the merge tool's exit code for a conflict a command cannot judge (tools/merge_main.py)
+TEST_OK = (0, 5)  # unittest's exit codes for "passed" and "no tests ran" (Python 3.12 and later)
+_MODULE = re.compile(r"tests(?:\.[A-Za-z_][A-Za-z0-9_]{0,99}){1,10}")
 SOURCE = "umwayi goal publish"  # not "umwayi goal": those entries have the strict shapes of goalstate
 PUSHED = "pushed"
 _GOAL = re.compile(r"G-[0-9]{4,6}")
@@ -95,10 +104,12 @@ def _has_merge_tool(worktree: str) -> bool:
 
 
 def _merge_first(root, when: str, goal: str, task: str, branch: str, tip: str) -> tuple:
-    """Step 6. Returns (word, tip to push). Word None: go on and push that tip. Otherwise a refusal word and nothing was
-    pushed: `kill`, `worktree` (the task's worktree is missing, not clean or not at the reviewed tip), `unlogged`,
-    `merge_failed` (the tool did not exit 0), `merge_moved` (after it the branch lost the tip or still lacks origin/main),
-    and `conflict`, `conflict_no_check`, `conflict_check` (goalconflict, after the tool exited 3)."""
+    """Steps 6 and 7. Returns (word, tip to push). Word None: go on and push that tip. Otherwise a refusal word and
+    nothing was pushed: `kill`, `worktree` (the task's worktree is missing, not clean or not at the reviewed tip),
+    `unlogged`, `merge_failed` (the tool did not exit 0), `merge_moved` (after it the branch lost the tip or still lacks
+    origin/main), `conflict`, `conflict_no_check`, `conflict_check` (goalconflict, after the tool exited 3),
+    `tests_record` (the packet cannot be read, asked before the merge), and `tests_failed`, `tests_capped`,
+    `tests_unrecorded` (the task's tests failed after the merge)."""
     try:
         if not gg.branch_behind_origin(root, branch):
             return None, tip
@@ -113,11 +124,144 @@ def _merge_first(root, when: str, goal: str, task: str, branch: str, tip: str) -
         return "worktree", tip
     if not _has_merge_tool(path):
         return None, tip  # a repo without the tool pushes as before (as goalrun does)
-    word, _code = _run_merge(root, when, goal, task, path, tip)
+    listed = _listed_files(root, goal, task)
+    if listed is None:
+        return "tests_record", tip
+    word, code = _run_merge(root, when, goal, task, path, tip)
     if word is not None:
         return word, tip
     new = _merged_tip(root, branch, tip)
-    return ("merge_moved", tip) if new is None else (None, new)
+    if new is None:
+        return "merge_moved", tip
+    ran = set()  # a conflict check has run its modules on the merged tree already
+    if code == ASK_FIRST:
+        ran = {name for argv in goalconflict.task_checks(root, goal, task) for name in argv[4:]}
+    modules = [m for m in test_modules(path, listed) if m not in ran]
+    word, names = _run_tests(root, when, goal, task, path, modules)
+    if word == "tests_failed":
+        word = _fail_task(root, when, goal, task, branch, tip, new, names)
+    return (word, tip) if word is not None else (None, new)
+
+
+def _listed_files(root, goal: str, task: str):
+    """The `files` of the approved packet. Empty when there is no task file; None when it cannot be read or its hash does
+    not fit, so nothing is known about the tests."""
+    try:
+        if not os.path.lexists(gs.goal_dir(root, goal) / f"{task}.json"):
+            return ()
+        t = gs.read_task(root, goal, task)
+        packet = gp.packet_from_dict(t["packet"])
+    except (UmwayiError, ValueError):
+        return None
+    return packet.files if packet.sha256() == t["sha256"] else None
+
+
+def test_modules(worktree: str, files) -> list:
+    """The module names of the test files (`test*.py`, as unittest finds them) that `files` lists under tests/ and that
+    are in the worktree, each once. A name that ends with / is a folder and stands for every test file in it."""
+    found = []
+    for entry in files:
+        parts = [p for p in entry.split("/") if p not in ("", ".")]
+        if not parts or parts[0] != "tests" or ".." in parts:
+            continue
+        top = os.path.join(worktree, *parts)
+        if entry.endswith("/"):
+            paths = sorted(os.path.join(folder, name) for folder, _dirs, names in os.walk(top) for name in names)
+        else:
+            paths = [top]
+        for path in paths:
+            name = os.path.basename(path)
+            if not (name.startswith("test") and name.endswith(".py") and os.path.isfile(path)):
+                continue
+            module = os.path.relpath(path, worktree)[:-3].replace(os.sep, ".")
+            if _MODULE.fullmatch(module) and module not in found:
+                found.append(module)
+    return found
+
+
+def _test_tool(module: str, worktree: str, environ: dict) -> tuple:
+    """The one way this module starts a test file: goalrun's `_run_test`. A test replaces it."""
+    from umwayi import goalrun
+    return goalrun._run_test(module, worktree, environ)
+
+
+def _failed_ids(module: str, output: bytes) -> list:
+    """The ids of the failing tests of one module, from unittest's failure headers only. The module itself when none is
+    named (an import error, a crash, a time limit)."""
+    from umwayi import goalci  # late: goalci imports this module
+    return [n for n in goalci.test_names(output) if n.startswith(module + ".")] or [module]
+
+
+def _run_tests(root, when: str, goal: str, task: str, path: str, modules: list) -> tuple:
+    """Run each module once. Returns (word, failing ids). Word None: all passed. Else `kill`, `unlogged` or
+    `tests_failed`."""
+    if not modules:
+        return None, []
+    if kill.stopped(kill.state(root)):
+        return "kill", []
+    if not _log(root, when, goal, task, "task tests start", f"Test files to run: {len(modules)}.", "No push has run yet."):
+        return "unlogged", []
+    runs, failed, names, stopped = 0, 0, [], False
+    try:
+        for module in modules:
+            stopped = kill.stopped(kill.state(root))
+            if stopped:
+                break
+            runs += 1
+            code, output = _test_tool(module, path, _tool_environ())
+            if code not in TEST_OK:
+                failed += 1
+                names += [n for n in _failed_ids(module, output) if n not in names]
+        stopped = stopped or kill.stopped(kill.state(root))
+    finally:
+        recorded = _log(root, when, goal, task, "task tests ended", f"Test files run: {runs}. Failed: {failed}.",
+                        "No push has run yet.")
+    if stopped:
+        return "kill", []
+    if not recorded:
+        return "unlogged", []
+    return ("tests_failed", names[:goallog.MAX_CI_NAMES]) if failed else (None, [])
+
+
+def _fail_task(root, when: str, goal: str, task: str, branch: str, tip: str, new: str, names: list) -> str:
+    """Give the failure to the fix loop: one failed `fix_try` event, then `in review` to `failed` under the fix try mark,
+    with the merged tip (the next try works on it) and the test ids as the state event's error. The last try of the cap
+    goes to `needs owner` (`fix_cap`) instead, as a fix try does. Returns `tests_failed`, `tests_capped` or
+    `tests_unrecorded`."""
+    from umwayi import goalrun
+    for attempt in range(goalrun.LOCK_TRIES):
+        try:
+            with gs.lock(root):
+                return _record_failure(root, when, goal, task, branch, tip, new, names)
+        except gs.GoalLockBusy:
+            time.sleep(goalrun.LOCK_WAIT_S)
+        except (UmwayiError, OSError, ValueError):
+            break
+    return "tests_unrecorded"
+
+
+def _record_failure(root, when: str, goal: str, task: str, branch: str, tip: str, new: str, names: list) -> str:
+    if _in_review(root, goal, task, branch) != tip or gs.read_task(root, goal, task)["state"] != "in review":
+        return "tests_unrecorded"
+    now = int(time.time())
+    path = gs.events_path(root, goal, task)
+    data = fsutil.read_regular(path, goallog.MAX_LOG + goallog.MAX_LINE + 1) if path.exists() else b""
+    try_n = goalfix.try_count(goallog.read(data)[0])
+    goallog.Writer(path, lambda: now).open().append(goalfix.FIX_TRY_KIND, {"try_n": try_n, "result": "failed"})
+    capped = try_n >= goalfix.MAX_TRIES
+    state, reason = gp.reason_for(goalfix.CAP_CAUSE if capped else "check_failed")
+    advice = (f"Goal {goal} task {task}: {goalfix.MAX_TRIES} fix tries failed, so umwayi tries no more. Read the task and "
+              "its branch, then decide. Answering this queue item starts nothing.") if capped else None
+    gs.change_state(root, goal, task, state, reason, when=when, now=now, branch=branch, tip=new, fix_try=True,
+                    facts=[("cause", {"word": goalfix.CAP_CAUSE if capped else "check_failed"})], not_done="nodiff",
+                    error=goallog.publish_line(names), recommendation=advice)
+    if not capped:
+        return "tests_failed"
+    try:
+        taskqueue.add_gap(root, goal, task, goalfix.CAP_CAUSE, when)  # G-0053: the third failed try names its gap
+    except (UmwayiError, OSError):
+        pass  # the task has ended; the row is a reminder only
+    return "tests_capped"
 
 
 def _run_merge(root, when: str, goal: str, task: str, path: str, tip: str) -> tuple:
@@ -240,7 +384,8 @@ def push(root, goal: str, task: str, repo: str, *, when: str) -> str:
     and that both entries record.
 
     Nothing was pushed: `kill`, `name`, `state`, `moved`, `origin`, `no`, `ask`, `unlogged`, `worktree`,
-    `merge_failed`, `merge_moved`, `conflict`, `conflict_no_check`, `conflict_check`.
+    `merge_failed`, `merge_moved`, `conflict`, `conflict_no_check`, `conflict_check`, `tests_record`, `tests_failed`,
+    `tests_capped`, `tests_unrecorded`.
     The push ran: `failed` (git did not report success), `unrecorded` (the entry after it could not be written, whatever
     git said)."""
     switch = kill.state(root)

@@ -20,6 +20,19 @@ The first goal to reach review on a real GitHub remote (G-0016) showed that `goa
 - **The `gh` account matters.** `goalpr.py` starts `gh` with the owner's login. On the owner's Mac two GitHub accounts are signed in to `gh`, and the active one is not the owner of the umwayi-os repo; that account was refused a push to it on 2026-12-08.
 - **Built (owner, in chat, 2026-12-08: create the credential helper):** the push gets one fixed credential route and nothing else: `-c credential.helper=` (clears any other) then `-c credential.helper=!GH auth git-credential`, where GH is the absolute path of `gh`, and the git environment gains only `HOME` (so `gh` finds its own config). umwayi still never reads, copies or logs a token: `gh` hands it to git directly. Which account `gh` uses is the owner's setting (Q-p4).
 
+### The task's tests after main is merged (G-0087)
+
+When `goal publish` merges main into the task branch, it runs the task's own tests on the merged tree before it pushes (`umwayi/goalpush.py`). A branch that already holds `origin/main`, or a repo with no merge tool, gets no merge and no run.
+
+- **What runs:** each `test*.py` file under `tests/` that the approved packet lists, once, as `python3 -B -m unittest MODULE` in the task's worktree. A listed folder stands for every test file in it. A file that the conflict check already ran is not run again. Other listed files run nothing.
+- **Pass, or no test file listed:** the merged tip is pushed as before.
+- **Fail:** nothing is pushed, no pull request is opened or reopened, and publish exits 2. The task goes from `in review` to `failed` under the fix try mark, with one failed `fix_try` event and the merged tip as its tip. `umwayi goal fix G T --run` starts the next try. When it is the third failed try, the task goes to `needs owner` (`fix_cap`) and publish exits 3.
+- **What is kept:** the `Failure:` line of the fix packet reads `Publish tests failed: tests.test_x.Class.test_y, ...`, at most 10 ids. Only ids from unittest failure headers are kept, or the module name when none is named. No other test output is stored or printed.
+- **Kill switch:** looked at before and after each test file. On means no further run, no push and no change of the task.
+- **Task file:** one that cannot be read, or does not fit its hash, stops publish before the merge.
+
+Test: `tests/test_goalpublish_tests.py`.
+
 ### Options
 
 1. **The supervisor publishes after the guide accepts.** When a task reaches `in review` (builder done, tester passed, guide check `accept`), umwayi pushes the branch `umwayi/G-T` (never `main`) and opens a draft pull request whose text is built from the goal report and the story files (counts only, no helper output). A new rules action `goal_publish` (with `goal`, `task`, `repo`, `branch`) is asked first; no rule means Ask me first, so nothing is published until the owner writes a Yes rule for that repo. Credentials: umwayi uses the owner's own `gh` login and never reads or stores a token.
