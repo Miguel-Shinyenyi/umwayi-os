@@ -2509,3 +2509,13 @@ A new `umwayi goal` command changes `ui/src/data/cli-map.json`, which changes `u
 ### 369. The Failure line lives only in the event log
 
 The checker error line of an invalid part file is kept in the task's state event, not in the logbook entry or the task file. A state event that the repair writes again from the logbook has no error line, so `goal fix` then shows no Failure line. An umwayi from before this change skips a state event that has the new key as a bad line.
+
+## Goal loop over every goal (G-0076)
+
+### 371. A halted goal still takes the ready slot, and a stopped goal does not count in the exit code of loop all
+
+- A task in review of a halted goal that has no draft pull request still counts as the one ready task. Until it is published,
+  no goal starts anything. With no GitHub origin it holds the loop until the owner merges it.
+- `goal loop all` leaves out stopped goals. A goal that was stopped by its budget while the loop ran does not make the loop
+  exit 2, even though one of its tasks did not finish.
+- `docs/goals.md` does not describe `goal loop all`.
