@@ -2570,3 +2570,15 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 - The fetch of `origin/main` leaves the local `main` behind it. The next task start is then refused as `stale` until the owner updates `main`.
 - The worktree made for the merge stays until the pull request is merged. It counts toward the cap of eight.
 - The merge tool does its own fetch with no credential helper. On a repo that needs a sign-in to fetch, the tool fails and the owner is asked.
+
+## Goal loop
+
+### 377. The update of main by the goal loop has gaps
+
+- A root with any changed or untracked file is never updated. This includes a tracked `rules.yaml` that was replaced by the goal root's own rules.
+- The running loop keeps the code it already loaded. After a fast-forward that changes umwayi itself, the loop mixes old and new code until it is restarted. The helpers it starts use the new files.
+- The fast-forward has the 20 second limit of every git list. A merge that is cut off can leave a half written tree or an index lock for the owner to clear.
+- The update asks no rule and writes no logbook entry. The only record is the line the loop prints.
+- It runs only when a task is about to start. A loop that waits for a merge does not fetch.
+- git's own error text is dropped, so a refused fetch does not say whether the network, the sign-in or the history was the cause.
+- The new test file has no row in `tools/ci_map.json`, because this task may not change the tools folder. `tests/test_ci_map.py` is expected to fail until `python -m tools.ci_map update` is run.

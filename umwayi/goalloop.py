@@ -17,7 +17,8 @@ The loop repeats passes until it is stopped. Each pass does these steps, in this
   7. (G-0077, `umwayi/goalci.py`) read the CI of the one open published pull request: rerun a failed shard once, then
      note a flake, or start a fix try on that task's branch (then the pass ends here);
   8. run the next runnable task: the same pick, budget check and run as the refill of `goal run`, when no task beyond the
-     open pull request is ready.
+     open pull request is ready. Before it starts (G-0084, `umwayi/goalsync.py`) the root's clean `main` is
+     fast-forwarded to a freshly fetched `origin/main`, or one line says why not; after a move the guard runs again.
 
 Waiting happens only for the owner: for an answer at a gate, or for a merge while a task in review is ready and unpublished.
 A wait is `wait_s` seconds, in slices of one second that look for a stop, so a stop or the kill switch ends the loop within
@@ -25,7 +26,7 @@ one second of the wait and within the next pass otherwise. Nothing is slept betw
 
 What it never does: merge a pull request, mark one ready, or push by itself (a push stays with `goal.auto_publish` and
 `goalpush.merge_open`, both under the `goal_publish` rule). It starts no process of its own; `goalrun` starts the helpers
-and repo tools, `goalgit` and `goalpush` start git and `goalpr` starts `gh`.
+and repo tools, `goalgit`, `goalsync` and `goalpush` start git and `goalpr` starts `gh`.
 
 Exit codes, never 1: 0 the loop was stopped (the goal stopped, Ctrl-C) or the goal is done (every task merged); 2 a task
 failed or was stopped, a record could not be read or written, or the goal has no approved plan; 3 Ask me first (the kill
@@ -45,7 +46,7 @@ import shutil
 import sys
 import time
 
-from umwayi import fsutil, goal as gl, goalci, goallog, goalpr, goalpush, goalrun as gr, goalstate as gs, guidance
+from umwayi import fsutil, goal as gl, goalci, goallog, goalpr, goalpush, goalrun as gr, goalstate as gs, goalsync, guidance
 from umwayi import kill, rules, taskqueue
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
@@ -376,6 +377,10 @@ def _pass(ctx, goal, st):
         st.note(ctx, "Loop: no task can start now. Waiting for a merge.")
         return None
     picked_goal, task = pick
+    taken = goalsync.take_main(ctx.root)
+    st.note(ctx, f"Loop: before goal {picked_goal} task {task}, {taken.line}")
+    if taken.moved:
+        gl._guard(ctx)  # the update may have changed a file the guard pins
     ctx.say(f"Loop: goal {picked_goal} task {task} starts next.")
     try:
         o = gl._run_one(ctx, picked_goal)
