@@ -11,7 +11,9 @@ The loop repeats passes until it is stopped. Each pass does these steps, in this
      `goal_publish` rule; while a pull request is open (or the list cannot be read) nothing is pushed and one line says so;
   5. the end check: a task that failed or was stopped, or a goal whose every task is merged, ends the loop;
   6. the owner gate: a task that needs the owner starts no work; the loop prints which goal and task wait and waits;
-  7. run the next runnable task: the same pick, budget check and run as the refill of `goal run`, when no task beyond the
+  7. (G-0077, `umwayi/goalci.py`) read the CI of the one open published pull request: rerun a failed shard once, then
+     note a flake, or start a fix try on that task's branch (then the pass ends here);
+  8. run the next runnable task: the same pick, budget check and run as the refill of `goal run`, when no task beyond the
      open pull request is ready.
 
 Waiting happens only for the owner: for an answer at a gate, or for a merge while a task in review is ready and unpublished.
@@ -19,7 +21,7 @@ A wait is `wait_s` seconds, in slices of one second that look for a stop, so a s
 one second of the wait and within the next pass otherwise. Nothing is slept between two passes that did work.
 
 What it never does: merge, mark a pull request ready, or push by itself (the push stays with `goal.auto_publish` under the
-rules). It starts no process of its own; `goalrun` starts the helpers and `goalgit` asks git.
+rules). It starts no process of its own; `goalrun` starts the helpers, `goalgit` asks git and `goalpr` starts `gh`.
 
 Exit codes, never 1: 0 the loop was stopped (the goal stopped, Ctrl-C) or the goal is done (every task merged); 2 a task
 failed or was stopped, a record could not be read or written, or the goal has no approved plan; 3 Ask me first (the kill
@@ -38,7 +40,7 @@ import dataclasses
 import sys
 import time
 
-from umwayi import goal as gl, goalpr, goalpush, goalrun as gr, goalstate as gs, guidance, kill, rules
+from umwayi import goal as gl, goalci, goalpr, goalpush, goalrun as gr, goalstate as gs, guidance, kill, rules
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK = gl.OK, gl.NO, gl.ASK
@@ -60,6 +62,7 @@ class _State:
 
     def __init__(self):
         self.skipped = set()
+        self.held = set()  # G-0077: reruns and CI fix tries that were refused, not asked again by this loop
         self.prev = []
         self.now = []
         self.idle = False
@@ -284,6 +287,8 @@ def _pass(ctx, goal, st):
         for line in gate:
             st.note(ctx, line)
         return None
+    if goalci.step(ctx, lambda line: st.note(ctx, line), st.held):
+        return None  # a fix try ran: the next pass looks at how it ended
     if gl._ready_count(ctx) >= 1:
         st.idle = True
         st.note(ctx, "Loop: a task in review is ready and not published. Nothing more starts until it is published and merged.")

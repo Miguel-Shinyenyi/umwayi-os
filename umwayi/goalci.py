@@ -1,0 +1,366 @@
+"""G-0077: the goal loop reads the CI of its one open published pull request.
+
+`step(ctx, say, held)` does at most one thing per call:
+
+  1. it finds the one open pull request that umwayi opened (the logbook says so) for a task in review. With no such task
+     nothing is asked of GitHub; with none or more than one such pull request open nothing is read;
+  2. it reads that pull request's head and the workflow runs of that exact commit. A run that is still going, runs that
+     passed, or an answer that cannot be read change nothing;
+  3. the first time a test shard failed for that commit, it asks GitHub to rerun the failed jobs, once. This is the only
+     call here that is not a read. It is behind the `goal_publish` rule, as the reopen of a pull request is;
+  4. a rerun that passes is noted as a flake;
+  5. a rerun with a failed shard again starts one fix try on the task's own branch (`goalrun.run_fix_try`), with the
+     names of the failing tests in its Failure line.
+
+What was done is kept as `ci` events in the task's event log, so a later pass and a restarted loop do not do it again.
+From the run log only names that match the fixed shape of a test id are kept, never other text. Nothing here merges,
+pushes, marks a pull request ready or writes to GitHub beyond the rerun.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+
+from umwayi import fsutil, goal as gl, goallog, goalpacket as gp, goalpr, goalpublish, goalpush, goalrun as gr
+from umwayi import goalstate as gs, kill, logbook
+from umwayi.errors import UmwayiError
+
+SOURCE = "umwayi goal ci"  # not "umwayi goal": those entries have the strict shapes of goalstate
+MAX_LOG_BYTES = 8 * 1024 * 1024
+_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
+_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+_SHARD = re.compile(r"test \([0-9]+\.[0-9]+, shard [0-9]+/[0-9]+\)")
+_STAMP = re.compile(r"^﻿?[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z ?")
+_RULE = "=" * 70  # the line unittest prints above each failure
+_HEADER = re.compile(r"(?:FAIL|ERROR): (test[A-Za-z0-9_]{0,99}|setUpClass|tearDownClass|setUpModule|tearDownModule) "
+                     r"\((tests(?:\.[A-Za-z_][A-Za-z0-9_]{0,99}){1,8})\)(?: [\[(<].*)?")
+
+
+# ----------------------------------------------------------------------------------------------- GitHub
+
+
+def _id(v):
+    return isinstance(v, int) and not isinstance(v, bool) and 0 < v < 2 ** 53
+
+
+def _argv(gh, repo, *words):
+    """`gh WORDS --repo REPO`. Pure. A gh path or a repo outside its shape is a ValueError."""
+    if not (isinstance(gh, str) and gh.startswith("/")):
+        raise ValueError("bad gh")
+    if not (isinstance(repo, str) and _REPO.fullmatch(repo)):
+        raise ValueError("bad repo")
+    return [gh, *words, "--repo", repo]
+
+
+def head_argv(gh, repo, number):
+    """Reads the state and the head of one pull request."""
+    if not _id(number):
+        raise ValueError("bad number")
+    return _argv(gh, repo, "pr", "view", str(number), "--json", "state,headRefName,headRefOid")
+
+
+def runs_argv(gh, repo, sha):
+    """Reads the workflow runs of one commit."""
+    if not (isinstance(sha, str) and _SHA.fullmatch(sha)):
+        raise ValueError("bad commit")
+    return _argv(gh, repo, "run", "list", "--commit", sha, "--limit", "30", "--json",
+                 "databaseId,headSha,status,conclusion,attempt,workflowName")
+
+
+def jobs_argv(gh, repo, run):
+    """Reads the jobs of one workflow run (its latest attempt)."""
+    if not _id(run):
+        raise ValueError("bad run")
+    return _argv(gh, repo, "run", "view", str(run), "--json", "jobs")
+
+
+def log_argv(gh, repo, job):
+    """Reads the log of the failed steps of one job."""
+    if not _id(job):
+        raise ValueError("bad job")
+    return _argv(gh, repo, "run", "view", "--job", str(job), "--log-failed")
+
+
+def rerun_argv(gh, repo, run):
+    """The one call that is not a read: rerun the failed jobs of one workflow run."""
+    if not _id(run):
+        raise ValueError("bad run")
+    return _argv(gh, repo, "run", "rerun", str(run), "--failed")
+
+
+def _ask(argv):
+    """The output of one gh call as bytes, or None when it failed."""
+    code, out = goalpr._gh(argv)
+    return out if code == 0 else None
+
+
+def _json(argv):
+    out = _ask(argv)
+    try:
+        return None if out is None else json.loads(out.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return None
+
+
+def read_head(gh, repo, number, branch):
+    """The head commit of the pull request when it is open and its head is the task branch, else None."""
+    d = _json(head_argv(gh, repo, number))
+    if not (isinstance(d, dict) and d.get("state") == "OPEN" and d.get("headRefName") == branch):
+        return None
+    sha = d.get("headRefOid")
+    return sha if isinstance(sha, str) and _SHA.fullmatch(sha) else None
+
+
+def read_runs(gh, repo, sha):
+    """The newest run of each workflow of the commit, newest first, without skipped runs (a draft pull request leaves
+    those), or None when the answer cannot be read."""
+    d = _json(runs_argv(gh, repo, sha))
+    if not isinstance(d, list):
+        return None
+    for r in d:
+        if not (isinstance(r, dict) and _id(r.get("databaseId")) and _id(r.get("attempt")) and r.get("headSha") == sha
+                and isinstance(r.get("status"), str) and isinstance(r.get("workflowName"), str)):
+            return None
+    newest = {}
+    for r in sorted(d, key=lambda r: r["databaseId"]):
+        if r.get("conclusion") != "skipped":
+            newest[r["workflowName"]] = r
+    return sorted(newest.values(), key=lambda r: -r["databaseId"])
+
+
+def failed_shards(gh, repo, run):
+    """The ids of the failed test shard jobs of one run, or None when the answer cannot be read."""
+    d = _json(jobs_argv(gh, repo, run))
+    jobs = d.get("jobs") if isinstance(d, dict) else None
+    if not isinstance(jobs, list) or not all(isinstance(j, dict) and isinstance(j.get("name"), str)
+                                             and _id(j.get("databaseId")) for j in jobs):
+        return None
+    return [j["databaseId"] for j in jobs if j.get("conclusion") == "failure" and _SHARD.fullmatch(j["name"])]
+
+
+def test_names(log):
+    """The ids of the failing tests in a job log, each once, in order, at most `goallog.MAX_CI_NAMES`. Only the header
+    line that unittest prints under its line of `=` counts, and only its test id is kept."""
+    out, above = [], ""
+    for line in log[-MAX_LOG_BYTES:].decode("utf-8", "replace").split("\n"):
+        text = _STAMP.sub("", line.split("\t", 2)[-1].rstrip("\r"))
+        m = _HEADER.fullmatch(text) if above == _RULE else None
+        above = text
+        if m:
+            name, where = m.group(1), m.group(2)
+            full = where if where.endswith("." + name) else f"{where}.{name}"
+            if goallog.ci_name(full) and full not in out and len(out) < goallog.MAX_CI_NAMES:
+                out.append(full)
+    return out
+
+
+# ----------------------------------------------------------------------------------------------- the records
+
+
+def _published(ctx):
+    """[(goal, task, number, branch)] of the tasks in review, of goals that are not stopped, with a pull request that the
+    logbook says umwayi opened. Reads the logbook only."""
+    try:
+        views = gs.view(ctx.root)
+    except UmwayiError:
+        return []
+    out = []
+    for goal in sorted(views):
+        if views[goal].stopped:
+            continue
+        for task, tv in sorted(views[goal].tasks.items()):
+            if tv.state != "in review" or tv.branch != gp.branch_name(goal, task):
+                continue
+            number = goalpr.own_number(ctx.root, goal, task)
+            if number:
+                out.append((goal, task, number, tv.branch))
+    return out
+
+
+def _done(ctx, goal, task, head):
+    """The `ci` events of one head commit, or None when the event log cannot be read."""
+    path = gs.events_path(ctx.root, goal, task)
+    try:
+        data = fsutil.read_regular(path, goallog.MAX_LOG + goallog.MAX_LINE + 1) if path.exists() else b""
+    except OSError:
+        return None
+    return [e["data"] for e in goallog.read(data)[0] if e["kind"] == goallog.CI_KIND and e["data"]["head"] == head]
+
+
+def _record(ctx, goal, task, step, pr, head, run, attempt, names=()):
+    """One `ci` event, under the goal lock. A failed write raises, so nothing is done that is not recorded."""
+    with gs.lock(ctx.root):
+        goallog.Writer(gs.events_path(ctx.root, goal, task), lambda: ctx.now).open().append(
+            goallog.CI_KIND, {"step": step, "pr": pr, "head": head, "run": run, "attempt": attempt, "names": list(names)})
+
+
+def _log(ctx, goal, task, what, counts, not_done="Nothing was merged or pushed."):
+    try:
+        logbook.append(ctx.root, logbook.Entry(ctx.when, SOURCE, f"Goal {goal} task {task}: {what}", counts, not_done))
+    except (UmwayiError, OSError):
+        return False
+    return True
+
+
+# ----------------------------------------------------------------------------------------------- the step
+
+
+def _killed(ctx):
+    return kill.stopped(kill.state(ctx.root))
+
+
+def step(ctx, say, held):
+    """One look at the CI. Returns True when a fix try ran, so the loop starts its next pass at once. `say` prints a
+    line for the owner; `held` is a set the loop keeps, so a refused rerun or fix try is not asked for again until the
+    loop is started again."""
+    try:
+        return _step(ctx, say, held)
+    except gs.GoalLockBusy:
+        say("CI waits: another umwayi goal command holds a goal lock.")
+    except (goallog.LogWriteFailed, OSError):
+        say("CI waits: a record could not be written or read, so nothing more was done.")
+    return False
+
+
+def _step(ctx, say, held):
+    if _killed(ctx):
+        return False
+    try:
+        repo = goalpush.origin_repo(ctx.root)
+    except UmwayiError:
+        return False
+    mine = _published(ctx) if repo else []
+    if not mine:
+        return False
+    gh = shutil.which("gh")
+    open_now = goalpr.open_numbers(repo)
+    if not gh or not gh.startswith("/") or open_now is None:
+        say(f"CI waits: the open pull requests of {repo} could not be read.")
+        return False
+    mine = [m for m in mine if m[2] in open_now]
+    if len(mine) != 1:
+        return False
+    goal, task, number, branch = mine[0]
+    head = read_head(gh, repo, number, branch)
+    if head is None:
+        say(f"CI waits: the head of pull request #{number} could not be read.")
+        return False
+    if gr.GIT.branch_tip(ctx.root, branch) != head:
+        say(f"CI waits: pull request #{number} does not have the tip of {branch}. Publish it with: umwayi goal publish "
+            f"{goal} {task} --repo {repo}")
+        return False
+    done = _done(ctx, goal, task, head)
+    if done is None:
+        say(f"CI waits: the event log of goal {goal} task {task} cannot be read.")
+        return False
+    steps = [d["step"] for d in done]
+    # `unstarted` takes back the one `fix` before it: that try was refused before it began
+    if "flake" in steps or "no_names" in steps or steps.count("fix") > steps.count("unstarted"):
+        return False
+    rerun = next((d for d in done if d["step"] == "rerun"), None)
+    runs = read_runs(gh, repo, head)
+    if not runs or any(r["status"] != "completed" for r in runs):
+        return False
+    again = None  # the run of the rerun, once GitHub shows its new attempt
+    if rerun is not None:
+        again = next((r for r in runs if r["databaseId"] == rerun["run"]), None)
+        if again is not None and again["attempt"] <= rerun["attempt"]:
+            say(f"CI waits: the rerun of pull request #{number} has no result yet.")
+            return False
+        if again is None and runs[0]["databaseId"] < rerun["run"]:
+            return False
+    failed = [r for r in runs if r.get("conclusion") == "failure"]
+    if not failed:
+        if rerun is not None and all(r.get("conclusion") == "success" for r in runs):
+            seen = again or runs[0]
+            _record(ctx, goal, task, "flake", number, head, seen["databaseId"], seen["attempt"])
+            _log(ctx, goal, task, "CI flake noted", f"Failed test shards that passed on the rerun, pull request {number}.")
+            say(f"CI: the rerun of pull request #{number} passed, so the failure was a flake. No fix try.")
+        return False
+    run, jobs = None, []
+    for r in failed:
+        jobs = failed_shards(gh, repo, r["databaseId"])
+        if jobs is None:
+            say(f"CI waits: the jobs of pull request #{number} could not be read.")
+            return False
+        if jobs:
+            run = r
+            break
+    if run is None:
+        say(f"CI: pull request #{number} failed outside the test shards. That is for you; nothing is rerun.")
+        return False
+    if rerun is None:
+        _rerun(ctx, say, held, gh, repo, goal, task, number, branch, head, run)
+        return False
+    return _second_failure(ctx, say, held, gh, repo, goal, task, number, branch, head, run, jobs)
+
+
+def _rerun(ctx, say, held, gh, repo, goal, task, number, branch, head, run):
+    key = ("rerun", goal, task, head)
+    if key in held:
+        return
+    answer = goalpublish.decide(ctx.root, goalpublish.action(goal, task, repo, branch), ctx.when,
+                                kill_state=kill.state(ctx.root))
+    if answer != "yes":
+        held.add(key)
+        say(f"CI: a shard of pull request #{number} failed, but the goal_publish rule did not say Yes ({answer}), so "
+            "nothing was rerun.")
+        return
+    if not _log(ctx, goal, task, "CI rerun attempt starts", f"Runs to rerun: 1, pull request {number}."):
+        say("CI: the logbook could not be written, so nothing was rerun.")
+        return
+    _record(ctx, goal, task, "rerun", number, head, run["databaseId"], run["attempt"])  # first: never a second rerun
+    ran, done = 0, 0
+    try:
+        if not _killed(ctx):
+            ran = 1
+            done = 1 if _ask(rerun_argv(gh, repo, run["databaseId"])) is not None else 0
+    finally:
+        _log(ctx, goal, task, "CI rerun attempt ended", f"Reruns asked for: {ran}. Accepted: {done}.")
+    if done:
+        say(f"CI: a shard of pull request #{number} failed. Its failed jobs are rerun once.")
+    else:
+        say(f"CI: the rerun of pull request #{number} was not accepted. It is not tried again; rerun it yourself.")
+
+
+def _second_failure(ctx, say, held, gh, repo, goal, task, number, branch, head, run, jobs):
+    key = ("fix", goal, task, head)
+    if key in held:
+        return False
+    names = []
+    for job in jobs:
+        log = _ask(log_argv(gh, repo, job))
+        if log is None:
+            say(f"CI waits: the run log of pull request #{number} could not be read.")
+            return False
+        names += [n for n in test_names(log) if n not in names]
+    names = names[:goallog.MAX_CI_NAMES]
+    if not names:
+        _record(ctx, goal, task, "no_names", number, head, run["databaseId"], run["attempt"])
+        _log(ctx, goal, task, "CI failed twice with no test name", f"Fix tries started: 0, pull request {number}.")
+        say(f"CI: pull request #{number} failed twice and its log names no failing test. That is for you; no fix try.")
+        return False
+    with gr.run_lock(ctx.root):  # as `goal fix --run`: no second child on this root
+        with gs.lock(ctx.root):
+            gl._tamper_check(ctx)
+            gl._housekeeping(ctx, holding=True, supervisor=True)
+            t = gs.read_task(ctx.root, goal, task)
+        if _killed(ctx) or t["state"] != "in review" or gs.read_goal(ctx.root, goal)["stopped"]:
+            return False
+        if not _log(ctx, goal, task, "CI fix try asked for", f"Failing test names: {len(names)}, pull request {number}."):
+            say("CI: the logbook could not be written, so no fix try was started.")
+            return False
+        _record(ctx, goal, task, "fix", number, head, run["databaseId"], run["attempt"], names)
+        say(f"CI: pull request #{number} failed twice. A fix try of goal {goal} task {task} starts.")
+        o = gr.run_fix_try(ctx.env(), goal, task, ci_head=head)
+        started = gs.read_task(ctx.root, goal, task)["seq"] != t["seq"]
+        if not started:
+            held.add(key)
+            _record(ctx, goal, task, "unstarted", number, head, run["databaseId"], run["attempt"])
+    if not started:
+        say(f"CI: no fix try of goal {goal} task {task} started ({o.word or 'refused'}). A restarted loop asks again.")
+        return False
+    say(f"CI: the fix try of goal {goal} task {task} ended as {o.state or 'unknown'} ({o.word or 'unknown'}).")
+    return True

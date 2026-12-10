@@ -15,7 +15,8 @@ try 1. A task with MAX_TRIES failed tries is refused with the cause `fix_cap`.
 
 The fix part holds the try number, the state and the reason word of the task, its branch and tip, and the numbers of
 the checks the tester called fail or unclear in its last run. When the last state event holds the checker's error line
-of an invalid part file, it holds that line as `failure`. Never log text, a diff, evidence or helper output.
+of an invalid part file, it holds that line as `failure`. When the goal loop recorded failing tests of the pull request's
+CI (G-0077), it holds their ids as `names` and in the `failure` line. Never log text, a diff, evidence or helper output.
 """
 
 from __future__ import annotations
@@ -102,6 +103,23 @@ def last_failure(events):
     return line if goallog.error_line(line) else None
 
 
+def ci_failure(events):
+    """G-0077: the failing test ids of the pull request's CI that still wait for a fix, or []. They come from the last
+    `ci` fix event; a try that passed, or one that was refused before it began, takes them away."""
+    names = []
+    for e in events or ():
+        if not isinstance(e, dict) or not isinstance(e.get("data"), dict):
+            continue
+        kind, data = e.get("kind"), e["data"]
+        if kind == goallog.CI_KIND and data.get("step") == "fix" and goallog.ci_line(data.get("names")):
+            names = list(data["names"])
+        elif kind == goallog.CI_KIND and data.get("step") == "unstarted":
+            names = []
+        elif kind == FIX_TRY_KIND and data.get("result") == "passed":
+            names = []
+    return names
+
+
 def fix_packet(goal, record, events=(), try_n=COUNTED):
     """The fix packet of a failed, needs-owner or in-review task: {"packet": ..., "fix": ...}. Pure.
 
@@ -140,9 +158,15 @@ def fix_packet(goal, record, events=(), try_n=COUNTED):
         d["goal"] = fix_sentence(goal, original.id)
     packet = gp.packet_from_dict(d).to_dict()
     fix = {"try_n": try_n, "state": state, "reason": reason, "branch": branch, "tip": tip, "checks": checks}
+    names = ci_failure(events)
+    if names:
+        fix["names"] = names
     if not checks:
-        fix["finish"] = FINISH_TEXT
-    failure = last_failure(events)
+        if names:
+            fix["ci"] = True  # the checks passed; what failed is the CI of the pull request
+        else:
+            fix["finish"] = FINISH_TEXT
+    failure = last_failure(events) or goallog.ci_line(names)
     if failure:
         fix["failure"] = failure
     return {"packet": packet, "fix": fix}
