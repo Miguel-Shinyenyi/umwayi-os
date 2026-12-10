@@ -1711,7 +1711,13 @@ class _Run:
                  ("spent", {"a": str(self.spent_total()), "b": str(int(self.packet.budget_uu))})]
         self.record_provenance()
         self.move("in review", "checked", branch=self.branch, tip=self.tip, facts=facts, not_done="nodiff")
+        self.release_worktree()
         return Outcome(0, "in review", "checked", "in_review")
+
+    def release_worktree(self):
+        """G-0061 T-02: the task ended clean, so its worktree is removed (no force, the branch stays). A tree with a change
+        stays. It writes no event: the event log takes none after the move to `in review`."""
+        cleanup_ended(self.env, self.goal, self.task)
 
     def record_provenance(self):
         """W49: when the owner turned records on (`umwayi.json`: "provenance": {"record": true}), the record of the task is made
@@ -2202,6 +2208,7 @@ class _FixRun(_Run):
         self.try_done = True
         self.record_event(gf.FIX_TRY_KIND, {"try_n": self.try_n, "result": "passed"})
         self.move("in review", "checked", branch=self.branch, tip=self.tip, facts=facts, not_done="nodiff")
+        self.release_worktree()
         return Outcome(0, "in review", "checked", "in_review")
 
 
@@ -2496,6 +2503,16 @@ def observe_merges(env, goal):
     return moved
 
 
+def observe_all_merges(env, goal):
+    """G-0061. `observe_merges` for every goal under the root, not only `goal`: the run's own goal first, then the others in
+    their order. A merged task of any goal is recorded once. Returns a list of (goal, task) moved."""
+    goals = [goal] + [g for g in gs.list_goals(env.root) if g != goal]
+    moved = []
+    for g in goals:
+        moved += [(g, task) for task in observe_merges(env, g)]
+    return moved
+
+
 def declared_merge_problem(env, sha):
     """None, or a fixed word why the owner's `merged --commit SHA` is refused (W9.R17.3): the commit must exist and be on
     the local `main`. The command checks the terminal."""
@@ -2525,6 +2542,19 @@ def cleanup_merged(env, goal, task, how):
     except (UmwayiError, ValueError):
         env.out(RECORD_FAILED)
     return "removed"
+
+
+def cleanup_ended(env, goal, task):
+    """G-0061 T-02: a task that ended clean (`in review` at its reviewed tip, or `merged`) gives its worktree back at once:
+    `goalgit.remove_after_ended`, `git worktree remove PATH` without force. A tree with a change, a failed or stopped task,
+    or git refusing leaves it. The branch is never deleted. It writes nothing itself. Returns `removed`, `kept` or `none`."""
+    try:
+        done = gg.remove_after_ended(env.root, goal, task)
+    except (UmwayiError, ValueError):
+        return "kept"
+    if done.why == "gone":
+        return "none"
+    return "removed" if done.removed else "kept"
 
 
 def sweep_unused(env):
@@ -2624,7 +2654,7 @@ def _pick_task(env, goal):
         if kill.stopped(kill.state(env.root)):
             kill_all(env)
             return Outcome(3, "", "kill", "kill_switch")
-        observe_merges(env, goal)
+        observe_all_merges(env, goal)
         g = gs.read_goal(env.root, goal)
         if not g["approved"] or g["stopped"]:
             return Outcome(2, "stopped" if g["stopped"] else "plan", g["stopped"] or "", "not_runnable")

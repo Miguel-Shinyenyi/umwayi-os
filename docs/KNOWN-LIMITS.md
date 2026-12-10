@@ -2510,9 +2510,28 @@ A new `umwayi goal` command changes `ui/src/data/cli-map.json`, which changes `u
 
 The checker error line of an invalid part file is kept in the task's state event, not in the logbook entry or the task file. A state event that the repair writes again from the logbook has no error line, so `goal fix` then shows no Failure line. An umwayi from before this change skips a state event that has the new key as a bad line.
 
+## Tests on a case insensitive filesystem
+
+### 371. Case only file name cases are not tested on a default Mac
+
+`test_ids_that_differ_only_in_case_are_two_parts_for_one_task` in `tests/goal/test_docs_parts.py` is skipped when
+the temporary folder is case insensitive. The refusal of two such parts is then not tested on that machine.
+
+`test_source_is_a_private_path` in `tests/test_archive.py` writes `secret.md` and `Secret.md`. On such a folder the
+second write replaces the first file, so the two names are not tested as two files there.
+
+## Worktree cleanup (G-0061)
+
+### 372. A task in review has no worktree, and other tests were not run
+
+A task that reaches review clean now has its worktree removed at once. Two things follow.
+
+- The builder's files are only on the task branch until a fix try makes the worktree again. A tester or the owner who looks for the folder finds none.
+- Only the two test files of this task were run. Other tests that may assume a worktree for a task in review (for example report, status, whole system and publish tests) were not run and may need the same update.
+
 ## Goal loop over every goal (G-0076)
 
-### 371. A halted goal still takes the ready slot, and a stopped goal does not count in the exit code of loop all
+### 373. A halted goal still takes the ready slot, and a stopped goal does not count in the exit code of loop all
 
 - A task in review of a halted goal that has no draft pull request still counts as the one ready task. Until it is published,
   no goal starts anything. With no GitHub origin it holds the loop until the owner merges it.

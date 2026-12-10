@@ -37,7 +37,8 @@ class ReportTests(cs.CmdCase):
         self.assertEqual(text, "\n".join(self.out) + "\n")  # what is printed is what is written
         self.assertEqual(stat.S_IMODE(os.lstat(path).st_mode), 0o600)
         for want in ("## T-01: in review (checked)", "- Runs: builder claude-build (cap 30 UU), tester kiro-test",
-                     "check claude-guide", "- Spent: 12 of 30 UU", "- Files changed: 2",
+                     "check claude-guide", "- Spent: 12 of 30 UU", "- Files changed: not counted",  # G-0061 T-02: the worktree is removed, so the count is not made
+                     
                      "- The tester's verdicts: 1 pass", "- The guide's word: accept",
                      "- Waiting for your merge: T-01 (branch umwayi/g-0001-t-01", "- Needs you: nothing",
                      cs.GOAL_TEXT, "Check 1: Check number 1 of the piece can be answered pass or fail."):

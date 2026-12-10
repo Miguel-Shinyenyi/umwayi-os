@@ -47,8 +47,9 @@ class MergeToolRunsTests(MergeToolCase):
         out = self.run_task(goal, "T-01", self.good_scripts(), merge_main=self.fake(0, commit=True))
         self.assertEqual((out.exit, out.state, out.reason), (0, "in review", "checked"), out)
         [(worktree, _started, _b)] = self.seen
-        merged = rs.git(worktree, "rev-parse", "HEAD")
-        self.assertEqual(rs.git(worktree, "log", "-1", "--format=%s"), "merge origin/main")
+        branch = "umwayi/g-0001-t-01"  # G-0061 T-02: the worktree is removed at review, so ask the branch
+        merged = rs.git(self.root, "rev-parse", branch)
+        self.assertEqual(rs.git(self.root, "log", "-1", "--format=%s", branch), "merge origin/main")
         self.assertEqual(gs.read_task(self.root, goal, "T-01")["tip"], merged)
         [entry] = self.in_review_entries()
         self.assertIn(f"tip {merged}", entry.added)
