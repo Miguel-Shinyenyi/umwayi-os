@@ -11,7 +11,7 @@ from unittest import mock
 
 from tests.goal import cmdsupport as cs
 from tests.goal import runsupport as rs
-from umwayi import goal as gl, goalpr, goalstate as gs, kill, logbook
+from umwayi import goal as gl, goalgit as gg, goalpr, goalstate as gs, kill, logbook
 
 REPO = "owner/project"
 GH = "/usr/local/bin/gh"
@@ -80,6 +80,8 @@ class SyncCase(cs.CmdCase):
 class MergedTests(SyncCase):
     def test_a_merged_pull_request_records_the_task_merged_observed_like_goal_merged(self):
         goal = self.in_review()
+        # G-0061 T-02: the worktree went at review; make it again on the branch, as a fix try would, to test the cleanup
+        gg.make_fix(self.root, gs.read_task(self.root, goal, "T-01")["branch"])
         self.merged_answer(goal, "T-01")
         self.assertEqual(self.sync(), 0, self.err)
         t = gs.read_task(self.root, goal, "T-01")

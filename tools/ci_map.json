@@ -174,6 +174,7 @@
   "tests/goal/test_unclear_reason.py": ["umwayi.json"],
   "tests/goal/test_verdict.py": [],
   "tests/goal/test_watch.py": [],
+  "tests/goal/test_worktree_cleanup.py": ["umwayi.json"],
   "tests/goal/test_worktree_fix_branch.py": ["adapters", "umwayi.json"],
   "tests/goal/test_worktree_golden.py": ["adapters"],
   "tests/goal/test_worktree.py": ["adapters", "umwayi.json"],

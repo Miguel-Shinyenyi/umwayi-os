@@ -2519,3 +2519,12 @@ the temporary folder is case insensitive. The refusal of two such parts is then 
 
 `test_source_is_a_private_path` in `tests/test_archive.py` writes `secret.md` and `Secret.md`. On such a folder the
 second write replaces the first file, so the two names are not tested as two files there.
+
+## Worktree cleanup (G-0061)
+
+### 372. A task in review has no worktree, and other tests were not run
+
+A task that reaches review clean now has its worktree removed at once. Two things follow.
+
+- The builder's files are only on the task branch until a fix try makes the worktree again. A tester or the owner who looks for the folder finds none.
+- Only the two test files of this task were run. Other tests that may assume a worktree for a task in review (for example report, status, whole system and publish tests) were not run and may need the same update.

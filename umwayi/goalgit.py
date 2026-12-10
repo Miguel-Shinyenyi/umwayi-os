@@ -792,6 +792,25 @@ def remove_after_merged(root, goal: str, task: str) -> Removal:
     return _remove_clean(root, goal, task, None)
 
 
+def remove_after_ended(root, goal: str, task: str) -> Removal:
+    """G-0061 T-02: remove the worktree of a task that ended clean: it is `in review` (the tree must be clean and its head
+    must be the reviewed tip the task file records) or `merged` (the tree must be clean). Git removes it without force.
+    A failed, stopped, queued, running or needs owner task, a tree with a change, a moved head, or a refusal by git leaves
+    it where it is and says why. The branch is never deleted."""
+    _ids(goal, task)
+    from umwayi import goalstate as gs
+    try:
+        t = gs.read_task(root, goal, task)
+    except UmwayiError:
+        return Removal(False, "not merged")
+    if t["state"] == "merged":
+        return _remove_clean(root, goal, task, None)
+    tip = t.get("tip") or ""
+    if t["state"] != "in review" or _SHA.fullmatch(tip) is None:
+        return Removal(False, "not merged")
+    return _remove_clean(root, goal, task, tip)
+
+
 def remove_plan(root, goal: str, base: str | None = None) -> Removal:
     """Remove the plan's worktree when the plan is approved, denied or discarded (W9.R8.15). Only if it is clean (and at
     BASE, when given): a plan whose tree changed stays as evidence."""

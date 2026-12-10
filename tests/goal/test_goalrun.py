@@ -671,8 +671,11 @@ class WorktreePreconditionTests(StartCase):
         branches = {gs.read_task(self.root, g, "T-01")["branch"] for g in goals}
         self.assertEqual((len(paths), len(branches)), (3, 3))
         registered = rs.git(self.root, "worktree", "list", "--porcelain")
-        for p in paths:
-            self.assertEqual(registered.count(f"worktree {os.path.realpath(p)}"), 1)
+        for p in paths:  # G-0061 T-02: each task is in review, so each worktree is removed and each branch stays
+            self.assertEqual(registered.count(f"worktree {os.path.realpath(p)}"), 0)
+        listing = rs.git(self.root, "branch", "--list")
+        for b in branches:
+            self.assertIn(b, listing)
 
     def test_the_branch_is_made_at_base_in_its_own_worktree_and_the_owners_copy_is_untouched(self):
         goal = self.approved(1)
@@ -959,7 +962,10 @@ class BuilderTests(StartCase):
             self.assertEqual(self.run_task(g, "T-01", scripts).exit, 0)
         a, b = (self.port.worktree_path(self.root, g, "T-01") for g in (g1, g2))
         self.assertNotEqual(a, b)
-        self.assertTrue(os.path.isdir(a) and os.path.isdir(b))
+        self.assertFalse(os.path.isdir(a) or os.path.isdir(b))  # G-0061 T-02: in review, so both are removed
+        listing = rs.git(self.root, "branch", "--list")
+        for g in (g1, g2):
+            self.assertIn(gs.read_task(self.root, g, "T-01")["branch"], listing)
 
     def test_the_status_text_is_not_in_the_goal_texts_or_argument_lists(self):
         goal = self.approved(1)
@@ -1577,6 +1583,10 @@ class MergeTests(StartCase):
         out = self.run_task(goal, "T-01", self.good_scripts())
         self.assertEqual(out.exit, 0, out)
         self.make_env()
+        # G-0061 T-02: a task that reaches review has its worktree removed at once. These tests are about the cleanup
+        # after a merge, so the worktree is made again on the task branch, as a fix try would.
+        self.assertFalse(Path(self.port.worktree_path(self.root, goal, "T-01")).exists())
+        gg.make_fix(self.root, gs.read_task(self.root, goal, "T-01")["branch"])
         return goal
 
     def tip(self, goal, task="T-01"):
@@ -1694,8 +1704,8 @@ class MergeTests(StartCase):
         self.assertEqual((out.exit, out.state), (0, "in review"), out)
         self.assertEqual(self.task_state(goal, "T-01"), ("merged", "observed"))
         self.assertEqual(gs.read_task(self.root, goal, "T-02")["base"], main_tip)
-        wt2 = Path(self.port.worktree_path(self.root, goal, "T-02"))
-        self.assertTrue((wt2 / "umwayi" / "piece1.py").exists())  # the first task's work is in the second's base
+        branch2 = gs.read_task(self.root, goal, "T-02")["branch"]
+        rs.git(self.root, "cat-file", "-e", branch2 + ":umwayi/piece1.py")  # the first task's work is in the second's base
 
     def test_the_second_task_starts_stacked_while_the_first_waits_in_review(self):
         # G-0037 (stacked tasks): a task in review no longer holds the next one; T-02 starts on T-01's branch tip
