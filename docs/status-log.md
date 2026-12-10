@@ -22,13 +22,13 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-10 | 335 | goal loop merges main into a conflicting published pull request, tests it and pushes it, or asks the owner once | tests.goal.test_goal_loop_conflict, 14 tests |
 | 2026-12-10 | 334 | goal publish keeps both sides of a merge conflict where both only add lines, runs the task check and pushes, else asks | python3 -m unittest tests.test_goalpush_conflict tests.test_goalpublish_behind tests.test_goalpush tests.test_goalpublish_cmd |
 | 2026-12-10 | 333 | goal loop reads the CI of its open published pull request, reruns a failed shard once, then notes a flake or starts a fix try naming the failing tests | tests.goal.test_goal_ci, 26 pass with GitHub faked |
 | 2026-12-10 | 332 | umwayi goal loop all runs the loop passes over every approved goal that is not stopped; a failed task halts only its own goal. | python3 -m unittest tests.goal.test_goal_loop_all (15 tests) |
 | 2026-12-10 | 330 | The case only part name test is skipped when the temporary folder is case insensitive, and the status log and doc line cap is 600 (was 300) | 49 in tests.goal.test_docs_parts on a Mac, OK with 1 skipped |
 | 2026-12-10 | 328 | goal publish makes a missing task worktree again with git worktree add on the recorded task branch before the merge tool step | python3 -m unittest tests.test_goalpush_worktree tests.test_goalpublish_behind |
 | 2026-12-10 | 327 | An invalid part file records the checker error line in its state event, and goal fix --read and --run show it as a Failure line. | tests/test_goal_fix_failure_line.py, 11 tests pass |
-| 2026-12-10 | see the pull request | goal loop merges main into a conflicting published pull request, tests it and pushes it, or asks the owner once | tests.goal.test_goal_loop_conflict, 14 tests |
 | 2026-12-09 | 331 | A task worktree is removed when its task reaches review clean or is merged, without force and with the branch kept. | tests.goal.test_worktree_cleanup (8), tests.goal.test_goalrun (213) |
 | 2026-12-09 | 329 | A goal run records the merged tasks of every goal under the root, not only its own (observe_all_merges in goalrun.py). | tests.goal.test_merge_all_goals, tests.goal.test_goalrun |
 | 2026-12-09 | 326 | Added umwayi goal loop (umwayi/goalloop.py): passes that observe merges, publish a ready task when the slot is free and run the next task, waiting only at owner gates; the CI map files hold its test and the command map hides it | python3 -m unittest tests.goal.test_goal_loop (26 tests) |
