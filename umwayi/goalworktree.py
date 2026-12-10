@@ -12,6 +12,9 @@ step). It does one of three things:
 Any other problem (git refused, a leftover registration of the missing folder, a worktree root that is wrong) is the word
 `worktree`. No force option and no prune is used. Returns None when the caller may go on. Entries and results hold fixed
 words only.
+
+The pull request number step (`goalpush.number_pr`, G-0088) calls `ensure` too, and `remove(root, goal, task)` takes away
+the worktree it made: no force, only when the tree is clean at the tip of the task branch, and the branch is kept.
 """
 from __future__ import annotations
 
@@ -37,3 +40,13 @@ def ensure(root, goal: str, task: str):
     except (gg.GitError, gg.Refused, gg.PathRefused, ValueError):
         return "worktree"
     return None
+
+
+def remove(root, goal: str, task: str) -> bool:
+    """Remove the task's worktree if it is clean at the tip of the task branch: `git worktree remove`, no force, the branch
+    stays. False if it was left where it is. The caller asks this only for a worktree it made itself."""
+    try:
+        head = gg.run_git("branch_exists", root, BRANCH=gg.task_branch(goal, task))
+        return gg.remove_unused(root, goal, task, head.text()).removed
+    except (gg.GitError, ValueError):
+        return False
