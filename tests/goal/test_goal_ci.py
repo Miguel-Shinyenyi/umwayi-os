@@ -12,7 +12,7 @@ from unittest import mock
 
 from tests.goal import cmdsupport as cs
 from tests.goal import runsupport as rs
-from umwayi import goalci, goalfix as gf, goallog, goalloop, goalpr, goalpush, goalrun as gr, goalstate as gs, kill, logbook
+from umwayi import goalci, goalfix as gf, goalgit as gg, goallog, goalloop, goalpr, goalpush, goalrun as gr, goalstate as gs, kill, logbook
 
 T1 = "T-01"
 REPO = "owner/project"
@@ -95,6 +95,7 @@ class CiCase(cs.CmdCase):
         self.assertEqual(self.run_task(self.goal, T1, self.good_scripts()).state, "in review")
         self.branch = f"umwayi/{self.goal.lower()}-t-01"
         self.tree = self.port.worktree_path(self.root, self.goal, T1)
+        gg.make_fix(self.root, self.branch)  # G-0061 T-02 removes the worktree at review; publish moves the tip in a tree
         rs.git(self.tree, "commit", "-q", "--allow-empty", "-m", "the pull request number")  # publish moves the tip
         self.github = FakeGitHub(rs.git(self.root, "rev-parse", self.branch), self.branch)
         self.held = set()
