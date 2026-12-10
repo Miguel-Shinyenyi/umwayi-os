@@ -210,6 +210,14 @@ class ListGuardTests(unittest.TestCase):
         self.assertEqual(sorted(shapes), [("worktree", "add", "--detach"), ("worktree", "add", "-b"),
                                           ("worktree", "remove")])
 
+    def test_the_publish_commands_are_reads_with_no_forbidden_word(self):
+        self.assertEqual(sorted(gg.PUBLISH_COMMANDS),
+                         ["branch_has_origin_main", "branch_has_tip", "commit_changes", "past_tip"])
+        for name, (kind, words, writes) in gg.PUBLISH_COMMANDS.items():
+            self.assertEqual((kind, writes), ("root", False), name)
+            for w in words:
+                self.assertNotIn(w, FORBIDDEN, f"{name}: {w}")
+
     def source(self):
         return Path(gg.__file__).read_text(encoding="utf-8")
 

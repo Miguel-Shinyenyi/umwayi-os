@@ -66,6 +66,16 @@ umwayi goal fix G-0007 T-02 --run
 - **`goal_start`** is on the never list of graded autonomy (`umwayi/rules.py`, [rules.md](rules.md)). [goal.rules.example.yaml](../goal.rules.example.yaml) has the example rule, commented out: nothing is Yes by default.
 - **Not built:** the example rules of the adapters that deny these commands to an AI helper (the pinned hashes of `tests/test_starter_rules.py` need the owner's word), the tester's and the guide's own words in the report (the supervisor keeps no helper text), and the count of denied tool permissions.
 
+### A branch past the reviewed tip (G-0093)
+
+The pull request number step commits on top of the reviewed tip. `publish` (by command, automatic or from `sync`) still takes such a branch: it merges main into it when it lacks `origin/main` (as of the last fetch), runs the task's test files and pushes it to the open pull request, as for [a fixed task](#the-commands-built-w98). The reviewed tip in the logbook does not change.
+
+- **Accepted:** the branch descends from the reviewed tip, and each commit after it (at most 20) has one parent, `umwayi-os supervisor <umwayi-os@invalid>` as author and committer, the whole message `umwayi-os supervisor: the number N of the pull request of BRANCH`, and changes only the task's status part or `docs/status-log.md`, as plain files.
+- **Otherwise** the answer is `moved` and nothing is pushed. A merge commit after the reviewed tip is `moved` too.
+- **Gates:** the same as for any publish: the kill switch, the `goal_publish` rule, and a failed task test after the merge records the task as failed.
+
+Test: `tests/test_goalpublish_after_number.py`.
+
 ### A conflicting pull request (G-0081)
 
 Each pass of `goal loop` may bring one pull request up to date with main (`umwayi/goalloop.py`, `goalpush.merge_open`). It picks the pull request as the CI step does: exactly one open pull request that umwayi opened for a task in review, of a goal that is not stopped. It acts only when `gh` says that pull request is `CONFLICTING`.
@@ -229,6 +239,7 @@ Newest first. Each row names where it was decided.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-10 | `goal publish` takes a branch that moved past the reviewed tip only by pull request number commits ([A branch past the reviewed tip](#a-branch-past-the-reviewed-tip-g-0093)). | G-0093 T-01: the number commit made publish answer `moved`, so main could not be merged into the open pull request. |
 | 2026-12-10 | `goal loop` publishes a passed fix try to its open pull request with `goal publish`, once per tip ([CI of the published pull request](#ci-of-the-published-pull-request-g-0077)). It replaces "It does not push the fix" of G-0077. | G-0090 T-01: a passed fix waited for the owner to publish it. |
 | 2026-12-10 | `goal publish` makes a gone worktree again to write the pull request number, and removes it after the push. | G-0088 T-01: a task in review has no worktree, so the number was left for the owner to write. |
 | 2026-12-10 | `goal loop` merges main into its one open published pull request when GitHub says it is CONFLICTING, runs the task's checks and pushes it, or asks you once ([A conflicting pull request](#a-conflicting-pull-request-g-0081)). | G-0081 T-01: a conflicting pull request waited for the owner to merge main by hand. |

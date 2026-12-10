@@ -117,9 +117,17 @@ WRITES = tuple(name for name, (_, _, writes) in COMMANDS.items() if writes)
 FIX_COMMANDS = {
     "worktree_add_existing": ("root", ("worktree", "add", "{PATH}", "{BRANCH}"), True),
 }
-# The two reads of `goal publish` (G-0043 T-02): does the task branch hold origin/main, and does it still hold the
-# reviewed tip after the merge tool ran. Reads only. Kept apart from COMMANDS for the same reason as FIX_COMMANDS.
+# The reads of `goal publish`. G-0043 T-02: does the task branch hold origin/main, and does it still hold the
+# reviewed tip after the merge tool ran. G-0093 T-01: the commits after the reviewed tip (id, parents, author,
+# committer, whole message) and the files one of them changed, with no replace ref and no hidden submodule. Reads only.
+# Kept apart from COMMANDS for the same reason as FIX_COMMANDS.
+MAX_PAST_TIP = 20  # more commits than this after the reviewed tip are never read as number commits
 PUBLISH_COMMANDS = {
+    "past_tip": ("root", ("--no-replace-objects", "log", "--no-show-signature", "--encoding=UTF-8",
+                          f"--max-count={MAX_PAST_TIP + 1}", "--format=%H%x00%P%x00%an%x00%ae%x00%cn%x00%ce%x00%B%x00",
+                          "{TIP}..{SHA}"), False),
+    "commit_changes": ("root", ("--no-replace-objects", "diff-tree", "-r", "-z", "--no-renames", "--no-commit-id",
+                                "--ignore-submodules=none", "{SHA}"), False),
     "branch_has_origin_main": ("root", ("merge-base", "--is-ancestor", "refs/remotes/origin/main", "refs/heads/{BRANCH}"),
                                False),
     "branch_has_tip": ("root", ("merge-base", "--is-ancestor", "{TIP}", "refs/heads/{BRANCH}"), False),
@@ -438,6 +446,40 @@ def branch_behind_origin(root, branch: str) -> bool:
 def branch_has_tip(root, branch: str, tip: str) -> bool:
     """True when the task branch still holds `tip` (the merge tool only added commits on top of it). Reads only."""
     return _ancestor("branch_has_tip", root, BRANCH=branch, TIP=tip)
+
+
+def past_tip(root, tip: str, head: str) -> list:
+    """The commits that `head` holds and `tip` does not, newest first, as (id, parents, author name, author email,
+    committer name, committer email, message). At most MAX_PAST_TIP + 1 are read. Refused `config` when git does not
+    answer in that shape."""
+    r = run_git("past_tip", root, TIP=tip, SHA=head)
+    try:
+        fields = r.out.decode("utf-8").split("\x00")
+    except UnicodeDecodeError:
+        raise Refused("config") from None
+    if not r.ok or len(fields) % 7 != 1:
+        raise Refused("config")
+    return [(fields[i].lstrip("\n"), tuple(fields[i + 1].split()), *fields[i + 2:i + 7])
+            for i in range(0, len(fields) - 1, 7)]
+
+
+def commit_changes(root, sha: str) -> list:
+    """The files a commit with one parent changed, as (new mode, path). Refused `config` when git does not answer in
+    that shape."""
+    r = run_git("commit_changes", root, SHA=sha)
+    try:
+        fields = r.out.decode("utf-8").split("\x00")
+    except UnicodeDecodeError:
+        raise Refused("config") from None
+    if not r.ok or len(fields) % 2 != 1:
+        raise Refused("config")
+    out = []
+    for i in range(0, len(fields) - 1, 2):
+        words = fields[i].split(" ")
+        if len(words) != 5 or not words[0].startswith(":"):
+            raise Refused("config")
+        out.append((words[1], fields[i + 1]))
+    return out
 
 
 def listed(root) -> list:

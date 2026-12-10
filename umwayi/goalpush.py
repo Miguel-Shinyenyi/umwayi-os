@@ -5,8 +5,9 @@ pull request. `merge_open` (G-0081) is the goal loop's way to bring a conflictin
 
   1. the kill switch is off (checked again just before the push);
   2. the ids and the repo are in their fixed shapes, and the branch is built from the ids, never taken from the caller;
-  3. the logbook says the task is `in review` with this branch, its goal is not stopped, and the local branch is still at
-     the tip that was reviewed;
+  3. the logbook says the task is `in review` with this branch, its goal is not stopped, and the local branch is at the
+     tip that was reviewed, or (G-0093) past it only by commits of the pull request number step (`_only_number_commits`).
+     Below, "the branch tip" is that tip of the local branch;
   4. `origin` has one push URL and it is the repo that the rules are asked about;
   5. `goalpublish.decide` says yes;
   6. (G-0043 T-02) when the task branch does not hold `origin/main`, the repo's merge tool (`python -m tools.merge_main`)
@@ -14,7 +15,7 @@ pull request. `merge_open` (G-0081) is the goal loop's way to bring a conflictin
      branch, `umwayi/goalworktree.py`), between two logbook entries, if that worktree holds tools/merge_main.py. An exit
      of 3 (a conflict) goes to `umwayi/goalconflict.py` (G-0069 T-02): when both sides only add lines it keeps both, runs
      the task's own check and commits the merge. Any other exit than 0, and a conflict it does not resolve, stops here: no
-     push. After it, the branch must still hold the reviewed tip and now hold `origin/main`, and the push sends the
+     push. After it, the branch must still hold the branch tip and now hold `origin/main`, and the push sends the
      branch's new tip;
   7. (G-0087) when step 6 merged, each test file under tests/ that the approved packet lists runs once in the worktree,
      between two logbook entries (a file that the conflict check of step 6 already ran is not run again). The kill
@@ -26,8 +27,8 @@ The merge tool is started by `umwayi/goalrun.py` (`_merge_main`, through its one
 `MERGE_ARGV`, no shell, in the worktree. Its output is dropped. A test file is started by `goalrun._run_test`, the same
 way; only test ids are kept from its output.
 
-The push is a fixed argument list with no shell. It has no force option, and its one refspec is the reviewed commit and the
-task branch, so no `+` and no `main` can be in it. git runs through the one runner of `umwayi/goalgit.py`: a clean
+The push is a fixed argument list with no shell. It has no force option, and its one refspec is one commit (the reviewed
+tip, the branch tip or the merge on it) and the task branch, so no `+` and no `main` can be in it. git runs through the one runner of `umwayi/goalgit.py`: a clean
 environment, no hooks, a time limit, and its error output is dropped. Entries and results hold ids, counts and fixed words,
 never git output or helper text.
 """
@@ -103,9 +104,36 @@ def _has_merge_tool(worktree: str) -> bool:
     return goalrun.has_merge_tool(worktree)
 
 
-def _merge_first(root, when: str, goal: str, task: str, branch: str, tip: str) -> tuple:
-    """Steps 6 and 7. Returns (word, tip to push). Word None: go on and push that tip. Otherwise a refusal word and
-    nothing was pushed: `kill`, `worktree` (the task's worktree is missing, not clean or not at the reviewed tip),
+def _only_number_commits(root, branch: str, reviewed: str, head: str) -> bool:
+    """True when `head` descends from the reviewed tip only by commits of the number step (`number_pr`, G-0093): each has
+    one parent, the supervisor as author and committer, the number step's whole message for this branch, and changes
+    only the task's status part or the status log, as plain files. Reads only; any doubt is False."""
+    from umwayi import goalcommit
+    who = (goalcommit.AUTHOR, "umwayi-os@invalid") * 2
+    message = re.compile(re.escape(f"{goalcommit.AUTHOR}: the number ") + "[1-9][0-9]{0,6}"
+                         + re.escape(f" of the pull request of {branch}\n"))
+    allowed = {goalcommit.number_part(branch), goalcommit.STATUS_LOG}
+    try:
+        commits = gg.past_tip(root, reviewed, head)
+        if not 0 < len(commits) <= gg.MAX_PAST_TIP:
+            return False
+        expected = head  # walk the parents from the head: the walk must end exactly at the reviewed tip
+        for sha, parents, *author, text in commits:
+            if sha != expected or len(parents) != 1 or tuple(author) != who or not message.fullmatch(text):
+                return False
+            changed = gg.commit_changes(root, sha)
+            if not changed or any(mode != "100644" or path not in allowed for mode, path in changed):
+                return False
+            expected = parents[0]
+    except (gg.GitError, gg.Refused, ValueError):
+        return False
+    return expected == reviewed
+
+
+def _merge_first(root, when: str, goal: str, task: str, branch: str, tip: str, reviewed: str) -> tuple:
+    """Steps 6 and 7. `tip` is the branch tip and `reviewed` the tip the logbook holds. Returns (word, tip to push). Word
+    None: go on and push that tip. Otherwise a refusal word and
+    nothing was pushed: `kill`, `worktree` (the task's worktree is missing, not clean or not at the branch tip),
     `unlogged`, `merge_failed` (the tool did not exit 0), `merge_moved` (after it the branch lost the tip or still lacks
     origin/main), `conflict`, `conflict_no_check`, `conflict_check` (goalconflict, after the tool exited 3),
     `tests_record` (the packet cannot be read after a finished merge, which stays on the local branch), and
@@ -139,7 +167,7 @@ def _merge_first(root, when: str, goal: str, task: str, branch: str, tip: str) -
     modules = [m for m in test_modules(path, listed) if m not in ran]
     word, names = _run_tests(root, when, goal, task, path, modules)
     if word == "tests_failed":
-        word = _fail_task(root, when, goal, task, branch, tip, new, names)
+        word = _fail_task(root, when, goal, task, branch, reviewed, new, names)
     return (word, tip) if word is not None else (None, new)
 
 
@@ -411,20 +439,22 @@ def push(root, goal: str, task: str, repo: str, *, when: str) -> str:
     directory = gg.real_root(root)
     try:
         head = gg.run_git("branch_exists", root, BRANCH=branch)
-        if not head.ok or head.text() != tip:
+        current = head.text()
+        if not head.ok or (current != tip and not (_TIP.fullmatch(current)
+                                                   and _only_number_commits(root, branch, tip, current))):
             return "moved"
         if not _origin_is(directory, repo):
             return "origin"
     except gg.GitError:
         return "origin"
-    argv = push_argv(directory, tip, branch, gh=_gh_path())
+    argv = push_argv(directory, current, branch, gh=_gh_path())
     answer = goalpublish.decide(root, action, when, kill_state=switch)
     if answer != "yes":
         return answer if answer in ("no", "unlogged") else "ask"
-    refused, pushed_tip = _merge_first(root, when, goal, task, branch, tip)
+    refused, pushed_tip = _merge_first(root, when, goal, task, branch, current, tip)
     if refused is not None:
         return refused
-    if pushed_tip != tip:
+    if pushed_tip != current:
         argv = push_argv(directory, pushed_tip, branch, gh=_gh_path())
     return _push_logged(root, when, goal, task, argv)
 
