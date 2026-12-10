@@ -108,8 +108,8 @@ def _merge_first(root, when: str, goal: str, task: str, branch: str, tip: str) -
     nothing was pushed: `kill`, `worktree` (the task's worktree is missing, not clean or not at the reviewed tip),
     `unlogged`, `merge_failed` (the tool did not exit 0), `merge_moved` (after it the branch lost the tip or still lacks
     origin/main), `conflict`, `conflict_no_check`, `conflict_check` (goalconflict, after the tool exited 3),
-    `tests_record` (the packet cannot be read, asked before the merge), and `tests_failed`, `tests_capped`,
-    `tests_unrecorded` (the task's tests failed after the merge)."""
+    `tests_record` (the packet cannot be read after a finished merge, which stays on the local branch), and
+    `tests_failed`, `tests_capped`, `tests_unrecorded` (the task's tests failed after the merge)."""
     try:
         if not gg.branch_behind_origin(root, branch):
             return None, tip
@@ -124,15 +124,15 @@ def _merge_first(root, when: str, goal: str, task: str, branch: str, tip: str) -
         return "worktree", tip
     if not _has_merge_tool(path):
         return None, tip  # a repo without the tool pushes as before (as goalrun does)
-    listed = _listed_files(root, goal, task)
-    if listed is None:
-        return "tests_record", tip
     word, code = _run_merge(root, when, goal, task, path, tip)
     if word is not None:
         return word, tip
     new = _merged_tip(root, branch, tip)
     if new is None:
         return "merge_moved", tip
+    listed = _listed_files(root, goal, task)  # asked after the merge, so a conflict gets its own answer first
+    if listed is None:
+        return "tests_record", tip
     ran = set()  # a conflict check has run its modules on the merged tree already
     if code == ASK_FIRST:
         ran = {name for argv in goalconflict.task_checks(root, goal, task) for name in argv[4:]}

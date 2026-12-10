@@ -29,7 +29,7 @@ When `goal publish` merges main into the task branch, it runs the task's own tes
 - **Fail:** nothing is pushed, no pull request is opened or reopened, and publish exits 2. The task goes from `in review` to `failed` under the fix try mark, with one failed `fix_try` event and the merged tip as its tip. `umwayi goal fix G T --run` starts the next try. When it is the third failed try, the task goes to `needs owner` (`fix_cap`) and publish exits 3.
 - **What is kept:** the `Failure:` line of the fix packet reads `Publish tests failed: tests.test_x.Class.test_y, ...`, at most 10 ids. Only ids from unittest failure headers are kept, or the module name when none is named. No other test output is stored or printed.
 - **Kill switch:** looked at before and after each test file. On means no further run, no push and no change of the task.
-- **Task file:** one that cannot be read, or does not fit its hash, stops publish before the merge.
+- **Task file:** one that cannot be read, or does not fit its hash, pushes nothing. On a conflict the conflict step answers (`conflict_no_check`) and the branch does not move. After a clean merge publish says `tests_record`, and the merge stays on the local branch.
 
 Test: `tests/test_goalpublish_tests.py`.
 

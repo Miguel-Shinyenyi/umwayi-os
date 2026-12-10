@@ -1404,8 +1404,8 @@ _PUBLISH = {
                                "unittest sentence, so nothing was pushed: resolve it in the task's worktree yourself"),
     "conflict_check": (ASK, "both sides of the conflict were kept, but the task's own check did not pass, so the merge was "
                             "aborted and nothing was pushed: resolve it in the task's worktree yourself"),
-    "tests_record": (NO, "the task branch is behind origin/main and the task file cannot be read or does not fit its hash, "
-                         "so its tests are not known, nothing was merged and nothing was pushed"),
+    "tests_record": (NO, "origin/main was merged on the local task branch, but the task file cannot be read or does not fit "
+                         "its hash, so its tests are not known and nothing was pushed"),
     "tests_failed": (NO, "the task's tests failed after origin/main was merged, so nothing was pushed and the task is failed "
                          "with one more failed fix try: read it with umwayi goal fix GOAL TASK --read, then run a try with "
                          "umwayi goal fix GOAL TASK --run"),
