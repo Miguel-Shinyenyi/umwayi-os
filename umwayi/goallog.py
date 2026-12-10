@@ -34,6 +34,7 @@ _WORD = re.compile(r"^[a-z][a-z0-9 _-]{0,31}$")
 _HEX8 = re.compile(r"^[0-9a-f]{8}$")
 _HEX16 = re.compile(r"^[0-9a-f]{16}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_HEX40 = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")  # a commit name of either hash
 _AT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _BIG = 2 ** 31
 
@@ -67,6 +68,31 @@ def _guide_checks(v):
             and all(_int(n) and 1 <= n <= CHECK_NUMBER_MAX for n in v) and len(set(v)) == len(v))
 
 
+CI_KIND = "ci"  # G-0077: what the goal loop did about the CI of a published pull request (umwayi/goalci.py)
+CI_STEPS = ("rerun", "flake", "fix", "unstarted", "no_names")
+MAX_CI_NAMES = 10
+_CI_NAME = re.compile(r"tests(?:\.[A-Za-z_][A-Za-z0-9_]{0,99}){2,10}")
+_CI_LINE = "CI failed: "
+
+
+def ci_name(v):
+    """True for a well formed test id: `tests.` and dotted Python names, at most 200 characters."""
+    return isinstance(v, str) and len(v) <= 200 and bool(_CI_NAME.fullmatch(v))
+
+
+def _ci_names(v):
+    return isinstance(v, list) and len(v) <= MAX_CI_NAMES and all(ci_name(n) for n in v)
+
+
+def ci_line(names):
+    """`CI failed: tests.a.B.test_c, ...` for a list of test ids, or None when the list is empty or not all ids."""
+    return _CI_LINE + ", ".join(names) if _ci_names(names) and names else None
+
+
+def _big(v):
+    return isinstance(v, int) and not isinstance(v, bool) and 0 < v < 2 ** 53  # a GitHub run id passes 2**31
+
+
 # kind -> ({key: check}, real). A `fingerprint` is real only when it changed; the others by kind (W9.R11.2).
 KINDS = {
     "state": ({"from": _word, "to": _word, "reason": _word, "recovered": _bool}, True),
@@ -90,6 +116,10 @@ ADDED_KINDS = {
     "guide_check": ({"verdict": lambda v: v in CHECK_VERDICTS, "why": _guide_why, "checks": _guide_checks}, True),
     # G-0036: one fix try of a task and how it ended (docs/goal-fix-loop-design.md); goalfix counts the failed ones
     "fix_try": ({"try_n": lambda v: _int(v) and v >= 1, "result": lambda v: v in FIX_TRY_RESULTS}, True),
+    # G-0077: one step about one head commit of the pull request; names are test ids only, never other log text
+    CI_KIND: ({"step": lambda v: v in CI_STEPS, "pr": _big,
+               "head": lambda v: isinstance(v, str) and bool(_HEX40.fullmatch(v)), "run": _big, "attempt": _big,
+               "names": _ci_names}, True),
 }
 
 
@@ -100,6 +130,12 @@ def error_line(v):
     """G-0073: True for the checker's error line of an invalid part file: the part's path, then the fixed message of
     `goaldocs.PartError`, one line of printable ASCII. Never the text of the part."""
     return isinstance(v, str) and bool(_ERROR_LINE.fullmatch(v))
+
+
+def failure_line(v):
+    """True for a line a fix try may show as its Failure: the checker's error line, or the CI line of test ids."""
+    return error_line(v) or (isinstance(v, str) and v.startswith(_CI_LINE)
+                             and ci_line(v[len(_CI_LINE):].split(", ")) == v)
 
 
 # kind -> {key: check} of the keys an event may have and need not: an event written before the key still reads.
