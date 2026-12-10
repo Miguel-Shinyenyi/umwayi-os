@@ -264,7 +264,8 @@ class CliTests(cs.CmdCase):
     def test_wrong_use_is_64(self):
         for argv in (["start", "x"], ["approve", "G-0001"], ["answer", "G-0001", "T-01", "maybe"], ["show"],
                      ["start", "x" * 20, "--guide", "a", "--plan-budget-uu", "abc"], ["run", "G-1"],
-                     ["merged", "G-0001", "T-01", "--commit", "xyz"], ["frobnicate"]):
+                     ["merged", "G-0001", "T-01", "--commit", "xyz"], ["frobnicate"],
+                     ["loop"], ["loop", "G-1"], ["loop", "G-0001", "--wait-seconds", "0"]):
             with self.subTest(argv=argv):
                 r = self.umwayi(*argv)
                 self.assertEqual(r.returncode, 64, r.stdout + r.stderr)

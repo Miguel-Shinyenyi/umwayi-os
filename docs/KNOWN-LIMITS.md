@@ -2347,6 +2347,12 @@ These are facts of the code of this change.
 
 `umwayi goal sync --repo OWNER/NAME` records a task merged (observed) when `gh pr list --state merged --head BRANCH` names a merged pull request for its branch. It records the merge commit that GitHub gives, or the reviewed tip when GitHub gives none, and it does not check that this commit is on the local `main`, because the local `main` may be behind until the owner pulls. `goal merged` does check it. The answer of `gh` is the owner's own login, read only, and a shape it does not expect is Ask me first, but it is still the word of GitHub, not of git. Sync also asks GitHub once for each task in review, so many tasks in review make many calls. Sync takes the goal lock only while it records merges; the publish after it runs as `goal publish` does, without the lock. Oldest means the first move to `in review` in the logbook, not the goal or task id.
 
+### 370. A deleted worktree that git still lists is not made again
+
+Publish makes a missing task worktree again with `git worktree add PATH BRANCH`. When the folder was deleted by hand (for example with `rm -rf`) and git still lists it, git refuses the add, and publish stops with the word `worktree`. The owner must run `git worktree prune` first. umwayi runs no prune, because the list of git commands has none and a prune also drops the records of other folders.
+
+Publish also makes the folder again only at the merge tool step (when the task branch lacks `origin/main`). `number_pr` after the pull request opens still refuses a missing worktree with the word `worktree`, and only warns.
+
 ## Sign-in
 
 ### 347. A token login is accepted on a measured shape, with no plan word to check
@@ -2463,3 +2469,43 @@ G-0024-T-01 makes claude_env, kiro_env and muse_env drop every name in OTHER_CRE
 That file was outside the scope of this task, so it was not changed. A follow-up task should change those assertions so that GH_TOKEN and AWS_SECRET_ACCESS_KEY are absent. The planted-fault test should then plant a name that is not on any deny list.
 
 Also: the `agent check` line "key variables" of a Muse agent lists only the names muse.child_env removes. It does not list the OTHER_CREDENTIAL_ENV names that muse_env now drops as well.
+
+## Goal orchestration (W9)
+
+### 365. A gap row is not added again once the owner closes it, and a failed row write is only said
+
+The gap row of a known limit or of `fix_cap` is deduplicated by title against open rows only. When the owner answers or closes the row and the same gap shows up at a later end of the task, a new row is added. A known limit that stays in the branch can therefore come back as a new row after each close.
+
+The row is added after the task has ended. If queue.md cannot be parsed or written, umwayi says so in one line and does not change the state or the exit code, so the gap then has no row until someone adds one by hand.
+
+A task that fails before the scope check has read its limits part adds no row, even when the builder wrote one, because the part was never read.
+
+## Goal refill (G-0052)
+
+### 366. The new refill test is not in the CI map and shard files until the owner adds it
+
+The task card lets a builder change `tools/ci_map.json`, `tools/ci_shards.json` and `tools/ci_map_table.md`. The rule `cc-no-guard-file-edits-w78` refuses every edit under `tools/`, so the builder of G-0052 T-02 could not add `tests/goal/test_run_refill.py` to them. `tests/test_ci_map.py` and `tests/test_ci_shards.py` fail until the owner runs `python -m tools.ci_map update`, then `python -m tools.ci_shards assign-missing` and `python -m tools.ci_shards rebalance`, at the owner's terminal.
+
+Two readings of the refill are choices, not facts from the spec. The goal budget counts as passed when less is left than the next task's own budget, not only when none is left. With no GitHub origin nothing is published, so the first task in review stays ready and no second task starts by itself.
+
+## Goal run locks (G-0063)
+
+### 367. The planning run of goal start still holds the goal lock for its whole time, and the watch writes its events without it
+
+`goal start` now takes the run lock first, so it cannot overlap a run, but it still holds the goal lock while the guide's planning child runs, as before. During that time `approve`, `answer` and `merged` are refused as "Another umwayi goal command holds the goal lock". Only `goal run` and the fix try were changed.
+
+The watch of a run appends its own `poll`, `output`, `fingerprint` and `error` events to the task's event log without the goal lock, once a second at most, because they are not state changes and only the run writes them. A command that repairs the files from the logbook (`repair`) may append a missing `state` event to the same log while a run is going, under the goal lock. Both write whole lines, so the log stays readable, but their order in the file is not guaranteed.
+
+The run lock and the goal lock are two files. A tool that reads only `.umwayi/goal.lock` to find a supervisor sees none during a run. `goal status` and the goal map read both. Not checked by a test: the fix try and `goal start` commands under the new run lock (their test files were not run in this task).
+
+## Goal loop (G-0052 T-03)
+
+### 368. goal loop is hidden from the help and the command map
+
+A new `umwayi goal` command changes `ui/src/data/cli-map.json`, which changes `ui/dist/cli-map.html` and `ui/dist/build.json` (tests/test_cli_map.py and tests/test_ui_package.py pin their hashes). The task card did not list `ui/dist`, and the build needs `node build.mjs`, so `goal loop` is registered with `help=argparse.SUPPRESS`. It works and is documented in docs/goals.md, but `umwayi --help` and the command map page do not list it. To show it, give the parser a help line, run `python ui/tools/cli_map.py` and `node build.mjs` in `ui`.
+
+## Goal fix failure line (G-0073)
+
+### 369. The Failure line lives only in the event log
+
+The checker error line of an invalid part file is kept in the task's state event, not in the logbook entry or the task file. A state event that the repair writes again from the logbook has no error line, so `goal fix` then shows no Failure line. An umwayi from before this change skips a state event that has the new key as a bad line.

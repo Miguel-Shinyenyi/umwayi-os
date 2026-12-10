@@ -88,9 +88,12 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_gen.py` | `umwayi.json` |
 | `tests/goal/test_goal_fix_cmd.py` | `umwayi.json` |
 | `tests/goal/test_goal_fix_run_cmd.py` | `docs`, `umwayi.json` |
+| `tests/goal/test_goal_loop.py` | `umwayi.json` |
 | `tests/goal/test_goal_map.py` | `umwayi.json` |
+| `tests/goal/test_goal_next.py` | `umwayi.json` |
 | `tests/goal/test_goal_words.py` | `umwayi.json` |
 | `tests/goal/test_goalfix.py` | `umwayi.json` |
+| `tests/goal/test_goalfix_finish.py` | `umwayi.json` |
 | `tests/goal/test_goalfix_tries.py` | `umwayi.json` |
 | `tests/goal/test_goalrun.py` | `umwayi.json` |
 | `tests/goal/test_guard_count.py` | `umwayi.json` |
@@ -108,7 +111,10 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_plan_expiry.py` | `umwayi.json` |
 | `tests/goal/test_planted_words.py` | `umwayi.json` |
 | `tests/goal/test_propose.py` | `umwayi.json` |
+| `tests/goal/test_queue_gap.py` | `umwayi.json` |
 | `tests/goal/test_report.py` | `umwayi.json` |
+| `tests/goal/test_run_lock_scope.py` | `umwayi.json` |
+| `tests/goal/test_run_refill.py` | `umwayi.json` |
 | `tests/goal/test_scope_overlay.py` | `umwayi.json` |
 | `tests/goal/test_stacked_tasks.py` | `umwayi.json` |
 | `tests/goal/test_status.py` | `umwayi.json` |
@@ -148,6 +154,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_feedback.py` | `.github`, `README.md`, `docs` |
 | `tests/test_frontier_practices.py` | `.kiro`, `docs`, `guidance.yaml` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
+| `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_rules.py` | `rules.yaml` |
 | `tests/test_goal_sync.py` | `umwayi.json` |
 | `tests/test_helpers.py` | `rules.yaml` |

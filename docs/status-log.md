@@ -22,6 +22,14 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-10 | 328 | goal publish makes a missing task worktree again with git worktree add on the recorded task branch before the merge tool step | python3 -m unittest tests.test_goalpush_worktree tests.test_goalpublish_behind |
+| 2026-12-10 | 327 | An invalid part file records the checker error line in its state event, and goal fix --read and --run show it as a Failure line. | tests/test_goal_fix_failure_line.py, 11 tests pass |
+| 2026-12-09 | 326 | Added umwayi goal loop (umwayi/goalloop.py): passes that observe merges, publish a ready task when the slot is free and run the next task, waiting only at owner gates; the CI map files hold its test and the command map hides it | python3 -m unittest tests.goal.test_goal_loop (26 tests) |
+| 2026-12-09 | 325 | goal run holds the goal lock only around its own record writes and a separate run lock refuses a second run, so approve and answer work during a run | tests.goal.test_run_lock_scope, test_owner_commands, test_cli and test_goalrun pass (283 tests) |
+| 2026-12-09 | 324 | goal run refills: after a task ends in review it starts the next queued task of any approved goal until one unpublished task is ready, within budgets | tests.goal.test_run_refill 11 pass; ci_map and ci_shards tests fail until the owner maps the new test file |
+| 2026-12-09 | 323 | umwayi goal next plans a goal from the oldest open task row of queue.md and leaves the plan waiting for approval | python3 -m unittest tests.goal.test_goal_next |
+| 2026-12-09 | 322 | A task that ends with a known limit, or a fix try that hits fix_cap, adds one open task row to queue.md that names the goal and task. | python3 -m unittest tests.goal.test_queue_gap (12 tests) |
+| 2026-12-09 | 321 | G-0057 T-01: the fix packet of a task with no failed check keeps the task's own goal, checks and files and tells the builder to finish the work on the task branch | python3 -m unittest tests.goal.test_goalfix_finish tests.goal.test_goalfix: 20 tests OK |
 | 2026-12-09 | 319 | goal publish of a fixed task pushes as a fast-forward, skips the wait for its own open pull request, reopens its closed one and opens no new one | tests.goal.test_goalpush_fix (14 tests) |
 | 2026-12-09 | 318 | goal status shows a Ready line for tasks in review not yet published, and a Queue low line when none is ready and a published pull request is still open | tests.goal.test_status_buffer and tests.goal.test_status pass; tests.test_ci_map fails until the three tools files are updated |
 | 2026-12-09 | 317 | umwayi goal fix G T --run runs one fix try of a failed task, and goal status shows the fix try count and the fix_cap stop | tests/goal/test_goal_fix_run_cmd.py |

@@ -383,6 +383,15 @@ def find_open(root: Path, kind: str, title: str) -> Row | None:
     return None
 
 
+def oldest_open_task(root: Path) -> Row | None:
+    """The open task row with the lowest Q id (the oldest, because ids are never reused), or None. A missing queue.md has none."""
+    path = _queue_path(root)
+    if not path.exists() and not path.is_symlink():
+        return None
+    rows = [r for r in parse(_read(path)).rows if r.status == "open" and r.kind == "task"]
+    return min(rows, key=lambda r: _id_number(r.id), default=None)
+
+
 def add_once(root: Path, kind: str, title: str, recommendation: str, when: str) -> tuple[Row, bool]:
     """Add the row unless an open row of the same kind and title exists. Returns (row, added)."""
     if kind not in KINDS:
@@ -392,6 +401,37 @@ def add_once(root: Path, kind: str, title: str, recommendation: str, when: str) 
     if found is not None:
         return found, False
     return add(root, kind, title, recommendation, when), True
+
+
+GAP_PHRASES = {
+    "known_limit": "ended with a known limit",
+    "fix_cap": "hit fix_cap, three fix tries failed",
+}
+_GAP_GOAL = re.compile(r"^G-\d{4,}$")
+_GAP_TASK = re.compile(r"^T-\d{2}$")
+
+
+def gap_title(goal: str, task: str, gap: str) -> str:
+    """The title of the open task row of one gap: the goal id, the task id and a fixed phrase. Nothing else goes in."""
+    if not (isinstance(goal, str) and _GAP_GOAL.match(goal) and isinstance(task, str) and _GAP_TASK.match(task)):
+        raise UsageError("a gap names a goal id like G-0007 and a task id like T-02")
+    if gap not in GAP_PHRASES:
+        raise UsageError(f"a gap is one of: {', '.join(GAP_PHRASES)}")
+    return f"Goal {goal} task {task} {GAP_PHRASES[gap]}"
+
+
+def gap_recommendation(goal: str, task: str, gap: str) -> str:
+    if gap == "known_limit":
+        what = f"Read docs-parts/known-limits/{goal}-{task}.md on the task branch"
+    else:
+        what = f"Read task {task} of goal {goal} and its branch"
+    return f"{what}, then decide whether to plan a task for the gap. Answering this queue item starts nothing."
+
+
+def add_gap(root: Path, goal: str, task: str, gap: str, when: str) -> tuple[Row, bool]:
+    """Add one open task row that names a gap (goal docs: "A gap becomes a queue task"), unless an open row with the same title
+    is there. Returns (row, added). The row holds ids and fixed words only: no helper output, diff or log text."""
+    return add_once(root, "task", gap_title(goal, task, gap), gap_recommendation(goal, task, gap), when)
 
 
 def add_row(root: Path, kind: str, title: str, recommendation: str, when: str,
