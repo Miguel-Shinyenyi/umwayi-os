@@ -90,6 +90,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_goal_fix_cmd.py` | `umwayi.json` |
 | `tests/goal/test_goal_fix_run_cmd.py` | `docs`, `umwayi.json` |
 | `tests/goal/test_goal_loop.py` | `umwayi.json` |
+| `tests/goal/test_goal_loop_all.py` | `umwayi.json` |
 | `tests/goal/test_goal_map.py` | `umwayi.json` |
 | `tests/goal/test_goal_next.py` | `umwayi.json` |
 | `tests/goal/test_goal_words.py` | `umwayi.json` |
@@ -105,6 +106,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_guide_why.py` | `umwayi.json` |
 | `tests/goal/test_idle.py` | `umwayi.json` |
 | `tests/goal/test_log.py` | `umwayi.json` |
+| `tests/goal/test_merge_all_goals.py` | `umwayi.json` |
 | `tests/goal/test_opencode_roles.py` | `umwayi.json` |
 | `tests/goal/test_own_diff_only.py` | `umwayi.json` |
 | `tests/goal/test_owner_commands.py` | `umwayi.json` |
@@ -126,6 +128,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_unchecked_calls.py` | `umwayi.json` |
 | `tests/goal/test_unclear_reason.py` | `umwayi.json` |
 | `tests/goal/test_worktree.py` | `adapters`, `umwayi.json` |
+| `tests/goal/test_worktree_cleanup.py` | `umwayi.json` |
 | `tests/goal/test_worktree_fix_branch.py` | `adapters`, `umwayi.json` |
 | `tests/goal/test_worktree_golden.py` | `adapters` |
 | `tests/serve/test_gate_properties.py` | `docs` |

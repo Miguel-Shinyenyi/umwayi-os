@@ -19,7 +19,9 @@ Exit codes (W9.R3.2), never 1:
                              error; 3 a task needs the owner, the kill switch is on, the budget or a lock refused
   loop                       0 the goal was stopped or is done (every task merged); 2 a task failed or was stopped, or an
                              error; 3 the kill switch, the guard, a rule or a budget said Ask me first; 64 usage
-  publish                    0 the task branch was pushed (no pull request is opened); 2 No (a No rule, a task not in
+  loop all                   0 every task of every approved goal that is not stopped is merged; 2 only goals with a failed
+                             or stopped task remain, or an error; 3 and 64 as loop
+  publish                   0 the task branch was pushed (no pull request is opened); 2 No (a No rule, a task not in
                              review, a moved branch, another origin, a refused or failed push, an entry not written,
                              a merge tool that did not exit 0 on a branch behind origin/main);
                              3 Ask me first (no Yes rule, an Ask me first rule, the kill switch on or unknown)
@@ -546,13 +548,17 @@ def run(ctx, goal):
 def loop(ctx, goal, wait_seconds=60):
     """`goal loop G [--wait-seconds N]` (G-0052 T-03): passes that observe merges, publish a ready task when the slot is free and
     run the next runnable task, until the goal is stopped, the kill switch is on, the goal is done or a task fails. It waits only
-    at owner gates. The steps are in `umwayi/goalloop.py`. Exit 0, 2, 3 or 64, never 1."""
+    at owner gates. `goal loop all` (G-0076) does the same over every approved goal that is not stopped, and a failed task halts
+    only its own goal. The steps are in `umwayi/goalloop.py`. Exit 0, 2, 3 or 64, never 1."""
     from umwayi import goalloop  # late: the other goal commands load nothing of the loop
 
-    _need_goal(goal)
+    every = goal == goalloop.ALL
+    if not every:
+        _need_goal(goal)
     goalloop.check_wait(wait_seconds)
     _guard(ctx)
-    _exists(ctx, goal)
+    if not every:
+        _exists(ctx, goal)
     return goalloop.run_loop(ctx, goal, wait_seconds)
 
 
@@ -596,12 +602,14 @@ def _ready_count(ctx):
     return n
 
 
-def _next_runnable(ctx, first, skipped):
-    """(goal, task) of the next queued task that may start: the goal just run first, then the others in order. A goal that is
-    not approved or is stopped is skipped. A task whose task budget or goal budget would be passed is not started: one line
-    names that budget, once, and the search goes on."""
-    goals = [first] + [g for g in gs.list_goals(ctx.root) if g != first]
+def _next_runnable(ctx, first, skipped, halted=()):
+    """(goal, task) of the next queued task that may start: the goal just run first, then the others in order (with `first`
+    None, every goal in order). A goal that is not approved, is stopped or is in `halted` is skipped. A task whose task budget
+    or goal budget would be passed is not started: one line names that budget, once, and the search goes on."""
+    goals = ([first] if first else []) + [g for g in gs.list_goals(ctx.root) if g != first]
     for goal in goals:
+        if goal in halted:
+            continue
         try:
             g = gs.read_goal(ctx.root, goal)
             if not g["approved"] or g["stopped"]:
@@ -630,11 +638,11 @@ def _published(ctx, goal, task) -> bool:
     return any(e.added == want and "Opened as a draft: 1" in e.checked for e in entries)
 
 
-def auto_publish(ctx, goal):
+def auto_publish(ctx, goal, only=None):
     """After `goal run`: every task of the goal that is in review and not yet published is published as `goal publish` would do it
     (push and a DRAFT pull request), with no command from the owner (owner, 2026-12-08). Only when `origin` is one GitHub repo; the push
     still asks the rules (`goal_publish`), so with no Yes rule nothing is pushed and one line says why. Never merges or marks ready.
-    It does not change the exit code of `goal run`: the task is in review either way."""
+    It does not change the exit code of `goal run`: the task is in review either way. With `only` (a task id) no other task is tried."""
     from umwayi import goalpush  # late, as in publish
     try:  # the same record the push trusts: the tamper checked logbook view, not the task file
         view = gs.view(ctx.root).get(goal)
@@ -642,7 +650,7 @@ def auto_publish(ctx, goal):
         return
     if view is None or view.stopped:
         return
-    tasks = sorted(task for task, tv in view.tasks.items() if tv.state == "in review")
+    tasks = sorted(task for task, tv in view.tasks.items() if tv.state == "in review" and only in (None, task))
     if not tasks:
         return
     repo = goalpush.origin_repo(ctx.root)
