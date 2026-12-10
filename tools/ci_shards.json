@@ -404,13 +404,17 @@
    "seconds": 19.5,
    "shard": 2
   },
+  "tests/goal/test_goal_loop_conflict.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/goal/test_goal_map.py": {
    "seconds": 1.2,
    "shard": 3
   },
   "tests/goal/test_goal_next.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/goal/test_goal_words.py": {
    "seconds": 10.1,
@@ -418,19 +422,19 @@
   },
   "tests/goal/test_goalfix.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/goal/test_goalfix_finish.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/goal/test_goalfix_tries.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/goal/test_goalpush_fix.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/goal/test_goalrun.py": {
    "seconds": 95.8,
@@ -438,7 +442,7 @@
   },
   "tests/goal/test_guard_count.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/goal/test_guard_files.py": {
    "seconds": 15.0,
@@ -454,11 +458,11 @@
   },
   "tests/goal/test_guidance_lessons.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/goal/test_guide_why.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/goal/test_idle.py": {
    "seconds": 4.0,
@@ -466,10 +470,6 @@
   },
   "tests/goal/test_log.py": {
    "seconds": 1.7,
-   "shard": 2
-  },
-  "tests/goal/test_loop_take_main.py": {
-   "seconds": 19.5,
    "shard": 2
   },
   "tests/goal/test_merge_all_goals.py": {
