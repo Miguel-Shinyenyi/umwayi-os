@@ -124,7 +124,12 @@ PUBLISH_COMMANDS = {
                                False),
     "branch_has_tip": ("root", ("merge-base", "--is-ancestor", "{TIP}", "refs/heads/{BRANCH}"), False),
 }
-_PREFIX = ("git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C")
+# The one read of a resumed stale task (G-0091): the builder's own diff, up to its recorded commit and not up to the head,
+# which may hold a merge of main by now. Kept apart from COMMANDS for the same reason as FIX_COMMANDS.
+RESUME_COMMANDS = {
+    "changed_between": ("root", ("diff", "--name-status", "-z", "--no-ext-diff", "--no-renames", "{BASE}", "{TIP}"), False),
+}
+_PREFIX = ("git", "-c","core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C")
 _PATTERNS = {"BRANCH": _BRANCH, "BASE": _SHA, "TIP": _SHA, "SHA": _SHA}
 
 
@@ -147,7 +152,8 @@ def spawn_env(home: bool = False, environ=None) -> dict:
 
 
 def _command(name: str) -> tuple:
-    """The entry of `COMMANDS`, `FIX_COMMANDS` or `PUBLISH_COMMANDS` for `name`. ValueError for any other name."""
+    """The entry of `COMMANDS`, `FIX_COMMANDS`, `PUBLISH_COMMANDS` or `RESUME_COMMANDS` for `name`. ValueError for any
+    other name."""
     if isinstance(name, str):
         if name in COMMANDS:
             return COMMANDS[name]
@@ -155,6 +161,8 @@ def _command(name: str) -> tuple:
             return FIX_COMMANDS[name]
         if name in PUBLISH_COMMANDS:
             return PUBLISH_COMMANDS[name]
+        if name in RESUME_COMMANDS:
+            return RESUME_COMMANDS[name]
     raise ValueError("unknown git command")
 
 
@@ -438,6 +446,12 @@ def branch_behind_origin(root, branch: str) -> bool:
 def branch_has_tip(root, branch: str, tip: str) -> bool:
     """True when the task branch still holds `tip` (the merge tool only added commits on top of it). Reads only."""
     return _ancestor("branch_has_tip", root, BRANCH=branch, TIP=tip)
+
+
+def on_branch(root, path: str, branch: str) -> bool:
+    """True when git lists `path` as one worktree that has `branch` checked out. Reads only."""
+    recs = [rec for rec in listed(root) if rec["worktree"] == path or os.path.realpath(rec["worktree"]) == path]
+    return len(recs) == 1 and recs[0].get("branch") == "refs/heads/" + branch
 
 
 def listed(root) -> list:

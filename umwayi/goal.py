@@ -713,10 +713,14 @@ def answer(ctx, goal, task, word):
     finally:
         lock.__exit__(None, None, None)
     if word == "yes":
-        ctx.say(f"Goal {goal} task {task} is queued again. Answering starts nothing: run it with umwayi goal run {goal}.",
-                *rerun_lines(gs.read_task(ctx.root, goal, task)),
-                "If the task's worktree or branch is still there, the next start stops as leftover until you remove it "
-                "with git worktree remove.")
+        queued = f"Goal {goal} task {task} is queued again. Answering starts nothing: run it with umwayi goal run {goal}."
+        t = gs.read_task(ctx.root, goal, task)
+        if gr.resume_point(ctx.root, goal, task) is not None:  # G-0091
+            ctx.say(queued, *resume_lines(t))
+        else:
+            ctx.say(queued, *rerun_lines(t),
+                    "If the task's worktree or branch is still there, the next start stops as leftover until you remove it "
+                    "with git worktree remove.")
     else:
         ctx.say(f"Goal {goal} task {task} is stopped. Its worktree stays until you remove it.")
     return OK
@@ -725,9 +729,20 @@ def answer(ctx, goal, task, word):
 def rerun_lines(t):
     """B2 of the self-build blockers: what yes means for a task, said before it runs. Yes runs the task again from its packet: the builder
     starts over, then the tester and the check. The task budget is not reset by a rerun, so the UU left is said here, from the task file."""
+    return ["Yes means run it again: the builder starts the task over from its packet, then the tester and the guide's check.",
+            *_budget_lines(t)]
+
+
+def resume_lines(t):
+    """G-0091: what yes means for a stale task whose commit is kept (`goalrun.resume_point`)."""
+    return ["Yes means go on from the kept commit: umwayi merges main into the task branch, then the tester and the guide's "
+            "check run. No builder runs.", *_budget_lines(t)]
+
+
+def _budget_lines(t):
     budget = t["packet"].get("budget_uu")
     spent = int(t.get("spent_uu") or 0)
-    lines = ["Yes means run it again: the builder starts the task over from its packet, then the tester and the guide's check."]
+    lines = []
     if isinstance(budget, int) and not isinstance(budget, bool):
         left = max(budget - spent, 0)
         lines.append(f"Budget of the rerun: {left} of {budget} UU left ({spent} UU already spent on this task; a rerun does not reset it).")

@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-10 | 340 | After yes to a stale stop, a task with its commit and a clean worktree merges main and goes to its checks with no builder run. | tests.goal.test_stale_resume, tests.goal.test_answer_rerun and tests.goal.test_supervisor_merge_main, 25 tests passed |
 | 2026-12-10 | 339 | The goal loop publishes a passed fix try to its open pull request with goal publish, once per tip | tests.goal.test_loop_publish_fix, 9 tests passed |
 | 2026-12-10 | 338 | goal publish makes a gone task worktree again to write the pull request number, then removes it | python3 -B -m unittest tests.test_goalpublish_number_worktree tests.test_goalpublish_number, 27 passed |
 | 2026-12-10 | 337 | goal publish runs the task's test files after it merges main, and a failure becomes a failed fix try with the test ids | tests.test_goalpublish_tests and tests.goal.test_fix_transitions, 24 pass; the full suite was not run |
