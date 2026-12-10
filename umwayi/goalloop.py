@@ -9,6 +9,9 @@ The loop repeats passes until it is stopped. Each pass does these steps, in this
   4. publish a ready task when the slot is free: when `origin` is one GitHub repo, a task is in review with no draft pull
      request, and no pull request is open, `goal.auto_publish` pushes it and opens a DRAFT pull request, still asking the
      `goal_publish` rule; while a pull request is open (or the list cannot be read) nothing is pushed and one line says so;
+     Then (G-0081), when GitHub says the one open published pull request is CONFLICTING and no run is going,
+     `goalpush.merge_open` merges main into its branch, runs the task's checks and publishes it, or one queue row asks
+     the owner;
   5. the end check: a task that failed or was stopped, or a goal whose every task is merged, ends the loop;
   6. the owner gate: a task that needs the owner starts no work; the loop prints which goal and task wait and waits;
   7. (G-0077, `umwayi/goalci.py`) read the CI of the one open published pull request: rerun a failed shard once, then
@@ -20,8 +23,9 @@ Waiting happens only for the owner: for an answer at a gate, or for a merge whil
 A wait is `wait_s` seconds, in slices of one second that look for a stop, so a stop or the kill switch ends the loop within
 one second of the wait and within the next pass otherwise. Nothing is slept between two passes that did work.
 
-What it never does: merge, mark a pull request ready, or push by itself (the push stays with `goal.auto_publish` under the
-rules). It starts no process of its own; `goalrun` starts the helpers, `goalgit` asks git and `goalpr` starts `gh`.
+What it never does: merge a pull request, mark one ready, or push by itself (a push stays with `goal.auto_publish` and
+`goalpush.merge_open`, both under the `goal_publish` rule). It starts no process of its own; `goalrun` starts the helpers
+and repo tools, `goalgit` and `goalpush` start git and `goalpr` starts `gh`.
 
 Exit codes, never 1: 0 the loop was stopped (the goal stopped, Ctrl-C) or the goal is done (every task merged); 2 a task
 failed or was stopped, a record could not be read or written, or the goal has no approved plan; 3 Ask me first (the kill
@@ -37,10 +41,12 @@ there is no approved goal that is not stopped).
 from __future__ import annotations
 
 import dataclasses
+import shutil
 import sys
 import time
 
-from umwayi import goal as gl, goalci, goalpr, goalpush, goalrun as gr, goalstate as gs, guidance, kill, rules
+from umwayi import fsutil, goal as gl, goalci, goallog, goalpr, goalpush, goalrun as gr, goalstate as gs, guidance
+from umwayi import kill, rules, taskqueue
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK = gl.OK, gl.NO, gl.ASK
@@ -62,7 +68,7 @@ class _State:
 
     def __init__(self):
         self.skipped = set()
-        self.held = set()  # G-0077: reruns and CI fix tries that were refused, not asked again by this loop
+        self.held = set()  # G-0077, G-0081: reruns, CI fix tries and main merges refused, not asked again by this loop
         self.prev = []
         self.now = []
         self.idle = False
@@ -163,6 +169,76 @@ def _publish(ctx, st, every=False):
         gl.auto_publish(ctx, goal, only=task)
     else:
         gl.auto_publish(ctx, goal)
+
+
+def _merge_done(ctx, goal, task, head):
+    """The result words already recorded for this head of the pull request, or None when the event log cannot be read."""
+    path = gs.events_path(ctx.root, goal, task)
+    try:
+        data = fsutil.read_regular(path, goallog.MAX_LOG + goallog.MAX_LINE + 1) if path.exists() else b""
+    except OSError:
+        return None
+    return [e["data"]["result"] for e in goallog.read(data)[0]
+            if e["kind"] == goallog.MAIN_MERGE_KIND and e["data"]["head"] == head]
+
+
+def _merge_record(ctx, goal, task, result, number, head):
+    goallog.Writer(gs.events_path(ctx.root, goal, task), lambda: ctx.now).open().append(
+        goallog.MAIN_MERGE_KIND, {"result": result, "pr": number, "head": head})
+
+
+def _conflict(ctx, st):
+    """Step 4, second part (G-0081): bring the one open published pull request up to date when GitHub says it conflicts."""
+    try:
+        _bring_up(ctx, st)
+    except gs.GoalLockBusy:
+        st.note(ctx, "Main merge waits: a goal run or another goal command holds a goal lock.")
+    except (UmwayiError, OSError):
+        st.note(ctx, "Main merge waits: a record could not be written or read, so nothing more was done.")
+
+
+def _bring_up(ctx, st):
+    if kill.stopped(kill.state(ctx.root)):
+        return
+    repo = goalpush.origin_repo(ctx.root)
+    mine = goalci._published(ctx) if repo else []  # the logbook only: with none, GitHub is asked nothing
+    if not mine:
+        return
+    open_now = goalpr.open_numbers(repo)
+    mine = [m for m in mine if m[2] in (open_now or ())]
+    if len(mine) != 1:
+        return
+    goal, task, number, branch = mine[0]
+    head = goalpr.conflicting_head(repo, number, branch)
+    if head is None:
+        return
+    key = ("main", goal, task, head)
+    done = _merge_done(ctx, goal, task, head)
+    if done is None or done or key in st.held:
+        if done and "asked" in done:
+            st.note(ctx, f"Main merge: pull request #{number} still conflicts with main. It waits for you (see the queue).")
+        return
+    gh = shutil.which("gh")
+    runs = goalci.read_runs(gh, repo, head)
+    if runs is None or any(r["status"] != "completed" for r in runs):
+        st.note(ctx, f"Main merge waits: a CI run of pull request #{number} is going or cannot be read.")
+        return
+    with gr.run_lock(ctx.root):  # no goal run or fix try may be going, and none starts while this works
+        word = goalpush.merge_open(ctx.root, goal, task, repo, head, when=ctx.when)
+        if word == goalpush.PUSHED:
+            with gs.lock(ctx.root):
+                _merge_record(ctx, goal, task, "pushed", number, head)
+            ctx.say(f"Main merge: main is merged into {branch}, its checks passed and pull request #{number} was updated.")
+        elif word in taskqueue.CONFLICT_WHY:
+            with gs.lock(ctx.root):
+                row, _added = taskqueue.add_conflict(ctx.root, goal, task, number, word, ctx.when)
+                _merge_record(ctx, goal, task, "asked", number, head)
+            ctx.warn(f"{rules.ASK}: pull request #{number} conflicts with main ({word}). Nothing was published. "
+                     f"See {row.id} in the queue.")
+        else:
+            if word not in ("fetch", "moved", "state", "origin"):  # these are looked at again on the next pass
+                st.held.add(key)
+            st.note(ctx, f"Main merge: pull request #{number} conflicts with main, but nothing was published ({word}).")
 
 
 def _end(ctx, goal):
@@ -277,6 +353,7 @@ def _pass(ctx, goal, st):
         return None
     every = goal == ALL
     _publish(ctx, st, every)
+    _conflict(ctx, st)
     end, halted = _end_all(ctx, st) if every else (_end(ctx, goal), set())
     if end:
         (ctx.say if end[0] == OK else ctx.warn)(end[1])

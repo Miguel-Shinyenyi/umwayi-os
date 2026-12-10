@@ -434,6 +434,30 @@ def add_gap(root: Path, goal: str, task: str, gap: str, when: str) -> tuple[Row,
     return add_once(root, "task", gap_title(goal, task, gap), gap_recommendation(goal, task, gap), when)
 
 
+# G-0081: why the goal loop could not bring a conflicting pull request up to date. A word outside this list asks nothing.
+CONFLICT_WHY = {
+    "conflict": "A line was changed or deleted, so it cannot keep both sides",
+    "conflict_no_check": "The task has no unittest check to prove a merge, so nothing was merged",
+    "conflict_check": "The task's own check did not pass after the merge",
+    "merge_failed": "The merge tool did not finish",
+    "merge_moved": "After the merge tool the branch was not as expected",
+    "no_tool": "The repo has no merge tool",
+    "worktree": "The worktree of the task could not be used",
+    "failed": "The push of the merged branch was refused or failed",
+}
+
+
+def add_conflict(root: Path, goal: str, task: str, number: int, why: str, when: str) -> tuple[Row, bool]:
+    """Add one open decision row that asks the owner about a conflicting pull request, unless an open row with the same
+    title is there. Returns (row, added). The row holds ids, the number and fixed words only."""
+    if not (isinstance(goal, str) and _GAP_GOAL.match(goal) and isinstance(task, str) and _GAP_TASK.match(task)
+            and isinstance(number, int) and not isinstance(number, bool) and number > 0 and why in CONFLICT_WHY):
+        raise UsageError("a conflict row needs a goal id, a task id, a pull request number and a known word")
+    return add_once(root, "decision", f"Goal {goal} task {task}: pull request #{number} conflicts with main",
+                    f"{CONFLICT_WHY[why]}. Merge main into umwayi/{goal.lower()}-{task.lower()} by hand, test it and "
+                    "publish it. Answering this queue item starts nothing.", when)
+
+
 def add_row(root: Path, kind: str, title: str, recommendation: str, when: str,
             if_not_open: bool = False) -> tuple[Row, bool]:
     """`queue add`, with or without --if-not-open. Returns (row, added). The command line and the local backend (W6)
