@@ -106,6 +106,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_guide_why.py` | `umwayi.json` |
 | `tests/goal/test_idle.py` | `umwayi.json` |
 | `tests/goal/test_log.py` | `umwayi.json` |
+| `tests/goal/test_loop_take_main.py` | `umwayi.json` |
 | `tests/goal/test_merge_all_goals.py` | `umwayi.json` |
 | `tests/goal/test_opencode_roles.py` | `umwayi.json` |
 | `tests/goal/test_own_diff_only.py` | `umwayi.json` |
