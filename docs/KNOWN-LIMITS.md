@@ -2347,6 +2347,12 @@ These are facts of the code of this change.
 
 `umwayi goal sync --repo OWNER/NAME` records a task merged (observed) when `gh pr list --state merged --head BRANCH` names a merged pull request for its branch. It records the merge commit that GitHub gives, or the reviewed tip when GitHub gives none, and it does not check that this commit is on the local `main`, because the local `main` may be behind until the owner pulls. `goal merged` does check it. The answer of `gh` is the owner's own login, read only, and a shape it does not expect is Ask me first, but it is still the word of GitHub, not of git. Sync also asks GitHub once for each task in review, so many tasks in review make many calls. Sync takes the goal lock only while it records merges; the publish after it runs as `goal publish` does, without the lock. Oldest means the first move to `in review` in the logbook, not the goal or task id.
 
+### 370. A deleted worktree that git still lists is not made again
+
+Publish makes a missing task worktree again with `git worktree add PATH BRANCH`. When the folder was deleted by hand (for example with `rm -rf`) and git still lists it, git refuses the add, and publish stops with the word `worktree`. The owner must run `git worktree prune` first. umwayi runs no prune, because the list of git commands has none and a prune also drops the records of other folders.
+
+Publish also makes the folder again only at the merge tool step (when the task branch lacks `origin/main`). `number_pr` after the pull request opens still refuses a missing worktree with the word `worktree`, and only warns.
+
 ## Sign-in
 
 ### 347. A token login is accepted on a measured shape, with no plan word to check

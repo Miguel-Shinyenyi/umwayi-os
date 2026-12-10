@@ -151,10 +151,12 @@ class FailedToolTests(Behind):
         self.assertEqual(self.refs(), "")
         self.assertEqual(self.prs, [])
 
-    def test_a_missing_worktree_runs_no_tool_and_pushes_nothing(self):
+    def test_a_folder_that_is_not_a_worktree_runs_no_tool_and_pushes_nothing(self):
+        # a missing worktree is made again (tests/test_goalpush_worktree.py); a folder in its place that git does not know is not
         self.origin_ahead()
         self.in_review()
         self.git(self.root, "worktree", "remove", self.worktree)
+        os.mkdir(self.worktree)
         self.tool(0, merge=True)
         code, _out, err = self.publish()
         self.assertEqual(code, 2)

@@ -10,7 +10,8 @@ pull request and nothing calls it yet.
   4. `origin` has one push URL and it is the repo that the rules are asked about;
   5. `goalpublish.decide` says yes;
   6. (G-0043 T-02) when the task branch does not hold `origin/main`, the repo's merge tool (`python -m tools.merge_main`)
-     runs in the task's worktree first, between two logbook entries, if that worktree holds tools/merge_main.py. An exit
+     runs in the task's worktree first (a missing worktree folder is made again first with `git worktree add` on the task
+     branch, `umwayi/goalworktree.py`), between two logbook entries, if that worktree holds tools/merge_main.py. An exit
      other than 0 stops here: no push. After it, the branch must still hold the reviewed tip and now hold `origin/main`,
      and the push sends the branch's new tip;
   7. a logbook entry is written (no entry, no push), the push runs, and a second entry is written.
@@ -29,7 +30,7 @@ import os
 import re
 import shutil
 
-from umwayi import goalgit as gg, goalpacket as gp, goalpublish, goalstate as gs, kill, logbook
+from umwayi import goalgit as gg, goalpacket as gp, goalpublish, goalstate as gs, goalworktree, kill, logbook
 from umwayi.errors import UmwayiError
 
 SOURCE = "umwayi goal publish"  # not "umwayi goal": those entries have the strict shapes of goalstate
@@ -98,6 +99,9 @@ def _merge_first(root, when: str, goal: str, task: str, branch: str, tip: str) -
         if not gg.branch_behind_origin(root, branch):
             return None, tip
         path = gg.worktree_path(gg.real_root(root), goal, task)
+        word = goalworktree.ensure(root, goal, task)  # a missing folder is made again with `git worktree add` (G-0069)
+        if word is not None:
+            return word, tip
         gg.verify_tree(root, path)
         if gg.dirty(root, goal, task, tip=tip) is not None:
             return "worktree", tip
