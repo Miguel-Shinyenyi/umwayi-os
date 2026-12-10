@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-11 | see the pull request | A started goal planning run closes the open could not start rows of earlier goals through the queue writer. | tests.test_close_stale_start_rows, 11 tests |
 | 2026-12-10 | 343 | A plan refused as builder names the action type and command word of the last Ask me first of the guide run. | tests.goal.test_plan_refused_ask |
 | 2026-12-10 | 342 | The conflict step reads the exits 0 wording of a unittest check, and the plan prompt states the wording of check 1 | python3 -m unittest tests.test_goalconflict_wording |
 | 2026-12-10 | 341 | goal publish merges main and pushes to the open pull request when the branch moved past the reviewed tip only by number step commits | tests.test_goalpublish_after_number (15 tests) and tests.goal.test_worktree |
