@@ -1131,7 +1131,7 @@ def approve_plan(root, goal, *, builder, tester, guide, model, effort, task_budg
 
 def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=None, cap_uu=None, branch=None, tip=None,
                  base=None, commit=None, facts=None, not_done="text", spent_uu=None, pre=(), close_row=None, blocked=None,
-                 recommendation=None, measured_uu=None, fix_try=False):
+                 recommendation=None, measured_uu=None, fix_try=False, error=None):
     """Move one task to a new state in the fixed write order (W9.R13.1). Raises GoalError for a move the table does not
     allow (nothing changed) and RecordFailed when a record write fails. Returns the new task object.
 
@@ -1140,9 +1140,14 @@ def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=N
     row of a move to `needs owner`.
 
     G-0047: `fix_try` (exactly True or False) is the fix try mark. Under it a move is allowed only when goalpacket
-    FIX_TRANSITIONS lists it, and its state entry ends with `, fix try`. Without it the moves are those of TRANSITIONS."""
+    FIX_TRANSITIONS lists it, and its state entry ends with `, fix try`. Without it the moves are those of TRANSITIONS.
+
+    G-0073: `error` (the checker's error line of an invalid part file, `goallog.error_line`) goes into the state event
+    only, never into the logbook entry or the task file."""
     if fix_try is not True and fix_try is not False:
         raise GoalError("the fix try mark must be True or False")
+    if error is not None and not goallog.error_line(error):
+        raise GoalError("a value of the change is outside its pattern")
     g = read_goal(root, goal)
     t = read_task(root, goal, task)
     old = t["state"]
@@ -1192,8 +1197,10 @@ def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=N
 
     tidy = (lambda ctx: _close_row(root, close_row[0], close_row[1], when)) if close_row and close_row[0] else None
     path = events_path(root, goal, task)
-    _commit(root, when, now, path, entries, files, queue=queue,
-            event=("state", {"from": old, "to": new, "reason": reason, "recovered": False}), tidy=tidy)
+    data = {"from": old, "to": new, "reason": reason, "recovered": False}
+    if error is not None:
+        data["error"] = error
+    _commit(root, when, now, path, entries, files, queue=queue, event=("state", data), tidy=tidy)
     return obj
 
 

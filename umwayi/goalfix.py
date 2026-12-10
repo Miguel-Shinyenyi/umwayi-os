@@ -14,7 +14,8 @@ where WORD is `failed` or `passed`. The try of a task is its failed tries plus 1
 try 1. A task with MAX_TRIES failed tries is refused with the cause `fix_cap`.
 
 The fix part holds the try number, the state and the reason word of the task, its branch and tip, and the numbers of
-the checks the tester called fail or unclear in its last run. Never log text, a diff, evidence or helper output.
+the checks the tester called fail or unclear in its last run. When the last state event holds the checker's error line
+of an invalid part file, it holds that line as `failure`. Never log text, a diff, evidence or helper output.
 """
 
 from __future__ import annotations
@@ -91,6 +92,16 @@ def try_count(events):
     return failed_tries(events) + 1
 
 
+def last_failure(events):
+    """G-0073: the checker's error line of the last state event, or None. An earlier error is not shown once the task
+    has moved again."""
+    line = None
+    for e in events or ():
+        if isinstance(e, dict) and e.get("kind") == "state" and isinstance(e.get("data"), dict):
+            line = e["data"].get("error")
+    return line if goallog.error_line(line) else None
+
+
 def fix_packet(goal, record, events=(), try_n=COUNTED):
     """The fix packet of a failed, needs-owner or in-review task: {"packet": ..., "fix": ...}. Pure.
 
@@ -131,6 +142,9 @@ def fix_packet(goal, record, events=(), try_n=COUNTED):
     fix = {"try_n": try_n, "state": state, "reason": reason, "branch": branch, "tip": tip, "checks": checks}
     if not checks:
         fix["finish"] = FINISH_TEXT
+    failure = last_failure(events)
+    if failure:
+        fix["failure"] = failure
     return {"packet": packet, "fix": fix}
 
 

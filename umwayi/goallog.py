@@ -93,6 +93,19 @@ ADDED_KINDS = {
 }
 
 
+_ERROR_LINE = re.compile(r"docs-parts/(?:status-log|known-limits)/G-\d{4,}-T-\d{2}\.md: [ -~]{1,200}")
+
+
+def error_line(v):
+    """G-0073: True for the checker's error line of an invalid part file: the part's path, then the fixed message of
+    `goaldocs.PartError`, one line of printable ASCII. Never the text of the part."""
+    return isinstance(v, str) and bool(_ERROR_LINE.fullmatch(v))
+
+
+# kind -> {key: check} of the keys an event may have and need not: an event written before the key still reads.
+OPTIONAL_KEYS = {"state": {"error": error_line}}
+
+
 def kind_spec(kind):
     """The (spec, real) of a kind of KINDS or ADDED_KINDS, read from the tables at each call, or None for any other value."""
     if not isinstance(kind, str):
@@ -136,7 +149,8 @@ def _shape_ok(obj):
 
 def _data_ok(kind, data):
     spec = kind_spec(kind)[0]
-    return set(data) == set(spec) and all(check(data[k]) for k, check in spec.items())
+    allowed = {**OPTIONAL_KEYS.get(kind, {}), **spec}
+    return set(spec) <= set(data) <= set(allowed) and all(allowed[k](v) for k, v in data.items())
 
 
 def valid_event(obj):
