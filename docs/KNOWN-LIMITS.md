@@ -2621,3 +2621,13 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 - A merge commit after the reviewed tip is `moved`. So after one publish has merged main into a branch that holds a number commit, the next publish of that task answers `moved`. The same holds when the first publish merged main before the number step ran.
 - A number commit is known by its author, committer, message and files. Anyone who can write to the local repo can make such a commit. Its content is not checked beyond the two file names.
 - Publish does not fetch. "Main ahead" means `origin/main` as of the last fetch.
+
+## Goal planning refusals
+
+### 383. The Ask me first named by a refused plan is read from the logbook by time, and only for tool calls
+
+A plan refused as `builder` names the last Ask me first that `umwayi check` logged for a tool call while the guide ran.
+
+- It is the last one, not a proof that it made the guide's run fail.
+- A check logged by another session in the same root during the guide's run counts too.
+- A permission request (`acp_permission`) is not named, only a `tool_` action type.
