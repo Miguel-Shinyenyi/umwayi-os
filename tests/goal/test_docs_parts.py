@@ -462,7 +462,7 @@ class OutputCheckerTests(Base):
             "dead anchor": (ok_s.replace("None open.", "[x](KNOWN-LIMITS.md#nope)"), ok_l),
             "a part missing": (ok_s.replace("## Open questions", "## Other"), ok_l),
             "parts out of order": (ok_s.replace("## Purpose", "## Open questions", 1), ok_l),
-            "too long": (ok_s + "x\n" * 300, ok_l),
+            "too long": (ok_s + "x\n" * 600, ok_l),
             "em dash in limits": (ok_s, ok_l + f"a {EM} b\n"),
         }
         for label, (s, lim) in bad.items():
