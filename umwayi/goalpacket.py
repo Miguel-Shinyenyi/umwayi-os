@@ -149,15 +149,17 @@ def reason_for(cause):
 
 # G-0036: the moves a fix try may make on top of TRANSITIONS (docs/goal-fix-loop-design.md, part 2). Only a move
 # marked as a fix try may use them; W9 still holds for every other move out of `failed` or `in review`.
+# G-0087: a task in review whose tests fail after publish merged main is a failed try with no builder run, so it goes
+# straight to `failed`, or to `needs owner` when that try is the last of the cap (umwayi/goalpush.py).
 FIX_TRANSITIONS = {
     "failed": ("running",),
-    "in review": ("running",),
+    "in review": ("running", "failed", "needs owner"),
 }
 
 
 def can_move(old, new, fix_try=False):
     """True if the table allows the move. `plan` is the state before approval, and it only leads to `queued`.
-    With `fix_try` True (exactly True), a failed or in review task may also move to `running` for a fix try."""
+    With `fix_try` True (exactly True), a failed or in review task may also make a move of FIX_TRANSITIONS."""
     if old == "plan":
         return new == "queued"
     if not (isinstance(old, str) and isinstance(new, str)):

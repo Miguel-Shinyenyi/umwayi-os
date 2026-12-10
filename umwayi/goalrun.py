@@ -170,10 +170,10 @@ class _Done(Exception):
 # ----------------------------------------------------------------------------------------------- the environment
 
 
-def _spawn(argv, cwd, environ):
+def _spawn(argv, cwd, environ, stderr=subprocess.DEVNULL):
     """The one place a child is started (W9.R7.9): an argument list, no shell, a pipe for the prompt and for the
-    output, its own process group. `argv` is either built by `child_argv` or is the fixed MERGE_ARGV of `_merge_main`."""
-    return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    output, its own process group. `argv` is built by `child_argv` or is the fixed list of a repo tool or test run."""
+    return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
                             start_new_session=True, cwd=str(cwd), env=environ, shell=False, close_fds=True)
 
 
@@ -213,8 +213,13 @@ def _run_tool(argv, worktree, environ):
         proc = _spawn(list(argv), worktree, environ)
     except (OSError, ValueError):
         return None
+    return _finish_tool(proc)[0]
+
+
+def _finish_tool(proc):
+    """(exit code or None, error output) of a started tool, within MERGE_TIMEOUT_S."""
     try:
-        proc.communicate(timeout=MERGE_TIMEOUT_S)
+        _out, err = proc.communicate(timeout=MERGE_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -224,10 +229,20 @@ def _run_tool(argv, worktree, environ):
             proc.communicate(timeout=10)
         except subprocess.TimeoutExpired:
             pass
-        return None
+        return None, b""
     except OSError:
-        return None
-    return proc.returncode
+        return None, b""
+    return proc.returncode, err or b""
+
+
+def _run_test(module, worktree, environ):
+    """G-0087: run one test module in the task's worktree, through `_spawn`. Returns (exit code or None, its error
+    output, where unittest writes its failure headers). The caller keeps test ids from it and nothing else."""
+    try:
+        proc = _spawn([sys.executable, "-B", "-m", "unittest", module], worktree, environ, stderr=subprocess.PIPE)
+    except (OSError, ValueError):
+        return None, b""
+    return _finish_tool(proc)
 
 
 def _merge_main(worktree, environ):
@@ -2011,6 +2026,8 @@ def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", ru
     lead = fix.get("finish") if fix.get("finish") == gf.FINISH_TEXT else "Make the failing acceptance checks above pass."
     if fix.get("ci") is True:
         lead = "The CI of the pull request failed twice: make the tests named below pass."
+    if fix.get("publish") is True:
+        lead = "The tests of the task failed after main was merged into the branch: make the tests named below pass."
     lines = [f"This is fix try {fix.get('try_n')} of {gf.MAX_TRIES} on the task branch {branch}. " + lead,
              "Do not edit or delete a test, a workflow, a rules file, a budget file or a guard file: a diff that does fails "
              "this try.",
