@@ -2509,3 +2509,15 @@ A new `umwayi goal` command changes `ui/src/data/cli-map.json`, which changes `u
 ### 369. The Failure line lives only in the event log
 
 The checker error line of an invalid part file is kept in the task's state event, not in the logbook entry or the task file. A state event that the repair writes again from the logbook has no error line, so `goal fix` then shows no Failure line. An umwayi from before this change skips a state event that has the new key as a bad line.
+
+## Goal loop and CI
+
+### 371. The CI step of the goal loop is tested with a fake GitHub only and does not push its fix
+
+- No run against real GitHub was made. The shapes of the `gh` answers and of the failed job log are assumed.
+- A fix that passes stays on the local branch. The owner publishes it with `umwayi goal publish`. Until then the loop says the pull request does not have the tip of the branch.
+- A fix try that fails leaves the task `failed` and the loop of that goal ends. The draft pull request stays open.
+- Only a job named like `test (3.13, shard 1/3)` counts as a shard, and only unittest failure headers of tests under `tests.` give names. A repo with other names gets no rerun or no fix try.
+- Test ids come from a run of the branch under test, so whoever wrote a test chose its words. The shape allows dotted Python names only.
+- A fix try may not edit a test, so a failure caused by a wrong test ends as a failed try.
+- The goal map does not show the `ci` events.
