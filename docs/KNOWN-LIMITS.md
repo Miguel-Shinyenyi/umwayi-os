@@ -2497,3 +2497,9 @@ The run lock and the goal lock are two files. A tool that reads only `.umwayi/go
 ### 368. goal loop is hidden from the help and the command map
 
 A new `umwayi goal` command changes `ui/src/data/cli-map.json`, which changes `ui/dist/cli-map.html` and `ui/dist/build.json` (tests/test_cli_map.py and tests/test_ui_package.py pin their hashes). The task card did not list `ui/dist`, and the build needs `node build.mjs`, so `goal loop` is registered with `help=argparse.SUPPRESS`. It works and is documented in docs/goals.md, but `umwayi --help` and the command map page do not list it. To show it, give the parser a help line, run `python ui/tools/cli_map.py` and `node build.mjs` in `ui`.
+
+## Goal fix failure line (G-0073)
+
+### 369. The Failure line lives only in the event log
+
+The checker error line of an invalid part file is kept in the task's state event, not in the logbook entry or the task file. A state event that the repair writes again from the logbook has no error line, so `goal fix` then shows no Failure line. An umwayi from before this change skips a state event that has the new key as a bad line.
