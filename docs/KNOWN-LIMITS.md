@@ -2613,3 +2613,11 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 - A tip is marked before the publish. A push that fails, or a kill switch turned on in that moment, is not retried by the loop. The owner runs `goal publish`.
 - When main was merged and the push then failed, the local branch is past the recorded tip. `goal publish` by hand then answers `moved`, and the owner pushes the branch.
 - While a task of any goal needs the owner, the loop publishes no fix.
+
+## Goal publish after the number step (G-0093)
+
+### 382. Only number commits are accepted after the reviewed tip, and they are known by author, message and files
+
+- A merge commit after the reviewed tip is `moved`. So after one publish has merged main into a branch that holds a number commit, the next publish of that task answers `moved`. The same holds when the first publish merged main before the number step ran.
+- A number commit is known by its author, committer, message and files. Anyone who can write to the local repo can make such a commit. Its content is not checked beyond the two file names.
+- Publish does not fetch. "Main ahead" means `origin/main` as of the last fetch.
