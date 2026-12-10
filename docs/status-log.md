@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-10 | see the pull request | An invalid part file records the checker error line in its state event, and goal fix --read and --run show it as a Failure line. | tests/test_goal_fix_failure_line.py, 11 tests pass |
 | 2026-12-09 | 326 | Added umwayi goal loop (umwayi/goalloop.py): passes that observe merges, publish a ready task when the slot is free and run the next task, waiting only at owner gates; the CI map files hold its test and the command map hides it | python3 -m unittest tests.goal.test_goal_loop (26 tests) |
 | 2026-12-09 | 325 | goal run holds the goal lock only around its own record writes and a separate run lock refuses a second run, so approve and answer work during a run | tests.goal.test_run_lock_scope, test_owner_commands, test_cli and test_goalrun pass (283 tests) |
 | 2026-12-09 | 324 | goal run refills: after a task ends in review it starts the next queued task of any approved goal until one unpublished task is ready, within budgets | tests.goal.test_run_refill 11 pass; ci_map and ci_shards tests fail until the owner maps the new test file |

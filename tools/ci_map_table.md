@@ -153,6 +153,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_feedback.py` | `.github`, `README.md`, `docs` |
 | `tests/test_frontier_practices.py` | `.kiro`, `docs`, `guidance.yaml` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
+| `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_rules.py` | `rules.yaml` |
 | `tests/test_goal_sync.py` | `umwayi.json` |
 | `tests/test_helpers.py` | `rules.yaml` |
