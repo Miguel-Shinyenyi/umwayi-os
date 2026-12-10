@@ -763,9 +763,10 @@ def unchecked_since(root, mark):
     return n
 
 
-def block_since(root, mark):
+def block_since(root, mark, only=None):
     """The fixed words (goalstate.block_words) of the last tool call that the rules blocked in the entries written after
-    `mark`, or None. Only the added line of a `umwayi check` entry is read: never the action, never an argument."""
+    `mark`, or None. With `only` (an answer word), the last block with that answer. Only the added line of a `umwayi
+    check` entry is read: never the action, never an argument."""
     if mark is None:
         return None
     try:
@@ -777,7 +778,7 @@ def block_since(root, mark):
         if getattr(e, "source", None) != BLOCK_SOURCE:
             continue
         m = _BLOCK_ADDED.fullmatch(getattr(e, "added", "") or "")
-        if m:
+        if m and only in (None, m.group("answer")):
             found = m
     if found is None:
         return None
@@ -2486,12 +2487,13 @@ class _PlanRun(_Run):
         self.begin_builder(agent, cap)
         model, effort = self.model_effort("guide")
         argv = child_argv(agent, cap, self.worktree, options_for(platform, model, effort), self.write_scope("plan", platform, (), ()))
+        self.guide_mark = logbook_mark(self.root)  # G-0095: the entries of the guide run start here
         res = self.run_child("guide", argv, planning_prompt(self.g["text"], nonce), None, cap, before, agent, None)
         word = self.plan_word(res, nonce)
         if word is not None:
             gs.refuse_plan(self.root, self.goal, agent, word, when=e.when(), now=e.now(), plan_spent_uu=res.spent_uu,
                            context=getattr(self, "refused_context", None),
-                           protected=getattr(self, "refused_protected", None))
+                           protected=getattr(self, "refused_protected", None), ask=getattr(self, "refused_ask", None))
             if word != "readonly":  # W55a: a refused plan removes its worktree; a changed one stays as evidence
                 self.drop_plan_worktree()
             raise _Done(Outcome(2, "plan", "", word))
@@ -2526,6 +2528,9 @@ class _PlanRun(_Run):
         if res.over:
             return "budget"
         if res.code != 0:
+            b = block_since(self.root, self.guide_mark, only="Ask me first")  # G-0095: a later No does not replace it
+            if b is not None:
+                self.refused_ask = {k: b[k] for k in ("type", "command") if k in b}
             return "builder"
         parsed = gp.parse_result_line(res.reader.tagged_text(), "UMWAYI-PLAN", nonce, gp.MAX_PLAN_BYTES)
         if not parsed.ok:
