@@ -95,6 +95,7 @@ def _big(v):
 
 MAIN_MERGE_KIND = "main_merge"  # G-0081: how the goal loop ended the merge of main into a conflicting pull request
 MAIN_MERGE_RESULTS = ("pushed", "asked")
+FIX_PUBLISH_KIND = "fix_publish"  # G-0090: the goal loop ran `goal publish` for this tip of a passed fix try
 
 
 # kind -> ({key: check}, real). A `fingerprint` is real only when it changed; the others by kind (W9.R11.2).
@@ -127,6 +128,8 @@ ADDED_KINDS = {
     # G-0081: one result about one head commit of a conflicting pull request, so a later pass does not do it again
     MAIN_MERGE_KIND: ({"result": lambda v: v in MAIN_MERGE_RESULTS, "pr": _big,
                        "head": lambda v: isinstance(v, str) and bool(_HEX40.fullmatch(v))}, True),
+    # G-0090: written before the publish, so a later pass or a restarted loop never publishes the same tip again
+    FIX_PUBLISH_KIND: ({"pr": _big, "tip": lambda v: isinstance(v, str) and bool(_HEX40.fullmatch(v))}, True),
 }
 
 

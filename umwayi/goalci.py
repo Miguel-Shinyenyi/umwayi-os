@@ -4,6 +4,8 @@
 
   1. it finds the one open pull request that umwayi opened (the logbook says so) for a task in review. With no such task
      nothing is asked of GitHub; with none or more than one such pull request open nothing is read;
+     (G-0090) when the head of that pull request is behind the task branch because a fix try passed, it runs
+     `goal publish` for the task (`goal.publish`, only to that open pull request), once for that tip;
   2. it reads that pull request's head and the workflow runs of that exact commit. A run that is still going, runs that
      passed, or an answer that cannot be read change nothing;
   3. the first time a test shard failed for that commit, it asks GitHub to rerun the failed jobs, once. This is the only
@@ -13,8 +15,9 @@
      names of the failing tests in its Failure line.
 
 What was done is kept as `ci` events in the task's event log, so a later pass and a restarted loop do not do it again.
-From the run log only names that match the fixed shape of a test id are kept, never other text. Nothing here merges,
-pushes, marks a pull request ready or writes to GitHub beyond the rerun.
+From the run log only names that match the fixed shape of a test id are kept, never other text. Nothing here merges a
+pull request, opens one or marks one ready. The one push is that of `goal publish`, under the `goal_publish` rule, and the
+rerun is the one other write to GitHub.
 """
 
 from __future__ import annotations
@@ -23,8 +26,8 @@ import json
 import re
 import shutil
 
-from umwayi import fsutil, goal as gl, goallog, goalpacket as gp, goalpr, goalpublish, goalpush, goalrun as gr
-from umwayi import goalstate as gs, kill, logbook
+from umwayi import fsutil, goal as gl, goalfix, goalgit as gg, goallog, goalpacket as gp, goalpr, goalpublish, goalpush
+from umwayi import goalrun as gr, goalstate as gs, kill, logbook
 from umwayi.errors import UmwayiError
 
 SOURCE = "umwayi goal ci"  # not "umwayi goal": those entries have the strict shapes of goalstate
@@ -179,14 +182,22 @@ def _published(ctx):
     return out
 
 
-def _done(ctx, goal, task, head):
-    """The `ci` events of one head commit, or None when the event log cannot be read."""
+def _events(ctx, goal, task):
+    """The events of the task, or None when the event log cannot be read."""
     path = gs.events_path(ctx.root, goal, task)
     try:
         data = fsutil.read_regular(path, goallog.MAX_LOG + goallog.MAX_LINE + 1) if path.exists() else b""
     except OSError:
         return None
-    return [e["data"] for e in goallog.read(data)[0] if e["kind"] == goallog.CI_KIND and e["data"]["head"] == head]
+    return goallog.read(data)[0]
+
+
+def _done(ctx, goal, task, head):
+    """The `ci` events of one head commit, or None when the event log cannot be read."""
+    events = _events(ctx, goal, task)
+    if events is None:
+        return None
+    return [e["data"] for e in events if e["kind"] == goallog.CI_KIND and e["data"]["head"] == head]
 
 
 def _record(ctx, goal, task, step, pr, head, run, attempt, names=()):
@@ -212,9 +223,9 @@ def _killed(ctx):
 
 
 def step(ctx, say, held):
-    """One look at the CI. Returns True when a fix try ran, so the loop starts its next pass at once. `say` prints a
-    line for the owner; `held` is a set the loop keeps, so a refused rerun or fix try is not asked for again until the
-    loop is started again."""
+    """One look at the CI. Returns True when a fix try or a publish ran, so the loop starts its next pass at once. `say`
+    prints a line for the owner; `held` is a set the loop keeps, so a refused publish, rerun or fix try is not asked for
+    again until the loop is started again."""
     try:
         return _step(ctx, say, held)
     except gs.GoalLockBusy:
@@ -247,7 +258,11 @@ def _step(ctx, say, held):
     if head is None:
         say(f"CI waits: the head of pull request #{number} could not be read.")
         return False
-    if gr.GIT.branch_tip(ctx.root, branch) != head:
+    tip = gr.GIT.branch_tip(ctx.root, branch)
+    if tip != head:
+        others = [n for n in open_now if n != number]
+        if _unpublished_fix(ctx, goal, task, branch, head, tip) and not others and ("publish", goal, task, tip) not in held:
+            return _publish_fix(ctx, say, held, repo, goal, task, number, branch, tip)
         say(f"CI waits: pull request #{number} does not have the tip of {branch}. Publish it with: umwayi goal publish "
             f"{goal} {task} --repo {repo}")
         return False
@@ -295,6 +310,51 @@ def _step(ctx, say, held):
         _rerun(ctx, say, held, gh, repo, goal, task, number, branch, head, run)
         return False
     return _second_failure(ctx, say, held, gh, repo, goal, task, number, branch, head, run, jobs)
+
+
+def _unpublished_fix(ctx, goal, task, branch, head, tip):
+    """True when `tip` is the reviewed tip of a passed fix try, it holds the head of the pull request (so the push is a
+    fast-forward) and the loop has not published it before. Anything that cannot be read is False."""
+    events = _events(ctx, goal, task)
+    if events is None or goalfix.try_results(events)[-1:] != ["passed"]:
+        return False
+    if any(e["kind"] == goallog.FIX_PUBLISH_KIND and e["data"]["tip"] == tip for e in events):
+        return False
+    try:
+        view = gs.view(ctx.root).get(goal)
+        tv = view.tasks.get(task) if view is not None else None
+        return tv is not None and tv.tip == tip and gg.branch_has_tip(ctx.root, branch, head)
+    except (UmwayiError, gg.GitError, gg.Refused, ValueError):
+        return False
+
+
+def _publish_fix(ctx, say, held, repo, goal, task, number, branch, tip):
+    """G-0090: run `goal publish` for the new tip of a passed fix try. Returns True when it ran."""
+    command = f"umwayi goal publish {goal} {task} --repo {repo}"
+    with gr.run_lock(ctx.root):  # publish may merge main and run tests in the worktree: no goal run or fix try meanwhile
+        if _killed(ctx):
+            say(f"CI waits: the kill switch is on or cannot be read, so the fix of goal {goal} task {task} was not pushed.")
+            return False
+        # asked here first, so a refused tip is not marked as published; publish asks again
+        answer = goalpublish.decide(ctx.root, goalpublish.action(goal, task, repo, branch), ctx.when,
+                                    kill_state=kill.state(ctx.root))
+        if answer != "yes":
+            held.add(("publish", goal, task, tip))
+            say(f"CI waits: the goal_publish rule did not say Yes ({answer}), so the fix of goal {goal} task {task} was "
+                f"not pushed. Publish it with: {command}")
+            return False
+        with gs.lock(ctx.root):  # first: never a second publish of this tip
+            goallog.Writer(gs.events_path(ctx.root, goal, task), lambda: ctx.now).open().append(
+                goallog.FIX_PUBLISH_KIND, {"pr": number, "tip": tip})
+        say(f"CI: a fix try of goal {goal} task {task} passed. Publishing it to pull request #{number}.")
+        try:
+            code = gl.publish(ctx, goal, task, repo, own_only=True)
+        except UmwayiError:
+            code = gl.NO
+    if code != gl.OK:
+        say(f"CI: the fix of goal {goal} task {task} was not published. The loop does not try this tip again. When the "
+            f"cause is fixed, run: {command}")
+    return True
 
 
 def _rerun(ctx, say, held, gh, repo, goal, task, number, branch, head, run):
