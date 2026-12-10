@@ -93,6 +93,10 @@ def _big(v):
     return isinstance(v, int) and not isinstance(v, bool) and 0 < v < 2 ** 53  # a GitHub run id passes 2**31
 
 
+MAIN_MERGE_KIND = "main_merge"  # G-0081: how the goal loop ended the merge of main into a conflicting pull request
+MAIN_MERGE_RESULTS = ("pushed", "asked")
+
+
 # kind -> ({key: check}, real). A `fingerprint` is real only when it changed; the others by kind (W9.R11.2).
 KINDS = {
     "state": ({"from": _word, "to": _word, "reason": _word, "recovered": _bool}, True),
@@ -120,6 +124,9 @@ ADDED_KINDS = {
     CI_KIND: ({"step": lambda v: v in CI_STEPS, "pr": _big,
                "head": lambda v: isinstance(v, str) and bool(_HEX40.fullmatch(v)), "run": _big, "attempt": _big,
                "names": _ci_names}, True),
+    # G-0081: one result about one head commit of a conflicting pull request, so a later pass does not do it again
+    MAIN_MERGE_KIND: ({"result": lambda v: v in MAIN_MERGE_RESULTS, "pr": _big,
+                       "head": lambda v: isinstance(v, str) and bool(_HEX40.fullmatch(v))}, True),
 }
 
 

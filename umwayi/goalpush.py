@@ -1,5 +1,5 @@
 """Goal publish, step 2 (docs/goal-publish-design.md, option 1): push the branch of one task that is in review. It opens no
-pull request and nothing calls it yet.
+pull request. `merge_open` (G-0081) is the goal loop's way to bring a conflicting pull request up to date with main.
 
 `push(root, goal, task, repo, when=...)` pushes `umwayi/g-NNNN-t-NN` to `origin`, and only that. In this order:
 
@@ -113,8 +113,18 @@ def _merge_first(root, when: str, goal: str, task: str, branch: str, tip: str) -
         return "worktree", tip
     if not _has_merge_tool(path):
         return None, tip  # a repo without the tool pushes as before (as goalrun does)
+    word, _code = _run_merge(root, when, goal, task, path, tip)
+    if word is not None:
+        return word, tip
+    new = _merged_tip(root, branch, tip)
+    return ("merge_moved", tip) if new is None else (None, new)
+
+
+def _run_merge(root, when: str, goal: str, task: str, path: str, tip: str) -> tuple:
+    """Run the merge tool in the task's worktree, between two entries, and resolve a conflict where both sides only add
+    lines. Returns (word, the tool's exit code). Word None: the tool, or goalconflict, finished the merge."""
     if not _log(root, when, goal, task, "merge tool starts", "Merge tool runs to start: 1.", "No push has run yet."):
-        return "unlogged", tip
+        return "unlogged", None
     ran, code = 0, None
     try:
         if not kill.stopped(kill.state(root)):
@@ -124,25 +134,27 @@ def _merge_first(root, when: str, goal: str, task: str, branch: str, tip: str) -
         recorded = _log(root, when, goal, task, "merge tool ended",
                         f"Merge tool runs: {ran}. Exit 0: {1 if code == 0 else 0}.", "No push has run yet.")
     if not ran:
-        return "kill", tip
+        return "kill", code
     if not recorded:
-        return "unlogged", tip
+        return "unlogged", code
     if code == ASK_FIRST:  # a conflict, perhaps one where both sides only add lines (G-0069 T-02)
-        word = goalconflict.resolve(root, goal, task, path, tip,
-                                    lambda what, counts: _log(root, when, goal, task, what, counts, "No push has run yet."))
-        if word is not None:
-            return word, tip
-    elif code != 0:
-        return "merge_failed", tip
+        return goalconflict.resolve(root, goal, task, path, tip,
+                                    lambda what, counts: _log(root, when, goal, task, what, counts,
+                                                              "No push has run yet.")), code
+    return (None if code == 0 else "merge_failed"), code
+
+
+def _merged_tip(root, branch: str, tip: str):
+    """The new tip of the task branch when it still holds `tip` and now holds origin/main, else None."""
     try:
         head = gg.run_git("branch_exists", root, BRANCH=branch)
         new = head.text()
         if not head.ok or not _TIP.fullmatch(new) or not gg.branch_has_tip(root, branch, tip) \
                 or gg.branch_behind_origin(root, branch):
-            return "merge_moved", tip
+            return None
     except (gg.GitError, gg.Refused):
-        return "merge_moved", tip
-    return None, new
+        return None
+    return new
 
 
 def _pr_number_tool(worktree: str, environ: dict, number: int):
@@ -269,6 +281,11 @@ def push(root, goal: str, task: str, repo: str, *, when: str) -> str:
         return refused
     if pushed_tip != tip:
         argv = push_argv(directory, pushed_tip, branch, gh=_gh_path())
+    return _push_logged(root, when, goal, task, argv)
+
+
+def _push_logged(root, when: str, goal: str, task: str, argv: list) -> str:
+    """Run the one push between its two entries: `pushed`, `failed`, `kill`, `unlogged` or `unrecorded`."""
     if not _log(root, when, goal, task, "push attempt starts", "Branches to push: 1.", "No push has run yet."):
         return "unlogged"
     ran, done, stopped = 0, 0, False
@@ -290,6 +307,110 @@ def push(root, goal: str, task: str, repo: str, *, when: str) -> str:
     if not recorded:
         return "unrecorded"
     return PUSHED if done else "failed"
+
+
+def fetch_argv(directory: str, gh=None) -> list:
+    """The argument list that brings `origin/main` up to date, and no other ref. Pure. No plus: it only moves forward."""
+    if not (isinstance(directory, str) and directory.startswith("/")):
+        raise ValueError("bad directory")
+    return [_PREFIX[0], *credential_args(gh), *_PREFIX[1:], directory, "fetch", "--no-tags", "--recurse-submodules=no",
+            "origin", "refs/heads/main:refs/remotes/origin/main"]
+
+
+def merge_open(root, goal: str, task: str, repo: str, head: str, *, when: str) -> str:
+    """G-0081: merge main into the branch of a published pull request that GitHub says conflicts, test it and push it.
+    `head` is the head of the pull request. The branch may be ahead of the reviewed tip (the pull request number
+    commit), but it must be exactly `head`, so the merge is the only thing the push adds. In this order: the kill
+    switch, the task in review, the branch, `origin`, the `goal_publish` rule, the task's own unittest checks exist, a
+    fetch of origin/main, the worktree, the merge tool, the checks, the push (no force).
+
+    Returns one fixed word. `pushed`: merged, checked and pushed. Nothing was pushed: `kill`, `name`, `state`, `moved`
+    (the branch is not `head`), `origin`, `no`, `ask`, `unlogged`, `fetch`, `unchanged` (the branch already holds
+    origin/main), and the words of `taskqueue.CONFLICT_WHY`. `unrecorded`: the push ran and its entry was not written.
+    Only `conflict_check` after a clean run of the merge tool leaves a local merge commit; every other refusal leaves
+    the branch at `head`."""
+    switch = kill.state(root)
+    if kill.stopped(switch):
+        return "kill"
+    if not (isinstance(goal, str) and _GOAL.fullmatch(goal) and isinstance(task, str) and _TASK.fullmatch(task)
+            and isinstance(repo, str) and _REPO.fullmatch(repo) and isinstance(head, str) and _TIP.fullmatch(head)):
+        return "name"
+    branch = gp.branch_name(goal, task)
+    directory = gg.real_root(root)
+    try:
+        action = goalpublish.action(goal, task, repo, branch)
+        tip = _in_review(root, goal, task, branch)
+        if tip is None:
+            return "state"
+        local = gg.run_git("branch_exists", root, BRANCH=branch)
+        if not local.ok or local.text() != head or not gg.branch_has_tip(root, branch, tip):
+            return "moved"
+        if not _origin_is(directory, repo):
+            return "origin"
+    except goalpublish.PublishRefused:
+        return "name"
+    except UmwayiError:
+        return "state"
+    answer = goalpublish.decide(root, action, when, kill_state=switch)
+    if answer != "yes":
+        return answer if answer in ("no", "unlogged") else "ask"
+    if not goalconflict.task_checks(root, goal, task):
+        return "conflict_no_check"  # asked before the merge, so the branch does not move
+    try:
+        if kill.stopped(kill.state(root)):
+            return "kill"
+        if _git(fetch_argv(directory, gh=_gh_path()), home=True)[0] != 0:
+            return "fetch"
+        if not gg.branch_behind_origin(root, branch):
+            return "unchanged"
+        path = gg.worktree_path(directory, goal, task)
+        word = goalworktree.ensure(root, goal, task)
+        if word is not None:
+            return word
+        gg.verify_tree(root, path)
+        if gg.dirty(root, goal, task, tip=head) is not None:
+            return "worktree"
+    except (gg.GitError, gg.Refused, gg.PathRefused):
+        return "worktree"
+    if not _has_merge_tool(path):
+        return "no_tool"
+    word, code = _run_merge(root, when, goal, task, path, head)
+    if word is not None:
+        return word
+    new = _merged_tip(root, branch, head)
+    if new is None:
+        return "merge_moved"
+    if code == 0:  # goalconflict has run the checks itself; a merge the tool made alone is checked here
+        word = _check_merge(root, when, goal, task, path, new)
+        if word is not None:
+            return word
+    return _push_logged(root, when, goal, task, push_argv(directory, new, branch, gh=_gh_path()))
+
+
+def _check_merge(root, when: str, goal: str, task: str, path: str, new: str):
+    """Run the task's own checks on the merge commit `new`. None when each exits 0 and leaves the tree as it was."""
+    checks = goalconflict.task_checks(root, goal, task)
+    if not checks:
+        return "conflict_no_check"
+    if not _log(root, when, goal, task, "task check starts", f"Check runs to start: {len(checks)}.", "No push has run yet."):
+        return "unlogged"
+    runs, word = 0, "conflict_check"
+    try:
+        for argv in checks:
+            if kill.stopped(kill.state(root)):
+                word = "kill"
+                break
+            runs += 1
+            if goalconflict._run_check(argv, path) != 0 or gg.dirty(root, goal, task, tip=new) is not None:
+                break
+        else:
+            word = None
+    except (gg.GitError, gg.Refused, gg.PathRefused):
+        word = "conflict_check"
+    finally:
+        recorded = _log(root, when, goal, task, "task check ended",
+                        f"Check runs: {runs}. All passed: {1 if word is None else 0}.", "No push has run yet.")
+    return "unlogged" if word is None and not recorded else word
 
 
 def number_pr(root, goal: str, task: str, repo: str, number: int, *, when: str) -> str:

@@ -182,6 +182,29 @@ def pr_state(repo: str, number: int):
     return state if state in ("OPEN", "CLOSED", "MERGED") else None
 
 
+def mergeable_argv(gh: str, repo: str, number: int) -> list:
+    """The argument list that asks GitHub whether one pull request conflicts with its base. Pure. Reads only."""
+    return [*view_argv(gh, repo, number)[:-1], "state,headRefName,headRefOid,mergeable"]
+
+
+def conflicting_head(repo: str, number: int, branch: str):
+    """The head commit of the pull request when it is open, its head is `branch` and GitHub says CONFLICTING. None for
+    MERGEABLE, UNKNOWN, another shape or no answer: the goal loop then touches nothing."""
+    gh = shutil.which("gh")
+    if not gh or not os.path.isabs(gh):
+        return None
+    try:
+        code, out = _gh(mergeable_argv(gh, repo, number))
+        data = json.loads(out.decode("utf-8")) if code == 0 else None
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not (isinstance(data, dict) and data.get("state") == "OPEN" and data.get("headRefName") == branch
+            and data.get("mergeable") == "CONFLICTING"):
+        return None
+    head = data.get("headRefOid")
+    return head if isinstance(head, str) and _TIP.fullmatch(head) else None
+
+
 def reopen_argv(gh: str, repo: str, number: int) -> list:
     """The argument list that reopens a closed pull request. Pure. It has no merge word and no ready word."""
     view_argv(gh, repo, number)  # the same shape checks

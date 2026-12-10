@@ -2560,3 +2560,13 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 - Test ids come from a run of the branch under test, so whoever wrote a test chose its words. The shape allows dotted Python names only.
 - A fix try may not edit a test, so a failure caused by a wrong test ends as a failed try.
 - The goal map does not show the `ci` events.
+
+## Goal loop main merge (G-0081)
+
+### 376. The loop's merge of main is checked only by the task's own tests and can leave local state behind
+
+- When the merge tool merges by itself and the task's check then fails, the local task branch keeps the merge commit. Nothing is pushed. umwayi has no git command that moves a branch back, so the owner does.
+- The merge commit is not seen by the tester or the guide.
+- The fetch of `origin/main` leaves the local `main` behind it. The next task start is then refused as `stale` until the owner updates `main`.
+- The worktree made for the merge stays until the pull request is merged. It counts toward the cap of eight.
+- The merge tool does its own fetch with no credential helper. On a repo that needs a sign-in to fetch, the tool fails and the owner is asked.
