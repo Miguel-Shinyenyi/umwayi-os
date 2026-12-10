@@ -12,8 +12,10 @@ pull request and nothing calls it yet.
   6. (G-0043 T-02) when the task branch does not hold `origin/main`, the repo's merge tool (`python -m tools.merge_main`)
      runs in the task's worktree first (a missing worktree folder is made again first with `git worktree add` on the task
      branch, `umwayi/goalworktree.py`), between two logbook entries, if that worktree holds tools/merge_main.py. An exit
-     other than 0 stops here: no push. After it, the branch must still hold the reviewed tip and now hold `origin/main`,
-     and the push sends the branch's new tip;
+     of 3 (a conflict) goes to `umwayi/goalconflict.py` (G-0069 T-02): when both sides only add lines it keeps both, runs
+     the task's own check and commits the merge. Any other exit than 0, and a conflict it does not resolve, stops here: no
+     push. After it, the branch must still hold the reviewed tip and now hold `origin/main`, and the push sends the
+     branch's new tip;
   7. a logbook entry is written (no entry, no push), the push runs, and a second entry is written.
 
 The merge tool is started by `umwayi/goalrun.py` (`_merge_main`, through its one `_spawn`): the fixed argument list
@@ -30,9 +32,10 @@ import os
 import re
 import shutil
 
-from umwayi import goalgit as gg, goalpacket as gp, goalpublish, goalstate as gs, goalworktree, kill, logbook
+from umwayi import goalconflict, goalgit as gg, goalpacket as gp, goalpublish, goalstate as gs, goalworktree, kill, logbook
 from umwayi.errors import UmwayiError
 
+ASK_FIRST = 3  # the merge tool's exit code for a conflict a command cannot judge (tools/merge_main.py)
 SOURCE = "umwayi goal publish"  # not "umwayi goal": those entries have the strict shapes of goalstate
 PUSHED = "pushed"
 _GOAL = re.compile(r"G-[0-9]{4,6}")
@@ -94,7 +97,8 @@ def _has_merge_tool(worktree: str) -> bool:
 def _merge_first(root, when: str, goal: str, task: str, branch: str, tip: str) -> tuple:
     """Step 6. Returns (word, tip to push). Word None: go on and push that tip. Otherwise a refusal word and nothing was
     pushed: `kill`, `worktree` (the task's worktree is missing, not clean or not at the reviewed tip), `unlogged`,
-    `merge_failed` (the tool did not exit 0), `merge_moved` (after it the branch lost the tip or still lacks origin/main)."""
+    `merge_failed` (the tool did not exit 0), `merge_moved` (after it the branch lost the tip or still lacks origin/main),
+    and `conflict`, `conflict_no_check`, `conflict_check` (goalconflict, after the tool exited 3)."""
     try:
         if not gg.branch_behind_origin(root, branch):
             return None, tip
@@ -123,7 +127,12 @@ def _merge_first(root, when: str, goal: str, task: str, branch: str, tip: str) -
         return "kill", tip
     if not recorded:
         return "unlogged", tip
-    if code != 0:
+    if code == ASK_FIRST:  # a conflict, perhaps one where both sides only add lines (G-0069 T-02)
+        word = goalconflict.resolve(root, goal, task, path, tip,
+                                    lambda what, counts: _log(root, when, goal, task, what, counts, "No push has run yet."))
+        if word is not None:
+            return word, tip
+    elif code != 0:
         return "merge_failed", tip
     try:
         head = gg.run_git("branch_exists", root, BRANCH=branch)
@@ -219,7 +228,7 @@ def push(root, goal: str, task: str, repo: str, *, when: str) -> str:
     and that both entries record.
 
     Nothing was pushed: `kill`, `name`, `state`, `moved`, `origin`, `no`, `ask`, `unlogged`, `worktree`,
-    `merge_failed`, `merge_moved`.
+    `merge_failed`, `merge_moved`, `conflict`, `conflict_no_check`, `conflict_check`.
     The push ran: `failed` (git did not report success), `unrecorded` (the entry after it could not be written, whatever
     git said)."""
     switch = kill.state(root)
