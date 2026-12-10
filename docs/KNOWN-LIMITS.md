@@ -2528,3 +2528,13 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 
 - The builder's files are only on the task branch until a fix try makes the worktree again. A tester or the owner who looks for the folder finds none.
 - Only the two test files of this task were run. Other tests that may assume a worktree for a task in review (for example report, status, whole system and publish tests) were not run and may need the same update.
+
+## Goal loop over every goal (G-0076)
+
+### 373. A halted goal still takes the ready slot, and a stopped goal does not count in the exit code of loop all
+
+- A task in review of a halted goal that has no draft pull request still counts as the one ready task. Until it is published,
+  no goal starts anything. With no GitHub origin it holds the loop until the owner merges it.
+- `goal loop all` leaves out stopped goals. A goal that was stopped by its budget while the loop ran does not make the loop
+  exit 2, even though one of its tasks did not finish.
+- `docs/goals.md` does not describe `goal loop all`.

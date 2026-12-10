@@ -23,6 +23,8 @@ Exit codes:
     first or the kill switch, 64 usage; never 1
   umwayi goal loop G [--wait-seconds N]: 0 the goal was stopped or is done, 2 a task failed or was stopped or an error, 3 Ask me
     first (the kill switch, the guard, a rule or a budget), 64 usage; never 1 (G-0052 T-03)
+  umwayi goal loop all [--wait-seconds N]: the same over every approved goal that is not stopped; 0 every task is merged, 2 only
+    goals with a failed or stopped task remain or an error, 3 and 64 as above (G-0076)
   umwayi goal next --guide NAME --plan-budget-uu N: as goal start, from the oldest open task row of queue.md; 2 when none is open
   umwayi goal sync --repo OWNER/NAME: 0 done or nothing to do, 2 refused, 3 Ask me first, 64 usage; never 1, never merges
   umwayi goal fix G T --read: 0 printed, 2 a task in another state or an unreadable record, 64 usage; writes nothing
@@ -142,7 +144,7 @@ def _goal_commands(glsub) -> None:
         sp.add_argument("goal", help="the goal id, for example G-0007")
     # G-0052 T-03: hidden from `--help` and from the command map (ui/src/data/cli-map.json) until ui/dist is rebuilt with it
     glo = glsub.add_parser("loop", help=argparse.SUPPRESS)
-    glo.add_argument("goal", help="the goal id, for example G-0007")
+    glo.add_argument("goal", help="the goal id, for example G-0007, or all for every approved goal that is not stopped")
     glo.add_argument("--wait-seconds", type=_whole, default=60,
                      help="how long one wait lasts, 1 to 3600 (default 60); the loop waits only at owner gates")
     gst = glsub.add_parser("status", help="what waits for you, the last real event and its age (changes nothing)")
