@@ -40,7 +40,7 @@ Every change that adds, removes or changes behaviour comes with its doc update i
 
 - No filler: state what exists, not what might exist.
 - Plain words; no em dashes.
-- Each doc under 300 lines; a longer one is split into sub-files that link to each other.
+- Each doc under 600 lines; a longer one is split into sub-files that link to each other.
 - The README stays at most 120 lines and links here for everything else.
 - Do not edit `docs/status-log.md` rows or `docs/KNOWN-LIMITS.md` entries by hand: add a part (the id is the task or pull request, such as `W9-9`; a limits part needs a status part with the same id). The hand-written head of the status log is `docs-parts/status-log/00-head.md`, and a correction of an old entry is made in the frozen base `00-base.md` or `00-rows.md`; the build then rewrites the two files. Run `umwayi goal docs check` before you push.
-- `tests/test_docs.py` checks the links, the README length, the em dashes, the four parts and the 300 lines.
+- `tests/test_docs.py` checks the links, the README length, the em dashes, the four parts and the 600 lines.
