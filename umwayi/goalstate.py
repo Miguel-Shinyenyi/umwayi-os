@@ -857,6 +857,23 @@ def view(root):
     return parse_entries(logbook.read_checked(root))
 
 
+def stale_work_stop(root, goal, task):
+    """G-0091: True when the last time this task left `running` it was for `needs owner (stale)`, and that run was not a
+    fix try. A stop of a queued task after it changes no work, so it does not count. Read from the logbook."""
+    fix = last = False
+    for e in logbook.read_checked(root):
+        if getattr(e, "source", None) != SOURCE:
+            continue
+        r = parse_entry(e)
+        if r.kind != "state" or (r.goal, r.task) != (goal, task):
+            continue
+        if r.new == "running":
+            fix, last = r.fix_try, False
+        elif r.old == "running":
+            last = (r.new, r.reason) == ("needs owner", "stale") and not fix
+    return last
+
+
 # ------------------------------------------------------------------------------------------------ the write order
 
 # W9.R13.1. The order of a change: (0) the queue row, (1) the logbook and the folder are writable, (2) the logbook entry,
