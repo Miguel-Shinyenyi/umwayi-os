@@ -2496,6 +2496,16 @@ def observe_merges(env, goal):
     return moved
 
 
+def observe_all_merges(env, goal):
+    """G-0061. `observe_merges` for every goal under the root, not only `goal`: the run's own goal first, then the others in
+    their order. A merged task of any goal is recorded once. Returns a list of (goal, task) moved."""
+    goals = [goal] + [g for g in gs.list_goals(env.root) if g != goal]
+    moved = []
+    for g in goals:
+        moved += [(g, task) for task in observe_merges(env, g)]
+    return moved
+
+
 def declared_merge_problem(env, sha):
     """None, or a fixed word why the owner's `merged --commit SHA` is refused (W9.R17.3): the commit must exist and be on
     the local `main`. The command checks the terminal."""
@@ -2624,7 +2634,7 @@ def _pick_task(env, goal):
         if kill.stopped(kill.state(env.root)):
             kill_all(env)
             return Outcome(3, "", "kill", "kill_switch")
-        observe_merges(env, goal)
+        observe_all_merges(env, goal)
         g = gs.read_goal(env.root, goal)
         if not g["approved"] or g["stopped"]:
             return Outcome(2, "stopped" if g["stopped"] else "plan", g["stopped"] or "", "not_runnable")
