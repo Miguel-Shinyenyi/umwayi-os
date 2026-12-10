@@ -1272,6 +1272,7 @@ def fix(ctx, goal, task):
             f"State: {f['state']} (reason: {f['reason']}).",
             f"Branch: {f['branch'] or '(none)'}, tip {f['tip'][:12] or '(none)'}.",
             "Failed checks: " + (", ".join(str(n) for n in f["checks"]) or "none recorded") + ".",
+            *([f"Failure: {f['failure']}"] if f.get("failure") else []),
             f"Goal: {p['goal']}")
     for i, c in enumerate(p["checks"], 1):
         ctx.say(f"Check {i}: {c}")
