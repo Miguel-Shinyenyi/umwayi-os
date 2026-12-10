@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-10 | 333 | goal loop reads the CI of its open published pull request, reruns a failed shard once, then notes a flake or starts a fix try naming the failing tests | tests.goal.test_goal_ci, 26 pass with GitHub faked |
 | 2026-12-10 | 332 | umwayi goal loop all runs the loop passes over every approved goal that is not stopped; a failed task halts only its own goal. | python3 -m unittest tests.goal.test_goal_loop_all (15 tests) |
 | 2026-12-10 | 330 | The case only part name test is skipped when the temporary folder is case insensitive, and the status log and doc line cap is 600 (was 300) | 49 in tests.goal.test_docs_parts on a Mac, OK with 1 skipped |
 | 2026-12-10 | 328 | goal publish makes a missing task worktree again with git worktree add on the recorded task branch before the merge tool step | python3 -m unittest tests.test_goalpush_worktree tests.test_goalpublish_behind |
