@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-10 | 330 | The case only part name test is skipped when the temporary folder is case insensitive, and the status log and doc line cap is 600 (was 300) | 49 in tests.goal.test_docs_parts on a Mac, OK with 1 skipped |
 | 2026-12-10 | 328 | goal publish makes a missing task worktree again with git worktree add on the recorded task branch before the merge tool step | python3 -m unittest tests.test_goalpush_worktree tests.test_goalpublish_behind |
 | 2026-12-10 | 327 | An invalid part file records the checker error line in its state event, and goal fix --read and --run show it as a Failure line. | tests/test_goal_fix_failure_line.py, 11 tests pass |
 | 2026-12-09 | 329 | A goal run records the merged tasks of every goal under the root, not only its own (observe_all_merges in goalrun.py). | tests.goal.test_merge_all_goals, tests.goal.test_goalrun |

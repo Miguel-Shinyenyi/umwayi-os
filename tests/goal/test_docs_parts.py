@@ -130,6 +130,13 @@ def listing(reverse: bool):
         yield
 
 
+def temp_is_case_sensitive() -> bool:
+    """Probe the temporary folder: on a case insensitive file system "probe" is also found as "PROBE"."""
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "probe").touch()
+        return not (Path(tmp) / "PROBE").exists()
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -261,6 +268,7 @@ class DirectoryTests(Base):
         self.refused(needle="docs-parts/status-log/T-2.md")
         self.assertEqual((self.root / "docs/status-log.md").read_text(), SAMPLE_STATUS)
 
+    @unittest.skipUnless(temp_is_case_sensitive(), "the temporary folder is on a case insensitive file system")
     def test_ids_that_differ_only_in_case_are_two_parts_for_one_task(self):
         self.status("T-1", OK_STATUS)
         self.status("t-1", OK_STATUS)
@@ -454,7 +462,7 @@ class OutputCheckerTests(Base):
             "dead anchor": (ok_s.replace("None open.", "[x](KNOWN-LIMITS.md#nope)"), ok_l),
             "a part missing": (ok_s.replace("## Open questions", "## Other"), ok_l),
             "parts out of order": (ok_s.replace("## Purpose", "## Open questions", 1), ok_l),
-            "too long": (ok_s + "x\n" * 300, ok_l),
+            "too long": (ok_s + "x\n" * 600, ok_l),
             "em dash in limits": (ok_s, ok_l + f"a {EM} b\n"),
         }
         for label, (s, lim) in bad.items():

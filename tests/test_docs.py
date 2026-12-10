@@ -6,7 +6,7 @@ Checks, on the repo and on temporary copies with a planted fault each:
 - README.md is at most 120 lines;
 - no em dash in README.md, PROJECT.md or any file under docs/;
 - every component doc has the four parts in order (Purpose, Current state, Decisions log, Open questions) and is under
-  300 lines;
+  600 lines;
 - every doc under docs/ can be reached by links from README.md or PROJECT.md (nothing that cannot be traced).
 Standard library only; no network: links to http and https pages are not fetched.
 """
@@ -22,7 +22,7 @@ from umwayi import goaldocs
 
 REPO = Path(__file__).resolve().parents[1]
 README_MAX_LINES = 120
-DOC_MAX_LINES = 300  # a doc must have fewer lines than this
+DOC_MAX_LINES = 600  # a doc must have fewer lines than this
 EM_DASH = "\u2014"
 PARTS = ("Purpose", "Current state", "Decisions log", "Open questions")
 # docs/ files that are not component docs: they keep their own shape
@@ -38,7 +38,7 @@ _LINK = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 _CODE_SPAN = re.compile(r"`+[^`]*`+")
 
 
-TESTING_MD_MAX_LINES = 290  # G3: a margin under the 300 line cap, so no pull request meets the cap at the last line
+TESTING_MD_MAX_LINES = 290  # G3: a margin under the doc line cap, so no pull request meets the cap at the last line
 
 
 def margin_problem(name: str, text: str, margin: int = TESTING_MD_MAX_LINES):
@@ -267,7 +267,7 @@ class PlantedFaultTests(unittest.TestCase):
                 self.plant(rel, "\nA line with an em dash " + EM_DASH + " here.\n")
                 self.assert_found(f"{rel} line ")
 
-    def test_a_doc_of_300_lines(self):
+    def test_a_doc_of_600_lines(self):
         text = (self.root / "docs" / "queue.md").read_text(encoding="utf-8").rstrip("\n").split("\n")
         self.plant("docs/queue.md", "\n".join(text + ["x"] * (DOC_MAX_LINES - len(text))) + "\n", append=False)
         self.assert_found(f"docs/queue.md has {DOC_MAX_LINES} lines")

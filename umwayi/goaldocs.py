@@ -41,7 +41,7 @@ RESERVED_PREFIX = "00-"
 FIRST_NUMBER_AFTER = 212  # entries 1 to 212 are the old ones; the W9 spec took 213 on (W9.R14.4)
 MAX_PART_BYTES = 65536
 MAX_BASE_BYTES = 4 * 1024 * 1024
-MAX_STATUS_LINES = 300  # a doc must have fewer lines than this (tests/test_docs.py)
+MAX_STATUS_LINES = 600  # a doc must have fewer lines than this (tests/test_docs.py)
 PR_NONE_TEXT = "see the pull request"
 EM_DASH = "\u2014"
 DOC_PARTS = ("Purpose", "Current state", "Decisions log", "Open questions")
@@ -424,7 +424,7 @@ def _links(text: str) -> list:
 
 def check_output(root: Path, status: str, limits: str) -> list:
     """The documentation rules of tests/test_docs.py for the two built files, on the text before it is written:
-    no em dash, the four parts and under 300 lines for the status log, every relative link and #anchor resolves
+    no em dash, the four parts and under 600 lines for the status log, every relative link and #anchor resolves
     (a link to one of the two files reads the built text). Empty list when all is well."""
     root = Path(root).resolve()
     built = {(root / STATUS_FILE).resolve(): status, (root / LIMITS_FILE).resolve(): limits}

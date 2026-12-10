@@ -2509,3 +2509,13 @@ A new `umwayi goal` command changes `ui/src/data/cli-map.json`, which changes `u
 ### 369. The Failure line lives only in the event log
 
 The checker error line of an invalid part file is kept in the task's state event, not in the logbook entry or the task file. A state event that the repair writes again from the logbook has no error line, so `goal fix` then shows no Failure line. An umwayi from before this change skips a state event that has the new key as a bad line.
+
+## Tests on a case insensitive filesystem
+
+### 371. Case only file name cases are not tested on a default Mac
+
+`test_ids_that_differ_only_in_case_are_two_parts_for_one_task` in `tests/goal/test_docs_parts.py` is skipped when
+the temporary folder is case insensitive. The refusal of two such parts is then not tested on that machine.
+
+`test_source_is_a_private_path` in `tests/test_archive.py` writes `secret.md` and `Secret.md`. On such a folder the
+second write replaces the first file, so the two names are not tested as two files there.
