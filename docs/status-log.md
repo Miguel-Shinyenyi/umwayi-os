@@ -23,6 +23,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
 | 2026-12-10 | 343 | A plan refused as builder names the action type and command word of the last Ask me first of the guide run. | tests.goal.test_plan_refused_ask |
+| 2026-12-10 | 342 | The conflict step reads the exits 0 wording of a unittest check, and the plan prompt states the wording of check 1 | python3 -m unittest tests.test_goalconflict_wording |
 | 2026-12-10 | 341 | goal publish merges main and pushes to the open pull request when the branch moved past the reviewed tip only by number step commits | tests.test_goalpublish_after_number (15 tests) and tests.goal.test_worktree |
 | 2026-12-10 | 340 | After yes to a stale stop, a task with its commit and a clean worktree merges main and goes to its checks with no builder run. | tests.goal.test_stale_resume, tests.goal.test_answer_rerun and tests.goal.test_supervisor_merge_main, 25 tests passed |
 | 2026-12-10 | 339 | The goal loop publishes a passed fix try to its open pull request with goal publish, once per tip | tests.goal.test_loop_publish_fix, 9 tests passed |
