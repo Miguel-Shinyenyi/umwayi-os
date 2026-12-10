@@ -9,8 +9,9 @@
      and not generated, and each side kept every base line in order (only added lines). Else `conflict`;
   3. each conflict is resolved by keeping both sides, the task's lines first;
   4. the task's own check runs: the acceptance checks of the approved packet that are a `python3 -m unittest tests.NAME
-     passes` sentence, as a fixed argument list with no shell. A packet with no such check is `conflict_no_check`, and a
-     check that does not exit 0 or that changes the tree is `conflict_check`;
+     passes` or `The command python3 -m unittest tests.NAME exits 0` sentence, as a fixed argument list with no shell. A
+     packet with no such check is `conflict_no_check`, and a check that does not exit 0 or that changes the tree is
+     `conflict_check`;
   5. only then is the merge committed. Until then every refusal ends with `git merge --abort`, so the branch stays at the
      reviewed tip. The kill switch is looked at before the merge, before each check and before the commit.
 
@@ -34,7 +35,8 @@ ORIGIN_MAIN = "refs/remotes/origin/main"
 GENERATED_LIST = "tools/generated_files.json"
 MARKER = 40  # the length of a conflict marker of `merge-file`; a file that holds such a line is not resolved
 _SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
-_CHECK = re.compile(r"python3(?: -[Bb])? -m unittest((?: tests(?:\.[A-Za-z_][A-Za-z0-9_]*)+)+) pass(?:es)?\.?")
+_CHECK = re.compile(r"(The command )?python3(?: -[Bb])? -m unittest((?: tests(?:\.[A-Za-z_][A-Za-z0-9_]*)+)+)"
+                    r" (?(1)exits 0|pass(?:es)?)\.?")  # two wordings: `... passes` and `The command ... exits 0`
 _PREFIX = ("git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgSign=false",
            "-c", "rerere.enabled=false", "-c", "user.name=umwayi-os supervisor", "-c", "user.email=umwayi-os@invalid",
            "--literal-pathspecs", "-C")
@@ -70,7 +72,7 @@ def check_argvs(checks) -> list:
     for text in checks:
         m = _CHECK.fullmatch(text) if isinstance(text, str) else None
         if m:
-            out.append([sys.executable, "-B", "-m", "unittest", *m.group(1).split()])
+            out.append([sys.executable, "-B", "-m", "unittest", *m.group(2).split()])
     return out
 
 

@@ -468,6 +468,9 @@ def planning_prompt(goal_text, nonce):
         "an old test that asserts the old behavior fails once the change is made.\n"
         "A check that runs tests names the command as python3 -m unittest followed by the module names (python3, never python), "
         "one command with no pipe or chain: the tester may run only the commands its rules allow.\n"
+        "When a task has tests, check 1 is worded exactly python3 -m unittest tests.MODULE passes, with the name of the "
+        "task's test module for MODULE and no other words: umwayi reads that check to test a merge of main into the pull "
+        "request.\n"
         + PLAN_TEST_SCOPE +
         "Every context file must already exist in the repo and must not be rules.yaml, agents.yaml, units.yaml or "
         "another private file; use [] if there is none.\n"
