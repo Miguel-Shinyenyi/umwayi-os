@@ -129,6 +129,23 @@ REFUSED_CONTEXT_KEY = "refused_context"
 # The first protected path of a plan refused as `protected` ({"task": N, "entry": ENTRY}). ENTRY is the text of the
 # protected list (goalpacket.PROTECTED) that matched, never the plan's own path. Optional.
 REFUSED_PROTECTED_KEY = "refused_protected"
+# G-0095: the last Ask me first of the guide run of a plan refused as `builder` ({"type": ACTION_TYPE} and, for a shell
+# call, "command": its first word), in the fixed words of block_words. Never the rest of the command. Optional.
+REFUSED_ASK_KEY = "refused_ask"
+
+
+def _check_refused_ask(c):
+    if not (isinstance(c, dict) and set(c) in ({"type"}, {"type", "command"}) and c["type"] in BLOCK_TYPES):
+        raise GoalError("the goal file has the wrong shape")
+    if "command" in c and not (c["type"] in BLOCK_SHELL_TYPES and isinstance(c["command"], str)
+                               and re.fullmatch(BLOCK_COMMAND_RX, c["command"])):
+        raise GoalError("the goal file has the wrong shape")
+    return c
+
+
+def refused_ask_words(c):
+    """`last Ask me first: action type tool_bash, command word git`."""
+    return f"last Ask me first: action type {c['type']}{_command_part(c)}"
 
 
 def _check_refused_context(c):
@@ -156,9 +173,11 @@ def refused_context_words(c):
 
 
 def _check_goal(obj, goal):
-    keys = set(obj) - {PLAN_SPENT_KEY, REFUSED_CONTEXT_KEY, REFUSED_PROTECTED_KEY}
+    keys = set(obj) - {PLAN_SPENT_KEY, REFUSED_CONTEXT_KEY, REFUSED_PROTECTED_KEY, REFUSED_ASK_KEY}
     if keys != set(GOAL_KEYS) or obj["goal"] != goal or obj["version"] != 1:
         raise GoalError("the goal file has the wrong shape")
+    if REFUSED_ASK_KEY in obj:
+        _check_refused_ask(obj[REFUSED_ASK_KEY])
     if REFUSED_CONTEXT_KEY in obj:
         _check_refused_context(obj[REFUSED_CONTEXT_KEY])
     if REFUSED_PROTECTED_KEY in obj:
@@ -428,6 +447,9 @@ FACTS = {
     # the task of a plan refused as protected and the protected list entry that matched, never the plan's own path
     "plan_protected": ("Protected path of task {task}: {entry}.",
                        {"task": r"\d{1,3}", "entry": "|".join(re.escape(x) for x in gp.PROTECTED)}),
+    # G-0095: the last Ask me first of the guide run of a plan refused as builder, fixed words only
+    "plan_ask": ("Last Ask me first of the guide run: action type {type}{cmd}.",
+                 {"type": "|".join(BLOCK_TYPES), "cmd": rf"(?:, command word {BLOCK_COMMAND_RX})?"}),
     # W78 5(g): counts only, per task: the rules' refusals and Ask me first answers the umwayi checks wrote while the task ran, and
     # the watched-file findings
     "counted": ("Counted from the logbook since the task started: {no} No, {ask} Ask me first, {guard} guard findings.",
@@ -593,8 +615,10 @@ def planned_entry(when, goal, agent, packets, minutes, length, h8):
                         f"{_need(_H8_RX, h8)}", [("plan_ok", {})], "text")
 
 
-def plan_refused_entry(when, goal, agent, word, context=None, protected=None):
+def plan_refused_entry(when, goal, agent, word, context=None, protected=None, ask=None):
     facts = [("plan_bad", {"word": word})]
+    if ask is not None:
+        facts.append(("plan_ask", {"type": ask["type"], "cmd": _command_part(ask)}))
     if protected is not None:
         facts.append(("plan_protected", {"task": str(protected["task"]), "entry": protected["entry"]}))
     if context is not None:
@@ -1053,9 +1077,10 @@ def record_plan(root, goal, packets, agent, *, when, now, plan_spent_uu=None):
     _commit(root, when, now, _goal_events(root, goal), entries, files, queue=(_row_title(goal, "", None), _row_recommendation("")))
 
 
-def refuse_plan(root, goal, agent, word, *, when, now, plan_spent_uu=None, context=None, protected=None):
+def refuse_plan(root, goal, agent, word, *, when, now, plan_spent_uu=None, context=None, protected=None, ask=None):
     """A plan that failed a check: the goal stays in `plan` with no packets and the word is recorded (W9.R5.2). For a
-    refused context entry, `context` ({"task", "entry", "why"}, W55b) says where and why, never the path."""
+    refused context entry, `context` ({"task", "entry", "why"}, W55b) says where and why, never the path. For a plan
+    refused as builder, `ask` ({"type"} and maybe "command", G-0095) names the last Ask me first of the guide run."""
     g = read_goal(root, goal)
     if g["plan"] is not None or g["refused"] or g["stopped"]:
         raise GoalError("this goal already has a plan, or it was stopped")
@@ -1068,8 +1093,12 @@ def refuse_plan(root, goal, agent, word, *, when, now, plan_spent_uu=None, conte
         if word != "protected":
             raise GoalError("only a plan refused as protected names one")
         new[REFUSED_PROTECTED_KEY] = dict(_check_refused_protected(protected))
+    if ask is not None:
+        if word != "builder":
+            raise GoalError("only a plan refused as builder names an Ask me first")
+        new[REFUSED_ASK_KEY] = dict(_check_refused_ask(ask))
     try:
-        entry = plan_refused_entry(when, goal, agent, word, context, protected)
+        entry = plan_refused_entry(when, goal, agent, word, context, protected, ask)
     except ValueError:
         raise GoalError("a value of the change is outside its pattern") from None
     _commit(root, when, now, _goal_events(root, goal), [entry],
