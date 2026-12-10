@@ -777,7 +777,8 @@ class GoalWholeSystemTests(unittest.TestCase):
         self.goal_cmd("run", goal, code=0)
         self.assertEqual(w.state(goal, "T-02"), ("in review", "checked"))
         self.assertEqual(w.task(goal, "T-02")["base"], t01_tip)
-        self.assertTrue((Path(str(w.root) + "-worktrees") / f"{goal.lower()}-t-02" / "umwayi" / "piece1.py").exists())
+        # G-0061 T-02: T-02 is in review, so its worktree is removed; the first task's work is on its branch
+        subprocess.run(["git", "-C", str(w.root), "cat-file", "-e", w.task(goal, "T-02")["branch"] + ":umwayi/piece1.py"], check=True)
         # the owner merges T-01; the next run observes it and cleans up its worktree
         self.merge(goal)
         self.goal_cmd("run", goal, code=0)

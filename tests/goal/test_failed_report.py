@@ -128,7 +128,7 @@ class KeptWorktreeTests(FailedReportCase):
         goal, code = self.run_goal([{"steps": rs.builder_steps("G-0001", "T-01"), "spend": 3},
                                     {"steps": rs.tester_steps(), "spend": 2}, {"steps": rs.check_steps(), "spend": 1}])
         self.assertEqual(code, 0, self.err)
-        self.assertIn("umwayi removes it after the merge if the tree is clean", self.report(goal))
+        self.assertIn("(removed)", self.report(goal))  # G-0061 T-02: the worktree goes when the task reaches review
 
     def test_a_removed_worktree_says_removed(self):
         goal, _ = RecordedTipTests.failed_by_the_tester(self)
