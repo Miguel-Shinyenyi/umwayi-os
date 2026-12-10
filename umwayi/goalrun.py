@@ -77,6 +77,7 @@ MAX_PART_FILE = 64 * 1024  # a status or limits part is read up to this size
 CHILD_PREFIX = [sys.executable, "-m", "umwayi", "agent", "run"]
 RECORD_FAILED = gs.RECORD_FAILED
 GAP_NOT_QUEUED = "umwayi could not add the queue row that names the gap of this task. Nothing else changed."
+STALE_NOT_CLOSED = "umwayi could not close the old could not start rows in the queue. The planning run goes on."
 PLATFORM_OPTIONS = ("claude-code", "kiro")  # the platform table of W9.R15.6: these take a model and an effort
 
 TAGS = {"guide": "UMWAYI-PLAN", "tester": "UMWAYI-RESULT", "check": "UMWAYI-CHECK"}
@@ -1539,7 +1540,8 @@ class _Run:
             raise
         if role == "builder":
             self.builder_started = True
-        feeder = threading.Thread(target=_feed, args=(proc.stdin, prompt.encode("utf-8")), daemon=True)
+        self.after_started()
+        feeder =threading.Thread(target=_feed, args=(proc.stdin, prompt.encode("utf-8")), daemon=True)
         feeder.start()
         reader = OutputReader(proc.stdout, TAGS.get(role))
         reader.start()
@@ -1566,6 +1568,9 @@ class _Run:
         guard = tuple(watched.changed(guard_before, watched.snapshot(self.root)))
         return RoleResult(code, why, reader, uu, cap, uu > cap, guard, broker_lost_since(self.root, lost_mark),
                           unchecked_since(self.root, c2_mark))
+
+    def after_started(self):
+        """Runs once the child's start is on record and before it gets its prompt. A task run does nothing here."""
 
     def stop_child(self, proc):
         """SIGTERM to the child (which stops the AI helper and its group, settles the budget and writes its entries),
@@ -2394,6 +2399,18 @@ class _PlanRun(_Run):
     def stop_running(self, cause, **kw):
         kill_all(self.env)
         raise _Done(Outcome(3 if cause == "kill_switch" else 2, "plan", "", cause))
+
+    def after_started(self):
+        """G-0096: the guide started, so the open `could not start` rows of earlier goals are closed through the queue
+        writer. The kill switch is read before each row. A queue that cannot be read or written is said in one line and
+        changes nothing about the planning run."""
+        try:
+            for row in taskqueue.stale_start_rows(self.root, self.goal):
+                if kill.stopped(kill.state(self.root)):
+                    return
+                taskqueue.close(self.root, row.id, self.env.when())
+        except (UmwayiError, OSError):
+            self.say(STALE_NOT_CLOSED)
 
     def step_kill(self):
         if self.env.stop.is_set():
