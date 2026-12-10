@@ -2420,6 +2420,12 @@ The task card of G-0052 T-01 listed `tools/ci_map.json`, `tools/ci_shards.json` 
 
 The planning prompt tells the guide never to put a quoted sentence that ends in a full stop inside a goal or a check. The parser (`goalpacket._text_ok`, pattern `[.!?]\s+\S`) refuses a second sentence only when whitespace comes straight after the full stop. So `The tool prints "Done." and then exits` passes the parser. The prompt is stricter than the parser, which is safe, but the two are not the same rule. `tests/goal/test_planning_prompt_limits.py` records today's parser behaviour for this case.
 
+### 381. A resumed stale task has limits on what it resumes and what it checks
+
+- The scope check of a resumed task judges the builder's recorded commit only. Commits added to the task branch after it, by hand or by the merge tool, are not scope checked. The tester sees them in the tip, and you see them in the pull request.
+- A stale stop of a fix try is not resumed. Neither is a task in a repo with no `tools/merge_main.py`, or with a removed worktree. Each takes the old path after `yes`.
+- A resumed task that then stops for another reason, such as an unclear tester, is not resumed again.
+
 ## Cloud runs (G-0170), found while building the Modal test app
 
 ### 351. The Modal test app is written but has not run, and Modal spend is not counted
@@ -2610,7 +2616,7 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 
 ## Goal publish after the number step (G-0093)
 
-### 381. Only number commits are accepted after the reviewed tip, and they are known by author, message and files
+### 382. Only number commits are accepted after the reviewed tip, and they are known by author, message and files
 
 - A merge commit after the reviewed tip is `moved`. So after one publish has merged main into a branch that holds a number commit, the next publish of that task answers `moved`. The same holds when the first publish merged main before the number step ran.
 - A number commit is known by its author, committer, message and files. Anyone who can write to the local repo can make such a commit. Its content is not checked beyond the two file names.

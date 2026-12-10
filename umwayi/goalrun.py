@@ -12,6 +12,8 @@ What it does (W9.R7, W9.R8, W9.R10, W9.R16, W9.R17), and nothing else:
   * the scope check after the builder; then (G-0034) `python -m tools.merge_main` in the task's worktree when that
     worktree has tools/merge_main.py, so the tester sees the tip merged with origin/main; then the tester run, the
     guide's check run, `in review`, the merge observation and the cleanup call after merged;
+  * (G-0091) after a yes to a stale stop whose commit is kept, no builder run: the scope check, the merge tool and the
+    checks;
   * (G-0047) one fix try of a failed or in review task by `run_fix_try`: the same steps on the same task branch, from
     the fix packet of `umwayi/goalfix.py`, with one `fix_try` event at its end and the cap of three failed tries.
 
@@ -388,6 +390,15 @@ class _Git:
         if not r.ok or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
             return None
         return sha
+
+    def changed_between(self, root, base, tip):
+        """G-0091: as `changed`, from BASE to the commit TIP."""
+        r = self._ask("changed_between", root, BASE=base, TIP=tip)
+        if not r.ok:
+            raise gg.Refused("config")
+        parts = r.out.split(b"\0")
+        return [(parts[i].decode("ascii", "replace"), parts[i + 1].decode("utf-8", "replace"))
+                for i in range(0, len(parts) - 1, 2)]
 
     def is_ancestor(self, root, tip):
         try:
@@ -1017,8 +1028,36 @@ def stack_base_task(root, goal, task):
     return on
 
 
+def resume_point(root, goal, task):
+    """G-0091: (BASE, the builder's commit, the worktree) when the work of a stale task can go on with no builder run,
+    else None. All of these must hold: the task is queued by a yes; it last left `running` for `needs owner (stale)`, not
+    in a fix try; its record names its branch, a base and a commit after it; its own worktree is there, on that branch, at
+    the branch tip, clean, with the merge tool; and the branch still holds the recorded commit. Anything that cannot be
+    read is None: the task then takes the path of any other task. Reads only."""
+    try:
+        t = gs.read_task(root, goal, task)
+        branch = gp.branch_name(goal, task)
+        base, tip = t.get("base") or "", t.get("tip") or ""
+        if (t["state"], t["reason"]) != ("queued", "answered") or t.get("branch") != branch:
+            return None
+        if not base or not tip or base == tip or not gs.stale_work_stop(root, goal, task):
+            return None
+        path = gg.verify_tree(root, GIT.worktree_path(root, goal, task))
+        if not gg.on_branch(root, path, branch) or GIT.status(root, path) or not has_merge_tool(path):
+            return None
+        if GIT.head(root, path) != GIT.branch_tip(root, branch) or not gg.branch_has_tip(root, branch, tip):
+            return None
+        if GIT.count_ahead(root, path, base) < 1:
+            return None
+    except (UmwayiError, ValueError, OSError):
+        return None
+    return base, tip, path
+
+
 class _Run:
     """The state of one task through its runs: the builder, the scope check, the tester and the guide's check."""
+
+    resume_tip = None  # G-0091: the builder's commit of an earlier run, when this run goes on from it with no builder
 
     def __init__(self, env, goal, task):
         self.env, self.goal, self.task = env, goal, task
@@ -1702,11 +1741,10 @@ class _Run:
 
     # ---- the task, end to end (W9.R8)
 
-    def go_pipeline(self):
-        """queued to in review: the builder, the scope check, the tester, the guide's check (W9.R8). Returns an Outcome."""
+    def build(self):
+        """The builder run, what its end means, and the scope check."""
         e = self.env
         nonce = e.nonce()
-        self.count_mark = logbook_mark(self.root)  # W78 5(g): the counts of this task start here
         prompt = builder_prompt(self.packet, self.goal, self.task, self.branch, e.when(), nonce,
                                 mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
                                 rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits())
@@ -1715,6 +1753,39 @@ class _Run:
         self.after_block(res)
         self.after_exit(res)
         self.scope_check()
+
+    def take_kept_work(self, base, tip, path):
+        """G-0091: instead of `build` for a stale task whose commit is kept (`resume_point`). The start steps run for the
+        tester, which is the next helper, then the task is running again in its own worktree and the scope check judges the
+        builder's commit once more. The kill switch is read again before the merge tool."""
+        agent = self.agent_of("tester")
+        self.step_kill()
+        self.step_state("builder")
+        platform = self.platform_of(agent)
+        self.step_rules("tester", agent, platform)
+        self.step_gate(agent)
+        self.step_roles()
+        self.step_lock()
+        self.base, self.resume_tip = base, tip
+        self.move("running", "start", base=base,
+                  facts=[("kill", {}), ("rules", {}), ("packet", {"h": self.t["sha256"][:8]}), ("lock", {}),
+                         ("spent", {"a": str(self.spent_total()), "b": str(int(self.packet.budget_uu))})])
+        self.t = gs.read_task(self.root, self.goal, self.task)
+        self.worktree, self.builder_started = path, True  # the builder ran earlier: the worktree and its work are kept
+        self.say(f"Goal {self.goal} task {self.task}: the commit {tip[:12]} is kept, so no builder runs. Main is merged "
+                 "next, then the checks.")
+        self.scope_check()
+        self.step_kill()
+
+    def go_pipeline(self):
+        """queued to in review: the builder, the scope check, the tester, the guide's check (W9.R8). Returns an Outcome.
+        A stale task whose commit is kept has no builder run (G-0091, `take_kept_work`)."""
+        self.count_mark = logbook_mark(self.root)  # W78 5(g): the counts of this task start here
+        kept = resume_point(self.root, self.goal, self.task)
+        if kept is None:
+            self.build()
+        else:
+            self.take_kept_work(*kept)
         self.merge_main()
         self.tester_run()
         self.check_run()
@@ -1779,7 +1850,10 @@ class _Run:
             self.finish("no_commit")
         if git.status(root, path):
             self.finish("tree_not_clean")
-        changed = [p for _code, p in git.changed(root, path, self.base)]
+        # G-0091: a resumed task is judged up to the builder's commit: later commits are a merge of main, not its work
+        diff = git.changed(root, path, self.base) if self.resume_tip is None \
+            else git.changed_between(root, self.base, self.resume_tip)
+        changed = [p for _code, p in diff]
         bad = gp.scope_violations(changed, self.packet.files, own=self.own)
         if bad:
             self.finish("protected_file_changed" if any(isinstance(b, str) and gp.is_protected(b) for b in bad)
@@ -1799,7 +1873,7 @@ class _Run:
         self.tip = git.head(root, path)
         self.nfiles = len(changed)
         # G-0043: the builder's own diff, kept before the merge step, so the tester and the check judge only it
-        self.own_diff = (self.base, self.tip, tuple(changed))
+        self.own_diff = (self.base, self.resume_tip or self.tip, tuple(changed))
 
     def merge_main(self):
         """G-0034: after the builder and the scope check, before the tester. When the task's worktree has tools/merge_main.py,
@@ -1810,7 +1884,8 @@ class _Run:
             return
         code = self.env.merge_main(str(self.worktree), tool_environ(self.env.child_environ()))
         if code != 0:
-            self.finish("main_behind_origin",
+            # G-0091: the record keeps the builder's commit, so a yes can go on from it
+            self.finish("main_behind_origin", branch=self.branch, tip=self.own_diff[1],
                         recommendation=f"Goal {self.goal} task {self.task}: python -m tools.merge_main in the task's worktree "
                                        f"ended with exit {code if isinstance(code, int) else 'none'}, so the tester was not "
                                        "started and nothing is in review. Merge origin/main into the branch yourself, then "

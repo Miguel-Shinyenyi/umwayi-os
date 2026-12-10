@@ -174,6 +174,19 @@ The rule for choosing the base (`stack_base_task` and `step_worktree_preconditio
 
 The start entry and the task file record that base, and the scope check counts only the files changed after it: the files of the earlier task are not counted against the later one. The `stale` and `leftover` checks of `main` still run first. When the owner merges the later branch, the earlier task is seen as merged too, because its tip is an ancestor of `main`. If the owner changes an earlier branch after a later task started on it, the later branch does not follow: that is the owner's to merge or rebase.
 
+### A stale task with its commit (G-0091)
+
+A task stops as `needs owner (stale)` after its builder when the merge tool does not exit 0. Its commit and worktree are kept. After `goal answer G T yes`, the next run starts no builder (`resume_point` and `take_kept_work` in `umwayi/goalrun.py`). It runs the start steps for the tester, the scope check on the builder's commit, the repo's merge tool, the tester and the guide's check. The `yes` answer says so.
+
+All of these must hold:
+
+- The last time the task left `running` was for this stop, and that run was not a fix try.
+- The task record names its branch, its base and a commit after the base.
+- The task's worktree is there, on the task branch, clean, and holds `tools/merge_main.py`.
+- The task branch still holds the recorded commit. You may have added commits on top, such as a merge of main by hand.
+
+Otherwise the task takes the path of any other task after `yes`: the builder starts over, and a worktree or branch that is left over stops the start as `leftover`. With the kill switch on, no helper and no merge tool starts. Test: `tests/goal/test_stale_resume.py`.
+
 ### A gap becomes a queue task (G-0053)
 
 A limit that a task leaves behind is not left in a part file alone. The supervisor adds one open `task` row to `queue.md` for it (`taskqueue.add_gap`, called by `queue_gap` in `umwayi/goalrun.py`). There are two gaps:
@@ -241,6 +254,7 @@ Newest first. Each row names where it was decided.
 | --- | --- | --- |
 | 2026-12-10 | `goal publish` takes a branch that moved past the reviewed tip only by pull request number commits ([A branch past the reviewed tip](#a-branch-past-the-reviewed-tip-g-0093)). | G-0093 T-01: the number commit made publish answer `moved`, so main could not be merged into the open pull request. |
 | 2026-12-10 | `goal loop` publishes a passed fix try to its open pull request with `goal publish`, once per tip ([CI of the published pull request](#ci-of-the-published-pull-request-g-0077)). It replaces "It does not push the fix" of G-0077. | G-0090 T-01: a passed fix waited for the owner to publish it. |
+| 2026-12-10 | After `yes` to a stale stop, a task with its commit and a clean worktree merges main and goes to its checks with no builder run ([A stale task with its commit](#a-stale-task-with-its-commit-g-0091)). | G-0091 T-01: a rerun stopped as leftover, and a new builder would have paid for work already done. |
 | 2026-12-10 | `goal publish` makes a gone worktree again to write the pull request number, and removes it after the push. | G-0088 T-01: a task in review has no worktree, so the number was left for the owner to write. |
 | 2026-12-10 | `goal loop` merges main into its one open published pull request when GitHub says it is CONFLICTING, runs the task's checks and pushes it, or asks you once ([A conflicting pull request](#a-conflicting-pull-request-g-0081)). | G-0081 T-01: a conflicting pull request waited for the owner to merge main by hand. |
 | 2026-12-10 | `goal loop` reads the CI of its one open published pull request, reruns a failed shard once, then notes a flake or starts one fix try that names the failing tests ([CI of the published pull request](#ci-of-the-published-pull-request-g-0077)). It does not push the fix. | G-0077 T-01: a red pull request waited for the owner to read it. |

@@ -122,6 +122,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_run_refill.py` | `umwayi.json` |
 | `tests/goal/test_scope_overlay.py` | `umwayi.json` |
 | `tests/goal/test_stacked_tasks.py` | `umwayi.json` |
+| `tests/goal/test_stale_resume.py` | `umwayi.json` |
 | `tests/goal/test_status.py` | `umwayi.json` |
 | `tests/goal/test_status_buffer.py` | `umwayi.json` |
 | `tests/goal/test_supervisor_commit.py` | `umwayi.json` |
