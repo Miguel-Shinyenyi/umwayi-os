@@ -23,6 +23,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
 | 2026-12-11 | 349 | The goal loop repairs a conflicting pull request under goal.repair.lock, also beside a running builder, never two at once | tests.goal.test_goal_repair_lock |
+| 2026-12-11 | 348 | goal publish prints the number of an open pull request of the task branch before it reports a failed open | python3 -m unittest tests.test_goalpublish_says_pr |
 | 2026-12-11 | 347 | A design note for a review queue, nothing built: `docs/review-queue-design.md`. Up to two tasks of one root sit in review in a fixed order, the second may not become ready until the first is merged, and then main is merged into it through the existing catch-up merge. Each of ten rules has a spec line and a planted fault. The window is an owner setting in `umwayi.json`, default 1. | none new; the docs tests (the four parts, the links, the line count). |
 | 2026-12-11 | 346 | goal report counts Files changed from the diff of the task branch against its base, with no worktree and in every state | tests.test_goal_report_files and tests.goal.test_report, 13 tests pass |
 | 2026-12-11 | 345 | A started goal planning run closes the open could not start rows of earlier goals through the queue writer. | tests.test_close_stale_start_rows, 11 tests |
