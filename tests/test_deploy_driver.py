@@ -1,0 +1,223 @@
+"""deploy/driver.py (G-0256 T-03, T-06): one slice of a project's goal loop, with a stand-in for the loop."""
+import dataclasses
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from deploy import driver, notify, projects as pj, rootstate
+from umwayi import budget, logbook, units
+
+FAKE = Path(__file__).resolve().parent / "data" / "fake_loop.py"
+PROJECT = pj.Project("toy", "hackathon", "https://github.com/someone/toy", "umwayi/", "umwayi-project-toy", "queue.md", 50,
+                     "0 */6 * * *", True, "MIT")
+TOPIC = "t" * 24
+needs_usr1 = unittest.skipUnless(hasattr(signal, "SIGUSR1"), "no SIGUSR1 on this platform")
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name) / "home"
+        self.script = Path(self.tmp.name) / "modes"
+        self.out, self.posts, self.spawned, self.cloned, self.clock = [], [], [], [], 0.0
+        self.procs = []
+        self.addCleanup(self.reap)
+        self.on_tick = None
+
+    def reap(self):
+        for p in self.procs:
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+            p.stdout.close()
+
+    def modes(self, *modes):
+        self.script.write_text("\n".join(modes), encoding="utf-8")
+
+    def spawn(self, argv, environ):
+        self.spawned.append((argv, environ))
+        p = subprocess.Popen([sys.executable, str(FAKE), *argv[3:]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             env=dict(os.environ, FAKE_LOOP=str(self.script)), start_new_session=True, text=True)
+        self.procs.append(p)
+        return p
+
+    def clone(self, repo, root):
+        self.cloned.append(repo)
+        os.makedirs(os.path.join(root, ".git"))
+        return True
+
+    def sleep(self, seconds):
+        self.clock += seconds
+        if self.on_tick:
+            self.on_tick()
+        time.sleep(0.02)
+
+    def post(self, url, data, headers):
+        self.posts.append((url, data.decode(), headers))
+        return 200
+
+    def driver(self, project=PROJECT, slice_s=400, **kw):
+        args = dict(out=self.out.append, spawn=self.spawn, clone=self.clone, mono=lambda: self.clock, sleep=self.sleep,
+                    today=lambda: "2026-12-11", environ={notify.TOPIC_ENV: TOPIC}, post=self.post)
+        args.update(kw)
+        return driver.Driver(project, self.home, slice_s, **args)
+
+    def spend(self, uu):
+        root = self.home / "root"
+        root.mkdir(parents=True, exist_ok=True)
+        run = f"{len(self.out) + uu:016x}"
+        logbook.append(root, budget.entry("2026-12-11", budget.reserve_text(run, "a", "claude-code", uu * units.MICROS_PER_UU),
+                                          "x", "x"))
+
+
+class GateTests(Case):
+    def test_a_project_that_is_not_enabled_starts_nothing(self):
+        r = self.driver(dataclasses.replace(PROJECT, enabled=False)).run()
+        self.assertEqual((r.exit, r.reason, self.spawned, self.cloned), (3, "not_enabled", [], []))
+
+    def test_the_stop_flag_starts_nothing_and_the_commands_set_and_clear_it(self):
+        file = Path(self.tmp.name) / "projects.json"
+        raw = {"version": 1, "projects": [dataclasses.asdict(dataclasses.replace(PROJECT, id="self", kind="self", licence=None))]}
+        raw["projects"][0].pop("licence")
+        import json
+        file.write_text(json.dumps(raw))
+        base = ["self", "--home", str(self.home), "--projects", str(file)]
+        self.assertEqual(driver.main(["stop", *base], out=self.out.append), 0)
+        self.assertTrue((self.home / driver.STOP_FLAG).exists())
+        self.assertEqual(driver.main(["run", *base], out=self.out.append, spawn=self.spawn, clone=self.clone), 0)
+        self.assertEqual(self.spawned, [])
+        self.assertEqual(driver.main(["go", *base], out=self.out.append), 0)
+        self.assertFalse((self.home / driver.STOP_FLAG).exists())
+        for bad in (["run"], ["nope", "self"], ["run", "other", "--projects", str(file)],
+                    ["run", *base, "--slice-seconds", "5"]):
+            self.assertEqual(driver.main(bad, out=self.out.append), 64, bad)
+
+    def test_the_first_start_clones_into_the_home_and_installs_the_hook(self):
+        self.modes("exit 0")
+        r = self.driver().run()
+        self.assertEqual((r.exit, r.reason), (0, "loop_ended"), self.out)
+        self.assertEqual(self.cloned, [PROJECT.repo])
+        hook = self.home / "root" / ".git" / "hooks" / "pre-push"
+        self.assertTrue(os.access(hook, os.X_OK))
+        self.assertIn("deploy.safety prepush hackathon", hook.read_text())
+        self.modes("exit 0")
+        self.driver().run()
+        self.assertEqual(len(self.cloned), 1)  # not again
+
+    def test_a_repo_that_is_not_public_or_a_failed_clone_starts_nothing(self):
+        r = self.driver(fetch=lambda url: (404, {})).run()
+        self.assertEqual((r.exit, r.reason, self.cloned, self.spawned), (2, "repo_not_public", [], []))
+        r = self.driver(clone=lambda repo, root: False).run()
+        self.assertEqual((r.exit, r.reason, self.spawned), (2, "clone_failed", []))
+
+    def test_at_the_daily_cap_or_with_an_unreadable_ledger_nothing_starts(self):
+        self.spend(50)
+        (self.home / "root" / ".git").mkdir()
+        r = self.driver().run()
+        self.assertEqual((r.exit, r.reason, self.spawned), (3, "daily_cap", []))
+        with mock.patch.object(rootstate, "spent_today_uu", return_value=None):
+            self.assertEqual(self.driver().run().reason, "daily_cap")
+
+
+class SliceTests(Case):
+    def test_the_loop_is_started_with_the_tool_and_the_projects_root(self):
+        self.modes("exit 0")
+        self.driver().run()
+        argv, environ = self.spawned[0]
+        self.assertEqual(argv[1:], ["-m", "umwayi", "--root", str(self.home / "root"), "goal", "loop", "all",
+                                    "--wait-seconds", "60"])
+        self.assertEqual(environ["PYTHONPATH"], driver.TOOL)
+        self.assertTrue(any(line.startswith("[toy] fake loop: exit 0") for line in self.out))
+
+    def test_a_loop_that_asks_to_be_started_again_is_started_again(self):
+        self.modes("restart", "restart", "exit 0")
+        r = self.driver().run()
+        self.assertEqual((r.exit, r.reason, r.restarts, len(self.spawned)), (0, "loop_ended", 2, 3), self.out)
+
+    def test_restarts_are_bounded_and_an_exit_3_without_the_line_is_not_one(self):
+        self.modes(*["restart"] * 5)
+        with mock.patch.object(driver, "MAX_RESTARTS", 2):
+            r = self.driver().run()
+        self.assertEqual((r.exit, r.reason, r.restarts, len(self.spawned)), (3, "loop_asked", 2, 3))
+        self.spawned.clear()
+        self.modes("exit 3", "exit 0")
+        r = self.driver().run()
+        self.assertEqual((r.exit, r.reason, len(self.spawned)), (3, "loop_asked", 1))
+
+    def test_a_failed_loop_is_exit_2(self):
+        self.modes("exit 2")
+        r = self.driver().run()
+        self.assertEqual((r.exit, r.reason, r.loop_code), (2, "loop_failed", 2))
+
+    @needs_usr1
+    def test_before_the_end_of_the_slice_the_loop_is_asked_to_drain_and_ends_in_order(self):
+        self.modes("drain")
+        r = self.driver(slice_s=400).run()
+        self.assertEqual((r.exit, r.reason, r.loop_code), (0, "slice_end", 0), self.out)
+        self.assertGreaterEqual(self.clock, 400 - driver.drain_window(400))
+        self.assertLess(self.clock, 400)
+        self.assertTrue(any("asked to end after the work in hand" in line for line in self.out))
+
+    @needs_usr1
+    def test_the_stop_flag_drains_a_running_loop_within_a_second(self):
+        self.modes("drain")
+        self.on_tick = lambda: (self.home / driver.STOP_FLAG).touch() if self.clock == 5 else None
+        r = self.driver(slice_s=4000).run()
+        self.assertEqual((r.exit, r.reason), (0, "stop_flag"))
+        self.assertLess(self.clock, 30)
+
+    @needs_usr1
+    def test_spend_that_reaches_the_cap_during_a_slice_drains_the_loop(self):
+        self.modes("drain")
+        self.on_tick = lambda: self.spend(60) if self.clock == 3 else None
+        r = self.driver(slice_s=20000).run()
+        self.assertEqual((r.exit, r.reason), (0, "daily_cap"))
+        self.assertLess(self.clock, 200)
+
+    def test_a_loop_that_does_not_end_is_cut_at_the_end_of_the_slice(self):
+        self.modes("deaf")
+        with mock.patch.object(driver, "TERM_GRACE_S", 2):
+            r = self.driver(slice_s=100).run()
+        self.assertEqual((r.exit, r.reason), (2, "cut"))
+        self.assertIsNotNone(self.procs[0].poll())
+        self.assertTrue(any("marked lost" in line for line in self.out))
+
+
+class TellTests(Case):
+    def test_after_a_slice_the_owner_gets_ids_and_counts_and_the_topic_is_never_printed(self):
+        self.modes("exit 0")
+        self.spend(30)
+        (self.home / "root" / ".git").mkdir()
+        self.driver().run()
+        kinds = sorted(h["Title"] for _u, _t, h in self.posts)
+        self.assertEqual(kinds, ["umwayi: Budget", "umwayi: Daily digest"])
+        self.assertTrue(all(u == f"https://ntfy.sh/{TOPIC}" for u, _t, _h in self.posts))
+        self.assertTrue(all(notify.safe(t) for _u, t, _h in self.posts))
+        self.assertNotIn(TOPIC, "\n".join(self.out))
+        self.assertIn("[toy]", "\n".join(self.out))
+        self.posts.clear()
+        self.modes("exit 0")
+        self.driver().run()
+        self.assertEqual(self.posts, [])  # the same news is not sent twice
+
+    def test_a_send_that_fails_changes_nothing_about_the_slice(self):
+        self.modes("exit 0")
+
+        def post(url, data, headers):
+            raise OSError(f"cannot reach {url}")
+
+        r = self.driver(post=post).run()
+        self.assertEqual(r.exit, 0)
+        self.assertNotIn(TOPIC, "\n".join(self.out))
+        self.assertTrue(any("not sent" in line for line in self.out))
+
+
+if __name__ == "__main__":
+    unittest.main()

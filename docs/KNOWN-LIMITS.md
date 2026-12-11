@@ -2784,3 +2784,27 @@ touch nothing on GitHub then.
 - The plan worktree counts toward the cap of 8 worktrees. At the cap, one run can be refused because of the other.
 - `goal approve`, `goal answer`, `goal merged` and `goal sync` do not wait for the goal lock. One of them can be refused
   while a planning run writes a record. Run it again.
+
+## Goal supervisor
+
+### 402. The usage limit pause is not proven against a real limit
+
+- The usage limit lines are fixed patterns taken from what Claude Code has printed. No helper was run to its real limit, so the patterns, the exit code and the reset time are not proven. A helper that says it another way fails the run as before.
+- The supervisor stays alive and holds the run lock for the whole wait, so no other task of that root runs meanwhile. A supervisor that is killed during the wait leaves a lost task, as any killed supervisor does.
+- A helper that prints one of the lines for another reason and exits with a code that is not 0 is paused too, up to 8 times.
+- A planning run that pauses adds the paused run's spend to what it records as spent.
+- OpenCode and Kiro helpers: their limit lines are not known and not matched.
+
+## Modal
+
+### 403. The project runner was never run on Modal, and a cut task is not resumed
+
+- `deploy/modal_projects.py` is read as source by its test. No real `modal` imported it, so an option name may be wrong at the first run.
+- No AI helper is installed or signed in in the image. Headless sign-in of any helper on Modal is not proven.
+- A task that a dying container cut is marked lost and gets a queue row. It is not resumed in place, and work since the last snapshot is redone.
+- The lease on a Volume is not a lock: two containers that start at the same moment can both take it. Slices are shorter than the schedule to keep them apart.
+- The drain waits for the task in hand. A task longer than the drain window (a quarter of the slice, at most 30 minutes) is cut at the end of the slice.
+- The daily cap is read once a minute, so a helper run that is going may pass it by its own cap.
+- The blocklist scan matches plain text, whatever the case. A name that is split, encoded or inside a binary file is not found.
+- Plans are approved by a person at a terminal, so an unattended project stops at each new plan and sends a message.
+- Notifications need the ntfy service. A message that cannot be sent is tried again at the next slice, not sooner.

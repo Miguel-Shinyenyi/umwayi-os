@@ -110,6 +110,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_guide_why.py` | `umwayi.json` |
 | `tests/goal/test_idle.py` | `umwayi.json` |
 | `tests/goal/test_log.py` | `umwayi.json` |
+| `tests/goal/test_loop_drain.py` | `umwayi.json` |
 | `tests/goal/test_loop_keeps_ready.py` | `umwayi.json` |
 | `tests/goal/test_loop_one_waiting.py` | `umwayi.json` |
 | `tests/goal/test_loop_publish_fix.py` | `umwayi.json` |
@@ -140,6 +141,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_task_counts.py` | `umwayi.json` |
 | `tests/goal/test_unchecked_calls.py` | `umwayi.json` |
 | `tests/goal/test_unclear_reason.py` | `umwayi.json` |
+| `tests/goal/test_usage_pause.py` | `umwayi.json` |
 | `tests/goal/test_worktree.py` | `adapters`, `umwayi.json` |
 | `tests/goal/test_worktree_cleanup.py` | `umwayi.json` |
 | `tests/goal/test_worktree_fix_branch.py` | `adapters`, `umwayi.json` |

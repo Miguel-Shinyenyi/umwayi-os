@@ -484,6 +484,10 @@
    "seconds": 1.7,
    "shard": 3
   },
+  "tests/goal/test_loop_drain.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/goal/test_loop_keeps_ready.py": {
    "seconds": 19.5,
    "shard": 3
@@ -627,6 +631,10 @@
   "tests/goal/test_unclear_reason.py": {
    "seconds": 19.5,
    "shard": 1
+  },
+  "tests/goal/test_usage_pause.py": {
+   "seconds": 19.5,
+   "shard": 2
   },
   "tests/goal/test_verdict.py": {
    "seconds": 0.2,
@@ -789,6 +797,30 @@
    "shard": 1
   },
   "tests/test_confine.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
+  "tests/test_deploy_container.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
+  "tests/test_deploy_driver.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
+  "tests/test_deploy_notify.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
+  "tests/test_deploy_projects.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
+  "tests/test_deploy_safety.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
+  "tests/test_deploy_snapshot.py": {
    "seconds": 19.5,
    "shard": 1
   },
@@ -989,6 +1021,10 @@
    "shard": 1
   },
   "tests/test_modal_app.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
+  "tests/test_modal_projects.py": {
    "seconds": 19.5,
    "shard": 2
   },

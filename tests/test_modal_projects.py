@@ -1,0 +1,93 @@
+"""deploy/modal_projects.py (G-0256), read as source: CI has no `modal` package and no Modal account. Also what holds
+for every file under deploy/: which of them may use the network, start a process or name a secret."""
+import ast
+import pathlib
+import re
+import unittest
+
+from deploy import container, projects as pj
+
+DEPLOY = pathlib.Path(__file__).resolve().parent.parent / "deploy"
+SRC = DEPLOY / "modal_projects.py"
+TEXT = SRC.read_text(encoding="utf-8")
+TREE = ast.parse(TEXT)
+
+
+def constant(name):
+    for node in TREE.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise AssertionError(name)
+
+
+def code_only(text):
+    """The source without its comments and docstrings."""
+    tree = ast.parse(text)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef)) and node.body and isinstance(node.body[0], ast.Expr) \
+                and isinstance(getattr(node.body[0], "value", None), ast.Constant) and isinstance(node.body[0].value.value, str):
+            node.body = node.body[1:] or [ast.Pass()]
+    return ast.unparse(tree)
+
+
+class ModalProjectsTests(unittest.TestCase):
+    def test_secrets_are_named_and_never_read(self):
+        self.assertEqual(constant("SECRET_NAMES"), ("umwayi-github", "umwayi-ntfy", "umwayi-blocklist", "umwayi-helper"))
+        code = code_only(TEXT)
+        self.assertEqual(code.count("Secret.from_name("), 1)
+        for word in ("os.environ", "getenv", "Secret.from_dict", "from_dotenv", "print(os", "shell=True"):
+            self.assertNotIn(word, code, word)
+        self.assertIsNone(re.search(r"(ghp_|github_pat_|sk-ant-|sk-[A-Za-z0-9]{20})", TEXT))
+
+    def test_a_slice_is_shorter_than_its_timeout_and_than_six_hours(self):
+        self.assertLess(constant("SLICE_S"), 6 * 3600)
+        self.assertIn("TIMEOUT_S = SLICE_S + 1800", TEXT)
+        self.assertLessEqual(constant("SLICE_S") + 2 * container.MARGIN_S, constant("SLICE_S") + 1800)
+
+    def test_only_an_enabled_project_gets_a_schedule_and_none_is_enabled_today(self):
+        self.assertIn("modal.Cron(project.schedule) if project.enabled else None", TEXT)
+        self.assertFalse(any(p.enabled for p in pj.load()))
+
+    def test_private_and_state_folders_are_not_shipped(self):
+        call = TEXT[TEXT.index("add_local_dir("):]
+        call = call[:call.index(")\n")]
+        for skipped in (".git", ".umwayi", "memory/private", "node_modules"):
+            self.assertIn(skipped, call)
+
+    def test_every_run_is_labelled_cooperative(self):
+        self.assertEqual(container.LABEL, "cooperative")
+        self.assertNotIn("enforced", code_only(TEXT))
+
+
+class DeployFolderTests(unittest.TestCase):
+    def sources(self):
+        return {p.name: code_only(p.read_text(encoding="utf-8")) for p in sorted(DEPLOY.glob("*.py"))}
+
+    def test_only_the_two_modal_files_import_modal(self):
+        users = sorted(name for name, code in self.sources().items() if re.search(r"^\s*import modal\b", code, re.M))
+        self.assertEqual(users, ["modal_app.py", "modal_projects.py"])
+
+    def test_the_network_is_used_by_the_notifier_only_and_nothing_is_submitted_anywhere(self):
+        net = sorted(name for name, code in self.sources().items()
+                     if re.search(r"\b(urllib|http\.client|socket|requests|httpx|ftplib|smtplib)\b", code))
+        self.assertEqual(net, ["notify.py"])
+        for name, code in self.sources().items():
+            self.assertIsNone(re.search(r"(?i)devpost|linkedin|twitter|x\.com|pypi\.org/legacy|npm publish|gh release", code), name)
+
+    def test_processes_are_started_by_four_files_with_fixed_argument_lists(self):
+        starters = sorted(name for name, code in self.sources().items() if "subprocess" in code)
+        self.assertEqual(starters, ["container.py", "driver.py", "modal_app.py", "safety.py"])
+        for name, code in self.sources().items():
+            self.assertNotIn("shell=True", code, name)
+            self.assertNotIn("os.system", code, name)
+
+    def test_secret_variables_are_named_in_three_places_and_values_are_never_formatted_into_text(self):
+        for name, code in self.sources().items():
+            for var in ("GH_TOKEN", "NTFY_TOPIC", "UMWAYI_BLOCKLIST"):
+                if var in code:
+                    self.assertIn(name, ("container.py", "notify.py", "safety.py"), (name, var))
+        self.assertNotIn("topic}", self.sources()["notify.py"].replace("{server}/{topic}", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

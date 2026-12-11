@@ -1,0 +1,190 @@
+"""Reach the owner only when a person is needed or work is done (G-0256 T-05), over ntfy.
+
+Messages are built here from fixed sentences, ids and counts. Nothing of a helper's output, no path, no code and no secret
+can be part of one: `events` takes two `rootstate.RootState` values and returns words and numbers only. The topic is read
+from the environment variable NTFY_TOPIC at the moment of sending (a Modal Secret sets it) and is never printed, logged
+or kept. A message that cannot be sent is counted and never raises: the work goes on.
+
+Sent at once: needs owner (an open decision row, a task that needs the owner, a plan to approve, a stopped or failed
+task), budget (50, 20, 10 percent of the day's cap left, and the stop at 5), done (a pull request opened, every task
+merged), kill (the kill switch is on). Each once: what was sent is remembered in the driver's state file, as a receiver
+remembers sequence numbers so that a repeat does no harm. Everything else is one digest a day.
+
+Standard library only.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import urllib.request
+from dataclasses import dataclass
+
+TOPIC_ENV = "NTFY_TOPIC"  # the name only; the value is the owner's secret
+SERVER_ENV = "NTFY_SERVER"
+DEFAULT_SERVER = "https://ntfy.sh"
+TIMEOUT_S = 10
+MAX_TEXT = 300
+BUDGET_STEPS = (50, 20, 10)  # percent of the day's cap that is left
+STOP_PERCENT = 5
+_TOPIC = re.compile(r"[A-Za-z0-9_-]{16,64}")  # long, so it cannot be guessed
+_SERVER = re.compile(r"https://[A-Za-z0-9.-]{1,200}(?::[0-9]{1,5})?")
+_TEST_SERVER = re.compile(r"http://127\.0\.0\.1:[0-9]{1,5}")  # a test's fake server on this computer
+_SAFE = re.compile(r"[A-Za-z0-9 .,:#()%'-]{1," + str(MAX_TEXT) + "}")
+KINDS = {"owner": ("high", "Needs you"), "budget": ("default", "Budget"), "done": ("default", "Done"),
+         "kill": ("urgent", "Kill switch"), "digest": ("low", "Daily digest")}
+
+
+@dataclass(frozen=True)
+class Message:
+    key: str  # what makes it the same message: sent once
+    kind: str  # a key of KINDS
+    text: str
+
+
+def safe(text: str) -> bool:
+    """True for a text of letters, digits and a few signs: no slash, no quote, no line break, nothing that could be a
+    path, a link or code."""
+    return isinstance(text, str) and bool(_SAFE.fullmatch(text))
+
+
+def _ids(pairs) -> str:
+    shown = [f"{g} {t}" for g, t in sorted(pairs)[:5]]
+    more = len(pairs) - len(shown)
+    return ", ".join(shown) + (f" and {more} more" if more > 0 else "")
+
+
+def percent_left(spent_uu, cap_uu) -> int | None:
+    if not isinstance(spent_uu, int) or not isinstance(cap_uu, int) or cap_uu < 1:
+        return None
+    return max(0, (cap_uu - spent_uu) * 100 // cap_uu)
+
+
+def events(project: str, day: str, old, new, cap_uu: int) -> list:
+    """The messages that the change from `old` to `new` calls for. `old` may be None (the first look). Pure."""
+    out = []
+    p = f"Project {project}"
+    if new.kill:
+        out.append(Message(f"kill:{day}", "kill", f"{p}: the kill switch is on. Nothing runs."))
+    rows = set(new.owner_rows or ())
+    if rows:
+        out.append(Message("rows:" + ",".join(sorted(rows)), "owner",
+                           f"{p}: {len(rows)} queue decision(s) wait for you ({', '.join(sorted(rows)[:5])})."))
+    tasks, was = new.tasks or {}, (old.tasks or {}) if old is not None else {}
+    for state, kind, words in (("needs owner", "owner", "needs you"), ("failed", "owner", "failed"),
+                               ("stopped", "owner", "was stopped")):
+        found = {k for k, s in tasks.items() if s == state and was.get(k) != state}
+        if found:
+            out.append(Message(f"{state}:" + ",".join(f"{g}/{t}" for g, t in sorted(found)), kind,
+                               f"{p}: {len(found)} task(s) {words} ({_ids(found)})."))
+    plans = set(new.plans or ()) - set((old.plans or ()) if old is not None else ())
+    if plans:
+        out.append(Message("plans:" + ",".join(sorted(plans)), "owner",
+                           f"{p}: {len(plans)} plan(s) wait for your approval ({', '.join(sorted(plans)[:5])})."))
+    for (goal, task), number in sorted(new.pulls.items()):
+        out.append(Message(f"pull:{number}", "done", f"{p}: pull request #{number} is open for {goal} {task}."))
+    if tasks and all(s == "merged" for s in tasks.values()) and not all(s == "merged" for s in was.values() or ("",)):
+        out.append(Message(f"merged:{len(tasks)}:{day}", "done", f"{p}: every task is merged ({len(tasks)})."))
+    left = percent_left(new.spent_uu, cap_uu)
+    if left is not None:
+        if left <= STOP_PERCENT:
+            out.append(Message(f"budget:stop:{day}", "budget",
+                               f"{p}: {left} percent of today's {cap_uu} UU is left. Nothing more starts today."))
+        else:
+            for step in sorted(BUDGET_STEPS):
+                if left <= step:
+                    out.append(Message(f"budget:{step}:{day}", "budget",
+                                       f"{p}: {left} percent of today's {cap_uu} UU is left."))
+                    break
+    return [m for m in out if safe(m.text) and m.kind in KINDS]
+
+
+def digest(project: str, day: str, new, cap_uu: int) -> Message:
+    tasks = new.tasks or {}
+    count = {s: sum(1 for v in tasks.values() if v == s) for s in ("merged", "in review", "queued", "failed", "stopped")}
+    spent = "not known" if new.spent_uu is None else f"{new.spent_uu} of {cap_uu} UU"
+    return Message(f"digest:{day}", "digest",
+                   f"Project {project} on {day}: merged {count['merged']}, in review {count['in review']}, queued "
+                   f"{count['queued']}, failed {count['failed']}, stopped {count['stopped']}. Spent {spent}. "
+                   f"Queue decisions open: {len(new.owner_rows or ())}.")
+
+
+def fresh(messages, sent) -> list:
+    """The messages whose key is not in `sent` (a set of keys, kept by the caller)."""
+    seen, out = set(sent), []
+    for m in messages:
+        if m.key not in seen:
+            seen.add(m.key)
+            out.append(m)
+    return out
+
+
+def _post(url: str, data: bytes, headers: dict) -> int:
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:  # noqa: S310  the scheme and host are checked in `send`
+        return r.status
+
+
+def send(message: Message, environ=None, post=_post) -> bool:
+    """Send one message. False when there is no usable topic, the text is not safe, or the server did not take it. The
+    topic is never part of what this returns, prints or raises."""
+    environ = os.environ if environ is None else environ
+    topic, server = environ.get(TOPIC_ENV, ""), environ.get(SERVER_ENV, DEFAULT_SERVER)
+    if not _TOPIC.fullmatch(topic) or not (_SERVER.fullmatch(server) or _TEST_SERVER.fullmatch(server)):
+        return False
+    if message.kind not in KINDS or not safe(message.text):
+        return False
+    priority, title = KINDS[message.kind]
+    try:
+        return post(f"{server}/{topic}", message.text.encode("ascii"), {"Title": f"umwayi: {title}", "Priority": priority}) == 200
+    except Exception:  # noqa: BLE001  a failed send never stops the work, and its error could name the topic
+        return False
+
+
+def load_sent(path) -> dict:
+    """{"sent": [keys], "digest": "YYYY-MM-DD" or ""} of the state file, or the empty one when it cannot be read."""
+    try:
+        with open(path, "rb") as f:
+            data = json.loads(f.read(1 << 20))
+        if isinstance(data, dict) and isinstance(data.get("sent"), list) and all(isinstance(k, str) for k in data["sent"]):
+            return {"sent": data["sent"][-2000:], "digest": data.get("digest") if isinstance(data.get("digest"), str) else ""}
+    except (OSError, ValueError):
+        pass
+    return {"sent": [], "digest": ""}
+
+
+def save_sent(path, state: dict) -> bool:
+    """Write a new file, then rename it over the old one, so a kill in the middle leaves the old state whole."""
+    tmp = f"{path}.tmp"
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"sent": state["sent"][-2000:], "digest": state.get("digest", "")}, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        return False
+
+
+def tell(project: str, day: str, old, new, cap_uu: int, state_path, environ=None, post=_post) -> tuple:
+    """Send what is new and the day's digest when it has not gone yet. (sent, failed) counts. A message that failed is not
+    remembered, so the next look sends it again."""
+    state = load_sent(state_path)
+    todo = fresh(events(project, day, old, new, cap_uu), state["sent"])
+    if state["digest"] != day:
+        todo.append(digest(project, day, new, cap_uu))
+    ok = bad = 0
+    for m in todo:
+        if send(m, environ, post):
+            ok += 1
+            if m.kind == "digest":
+                state["digest"] = day
+            else:
+                state["sent"].append(m.key)
+        else:
+            bad += 1
+    if ok:
+        save_sent(state_path, state)
+    return ok, bad
