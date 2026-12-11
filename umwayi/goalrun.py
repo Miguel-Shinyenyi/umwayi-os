@@ -3053,6 +3053,7 @@ def supervise(env, goal):
     G-0063: the run lock is held for the whole run, so a second run on the same root is refused and starts no child. The goal
     lock is held only for the start steps below (the repair, the merge observation and the pick) and then let go; `run_task` takes
     it again for each of its own record writes and never holds it while a child runs, so `approve` and `answer` work during a run."""
+    logbook.read_checked_chain(env.root)  # G-0120: before the run lock, whose file a refused run must not be the first to make
     with run_lock(env.root):
         task = _pick_task(env, goal)
         if isinstance(task, Outcome):
