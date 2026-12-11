@@ -53,6 +53,16 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(gb.spent_uu(frozenset(), after, "someone-else"), 50)
         self.assertEqual(gb.spent_uu(frozenset(), after, "nobody"), 0)
 
+    def test_only_the_childs_own_run_is_counted_when_the_ledger_holds_it(self):
+        after = ledger([reserve(1), reserve(3)], [settle(1, 5), settle(3, 7)])
+        self.assertEqual(gb.spent_uu(frozenset(), after, "claude-build", run_id(3)), 7)
+
+    def test_the_whole_window_counts_when_the_own_run_is_not_found(self):
+        after = ledger([reserve(1), reserve(3)], [settle(1, 5), settle(3, 7)])
+        self.assertEqual(gb.spent_uu(frozenset(), after, "claude-build", run_id(9)), 12)
+        self.assertEqual(gb.spent_uu(frozenset({run_id(1)}), after, "claude-build", run_id(1)), 7)  # an old id is not own
+        self.assertEqual(gb.spent_uu(frozenset(), after, "nobody", run_id(1)), 0)
+
     def test_the_sum_is_rounded_up_to_whole_uu(self):
         after = ledger([reserve(1)], [budget.Settle(run_id(1), "claude-build", "claude-code", "measured", 1, (), (0, 0, 0, 0), 1, 0)])
         self.assertEqual(gb.spent_uu(frozenset(), after, "claude-build"), 1)

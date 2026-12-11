@@ -1723,12 +1723,12 @@ class _Run:
             pass
         code = proc.returncode
         after = budget.read_ledger(self.root)
-        uu = goalbudget.spent_uu(before, after, agent)
+        uu = goalbudget.spent_uu(before, after, agent, run)
         self.spent[role] = self.spent.get(role, 0) + uu
         measured = getattr(self, "measured", None)  # W54: a task's runs only; the planning run keeps none
         if measured is not None:
             uu0, ok0 = measured.get(role, (0, True))
-            measured[role] = (uu0 + uu, ok0 and goalbudget.window_measured(before, after, agent))
+            measured[role] = (uu0 + uu, ok0 and goalbudget.window_measured(before, after, agent, run))
         if role == "builder":
             self.blocked = block_since(self.root, mark)
         guard = tuple(watched.changed(guard_before, watched.snapshot(self.root)))
