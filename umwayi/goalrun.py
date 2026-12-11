@@ -764,6 +764,22 @@ def unchecked_since(root, mark):
     return n
 
 
+def helper_started(root, mark, before, ledger, agent):
+    """G-0096: True when `agent run` got as far as starting the AI helper. A child that was spawned can still refuse. It
+    reserves budget only after the kill switch, its rules, the run lock and the gate checks, so the window needs a new
+    reservation of `agent`, and no entry after `mark` that says the agent was refused or did not start. A logbook that
+    cannot be read is False."""
+    if mark is None or not any(run not in before and r.agent == agent for run, r in ledger.reserves.items()):
+        return False
+    try:
+        entries = logbook.read_checked(root)
+    except UmwayiError:
+        return False
+    refused = (f"Refused agent {agent}: ", f"Agent {agent} did not start: ", f"Agent {agent} could not start")
+    return not any(getattr(e, "source", None) == AGENT_SOURCE and (getattr(e, "added", "") or "").startswith(refused)
+                   for e in entries[mark:])
+
+
 def block_since(root, mark, only=None):
     """The fixed words (goalstate.block_words) of the last tool call that the rules blocked in the entries written after
     `mark`, or None. With `only` (an answer word), the last block with that answer. Only the added line of a `umwayi
@@ -1540,8 +1556,7 @@ class _Run:
             raise
         if role == "builder":
             self.builder_started = True
-        self.after_started()
-        feeder =threading.Thread(target=_feed, args=(proc.stdin, prompt.encode("utf-8")), daemon=True)
+        feeder = threading.Thread(target=_feed, args=(proc.stdin, prompt.encode("utf-8")), daemon=True)
         feeder.start()
         reader = OutputReader(proc.stdout, TAGS.get(role))
         reader.start()
@@ -1566,11 +1581,13 @@ class _Run:
         if role == "builder":
             self.blocked = block_since(self.root, mark)
         guard = tuple(watched.changed(guard_before, watched.snapshot(self.root)))
+        if helper_started(self.root, c2_mark, before, after, agent):
+            self.after_started()
         return RoleResult(code, why, reader, uu, cap, uu > cap, guard, broker_lost_since(self.root, lost_mark),
                           unchecked_since(self.root, c2_mark))
 
     def after_started(self):
-        """Runs once the child's start is on record and before it gets its prompt. A task run does nothing here."""
+        """Runs after a child whose AI helper started (`helper_started`). A task run does nothing here."""
 
     def stop_child(self, proc):
         """SIGTERM to the child (which stops the AI helper and its group, settles the budget and writes its entries),
