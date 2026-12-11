@@ -56,12 +56,12 @@ def main(argv, run=sh, root: Path = REPO) -> int:
     if rc != 0 or dirty:
         print("STOP: the working tree is not clean: commit or remove the changes first. Nothing was pushed or opened.", file=sys.stderr)
         return 1
-    rc, count, _ = run(["gh", "pr", "list", "--repo", pr_green.REPO_SLUG, "--state", "open", "--json", "number", "--jq", "length"], root)
+    rc, count, _ = run(["gh", "pr", "list", "--repo", pr_green.REPO_SLUG, "--state", "open", "--json", "headRefName", "--jq", 'map(select(.headRefName | startswith("umwayi/") | not)) | length'], root)
     if rc != 0 or not count.isdigit():
         print("STOP: gh gave no answer about the open pull requests. Nothing was pushed or opened.", file=sys.stderr)
         return 1
     if int(count) > 0:
-        print(f"STOP: {count} pull request(s) already open: one at a time, drafts included. Nothing was pushed or opened.", file=sys.stderr)
+        print(f"STOP: {count} outside pull request(s) already open: one at a time, drafts included. Nothing was pushed or opened.", file=sys.stderr)
         return 1
     run(["git", "fetch", "-q", "origin"], root)
     if run(["git", "merge-base", "--is-ancestor", "origin/main", "HEAD"], root)[0] != 0:

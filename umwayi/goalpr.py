@@ -123,13 +123,13 @@ def list_argv(gh: str, repo: str) -> list:
         raise ValueError("bad gh")
     if not (isinstance(repo, str) and _REPO.fullmatch(repo)):
         raise ValueError("bad repo")
-    return [gh, "pr", "list", "--repo", repo, "--state", "open", "--json", "number", "--limit", "20"]
+    return [gh, "pr", "list", "--repo", repo, "--state", "open", "--json", "number,headRefName", "--limit", "20"]
 
 
 def open_numbers(repo: str):
-    """The numbers of the open pull requests of the repo, sorted, or None when it cannot be told (no gh, an error, an answer that is not
-    a list of numbers). One pull request at a time (owner, 2026-12-08): a publish waits while any is open, so two branches never race to
-    main and nothing reruns its tests for a conflict."""
+    """The numbers of the open pull requests that hold umwayi-os's slot, sorted, or None when it cannot be told (no gh, an error, an
+    answer that is not a list of numbers). One pull request of umwayi-os at a time, and one from outside beside it (owner, 2026-12-11):
+    a pull request whose head branch does not start with `umwayi/` is outside and does not count. One with no readable head counts."""
     gh = shutil.which("gh")
     if not gh or not os.path.isabs(gh):
         return None
@@ -140,7 +140,11 @@ def open_numbers(repo: str):
         return None
     if not isinstance(data, list) or not all(isinstance(d, dict) and isinstance(d.get("number"), int) for d in data):
         return None
-    return sorted(d["number"] for d in data)
+    return sorted(d["number"] for d in data if not _outside(d.get("headRefName")))
+
+
+def _outside(head) -> bool:
+    return isinstance(head, str) and bool(head) and not head.startswith("umwayi/")
 
 
 def own_number(root, goal: str, task: str):

@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-11 | 351 | A planning run removes its worktree as soon as the plan is recorded, and a pull request from outside no longer holds the publish slot of umwayi-os. | tests/goal/test_pr_slot.py new; test_goalrun and test_cli changed for the earlier removal. |
 | 2026-12-11 | 350 | goal loop gives a conflicting or CI failed pull request one repair try of at most 120 seconds, then starts the next task | tests.goal.test_goal_loop_repair, test_goal_ci, test_goal_loop_conflict, test_loop_publish_fix, 63 tests OK |
 | 2026-12-11 | 349 | The goal loop repairs a conflicting pull request under goal.repair.lock, also beside a running builder, never two at once | tests.goal.test_goal_repair_lock |
 | 2026-12-11 | 348 | goal publish prints the number of an open pull request of the task branch before it reports a failed open | python3 -m unittest tests.test_goalpublish_says_pr |
