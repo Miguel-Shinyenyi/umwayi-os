@@ -154,6 +154,7 @@
   "tests/goal/test_log.py": ["umwayi.json"],
   "tests/goal/test_loop_one_waiting.py": ["umwayi.json"],
   "tests/goal/test_loop_publish_fix.py": ["umwayi.json"],
+  "tests/goal/test_loop_says_why.py": ["umwayi.json"],
   "tests/goal/test_loop_take_main.py": ["umwayi.json"],
   "tests/goal/test_merge_all_goals.py": ["umwayi.json"],
   "tests/goal/test_opencode_roles.py": ["umwayi.json"],

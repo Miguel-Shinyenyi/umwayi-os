@@ -2722,3 +2722,11 @@ A trouble between two runs is one line in `.umwayi/trouble.log` and one open que
 `goal start` and `goal next` make a new goal and run its planning run once. No command runs that planning run again. A `could not start` row is written only when that one run does not start the guide. So through the commands the guide never starts while an open row of its own goal exists, and the close step closes nothing. The tests seed the row before the run. Old rows now stay open until the owner answers or closes them.
 
 The entry `Old could not start rows (G-0096)` describes which rows closed before G-0130. Its case "counted as a start, though the guide never ran" now closes a row only if the run also exits 0. A guide that ran, printed no `UMWAYI-PLAN` line with the nonce and ended with a failing exit is read as not started.
+
+## Why the goal loop leaves a pull request
+
+### 396. The CI and main merge steps say nothing when the records of published pull requests cannot be read
+
+Both steps learn from the logbook and the goal records which pull requests umwayi published (`goalci._published` and
+`goalpr.own_number`). When those cannot be read, the answer is the same as "none", so neither step prints a line. They
+touch nothing on GitHub then.

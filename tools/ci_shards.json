@@ -492,6 +492,10 @@
    "seconds": 19.5,
    "shard": 2
   },
+  "tests/goal/test_loop_says_why.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/goal/test_loop_take_main.py": {
    "seconds": 19.5,
    "shard": 3
