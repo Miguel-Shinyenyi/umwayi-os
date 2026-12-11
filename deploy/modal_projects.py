@@ -3,6 +3,8 @@
     modal run deploy/modal_projects.py::probe                       what this kind of container allows; no project runs
     modal run deploy/modal_projects.py::once --project self         one slice of one project, now
     modal run deploy/modal_projects.py::flag --project self         set the stop flag (--no-stop takes it away)
+    modal shell deploy/modal_projects.py::shell_project             a terminal in a container; then, inside it:
+        python3 -m deploy.container shell self                      a shell as the project's user in its restored root
     modal deploy deploy/modal_projects.py                           the owner's step: each enabled project then runs on its schedule
 
 One slice is `deploy/container.py`, as root in a container: the project's lease, the newest good snapshot of its home
@@ -101,6 +103,15 @@ def set_flag(project_id: str, stop: bool) -> str:
         os.unlink(path)
     volumes[project.id].commit()
     return f"project {project.id}: stop flag {'set' if stop else 'gone'}"
+
+
+@app.function(timeout=4 * 3600, cpu=1.0, memory=2048, secrets=secrets,
+              volumes={f"{VOLUMES}/{p.id}": volumes[p.id] for p in PROJECTS})
+def shell_project() -> str:
+    """Q-m5: the container for a person's terminal session. Open it with `modal shell deploy/modal_projects.py::shell_project`
+    and run `python3 -m deploy.container shell PROJECT` inside: that restores the project's snapshot, opens a shell as the
+    project's user, and writes the next snapshot when the shell ends. Called as a function it does nothing."""
+    return "open this with: modal shell deploy/modal_projects.py::shell_project"
 
 
 @app.local_entrypoint()

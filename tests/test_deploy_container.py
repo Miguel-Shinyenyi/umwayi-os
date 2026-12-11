@@ -130,6 +130,73 @@ class HelperTests(Case):
         self.assertTrue(set(container.HELPER_VARS) <= set(container.PASSED_ON))
 
 
+class ShellTests(Case):
+    def shell(self, now=1000, **kw):
+        return container.open_shell(self.p, self.store, run=self.fake_run, exists=lambda u: u in self.users,
+                                    environ={"TERM": "xterm-256color", "GH_TOKEN": "g" * 20, "AWS_SECRET_ACCESS_KEY": "nope"},
+                                    commit=lambda: self.commits.append(1), now=lambda: now, out=self.out.append, **kw)
+
+    def fake_run(self, argv, **kw):
+        if argv[-2:] == ["/bin/sh", "-l"]:
+            self.calls.append((list(argv), kw))
+            root = Path(self.p.home) / "root"
+            root.mkdir(exist_ok=True)
+            (root / "approved.txt").write_text("the person approved a plan\n")  # what the person did in the shell
+            return 0
+        return super().fake_run(argv, **kw)
+
+    def test_a_session_restores_runs_a_shell_as_the_projects_user_and_saves_what_the_person_did(self):
+        self.p.enabled = False  # a session does not need an enabled project
+        self.slice_first = None
+        r = self.shell()
+        self.assertEqual((r["exit"], r["restored"], r["saved"]), (0, None, 1), self.out)
+        argv, kw = [c for c in self.calls if c[0][-1] == "-l"][0]
+        self.assertEqual(argv, ["runuser", "-u", "umwayi-toy", "--", "/bin/sh", "-l"])
+        self.assertEqual((kw["env"]["TERM"], kw["env"]["HOME"], kw["cwd"]), ("xterm-256color", self.p.home, self.p.home))
+        self.assertNotIn("AWS_SECRET_ACCESS_KEY", kw["env"])
+        self.assertNotIn("stdin", kw)  # the terminal of whoever called it is passed on as it is
+        import shutil
+        shutil.rmtree(self.p.home)  # the next container
+        self.users.clear()
+        self.p.enabled = True
+        r = self.slice(now=90000)
+        self.assertEqual((r["restored"], r["saved"]), (1, 2))
+        self.assertTrue((Path(self.p.home) / "root" / "approved.txt").exists())  # the slice goes on from the session
+
+    def test_a_session_waits_for_a_running_slice_and_holds_off_the_next_one(self):
+        self.assertTrue(snapshot.take_lease(self.store, 1000, 500))
+        r = self.shell(now=1100)
+        self.assertEqual((r["exit"], r["why"], self.calls), (3, "lease_held", []))
+        snapshot.release(self.store)
+        seen = {}
+        real = self.fake_run
+
+        def during(argv, **kw):
+            if argv[-1] == "-l":
+                seen["slice"] = self.slice(now=1200)["why"]  # a slice that starts while the person is in the shell
+            return real(argv, **kw)
+
+        self.fake_run = during
+        self.shell(now=1100)
+        self.assertEqual(seen, {"slice": "lease_held"})
+        self.assertFalse((self.store / snapshot.LEASE).exists())
+
+    def test_the_command(self):
+        import json
+        file = Path(self.tmp.name) / "projects.json"
+        file.write_text(json.dumps({"version": 1, "projects": [{
+            "id": "self", "kind": "self", "repo": "https://github.com/a/b", "branch_prefix": "umwayi/",
+            "volume": "umwayi-project-self", "queue_file": "queue.md", "daily_cap_uu": 5, "schedule": "0 */6 * * *",
+            "enabled": False}]}))
+        ran = []
+        code = container.main(["shell", "self", "--projects", str(file), "--store", str(self.store)], out=self.out.append,
+                              run=lambda argv, **kw: ran.append(argv) or 1, exists=lambda u: True)
+        self.assertEqual(code, 2)  # the fake could not make the home its own
+        for bad in ([], ["shell"], ["open", "self"], ["shell", "nope", "--projects", str(file)], ["shell", "self", "--x", "y"],
+                    ["shell", "self", "--projects"]):
+            self.assertEqual(container.main(bad, out=self.out.append), 64, bad)
+
+
 class LeaseTests(Case):
     def test_a_lease_is_held_until_it_runs_out_or_is_given_back(self):
         self.assertTrue(snapshot.take_lease(self.store, 100, 50))

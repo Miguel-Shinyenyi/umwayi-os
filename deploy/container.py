@@ -152,6 +152,66 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             f"saved {result['saved']}")
 
 
+SHELL_LEASE_S = 4 * 3600  # how long a session may hold the project: no slice starts meanwhile
+
+
+def open_shell(project, store, *, run=_run, exists=user_exists, environ=None, commit=lambda: None, now=time.time,
+               out=print, shell=("/bin/sh", "-l")) -> dict:
+    """Q-m5: a terminal session in a project's root, for what only a person does (start the first goal, read a plan,
+    approve it, answer a question). The same steps as a slice around a shell in place of the driver: the lease, the
+    newest good snapshot, the project's user, then an interactive shell as that user in its root, with the terminal of
+    whoever called this. When the shell ends, the next snapshot is written and the lease is given back, so the next
+    slice goes on from what the person did. A project need not be enabled for this."""
+    environ = os.environ if environ is None else environ
+    result = {"project": project.id, "exit": None, "restored": None, "saved": None, "why": None}
+    if not snapshot.take_lease(store, int(now()), SHELL_LEASE_S):
+        out(f"project {project.id}: another container holds the lease (a slice is running). Try again when it has ended.")
+        return dict(result, exit=3, why="lease_held")
+    commit()
+    try:
+        if not os.path.isdir(os.path.join(project.home, "root")):
+            result["restored"] = snapshot.restore(store, project.home)
+        if not ensure_user(project, run, exists):
+            return dict(result, exit=2, why="user_not_made")
+        env = child_environ(project, environ)
+        env["TERM"] = environ.get("TERM", "xterm")
+        for key, value in GIT_IDENTITY:
+            run(as_user(project, ["git", "config", "--global", key, value]), env=env)
+        root = os.path.join(project.home, "root")
+        out(f"project {project.id}: a shell as {project.user}. umwayi is: python3 -m umwayi --root {root} ... "
+            "Type exit when you are done: the snapshot is written then.")
+        result["exit"] = run(as_user(project, list(shell)), cwd=root if os.path.isdir(root) else project.home, env=env)
+        result["saved"] = snapshot.save(project.home, store)
+        if result["saved"] is None:
+            result["why"], result["exit"] = "snapshot_not_saved", 2
+        return result
+    finally:
+        snapshot.release(store)
+        commit()
+        out(f"project {result['project']}: shell ended, snapshot restored {result['restored']}, saved {result['saved']}. "
+            "Wait for this container to end before the next slice: the Volume is committed then.")
+
+
+def main(argv=None, out=print, **kw) -> int:
+    """`python3 -m deploy.container shell PROJECT [--projects FILE] [--store DIR]`, run as root inside the container that
+    `modal shell deploy/modal_projects.py::shell_project` opens."""
+    import sys
+    from deploy import projects as pj
+    argv = sys.argv[1:] if argv is None else list(argv)
+    try:
+        if len(argv) < 2 or argv[0] != "shell" or len(argv) % 2:
+            raise ValueError
+        options = dict(zip(argv[2::2], argv[3::2]))
+        if set(options) - {"--projects", "--store"}:
+            raise ValueError
+        project = pj.find(pj.load(options.get("--projects", pj.FILE)), argv[1])
+    except (ValueError, pj.ProjectsError):
+        out("usage: python3 -m deploy.container shell PROJECT [--projects FILE] [--store DIR]")
+        return 64
+    r = open_shell(project, options.get("--store", f"/vol/{project.id}"), out=out, **kw)
+    return r["exit"] if isinstance(r["exit"], int) else 2
+
+
 def probe(volume_dir: str, run=_run) -> dict:
     """T-01: what this container allows. Facts only; no project runs and nothing is kept."""
     import fcntl
@@ -178,3 +238,8 @@ def probe(volume_dir: str, run=_run) -> dict:
     except OSError:
         out["volume_keeps_owner"] = False
     return out
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main())
