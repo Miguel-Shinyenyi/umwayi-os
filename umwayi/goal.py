@@ -1532,6 +1532,17 @@ def publish(ctx, goal, task, repo, own_only=False):
         if pr == "local":
             ctx.say(f"origin is not on GitHub, so no pull request was opened. {PUBLISH_NO_PR}")
             return OK
+        if pr == "failed" or (pr == "unrecorded" and number is None):  # gh ran with no number; the pull request may still be there
+            found = goalpr.branch_open_numbers(repo, branch)
+            number = found[-1] if found else None
+        if number is not None and pr == "failed":
+            ctx.say(f"Pull request #{number} is open on {repo} for {branch}, although gh did not report that it opened it. "
+                    "Nothing was merged or marked ready; only you merge it.")
+            return OK
+        if number is not None:  # unrecorded
+            ctx.warn(f"No: goal {goal} task {task}: pull request #{number} is open on {repo} for {branch}, but the logbook entry "
+                     "of the attempt could not be written (unrecorded). Nothing was merged or marked ready; only you merge it.")
+            return NO
         ctx.warn(f"No: goal {goal} task {task}: the branch is pushed, but no draft pull request was opened ({pr}). "
                  "Open it yourself with gh pr create --draft, or fix the cause and run goal publish again.")
         return NO

@@ -16,6 +16,9 @@ was built, Record), the built-by header and a built-by trailer. It holds no help
 For `goal sync` it also reads, and never writes: `open_numbers` asks for the open pull requests of the repo and `merged_prs` asks
 `gh pr list --state merged --head BRANCH` for the merged pull requests of one task branch.
 
+For `goal publish` it reads one thing more: after an open that gave no number, `branch_open_numbers` lists the open pull requests of the
+task branch.
+
 `gh` is the owner's own login: umwayi starts `gh` with a short allow list of environment names and never reads, copies or logs a token. The
 argument list is fixed, with no shell; the body goes through a private temporary file. Entries hold ids, counts and fixed words only.
 """
@@ -291,6 +294,31 @@ def merged_prs(repo: str, branch: str):
         oid = mc.get("oid") if isinstance(mc, dict) else None
         found.append((d["number"], oid if isinstance(oid, str) and _TIP.fullmatch(oid) else None))
     return sorted(found)
+
+
+def branch_open_argv(gh: str, repo: str, branch: str) -> list:
+    """The argument list that asks GitHub for the open pull requests whose head is one task branch. Pure. Reads only."""
+    merged_argv(gh, repo, branch)  # the same shape checks
+    return [gh, "pr", "list", "--repo", repo, "--state", "open", "--head", branch, "--json", "number,headRefName,isCrossRepository",
+            "--limit", "5"]
+
+
+def branch_open_numbers(repo: str, branch: str):
+    """The numbers of the open pull requests of one task branch, sorted, or None when it cannot be told (no gh, an error, an answer of
+    another shape). A pull request from a fork is left out. `gh pr create` can open one and still not report it, so a failed open is
+    checked here before it is reported."""
+    gh = shutil.which("gh")
+    if not gh or not os.path.isabs(gh):
+        return None
+    try:
+        code, out = _gh(branch_open_argv(gh, repo, branch))
+        data = json.loads(out.decode("utf-8")) if code == 0 else None
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(data, list) or not all(
+            isinstance(d, dict) and type(d.get("number")) is int and d["number"] > 0 and d.get("headRefName") == branch for d in data):
+        return None
+    return sorted(d["number"] for d in data if not d.get("isCrossRepository"))
 
 
 def _number(out: bytes, repo: str):
