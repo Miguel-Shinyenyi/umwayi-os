@@ -25,7 +25,8 @@ def limit_steps(n=1):
 class GapCase(tf.FixCase):
     def task_rows(self):
         try:
-            return [r for r in taskqueue.list_rows(self.root) if r.kind == "task"]
+            # the row of a failed task (owner, 2026-12-11) is not a gap row; tests/goal/test_goal_why.py covers it
+            return [r for r in taskqueue.list_rows(self.root) if r.kind == "task" and "failed and waits" not in r.title]
         except Exception:
             return []  # no queue.md yet: no row
 
