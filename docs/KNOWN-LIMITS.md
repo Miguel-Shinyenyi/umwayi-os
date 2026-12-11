@@ -2467,6 +2467,14 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 - A builder or helper that exits with an error, a scope failure, a merge tool or a git or GitHub call still keeps only a fixed word. Its output is not kept.
 - The why file holds a helper's own words. Redaction is a pattern filter and can miss a secret.
 
+### 393. A pull request that the goal loop records is recorded in the words of a draft that umwayi opened
+
+- The entry says `Opened as a draft: 1`, with `asked for: 0`, also when the pull request is not a draft or umwayi did not open it. The readers of a publish record in `umwayi/goal.py` know only those words.
+- The base of the pull request is not read, so one that targets a branch other than `main` is recorded too.
+- Its head is not compared at recording time. When it is not the tip of the local task branch, no repair runs, as for any pull request.
+- The number is not written into the task's status part.
+- A loop that looks while another process is between opening a pull request and writing its entry records the same number first, so the logbook holds it twice.
+
 ## Cloud runs (G-0170), found while building the Modal test app
 
 ### 351. The Modal test app is written but has not run, and Modal spend is not counted
