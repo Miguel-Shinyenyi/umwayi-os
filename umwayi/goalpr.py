@@ -19,6 +19,9 @@ For `goal sync` it also reads, and never writes: `open_numbers` asks for the ope
 For `goal publish` it reads one thing more: after an open that gave no number, `branch_open_numbers` lists the open pull requests of the
 task branch.
 
+For `goal loop` (G-0136): `adoptable_number` reads the one open pull request of a task branch that is not from a fork, and
+`record_found` writes it to the logbook as the publish record of the task. Neither writes anything to GitHub.
+
 `gh` is the owner's own login: umwayi starts `gh` with a short allow list of environment names and never reads, copies or logs a token. The
 argument list is fixed, with no shell; the body goes through a private temporary file. Entries hold ids, counts and fixed words only.
 """
@@ -148,7 +151,8 @@ def _outside(head) -> bool:
 
 
 def own_number(root, goal: str, task: str):
-    """The number of the draft pull request that the logbook says was opened for this task (the latest one), or None. Reads only.
+    """The number of the pull request that the logbook records for this task (the latest one), or None. Reads only. It was opened
+    by `open_draft`, or found open by the goal loop (`record_found`, "asked for: 0").
     A task that has one is published again only after a fix, so its new tip goes to that same pull request (G-0056)."""
     want = f"Goal {goal} task {task}: draft pull request attempt ended"
     try:
@@ -158,7 +162,7 @@ def own_number(root, goal: str, task: str):
     found = None
     for e in entries:
         if e.source == SOURCE and e.added == want:
-            m = re.fullmatch(r"Pull requests asked for: 1\. Opened as a draft: 1, number ([0-9]{1,7})\.", e.checked)
+            m = re.fullmatch(r"Pull requests asked for: [01]\. Opened as a draft: 1, number ([0-9]{1,7})\.", e.checked)
             if m:
                 found = int(m.group(1))
     return found
@@ -315,6 +319,31 @@ def branch_open_numbers(repo: str, branch: str):
     """The numbers of the open pull requests of one task branch, sorted, or None when it cannot be told (no gh, an error, an answer of
     another shape). A pull request from a fork is left out. `gh pr create` can open one and still not report it, so a failed open is
     checked here before it is reported."""
+    data = _branch_open(repo, branch)
+    return None if data is None else sorted(d["number"] for d in data if not d.get("isCrossRepository"))
+
+
+def adoptable_number(repo: str, branch: str):
+    """The number of the one open pull request of a task branch that is not from a fork, or None: none, more than one, or an
+    answer that cannot be read. Stricter than `branch_open_numbers`, because the number is written down: each pull request
+    must say whether it is from a fork."""
+    data = _branch_open(repo, branch)
+    if data is None or not all(type(d.get("isCrossRepository")) is bool and d["number"] < 10_000_000 for d in data):
+        return None
+    own = [d["number"] for d in data if not d["isCrossRepository"]]
+    return own[0] if len(own) == 1 else None
+
+
+def record_found(root, goal: str, task: str, number: int, *, when: str) -> bool:
+    """Write the publish record of an open pull request that umwayi has no record of. It has the shape of the second entry of
+    `open_draft`, which is what the readers of a publish record know, with "asked for: 0". False when it was not written."""
+    return _log(root, when, goal, task, "draft pull request attempt ended",
+                f"Pull requests asked for: 0. Opened as a draft: 1, number {number}.",
+                "umwayi found this pull request open on the task branch. It opened, pushed, merged and marked ready nothing.")
+
+
+def _branch_open(repo: str, branch: str):
+    """GitHub's list of the open pull requests of one task branch, each with a number and that head, or None."""
     gh = shutil.which("gh")
     if not gh or not os.path.isabs(gh):
         return None
@@ -326,7 +355,7 @@ def branch_open_numbers(repo: str, branch: str):
     if not isinstance(data, list) or not all(
             isinstance(d, dict) and type(d.get("number")) is int and d["number"] > 0 and d.get("headRefName") == branch for d in data):
         return None
-    return sorted(d["number"] for d in data if not d.get("isCrossRepository"))
+    return data
 
 
 def _number(out: bytes, repo: str):

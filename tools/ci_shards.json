@@ -848,6 +848,10 @@
    "seconds": 19.5,
    "shard": 3
   },
+  "tests/test_goal_loop_adopt_pr.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/test_goal_own_rows.py": {
    "seconds": 19.5,
    "shard": 2

@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-11 | 365 | The goal loop records an open pull request of a task branch that has no publish record, says it once, and repairs and follows it | tests.test_goal_loop_adopt_pr, 12 tests |
 | 2026-12-11 | 364 | An idle goal loop fast-forwards main to a moved origin/main and asks to be started again. | tests.goal.test_loop_restart, 12 tests |
 | 2026-12-11 | 363 | goal start holds goal.plan.lock for the planning run in place of the run lock, and the goal lock only for each record write | tests.goal.test_plan_lock, 12 tests pass |
 | 2026-12-11 | 362 | goal loop runs goal next once when under two approved tasks wait to build and no plan waits, and never approves | tests.goal.test_loop_keeps_ready, 15 passed |

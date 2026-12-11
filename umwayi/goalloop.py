@@ -6,6 +6,8 @@ The loop repeats passes until it is stopped. Each pass does these steps, in this
   2. the guard of W19.1, as `goal run` calls it;
   3. observe merges: the read-only question `git merge-base --is-ancestor` for each task in review (`goalrun.observe_merges`),
      and the housekeeping of every goal command that writes (repair, expired approvals, a lost supervisor);
+     Then (G-0136), an open pull request on the branch of a task in review with no publish record is recorded for that
+     task and said in one line, so the steps below treat it as one that umwayi opened. Nothing is written to GitHub;
   4. publish a ready task when the slot is free: when `origin` is one GitHub repo, a task is in review with no draft pull
      request, and no pull request is open, `goal.auto_publish` pushes it and opens a DRAFT pull request, still asking the
      `goal_publish` rule; while a pull request is open (or the list cannot be read) nothing is pushed and one line says so;
@@ -63,8 +65,8 @@ import shutil
 import sys
 import time
 
-from umwayi import fsutil, goal as gl, goalci, goallog, goalpr, goalpush, goalrun as gr, goalstate as gs, goalsync, guidance
-from umwayi import kill, rules, taskqueue
+from umwayi import fsutil, goal as gl, goalci, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs
+from umwayi import goalsync, guidance, kill, rules, taskqueue
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK = gl.OK, gl.NO, gl.ASK
@@ -167,6 +169,44 @@ def _unpublished(ctx):
         found += [(goal, task) for task, tv in sorted(view.tasks.items())
                   if tv.state == "in review" and not gl._published(ctx, goal, task)]
     return found
+
+
+def _adopt(ctx, st):
+    """G-0136: record the open pull request of a task in review that has no publish record."""
+    try:
+        _record_open(ctx, st)
+    except gs.GoalLockBusy:
+        st.note(ctx, "Pull request record waits: another umwayi goal command holds the goal lock.")
+    except (UmwayiError, OSError):
+        st.note(ctx, "Pull request record waits: a record could not be written or read.")
+
+
+def _record_open(ctx, st):
+    if kill.stopped(kill.state(ctx.root)):
+        return
+    repo = goalpush.origin_repo(ctx.root)
+    if repo is None or not goalpr._origin_on_github(ctx.root, repo):
+        return
+    pending = _unpublished(ctx)
+    if not pending or not goalpr.open_numbers(repo):  # nothing open, or the list cannot be read
+        return
+    for goal, task in pending:
+        branch = gp.branch_name(goal, task)
+        if gs.view(ctx.root)[goal].tasks[task].branch != branch:
+            continue
+        number = goalpr.adoptable_number(repo, branch)
+        if number is None:
+            continue
+        with gs.lock(ctx.root):
+            if kill.stopped(kill.state(ctx.root)):
+                return
+            if (goal, task) not in _unpublished(ctx):
+                continue  # recorded, merged or stopped while GitHub was asked
+            if not goalpr.record_found(ctx.root, goal, task, number, when=ctx.when):
+                st.note(ctx, f"Pull request record waits: the logbook could not be written for pull request #{number}.")
+                return
+        ctx.say(f"Loop: pull request #{number} was open on {branch} with no publish record. It is now recorded for goal "
+                f"{goal} task {task}.")
 
 
 def _publish(ctx, st, every=False):
@@ -543,6 +583,7 @@ def _pass(ctx, goal, st):
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
         return None
     every = goal == ALL
+    _adopt(ctx, st)
     _publish(ctx, st, every)
     _conflict(ctx, st)
     go_on, code, halted = _may_start(ctx, goal, st)
