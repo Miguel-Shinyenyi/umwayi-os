@@ -281,6 +281,7 @@ Newest first. Each row names where it was decided.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-11 | No failure without its why. The tester's and the guide's line for a result that is not a pass is kept for the owner in `.umwayi/goals/G-0007/T-02.why.log` (0600, redacted, capped); `status` and `report` give its path. A failed task gets one open queue row with its cause. A fix try with no failed check is told the guide's why word and check numbers, or the reason word. | The owner. Two tasks ended `rejected (why: tests)` with every check passed, and nobody could tell why. |
 | 2026-12-11 | A merge of main by `goal loop` gives the task's own known-limits part the next free number when its number is taken, and merges again ([A conflicting pull request](#a-conflicting-pull-request-g-0081)). | G-0128 T-01: a repeated number made the merge fail and left the pull request for the owner. |
 | 2026-12-11 | `goal loop` publishes a passed fix try under `goal.repair.lock`, also beside a running builder of another task ([CI of the published pull request](#ci-of-the-published-pull-request-g-0077)). | G-0116 T-01: a long builder run held the run lock, so a passed fix waited for it. |
 | 2026-12-11 | One open pull request of umwayi-os (a head branch under `umwayi/`) and one from outside may be open at once. Only the former holds the publish slot. | The owner: move faster, and see how soon the loop repairs a conflict that an outside merge makes. |

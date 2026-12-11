@@ -2462,6 +2462,11 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 - Which task is running is read once, when the locks are taken. The run lock is not held after that, so another run can start while the publish goes on.
 - A publish that merges main runs the merge tool, which fetches `origin/main` in the same repository as the running task. If the two fetches collide, the loop does not try that tip again, or the running task can stop as `needs owner (stale)`. This is not tested.
 
+### 392. The why is kept for results of the tester and the guide only
+
+- A builder or helper that exits with an error, a scope failure, a merge tool or a git or GitHub call still keeps only a fixed word. Its output is not kept.
+- The why file holds a helper's own words. Redaction is a pattern filter and can miss a secret.
+
 ## Cloud runs (G-0170), found while building the Modal test app
 
 ### 351. The Modal test app is written but has not run, and Modal spend is not counted
@@ -2693,7 +2698,7 @@ The `Files changed:` line of `goal report` compares the base of the task with th
 
 ## Goal publish after a stopped publish (G-0129)
 
-### 392. Only a merge of main that git makes with no conflict is accepted past the reviewed tip
+### 393. Only a merge of main that git makes with no conflict is accepted past the reviewed tip
 
 - A merge that had a conflict is still `moved`, also when the merge tool or the keep both step of publish resolved it. The branch then needs the owner.
 - The generated files commit is known by its whole message and by its files. A hand edit of a covered file in a commit with that message is accepted. That includes any file under `docs-parts/`. The content is not checked.

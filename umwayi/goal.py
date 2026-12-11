@@ -55,6 +55,7 @@ from pathlib import Path
 from umwayi import agents, enforce, fsutil, goalbudget, goaldocs, goalgit as gg, goallog, goalpacket as gp, goalrun as gr, goalstate as gs
 from umwayi import goalfix, goalpropose as gpr
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
+from umwayi import goalwhy
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK, USAGE = 0, 2, 3, 64
@@ -1103,6 +1104,8 @@ def _task_lines(ctx, goal, g, t, supervisor_alive):
     guide = _guide_line(cause, events)
     if guide:
         out.append("  " + guide)
+    if goalwhy.there(ctx.root, goal, t["id"]):
+        out.append(f"  Why, in the helper's words (yours only): {goalwhy.shown(goal, t['id'])}")
     fixed = _fix_tries_line(t, events)
     if fixed:
         out.append("  " + fixed)
@@ -1185,6 +1188,8 @@ def report_lines(ctx, goal):
         guide = _guide_line(cause, events)
         if guide:
             lines.append("- " + guide)
+        if goalwhy.there(ctx.root, goal, task):
+            lines.append(f"- Why, in the helper's words (yours only): {goalwhy.shown(goal, task)}")
         if t["state"] == "needs owner" and t.get(gs.BLOCKED_KEY):
             lines.append(f"- Blocked: {gs.block_sentence(t[gs.BLOCKED_KEY])}")
         lines += [f"- Check {i}: {c}" for i, c in enumerate(p.checks, 1)]
