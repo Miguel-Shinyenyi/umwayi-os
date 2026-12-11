@@ -1,0 +1,118 @@
+"""G-0132 T-01: `goal loop` starts the next queued task when at most one finished task waits to be published, and none
+when two or more wait.
+
+The fakes are those of test_goal_loop and test_goal_loop_all. A finished task is a task in review; it waits to be
+published while it has no draft pull request.
+"""
+
+import unittest
+from unittest import mock
+
+from tests.goal import test_goal_loop_all as ta
+from umwayi import goalci, goalloop
+from umwayi import goalstate as gs
+from umwayi.errors import UmwayiError
+
+
+class WaitingCase(ta.AllCase):
+    def setUp(self):
+        super().setUp()
+        self.open_prs = [7]  # a pull request is open, so no finished task can be published
+
+    def held_lines(self):
+        return [line for line in self.out if "wait to be published" in line]
+
+
+class OneGoalTests(WaitingCase):
+    def test_with_one_waiting_task_and_an_open_pull_request_the_next_queued_task_starts(self):
+        goal = self.g_ready(2)
+        self.to_review(goal, "T-01")
+        self.assertEqual(self.loop(goal, passes=1), 0, self.err)
+        self.assertEqual(self.published, [])
+        self.assertEqual(self.started, [(goal, "T-02")])
+        self.assertEqual(self.states(goal), ["in review", "in review"])
+        self.assertEqual(self.held_lines(), [])
+
+    def test_with_two_waiting_tasks_no_third_task_starts_and_a_line_says_why(self):
+        goal = self.g_ready(3)
+        self.to_review(goal, "T-01")
+        self.to_review(goal, "T-02")
+        self.assertEqual(self.loop(goal, passes=1), 0, self.err)
+        self.assertEqual(self.started, [])
+        self.assertEqual(self.states(goal), ["in review", "in review", "queued"])
+        self.assertEqual(self.held_lines(), [
+            f"Loop: 2 finished tasks wait to be published (goal {goal} task T-01, goal {goal} task T-02). "
+            "No new task starts while two or more wait."])
+
+    def test_the_loop_fills_up_to_two_waiting_tasks_then_waits(self):
+        goal = self.g_ready(3)
+        self.assertEqual(self.loop(goal, passes=4), 0, self.err)
+        self.assertEqual(self.started, [(goal, "T-01"), (goal, "T-02")])
+        self.assertEqual(self.naps, 1)  # pass 3 held and waited, pass 4 was the last
+        self.assertEqual(len(self.held_lines()), 1)  # said once, not every pass
+
+    def test_a_merge_of_one_of_two_waiting_tasks_lets_the_next_task_start(self):
+        goal = self.g_ready(3)
+        self.to_review(goal, "T-01")
+        self.to_review(goal, "T-02")
+        self.on_nap = lambda n: self.merge_next.append((goal, "T-01"))
+        self.assertEqual(self.loop(goal, passes=2), 0, self.err)
+        self.assertEqual(self.started, [(goal, "T-03")])
+
+
+class AllGoalsTests(WaitingCase):
+    def test_all_starts_a_task_of_another_goal_when_one_finished_task_waits(self):
+        first, second = self.g_ready(1), self.g_ready(1)
+        self.to_review(first, "T-01")
+        self.assertEqual(self.loop_all(passes=1), 0, self.err)
+        self.assertEqual(self.started, [(second, "T-01")])
+
+    def test_all_starts_no_task_of_another_goal_when_two_finished_tasks_wait(self):
+        first, second, third = self.g_ready(1), self.g_ready(1), self.g_ready(1)
+        self.to_review(first, "T-01")
+        self.to_review(second, "T-01")
+        self.assertEqual(self.loop_all(passes=1), 0, self.err)
+        self.assertEqual(self.started, [])
+        self.assertEqual(self.states(third), ["queued"])
+        self.assertIn(f"(goal {first} task T-01, goal {second} task T-01)", "\n".join(self.held_lines()))
+
+
+class UnreadableViewTests(WaitingCase):
+    def test_a_logbook_view_that_cannot_be_read_at_the_start_gate_starts_no_task(self):
+        goal = self.g_ready(2)
+        real_view, broken = gs.view, []
+
+        def view(root):
+            if broken:
+                raise UmwayiError("the logbook cannot be read")
+            return real_view(root)
+
+        def last_step_before_the_gate(*a, **kw):
+            broken.append(True)  # every earlier step of the pass read the view
+            return False
+
+        with mock.patch.object(gs, "view", view), mock.patch.object(goalci, "step", last_step_before_the_gate):
+            self.assertEqual(self.loop(goal, passes=1), 0, self.err)
+        self.assertTrue(broken)
+        self.assertEqual(self.started, [])
+        self.assertEqual(self.states(goal), ["queued", "queued"])
+        self.assertIn("Loop: the logbook view cannot be read, so no task starts.", self.out)
+        self.assertNotIn("starts next", self.text())
+
+
+class OwnerGateTests(WaitingCase):
+    def test_with_one_waiting_task_a_task_that_needs_the_owner_still_stops_every_start(self):
+        first, second, third = self.g_ready(2), self.g_ready(1), self.g_ready(1)
+        self.to_review(first, "T-01")
+        self.move(second, "T-01", "needs owner", "unclear")
+        for goal in (first, goalloop.ALL):
+            with self.subTest(goal=goal):
+                self.assertEqual(self.loop(goal, passes=2), 0, self.err)
+                self.assertEqual(self.started, [])
+        self.assertEqual(self.states(first), ["in review", "queued"])
+        self.assertEqual(self.states(third), ["queued"])
+        self.assertIn(f"Waiting for you: goal {second} task T-01 needs you (unclear).", self.text())
+
+
+if __name__ == "__main__":
+    unittest.main()

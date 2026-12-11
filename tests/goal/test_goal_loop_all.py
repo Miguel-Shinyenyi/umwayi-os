@@ -93,11 +93,11 @@ class WhichGoalsTests(AllCase):
         self.assertNotIn(stopped, [g for g, _t in self.started])
 
     def test_stopping_one_goal_does_not_end_the_loop(self):
-        first, second = self.g_ready(2), self.g_ready(1)
-        self.publishing = False  # the first task stays ready, so the loop waits
+        first, second = self.g_ready(3), self.g_ready(1)
+        self.publishing = False  # two tasks of the first goal stay ready, so the loop waits
         self.on_nap = lambda n: (self.call("stop", first), setattr(self, "publishing", True))
         self.loop_all(passes=4)
-        self.assertEqual(self.started, [(first, "T-01"), (second, "T-01")])
+        self.assertEqual(self.started, [(first, "T-01"), (first, "T-02"), (second, "T-01")])
 
 
 class PublishTests(AllCase):
@@ -176,11 +176,11 @@ class ExitCodeTests(AllCase):
         self.assertEqual(self.started, [])
 
     def test_all_exits_3_when_the_kill_switch_comes_on_during_a_wait(self):
-        first = self.g_ready(2)
+        first = self.g_ready(3)
         self.publishing = False
         self.on_nap = lambda n: kill.turn_on(self.root, self.when)
         self.assertEqual(self.loop_all(), 3)
-        self.assertEqual((self.naps, self.started), (1, [(first, "T-01")]))
+        self.assertEqual((self.naps, self.started), (1, [(first, "T-01"), (first, "T-02")]))
 
     def test_all_exits_0_when_every_task_is_merged(self):
         first, second = self.g_ready(1), self.g_ready(1)
