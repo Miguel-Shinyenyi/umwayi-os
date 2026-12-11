@@ -1,4 +1,5 @@
-"""G-0096: a goal planning run whose guide starts closes the open `could not start` rows of earlier goals."""
+"""G-0096, narrowed by G-0130: a goal planning run whose guide starts closes the open `could not start` rows of its own
+goal. These tests hold the gates of that step. `tests/test_goal_own_rows.py` holds which rows close and why."""
 
 import unittest
 from unittest import mock
@@ -44,9 +45,9 @@ class CloseStaleStartRowsTests(cs.CmdCase):
     def closes(self):
         return [e for e in logbook.read_checked(self.root) if e.source == "umwayi queue close"]
 
-    def test_a_started_run_closes_the_rows_of_lower_goals_with_the_run_date(self):
+    def test_a_started_run_closes_its_rows_with_the_run_date(self):
         self.next_goal()
-        rows = [self.seed(title("G-0001", w)) for w in ("rules_said_ask", "run_lock_busy", "agent_cannot_be_gated")]
+        rows = [self.seed(title("G-0002", w)) for w in ("rules_said_ask", "run_lock_busy", "agent_cannot_be_gated")]
         self.clock.advance(LATER_S)
         self.assertEqual(self.run_start(), 0, self.err)
         self.assertEqual([self.status_of(r) for r in rows], ["closed"] * 3)
@@ -57,12 +58,13 @@ class CloseStaleStartRowsTests(cs.CmdCase):
 
     def test_each_row_goes_through_taskqueue_close(self):
         self.next_goal()
-        rows = [self.seed(title("G-0001")), self.seed(title("G-0001", "worktree_leftover"))]
+        rows = [self.seed(title("G-0002")), self.seed(title("G-0002", "worktree_leftover"))]
         with mock.patch.object(taskqueue, "close", wraps=taskqueue.close) as close:
             self.assertEqual(self.run_start(), 0, self.err)
-        self.assertEqual(close.call_args_list, [mock.call(self.env.root, r, self.env.when()) for r in rows])
+        reason = gr.STARTED_REASON.format(goal="G-0002")
+        self.assertEqual(close.call_args_list, [mock.call(self.env.root, r, self.env.when(), reason=reason) for r in rows])
 
-    def test_a_row_the_planning_run_itself_added_is_closed_by_the_next_started_run(self):
+    def test_a_row_the_planning_run_itself_added_stays_open_after_a_later_goal_starts(self):
         good = (self.root / "rules.yaml").read_text(encoding="utf-8")
         (self.root / "rules.yaml").write_text(good.replace("type: goal_start", "type: nothing"), encoding="utf-8")
         self.assertEqual(self.run_start(), 3, self.err)
@@ -70,38 +72,32 @@ class CloseStaleStartRowsTests(cs.CmdCase):
         self.assertEqual(row.title, title("G-0001"))
         (self.root / "rules.yaml").write_text(good, encoding="utf-8")
         self.assertEqual(self.run_start(), 0, self.err)
-        self.assertEqual(self.status_of(row.id), "closed")
-
-    def test_a_run_whose_guide_started_and_then_failed_closes_too(self):
-        self.next_goal()
-        row = self.seed(title("G-0001"))
-        self.assertEqual(self.run_start(scripts=[{"steps": [{"exit": 2}], "spend": 5}]), 2)
-        self.assertEqual(self.status_of(row), "closed")
+        self.assertEqual(self.status_of(row.id), "open")
 
     def test_other_rows_stay_byte_for_byte(self):
         self.next_goal()
         keep = [
-            self.seed(title("G-0001"), kind="task"),
-            self.seed("Goal G-0001 task T-01: pull request #3 conflicts with main"),
-            self.seed("Goal G-0001 stopped: its budget is spent"),
-            self.seed(title("G-0001") + " again"),
-            self.seed("Note: " + title("G-0001")),
-            self.seed(title("G-0002")),
+            self.seed(title("G-0002"), kind="task"),
+            self.seed("Goal G-0002 task T-01: pull request #3 conflicts with main"),
+            self.seed("Goal G-0002 stopped: its budget is spent"),
+            self.seed(title("G-0002") + " again"),
+            self.seed("Note: " + title("G-0002")),
+            self.seed(title("G-0001")),
             self.seed(title("G-0099")),
         ]
-        answered, closed = self.seed(title("G-0001", "answered_one")), self.seed(title("G-0001", "closed_one"))
+        answered, closed = self.seed(title("G-0002", "answered_one")), self.seed(title("G-0002", "closed_one"))
         taskqueue.answer(self.root, answered, "Seen.", self.when, revisit_if="none")
         taskqueue.close(self.root, closed, self.when)
-        stale = self.seed(title("G-0001"))
+        own = self.seed(title("G-0002"))
         before = {r: self.line_of(r) for r in keep + [answered, closed]}
         self.assertEqual(self.run_start(), 0, self.err)
         self.assertEqual({r: self.line_of(r) for r in before}, before)
-        self.assertEqual(self.status_of(stale), "closed")
-        self.assertEqual([e.added.split()[0] for e in self.closes()], [closed, stale])
+        self.assertEqual(self.status_of(own), "closed")
+        self.assertEqual([e.added.split()[0] for e in self.closes()], [closed, own])
 
     def test_with_the_kill_switch_on_nothing_is_closed(self):
         self.next_goal()
-        self.seed(title("G-0001"))
+        self.seed(title("G-0002"))
         before = self.queue_bytes()
         kill.turn_on(self.root, self.when)
         self.assertEqual(self.run_start(), 3)
@@ -110,7 +106,7 @@ class CloseStaleStartRowsTests(cs.CmdCase):
 
     def test_a_kill_switch_turned_on_as_the_guide_starts_closes_nothing(self):
         self.next_goal()
-        row = self.seed(title("G-0001"))
+        row = self.seed(title("G-0002"))
         before = self.line_of(row)
 
         def spawn(real):
@@ -126,8 +122,6 @@ class CloseStaleStartRowsTests(cs.CmdCase):
 
     def test_a_run_refused_before_the_guide_starts_closes_nothing(self):
         self.next_goal()
-        row = self.seed(title("G-0001"))
-        before = self.line_of(row)
         good = (self.root / "rules.yaml").read_text(encoding="utf-8")
         gate = self.gate
         refusals = {
@@ -137,10 +131,13 @@ class CloseStaleStartRowsTests(cs.CmdCase):
             "gate of the plan worktree": lambda: setattr(
                 self, "gate", lambda root, name, workdir=None: gr.agents.Result(0 if workdir is None else 2, [])),
         }
-        for name, refuse in refusals.items():
+        for number, (name, refuse) in enumerate(refusals.items(), 2):
             with self.subTest(name):
+                row = self.seed(title(f"G-{number:04d}", "seeded"))  # a row of the goal this run makes
+                before = self.line_of(row)
                 refuse()
                 self.assertEqual(self.run_start(), 3, self.err)
+                self.assertEqual(gs.list_goals(self.root)[-1], f"G-{number:04d}")
                 self.assertEqual(self.children.started(), 0)
                 self.assertEqual(self.line_of(row), before)
                 self.assertEqual(self.closes(), [])
@@ -165,8 +162,9 @@ class CloseStaleStartRowsTests(cs.CmdCase):
 
     def test_a_queue_that_cannot_be_written_leaves_the_outcome_as_before(self):
         self.next_goal()
-        row = self.seed(title("G-0001"))
-        for error in (gr.UmwayiError("queue.md cannot be written, nothing was changed"), OSError("no")):
+        errors = (gr.UmwayiError("queue.md cannot be written, nothing was changed"), OSError("no"))
+        for number, error in enumerate(errors, 2):
+            row = self.seed(title(f"G-{number:04d}"))
             with self.subTest(error=type(error).__name__), mock.patch.object(taskqueue, "close", side_effect=error):
                 self.assertEqual(self.run_start(), 0, self.err)
                 self.assertEqual(self.status_of(row), "open")
