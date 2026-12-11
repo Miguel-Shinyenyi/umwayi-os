@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-11 | 359 | goal loop starts the next queued task while at most one finished task waits to be published, and none while two or more wait | python3 -B -m unittest tests.goal.test_loop_one_waiting tests.goal.test_goal_loop tests.goal.test_goal_loop_all, 49 passed |
 | 2026-12-11 | 358 | A guide start closes only the could not start rows of its own goal, logs the reason, and closes none on a budget reservation alone | tests.test_goal_own_rows, tests.test_close_stale_start_rows |
 | 2026-12-11 | 357 | queue.md has one writer at a time, a budget reservation is checked and written in one step, and trouble between runs is recorded | tests.test_concurrency, 9 tests pass |
 | 2026-12-11 | 356 | goal publish pushes a branch left past the reviewed tip by its own merge of main and generated files commit | tests.test_goalpush_stopped, 23 passed |
