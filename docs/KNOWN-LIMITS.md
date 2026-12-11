@@ -2695,3 +2695,11 @@ The `Files changed:` line of `goal report` compares the base of the task with th
 ### 391. A taken number is repaired only after the merge tool fails with exit 2
 
 `goalpush.merge_open` renumbers the task's own known-limits part only when the merge tool exits 2. When the tool exits 3 and the add-only conflict step finishes the merge, no docs build runs, so a repeated number can be pushed. `goal publish` does not renumber either. A number that leaves a gap, but is not taken, is not changed. A repeated number in a part of another task is left for the owner.
+
+## Why the goal loop leaves a pull request
+
+### 393. The CI and main merge steps say nothing when the records of published pull requests cannot be read
+
+Both steps learn from the logbook and the goal records which pull requests umwayi published (`goalci._published` and
+`goalpr.own_number`). When those cannot be read, the answer is the same as "none", so neither step prints a line. They
+touch nothing on GitHub then.
