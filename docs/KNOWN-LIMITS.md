@@ -2684,3 +2684,9 @@ Cases that `helper_started` reads wrongly today, found by reading the code, not 
 ### 385. Files changed also counts what a merge of main brought into the task branch
 
 The `Files changed:` line of `goal report` compares the base of the task with the tip of its branch. When main moved after the task started and was merged into the branch, the files that only main changed are counted too. So the number can be larger than the work of the builder.
+
+## Known-limits numbers in a main merge
+
+### 391. A taken number is repaired only after the merge tool fails with exit 2
+
+`goalpush.merge_open` renumbers the task's own known-limits part only when the merge tool exits 2. When the tool exits 3 and the add-only conflict step finishes the merge, no docs build runs, so a repeated number can be pushed. `goal publish` does not renumber either. A number that leaves a gap, but is not taken, is not changed. A repeated number in a part of another task is left for the owner.
