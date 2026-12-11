@@ -552,7 +552,7 @@ def loop(ctx, goal, wait_seconds=60):
     run the next runnable task, until the goal is stopped, the kill switch is on, the goal is done or a task fails. It waits only
     at owner gates. `goal loop all` (G-0076) does the same over every approved goal that is not stopped, and a failed task halts
     only its own goal. The steps are in `umwayi/goalloop.py`. Exit 0, 2, 3 or 64, never 1. When the loop ends to restart
-    (G-0135, `main` moved), the command runs itself again in this process."""
+    (G-0135, `main` moved), the command names itself and exits 3; it starts no process."""
     from umwayi import goalloop  # late: the other goal commands load nothing of the loop
 
     every = goal == goalloop.ALL
@@ -567,18 +567,10 @@ def loop(ctx, goal, wait_seconds=60):
 
 
 def _loop_again(ctx, goal, wait_seconds):
-    """Replace this process with a new `goal loop` of the same root, goal and wait, so every module is read again. It
-    returns only when that could not be done."""
-    argv = [sys.executable, "-m", "umwayi", "--root", str(ctx.root), "goal", "loop", goal,
-            "--wait-seconds", str(wait_seconds)]
-    try:
-        sys.stdout.flush()
-        sys.stderr.flush()
-        os.execv(sys.executable, argv)
-    except (OSError, ValueError):
-        ctx.warn(f"No: the goal loop could not start itself again. Start it with: umwayi goal loop {goal} "
-                 f"--wait-seconds {wait_seconds}")
-    return NO
+    """G-0135: `main` moved. The command starts no process (only the run of a helper does), so it names the command and
+    answers Ask me first: whoever started the loop starts it again."""
+    ctx.say(f"Start it with: umwayi goal loop {goal} --wait-seconds {wait_seconds}")
+    return ASK
 
 
 def _run_one(ctx, goal):

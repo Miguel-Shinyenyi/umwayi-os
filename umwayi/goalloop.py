@@ -32,7 +32,7 @@ The loop repeats passes until it is stopped. Each pass does these steps, in this
 
 (G-0135) A pass that is about to wait first updates `main` again (`goalsync.take_main_idle`: nothing while a helper, a
 publish or a repair is going). When `main` moved, here or before an earlier start of this loop, the loop says one line and
-ends with `RESTART`; `goal.loop` then runs the command again, so the loop runs the new code. A `main` that cannot be
+ends with `RESTART`; `goal.loop` then names the command that starts it again, on the new code. A `main` that cannot be
 fast-forwarded is only said in a line.
 
 Waiting happens only for the owner: for an answer at a gate, or for a merge while no task may start.
@@ -46,7 +46,7 @@ and repo tools, `goalgit`, `goalsync` and `goalpush` start git and `goalpr` star
 Exit codes, never 1: 0 the loop was stopped (the goal stopped, Ctrl-C) or the goal is done (every task merged); 2 a task
 failed or was stopped, a record could not be read or written, or the goal has no approved plan; 3 Ask me first (the kill
 switch, the guard, a rule or the budget refused a start); 64 usage (a bad goal id, a bad `--wait-seconds`). `run_loop`
-also returns `RESTART` (75); the command never exits with it, because `goal.loop` runs itself again instead.
+also returns `RESTART` (75); the command never exits with it: `goal.loop` names the command to start again and exits 3.
 
 `goal loop all` (G-0076) runs the same passes over every approved goal that is not stopped, with these differences. A goal's
 stop does not end the loop: the goal is left out from the next pass. Step 4 publishes at most one task. A failed or stopped
@@ -76,7 +76,7 @@ MIN_QUEUED = 2  # G-0134: with fewer approved tasks waiting to be built, the loo
 _NO_ROW = "queue.md has no open task row"  # how `goal next` starts its refusal when there is nothing to plan
 MAX_WAITING = 1  # G-0132: the most finished, unpublished tasks beside which a new task still starts
 RESTART = 75  # G-0135: main moved, so the loop must be run again to use the new code
-RESTART_LINE = "Loop: main was fast-forwarded to origin/main. The loop restarts to run the new code."
+RESTART_LINE = "Loop: main was fast-forwarded to origin/main. Start the loop again to run the new code."
 
 
 def check_wait(wait_s):

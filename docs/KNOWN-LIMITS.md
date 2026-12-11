@@ -2657,13 +2657,14 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 
 ### 399. The loop restart follows only its own updates of main, and an idle loop holds the run lock while it fetches
 
-- A `main` that the owner moves by hand does not restart the loop.
+- A `main` that the owner moves by hand does not make the loop ask to be started again.
 - Before each wait the loop fetches `origin` while it holds the run lock. A `goal run`, `goal start` or `goal fix --run`
   started in those seconds is Ask me first.
 - A restart forgets what the loop held in memory, so a repair, a rerun or a refused publish may be tried once more.
 - The new process is `python -m umwayi`. It finds the package as that command does from the same folder and environment.
 - Two lines of the G-0084 limit are out of date: the loop now restarts after it moves `main`, and a loop that waits now
   fetches.
+- The loop does not start itself again. Until something outside it does, you start it with the line it prints.
 
 ## Goal loop fix publish (G-0090)
 

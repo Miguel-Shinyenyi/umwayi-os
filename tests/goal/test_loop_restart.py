@@ -128,40 +128,18 @@ class CannotFastForwardTests(RestartCase):
 
 
 class CommandTests(RestartCase):
-    def test_the_command_runs_itself_again_with_the_same_goal_and_wait_seconds(self):
+    def test_on_a_restart_the_command_names_itself_exits_3_and_starts_no_process(self):
         with mock.patch.object(goalloop, "run_loop", return_value=goalloop.RESTART), \
                 mock.patch.object(os, "execv") as execv:
-            gl.loop(self.ctx(), self.goal, 17)
-        execv.assert_called_once_with(sys.executable, [
-            sys.executable, "-m", "umwayi", "--root", str(self.ctx().root), "goal", "loop", self.goal,
-            "--wait-seconds", "17"])
+            code = gl.loop(self.ctx(), "all", 7)
+        self.assertEqual(code, 3)
+        execv.assert_not_called()
+        self.assertEqual(self.out[-1], "Start it with: umwayi goal loop all --wait-seconds 7")
 
-    def test_any_other_code_is_returned_and_nothing_is_run_again(self):
-        for code in (0, 2, 3):
-            with self.subTest(code=code), mock.patch.object(goalloop, "run_loop", return_value=code), \
-                    mock.patch.object(os, "execv") as execv:
-                self.assertEqual(gl.loop(self.ctx(), self.goal, 1), code)
-                execv.assert_not_called()
-
-    def test_a_restart_that_cannot_start_is_2_and_names_the_command(self):
-        with mock.patch.object(goalloop, "run_loop", return_value=goalloop.RESTART), \
-                mock.patch.object(os, "execv", side_effect=OSError):
-            self.assertEqual(gl.loop(self.ctx(), self.goal, 5), 2)
-        self.assertIn(f"umwayi goal loop {self.goal} --wait-seconds 5", self.text())
-
-    def test_the_second_run_is_a_new_process_with_fresh_code(self):
-        gs.stop_goal(self.root, self.goal, "owner", when=self.when, now=self.clock(), queued_too=True)
-        # Only this first process has the fake loop. The real loop of the second one sees the stopped goal and ends.
-        code = ("import sys\n"
-                "from umwayi import cli, goalloop\n"
-                "goalloop.run_loop = lambda *a: goalloop.RESTART\n"
-                "sys.exit(cli.main(sys.argv[1:]))\n")
-        env = dict(os.environ, PYTHONPATH=str(REPO), PYTHONDONTWRITEBYTECODE="1")
-        r = subprocess.run([sys.executable, "-c", code, "--root", str(self.root), "goal", "loop", self.goal,
-                            "--wait-seconds", "7"], capture_output=True, text=True, env=env,
-                           cwd=str(self.root.parent), stdin=subprocess.DEVNULL, timeout=120)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn(f"Goal {self.goal} is stopped. The goal loop ends.", r.stdout)
+    def test_any_other_code_is_returned_as_it_is(self):
+        for given in (0, 2, 3):
+            with mock.patch.object(goalloop, "run_loop", return_value=given):
+                self.assertEqual(gl.loop(self.ctx(), "all", 7), given)
 
 
 if __name__ == "__main__":
