@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-11 | 361 | the goal supervisor gives each child a run id (new option `agent run --run-id`); the budget reservation and the `agent run` and `umwayi check` entries name it, and the readers of blocked calls, counts, unchecked calls, a lost broker and a started helper leave out only another run's entries. Spend counts the child's own run, by the owner's change of W9.R15.2. Helpers still take turns on the run lock. | tests.test_run_id |
 | 2026-12-11 | 360 | The goal loop says once for each cause and head why its CI step or main merge step leaves a pull request | tests.goal.test_loop_says_why, test_goal_ci, test_goal_loop_repair, test_goal_loop_conflict |
 | 2026-12-11 | 359 | goal loop starts the next queued task while at most one finished task waits to be published, and none while two or more wait | python3 -B -m unittest tests.goal.test_loop_one_waiting tests.goal.test_goal_loop tests.goal.test_goal_loop_all, 49 passed |
 | 2026-12-11 | 358 | A guide start closes only the could not start rows of its own goal, logs the reason, and closes none on a budget reservation alone | tests.test_goal_own_rows, tests.test_close_stale_start_rows |

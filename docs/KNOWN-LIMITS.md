@@ -993,7 +993,7 @@ A builder that rewrites a file back and forth counts as making progress, until t
 
 ### 218. Cost is attributed by a window of the ledger
 
-The supervisor records the run ids in the budget ledger before a run and after it, and counts the runs of that agent that appeared in between. A run of the same agent that another process started in the same window (a scheduled job) is counted in the task. That over-counts, so the cap is smaller, never larger.
+The supervisor gives each child a run id and counts that run. When the ledger holds no reservation under the id, it counts the runs of that agent that appeared between its two readings, so a run of the same agent that another process started in that window (a scheduled job) is counted in the task. That over-counts, so the cap is smaller, never larger.
 
 ### 219. A deadline is enforced when a command next runs
 
@@ -2730,3 +2730,13 @@ The entry `Old could not start rows (G-0096)` describes which rows closed before
 Both steps learn from the logbook and the goal records which pull requests umwayi published (`goalci._published` and
 `goalpr.own_number`). When those cannot be read, the answer is the same as "none", so neither step prints a line. They
 touch nothing on GitHub then.
+
+## Concurrency step 2 (run ids on entries)
+
+### 397. spend and some entries are still not matched to one run
+
+- Spend counts the child's own run. When the ledger holds no reservation under its id, every new run of that agent in the window counts, as before.
+- A helper whose environment is an allow list (an enforced start without the broker, an OpenCode run) does not get the supervisor's variable, so its hook's `umwayi check` entries have no id. They count against every run whose window holds them.
+- An entry with no id, an id with no reservation (a refusal before the reservation) or the id of an ended run counts as before.
+- A started helper is still told by any new reservation of the agent when the child's own id has none.
+- The id comes from the environment. A process that is given another unsettled run's id writes entries that this run leaves out.

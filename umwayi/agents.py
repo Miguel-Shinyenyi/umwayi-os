@@ -2072,8 +2072,9 @@ class _Run:
 
     def log(self, added: str, checked: str, not_done: str) -> str | None:
         """One entry through the checked append. Returns None, or why it could not be written."""
+        mark = logbook.supervised_mark(logbook.supervised_run(self.root))
         try:
-            logbook.append(self.root, logbook.Entry(self.clock(), SOURCE, _one_line(added), _one_line(checked),
+            logbook.append(self.root, logbook.Entry(self.clock(), SOURCE, _one_line(added), _one_line(checked) + mark,
                                                     _one_line(not_done)))
         except UmwayiError as e:
             return str(e).rstrip(". ")
@@ -2409,7 +2410,9 @@ class _Run:
                 why = self.log(f"Refused agent {a.name}: {what}", "the budget limits and budget_check passed, then "
                                "127.0.0.1 was asked for a free port", "Nothing was started.")
                 return self.result(2, [f"Refused: {what}, so agent {a.name} was not started (exit 2)."], why)
-        run = secrets.token_hex(8)
+        run = logbook.supervised_run(root)  # the supervisor's id, unless a reservation has it already (a run inside a run)
+        if run is None or run in led.reserves:
+            run = secrets.token_hex(8)
         why, late = self._reserve_entry(u, run, day, cap_uu, decision.rule_id)
         if late is not None:  # another run reserved the room between the check above and this write
             if receiver is not None:

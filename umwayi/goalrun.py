@@ -753,7 +753,7 @@ def options_for(platform, model, effort):
     return out
 
 
-def child_argv(name, cap_uu, workdir, model_effort=(), scope_file=None):
+def child_argv(name, cap_uu, workdir, model_effort=(), scope_file=None, run_id=None):
     """The whole argument list of the one child. The prompt is never in it (W9.R3.5): it goes on standard input."""
     if not (isinstance(cap_uu, int) and not isinstance(cap_uu, bool) and cap_uu >= 1):
         raise ValueError("a run needs a cap of at least 1 UU")
@@ -762,6 +762,8 @@ def child_argv(name, cap_uu, workdir, model_effort=(), scope_file=None):
         argv += ["--workdir", str(workdir)]
     if scope_file is not None:  # W9.16: the scope of the task, enforced by the Claude Code hook while the helper runs
         argv += ["--scope-file", str(scope_file)]
+    if run_id is not None:  # the id this run's reservation and logbook entries name
+        argv += ["--run-id", run_id]
     return argv
 
 
@@ -777,6 +779,34 @@ _COUNT_ADDED = re.compile(r"(?:Rule [a-z0-9][a-z0-9_-]{0,99} gave|No rule gave) 
 COUNT_STATES = ("in review", "failed", "needs owner", "stopped")
 
 
+class RunMark(int):
+    """A logbook mark that also says which run ids are the supervisor's own. The *_since readers then leave out the entries
+    of another run (`own_entries`)."""
+
+    def __new__(cls, mark, mine):
+        self = super().__new__(cls, mark)
+        self.mine = frozenset(mine)
+        return self
+
+
+def run_mark(mark, mine):
+    return None if mark is None else RunMark(mark, mine)
+
+
+def own_entries(entries, mark):
+    """The entries after `mark`, without those that are certainly another run's: their Checked line names a reserved run id
+    that is not one of `mark.mine` and was not settled before `mark`. Fail closed: an entry with no id, an id with no
+    reservation, the id of a run that had ended, a plain int mark or a ledger that cannot be read leaves the entry in."""
+    tail, mine = entries[mark:], getattr(mark, "mine", None)
+    if mine is None:
+        return tail
+    try:
+        others = set(budget.parse_ledger(entries).reserves) - set(budget.parse_ledger(entries[:mark]).settles) - mine
+    except UmwayiError:
+        return tail
+    return [e for e in tail if logbook.supervised_run_of(getattr(e, "checked", "")) not in others]
+
+
 def count_since(root, mark):
     """(No, Ask me first) answers of the `umwayi check` entries written after `mark` to a tool call or a permission request,
     or None when the logbook cannot be read. Only the added line is read, and only to be counted."""
@@ -787,7 +817,7 @@ def count_since(root, mark):
     except UmwayiError:
         return None
     no = ask = 0
-    for e in entries[mark:]:
+    for e in own_entries(entries, mark):
         if getattr(e, "source", None) != BLOCK_SOURCE:
             continue
         m = _COUNT_ADDED.match(getattr(e, "added", "") or "")
@@ -818,7 +848,7 @@ def broker_lost_since(root, mark):
     except UmwayiError:
         return False
     return any(getattr(e, "source", None) == "umwayi agent run" and _BROKER_LOST_ADDED.fullmatch(getattr(e, "added", "") or "")
-               for e in entries[mark:])
+               for e in own_entries(entries, mark))
 
 
 _UNCHECKED_ADDED = re.compile(r"Unchecked tool calls during the run of agent [A-Za-z0-9_.-]{1,64}: (?P<n>[0-9]{1,5})")
@@ -836,7 +866,7 @@ def unchecked_since(root, mark):
     except UmwayiError:
         return 0
     n = 0
-    for e in entries[mark:]:
+    for e in own_entries(entries, mark):
         if getattr(e, "source", None) == AGENT_SOURCE:
             m = _UNCHECKED_ADDED.fullmatch(getattr(e, "added", "") or "")
             if m:
@@ -849,7 +879,8 @@ def helper_started(root, mark, before, ledger, agent):
     reserves budget only after the kill switch, its rules, the run lock and the gate checks, so the window needs a new
     reservation of `agent`, and no entry after `mark` that says the agent was refused or did not start. A logbook that
     cannot be read is False."""
-    if mark is None or not any(run not in before and r.agent == agent for run, r in ledger.reserves.items()):
+    if mark is None or not (getattr(mark, "mine", frozenset()) & set(ledger.reserves)  # the child's own reservation
+                            or any(run not in before and r.agent == agent for run, r in ledger.reserves.items())):
         return False
     try:
         entries = logbook.read_checked(root)
@@ -857,7 +888,7 @@ def helper_started(root, mark, before, ledger, agent):
         return False
     refused = (f"Refused agent {agent}: ", f"Agent {agent} did not start: ", f"Agent {agent} could not start")
     return not any(getattr(e, "source", None) == AGENT_SOURCE and (getattr(e, "added", "") or "").startswith(refused)
-                   for e in entries[mark:])
+                   for e in own_entries(entries, mark))
 
 
 def block_since(root, mark, only=None):
@@ -871,7 +902,7 @@ def block_since(root, mark, only=None):
     except UmwayiError:
         return None
     found = None
-    for e in entries[mark:]:
+    for e in own_entries(entries, mark):
         if getattr(e, "source", None) != BLOCK_SOURCE:
             continue
         m = _BLOCK_ADDED.fullmatch(getattr(e, "added", "") or "")
@@ -1306,7 +1337,7 @@ class _Run:
     def move(self, new, reason, **kw):
         with self.locked():
             if new in COUNT_STATES and "pre" not in kw:  # W78 5(g): three numbers when a task leaves running, counts only
-                got = count_since(self.root, getattr(self, "count_mark", None))
+                got = count_since(self.root, run_mark(getattr(self, "count_mark", None), getattr(self, "my_runs", ())))
                 if got is not None:
                     kw["pre"] = [gs.counts_entry(self.env.when(), self.goal, self.task, got[0], got[1], getattr(self, "guard_n", 0))]
             try:
@@ -1583,7 +1614,7 @@ class _Run:
         model, effort = self.model_effort(role)
         argv = child_argv(agent, cap, self.worktree, options_for(platform, model, effort),
                           self.write_scope(role, platform, self.packet.files if role == "builder" else (),
-                                           self.own if role == "builder" else ()))
+                                           self.own if role == "builder" else ()), run_id=secrets.token_hex(8))
         fp_fn = self.fp_all(self.own) if role == "builder" else None
         return self.run_child(role, argv, prompt, fp_fn, cap, before, agent, TAGS.get(role))
 
@@ -1660,10 +1691,12 @@ class _Run:
         # W55a, and the check and the guide too (first real goal run, 2026-11-22): no __pycache__ left in the worktree by a
         # Python the helper runs. The tester and the check are read-only roles, so a bytecode folder they write fails the task.
         environ["PYTHONDONTWRITEBYTECODE"] = "1"
-        mark = logbook_mark(self.root) if role == "builder" else None  # W56: the entries before the builder
-        c2_mark = logbook_mark(self.root)  # W41 C2: the entries of this run start here
+        run = argv[argv.index("--run-id") + 1]  # this child's run id: its reservation and its entries name it
+        self.my_runs = getattr(self, "my_runs", frozenset()) | {run}
+        mark = run_mark(logbook_mark(self.root), {run}) if role == "builder" else None  # W56: the entries before the builder
+        c2_mark = run_mark(logbook_mark(self.root), {run})  # W41 C2: the entries of this run start here
         guard_before = watched.snapshot(self.root)  # W78 step 3 (W41 C1): read again after the run
-        lost_mark = logbook_mark(self.root)  # W78 step 5: the entries of this run start here
+        lost_mark = run_mark(logbook_mark(self.root), {run})  # W78 step 5: the entries of this run start here
         proc = e.spawn(argv, self.root, environ)
         # The `started` event, with the pid, comes before the prompt: the child reads its prompt first and does nothing
         # until it has it, so no helper acts before the start is on record. If the event cannot be written the child is
@@ -1691,12 +1724,13 @@ class _Run:
             pass
         code = proc.returncode
         after = budget.read_ledger(self.root)
-        uu = goalbudget.spent_uu(before, after, agent)
+        counted = goalbudget.own_before(before, after, agent, run)  # W9.R15.2: this child's run, when the ledger has it
+        uu = goalbudget.spent_uu(counted, after, agent)
         self.spent[role] = self.spent.get(role, 0) + uu
         measured = getattr(self, "measured", None)  # W54: a task's runs only; the planning run keeps none
         if measured is not None:
             uu0, ok0 = measured.get(role, (0, True))
-            measured[role] = (uu0 + uu, ok0 and goalbudget.window_measured(before, after, agent))
+            measured[role] = (uu0 + uu, ok0 and goalbudget.window_measured(counted, after, agent))
         if role == "builder":
             self.blocked = block_since(self.root, mark)
         guard = tuple(watched.changed(guard_before, watched.snapshot(self.root)))
@@ -2704,7 +2738,8 @@ class _PlanRun(_Run):
         cap, before = self.step_budget("guide", agent, platform)
         self.begin_builder(agent, cap)
         model, effort = self.model_effort("guide")
-        argv = child_argv(agent, cap, self.worktree, options_for(platform, model, effort), self.write_scope("plan", platform, (), ()))
+        argv = child_argv(agent, cap, self.worktree, options_for(platform, model, effort), self.write_scope("plan", platform, (), ()),
+                          run_id=secrets.token_hex(8))
         self.guide_mark = logbook_mark(self.root)  # G-0095: the entries of the guide run start here
         res = self.run_child("guide", argv, planning_prompt(self.g["text"], nonce), None, cap, before, agent, None)
         word = self.plan_word(res, nonce)
@@ -2746,7 +2781,7 @@ class _PlanRun(_Run):
         if res.over:
             return "budget"
         if res.code != 0:
-            b = block_since(self.root, self.guide_mark, only="Ask me first")  # G-0095: a later No does not replace it
+            b = block_since(self.root, run_mark(self.guide_mark, getattr(self, "my_runs", ())), only="Ask me first")  # G-0095: a later No does not replace it
             if b is not None:
                 self.refused_ask = {k: b[k] for k in ("type", "command") if k in b}
             return "builder"
