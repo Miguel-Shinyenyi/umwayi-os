@@ -2653,8 +2653,6 @@ A task that reaches review clean now has its worktree removed at once. Two thing
   started in those seconds is Ask me first.
 - A restart forgets what the loop held in memory, so a repair, a rerun or a refused publish may be tried once more.
 - The new process is `python -m umwayi`. It finds the package as that command does from the same folder and environment.
-- The new test file has no row in `tools/ci_map.json`, because this task may not change the tools folder.
-  `tests/test_ci_map.py` is expected to fail until `python -m tools.ci_map update` is run.
 - Two lines of the G-0084 limit are out of date: the loop now restarts after it moves `main`, and a loop that waits now
   fetches.
 
