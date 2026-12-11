@@ -2707,9 +2707,17 @@ The `Files changed:` line of `goal report` compares the base of the task with th
 - `docs/goals.md`, section "A branch past the reviewed tip", still says that a merge commit is `moved`. It was outside the files of this task.
 - This replaces the first point of the G-0093 limit.
 
+## Concurrency step 1 (queue lock and one-step reservation)
+
+### 394. Spend, blocked calls and failures are still matched to a run by time and helper name
+
+`queue.md` has one writer at a time (a lock on the root folder, so no lock file appears) and a budget reservation is checked and written in one step.
+AI helpers still take turns on `.umwayi/run.lock`. Before they may run at once, each log entry needs a run id.
+A trouble between two runs is one line in `.umwayi/trouble.log` and one open queue task.
+
 ## Own could not start rows (G-0130)
 
-### 394. No command can reach a could not start row of the goal whose guide starts
+### 395. No command can reach a could not start row of the goal whose guide starts
 
 `goal start` and `goal next` make a new goal and run its planning run once. No command runs that planning run again. A `could not start` row is written only when that one run does not start the guide. So through the commands the guide never starts while an open row of its own goal exists, and the close step closes nothing. The tests seed the row before the run. Old rows now stay open until the owner answers or closes them.
 
