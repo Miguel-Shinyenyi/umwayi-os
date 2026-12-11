@@ -2695,3 +2695,11 @@ The `Files changed:` line of `goal report` compares the base of the task with th
 ### 391. A taken number is repaired only after the merge tool fails with exit 2
 
 `goalpush.merge_open` renumbers the task's own known-limits part only when the merge tool exits 2. When the tool exits 3 and the add-only conflict step finishes the merge, no docs build runs, so a repeated number can be pushed. `goal publish` does not renumber either. A number that leaves a gap, but is not taken, is not changed. A repeated number in a part of another task is left for the owner.
+
+## Own could not start rows (G-0130)
+
+### 393. No command can reach a could not start row of the goal whose guide starts
+
+`goal start` and `goal next` make a new goal and run its planning run once. No command runs that planning run again. A `could not start` row is written only when that one run does not start the guide. So through the commands the guide never starts while an open row of its own goal exists, and the close step closes nothing. The tests seed the row before the run. Old rows now stay open until the owner answers or closes them.
+
+The entry `Old could not start rows (G-0096)` describes which rows closed before G-0130. Its case "counted as a start, though the guide never ran" now closes a row only if the run also exits 0. A guide that ran, printed no `UMWAYI-PLAN` line with the nonce and ended with a failing exit is read as not started.
