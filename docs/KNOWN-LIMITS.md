@@ -2706,3 +2706,11 @@ The `Files changed:` line of `goal report` compares the base of the task with th
 - The check needs `git merge-tree --write-tree` (git 2.38 or later). With an older git such a branch is `moved`.
 - `docs/goals.md`, section "A branch past the reviewed tip", still says that a merge commit is `moved`. It was outside the files of this task.
 - This replaces the first point of the G-0093 limit.
+
+## Concurrency step 1 (queue lock and one-step reservation)
+
+### 394. Spend, blocked calls and failures are still matched to a run by time and helper name
+
+`queue.md` has one writer at a time (a lock on the root folder, so no lock file appears) and a budget reservation is checked and written in one step.
+AI helpers still take turns on `.umwayi/run.lock`. Before they may run at once, each log entry needs a run id.
+A trouble between two runs is one line in `.umwayi/trouble.log` and one open queue task.

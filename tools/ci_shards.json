@@ -764,6 +764,10 @@
    "seconds": 0.2,
    "shard": 3
   },
+  "tests/test_concurrency.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/test_confine.py": {
    "seconds": 19.5,
    "shard": 1
