@@ -6,8 +6,8 @@ through publish when no pull request is open).
 
 The commands are thin. They read the arguments, check the terminal for the owner commands, call the guard of W19.1,
 and then call `umwayi/goalstate.py` (the records) and `umwayi/goalrun.py` (the supervisor, the only code that starts a
-process). Nothing here starts a process, opens a network connection or runs git: every git question goes through
-`goalrun`, which asks `goalgit`.
+process). Nothing here starts a second process, opens a network connection or runs git: every git question goes through
+`goalrun`, which asks `goalgit`. The one exec is `loop` replacing itself with a new `goal loop` (G-0135).
 
 Exit codes (W9.R3.2), never 1:
   start                      0 a plan was made and waits for approval; 2 No, a refused or invalid plan, an error;
@@ -551,7 +551,8 @@ def loop(ctx, goal, wait_seconds=60):
     """`goal loop G [--wait-seconds N]` (G-0052 T-03): passes that observe merges, publish a ready task when the slot is free and
     run the next runnable task, until the goal is stopped, the kill switch is on, the goal is done or a task fails. It waits only
     at owner gates. `goal loop all` (G-0076) does the same over every approved goal that is not stopped, and a failed task halts
-    only its own goal. The steps are in `umwayi/goalloop.py`. Exit 0, 2, 3 or 64, never 1."""
+    only its own goal. The steps are in `umwayi/goalloop.py`. Exit 0, 2, 3 or 64, never 1. When the loop ends to restart
+    (G-0135, `main` moved), the command runs itself again in this process."""
     from umwayi import goalloop  # late: the other goal commands load nothing of the loop
 
     every = goal == goalloop.ALL
@@ -561,7 +562,23 @@ def loop(ctx, goal, wait_seconds=60):
     _guard(ctx)
     if not every:
         _exists(ctx, goal)
-    return goalloop.run_loop(ctx, goal, wait_seconds)
+    code = goalloop.run_loop(ctx, goal, wait_seconds)
+    return _loop_again(ctx, goal, wait_seconds) if code == goalloop.RESTART else code
+
+
+def _loop_again(ctx, goal, wait_seconds):
+    """Replace this process with a new `goal loop` of the same root, goal and wait, so every module is read again. It
+    returns only when that could not be done."""
+    argv = [sys.executable, "-m", "umwayi", "--root", str(ctx.root), "goal", "loop", goal,
+            "--wait-seconds", str(wait_seconds)]
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.execv(sys.executable, argv)
+    except (OSError, ValueError):
+        ctx.warn(f"No: the goal loop could not start itself again. Start it with: umwayi goal loop {goal} "
+                 f"--wait-seconds {wait_seconds}")
+    return NO
 
 
 def _run_one(ctx, goal):
@@ -1486,12 +1503,20 @@ def publish(ctx, goal, task, repo, own_only=False):
     reopens its own closed one and opens no new one; a different open pull request still gives Ask me first. Nothing is merged or
     marked ready. `own_only` (G-0090, the goal loop) pushes only to the task's own open pull request: with anything else nothing
     is pushed, so no pull request is opened or reopened."""
-    from umwayi import goalpr, goalpush  # late: the other goal commands load nothing of the push
+    from umwayi import goalsync  # late, as the push
 
     _need_goal(goal)
     _need_task(task)
     if not (isinstance(repo, str) and _REPO.fullmatch(repo)) or repo.endswith(".git"):
         raise UsageError("goal publish: --repo is OWNER/NAME, for example owner/project")
+    with goalsync.publishing(ctx.root):  # G-0135: an idle loop does not move main meanwhile
+        return _publish_checked(ctx, goal, task, repo, own_only)
+
+
+def _publish_checked(ctx, goal, task, repo, own_only):
+    """`publish` after its usage checks."""
+    from umwayi import goalpr, goalpush  # late: the other goal commands load nothing of the push
+
     shapes_ok = bool(goalpush._GOAL.fullmatch(goal) and goalpush._TASK.fullmatch(task))  # a bad shape is the push's usage error, no git
     own, own_state = None, None  # G-0056: a fixed task already has its pull request; its new tip goes there
     if shapes_ok and goalpr._origin_on_github(ctx.root, repo):  # one pull request at a time (owner, 2026-12-08): wait while any is open
