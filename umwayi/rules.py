@@ -633,7 +633,7 @@ def _fallback_text(lapsed: list[tuple[str, str]]) -> str:
     return f"; election fallbacks: {named}" + (f", and {more} more" if more > 0 else "")
 
 
-def log_entry(decision: Decision, when: str) -> logbook.Entry:
+def log_entry(decision: Decision, when: str, run: str | None = None) -> logbook.Entry:
     """The logbook entry for one check. It never contains the action JSON."""
     if decision.stopped_by:
         who = f"{decision.stopped_by[0].upper()}{decision.stopped_by[1:]} gave {decision.answer}"
@@ -657,6 +657,7 @@ def log_entry(decision: Decision, when: str) -> logbook.Entry:
             + f"; rules matched: {matched}"
             + (f"; kill switch: {decision.kill_state}" if decision.kill_state else "")
             + _fallback_text(decision.lapsed)
+            + logbook.supervised_mark(run)  # before the autonomy text, which is read from the end
             + (decision.autonomy_text or "")
             + (f"; tool use id: {decision.tool_use_id}" if decision.tool_use_id else "")
         ),
@@ -699,7 +700,7 @@ def check_and_log(
     if not log:
         return decision, False
     try:
-        logbook.append(root, log_entry(decision, when))
+        logbook.append(root, log_entry(decision, when, logbook.supervised_run(root)))
     except UmwayiError as e:  # a known logbook failure; an unexpected error goes on to exit 2
         why = str(e).rstrip(". ")
         note = f"The logbook could not be written ({why}). Nothing was logged"
