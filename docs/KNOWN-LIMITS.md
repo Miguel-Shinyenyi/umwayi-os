@@ -2646,6 +2646,15 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 - git's own error text is dropped, so a refused fetch does not say whether the network, the sign-in or the history was the cause.
 - The new test file has no row in `tools/ci_map.json`, because this task may not change the tools folder. `tests/test_ci_map.py` is expected to fail until `python -m tools.ci_map update` is run.
 
+### 393. The plan the loop asks for can repeat a queue row and can leave an empty goal
+
+- `goal next` leaves its queue row open. After you approve the plan, a restarted loop can plan the same oldest row again.
+  Close the row when you approve its plan.
+- A daily budget refusal comes after `goal next` made the goal. An empty goal and its queue row stay, one for each run of
+  the loop that is refused this way.
+- The lines of the planning run are printed when it ends, so the loop says nothing while the guide plans.
+- `loop all` takes the guide and plan budget of the newest approved goal that is not stopped.
+
 ## Goal loop fix publish (G-0090)
 
 ### 380. The loop tries to publish a fix tip once and does not fetch main first
