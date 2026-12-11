@@ -207,6 +207,14 @@ class RerunOnceTests(CiCase):
         self.assertEqual(self.ci_steps(), [])
 
 
+class AfterAMainMergeTryTests(CiCase):
+    def test_a_head_that_had_a_main_merge_try_gets_no_second_repair(self):
+        goallog.Writer(gs.events_path(self.root, self.goal, T1), self.clock).open().append(
+            goallog.MAIN_MERGE_KIND, {"result": "asked", "pr": PR, "head": self.github.head})
+        self.assertFalse(self.look(self.fix_scripts()))
+        self.assert_nothing_done()
+
+
 class FlakeTests(CiCase):
     def test_a_rerun_that_passes_is_noted_as_a_flake_once_and_starts_no_fix_try(self):
         self.look()

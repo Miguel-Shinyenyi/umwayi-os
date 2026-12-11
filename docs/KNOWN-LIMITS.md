@@ -2438,7 +2438,21 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 - The repair and the merge step of the running task both fetch `origin/main` in one repository. If the two fetches collide, the repair is tried on a later pass, but the running task can stop as `needs owner (stale)`. This is not tested.
 - `goal publish` run by hand does not take `goal.repair.lock`, so do not run it for a task while the loop repairs that task's pull request.
 
-### 388. The publish slot goes by the branch name
+### 388. The 120 second repair try of the goal loop
+
+- A CI fix try runs a builder, a tester and a guide check. With real helpers it will often be cut off before it ends.
+- A helper is stopped with SIGTERM, then SIGKILL to the group of `agent run`. If `agent run` has to be killed, an AI
+  helper in a group of its own may be left. This is the same stop as for a stalled run.
+- A git call has its own limit of 20 seconds. One that starts near the end of the try can pass 120 seconds by that
+  much. Only the push is held back for this.
+- A merge tool that is killed half way can leave the task's worktree with a change. A merge whose check was cut off
+  can stay as a local commit. The worktree and the branch are then yours to clean.
+- A cut off main merge writes no record, so a restarted loop tries it again.
+- After a fix try that did not pass, a task stacked on that task starts from the head the try started from. Commits you
+  add to that branch by hand afterwards are not in its base.
+- The publish of a passed fix try, on a later pass, has no time limit.
+
+### 389. The publish slot goes by the branch name
 
 - An outside pull request made from a branch under `umwayi/` holds the slot of umwayi-os, and one that umwayi-os made from another branch would not. umwayi-os makes only `umwayi/` branches.
 
