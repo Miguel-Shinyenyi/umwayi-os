@@ -96,6 +96,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_goal_map.py` | `umwayi.json` |
 | `tests/goal/test_goal_next.py` | `umwayi.json` |
 | `tests/goal/test_goal_repair_lock.py` | `umwayi.json` |
+| `tests/goal/test_goal_why.py` | `umwayi.json` |
 | `tests/goal/test_goal_words.py` | `umwayi.json` |
 | `tests/goal/test_goalfix.py` | `umwayi.json` |
 | `tests/goal/test_goalfix_finish.py` | `umwayi.json` |
@@ -172,6 +173,8 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_goal_sync.py` | `umwayi.json` |
 | `tests/test_goalpublish_after_number.py` | `umwayi.json` |
 | `tests/test_goalpublish_tests.py` | `umwayi.json` |
+| `tests/test_goalpush_limit_number.py` | `umwayi.json` |
+| `tests/test_goalpush_stopped.py` | `umwayi.json` |
 | `tests/test_helpers.py` | `rules.yaml` |
 | `tests/test_honest.py` | `.kiro`, `adapters`, `docs`, `rules.yaml` |
 | `tests/test_lessons_as_checks.py` | `docs`, `docs-parts` |

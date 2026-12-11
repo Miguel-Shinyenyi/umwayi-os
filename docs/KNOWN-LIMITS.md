@@ -2462,6 +2462,11 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 - Which task is running is read once, when the locks are taken. The run lock is not held after that, so another run can start while the publish goes on.
 - A publish that merges main runs the merge tool, which fetches `origin/main` in the same repository as the running task. If the two fetches collide, the loop does not try that tip again, or the running task can stop as `needs owner (stale)`. This is not tested.
 
+### 392. The why is kept for results of the tester and the guide only
+
+- A builder or helper that exits with an error, a scope failure, a merge tool or a git or GitHub call still keeps only a fixed word. Its output is not kept.
+- The why file holds a helper's own words. Redaction is a pattern filter and can miss a secret.
+
 ## Cloud runs (G-0170), found while building the Modal test app
 
 ### 351. The Modal test app is written but has not run, and Modal spend is not counted
@@ -2685,9 +2690,26 @@ Cases that `helper_started` reads wrongly today, found by reading the code, not 
 
 The `Files changed:` line of `goal report` compares the base of the task with the tip of its branch. When main moved after the task started and was merged into the branch, the files that only main changed are counted too. So the number can be larger than the work of the builder.
 
+## Known-limits numbers in a main merge
+
+### 391. A taken number is repaired only after the merge tool fails with exit 2
+
+`goalpush.merge_open` renumbers the task's own known-limits part only when the merge tool exits 2. When the tool exits 3 and the add-only conflict step finishes the merge, no docs build runs, so a repeated number can be pushed. `goal publish` does not renumber either. A number that leaves a gap, but is not taken, is not changed. A repeated number in a part of another task is left for the owner.
+
+## Goal publish after a stopped publish (G-0129)
+
+### 393. Only a merge of main that git makes with no conflict is accepted past the reviewed tip
+
+- A merge that had a conflict is still `moved`, also when the merge tool or the keep both step of publish resolved it. The branch then needs the owner.
+- The generated files commit is known by its whole message and by its files. A hand edit of a covered file in a commit with that message is accepted. That includes any file under `docs-parts/`. The content is not checked.
+- The generated files are not verified again before the push.
+- The check needs `git merge-tree --write-tree` (git 2.38 or later). With an older git such a branch is `moved`.
+- `docs/goals.md`, section "A branch past the reviewed tip", still says that a merge commit is `moved`. It was outside the files of this task.
+- This replaces the first point of the G-0093 limit.
+
 ## Own could not start rows (G-0130)
 
-### 391. No command can reach a could not start row of the goal whose guide starts
+### 394. No command can reach a could not start row of the goal whose guide starts
 
 `goal start` and `goal next` make a new goal and run its planning run once. No command runs that planning run again. A `could not start` row is written only when that one run does not start the guide. So through the commands the guide never starts while an open row of its own goal exists, and the close step closes nothing. The tests seed the row before the run. Old rows now stay open until the owner answers or closes them.
 

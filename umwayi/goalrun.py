@@ -55,7 +55,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from umwayi import agents, budget, fsutil, goalbudget, goaldocs, goalfix as gf, goalgit as gg, goallog, goalpacket as gp
-from umwayi import goalstate as gs, goalwatch as gw
+from umwayi import goalstate as gs, goalwatch as gw, goalwhy
 from umwayi import enforce, kill, logbook, rules, runlock, taskqueue, units, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
@@ -1319,14 +1319,26 @@ class _Run:
                 raise _Done(Outcome(2, "", "", "state")) from None
             if new in COUNT_STATES and getattr(self, "limits_found", False):
                 self.queue_gap("known_limit")
+            if new == "failed":  # no failed task without a row that says why
+                cause = next((d["word"] for name, d in kw.get("facts") or () if name == "cause"), reason)
+                self.queue_gap("failed", cause)
             return obj
 
-    def queue_gap(self, gap):
+    def close_failed_row(self):
+        with self.locked():
+            try:
+                row = taskqueue.find_open(self.root, "task", taskqueue.gap_title(self.goal, self.task, "failed"))
+                if row is not None:
+                    taskqueue.close(self.root, row.id, self.env.when())
+            except UmwayiError:
+                self.say(GAP_NOT_QUEUED)
+
+    def queue_gap(self, gap, cause=""):
         """G-0053: one open task row that names the gap (the goal id, the task id and a fixed phrase), once per gap while it is
         open. The task has already ended, so a row that cannot be written is said in one line and changes no outcome."""
         with self.locked():
             try:
-                taskqueue.add_gap(self.root, self.goal, self.task, gap, self.env.when())
+                taskqueue.add_gap(self.root, self.goal, self.task, gap, self.env.when(), cause)
             except UmwayiError:
                 self.say(GAP_NOT_QUEUED)
 
@@ -2069,12 +2081,20 @@ class _Run:
             self.finish("result_unparsed", facts=unparsed_facts("tester", parsed.word))
         for n, verdict, _evidence in parsed.value:
             self.record_event("check_result", {"n": n, "verdict": verdict})
+        self.keep_why([f"tester check {n} {verdict}: {evidence}" for n, verdict, evidence in parsed.value if verdict != "pass"])
         self.verdicts = parsed.value
         words = {v for _n, v, _e in parsed.value}
         if "fail" in words:
             self.finish("check_failed")
         if "unclear" in words:
             self.finish("check_unclear")
+
+
+    def keep_why(self, lines):
+        """The helper's own line for a result that is not a pass, kept for the owner. `status` and `report` give the
+        path; a line that could not be written is said here."""
+        if lines and not goalwhy.write(self.root, self.goal, self.task, self.env.when(), lines):
+            self.say(f"Goal {self.goal} task {self.task}: the reason could not be written to {goalwhy.shown(self.goal, self.task)}")
 
 
     def check_run(self):
@@ -2091,8 +2111,11 @@ class _Run:
         parsed = gp.parse_check(res.reader.tagged_text(), nonce)
         if not parsed.ok:
             self.finish("result_unparsed", facts=unparsed_facts("check", parsed.word))
-        verdict, _reason, why, numbers = parsed.value
-        # G-0014: one event of fixed words: the verdict, the why word and the check numbers. Never the reason text.
+        verdict, reason, why, numbers = parsed.value
+        # G-0014: one event of fixed words: the verdict, the why word and the check numbers. Never the reason text:
+        # that goes only to the owner's why file (goalwhy).
+        if verdict != "accept":
+            self.keep_why([f"guide {verdict}: {reason}"])
         self.record_event("guide_check", {"verdict": verdict, "why": why or goallog.NO_WHY, "checks": list(numbers)})
         if verdict == "reject":
             self.finish("guide_rejected")
@@ -2240,6 +2263,7 @@ def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", ru
     if fix.get("publish") is True:
         lead = "The tests of the task failed after main was merged into the branch: make the tests named below pass."
     lines = [f"This is fix try {fix.get('try_n')} of {gf.MAX_TRIES} on the task branch {branch}. " + lead,
+             *([fix["why"]] if fix.get("why") else []),
              "Do not edit or delete a test, a workflow, a rules file, a budget file or a guard file: a diff that does fails "
              "this try.",
              *([f"Failure: {fix['failure']}"] if goallog.failure_line(fix.get("failure")) else []),
@@ -2357,6 +2381,7 @@ class _FixRun(_Run):
         self.capped = self.capped or cap
         if cap:
             self.queue_gap("fix_cap")  # G-0053: the third failed try names its gap
+            self.close_failed_row()  # no further try, so the row that waits for one goes
         return out
 
     # ---- the start steps that differ from a task's
