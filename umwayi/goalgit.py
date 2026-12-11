@@ -120,10 +120,11 @@ FIX_COMMANDS = {
 # The reads of `goal publish`. G-0043 T-02: does the task branch hold origin/main, and does it still hold the
 # reviewed tip after the merge tool ran. G-0093 T-01: the commits after the reviewed tip (id, parents, author,
 # committer, whole message) and the files one of them changed, with no replace ref and no hidden submodule. Reads only.
-# Kept apart from COMMANDS for the same reason as FIX_COMMANDS.
-MAX_PAST_TIP = 20  # more commits than this after the reviewed tip are never read as number commits
+# Kept apart from COMMANDS for the same reason as FIX_COMMANDS. `past_tip` follows first parents only, so a merge of main
+# is one commit of the branch and the commits it brings from main are not listed.
+MAX_PAST_TIP = 20  # more commits than this after the reviewed tip are never accepted
 PUBLISH_COMMANDS = {
-    "past_tip": ("root", ("--no-replace-objects", "log", "--no-show-signature", "--encoding=UTF-8",
+    "past_tip": ("root", ("--no-replace-objects", "log", "--first-parent", "--no-show-signature", "--encoding=UTF-8",
                           f"--max-count={MAX_PAST_TIP + 1}", "--format=%H%x00%P%x00%an%x00%ae%x00%cn%x00%ce%x00%B%x00",
                           "{TIP}..{SHA}"), False),
     "commit_changes": ("root", ("--no-replace-objects", "diff-tree", "-r", "-z", "--no-renames", "--no-commit-id",
@@ -131,6 +132,18 @@ PUBLISH_COMMANDS = {
     "branch_has_origin_main": ("root", ("merge-base", "--is-ancestor", "refs/remotes/origin/main", "refs/heads/{BRANCH}"),
                                False),
     "branch_has_tip": ("root", ("merge-base", "--is-ancestor", "{TIP}", "refs/heads/{BRANCH}"), False),
+}
+# G-0129 T-01: the reads that judge a merge of main and a generated files commit after the reviewed tip. Is a commit on
+# origin/main, the tree of a commit, the tree git's own merge of two commits gives (`merge-tree` may add loose objects; it
+# moves no ref and touches no index or work tree) and the list of generated files as a commit holds it.
+GENERATED_LIST = "tools/generated_files.json"
+STOPPED_COMMANDS = {
+    "on_origin_main": ("root", ("--no-replace-objects", "merge-base", "--is-ancestor", "{SHA}",
+                                "refs/remotes/origin/main"), False),
+    "tree_of": ("root", ("--no-replace-objects", "rev-parse", "--verify", "--quiet", "{SHA}^{tree}"), False),
+    "merge_tree": ("root", ("--no-replace-objects", "merge-tree", "--write-tree", "--no-messages", "{TIP}", "{SHA}"),
+                   False),
+    "generated_list": ("root", ("--no-replace-objects", "cat-file", "blob", "{SHA}:" + GENERATED_LIST), False),
 }
 # The one read of a resumed stale task (G-0091): the builder's own diff, up to its recorded commit and not up to the head,
 # which may hold a merge of main by now. Kept apart from COMMANDS for the same reason as FIX_COMMANDS.
@@ -160,8 +173,8 @@ def spawn_env(home: bool = False, environ=None) -> dict:
 
 
 def _command(name: str) -> tuple:
-    """The entry of `COMMANDS`, `FIX_COMMANDS`, `PUBLISH_COMMANDS` or `RESUME_COMMANDS` for `name`. ValueError for any
-    other name."""
+    """The entry of `COMMANDS`, `FIX_COMMANDS`, `PUBLISH_COMMANDS`, `STOPPED_COMMANDS` or `RESUME_COMMANDS` for `name`.
+    ValueError for any other name."""
     if isinstance(name, str):
         if name in COMMANDS:
             return COMMANDS[name]
@@ -169,6 +182,8 @@ def _command(name: str) -> tuple:
             return FIX_COMMANDS[name]
         if name in PUBLISH_COMMANDS:
             return PUBLISH_COMMANDS[name]
+        if name in STOPPED_COMMANDS:
+            return STOPPED_COMMANDS[name]
         if name in RESUME_COMMANDS:
             return RESUME_COMMANDS[name]
     raise ValueError("unknown git command")
@@ -457,7 +472,7 @@ def branch_has_tip(root, branch: str, tip: str) -> bool:
 
 
 def past_tip(root, tip: str, head: str) -> list:
-    """The commits that `head` holds and `tip` does not, newest first, as (id, parents, author name, author email,
+    """The commits that `head` holds and `tip` does not, along first parents, newest first, as (id, parents, author name, author email,
     committer name, committer email, message). At most MAX_PAST_TIP + 1 are read. Refused `config` when git does not
     answer in that shape."""
     r = run_git("past_tip", root, TIP=tip, SHA=head)
@@ -488,6 +503,27 @@ def commit_changes(root, sha: str) -> list:
             raise Refused("config")
         out.append((words[1], fields[i + 1]))
     return out
+
+
+def on_origin_main(root, sha: str) -> bool:
+    """True when `origin/main` holds the commit, as of the last fetch. Reads only."""
+    return _ancestor("on_origin_main", root, SHA=sha)
+
+
+def is_plain_merge(root, merge: str, first: str, second: str) -> bool:
+    """True when the tree of `merge` is the tree git's own merge of its two parents gives with no conflict, so nobody
+    added or resolved anything by hand."""
+    made = run_git("merge_tree", root, TIP=first, SHA=second)
+    held = run_git("tree_of", root, SHA=merge)
+    return made.ok and held.ok and _SHA.fullmatch(held.text()) is not None and made.text() == held.text()
+
+
+def generated_list(root, sha: str) -> bytes:
+    """The bytes of the list of generated files in the commit `sha`. Refused `config` when it holds none."""
+    r = run_git("generated_list", root, SHA=sha)
+    if not r.ok:
+        raise Refused("config")
+    return r.out
 
 
 def on_branch(root, path: str, branch: str) -> bool:

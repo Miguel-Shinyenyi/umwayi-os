@@ -993,7 +993,7 @@ A builder that rewrites a file back and forth counts as making progress, until t
 
 ### 218. Cost is attributed by a window of the ledger
 
-The supervisor records the run ids in the budget ledger before a run and after it, and counts the runs of that agent that appeared in between. A run of the same agent that another process started in the same window (a scheduled job) is counted in the task. That over-counts, so the cap is smaller, never larger.
+The supervisor gives each child a run id and counts that run. When the ledger holds no reservation under the id, it counts the runs of that agent that appeared between its two readings, so a run of the same agent that another process started in that window (a scheduled job) is counted in the task. That over-counts, so the cap is smaller, never larger.
 
 ### 219. A deadline is enforced when a command next runs
 
@@ -2696,17 +2696,54 @@ The `Files changed:` line of `goal report` compares the base of the task with th
 
 `goalpush.merge_open` renumbers the task's own known-limits part only when the merge tool exits 2. When the tool exits 3 and the add-only conflict step finishes the merge, no docs build runs, so a repeated number can be pushed. `goal publish` does not renumber either. A number that leaves a gap, but is not taken, is not changed. A repeated number in a part of another task is left for the owner.
 
+## Goal publish after a stopped publish (G-0129)
+
+### 393. Only a merge of main that git makes with no conflict is accepted past the reviewed tip
+
+- A merge that had a conflict is still `moved`, also when the merge tool or the keep both step of publish resolved it. The branch then needs the owner.
+- The generated files commit is known by its whole message and by its files. A hand edit of a covered file in a commit with that message is accepted. That includes any file under `docs-parts/`. The content is not checked.
+- The generated files are not verified again before the push.
+- The check needs `git merge-tree --write-tree` (git 2.38 or later). With an older git such a branch is `moved`.
+- `docs/goals.md`, section "A branch past the reviewed tip", still says that a merge commit is `moved`. It was outside the files of this task.
+- This replaces the first point of the G-0093 limit.
+
+## Concurrency step 1 (queue lock and one-step reservation)
+
+### 394. Spend, blocked calls and failures are still matched to a run by time and helper name
+
+`queue.md` has one writer at a time (a lock on the root folder, so no lock file appears) and a budget reservation is checked and written in one step.
+AI helpers still take turns on `.umwayi/run.lock`. Before they may run at once, each log entry needs a run id.
+A trouble between two runs is one line in `.umwayi/trouble.log` and one open queue task.
+
 ## Own could not start rows (G-0130)
 
-### 393. No command can reach a could not start row of the goal whose guide starts
+### 395. No command can reach a could not start row of the goal whose guide starts
 
 `goal start` and `goal next` make a new goal and run its planning run once. No command runs that planning run again. A `could not start` row is written only when that one run does not start the guide. So through the commands the guide never starts while an open row of its own goal exists, and the close step closes nothing. The tests seed the row before the run. Old rows now stay open until the owner answers or closes them.
 
 The entry `Old could not start rows (G-0096)` describes which rows closed before G-0130. Its case "counted as a start, though the guide never ran" now closes a row only if the run also exits 0. A guide that ran, printed no `UMWAYI-PLAN` line with the nonce and ended with a failing exit is read as not started.
 
+## Why the goal loop leaves a pull request
+
+### 396. The CI and main merge steps say nothing when the records of published pull requests cannot be read
+
+Both steps learn from the logbook and the goal records which pull requests umwayi published (`goalci._published` and
+`goalpr.own_number`). When those cannot be read, the answer is the same as "none", so neither step prints a line. They
+touch nothing on GitHub then.
+
+## Concurrency step 2 (run ids on entries)
+
+### 397. spend and some entries are still not matched to one run
+
+- Spend counts the child's own run. When the ledger holds no reservation under its id, every new run of that agent in the window counts, as before.
+- A helper whose environment is an allow list (an enforced start without the broker, an OpenCode run) does not get the supervisor's variable, so its hook's `umwayi check` entries have no id. They count against every run whose window holds them.
+- An entry with no id, an id with no reservation (a refusal before the reservation) or the id of an ended run counts as before.
+- A started helper is still told by any new reservation of the agent when the child's own id has none.
+- The id comes from the environment. A process that is given another unsettled run's id writes entries that this run leaves out.
+
 ## Goal planning beside a task run (G-0120)
 
-### 394. A planning run and a task run may go at once, but their helpers still take turns
+### 398. A planning run and a task run may go at once, but their helpers still take turns
 
 `goal start` and `goal run` no longer refuse each other. Their AI helpers still do not run at the same time.
 

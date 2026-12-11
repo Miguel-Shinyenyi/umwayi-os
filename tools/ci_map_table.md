@@ -110,7 +110,9 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_guide_why.py` | `umwayi.json` |
 | `tests/goal/test_idle.py` | `umwayi.json` |
 | `tests/goal/test_log.py` | `umwayi.json` |
+| `tests/goal/test_loop_one_waiting.py` | `umwayi.json` |
 | `tests/goal/test_loop_publish_fix.py` | `umwayi.json` |
+| `tests/goal/test_loop_says_why.py` | `umwayi.json` |
 | `tests/goal/test_loop_take_main.py` | `umwayi.json` |
 | `tests/goal/test_merge_all_goals.py` | `umwayi.json` |
 | `tests/goal/test_opencode_roles.py` | `umwayi.json` |
@@ -162,6 +164,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_cli_map.py` | `ui`, `ui/dist` |
 | `tests/test_close_stale_start_rows.py` | `umwayi.json` |
 | `tests/test_concerns.py` | `.github`, `jobs.yaml`, `schedule.example.yaml`, `workflows` |
+| `tests/test_concurrency.py` | `adapters` |
 | `tests/test_docs.py` | `.gitignore`, `PROJECT.md`, `README.md`, `docs` |
 | `tests/test_enforce.py` | `README.md`, `docs` |
 | `tests/test_feedback.py` | `.github`, `README.md`, `docs` |
@@ -175,6 +178,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_goalpublish_after_number.py` | `umwayi.json` |
 | `tests/test_goalpublish_tests.py` | `umwayi.json` |
 | `tests/test_goalpush_limit_number.py` | `umwayi.json` |
+| `tests/test_goalpush_stopped.py` | `umwayi.json` |
 | `tests/test_helpers.py` | `rules.yaml` |
 | `tests/test_honest.py` | `.kiro`, `adapters`, `docs`, `rules.yaml` |
 | `tests/test_lessons_as_checks.py` | `docs`, `docs-parts` |
@@ -197,6 +201,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_rulelog.py` | `rules.yaml` |
 | `tests/test_rules.py` | `rules.yaml` |
 | `tests/test_rules_validate.py` | `rules.yaml` |
+| `tests/test_run_id.py` | `adapters`, `umwayi.json` |
 | `tests/test_runlock.py` | `rules.yaml` |
 | `tests/test_scan_files.py` | `adapters`, `articles`, `rules.yaml`, `workflows` |
 | `tests/test_scan_receiver.py` | `adapters` |

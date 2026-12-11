@@ -22,6 +22,12 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-11 | 361 | the goal supervisor gives each child a run id (new option `agent run --run-id`); the budget reservation and the `agent run` and `umwayi check` entries name it, and the readers of blocked calls, counts, unchecked calls, a lost broker and a started helper leave out only another run's entries. Spend counts the child's own run, by the owner's change of W9.R15.2. Helpers still take turns on the run lock. | tests.test_run_id |
+| 2026-12-11 | 360 | The goal loop says once for each cause and head why its CI step or main merge step leaves a pull request | tests.goal.test_loop_says_why, test_goal_ci, test_goal_loop_repair, test_goal_loop_conflict |
+| 2026-12-11 | 359 | goal loop starts the next queued task while at most one finished task waits to be published, and none while two or more wait | python3 -B -m unittest tests.goal.test_loop_one_waiting tests.goal.test_goal_loop tests.goal.test_goal_loop_all, 49 passed |
+| 2026-12-11 | 358 | A guide start closes only the could not start rows of its own goal, logs the reason, and closes none on a budget reservation alone | tests.test_goal_own_rows, tests.test_close_stale_start_rows |
+| 2026-12-11 | 357 | queue.md has one writer at a time, a budget reservation is checked and written in one step, and trouble between runs is recorded | tests.test_concurrency, 9 tests pass |
+| 2026-12-11 | 356 | goal publish pushes a branch left past the reviewed tip by its own merge of main and generated files commit | tests.test_goalpush_stopped, 23 passed |
 | 2026-12-11 | 355 | A failed task says why. The tester and guide lines are kept in an owner only why file, a failed task gets a queue row with its cause, and a fix try is told why when no check failed. | tests/goal/test_goal_why.py new; test_queue_gap counts its gap rows apart from the new failed row. |
 | 2026-12-11 | 354 | goal loop's main merge gives the task's own known-limits part the next free number when its number is taken, then merges again | python3 -m unittest tests.test_goalpush_limit_number, 5 tests |
 | 2026-12-11 | 353 | The shard assignment moves files only when the heaviest shard holds more than 1.12 times the mean, so a change no longer moves about 150 entries it never touched. | tests/test_ci_shards.py, two new cases; the pin on the exact balance is replaced by the limit. |
@@ -34,7 +40,6 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-11 | 346 | goal report counts Files changed from the diff of the task branch against its base, with no worktree and in every state | tests.test_goal_report_files and tests.goal.test_report, 13 tests pass |
 | 2026-12-11 | 345 | A started goal planning run closes the open could not start rows of earlier goals through the queue writer. | tests.test_close_stale_start_rows, 11 tests |
 | 2026-12-11 | 344 | GOAL_COMMANDS in umwayi/cli.py is written one name per line with a trailing comma, with no change in behaviour | tests.test_goal_command_lines, 5 tests |
-| 2026-12-11 | see the pull request | A guide start closes only the could not start rows of its own goal, logs the reason, and closes none on a budget reservation alone | tests.test_goal_own_rows, tests.test_close_stale_start_rows |
 | 2026-12-11 | see the pull request | goal start holds goal.plan.lock for the planning run in place of the run lock, and the goal lock only for each record write | tests.goal.test_plan_lock, 12 tests pass |
 | 2026-12-10 | 343 | A plan refused as builder names the action type and command word of the last Ask me first of the guide run. | tests.goal.test_plan_refused_ask |
 | 2026-12-10 | 342 | The conflict step reads the exits 0 wording of a unittest check, and the plan prompt states the wording of check 1 | python3 -m unittest tests.test_goalconflict_wording |
