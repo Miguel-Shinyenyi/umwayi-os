@@ -194,22 +194,26 @@ def mergeable_argv(gh: str, repo: str, number: int) -> list:
     return [*view_argv(gh, repo, number)[:-1], "state,headRefName,headRefOid,mergeable"]
 
 
-def conflicting_head(repo: str, number: int, branch: str):
-    """The head commit of the pull request when it is open, its head is `branch` and GitHub says CONFLICTING. None for
-    MERGEABLE, UNKNOWN, another shape or no answer: the goal loop then touches nothing."""
+def merge_answer(repo: str, number: int, branch: str) -> tuple:
+    """(word, head) of what GitHub says about merging one pull request. The word is `conflicting`, `mergeable`, `unknown`
+    (GitHub has not worked it out yet), `elsewhere` (not open, or its head is not `branch`) or `unreadable`. The head is None
+    for `elsewhere` and `unreadable`. Only `conflicting` lets the goal loop touch the pull request. Reads only."""
     gh = shutil.which("gh")
     if not gh or not os.path.isabs(gh):
-        return None
+        return "unreadable", None
     try:
         code, out = _gh(mergeable_argv(gh, repo, number))
         data = json.loads(out.decode("utf-8")) if code == 0 else None
     except (ValueError, UnicodeDecodeError):
-        return None
-    if not (isinstance(data, dict) and data.get("state") == "OPEN" and data.get("headRefName") == branch
-            and data.get("mergeable") == "CONFLICTING"):
-        return None
-    head = data.get("headRefOid")
-    return head if isinstance(head, str) and _TIP.fullmatch(head) else None
+        return "unreadable", None
+    if not isinstance(data, dict):
+        return "unreadable", None
+    if data.get("state") != "OPEN" or data.get("headRefName") != branch:
+        return "elsewhere", None
+    head, word = data.get("headRefOid"), data.get("mergeable")
+    if not (isinstance(head, str) and _TIP.fullmatch(head)) or word not in ("CONFLICTING", "MERGEABLE", "UNKNOWN"):
+        return "unreadable", None
+    return word.lower(), head
 
 
 def reopen_argv(gh: str, repo: str, number: int) -> list:

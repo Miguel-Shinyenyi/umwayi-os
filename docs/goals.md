@@ -101,6 +101,16 @@ The loop gives a conflicting or CI failed pull request one repair try for a head
 
 `goal fix --run` has no time limit and is unchanged. Test: `tests/goal/test_goal_loop_repair.py`.
 
+### The loop says why it leaves a pull request (G-0133)
+
+When the [main merge](#a-conflicting-pull-request-g-0081) or the [CI step](#ci-of-the-published-pull-request-g-0077) stops work on a published pull request, it prints one line with the cause. Examples: a CI run is not finished or cannot be read, more than one published pull request is open, the head was already tried, or the answer of GitHub on merging cannot be read.
+
+- **Once:** the same cause for the same head is said once in one loop. A new head or a new cause is said. A restarted loop says it again. A cause found before the head is known is said once for that pull request.
+- **Silent:** with no published pull request of a task in review, both steps say nothing. The main merge step also says nothing about a `MERGEABLE` pull request.
+- **Both steps:** each says its own line, so one cause can show twice, as `Main merge ...` and as `CI ...`.
+
+The lines change nothing else: they start no rerun, fix try, merge, push or write to GitHub. Test: `tests/goal/test_loop_says_why.py`.
+
 ### CI of the published pull request (G-0077)
 
 Each pass of `goal loop` may look at the CI of one pull request (`umwayi/goalci.py`). It looks only when exactly one open pull request was opened by umwayi (the logbook says so) for a task in review, of a goal that is not stopped, and the head of that pull request is the tip of the task branch. With no such task in the logbook it asks GitHub nothing. It reads the runs of that exact commit with `gh`.

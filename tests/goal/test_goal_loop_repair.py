@@ -225,7 +225,9 @@ class HealthyTests(TwoTaskCi):
         self.assertEqual(self.loop((), passes=2), 0, self.err)
         self.assertEqual((self.children.started(), self.tries(), self.ci_steps()), (0, [], before))
         self.assertEqual(len(self.github.made("rerun")), 1)
-        self.assertEqual(self.lines("CI") + self.lines("Main merge"), [])
+        self.assertEqual(self.lines("Main merge"), [])
+        self.assertEqual(len(self.lines("already noted as a flake")), 1)  # G-0133: why this head is left alone, once
+        self.assertEqual(self.lines("CI"), self.lines("already noted as a flake"))
         self.assertEqual(self.starts, [self.goal] * 2)
         self.assert_still_in_review()
 
