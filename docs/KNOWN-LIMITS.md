@@ -2467,7 +2467,7 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 - A builder or helper that exits with an error, a scope failure, a merge tool or a git or GitHub call still keeps only a fixed word. Its output is not kept.
 - The why file holds a helper's own words. Redaction is a pattern filter and can miss a secret.
 
-### 399. A pull request that the goal loop records is recorded in the words of a draft that umwayi opened
+### 400. A pull request that the goal loop records is recorded in the words of a draft that umwayi opened
 
 - The entry says `Opened as a draft: 1`, with `asked for: 0`, also when the pull request is not a draft or umwayi did not open it. The readers of a publish record in `umwayi/goal.py` know only those words.
 - The base of the pull request is not read, so one that targets a branch other than `main` is recorded too.
