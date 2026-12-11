@@ -117,6 +117,7 @@ A fix try that passes leaves the task in review with a new tip on the local bran
 
 - **When:** the last fix try of the task passed, the local branch is at the tip it recorded, that tip holds the head of the pull request, and no other pull request is open. Otherwise the loop prints the `CI waits` line and pushes nothing.
 - **What it does:** what `publish` does for a fixed task. The push is a fast-forward. A branch that lacks `origin/main` (as of the last fetch) gets main merged first, and then the task's test files run. The loop opens, reopens, merges and readies no pull request.
+- **The locks (G-0116):** the publish holds `.umwayi/goal.repair.lock`, and the run lock too when that is free. It takes `goal.repair.lock` in place of the run lock only when a run holds the run lock and a task other than the published one is running, so the running builder works in another worktree. The loop of a second process then publishes beside it, and its `fix_publish` event waits for the goal lock for about 10 seconds. With a held run lock and no such task (a planning run, for example), or with `goal.repair.lock` held, nothing is pushed, no event is written and a later pass tries again. This is the rule of [a main merge](#a-conflicting-pull-request-g-0081). The publish starts no AI helper and spends no budget. Test: `tests/test_publish_repair_lock.py`.
 - **Once per tip:** a `fix_publish` event is written before the publish, so a later pass or a restarted loop does not publish that tip again, also when the publish failed. Then you run the command yourself.
 - **Gates:** with the kill switch on, nothing is pushed and the loop ends with a line that says so. With no Yes of the `goal_publish` rule, nothing is pushed and one line says why. A restarted loop asks the rule again.
 
@@ -279,6 +280,7 @@ Newest first. Each row names where it was decided.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-11 | `goal loop` publishes a passed fix try under `goal.repair.lock`, also beside a running builder of another task ([CI of the published pull request](#ci-of-the-published-pull-request-g-0077)). | G-0116 T-01: a long builder run held the run lock, so a passed fix waited for it. |
 | 2026-12-11 | One open pull request of umwayi-os (a head branch under `umwayi/`) and one from outside may be open at once. Only the former holds the publish slot. | The owner: move faster, and see how soon the loop repairs a conflict that an outside merge makes. |
 | 2026-12-11 | The worktree of a planning run is removed as soon as the plan is recorded. | Kept plan worktrees filled the cap of 8 and stopped every next plan with `worktree_cap`. |
 | 2026-12-11 | `goal loop` gives a conflicting or CI failed pull request one repair try of at most 120 seconds, then starts the next task. A fix try of the loop that does not pass leaves the task in review ([One repair try](#one-repair-try-g-0114)). | G-0114 T-01: a long or failed repair held back the next task. |

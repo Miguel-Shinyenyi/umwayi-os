@@ -2456,6 +2456,12 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 
 - An outside pull request made from a branch under `umwayi/` holds the slot of umwayi-os, and one that umwayi-os made from another branch would not. umwayi-os makes only `umwayi/` branches.
 
+### 390. A fix publish beside a builder is not fully apart from it
+
+- Only a second process can publish beside a builder. The loop that runs a task publishes after it.
+- Which task is running is read once, when the locks are taken. The run lock is not held after that, so another run can start while the publish goes on.
+- A publish that merges main runs the merge tool, which fetches `origin/main` in the same repository as the running task. If the two fetches collide, the loop does not try that tip again, or the running task can stop as `needs owner (stale)`. This is not tested.
+
 ## Cloud runs (G-0170), found while building the Modal test app
 
 ### 351. The Modal test app is written but has not run, and Modal spend is not counted
