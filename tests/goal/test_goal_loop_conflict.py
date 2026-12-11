@@ -301,6 +301,12 @@ class GateTests(Case):
         self.loop(passes=3)
         self.assert_nothing_done()
 
+    def test_a_try_that_published_nothing_says_one_line_over_later_passes(self):
+        with mock.patch.object(goalpush, "merge_open", return_value="fetch") as merge:
+            self.loop(passes=3)
+        self.assertEqual(merge.call_count, 1)
+        self.assertEqual(len([s for s in self.out + self.err if "Main merge" in str(s)]), 1, self.out)
+
     def test_a_mergeable_or_unknown_state_does_nothing(self):
         for state in ("MERGEABLE", "UNKNOWN", "", None):
             with self.subTest(state=state):

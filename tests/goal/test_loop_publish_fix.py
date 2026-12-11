@@ -142,6 +142,11 @@ class PublishTests(Case):
         self.assertEqual(self.pushes, [f"{self.new}:refs/heads/{self.branch}"])
         rs.git(self.bare, "merge-base", "--is-ancestor", self.old, self.new)  # fails the test when not a fast-forward
 
+    def test_the_pass_that_publishes_goes_on_to_look_for_the_next_task(self):
+        self.assertEqual(self.loop(), 0, self.err)
+        self.assertEqual(self.github.head(), self.new, self.said())
+        self.assertIn("no task can start now", self.said())
+
     def test_the_publish_opens_merges_and_readies_no_pull_request(self):
         main = rs.git(self.bare, "rev-parse", "main")
         self.loop(passes=3)
