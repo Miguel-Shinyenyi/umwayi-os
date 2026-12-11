@@ -89,7 +89,7 @@ class ScanTests(Case):
 
     def test_the_installed_hook_stops_a_real_git_push(self):
         tool = str(Path(safety.__file__).resolve().parent.parent)
-        self.assertTrue(safety.install_hook(self.root, "hackathon", tool, sys.executable))
+        self.assertTrue(safety.install_hook(self.root, "hackathon", tool, sys.executable, repo=str(self.bare)))
         self.commit("b.txt", f"about {WORD}\n")
         p = self.git(self.root, "push", "origin", "main", env=ENV, check=False)
         self.assertNotEqual(p.returncode, 0)
@@ -102,9 +102,42 @@ class ScanTests(Case):
         self.assertEqual(self.git(self.root, "push", "origin", "main", env=ENV, check=False).returncode, 0)
 
     def test_a_hook_is_not_written_with_a_path_that_a_shell_would_read(self):
-        self.assertFalse(safety.install_hook(self.root, "hackathon", '/opt/x"; rm -rf /'))
-        self.assertFalse(safety.install_hook(self.root, "other", "/opt/x"))
+        self.assertFalse(safety.install_hook(self.root, "hackathon", '/opt/x"; rm -rf /', repo="https://github.com/a/b"))
+        self.assertFalse(safety.install_hook(self.root, "other", "/opt/x", repo="https://github.com/a/b"))
+        self.assertFalse(safety.install_hook(self.root, "hackathon", "/opt/x", repo='https://github.com/a/b"; x'))
+        self.assertFalse(safety.install_hook(self.root, "hackathon", "/opt/x"))  # no repo: no hook
         self.assertEqual(safety.main(["prepush"]), 1)
+
+    def test_a_push_to_any_other_address_is_refused_with_the_fixed_word(self):
+        tool = str(Path(safety.__file__).resolve().parent.parent)
+        self.assertTrue(safety.install_hook(self.root, "self", tool, sys.executable, repo=str(self.bare)))
+        elsewhere = Path(self.tmp.name) / "elsewhere.git"
+        self.git(None, "init", "-q", "--bare", "-b", "main", str(elsewhere))
+        self.commit("d.txt", "clean\n")
+        p = self.git(self.root, "push", str(elsewhere), "main", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("submit_refused", p.stderr)
+        self.assertEqual(self.git(None, "--git-dir", str(elsewhere), "branch", "--list").stdout, "")
+        self.assertEqual(self.git(self.root, "push", "origin", "main", check=False).returncode, 0)  # its own repo: fine
+
+
+class OutsideTests(unittest.TestCase):
+    def test_commands_that_send_work_out_of_the_repo_get_the_fixed_word(self):
+        for argv in (["gh", "release", "create", "v1"], ["npm", "publish"], ["/usr/bin/twine", "upload", "dist/x"],
+                     ["curl", "-X", "POST", "https://devpost.com/submit"], ["vercel", "--prod"], ["gh", "pr", "merge", "3"],
+                     ["docker", "push", "x"], ["modal", "deploy", "app.py"], ["gh", "--repo", "a/b", "release", "list"]):
+            self.assertEqual(safety.outside_action(argv), safety.SUBMIT_REFUSED, argv)
+        for argv in (["git", "status"], ["gh", "pr", "create", "--draft"], ["npm", "test"], ["python3", "-m", "unittest"],
+                     [], None, ["curl", "https://api.github.com/repos/a/b"]):
+            self.assertIsNone(safety.outside_action(argv), argv)
+
+    def test_the_same_repo_is_told_whatever_its_spelling(self):
+        repo = "https://github.com/Someone/Toy"
+        for url in (repo, repo + ".git", repo.lower() + "/", " " + repo):
+            self.assertTrue(safety.same_repo(url, repo), url)
+        for url in ("https://github.com/someone/toy2", "git@github.com:someone/toy.git", "", None):
+            self.assertFalse(safety.same_repo(url, repo), url)
+        self.assertFalse(safety.same_repo(repo, ""))
 
 
 if __name__ == "__main__":

@@ -34,15 +34,18 @@ VOLUMES = "/vol"
 SLICE_S = 18000  # 5 hours: shorter than the shortest schedule a project should have (6 hours), so two slices do not meet
 TIMEOUT_S = SLICE_S + 1800
 SECRET_NAMES = ("umwayi-github", "umwayi-ntfy", "umwayi-blocklist", "umwayi-helper")
+# T-04: the AI helper in the image, at one exact version. Empty means none is installed, and every slice then says
+# `helper_missing` and starts nothing. The owner sets the version (three numbers, no range, never `latest`).
+HELPER_PACKAGE = "@anthropic-ai/claude-code"
+HELPER_VERSION = ""
 REPO = pathlib.Path(__file__).resolve().parent.parent
 PROJECTS = pj.load()
 
-image = (
-    modal.Image.debian_slim(python_version="3.12")
-    .apt_install("git", "gh", "util-linux", "passwd")
-    .add_local_dir(REPO, remote_path=TOOL,
-                   ignore=[".git", "**/.git", "**/node_modules", "**/__pycache__", ".umwayi", "memory/private"])
-)
+_base = modal.Image.debian_slim(python_version="3.12").apt_install("git", "gh", "util-linux", "passwd")
+if HELPER_VERSION:
+    _base = _base.apt_install("nodejs", "npm").run_commands(f"npm install --global {HELPER_PACKAGE}@{HELPER_VERSION}")
+image = _base.add_local_dir(REPO, remote_path=TOOL,
+                            ignore=[".git", "**/.git", "**/node_modules", "**/__pycache__", ".umwayi", "memory/private"])
 app = modal.App(APP_NAME, image=image)
 volumes = {p.id: modal.Volume.from_name(p.volume, create_if_missing=True) for p in PROJECTS}
 secrets = [modal.Secret.from_name(name) for name in SECRET_NAMES]

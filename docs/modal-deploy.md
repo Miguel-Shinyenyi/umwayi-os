@@ -34,7 +34,12 @@ The aim: umwayi-os runs away from the laptop, several independent projects side 
 | `deploy/safety.py` | The pre-push hook: a push that holds an entry of the owner's blocklist is refused with a count, never the word. | `tests/test_deploy_safety.py` |
 | `deploy/snapshot.py` | Numbered, checked snapshots of a project's home on its Volume, a lease and the owner's stop flag. | `tests/test_deploy_snapshot.py` |
 | `deploy/container.py` | The steps of one container around the driver, as root. | `tests/test_deploy_container.py` |
-| `deploy/modal_projects.py` | The Modal app: one function, one Volume and one schedule per project. Names four Secrets, reads none. | `tests/test_modal_projects.py` (as source) |
+| `deploy/modal_projects.py` | The Modal app: one function, one Volume and one schedule per project. Names four Secrets, reads none. Installs the AI helper at one exact version when `HELPER_VERSION` is set. | `tests/test_modal_projects.py` (as source) |
+| `deploy/projects.example.json` | Examples only: a toy hackathon project and two hackathon entries with a deadline, each with a place holder repo and `enabled` false. | `tests/test_deploy_projects.py` |
+| `deploy/first_goal.py` | The first small real goal, started by the owner: at most 300 UU in all. Without `--start` it only prints. | `tests/test_deploy_proof.py` |
+| `deploy/proof.py` | The proof harness: each later run of the owner writes one result row (the probe, a snapshot and restore, two projects at once, a conflict). | `tests/test_deploy_proof.py` |
+| `deploy/review.py` | The end review of a root, read only: the chain check, tasks by state and why, pull requests, spend against the cap, pauses seen, what waits for the owner. | `tests/test_deploy_review.py` |
+| `deploy/shadow.py`, `umwayi/panel.py` | [The panel](panel.md) in shadow mode: two judges vote on a pull request and nothing is merged. | `tests/test_panel.py` |
 
 **The Linux ideas this copies** (the owner's design reminder, 2026-12-11):
 
@@ -42,15 +47,22 @@ The aim: umwayi-os runs away from the laptop, several independent projects side 
 | --- | --- | --- | --- |
 | Users and homes | A project is the user `umwayi-ID` with its home at mode 0700 and its own clone and umwayi root inside it | No project reads another's files; the tool is installed once and read by all | Groups and quotas per user; the admin project has no special rights yet |
 | A service supervisor (init) | `deploy/driver.py` starts the loop, starts it again when it asks, ends it in order | Restart on a known exit, a bounded number of times; a drain before the time is up | No restart on a crash inside a slice: the next slice is the restart |
-| Process ids and reaping | Each helper run has a run id (PR 361); a run inside a run names its parent; a task whose supervisor died is marked lost and gets a queue row | Every run is accounted to one owner; nothing that died is forgotten | A lost task is planned again by a person or the planner, not resumed in place |
+| Process ids and reaping | Each helper run has a run id (PR 361); a run inside a run names its parent; a task whose supervisor died is found by its free lock and goes on from its kept work | Every run is accounted to one owner; nothing that died is forgotten | A lost fix try is stopped, not resumed |
 | Signals | SIGUSR1 asks the loop to end after the work in hand; SIGTERM then SIGKILL only at the end of the slice | A polite signal before a hard one | |
 | Resource limits (cgroups) | A daily cap in UU per project, read from the project's own budget ledger; spend is reserved before it happens | A cap per owner of the work | CPU and memory are Modal's limits, not counted in UU |
 | Locks freed by the kernel | The working files are on the container's disk, so `flock` behaves as on any Linux and a dead holder holds nothing | Locks never outlive their holder | The Volume is not a lock: two containers are kept apart by a lease only |
+| Readers and writers, one lock order | The run locks are shared by runs that keep to their own task and worktree and taken alone by whoever needs the root ([goals page](goals.md#two-task-runs-at-once-g-0256)) | Two builds and a planning run at once; no lock is waited for, so no deadlock | A writer is not given a turn: it is refused while readers hold the lock |
 | A lease with an end | `snapshot.take_lease`: a container's claim on a project runs out by itself | Dead is told from slow by a time limit | Two containers that look at the same moment can both get it |
 | Write a new file, then rename | Snapshots, the lease, the notifier's state and the hook are all written this way | A kill in the middle leaves the old file whole | |
 | A database checkpoint and its log | A snapshot is a checkpoint; the logbook inside it is the log the next loop recovers from | Restore takes the newest snapshot whose checksum matches, else the one before | No log shipping between snapshots: work since the last snapshot of a killed container is redone |
 | Sequence numbers and duplicates (TCP) | Snapshots are numbered; a message has a key and is sent once | A repeat does no harm | |
+| Least privilege | A project pushes to its own repo only; the driver's environment is built from nothing plus a short list of names; a judge only reads | Each part gets what it needs and no more | The helper's own tool calls are still governed by the root's `rules.yaml`, which is the owner's |
+| A vote with a quorum | [The panel](panel.md): two judges that are not the builder must agree; a split goes up | No single agent decides its own work | The judges may share a blind spot; shadow mode measures that first |
 | Flow control and retry (TCP) | A helper at its usage limit is paused and started again; a message that failed is tried at the next look | Wait, then send again, a bounded number of times | No backoff that grows |
+
+**Nothing leaves the repo.** A project pushes to its own repo only: the pre-push hook refuses any other address with the fixed word `submit_refused`, before the blocklist scan. `safety.outside_action` gives the same word for a command that would send work elsewhere (a release, a package upload, a deploy, a named site), for a rules file or a wrapper to refuse. A project with a `deadline` starts nothing after that day. A slice in a container starts nothing, and says so in one line, when no AI helper is installed (`helper_missing`) or no sign-in variable is set (`no_sign_in_variable`); it looks at names only, never at a value.
+
+**What Modal costs is not counted.** The budget governor counts UU of AI helpers: what a model run costs. It does not see what Modal charges for a container's CPU, memory and time, for a Volume's storage, or for a schedule that fires and finds nothing to do. The bound on that is the slice (5 hours), the schedule, and the limit the owner sets on the Modal account itself.
 
 **What only the owner does.**
 
@@ -67,12 +79,14 @@ The aim: umwayi-os runs away from the laptop, several independent projects side 
 ### Not built, not proven
 
 - **No real run on Modal yet.** `deploy/modal_projects.py` was never imported by a real `modal`: the names of its options are from Modal's documents and may need a change at the first run.
-- **No AI helper in the image.** A helper must be installed and signed in headless in the container. Until one is, a slice ends with what the loop says when a helper cannot start.
-- **A task cut by a dying container is not resumed.** It is marked lost and gets a queue row; its branch and worktree stay in the snapshot only if one was written after it.
+- **No AI helper in the image yet.** `HELPER_VERSION` in `deploy/modal_projects.py` is empty, so none is installed and every slice says `helper_missing`. The owner sets one exact version. Headless sign-in of any helper is not proven.
+- **The panel has never run a real judge.** Every test uses made up answers. `goal_merge` is Ask me first until the owner writes a Yes rule.
+- **The proof harness has not been run.** `proof-results.jsonl` does not exist until the owner runs it.
+- **A task cut by a dying container goes on from the newest snapshot** ([goals page](goals.md#a-task-whose-supervisor-ended-goes-on-g-0256)). A snapshot is written at the end of a slice only, so work since then is redone.
 - **Landlock on Modal.** Modal containers run under gVisor, which may not offer Landlock; the `landlock` suite finds out. Nothing here is called enforced or confined.
 - **The spend.** umwayi's budget governor counts UU of the AI helpers. It does not count what Modal charges for the containers.
 - **Weeks of unattended running** are not shown by any test here.
-- **A hackathon project.** The lane is the same code with kind `hackathon` (the licence, the public check, the blocklist that must be there). No such project is in the projects file.
+- **A hackathon project.** The lane is the same code with kind `hackathon` (the licence, the public check, the blocklist that must be there, the deadline). The real projects file holds none: `deploy/projects.example.json` shows three with place holder repos, because the real repos are the owner's to name.
 
 ## Decisions log
 

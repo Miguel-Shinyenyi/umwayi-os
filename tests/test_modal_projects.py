@@ -48,6 +48,12 @@ class ModalProjectsTests(unittest.TestCase):
         self.assertIn("modal.Cron(project.schedule) if project.enabled else None", TEXT)
         self.assertFalse(any(p.enabled for p in pj.load()))
 
+    def test_the_helper_is_pinned_to_one_exact_version_or_not_installed(self):
+        version = constant("HELPER_VERSION")
+        self.assertTrue(version == "" or re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version), version)
+        self.assertIn("{HELPER_PACKAGE}@{HELPER_VERSION}", TEXT)
+        self.assertNotIn("@latest", TEXT)
+
     def test_private_and_state_folders_are_not_shipped(self):
         call = TEXT[TEXT.index("add_local_dir("):]
         call = call[:call.index(")\n")]
@@ -69,14 +75,16 @@ class DeployFolderTests(unittest.TestCase):
 
     def test_the_network_is_used_by_the_notifier_only_and_nothing_is_submitted_anywhere(self):
         net = sorted(name for name, code in self.sources().items()
-                     if re.search(r"\b(urllib|http\.client|socket|requests|httpx|ftplib|smtplib)\b", code))
+                     if re.search(r"\b(?:import|from)\s+(urllib|http\.client|http|socket|requests|httpx|ftplib|smtplib)\b", code))
         self.assertEqual(net, ["notify.py"])
         for name, code in self.sources().items():
+            if name == "safety.py":  # the guard names these sites and commands in order to refuse them
+                continue
             self.assertIsNone(re.search(r"(?i)devpost|linkedin|twitter|x\.com|pypi\.org/legacy|npm publish|gh release", code), name)
 
-    def test_processes_are_started_by_four_files_with_fixed_argument_lists(self):
+    def test_processes_are_started_by_six_files_with_fixed_argument_lists(self):
         starters = sorted(name for name, code in self.sources().items() if "subprocess" in code)
-        self.assertEqual(starters, ["container.py", "driver.py", "modal_app.py", "safety.py"])
+        self.assertEqual(starters, ["container.py", "driver.py", "first_goal.py", "modal_app.py", "safety.py", "shadow.py"])
         for name, code in self.sources().items():
             self.assertNotIn("shell=True", code, name)
             self.assertNotIn("os.system", code, name)

@@ -36,8 +36,9 @@ class Case(unittest.TestCase):
 
     def slice(self, environ=None, now=1000, **kw):
         return container.run_slice(self.p, 300, self.store, run=self.fake_run, exists=lambda u: u in self.users,
-                                   environ=environ or {}, commit=lambda: self.commits.append(1), now=lambda: now,
-                                   out=self.out.append, **kw)
+                                   environ=environ or {"ANTHROPIC_API_KEY": "k" * 20}, commit=lambda: self.commits.append(1),
+                                   now=lambda: now, out=self.out.append, which=kw.pop("which", lambda name: "/usr/bin/" + name),
+                                   **kw)
 
     def argv_of(self, word):
         return [a for a, _kw in self.calls if word in a]
@@ -79,9 +80,10 @@ class SliceTests(Case):
     def test_only_the_named_variables_reach_the_driver_and_none_is_printed(self):
         secret = "s3cr3t-value-" + "x" * 20
         self.slice(environ={"GH_TOKEN": secret, "NTFY_TOPIC": "t" * 20, "AWS_SECRET_ACCESS_KEY": "nope", "MODAL_TOKEN_ID": "nope",
-                            "HOME": "/root", "UMWAYI_BLOCKLIST": ""})
+                            "HOME": "/root", "UMWAYI_BLOCKLIST": "", "MUSE_API_KEY": secret})
         env = [kw for a, kw in self.calls if "deploy.driver" in a][0]["env"]
-        self.assertEqual(sorted(env), ["GH_TOKEN", "HOME", "LANG", "LOGNAME", "NTFY_TOPIC", "PATH", "PYTHONPATH", "USER"])
+        self.assertEqual(sorted(env), ["GH_TOKEN", "HOME", "LANG", "LOGNAME", "MUSE_API_KEY", "NTFY_TOPIC", "PATH", "PYTHONPATH",
+                                       "USER"])
         self.assertEqual((env["HOME"], env["USER"], env["PYTHONPATH"]), (self.p.home, "umwayi-toy", container.TOOL))
         self.assertNotIn(secret, "\n".join(self.out))
 
@@ -108,6 +110,24 @@ class SliceTests(Case):
         self.assertEqual((r["exit"], r["why"]), (2, "user_not_made"))
         self.assertEqual(self.argv_of("deploy.driver")[1:], [])
         self.assertFalse((self.store / snapshot.LEASE).exists())
+
+
+class HelperTests(Case):
+    def test_no_helper_or_no_sign_in_is_said_plainly_and_nothing_starts(self):
+        r = self.slice(which=lambda name: None)
+        self.assertEqual((r["exit"], r["why"], self.calls), (3, "helper_missing", []))
+        self.assertIn("no AI helper is installed in this container", self.out[-1])
+        secret = "v" * 30
+        r = self.slice(environ={"GH_TOKEN": secret})
+        self.assertEqual((r["exit"], r["why"], self.calls), (3, "no_sign_in_variable", []))
+        self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", self.out[-1])  # the names, so the owner knows what to set
+        self.assertNotIn(secret, "\n".join(self.out))
+        self.assertFalse(self.store.exists())  # no lease, no snapshot
+
+    def test_the_check_reads_whether_a_name_is_set_and_never_a_value(self):
+        self.assertIsNone(container.helper_problem({"MUSE_API_KEY": "x"}, lambda name: name == "muse" and "/bin/muse"))
+        self.assertEqual(container.helper_problem({"MUSE_API_KEY": ""}, lambda name: "/bin/x"), container.NO_SIGN_IN)
+        self.assertTrue(set(container.HELPER_VARS) <= set(container.PASSED_ON))
 
 
 class LeaseTests(Case):

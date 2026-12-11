@@ -9,7 +9,8 @@ command and exits 3. This file is the supervisor that an operating system would 
 it starts the loop, starts it again after such an exit, and ends it in order before its own time is up.
 
 One slice, in this order:
-  1. the project must be enabled in the projects file; the stop flag (a file `STOP` in the project's home) starts nothing;
+  1. the project must be enabled in the projects file; the stop flag (a file `STOP` in the project's home) starts nothing,
+     and neither does a day after the project's deadline;
   2. the first time, the project's public repo is cloned into its home, and the pre-push blocklist hook is installed;
   3. the day's spend is read from the project's own budget ledger; at or over the project's daily cap nothing starts;
   4. `umwayi goal loop all` is started as a child, with the tool this file belongs to. Its lines are passed on;
@@ -115,7 +116,7 @@ class Driver:
                 return "home_not_made"
             if not self.clone(self.p.repo, str(self.root)):
                 return "clone_failed"
-        if not safety.install_hook(self.root, self.p.kind, TOOL):
+        if not safety.install_hook(self.root, self.p.kind, TOOL, repo=self.p.repo):
             return "hook_not_installed"
         return None
 
@@ -179,6 +180,9 @@ class Driver:
         if self.stop_asked():
             self.out(f"Project {self.p.id}: the stop flag is set. Nothing was started.")
             return Result(0, "stop_flag")
+        if self.p.past_deadline(self.today()):
+            self.out(f"Ask me first: project {self.p.id} is past its deadline of {self.p.deadline}. Nothing was started.")
+            return Result(3, "deadline_passed")
         problem = self.prepare()
         if problem:
             self.out(f"No: project {self.p.id} could not be prepared ({problem}). Nothing was started.")

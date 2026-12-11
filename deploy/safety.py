@@ -1,6 +1,6 @@
 """Unattended safety (G-0256 T-06): the blocklist scan that runs before any push of a project.
 
-    python3 -m deploy.safety prepush KIND       the body of the git pre-push hook the driver installs in a project's clone
+    python3 -m deploy.safety prepush KIND REPO ADDRESS     the body of the git pre-push hook the driver installs in a clone
 
 git gives a pre-push hook one line per ref on standard input: `LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA`. For each, the
 lines the push would add are read (`git diff` or, for a new branch, the commits that `origin/main` does not have) and
@@ -32,8 +32,39 @@ ZERO = re.compile(r"0{40}(0{24})?")
 _SHA = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 HOOK = """#!/bin/sh
 # Installed by umwayi-os deploy/driver.py (G-0256). Refuses a push that holds a word of the owner's blocklist.
-PYTHONPATH="{tool}" exec "{python}" -m deploy.safety prepush {kind}
+# git gives the remote's name as $1 and its address as $2.
+PYTHONPATH="{tool}" exec "{python}" -m deploy.safety prepush {kind} "{repo}" "$2"
 """
+SUBMIT_REFUSED = "submit_refused"  # the fixed word of every refusal to send work anywhere but the project's own repo
+# Commands that send work out of the repo: a release, a package upload, a deploy, a post to a site. `outside_action` names
+# them so a rules file or a wrapper can refuse them with the one fixed word. First words, then the words that follow.
+OUTSIDE = (("gh", "release"), ("gh", "repo", "create"), ("gh", "gist"), ("gh", "pr", "merge"), ("npm", "publish"),
+           ("yarn", "publish"), ("pnpm", "publish"), ("twine", "upload"), ("cargo", "publish"), ("docker", "push"),
+           ("vercel",), ("netlify",), ("modal", "deploy"), ("flyctl",), ("heroku",), ("devpost",))
+_SITES = re.compile(r"(?i)\b(devpost\.com|linkedin\.com|twitter\.com|x\.com|producthunt\.com|pypi\.org|npmjs\.com)\b")
+
+
+def same_repo(url: str, repo: str) -> bool:
+    """True when a push address is the project's own repo: the https address, with or without `.git` or a last slash."""
+    def norm(u):
+        u = (u or "").strip().lower().rstrip("/")
+        return u[:-4] if u.endswith(".git") else u
+    return bool(repo) and norm(url) == norm(repo)
+
+
+def outside_action(argv) -> str | None:
+    """SUBMIT_REFUSED when the command sends work out of the repo (a release, an upload, a deploy, a named site), else
+    None. It reads the words only. A push is judged by the pre-push hook, which sees where it goes."""
+    words = [str(w) for w in (argv or ()) if not str(w).startswith("-")]
+    low = [w.lower().rsplit("/", 1)[-1] for w in words]
+    for pattern in OUTSIDE:
+        if low and low[0] == pattern[0]:
+            rest = iter(low[1:])  # the later words in order, whatever stands between them (the value of a flag)
+            if all(word in rest for word in pattern[1:]):
+                return SUBMIT_REFUSED
+    if any(_SITES.search(w) for w in words):
+        return SUBMIT_REFUSED
+    return None
 
 
 def words(environ=None) -> list:
@@ -74,8 +105,12 @@ def added_text(local: str, remote: str, git=_git) -> str | None:
     return "\n".join(ln.lstrip("+") for ln in log.split("\n") if not ln.startswith("-"))
 
 
-def prepush(kind: str, lines, environ=None, git=_git, out=print) -> int:
-    """0 the push may go, 1 it may not. `lines` are the hook's input lines."""
+def prepush(kind: str, lines, environ=None, git=_git, out=print, repo=None, url=None) -> int:
+    """0 the push may go, 1 it may not. `lines` are the hook's input lines. With `repo` (the project's own repo), a push
+    to any other address is refused first: a project never sends its work anywhere else."""
+    if repo is not None and not same_repo(url, repo):
+        out(f"umwayi: push refused ({SUBMIT_REFUSED}). This project pushes to its own repo only. Nothing was pushed.")
+        return 1
     blocklist = words(environ)
     if not blocklist:
         if kind == "hackathon":
@@ -102,18 +137,18 @@ def prepush(kind: str, lines, environ=None, git=_git, out=print) -> int:
     return 0
 
 
-def install_hook(root, kind: str, tool: str, python: str = sys.executable) -> bool:
+def install_hook(root, kind: str, tool: str, python: str = sys.executable, repo: str = "") -> bool:
     """Write the pre-push hook of the clone at `root` (a new file, then a rename). False when it cannot be written."""
     hooks = os.path.join(str(root), ".git", "hooks")
     path = os.path.join(hooks, "pre-push")
-    if kind not in ("self", "hackathon") or any(c in tool + python for c in '"$`\\\n'):
+    if kind not in ("self", "hackathon") or any(c in tool + python + repo for c in '"$`\\\n') or not repo:
         return False
     try:
         os.makedirs(hooks, exist_ok=True)
         tmp = path + ".tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o755)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(HOOK.format(tool=tool, python=python, kind=kind))
+            f.write(HOOK.format(tool=tool, python=python, kind=kind, repo=repo))
         os.chmod(tmp, 0o755)
         os.replace(tmp, path)
         return True
@@ -123,10 +158,11 @@ def install_hook(root, kind: str, tool: str, python: str = sys.executable) -> bo
 
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
-    if len(argv) != 2 or argv[0] != "prepush" or argv[1] not in ("self", "hackathon"):
-        print("usage: python3 -m deploy.safety prepush self|hackathon", file=sys.stderr)
+    if len(argv) != 4 or argv[0] != "prepush" or argv[1] not in ("self", "hackathon"):
+        print("usage: python3 -m deploy.safety prepush self|hackathon REPO ADDRESS", file=sys.stderr)
         return 1  # a hook that is called wrongly refuses the push
-    return prepush(argv[1], sys.stdin.read(1 << 20).split("\n"), out=lambda s: print(s, file=sys.stderr))
+    return prepush(argv[1], sys.stdin.read(1 << 20).split("\n"), out=lambda s: print(s, file=sys.stderr),
+                   repo=argv[2], url=argv[3])
 
 
 if __name__ == "__main__":

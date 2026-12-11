@@ -86,6 +86,7 @@ class GateTests(Case):
         file = Path(self.tmp.name) / "projects.json"
         raw = {"version": 1, "projects": [dataclasses.asdict(dataclasses.replace(PROJECT, id="self", kind="self", licence=None))]}
         raw["projects"][0].pop("licence")
+        raw["projects"][0].pop("deadline")
         import json
         file.write_text(json.dumps(raw))
         base = ["self", "--home", str(self.home), "--projects", str(file)]
@@ -98,6 +99,12 @@ class GateTests(Case):
         for bad in (["run"], ["nope", "self"], ["run", "other", "--projects", str(file)],
                     ["run", *base, "--slice-seconds", "5"]):
             self.assertEqual(driver.main(bad, out=self.out.append), 64, bad)
+
+    def test_a_project_past_its_deadline_starts_nothing(self):
+        r = self.driver(dataclasses.replace(PROJECT, deadline="2026-12-10")).run()
+        self.assertEqual((r.exit, r.reason, self.spawned, self.cloned), (3, "deadline_passed", [], []))
+        self.modes("exit 0")
+        self.assertEqual(self.driver(dataclasses.replace(PROJECT, deadline="2026-12-11")).run().exit, 0)  # its last day
 
     def test_the_first_start_clones_into_the_home_and_installs_the_hook(self):
         self.modes("exit 0")

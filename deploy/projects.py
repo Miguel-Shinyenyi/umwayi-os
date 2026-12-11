@@ -26,8 +26,9 @@ MAX_BYTES = 64 * 1024
 KINDS = ("self", "hackathon")
 USER_PREFIX = "umwayi-"
 HOME_BASE = "/home"
-KEYS = {"id", "kind", "repo", "branch_prefix", "volume", "queue_file", "daily_cap_uu", "schedule", "enabled", "licence"}
-REQUIRED = KEYS - {"licence"}
+KEYS = {"id", "kind", "repo", "branch_prefix", "volume", "queue_file", "daily_cap_uu", "schedule", "enabled", "licence",
+        "deadline"}
+REQUIRED = KEYS - {"licence", "deadline"}
 MAX_CAP_UU = 100_000
 # SPDX ids of licences the Open Source Initiative approves, the ones a hackathon project may use here.
 OPEN_LICENCES = ("MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0", "GPL-2.0", "GPL-3.0", "LGPL-3.0",
@@ -39,6 +40,7 @@ _PREFIX = re.compile(r"[a-z][a-z0-9-]{0,20}/")
 _VOLUME = re.compile(r"[a-z][a-z0-9-]{2,62}")
 _QUEUE = re.compile(r"(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._/-]{0,100}\.md")
 _CRON_FIELD = r"(?:\*|[0-9]{1,2}(?:-[0-9]{1,2})?)(?:/[0-9]{1,2})?(?:,(?:\*|[0-9]{1,2}(?:-[0-9]{1,2})?)(?:/[0-9]{1,2})?){0,11}"
+_DATE = re.compile(r"20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])")
 _CRON = re.compile(rf"{_CRON_FIELD}(?: {_CRON_FIELD}){{4}}")
 
 
@@ -58,6 +60,11 @@ class Project:
     schedule: str
     enabled: bool
     licence: str | None = None
+    deadline: str | None = None  # YYYY-MM-DD (UTC): the last day the project may start work, for example a hackathon's end
+
+    def past_deadline(self, day: str) -> bool:
+        """True when `day` (YYYY-MM-DD) is after the deadline. No deadline is never past."""
+        return self.deadline is not None and day > self.deadline
 
     @property
     def user(self) -> str:
@@ -111,8 +118,11 @@ def _one(n: int, raw) -> Project:
         raise ProjectsError(f"{where} is a hackathon project and needs an open source licence (an SPDX id of the list)")
     if licence is not None and licence not in OPEN_LICENCES:
         raise ProjectsError(f"{where} has a licence that is not allowed")
+    deadline = raw.get("deadline")
+    if "deadline" in raw and not (isinstance(deadline, str) and _DATE.fullmatch(deadline)):
+        raise ProjectsError(f"{where} has a deadline that is not allowed")
     return Project(raw["id"], raw["kind"], raw["repo"], raw["branch_prefix"], raw["volume"], raw["queue_file"],
-                   raw["daily_cap_uu"], raw["schedule"], raw["enabled"], licence)
+                   raw["daily_cap_uu"], raw["schedule"], raw["enabled"], licence, deadline)
 
 
 def parse(text: str) -> tuple:

@@ -572,6 +572,10 @@
    "seconds": 1.7,
    "shard": 2
   },
+  "tests/goal/test_resume_lost.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/goal/test_roles.py": {
    "seconds": 0.1,
    "shard": 1
@@ -621,6 +625,10 @@
    "shard": 3
   },
   "tests/goal/test_test_scope_prompts.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
+  "tests/goal/test_two_builds.py": {
    "seconds": 19.5,
    "shard": 2
   },
@@ -815,6 +823,14 @@
   "tests/test_deploy_projects.py": {
    "seconds": 19.5,
    "shard": 2
+  },
+  "tests/test_deploy_proof.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
+  "tests/test_deploy_review.py": {
+   "seconds": 19.5,
+   "shard": 1
   },
   "tests/test_deploy_safety.py": {
    "seconds": 19.5,
@@ -1035,6 +1051,10 @@
   "tests/test_owner_stop.py": {
    "seconds": 20.5,
    "shard": 3
+  },
+  "tests/test_panel.py": {
+   "seconds": 19.5,
+   "shard": 2
   },
   "tests/test_petition.py": {
    "seconds": 63.5,

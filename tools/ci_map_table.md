@@ -128,6 +128,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_propose.py` | `umwayi.json` |
 | `tests/goal/test_queue_gap.py` | `umwayi.json` |
 | `tests/goal/test_report.py` | `umwayi.json` |
+| `tests/goal/test_resume_lost.py` | `umwayi.json` |
 | `tests/goal/test_run_lock_scope.py` | `umwayi.json` |
 | `tests/goal/test_run_refill.py` | `umwayi.json` |
 | `tests/goal/test_scope_overlay.py` | `umwayi.json` |
@@ -139,6 +140,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_supervisor_merge_main.py` | `umwayi.json` |
 | `tests/goal/test_task_card.py` | `umwayi.json` |
 | `tests/goal/test_task_counts.py` | `umwayi.json` |
+| `tests/goal/test_two_builds.py` | `umwayi.json` |
 | `tests/goal/test_unchecked_calls.py` | `umwayi.json` |
 | `tests/goal/test_unclear_reason.py` | `umwayi.json` |
 | `tests/goal/test_usage_pause.py` | `umwayi.json` |
@@ -169,6 +171,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_close_stale_start_rows.py` | `umwayi.json` |
 | `tests/test_concerns.py` | `.github`, `jobs.yaml`, `schedule.example.yaml`, `workflows` |
 | `tests/test_concurrency.py` | `adapters` |
+| `tests/test_deploy_review.py` | `umwayi.json` |
 | `tests/test_docs.py` | `.gitignore`, `PROJECT.md`, `README.md`, `docs` |
 | `tests/test_enforce.py` | `README.md`, `docs` |
 | `tests/test_feedback.py` | `.github`, `README.md`, `docs` |
@@ -193,6 +196,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_logo.py` | `.github`, `ui`, `ui/dist` |
 | `tests/test_merge_main.py` | `.kiro`, `docs`, `docs-parts`, `tools`, `ui` |
 | `tests/test_owner_stop.py` | `adapters`, `rules.yaml` |
+| `tests/test_panel.py` | `umwayi.json` |
 | `tests/test_petition.py` | `rules.yaml` |
 | `tests/test_pr_base.py` | `.github` |
 | `tests/test_pr_story.py` | `.github` |

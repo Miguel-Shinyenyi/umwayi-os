@@ -30,7 +30,7 @@ STOP_PERCENT = 5
 _TOPIC = re.compile(r"[A-Za-z0-9_-]{16,64}")  # long, so it cannot be guessed
 _SERVER = re.compile(r"https://[A-Za-z0-9.-]{1,200}(?::[0-9]{1,5})?")
 _TEST_SERVER = re.compile(r"http://127\.0\.0\.1:[0-9]{1,5}")  # a test's fake server on this computer
-_SAFE = re.compile(r"[A-Za-z0-9 .,:#()%'-]{1," + str(MAX_TEXT) + "}")
+_SAFE = re.compile(r"[A-Za-z0-9 .,:#()%'_-]{1," + str(MAX_TEXT) + "}")
 KINDS = {"owner": ("high", "Needs you"), "budget": ("default", "Budget"), "done": ("default", "Done"),
          "kill": ("urgent", "Kill switch"), "digest": ("low", "Daily digest")}
 

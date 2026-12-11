@@ -23,6 +23,23 @@ class FileTests(unittest.TestCase):
         self.assertFalse(any(p.enabled for p in found))
         self.assertEqual(pj.main(["check"], out=lambda s: None), 0)
 
+    def test_the_example_file_shows_a_toy_and_two_hackathon_projects_and_enables_none(self):
+        found = pj.load(pj.FILE.with_name("projects.example.json"))
+        self.assertEqual([p.id for p in found], ["self", "toy", "open-agentic-web", "twilio"])
+        self.assertEqual([p.kind for p in found[1:]], ["hackathon"] * 3)
+        self.assertFalse(any(p.enabled for p in found))
+        self.assertTrue(all(p.licence in pj.OPEN_LICENCES for p in found[1:]))
+        self.assertTrue(all("/OWNER/" in p.repo for p in found))  # a place holder: the owner names the real repos
+        self.assertEqual(len({p.schedule for p in found}), 4)  # no two start in the same minute
+
+    def test_a_deadline_is_a_date_and_a_project_is_past_it_the_day_after(self):
+        p = pj.find(pj.parse(text(SELF, dict(GOOD, deadline="2026-12-20"))), "toy")
+        self.assertEqual([p.past_deadline(d) for d in ("2026-12-19", "2026-12-20", "2026-12-21")], [False, False, True])
+        self.assertFalse(pj.find(pj.parse(text(SELF, GOOD)), "toy").past_deadline("2099-01-01"))
+        for bad in ("soon", "2026-13-01", "20261220", 20261220, None, "2026-12-32"):
+            with self.assertRaises(pj.ProjectsError, msg=bad):
+                pj.parse(text(SELF, dict(GOOD, deadline=bad)))
+
     def test_a_project_is_a_user_with_its_own_home_and_its_root_inside_it(self):
         p = pj.find(pj.parse(text(SELF, GOOD)), "toy")
         self.assertEqual((p.user, p.home, p.root), ("umwayi-toy", "/home/umwayi-toy", "/home/umwayi-toy/root"))

@@ -22,6 +22,9 @@ TOOL = driver.TOOL
 LABEL = "cooperative"
 PASSED_ON = ("GH_TOKEN", "NTFY_TOPIC", "NTFY_SERVER", "UMWAYI_BLOCKLIST", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
              "MUSE_API_KEY", "OPENCODE_API_KEY")
+HELPER_VARS = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "MUSE_API_KEY", "OPENCODE_API_KEY")  # a sign-in, by name
+HELPER_COMMANDS = ("claude", "muse", "opencode", "kiro-cli")
+HELPER_MISSING, NO_SIGN_IN = "helper_missing", "no_sign_in_variable"
 MARGIN_S = 600  # after the slice: the driver's own end, then the snapshot
 FLAG_EVERY_S = 60
 GIT_IDENTITY = (("user.name", "umwayi-os"), ("user.email", "umwayi-os@users.noreply.github.com"), ("init.defaultBranch", "main"))
@@ -60,6 +63,25 @@ def child_environ(project, environ) -> dict:
     return env
 
 
+def helper_problem(environ, which=None) -> str | None:
+    """The start check of T-04: None, or the fixed word of why no AI helper can work here. It looks for a helper's
+    command on the path and for one sign-in variable that is set. It reads no value: only whether a name is set. It does
+    not prove the sign-in works; umwayi's own gate does that when the helper starts."""
+    import shutil
+    which = which or shutil.which
+    if not any(which(name) for name in HELPER_COMMANDS):
+        return HELPER_MISSING
+    if not any(environ.get(name) for name in HELPER_VARS):
+        return NO_SIGN_IN
+    return None
+
+
+HELPER_TEXT = {
+    HELPER_MISSING: "no AI helper is installed in this container (none of: " + ", ".join(HELPER_COMMANDS) + ")",
+    NO_SIGN_IN: "no sign-in variable of an AI helper is set (the Secret umwayi-helper sets one of: " + ", ".join(HELPER_VARS) + ")",
+}
+
+
 def as_user(project, argv) -> list:
     return ["runuser", "-u", project.user, "--", *argv]
 
@@ -77,11 +99,15 @@ def mirror_flag(project, store) -> None:
 
 
 def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, environ=None, commit=lambda: None,
-              reload=None, now=time.time, out=print) -> dict:
+              reload=None, now=time.time, out=print, which=None) -> dict:
     environ = os.environ if environ is None else environ
     result = {"project": project.id, "label": LABEL, "exit": None, "restored": None, "saved": None, "why": None}
     if not project.enabled:
         return dict(result, exit=3, why="not_enabled")
+    problem = helper_problem(environ, which)
+    if problem:  # said plainly, before anything is restored or started
+        out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[problem]}. Nothing was started.")
+        return dict(result, exit=3, why=problem)
     if not snapshot.take_lease(store, int(now()), slice_s + 2 * MARGIN_S):
         out(f"project {project.id}: another container holds the lease. Nothing was done.")
         return dict(result, exit=0, why="lease_held")

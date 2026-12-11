@@ -2801,7 +2801,7 @@ touch nothing on GitHub then.
 
 - `deploy/modal_projects.py` is read as source by its test. No real `modal` imported it, so an option name may be wrong at the first run.
 - No AI helper is installed or signed in in the image. Headless sign-in of any helper on Modal is not proven.
-- A task that a dying container cut is marked lost and gets a queue row. It is not resumed in place, and work since the last snapshot is redone.
+- A task that a dying container cut goes on from the newest snapshot (limit 404). Work since that snapshot is redone: a snapshot is written at the end of a slice only.
 - The lease on a Volume is not a lock: two containers that start at the same moment can both take it. Slices are shorter than the schedule to keep them apart.
 - The drain waits for the task in hand. A task longer than the drain window (a quarter of the slice, at most 30 minutes) is cut at the end of the slice.
 - The daily cap is read once a minute, so a helper run that is going may pass it by its own cap.
@@ -2809,14 +2809,29 @@ touch nothing on GitHub then.
 - Plans are approved by a person at a terminal, so an unattended project stops at each new plan and sends a message.
 - Notifications need the ntfy service. A message that cannot be sent is tried again at the next slice, not sooner.
 
-## Concurrency step 3 (two goal helpers at once)
+## Concurrency step 3 (two goal helpers and two task runs at once)
 
-### 404. Two helpers may run at once, two task builds may not, and what they share is not proven safe
+### 404. What two runs at once share is not proven with real helpers
 
-- Two task runs on one root still refuse each other: `goal run` holds `.umwayi/goal.run.lock` alone (L-03, not built). So the two helpers that meet are a planning guide and one task's helper.
-- A live task is still told from a lost one by that same lock, so L-03 needs a lock per task before two builds can go.
-- Not proven with real helpers: two Claude Code processes of one account at once (their shared files in the home folder, their sign-in), and the telemetry capture file, which is one path for every run.
-- A writer can wait for ever: while goal helpers keep the lock shared, a job, a workflow or a chat is refused each time it asks.
-- The reader side is chosen by the run id in the environment, as the id itself is (limit 397). A plain `agent run` that is given such a value runs as a reader.
-- `take_main` of the goal loop does not hold the plan lock (L-02, not built): a planning guide may read the root while `main` is fast-forwarded.
-- Each worktree lock is a small file in `.umwayi` that is never deleted.
+- Not proven with real helpers: two Claude Code processes of one account at once (their shared files in the home folder, their sign-in), and the telemetry capture file, which is one path for every run. The tests use fake helpers.
+- One `goal loop` still runs one task at a time. Two builds need two loops, started by a person or by a starter; `deploy/driver.py` starts one.
+- A fix try and a repair that needs the root still take the run lock alone, so they wait for every task run, and a task run waits for them.
+- A writer can wait for ever: while goal helpers keep `run.lock` shared, a job, a workflow or a chat is refused each time it asks.
+- The update of `main` takes the plan lock for the time of a fetch. A `goal start` in that moment is refused with exit 3; run it again.
+- The reader side of `run.lock` is chosen by the run id in the environment, as the id itself is (limit 397). A plain `agent run` that is given such a value runs as a reader.
+- A resumed builder is given the same prompt and finds its earlier files. Whether a real helper goes on well from half done work is not proven.
+- The run that was cut keeps an open reservation. It counts in the day's limits in full, and not in the task's own budget, until `budget settle-lost`.
+- A lost fix try is not resumed: the task is stopped with a queue row.
+- Each task lock and each worktree lock is a small file in `.umwayi` that is never deleted.
+
+## The panel
+
+### 405. The panel is rules and a shadow harness: nothing merges and no real judge has run
+
+- No merge step exists. `panel.ask_merge` only asks the gate; nothing calls a merge command.
+- No real judge was run. The tests give made up answers. A read only judge run of Claude Code, Muse Code or OpenCode is not proven.
+- The draw is not wired into `goal approve`, and plan approval and Ask me first answers by two judges are a vote function only.
+- The never list is path patterns. A file that decides something and has an ordinary name is not caught by it.
+- The class of a pull request is read from its paths: a change that is all docs by path counts as docs whatever it says.
+- Shadow mode reads the pull request's checks as GitHub reports them at that moment. For a merged pull request it takes mergeable as true.
+- The veto window is a number, not a wait.
