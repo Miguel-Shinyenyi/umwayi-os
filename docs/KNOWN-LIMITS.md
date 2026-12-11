@@ -2684,3 +2684,14 @@ Cases that `helper_started` reads wrongly today, found by reading the code, not 
 ### 385. Files changed also counts what a merge of main brought into the task branch
 
 The `Files changed:` line of `goal report` compares the base of the task with the tip of its branch. When main moved after the task started and was merged into the branch, the files that only main changed are counted too. So the number can be larger than the work of the builder.
+
+## Goal publish after a stopped publish (G-0129)
+
+### 391. Only a merge of main that git makes with no conflict is accepted past the reviewed tip
+
+- A merge that had a conflict is still `moved`, also when the merge tool or the keep both step of publish resolved it. The branch then needs the owner.
+- The generated files commit is known by its whole message and by its files. A hand edit of a covered file in a commit with that message is accepted. That includes any file under `docs-parts/`. The content is not checked.
+- The generated files are not verified again before the push.
+- The check needs `git merge-tree --write-tree` (git 2.38 or later). With an older git such a branch is `moved`.
+- `docs/goals.md`, section "A branch past the reviewed tip", still says that a merge commit is `moved`. It was outside the files of this task.
+- This replaces the first point of the G-0093 limit.

@@ -252,6 +252,7 @@
   "tests/test_goalpublish_tests.py": ["umwayi.json"],
   "tests/test_goalpush.py": [],
   "tests/test_goalpush_conflict.py": [],
+  "tests/test_goalpush_stopped.py": ["umwayi.json"],
   "tests/test_goalpush_worktree.py": [],
   "tests/test_helpers.py": ["rules.yaml"],
   "tests/test_honest.py": [".kiro", "adapters", "docs", "rules.yaml"],
