@@ -532,19 +532,18 @@ def add_conflict(root: Path, goal: str, task: str, number: int, why: str, when: 
 _START_ROW = re.compile(r"Goal G-(\d{4,}) could not start its planning run \([a-z0-9_]+\)")
 
 
-def stale_start_rows(root: Path, goal: str) -> list[Row]:
-    """G-0096: the open decision rows `Goal G-NNNN could not start its planning run (WORD)` of a goal with a lower number
-    than `goal`. A missing queue.md has none. Reads only."""
+def own_start_rows(root: Path, goal: str) -> list[Row]:
+    """G-0130: the open decision rows `Goal G-NNNN could not start its planning run (WORD)` that name `goal` itself. A row
+    of an earlier or a later goal is not among them. A missing queue.md has none. Reads only."""
     if not (isinstance(goal, str) and _GAP_GOAL.match(goal)):
         raise UsageError("a goal id looks like G-0007")
     path = _queue_path(root)
     if not path.exists() and not path.is_symlink():
         return []
-    number = int(goal[2:])
     found = []
     for r in parse(_read(path)).rows:
         m = _START_ROW.fullmatch(r.title)
-        if m and r.status == "open" and r.kind == "decision" and int(m.group(1)) < number:
+        if m and r.status == "open" and r.kind == "decision" and f"G-{m.group(1)}" == goal:
             found.append(r)
     return found
 
@@ -560,9 +559,11 @@ def add_row(root: Path, kind: str, title: str, recommendation: str, when: str,
 
 @_one_writer
 def _transition(root: Path, row_id: str, new_status: str, when: str, command: str, answer_text: str = "",
-                revisit_if: str | None = None) -> Row:
+                revisit_if: str | None = None, reason: str | None = None) -> Row:
     when = _require_date(when)
     row_id = _check_id(row_id)
+    if reason is not None:
+        reason = _check_text(reason, "reason", MAX_REVISIT, required=True)
     if new_status == "answered":
         answer_text = _check_text(answer_text, "answer", MAX_ANSWER, required=True)
         if revisit_if is not None:
@@ -594,6 +595,8 @@ def _transition(root: Path, row_id: str, new_status: str, when: str, command: st
             raise UmwayiError(f"{row_id} is already closed")
         new = Row(old.id, old.kind, old.title, "closed", old.recommendation, old.answer, old.answered)
         added = f"{row_id} closed on {when} (status {old.status} to closed)"
+        if reason is not None:
+            added += f"; reason: {reason}"  # in the logbook only, never in queue.md
         not_done = "No other row was changed. The answer and the date answered were left as they were."
 
     line_no = doc.row_lines[idx]
@@ -628,8 +631,9 @@ def answer(root: Path, row_id: str, answer_text: str, when: str, revisit_if: str
     return _transition(root, row_id, "answered", when, "answer", answer_text, revisit_if)
 
 
-def close(root: Path, row_id: str, when: str) -> Row:
-    return _transition(root, row_id, "closed", when, "close")
+def close(root: Path, row_id: str, when: str, reason: str | None = None) -> Row:
+    """Close a row. A `reason` (one line) goes into the logbook entry of the close."""
+    return _transition(root, row_id, "closed", when, "close", reason=reason)
 
 
 @_one_writer

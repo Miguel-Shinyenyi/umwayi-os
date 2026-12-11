@@ -80,7 +80,8 @@ MAX_PART_FILE = 64 * 1024  # a status or limits part is read up to this size
 CHILD_PREFIX = [sys.executable, "-m", "umwayi", "agent", "run"]
 RECORD_FAILED = gs.RECORD_FAILED
 GAP_NOT_QUEUED = "umwayi could not add the queue row that names the gap of this task. Nothing else changed."
-STALE_NOT_CLOSED = "umwayi could not close the old could not start rows in the queue. The planning run goes on."
+STALE_NOT_CLOSED = "umwayi could not close the could not start rows of this goal in the queue. The planning run goes on."
+STARTED_REASON = "the guide of goal {goal} started, so its could not start row no longer holds"  # G-0130
 PLATFORM_OPTIONS = ("claude-code", "kiro")  # the platform table of W9.R15.6: these take a model and an effort
 
 TAGS = {"guide": "UMWAYI-PLAN", "tester": "UMWAYI-RESULT", "check": "UMWAYI-CHECK"}
@@ -1700,12 +1701,13 @@ class _Run:
             self.blocked = block_since(self.root, mark)
         guard = tuple(watched.changed(guard_before, watched.snapshot(self.root)))
         if helper_started(self.root, c2_mark, before, after, agent):
-            self.after_started()
+            self.after_started(code, reader)
         return RoleResult(code, why, reader, uu, cap, uu > cap, guard, broker_lost_since(self.root, lost_mark),
                           unchecked_since(self.root, c2_mark))
 
-    def after_started(self):
-        """Runs after a child whose AI helper started (`helper_started`). A task run does nothing here."""
+    def after_started(self, code, reader):
+        """Runs after a child that `helper_started` reads as started, with its exit code and its output. A task run does
+        nothing here."""
 
     def stop_child(self, proc):
         """SIGTERM to the child (which stops the AI helper and its group, settles the budget and writes its entries),
@@ -2594,15 +2596,20 @@ class _PlanRun(_Run):
         kill_all(self.env)
         raise _Done(Outcome(3 if cause == "kill_switch" else 2, "plan", "", cause))
 
-    def after_started(self):
-        """G-0096: the guide started, so the open `could not start` rows of earlier goals are closed through the queue
-        writer. The kill switch is read before each row. A queue that cannot be read or written is said in one line and
-        changes nothing about the planning run."""
+    def after_started(self, code, reader):
+        """G-0096, G-0130: the guide started, so the open `could not start` rows of this goal, and of no other, are closed
+        through the queue writer, each with its reason. The budget reservation that `helper_started` reads is made before
+        the helper starts, so it is not enough: the run must also exit 0 or print the plan line with this run's nonce. The
+        kill switch is read before each row. A queue that cannot be read or written is said in one line and changes nothing
+        about the planning run."""
+        answer = f"{TAGS['guide']} {self.nonce} "
+        if code != 0 and not any(line.startswith(answer) for line in reader.tagged_text().split("\n")):
+            return
         try:
-            for row in taskqueue.stale_start_rows(self.root, self.goal):
+            for row in taskqueue.own_start_rows(self.root, self.goal):
                 if kill.stopped(kill.state(self.root)):
                     return
-                taskqueue.close(self.root, row.id, self.env.when())
+                taskqueue.close(self.root, row.id, self.env.when(), reason=STARTED_REASON.format(goal=self.goal))
         except (UmwayiError, OSError):
             self.say(STALE_NOT_CLOSED)
 
@@ -2686,7 +2693,7 @@ class _PlanRun(_Run):
     def run(self):
         e = self.env
         agent = self.agent_of("guide")
-        nonce = e.nonce()
+        nonce = self.nonce = e.nonce()
         self.step_kill()
         self.step_state("guide")
         platform = self.platform_of(agent)

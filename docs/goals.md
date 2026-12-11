@@ -216,14 +216,15 @@ The same gap adds one row only: while an open row with the same title exists, a 
 
 ### Old could not start rows (G-0096)
 
-A planning run that cannot start leaves one open `decision` row, `Goal G-0007 could not start its planning run (WORD)`. A later planning run that starts closes it (`after_started` in `umwayi/goalrun.py`, `taskqueue.stale_start_rows`).
+A planning run that cannot start leaves one open `decision` row, `Goal G-0007 could not start its planning run (WORD)`. A guide start closes only rows of its own goal, not rows of earlier goals (G-0130, `after_started` in `umwayi/goalrun.py`, `taskqueue.own_start_rows`).
 
-- **When:** after the guide's run ends, if the guide started. How the run ends after that does not matter. A run that is refused before the guide starts closes nothing. That includes a refusal by `agent run` itself, after the supervisor started it (`helper_started`: a budget reservation of the guide, and no entry that says it was refused or did not start). Known limits names the cases this reads wrongly.
-- **Which rows:** every open `decision` row with exactly that title whose goal number is lower than the goal of this run. A task row, another title, a row of this or a later goal and a row that is not open stay as they are.
-- **How:** `taskqueue.close` with the run date, one row at a time, so the logbook holds one `queue close` entry for each row.
+- **When:** after the guide's run of the planning run ends, if the guide started. A budget reservation is a guess and closes nothing by itself. All of these must hold: a budget reservation of the guide, no entry that says `agent run` refused it or did not start it (`helper_started`), and an exit of 0 or a `UMWAYI-PLAN` line with the nonce of this run. So a run with a failing exit and no guide answer closes nothing, also when the guide did run.
+- **Which rows:** every open `decision` row with exactly that title that names the goal of this run. A row of an earlier or a later goal, a task row, another title and a row that is not open stay as they are.
+- **How:** `taskqueue.close` with the run date and a reason, one row at a time. The logbook holds one `queue close` entry for each row, which names the row and the reason.
 - **Gates:** with the kill switch on, no row is closed. A queue file that cannot be read or written is said in one line and does not change the outcome of the planning run.
+- **What stays for you:** no command runs the planning run of a goal a second time, so the row of a goal that could not start stays open until you answer or close it.
 
-Test: `tests/test_close_stale_start_rows.py`.
+Tests: `tests/test_goal_own_rows.py` and `tests/test_close_stale_start_rows.py`.
 
 ### The task packet
 
