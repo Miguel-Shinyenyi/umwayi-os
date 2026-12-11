@@ -198,6 +198,17 @@ The row names the goal id, the task id and a fixed phrase, for example `Goal G-0
 
 The same gap adds one row only: while an open row with the same title exists, a second end of the same task adds nothing. Once the owner has answered or closed the row, the same gap may add a new one. This row is in addition to the `decision` row that a move to `needs owner` already adds. A row that cannot be written is said in one line and changes neither the state nor the exit code of the run, because the task has already ended. Answering the row starts nothing.
 
+### Old could not start rows (G-0096)
+
+A planning run that cannot start leaves one open `decision` row, `Goal G-0007 could not start its planning run (WORD)`. A later planning run that starts closes it (`after_started` in `umwayi/goalrun.py`, `taskqueue.stale_start_rows`).
+
+- **When:** after the guide's run ends, if the guide started. How the run ends after that does not matter. A run that is refused before the guide starts closes nothing. That includes a refusal by `agent run` itself, after the supervisor started it (`helper_started`: a budget reservation of the guide, and no entry that says it was refused or did not start). Known limits names the cases this reads wrongly.
+- **Which rows:** every open `decision` row with exactly that title whose goal number is lower than the goal of this run. A task row, another title, a row of this or a later goal and a row that is not open stay as they are.
+- **How:** `taskqueue.close` with the run date, one row at a time, so the logbook holds one `queue close` entry for each row.
+- **Gates:** with the kill switch on, no row is closed. A queue file that cannot be read or written is said in one line and does not change the outcome of the planning run.
+
+Test: `tests/test_close_stale_start_rows.py`.
+
 ### The task packet
 
 Ten fields: the goal in one sentence, context files, acceptance checks (1 to 8), where the outcome is recorded (the task's own status file and branch), a size of 15 to 90 builder minutes (aim for 60), the model and the effort (the owner's, blank until approved), the files the task may touch (never the protected ones: `rules.yaml`, `agents.yaml`, `units.yaml`, the logbook, the steering files, the CI workflow, `docs/status-log.md`, `docs/KNOWN-LIMITS.md`), and the budget in UU (the owner's).

@@ -77,6 +77,7 @@ MAX_PART_FILE = 64 * 1024  # a status or limits part is read up to this size
 CHILD_PREFIX = [sys.executable, "-m", "umwayi", "agent", "run"]
 RECORD_FAILED = gs.RECORD_FAILED
 GAP_NOT_QUEUED = "umwayi could not add the queue row that names the gap of this task. Nothing else changed."
+STALE_NOT_CLOSED = "umwayi could not close the old could not start rows in the queue. The planning run goes on."
 PLATFORM_OPTIONS = ("claude-code", "kiro")  # the platform table of W9.R15.6: these take a model and an effort
 
 TAGS = {"guide": "UMWAYI-PLAN", "tester": "UMWAYI-RESULT", "check": "UMWAYI-CHECK"}
@@ -761,6 +762,22 @@ def unchecked_since(root, mark):
             if m:
                 n += int(m.group("n"))
     return n
+
+
+def helper_started(root, mark, before, ledger, agent):
+    """G-0096: True when `agent run` got as far as starting the AI helper. A child that was spawned can still refuse. It
+    reserves budget only after the kill switch, its rules, the run lock and the gate checks, so the window needs a new
+    reservation of `agent`, and no entry after `mark` that says the agent was refused or did not start. A logbook that
+    cannot be read is False."""
+    if mark is None or not any(run not in before and r.agent == agent for run, r in ledger.reserves.items()):
+        return False
+    try:
+        entries = logbook.read_checked(root)
+    except UmwayiError:
+        return False
+    refused = (f"Refused agent {agent}: ", f"Agent {agent} did not start: ", f"Agent {agent} could not start")
+    return not any(getattr(e, "source", None) == AGENT_SOURCE and (getattr(e, "added", "") or "").startswith(refused)
+                   for e in entries[mark:])
 
 
 def block_since(root, mark, only=None):
@@ -1564,8 +1581,13 @@ class _Run:
         if role == "builder":
             self.blocked = block_since(self.root, mark)
         guard = tuple(watched.changed(guard_before, watched.snapshot(self.root)))
+        if helper_started(self.root, c2_mark, before, after, agent):
+            self.after_started()
         return RoleResult(code, why, reader, uu, cap, uu > cap, guard, broker_lost_since(self.root, lost_mark),
                           unchecked_since(self.root, c2_mark))
+
+    def after_started(self):
+        """Runs after a child whose AI helper started (`helper_started`). A task run does nothing here."""
 
     def stop_child(self, proc):
         """SIGTERM to the child (which stops the AI helper and its group, settles the budget and writes its entries),
@@ -2394,6 +2416,18 @@ class _PlanRun(_Run):
     def stop_running(self, cause, **kw):
         kill_all(self.env)
         raise _Done(Outcome(3 if cause == "kill_switch" else 2, "plan", "", cause))
+
+    def after_started(self):
+        """G-0096: the guide started, so the open `could not start` rows of earlier goals are closed through the queue
+        writer. The kill switch is read before each row. A queue that cannot be read or written is said in one line and
+        changes nothing about the planning run."""
+        try:
+            for row in taskqueue.stale_start_rows(self.root, self.goal):
+                if kill.stopped(kill.state(self.root)):
+                    return
+                taskqueue.close(self.root, row.id, self.env.when())
+        except (UmwayiError, OSError):
+            self.say(STALE_NOT_CLOSED)
 
     def step_kill(self):
         if self.env.stop.is_set():
