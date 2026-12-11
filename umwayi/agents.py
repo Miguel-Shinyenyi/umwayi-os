@@ -61,7 +61,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from umwayi import __version__, acp, budget, confine, credits, kill, logbook, miniyaml, muse, rules, runlock, seatbelt, taskqueue, telemetry, toolcheck, units, watched
+from umwayi import __version__, acp, budget, confine, credits, kill, logbook, miniyaml, muse, rules, runlock, seatbelt, taskqueue, telemetry, toolcheck, trouble, units, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 AGENTS_FILE = "agents.yaml"
@@ -2072,8 +2072,9 @@ class _Run:
 
     def log(self, added: str, checked: str, not_done: str) -> str | None:
         """One entry through the checked append. Returns None, or why it could not be written."""
+        mark = logbook.supervised_mark(logbook.supervised_run(self.root))
         try:
-            logbook.append(self.root, logbook.Entry(self.clock(), SOURCE, _one_line(added), _one_line(checked),
+            logbook.append(self.root, logbook.Entry(self.clock(), SOURCE, _one_line(added), _one_line(checked) + mark,
                                                     _one_line(not_done)))
         except UmwayiError as e:
             return str(e).rstrip(". ")
@@ -2359,7 +2360,7 @@ class _Run:
             return Result(2, [f"{str(e).rstrip('. ')}. {not_started} (exit 2)"])
         change = budget.pending_change(u, led)
         if change is not None:
-            why = self._log_change(change)
+            why = self._log_change(u)
             if why is not None:
                 return Result(2, [f"units.yaml changed, but the change could not be logged ({why}), so the new values "
                                   f"are not used. {not_started} (exit 2)"])
@@ -2409,11 +2410,18 @@ class _Run:
                 why = self.log(f"Refused agent {a.name}: {what}", "the budget limits and budget_check passed, then "
                                "127.0.0.1 was asked for a free port", "Nothing was started.")
                 return self.result(2, [f"Refused: {what}, so agent {a.name} was not started (exit 2)."], why)
-        run = secrets.token_hex(8)
-        why = self._budget_log(budget.reserve_text(run, a.name, a.platform, f.need),
-                               f"the limits per_day, per_agent_per_day and per_platform_per_day fit; rule "
-                               f"{decision.rule_id or '(none)'} gave Yes for budget_check",
-                               "Nothing is spent until the agent runs; the rest is released when the run is settled.")
+        run = logbook.supervised_run(root)  # the supervisor's id, unless a reservation has it already (a run inside a run)
+        if run is None or run in led.reserves:
+            run = secrets.token_hex(8)
+        why, late = self._reserve_entry(u, run, day, cap_uu, decision.rule_id)
+        if late is not None:  # another run reserved the room between the check above and this write
+            if receiver is not None:
+                receiver.stop()
+            trouble.report(root, "budget_race", self.clock())
+            text = budget.refused_text(a.name, late)
+            why = self.log(text, "the limits fitted, then another run reserved the room before this one was written",
+                           "Nothing was started.")
+            return self.result(3, [f"{text}. {not_started} (exit 3) See umwayi budget status."], why)
         if why is not None:
             if receiver is not None:
                 receiver.stop()
@@ -2422,9 +2430,34 @@ class _Run:
         self.budget = {"run": run, "micros": f.need, "units": u, "receiver": receiver}
         return None
 
-    def _log_change(self, change: str) -> str | None:
-        e = budget.change_entry(self.clock(), change)
-        return self._budget_log(e.added, e.checked, e.not_done)
+    def _log_change(self, u) -> str | None:
+        """The units.yaml change entry, read and written in one step, so two runs write it once."""
+        try:
+            with budget.one_step(self.root):
+                change = budget.pending_change(u, budget.read_ledger(self.root))
+                if change is None:
+                    return None
+                e = budget.change_entry(self.clock(), change)
+                return self._budget_log(e.added, e.checked, e.not_done)
+        except UmwayiError as e:
+            return str(e).rstrip(". ")
+
+    def _reserve_entry(self, u, run: str, day: str, cap_uu, rule_id) -> tuple:
+        """The limits are checked again and the reserve entry is written in one step (budget.one_step), so two runs
+        cannot both take the same room. (why it could not be written or None, the Fit that no longer fits or None)."""
+        a = self.agent
+        try:
+            with budget.one_step(self.root):
+                f = budget.fit(budget.read_ledger(self.root), u, a.name, a.platform, day, cap_uu)
+                if not f.ok:
+                    return None, f
+                return self._budget_log(
+                    budget.reserve_text(run, a.name, a.platform, f.need),
+                    f"the limits per_day, per_agent_per_day and per_platform_per_day fit; rule "
+                    f"{rule_id or '(none)'} gave Yes for budget_check",
+                    "Nothing is spent until the agent runs; the rest is released when the run is settled."), None
+        except UmwayiError as e:
+            return str(e).rstrip(". "), None
 
     def _ask_budget(self, need_uu: int) -> str:
         title = f"Spend up to {need_uu} UU on agent {self.agent.name}?"
