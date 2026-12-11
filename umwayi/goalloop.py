@@ -37,6 +37,12 @@ publish or a repair is going). When `main` moved, here or before an earlier star
 ends with `RESTART`; `goal.loop` then names the command that starts it again, on the new code. A `main` that cannot be
 fast-forwarded is only said in a line.
 
+(G-0256, queue rows Q-0187 and Q-0202) Before step 5, a failed task that has fix tries left gets one by itself
+(`_retry_failed`: the same `goal fix G T --run` the owner would type), one in a pass. After the third failed try the
+task needs the owner (`fix_cap`), as before. A try that could not start is not asked for again in the same run of the
+loop, and the failed task then ends the loop as before. (Q-0201) Before a wait the loop says one list of what waits for
+the owner, each with its command, again only when the list changed (`waiting_for_owner`).
+
 (G-0256) SIGUSR1 asks the loop to end after the work in hand: the pass that is going ends as it would (a running task
 reaches its own end), the halt check of the next pass or of the next second of a wait then ends the loop with 0 and one
 line. A starter outside the goal system uses it so that its time limit cuts no task in the middle.
@@ -403,6 +409,38 @@ def _bring_up(ctx, st, at):
             ctx.say(f"Main merge: pull request #{number} conflicts with main, but nothing was published ({word}).")
 
 
+def _retry_failed(ctx, goal, st):
+    """G-0256 (queue rows Q-0187 and Q-0202): a failed task gets a fix try by itself, on its own branch, while it has
+    tries left (`goalfix.MAX_TRIES`). One try in a pass, and one for each count of failed tries in a run of the loop, so
+    a try that could not start is not asked for again and again. It is the same `goal fix G T --run` the owner would
+    type, with its rules, budget and locks. True when a try was asked for."""
+    from umwayi import goalfix
+    try:
+        goals = [goal] if goal != ALL else [g for g in gs.list_goals(ctx.root)]
+        for g in goals:
+            kept = _tasks_of_open_goal(ctx, g)
+            for t in kept or ():
+                if t["state"] != "failed":
+                    continue
+                failed = goalfix.failed_tries(gl._events(ctx, g, t["id"])[0])
+                key = ("retry", g, t["id"], failed)
+                if failed >= goalfix.MAX_TRIES or key in st.held:
+                    continue
+                st.held.add(key)
+                ctx.say(f"Loop: goal {g} task {t['id']} failed. Fix try {failed + 1} of {goalfix.MAX_TRIES} starts by itself, "
+                        "on the task's own branch.")
+                try:
+                    gl.fix_run(ctx, g, t["id"])
+                except (gl.AskFirst, gl.Refused, UsageError) as e:
+                    st.note(ctx, f"Loop: the fix try of goal {g} task {t['id']} did not start. {e}")
+                return True
+    except gs.RecordFailed:
+        raise
+    except UmwayiError:
+        st.note(ctx, "Loop: a failed task could not be read, so no fix try starts by itself.")
+    return False
+
+
 def _end(ctx, goal):
     """Step 5: None, or (exit code, line) when the loop has nothing more to do for this goal."""
     try:
@@ -611,6 +649,8 @@ def _pass(ctx, goal, st):
     _adopt(ctx, st)
     _publish(ctx, st, every)
     _conflict(ctx, st)
+    if _retry_failed(ctx, goal, st):  # G-0256: a failed task with tries left is worked again before anything ends the loop
+        return None  # the next pass looks again at once: another try, a publish, or the end check
     go_on, code, halted = _may_start(ctx, goal, st)
     if not go_on:
         return code
@@ -660,6 +700,46 @@ def _pass(ctx, goal, st):
     st.idle = o.word in ("waiting", "all_merged")  # a run that started nothing waits; a task that reached review goes on at once
     _keep_ready(ctx, goal, st)  # after the run, so a task that just failed or needs you starts no planning
     return None
+
+
+def waiting_for_owner(ctx):
+    """G-0256 (queue row Q-0201): everything that waits for the owner, in one list, each with its command. Ids and fixed
+    words only. A record that cannot be read is one line that says so."""
+    lines = []
+    try:
+        if kill.stopped(kill.state(ctx.root)):
+            lines.append("the kill switch is on: umwayi kill off")
+        for goal in gs.list_goals(ctx.root):
+            g = gs.read_goal(ctx.root, goal)
+            if g["stopped"]:
+                continue
+            if g["plan"] is not None and not g["approved"] and not g["refused"]:
+                lines.append(f"the plan of goal {goal}: umwayi goal show {goal}, then umwayi goal approve {goal} ...")
+            if not g["approved"]:
+                continue
+            for task in gs.list_tasks(ctx.root, goal):
+                t = gs.read_task(ctx.root, goal, task)
+                if t["dropped"]:
+                    continue
+                if t["state"] == "needs owner":
+                    lines.append(f"goal {goal} task {task} needs you ({t['reason']}): umwayi goal answer {goal} {task} yes|no")
+                elif t["state"] == "in review":
+                    number = goalpr.own_number(ctx.root, goal, task)
+                    lines.append(f"goal {goal} task {task} is in review: merge pull request #{number}" if number
+                                 else f"goal {goal} task {task} is in review and not published yet")
+                elif t["state"] in ("failed", "stopped"):
+                    lines.append(f"goal {goal} task {task} is {t['state']} ({t['reason']}): umwayi goal report {goal}")
+    except (UmwayiError, OSError, KeyError, TypeError):
+        lines.append("a goal record cannot be read: umwayi goal status")
+    return lines
+
+
+def _say_waiting(ctx, st):
+    """Before a wait: the list of what waits for the owner, said again only when it changed since the last time."""
+    lines = tuple(waiting_for_owner(ctx))
+    if lines and lines != getattr(st, "waiting", None):
+        ctx.say(f"Owner list ({len(lines)}):", *[f"  {n}. {line}" for n, line in enumerate(lines, 1)])
+    st.waiting = lines
 
 
 def _restart_due(ctx, st):
@@ -714,6 +794,7 @@ def _run_loop(ctx, goal, wait_s, max_passes, sleep):
             if max_passes is not None and passes >= max_passes:
                 return OK
             if st.idle:
+                _say_waiting(pctx, st)
                 code = _wait(pctx, goal, wait_s, sleep)
                 if code is not None:
                     return code

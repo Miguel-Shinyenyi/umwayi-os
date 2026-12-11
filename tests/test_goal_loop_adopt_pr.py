@@ -103,7 +103,8 @@ class RecordTests(Case):
         self.assertNotIn("\n", self.said()[0])
         self.assertIn(f"#{PR}", self.said()[0])
         self.assertIn(f"goal {self.goal} task {T1}", self.said()[0])
-        named = [s for s in self.out + self.err if f"#{PR}" in str(s) and not str(s).startswith("CI waits:")]  # G-0133
+        named = [s for s in self.out + self.err if f"#{PR}" in str(s)
+                 and not str(s).startswith(("CI waits:", "  "))]  # G-0133 lines, and the owner list of G-0256 (Q-0201)
         self.assertEqual(len(named), 1, self.out)
         self.assertEqual(len(self.records()), 1)
 

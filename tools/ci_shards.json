@@ -504,6 +504,10 @@
    "seconds": 19.5,
    "shard": 3
   },
+  "tests/goal/test_loop_retries_failed.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/goal/test_loop_says_why.py": {
    "seconds": 19.5,
    "shard": 1

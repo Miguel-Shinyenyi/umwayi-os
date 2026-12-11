@@ -98,6 +98,19 @@ A `main` that you move by hand (a `git pull` in the root) does not restart the l
 
 The loop itself still starts no process. The starter is outside the goal system: [`deploy/driver.py`](modal-deploy.md#projects-that-run-by-themselves-g-0256) starts the loop, starts it again after the [restart exit](#the-loop-asks-to-be-started-again-g-0135) and sends the drain before its time is up. Test: `tests/goal/test_loop_drain.py`.
 
+### A failed task is worked again by itself (G-0256)
+
+A failed task no longer halts its goal at once (queue rows Q-0187 and Q-0202). While it has fix tries left, the loop gives it one by itself, before the end check of the pass: the same `goal fix G T --run` the owner would type, on the task's own branch, under the same rules, budget and locks.
+
+- **One try in a pass,** then the next pass looks again: another try, a publish of a try that passed, or the end check.
+- **The cap is the same:** after the third failed try the task needs the owner (`fix_cap`) with one queue row.
+- **A try that could not start** (the run lock, a rule, the budget) is said in one line and not asked for again in that run of the loop. The failed task then ends the loop with exit 2, as before.
+- **Not retried:** a stopped task. A lost task [goes on by itself](#a-task-whose-supervisor-ended-goes-on-g-0256) in another way.
+
+**One list of what waits for the owner** (queue row Q-0201). Before a wait the loop says `Owner list (N):` and one numbered line for each thing that waits, each with its command: the kill switch, a plan to approve, a task that needs an answer, a task in review with its pull request number, a failed or stopped task. It says the list again only when it changed. `goalloop.waiting_for_owner` builds it from ids and fixed words.
+
+Test: `tests/goal/test_loop_retries_failed.py`.
+
 ### A task whose supervisor ended goes on (G-0256)
 
 A supervisor can end in the middle of a task: a container that ends, a computer that sleeps, a kill. The task file then still says `running`. The next goal command that writes finds it (`goalstate.mark_lost`): a task is lost when it is `running` and the lock of that task is free.
@@ -398,6 +411,7 @@ Newest first. Each row names where it was decided.
 | 2026-12-11 | `goal loop` publishes a passed fix try under `goal.repair.lock`, also beside a running builder of another task ([CI of the published pull request](#ci-of-the-published-pull-request-g-0077)). | G-0116 T-01: a long builder run held the run lock, so a passed fix waited for it. |
 | 2026-12-11 | `goal start` takes the plan lock (`.umwayi/goal.plan.lock`), not the run lock, and holds the goal lock only for each record write, so a task run and a planning run may go at once ([The supervisor](#the-supervisor-built-w97)). `agent run` still lets one helper of a root run at a time. | G-0120 T-01: a planning run and a task run refused each other. |
 | 2026-12-11 | One open pull request of umwayi-os (a head branch under `umwayi/`) and one from outside may be open at once. Only the former holds the publish slot. | The owner: move faster, and see how soon the loop repairs a conflict that an outside merge makes. |
+| 2026-12-12 | `goal loop` gives a failed task a fix try by itself within the cap of three, and says one list of what waits for the owner ([A failed task is worked again by itself](#a-failed-task-is-worked-again-by-itself-g-0256)). | Dropped work must return to work without a reminder, and the owner should not have to ask what waits (owner, queue rows Q-0187, Q-0201, Q-0202). |
 | 2026-12-11 | A task whose supervisor ended goes back to `queued` and goes on from its kept work, and two task runs of different tasks go at once under a lock per task ([Two task runs at once](#two-task-runs-at-once-g-0256)). | One build at a time and a lost task that waits for a person do not fit a system that runs by itself (owner, G-0256). |
 | 2026-12-11 | `SIGUSR1` ends `goal loop` after the work in hand, and a task whose supervisor ended gets an open task row ([The loop ends after the work in hand](#the-loop-ends-after-the-work-in-hand-g-0256)). | A starter with a time limit must be able to end the loop without cutting a task, and lost work must return to the queue (owner, G-0256). |
 | 2026-12-11 | A helper that stops at its usage limit is paused and started again, at most 8 times, and no try is counted ([A helper at its usage limit](#a-helper-at-its-usage-limit-g-0256)). | A spent allowance says nothing about the work. Three such exits would have stopped a task for a reason outside the code (owner, G-0256). |
