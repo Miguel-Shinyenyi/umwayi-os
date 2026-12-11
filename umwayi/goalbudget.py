@@ -21,29 +21,40 @@ def run_ids(ledger):
     return frozenset(ledger.reserves)
 
 
-def spent_micros(before, ledger, agent):
-    """Micros of the runs of `agent` that appear in `ledger` and not in `before`: the settle if there is one, else the
-    full reservation."""
+def _window(before, ledger, agent, run):
+    """The run ids to count (W9.R15.2): `run`, the child's own id, when the ledger holds its reservation. When it does
+    not, or no id is given, every run of `agent` that appeared in the window: that over-counts, and nothing is lost."""
+    new = [i for i, r in ledger.reserves.items() if i not in before and r.agent == agent]
+    return [run] if run in new else new
+
+
+def own_before(before, ledger, agent, run):
+    """`before` widened to every other reservation when the child's own run is in the window, so the counting calls
+    below see only that run. Unchanged when it is not."""
+    own = _window(before, ledger, agent, run)
+    return frozenset(before) | (frozenset(ledger.reserves) - frozenset(own))
+
+
+def spent_micros(before, ledger, agent, run=None):
+    """Micros of the child's run (see `_window`): the settle if there is one, else the full reservation."""
     total = 0
-    for run, r in ledger.reserves.items():
-        if run in before or r.agent != agent:
-            continue
-        s = ledger.settles.get(run)
+    for i in _window(before, ledger, agent, run):
+        r, s = ledger.reserves[i], ledger.settles.get(i)
         total += s.micros if s is not None else r.micros
     return total
 
 
-def window_measured(before, ledger, agent):
-    """True when every run of `agent` in the window was settled with a `measured` reading (W54: only those count as
+def window_measured(before, ledger, agent, run=None):
+    """True when every run that is counted (see `_window`) was settled with a `measured` reading (W54: only those count as
     history). A run with no settle, or a declared or unknown settle, makes it False. No run at all is False too."""
-    runs = [run for run, r in ledger.reserves.items() if run not in before and r.agent == agent]
+    runs = _window(before, ledger, agent, run)
     if not runs:
         return False
-    return all(ledger.settles.get(run) is not None and ledger.settles[run].tag == units.MEASURED for run in runs)
+    return all(ledger.settles.get(i) is not None and ledger.settles[i].tag == units.MEASURED for i in runs)
 
 
-def spent_uu(before, ledger, agent):
-    return units.uu(spent_micros(before, ledger, agent))
+def spent_uu(before, ledger, agent, run=None):
+    return units.uu(spent_micros(before, ledger, agent, run))
 
 
 def day_left_uu(ledger, u, agent, platform, day):

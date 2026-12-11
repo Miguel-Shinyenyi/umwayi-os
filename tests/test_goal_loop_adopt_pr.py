@@ -103,7 +103,8 @@ class RecordTests(Case):
         self.assertNotIn("\n", self.said()[0])
         self.assertIn(f"#{PR}", self.said()[0])
         self.assertIn(f"goal {self.goal} task {T1}", self.said()[0])
-        self.assertEqual(len([s for s in self.out + self.err if f"#{PR}" in str(s)]), 1, self.out)
+        named = [s for s in self.out + self.err if f"#{PR}" in str(s) and not str(s).startswith("CI waits:")]  # G-0133
+        self.assertEqual(len(named), 1, self.out)
         self.assertEqual(len(self.records()), 1)
 
     def test_recording_opens_pushes_merges_and_marks_ready_nothing(self):

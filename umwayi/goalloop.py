@@ -23,11 +23,13 @@ The loop repeats passes until it is stopped. Each pass does these steps, in this
      note a flake, or start a fix try on that task's branch. (G-0090) When a fix try passed and the pull request does
      not have its tip yet, `goal.publish` pushes it there first, once for that tip. After either, steps 1, 5 and 6 are
      looked at again and the pass goes on;
-  8. run the next runnable task: the same pick, budget check and run as the refill of `goal run`, when no task beyond the
-     open pull request is ready. Before it starts (G-0084, `umwayi/goalsync.py`) the root's clean `main` is
-     fast-forwarded to a freshly fetched `origin/main`, or one line says why not; after a move the guard runs again.
+  8. run the next runnable task: the same pick, budget check and run as the refill of `goal run`, when at most one
+     finished task (in review, with no draft pull request) waits to be published, counted over every goal that is not
+     stopped. So two waiting tasks stop new starts, and one line says so. A logbook view that cannot be read stops new
+     starts too. Before the task starts (G-0084, `umwayi/goalsync.py`) the root's clean `main` is fast-forwarded to a
+     freshly fetched `origin/main`, or one line says why not; after a move the guard runs again.
 
-Waiting happens only for the owner: for an answer at a gate, or for a merge while a task in review is ready and unpublished.
+Waiting happens only for the owner: for an answer at a gate, or for a merge while no task may start.
 A wait is `wait_s` seconds, in slices of one second that look for a stop, so a stop or the kill switch ends the loop within
 one second of the wait and within the next pass otherwise. Nothing is slept between two passes that did work.
 
@@ -63,6 +65,7 @@ ALL = "all"  # the one word that stands for every approved goal that is not stop
 DEFAULT_WAIT_S = 60
 MAX_WAIT_S = 3600
 REPAIR_S = 120  # G-0114: the longest one repair try of a pull request may take
+MAX_WAITING = 1  # G-0132: the most finished, unpublished tasks beside which a new task still starts
 
 
 def check_wait(wait_s):
@@ -79,6 +82,7 @@ class _State:
     def __init__(self):
         self.skipped = set()
         self.held = set()  # G-0077, G-0081: reruns and CI fix tries refused and main merges tried, not again in this loop
+        self.said = set()  # G-0133: (cause, pull request, head) of the CI and main merge lines already said (`goalci.once`)
         self.prev = []
         self.now = []
         self.idle = False
@@ -136,11 +140,12 @@ def _observe(ctx):
 
 
 def _unpublished(ctx):
-    """(goal, task), in order, of each task in review with no draft pull request in the logbook (a goal that is stopped is left out)."""
+    """(goal, task), in order, of each task in review with no draft pull request in the logbook (a goal that is stopped is left
+    out), or None when the logbook view cannot be read."""
     try:
         views = gs.view(ctx.root)
     except UmwayiError:
-        return []
+        return None
     found = []
     for goal in sorted(views):
         view = views[goal]
@@ -252,52 +257,95 @@ def _repair_locks(ctx, goal, task):
 
 
 def _conflict(ctx, st):
-    """Step 4, second part (G-0081): bring the one open published pull request up to date when GitHub says it conflicts."""
+    """Step 4, second part (G-0081): bring the one open published pull request up to date when GitHub says it conflicts.
+    (G-0133) Every early return that stops work on a pull request says its cause once for each cause and head."""
+    at = [None, None]  # the pull request and head being looked at, once known
     try:
-        _bring_up(ctx, st)
+        _bring_up(ctx, st, at)
     except gs.GoalLockBusy:
-        st.note(ctx, "Main merge waits: a goal run or another goal command holds a goal lock.")
+        goalci.once(ctx.say, st.said, "main_lock", *at,
+                    "Main merge waits: a goal run or another goal command holds a goal lock.")
     except (UmwayiError, OSError):
-        st.note(ctx, "Main merge waits: a record could not be written or read, so nothing more was done.")
+        goalci.once(ctx.say, st.said, "main_record", *at,
+                    "Main merge waits: a record could not be written or read, so nothing more was done.")
 
 
-def _bring_up(ctx, st):
+def _bring_up(ctx, st, at):
+    def why(cause, line, number=None, head=None):
+        goalci.once(ctx.say, st.said, cause, number, head, line)
+
     if kill.stopped(kill.state(ctx.root)):
+        mine = goalci._published(ctx)
+        if mine:
+            why("main_kill", f"Main merge waits: the kill switch is on or cannot be read, so nothing is done for pull request "
+                             f"{goalci.numbers(mine)}.", goalci.numbers(mine))
         return
     repo = goalpush.origin_repo(ctx.root)
-    mine = goalci._published(ctx) if repo else []  # the logbook only: with none, GitHub is asked nothing
+    mine = goalci._published(ctx)  # the logbook only: with none, GitHub is asked nothing
     if not mine:
         return
+    published = goalci.numbers(mine)
+    if not repo:
+        why("main_origin", f"Main merge waits: origin is not one GitHub repo, so pull request {published} is not looked at.",
+            published)
+        return
     open_now = goalpr.open_numbers(repo)
-    mine = [m for m in mine if m[2] in (open_now or ())]
+    if open_now is None:
+        why("main_list", f"Main merge waits: the open pull requests of {repo} could not be read.", published)
+        return
+    mine = [m for m in mine if m[2] in open_now]
+    if not mine:
+        why("main_not_open", f"Main merge waits: pull request {published} of a task in review is not open on {repo}.", published)
+        return
     if len(mine) != 1:
+        why("main_two", f"Main merge waits: more than one published pull request is open ({goalci.numbers(mine)}), so main is "
+                        "merged into none.", goalci.numbers(mine))
         return
     goal, task, number, branch = mine[0]
-    head = goalpr.conflicting_head(repo, number, branch)
-    if head is None:
+    at[0] = number
+    answer, head = goalpr.merge_answer(repo, number, branch)
+    at[1] = head
+    if answer == "mergeable":
+        return
+    if answer != "conflicting":
+        cause = {"unknown": "GitHub does not yet say whether it can be merged",
+                 "elsewhere": f"GitHub does not show it open on {branch}",
+                 "unreadable": "the answer of GitHub on whether it can be merged could not be read"}[answer]
+        why("main_" + answer, f"Main merge waits: pull request #{number}: {cause}.", number, head)
         return
     key = ("main", goal, task, head)
+    tried = f"Main merge: pull request #{number} already had its one try for this head, so it is not tried again."
     if key in st.held:
-        return  # this loop had its one try and said its one line
+        why("main_tried", tried, number, head)
+        return
     done = _merge_done(ctx, goal, task, head)
-    if done is None or done:
-        if done and "asked" in done:
-            st.note(ctx, f"Main merge: pull request #{number} still conflicts with main. It waits for you (see the queue).")
+    if done is None:
+        why("main_events", f"Main merge waits: the event log of goal {goal} task {task} cannot be read.", number, head)
+        return
+    if done:
+        why("main_tried", f"Main merge: pull request #{number} still conflicts with main. It waits for you (see the queue)."
+            if "asked" in done else tried, number, head)
         return
     gh = shutil.which("gh")
     runs = goalci.read_runs(gh, repo, head)
-    if runs is None or any(r["status"] != "completed" for r in runs):
-        st.note(ctx, f"Main merge waits: a CI run of pull request #{number} is going or cannot be read.")
+    if runs is None:
+        why("main_runs", f"Main merge waits: the CI runs of pull request #{number} could not be read.", number, head)
+        return
+    if any(r["status"] != "completed" for r in runs):
+        why("main_going", f"Main merge waits: a CI run of pull request #{number} is not finished.", number, head)
         return
     with _repair_locks(ctx, goal, task):
-        if _merge_done(ctx, goal, task, head) != []:
-            return  # another loop dealt with this head before the lock was ours
+        if _merge_done(ctx, goal, task, head) != []:  # another loop was there before the lock was ours
+            why("main_taken", f"Main merge: the record of pull request #{number} changed before this loop could try it, so "
+                              "nothing was done.", number, head)
+            return
         st.held.add(key)  # one try for this head, however it ends
         sleep = ctx.env().sleep
         with gr.time_limit(REPAIR_S):
             word = goalpush.merge_open(ctx.root, goal, task, repo, head, when=ctx.when)
             if word not in (goalpush.PUSHED, "unrecorded", "kill") and gr.time_left() == 0:
                 word = "timeout"
+        st.said.add(("main_tried", number, head))  # each line below names how the try ended, so a later pass adds none
         if word == "timeout":
             ctx.warn(f"Main merge: the repair try of pull request #{number} was cut off after {REPAIR_S} seconds. Nothing "
                      "was published and this loop does not try it again.")
@@ -312,7 +360,7 @@ def _bring_up(ctx, st):
             ctx.warn(f"{rules.ASK}: pull request #{number} conflicts with main ({word}). Nothing was published. "
                      f"See {row.id} in the queue.")
         else:
-            st.note(ctx, f"Main merge: pull request #{number} conflicts with main, but nothing was published ({word}).")
+            ctx.say(f"Main merge: pull request #{number} conflicts with main, but nothing was published ({word}).")
 
 
 def _end(ctx, goal):
@@ -447,7 +495,7 @@ def _pass(ctx, goal, st):
     go_on, code, halted = _may_start(ctx, goal, st)
     if not go_on:
         return code
-    worked = goalci.step(ctx, lambda line: st.note(ctx, line), st.held, repair_s=REPAIR_S)
+    worked = goalci.step(ctx, ctx.say, st.held, repair_s=REPAIR_S, said=st.said)  # `once` stops repeats, not `st.note`
     if worked:  # a fix try or its publish ran: look again at what may stop a start, then go on
         halt = _halt(ctx, goal)
         if halt:
@@ -456,9 +504,15 @@ def _pass(ctx, goal, st):
         go_on, code, halted = _may_start(ctx, goal, st)
         if not go_on:
             return code
-    if gl._ready_count(ctx) >= 1:
+    waiting = _unpublished(ctx)  # not gl._ready_count: that is the stricter gate of `goal run`
+    if waiting is None or len(waiting) > MAX_WAITING:
         st.idle = not worked
-        st.note(ctx, "Loop: a task in review is ready and not published. Nothing more starts until it is published and merged.")
+        if waiting is None:
+            st.note(ctx, "Loop: the logbook view cannot be read, so no task starts.")
+        else:
+            names = ", ".join(f"goal {g} task {t}" for g, t in waiting)
+            st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task starts while two "
+                         "or more wait.")
         return None
     pick = gl._next_runnable(ctx, None if every else goal, st.skipped, halted)
     if pick is None:

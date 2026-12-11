@@ -993,7 +993,7 @@ A builder that rewrites a file back and forth counts as making progress, until t
 
 ### 218. Cost is attributed by a window of the ledger
 
-The supervisor records the run ids in the budget ledger before a run and after it, and counts the runs of that agent that appeared in between. A run of the same agent that another process started in the same window (a scheduled job) is counted in the task. That over-counts, so the cap is smaller, never larger.
+The supervisor gives each child a run id and counts that run. When the ledger holds no reservation under the id, it counts the runs of that agent that appeared between its two readings, so a run of the same agent that another process started in that window (a scheduled job) is counted in the task. That over-counts, so the cap is smaller, never larger.
 
 ### 219. A deadline is enforced when a command next runs
 

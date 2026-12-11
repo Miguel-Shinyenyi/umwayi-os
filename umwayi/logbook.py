@@ -94,6 +94,34 @@ CHAIN_PREFIX = "- Chain: "
 _ANCHOR = re.compile(r"([1-9][0-9]{0,9}):([0-9a-f]{64})")
 
 
+# The run id the goal supervisor gives the `umwayi agent run` it starts, as "ID:ROOT" in this variable. That child uses the id
+# for its budget reservation, and every `umwayi check` and `agent run` entry written for that root with the variable in the
+# environment names it at its Checked line. An id for another root is not used.
+SUPERVISED_RUN = "UMWAYI_SUPERVISED_RUN"
+_SUPERVISED_VALUE = re.compile(r"([0-9a-f]{16}):(.+)", re.DOTALL)
+_SUPERVISED_MARK = re.compile(r"; supervised run: ([0-9a-f]{16})(?=;|$)")
+
+
+def supervised_value(root, run: str) -> str:
+    return f"{run}:{os.path.realpath(str(root))}"
+
+
+def supervised_run(root, environ=None) -> str | None:
+    """The run id the supervisor gave for `root`, or None (a hand run, another root, a value of another shape)."""
+    m = _SUPERVISED_VALUE.fullmatch((os.environ if environ is None else environ).get(SUPERVISED_RUN, ""))
+    return m.group(1) if m and m.group(2) == os.path.realpath(str(root)) else None
+
+
+def supervised_mark(run: str | None) -> str:
+    return f"; supervised run: {run}" if run else ""
+
+
+def supervised_run_of(checked: str) -> str | None:
+    """The one run id a Checked line names, or None when it names none or two different ones."""
+    found = set(_SUPERVISED_MARK.findall(checked or ""))
+    return found.pop() if len(found) == 1 else None
+
+
 @dataclass(frozen=True)
 class Entry:
     date: str  # YYYY-MM-DD

@@ -388,6 +388,8 @@ def build_parser() -> argparse.ArgumentParser:
                                        "workdir of agents.yaml; any other path is refused (64)")
     agr.add_argument("--scope-file", help="W9.16: the scope file of a goal task (with --workdir, Claude Code only); a file write "
                                           "outside it is No")
+    agr.add_argument("--run-id", help="16 hex digits that the goal supervisor gives one run: the budget reservation and this "
+                                      "run's logbook entries name it")
     agr.add_argument("--model", help="the model word to hand to the agent (Claude Code or Kiro)")
     agr.add_argument("--effort", help="the effort level to hand to the agent: low, medium, high, xhigh or max "
                                       "(Claude Code or Kiro)")
@@ -941,6 +943,11 @@ def _cmd_agent(args, out) -> int:
             if args.source not in (None, "-"):
                 raise UsageError("agent run: the only word allowed after the name is - (read the prompt from stdin)")
             prompt = agents.read_prompt(args.prompt, args.prompt_file, args.source == "-", sys.stdin.buffer)
+            if args.run_id is not None:
+                if not re.fullmatch(r"[0-9a-f]{16}", args.run_id):
+                    raise UsageError("agent run: --run-id must be 16 hex digits. Nothing was started.")
+                # this process and the hooks it starts name the id in their entries
+                os.environ[logbook.SUPERVISED_RUN] = logbook.supervised_value(args.root, args.run_id)
             return _cmd_helper(agents.run_agent(Path(args.root), args.name, prompt, _today, args.agents,
                                                 cap_uu=args.cap_uu, model=args.model, effort=args.effort,
                                                 workdir=args.workdir, scope_file=args.scope_file), out)
