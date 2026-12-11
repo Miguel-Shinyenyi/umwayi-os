@@ -202,7 +202,7 @@ The same gap adds one row only: while an open row with the same title exists, a 
 
 A planning run that cannot start leaves one open `decision` row, `Goal G-0007 could not start its planning run (WORD)`. A later planning run that starts closes it (`after_started` in `umwayi/goalrun.py`, `taskqueue.stale_start_rows`).
 
-- **When:** after the guide's run ends, if the guide started. How the run ends after that does not matter. A run that is refused before the guide starts closes nothing. That includes a refusal by `agent run` itself, after the supervisor started it (`helper_started`: a budget reservation of the guide, and no entry that says it was refused or did not start).
+- **When:** after the guide's run ends, if the guide started. How the run ends after that does not matter. A run that is refused before the guide starts closes nothing. That includes a refusal by `agent run` itself, after the supervisor started it (`helper_started`: a budget reservation of the guide, and no entry that says it was refused or did not start). Known limits names the cases this reads wrongly.
 - **Which rows:** every open `decision` row with exactly that title whose goal number is lower than the goal of this run. A task row, another title, a row of this or a later goal and a row that is not open stay as they are.
 - **How:** `taskqueue.close` with the run date, one row at a time, so the logbook holds one `queue close` entry for each row.
 - **Gates:** with the kill switch on, no row is closed. A queue file that cannot be read or written is said in one line and does not change the outcome of the planning run.
