@@ -826,7 +826,7 @@ def _pass(ctx, goal, st):
     if waiting is None or len(waiting) > MAX_WAITING:
         st.idle = not worked
         if waiting is None:
-            st.note(ctx, "Loop: the logbook view cannot be read, so no task starts.")
+            st.note(ctx, "Loop: the logbook view cannot be read (LOGBOOK.md or LOGBOOK.record: check it with umwayi logbook verify), so no task starts.")
         else:
             names = ", ".join(f"goal {g} task {t}" for g, t in waiting)
             st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task starts while two "

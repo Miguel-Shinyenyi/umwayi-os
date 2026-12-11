@@ -42,6 +42,19 @@ def pauses(root) -> int | None:
         return None
 
 
+def unmatched(root, day: str) -> tuple | None:
+    """(entries of `umwayi check` and `umwayi agent run` on `day` that name no supervised run, all of them), or None when
+    the logbook cannot be read. An entry with no run id counts against every run whose window holds it (known limit
+    397): this number says how often that happens."""
+    if not (Path(root) / "LOGBOOK.md").exists():
+        return 0, 0
+    try:
+        mine = [e for e in logbook.read_checked(root) if e.date == day and e.source in ("umwayi check", "umwayi agent run")]
+    except (UmwayiError, OSError):
+        return None
+    return sum(1 for e in mine if logbook.supervised_run_of(e.checked) is None), len(mine)
+
+
 def reasons(root, tasks) -> dict:
     """(goal, task) -> the reason word of its state, for the tasks that are not merged, queued or in review."""
     out = {}
@@ -79,6 +92,9 @@ def page(root, day: str, cap_uu: int | None = None) -> tuple:
                  + ". Modal's own charges are not counted here.")
     n = pauses(root)
     lines.append(f"Usage limit pauses seen: {'not known' if n is None else n}")
+    un = unmatched(root, day)
+    lines.append("Check and run entries on the day that name no run: "
+                 + ("not known" if un is None else f"{un[0]} of {un[1]}"))
     waiting = []
     if s.kill:
         waiting.append("the kill switch is on")

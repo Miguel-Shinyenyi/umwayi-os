@@ -119,6 +119,34 @@ class TaskPauseTests(PauseCase):
         self.assertEqual(self.children.started(), 1)
 
 
+class BudgetRaceTests(PauseCase):
+    """The guide's review point on pull request 357: a budget race is looked at again, not handed to the owner."""
+
+    RACE = "Refused agent claude-build: per_day. Agent claude-build was not started. (exit 3) See umwayi budget status."
+
+    def raced(self):
+        return {"steps": [{"print": self.RACE}, {"exit": 3}], "spend": None, "ledger": False}
+
+    def test_a_race_at_the_reservation_is_tried_again_and_the_task_goes_on(self):
+        goal = self.approved(1)
+        out = self.run_task(goal, "T-01", [self.raced()] + self.good_scripts())
+        self.assertEqual((out.exit, self.task_state(goal)), (0, ("in review", "checked")), self.out)
+        self.assertEqual(self.children.started(), 4)
+        self.assertTrue(any(line.startswith("Budget: another run took the room") for line in self.out))
+        self.assertEqual(self.pauses(), [])  # not a usage pause
+
+    def test_after_two_races_the_third_is_the_owners_as_before(self):
+        goal = self.approved(1)
+        out = self.run_task(goal, "T-01", [self.raced(), self.raced(), self.raced()] + self.good_scripts())
+        self.assertEqual((out.exit, self.task_state(goal)), (3, ("needs owner", "ask")))
+        self.assertEqual(self.children.started(), 3)
+
+    def test_an_exit_3_without_that_line_is_not_tried_again(self):
+        goal = self.approved(1)
+        out = self.run_task(goal, "T-01", [{"steps": [{"print": "Ask me first"}, {"exit": 3}], "spend": 1}] + self.good_scripts())
+        self.assertEqual((self.task_state(goal), self.children.started()), (("needs owner", "ask"), 1))
+
+
 class PlanPauseTests(cs.CmdCase):
     def test_a_guide_at_its_limit_is_started_again_and_the_plan_arrives(self):
         with mock.patch.object(usagepause, "PAUSE_S", 5):

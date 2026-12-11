@@ -39,6 +39,8 @@ class GoalTests(goalsupport.GoalCase):
         run = "a" * 16
         logbook.append(self.root, budget.entry(self.when, budget.reserve_text(run, "x", "claude-code", 70 * units.MICROS_PER_UU), "x", "x"))
         logbook.append(self.root, usagepause.entry(self.when, int(self.clock()), goal, "T-04", "builder", 1, 1800))
+        logbook.append(self.root, logbook.Entry(self.when, "umwayi check", "a check", "x" + logbook.supervised_mark(run), "x"))
+        logbook.append(self.root, logbook.Entry(self.when, "umwayi check", "a check by hand", "x", "x"))
         row = taskqueue.add(self.root, "decision", "Decide a thing", "Recommended: yes.", self.when)
         kill.turn_on(self.root, self.when)
         before = tree(self.root)
@@ -48,7 +50,8 @@ class GoalTests(goalsupport.GoalCase):
         self.assertIn("Tasks: merged 0, in review 0, running 0, queued 1, needs owner 1, failed 1, stopped 1 (of 4)", text)
         for line in (f"  {goal} T-01: failed (tests)", f"  {goal} T-02: stopped (supervisor)", f"  {goal} T-03: needs owner (ask)",
                      "Spent on " + self.when + ": 70 UU of a daily cap of 100 UU", "Usage limit pauses seen: 1",
-                     "the kill switch is on", row.id, "Modal's own charges are not counted here"):
+                     "the kill switch is on", row.id, "Modal's own charges are not counted here",
+                     "Check and run entries on the day that name no run: 1 of 2"):
             self.assertIn(line, text)
         self.assertEqual(tree(self.root), before)  # read only
 

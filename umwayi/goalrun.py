@@ -93,6 +93,11 @@ TAG_LIMITS = {"UMWAYI-PLAN": gp.MAX_PLAN_BYTES, "UMWAYI-RESULT": gp.MAX_RESULT_B
 
 _TIMEOUT_TEXT = re.compile(r"was stopped after its timeout of \d+ min")
 _BUDGET_TEXT = re.compile(r"was stopped: it passed its budget of \d+ UU")
+# G-0256 (the guide's review point on pull request 357): `agent run` refused at its reservation although the supervisor's own
+# budget step had just found room: another run took the room in between. The supervisor looks again in place of asking the owner.
+_RACE_TEXT = re.compile(r"was not started\. \(exit 3\) See umwayi budget status\.")
+RACE_TRIES = 2
+RACE_WAIT_S = 5
 
 
 # ----------------------------------------------------------------------------------------------- the run lock
@@ -1055,7 +1060,7 @@ class OutputReader(threading.Thread):
         self._lock = threading.Lock()
         self.queue = queue.Queue(maxsize=4096)
         self.line_count = self.byte_count = self.skipped = 0
-        self.saw_timeout = self.saw_budget = False
+        self.saw_timeout = self.saw_budget = self.saw_race = False
         self.usage = None  # G-0256: a usage limit line was printed: its reset time, or 0 when it named none
         self.done = threading.Event()
 
@@ -1068,6 +1073,8 @@ class OutputReader(threading.Thread):
             self.saw_timeout = True
         if _BUDGET_TEXT.search(text):
             self.saw_budget = True
+        if _RACE_TEXT.search(text):
+            self.saw_race = True
         limit = usagepause.seen(text)
         if limit is not None:
             self.usage = max(self.usage or 0, limit)
@@ -1793,10 +1800,25 @@ class _Run:
         """One helper run, and again after a pause each time the helper stopped at its usage limit (G-0256,
         `umwayi/usagepause.py`): at most MAX_PAUSES times. Each new start has its own budget step, cap and run id. A run
         with a finding of its own (a stop, a guard file, a lost broker, an unchecked call, over its cap) is not repeated."""
-        n = earlier = 0
+        n = earlier = races = 0
         while True:
             res = self.run_child_once(role, argv, prompt, fp_fn, cap, before, agent, nonce_tag)
             usage = getattr(res.reader, "usage", None)
+            if (res.code == 3 and res.why is None and getattr(res.reader, "saw_race", False) and races < RACE_TRIES
+                    and not (res.guard or res.broker_lost or res.unchecked)):
+                # a budget race: the budget step is asked again. With no room left it ends the task as it always did.
+                races += 1
+                self.say(f"Budget: another run took the room the {role} helper of goal {self.goal} was about to use. "
+                         f"Looking again ({races} of {RACE_TRIES}).")
+                for _ in range(RACE_WAIT_S):
+                    if self.env.stop.is_set() or kill.stopped(kill.state(self.root)):
+                        return res
+                    self.env.sleep(1)
+                cap, before = self.step_budget(role, agent, self.platform_of(agent))
+                argv = list(argv)
+                argv[argv.index("--cap-uu") + 1] = str(cap)
+                argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
+                continue
             if (n >= usagepause.MAX_PAUSES or not usagepause.paused(res.code, res.why, usage)
                     or res.guard or res.broker_lost or res.unchecked or res.over):
                 return dataclasses.replace(res, spent_uu=res.spent_uu + earlier) if earlier else res

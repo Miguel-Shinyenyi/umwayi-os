@@ -188,6 +188,8 @@ A helper whose account has no usage left prints a line that says so and exits wi
 - **It ends early** on the kill switch, a signal, a stop of the goal or the time limit of a repair try, each as for a running helper.
 - **At most 8 pauses** for one helper start. The next exit at the limit is an ordinary failed run.
 
+**A budget race is looked at again.** When `agent run` refuses at its reservation although the supervisor's budget step had just found room (another run took it in between, which two builds at once make likelier), the supervisor waits five seconds and runs its budget step again, at most twice. With room, the helper starts; with none, the task ends as it always did. Before, the first such race sent the task to `needs owner`.
+
 Which model a role uses is set where the role is named: `goal approve --model M --effort E` for the builder, `--tester-model` and `--tester-effort` for the tester, `goal start --guide-model` and `--guide-effort` for the guide and its check. So a costly model for the builder only is `--model` with a cheaper `--tester-model` and `--guide-model`.
 
 Test: `tests/goal/test_usage_pause.py`.
