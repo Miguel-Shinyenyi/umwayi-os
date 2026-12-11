@@ -97,11 +97,15 @@ _BUDGET_TEXT = re.compile(r"was stopped: it passed its budget of \d+ UU")
 
 
 @contextmanager
-def run_lock(root):
-    """G-0063: the one task run per root. A flock on `.umwayi/goal.run.lock`, held by `supervise` and by `run_fix_try`'s command for
+def run_lock(root, shared=False):
+    """G-0063: the task runs of a root. A flock on `.umwayi/goal.run.lock`, held by `supervise` and by `run_fix_try`'s command for
     the whole time their child may run. It is not the goal lock: that one is taken only around a record write, so `approve` and `answer`
-    work during a run. Held means `GoalLockBusy` (exit 3). Always taken before the goal lock, never the other way round."""
-    with _file_lock(root, RUN_LOCK_REL, "run lock", "another umwayi goal run holds the run lock"):
+    work during a run. Held means `GoalLockBusy` (exit 3). Always taken before the goal lock, never the other way round.
+
+    G-0256 (L-03), readers and writers: `supervise` takes it `shared`, and the lock of its one task alone (`goalstate.task_lock`),
+    so two task runs of different tasks go at once. Whoever needs the root to itself takes it alone, as before: a fix try, a
+    repair, the update of `main`, and every probe that asks whether any run is going (`run_free`)."""
+    with _file_lock(root, RUN_LOCK_REL, "run lock", "another umwayi goal run holds the run lock", shared):
         yield
 
 
@@ -142,8 +146,8 @@ def waited_goal_lock(root, sleep=time.sleep):
 
 
 @contextmanager
-def _file_lock(root, rel, name, busy):
-    """A flock on `rel`, not waited for."""
+def _file_lock(root, rel, name, busy, shared=False):
+    """A flock on `rel`, not waited for. `shared`: as a reader, beside other readers."""
     if fcntl is None:
         raise gs.GoalError("file locking is not available here, so nothing was done")
     gs._real_dir(Path(root) / ".umwayi", True)
@@ -154,7 +158,7 @@ def _file_lock(root, rel, name, busy):
         raise gs.GoalError(f"the {name} cannot be opened (is it a link or a folder?)") from None
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
         except OSError as e:
             if e.errno in gs._BUSY:
                 raise gs.GoalLockBusy(f"{busy} ({rel}). Nothing was done.") from None
@@ -1212,6 +1216,31 @@ def reviewed_base(root, goal, task, tip):
     return heads[-1] if heads else tip
 
 
+def lost_point(root, goal, task):
+    """G-0256: how a task goes on after its supervisor ended (`goalstate.mark_lost` put it back to `queued (resumed)`).
+    ("commit", BASE, the builder's commit, the worktree) when the builder had ended: no builder runs again. ("builder",
+    BASE, None, the worktree) when the builder was cut: it runs again in the worktree it left, with what it had
+    written. None when there is nothing to go on from (no worktree was made yet, or it cannot be trusted): the task then
+    starts as any other. Which helper was cut is read from the task's own event log. Reads only."""
+    try:
+        t = gs.read_task(root, goal, task)
+        branch, base = gp.branch_name(goal, task), t.get("base") or ""
+        if (t["state"], t["reason"]) != ("queued", "resumed") or not base:
+            return None
+        path = gg.verify_tree(root, GIT.worktree_path(root, goal, task))
+        if not gg.on_branch(root, path, branch):
+            return None
+        events = goallog.read(fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
+        roles = [e["data"].get("role") for e in events if e["kind"] == "started"]
+        head = GIT.head(root, path)
+        if (roles and roles[-1] != "builder" and not GIT.status(root, path) and head == GIT.branch_tip(root, branch)
+                and GIT.count_ahead(root, path, base) >= 1):
+            return "commit", base, head, path
+        return "builder", base, None, path
+    except (UmwayiError, ValueError, OSError, KeyError, TypeError):
+        return None
+
+
 def resume_point(root, goal, task):
     """G-0091: (BASE, the builder's commit, the worktree) when the work of a stale task can go on with no builder run,
     else None. All of these must hold: the task is queued by a yes; it last left `running` for `needs owner (stale)`, not
@@ -1562,6 +1591,10 @@ class _Run:
         G-0037 (stacked tasks): when an earlier task of the goal is in review, BASE is not `main` but the tip of the task
         branch of the latest earlier task in review, so the new task builds on work the owner has not merged yet. The
         scope check then counts only the files changed after that tip."""
+        kept = getattr(self, "kept_tree", None)
+        if kept is not None:  # G-0256: the builder goes on in the worktree it left; nothing is made, so nothing is checked
+            self.base = kept[0]
+            return
         self.base = self.check_start()
         stack_on = getattr(self, "stack_on", None)
         if stack_on:
@@ -1672,6 +1705,11 @@ class _Run:
                   facts=[("kill", {}), ("rules", {}), ("packet", {"h": self.t["sha256"][:8]}), ("lock", {}),
                          ("spent", {"a": str(self.spent_total()), "b": str(int(self.packet.budget_uu))})])
         self.t = gs.read_task(self.root, self.goal, self.task)
+        kept = getattr(self, "kept_tree", None)
+        if kept is not None:  # G-0256: the worktree of the run that was lost
+            self.worktree = kept[1]
+            self.step_gate(agent, self.worktree)
+            return
         self.make_worktree()
         path = self.worktree
         self.append_worktree_entry("made")
@@ -2038,10 +2076,17 @@ class _Run:
         A stale task whose commit is kept has no builder run (G-0091, `take_kept_work`)."""
         self.count_mark = logbook_mark(self.root)  # W78 5(g): the counts of this task start here
         kept = resume_point(self.root, self.goal, self.task)
-        if kept is None:
-            self.build()
-        else:
+        lost = None if kept is not None else lost_point(self.root, self.goal, self.task)
+        if kept is not None:
             self.take_kept_work(*kept)
+        elif lost is not None and lost[0] == "commit":  # G-0256: the builder had ended before the supervisor was lost
+            self.take_kept_work(*lost[1:])
+        else:
+            if lost is not None:
+                self.kept_tree = (lost[1], lost[3])
+                self.say(f"Goal {self.goal} task {self.task}: its supervisor ended while the builder ran. The builder "
+                         "goes on in the worktree it left.")
+            self.build()
         self.merge_main()
         self.tester_run()
         self.check_run()
@@ -3038,7 +3083,7 @@ def sweep_unused(env):
             if t["state"] in ("queued", "dropped", "plan", "merged") or not t.get("base"):
                 continue
             path = GIT.worktree_path(env.root, goal, task)
-            if not os.path.lexists(path):
+            if not os.path.lexists(path) or not gs.task_free(env.root, goal, task):  # G-0256: another run's fresh worktree stays
                 continue
             data = gs.events_path(env.root, goal, task)
             started = [ev for ev in (goallog.read(data.read_bytes())[0] if data.exists() else [])
@@ -3106,11 +3151,16 @@ def supervise(env, goal):
     lock is held only for the start steps below (the repair, the merge observation and the pick) and then let go; `run_task` takes
     it again for each of its own record writes and never holds it while a child runs, so `approve` and `answer` work during a run."""
     logbook.read_checked_chain(env.root)  # G-0120: before the run lock, whose file a refused run must not be the first to make
-    with run_lock(env.root):
+    with run_lock(env.root, shared=True):
         task = _pick_task(env, goal)
         if isinstance(task, Outcome):
             return task
-        return run_task(env, goal, task)
+        try:
+            with gs.task_lock(env.root, goal, task):  # G-0256 (L-03): one supervisor for this task; other tasks may run
+                return run_task(env, goal, task)
+        except gs.GoalLockBusy:  # another run picked the same task a moment earlier: nothing starts here
+            t = gs.read_task(env.root, goal, task)
+            return Outcome(EXIT_OF_STATE.get(t["state"], 2), t["state"], t["reason"], "waiting")
 
 
 def _pick_task(env, goal):
@@ -3122,8 +3172,8 @@ def _pick_task(env, goal):
         when, now = env.when(), env.now()
         gs.repair(env.root, when=when, now=now)
         gs.deny_expired(env.root, when=when, now=now)
-        lost = gs.mark_lost(env.root, when=when, now=now, holding=True)  # the run lock is ours: a running task has no supervisor
-        taskqueue.add_lost(env.root, lost, when)  # G-0256: the lost work returns to the queue as an open task row
+        lost = gs.mark_lost(env.root, when=when, now=now, holding=True)  # a running task whose own lock is free has no supervisor
+        taskqueue.add_lost(env.root, gs.stopped_of(env.root, lost), when)  # G-0256: a task that does not go on gets a row
         sweep_unused(env)
         if kill.stopped(kill.state(env.root)):
             kill_all(env)

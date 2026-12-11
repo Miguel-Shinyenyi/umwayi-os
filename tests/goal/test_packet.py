@@ -303,7 +303,7 @@ class StateTableTests(unittest.TestCase):
         self.assertEqual(set(gp.STATES), {"queued", "running", "in review", "needs owner", "merged", "failed", "stopped"})
         T = gp.TRANSITIONS
         self.assertEqual(set(T["queued"]), {"running", "needs owner", "stopped"})
-        self.assertEqual(set(T["running"]), {"in review", "failed", "needs owner", "stopped"})
+        self.assertEqual(set(T["running"]), {"in review", "failed", "needs owner", "stopped", "queued"})  # queued: G-0256, a lost task
         self.assertEqual(set(T["in review"]), {"merged"})
         self.assertEqual(set(T["needs owner"]), {"queued", "stopped"})
         for end in ("merged", "failed", "stopped"):

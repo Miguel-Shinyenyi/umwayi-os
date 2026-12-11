@@ -67,13 +67,30 @@ class LostTests(loop_tests.LoopCase):
     def rows(self):
         return [r.title for r in taskqueue.list_rows(self.root) if r.status == "open"]
 
-    def test_a_task_whose_supervisor_ended_is_stopped_and_gets_one_open_task_row(self):
+    def lose(self, goal, task="T-01"):
+        gs.change_state(self.root, goal, task, "running", "start", when=self.when, now=self.clock())  # and no supervisor
+
+    def test_a_task_whose_supervisor_ended_goes_back_to_the_queue_and_runs_again(self):
         goal = self.g_ready(2)
-        gs.change_state(self.root, goal, "T-01", "running", "start", when=self.when, now=self.clock())  # and no supervisor
+        self.lose(goal)
         self.assertEqual(self.dispatch(loop_tests.cs.ARGS["status"]()), 0, self.err)  # reading changes nothing
         self.assertEqual(self.states(goal)[0], "running")
+        self.loop(goal, passes=1, observe=False)
+        self.assertEqual(self.states(goal)[0], "in review")  # resumed, then run by the loop
+        self.assertEqual(self.started[0], (goal, "T-01"))
+        self.assertEqual(self.rows(), [])  # a task that goes on needs no row
+
+    def test_after_three_resumes_the_task_is_stopped_and_gets_one_open_task_row(self):
+        goal = self.g_ready(1)
+        for n in range(gs.MAX_RESUMES):
+            self.lose(goal)
+            self.assertEqual(gs.mark_lost(self.root, when=self.when, now=self.clock(), holding=True), [(goal, "T-01")])
+            t = gs.read_task(self.root, goal, "T-01")
+            self.assertEqual((t["state"], t["reason"]), ("queued", "resumed"), n)
+        self.lose(goal)
         self.loop(goal, passes=2, observe=False)
-        self.assertEqual(self.states(goal)[0], "stopped")
+        t = gs.read_task(self.root, goal, "T-01")
+        self.assertEqual((t["state"], t["reason"]), ("stopped", "supervisor"))
         title = taskqueue.gap_title(goal, "T-01", "lost")
         self.assertEqual(self.rows().count(title), 1)
         self.loop(goal, passes=2, observe=False)

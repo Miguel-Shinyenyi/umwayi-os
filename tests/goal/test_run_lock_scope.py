@@ -109,7 +109,9 @@ class DuringARunTests(RunLockScopeCase):
 
 
 class SecondRunTests(RunLockScopeCase):
-    def test_a_second_run_on_the_same_root_is_refused_with_exit_3_and_starts_no_child(self):
+    def test_a_second_run_of_the_same_goal_starts_no_child_while_the_first_is_going(self):
+        """G-0256 (L-03): the run lock no longer refuses a second run of the root. A second run of the same goal finds its
+        task running and starts nothing; two runs of different tasks are tests/goal/test_two_builds.py."""
         seen = {}
 
         def during():
@@ -121,8 +123,8 @@ class SecondRunTests(RunLockScopeCase):
         self.during_run(during)
         self.assertEqual(self.long_run(), 0, self.err)
         self.assertTrue(seen["alive"])
-        self.assertEqual(seen["same_goal"], 3)
-        self.assertEqual(seen["other_goal"], 3)
+        self.assertEqual(seen["same_goal"], 0)
+        self.assertIn(seen["other_goal"], (0, 3))
         self.assertEqual(seen["calls"], 1, "only the builder of the first run had started")
         self.assertEqual(self.side_spawns, [])
         self.assertEqual(self.task_state(self.goal), ("in review", "checked"))

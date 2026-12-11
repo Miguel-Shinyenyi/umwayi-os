@@ -98,6 +98,43 @@ A `main` that you move by hand (a `git pull` in the root) does not restart the l
 
 The loop itself still starts no process. The starter is outside the goal system: [`deploy/driver.py`](modal-deploy.md#projects-that-run-by-themselves-g-0256) starts the loop, starts it again after the [restart exit](#the-loop-asks-to-be-started-again-g-0135) and sends the drain before its time is up. Test: `tests/goal/test_loop_drain.py`.
 
+### A task whose supervisor ended goes on (G-0256)
+
+A supervisor can end in the middle of a task: a container that ends, a computer that sleeps, a kill. The task file then still says `running`. The next goal command that writes finds it (`goalstate.mark_lost`): a task is lost when it is `running` and the lock of that task is free.
+
+- **Back to the queue.** A lost task run goes to `queued` with the reason `resumed`, at most three times for one task. No queue row: nothing waits for you.
+- **Its next start goes on from the work that is kept** (`goalrun.lost_point`), read from the task's own event log and its worktree:
+  - the builder had ended (the tester or the check was cut): no builder runs again. The task goes on with the scope check, the merge of main, the tester and the check, as [a stale task with its commit](#a-stale-task-with-its-commit-g-0091) does;
+  - the builder was cut: the builder runs again in the worktree it left, with every file it had written, and the line `The builder goes on in the worktree it left.`;
+  - no worktree had been made yet, or it cannot be trusted: the task starts as any other.
+- **Not resumed:** a fix try, a task that was resumed three times, a task whose history cannot be read. These are `stopped (supervisor)` with one open `lost` task row, as before.
+- **Spend:** the run that was cut keeps its open reservation in the day's count until `umwayi budget settle-lost`. It is not in the task's own count.
+
+Test: `tests/goal/test_resume_lost.py`.
+
+### Two task runs at once (G-0256)
+
+Locks here work as readers and writers do in an operating system. Whoever only needs its own part takes the shared lock as a reader and its own part alone; whoever needs the whole root takes the lock alone.
+
+| Who | `.umwayi/goal.run.lock` | Its own lock |
+| --- | --- | --- |
+| `goal run` (the supervisor of a task) | reader | `.umwayi/task-GOAL-TASK.lock`, alone |
+| A fix try, a repair that needs the root, the update of `main`, `run_free` | alone | |
+| `goal start` (planning) | not taken | `.umwayi/goal.plan.lock`, alone |
+
+| Who | `.umwayi/run.lock` | Its own lock |
+| --- | --- | --- |
+| A helper that a goal supervisor started | reader | `.umwayi/work-HASH.lock` of its worktree, alone |
+| A job, a workflow, a chat, a plain `agent run`, `budget settle-lost` | alone | |
+
+- **So:** two tasks of two goals build at the same time on one root, and a planning run beside them. The tasks of one goal still run in plan order. A second run of the same task starts nothing and says it waits.
+- **Started by you:** one `goal loop` runs one task at a time. Two builds are two loops, for example `umwayi goal loop G-0007` and `umwayi goal loop G-0008` in two terminals.
+- **`main` is not moved under a helper:** the update of `main` takes the run lock alone and the plan lock, so it waits while any task run or planning run is going and says which.
+- **A fresh worktree of another run is not swept**, and a task is marked lost only when its own lock is free.
+- Every lock is a `flock`: the kernel frees it when its holder dies. None is ever waited for, and they are always taken in the same order (run lock, plan lock, task lock, goal lock), so two runs cannot wait for each other.
+
+Tests: `tests/goal/test_two_builds.py`, `tests/test_run_lock_shared.py`.
+
 ### A pull request with no publish record (G-0136)
 
 The loop records an open pull request of a task branch that has no publish record (`umwayi/goalloop.py`, `goalpr.record_found`). This covers a pull request that you opened by hand, and one that `gh` opened without reporting it. In each pass, before the publish step, the loop looks at every task in review, of a goal that is not stopped, that has no publish record. For its branch `umwayi/g-0007-t-02` it asks GitHub for the open pull requests (`gh pr list` only).
@@ -278,7 +315,7 @@ A limit that a task leaves behind is not left in a part file alone. The supervis
 - **`known_limit`: the task's known-limits part is there.** The scope check reads `docs-parts/known-limits/G-0007-T-02.md`; a part that parses always has a body, so a part that is there is a limit. The row is added when the task leaves `running` for `in review`, `failed`, `needs owner` or `stopped` after that check passed. A task that ends before the scope check has read the part (a builder that exits 2, no commit) adds nothing. A task with no limits part adds nothing.
 - **`fix_cap`: the third failed fix try.** When a fix try ends `failed` and it is the third failed try (`goalfix.MAX_TRIES`), the task goes to `needs owner` with the cause `fix_cap`, and the row is added in the same move. A try below the cap adds nothing. A task already at the cap is refused before any move and adds nothing.
 
-- **`lost` (G-0256): the task's supervisor ended while it ran** (a container that ended, a computer that slept). The next goal command that writes marks the task `stopped (supervisor)`, as before, and now adds the row (`taskqueue.add_lost`), so the work returns to the queue and is planned again. Its branch and worktree are kept.
+- **`lost` (G-0256): the task's supervisor ended while it ran, and the task cannot [go on by itself](#a-task-whose-supervisor-ended-goes-on-g-0256)** (a fix try, or a task that was resumed three times already). The task is `stopped (supervisor)` and the row is added (`taskqueue.add_lost`), so the work returns to the queue and is planned again. Its branch and worktree are kept.
 
 The row names the goal id, the task id and a fixed phrase, for example `Goal G-0007 task T-02 ended with a known limit` or `Goal G-0007 task T-02 hit fix_cap, three fix tries failed`. The recommendation column says which file or branch to read. Nothing a helper wrote, no diff and no log text reaches the row, because it is built from the two ids and fixed words only.
 
@@ -361,6 +398,7 @@ Newest first. Each row names where it was decided.
 | 2026-12-11 | `goal loop` publishes a passed fix try under `goal.repair.lock`, also beside a running builder of another task ([CI of the published pull request](#ci-of-the-published-pull-request-g-0077)). | G-0116 T-01: a long builder run held the run lock, so a passed fix waited for it. |
 | 2026-12-11 | `goal start` takes the plan lock (`.umwayi/goal.plan.lock`), not the run lock, and holds the goal lock only for each record write, so a task run and a planning run may go at once ([The supervisor](#the-supervisor-built-w97)). `agent run` still lets one helper of a root run at a time. | G-0120 T-01: a planning run and a task run refused each other. |
 | 2026-12-11 | One open pull request of umwayi-os (a head branch under `umwayi/`) and one from outside may be open at once. Only the former holds the publish slot. | The owner: move faster, and see how soon the loop repairs a conflict that an outside merge makes. |
+| 2026-12-11 | A task whose supervisor ended goes back to `queued` and goes on from its kept work, and two task runs of different tasks go at once under a lock per task ([Two task runs at once](#two-task-runs-at-once-g-0256)). | One build at a time and a lost task that waits for a person do not fit a system that runs by itself (owner, G-0256). |
 | 2026-12-11 | `SIGUSR1` ends `goal loop` after the work in hand, and a task whose supervisor ended gets an open task row ([The loop ends after the work in hand](#the-loop-ends-after-the-work-in-hand-g-0256)). | A starter with a time limit must be able to end the loop without cutting a task, and lost work must return to the queue (owner, G-0256). |
 | 2026-12-11 | A helper that stops at its usage limit is paused and started again, at most 8 times, and no try is counted ([A helper at its usage limit](#a-helper-at-its-usage-limit-g-0256)). | A spent allowance says nothing about the work. Three such exits would have stopped a task for a reason outside the code (owner, G-0256). |
 | 2026-12-11 | The worktree of a planning run is removed as soon as the plan is recorded. | Kept plan worktrees filled the cap of 8 and stopped every next plan with `worktree_cap`. |

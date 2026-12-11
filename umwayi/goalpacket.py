@@ -50,7 +50,7 @@ PROTECTED = (
 STATES = ("queued", "running", "in review", "needs owner", "merged", "failed", "stopped")
 TRANSITIONS = {
     "queued": ("running", "needs owner", "stopped"),
-    "running": ("in review", "failed", "needs owner", "stopped"),
+    "running": ("in review", "failed", "needs owner", "stopped", "queued"),  # queued: G-0256, a lost task goes on
     "in review": ("merged",),
     "needs owner": ("queued", "stopped"),
     "merged": (),
@@ -58,7 +58,7 @@ TRANSITIONS = {
     "stopped": (),
 }
 REASONS = {
-    "queued": ("approved", "answered"),
+    "queued": ("approved", "answered", "resumed"),
     "running": ("start",),
     "in review": ("checked",),
     "merged": ("observed", "declared"),
@@ -105,6 +105,8 @@ CAUSES = {
     "signal_received": ("stopped", "signal"),
     "deadline_passed": ("stopped", "unanswered"),
     "supervisor_lost": ("stopped", "supervisor"),
+    # G-0256: a task whose supervisor ended goes back to `queued` and goes on from its kept work (goalstate.mark_lost)
+    "supervisor_resumed": ("queued", "resumed"),
     # needs owner
     "rules_said_ask": ("needs owner", "ask"),
     "budget_said_ask": ("needs owner", "ask"),

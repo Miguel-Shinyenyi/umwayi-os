@@ -55,7 +55,7 @@ class PauseCase(rs.RunCase):
         return [e.added for e in logbook.read_checked(self.root) if e.source == usagepause.SOURCE]
 
     def events(self, goal, task="T-01"):
-        return goallog.read(gs.events_path(self.root, goal, task))[0]
+        return goallog.read(gs.events_path(self.root, goal, task).read_bytes())[0]
 
 
 class TaskPauseTests(PauseCase):

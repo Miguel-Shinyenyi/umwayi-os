@@ -251,7 +251,7 @@ class LostTaskTests(PlanLockCase):
     def test_start_still_marks_a_running_task_lost_when_no_run_holds_the_run_lock(self):
         goal = self.running_task()
         self.assertEqual(self.start([plan_script()]), 0, self.err)
-        self.assertEqual(self.task_state(goal), ("stopped", "supervisor"))
+        self.assertEqual(self.task_state(goal), ("queued", "resumed"))  # G-0256: a lost task run goes on
 
 
 class MapTests(PlanLockCase):

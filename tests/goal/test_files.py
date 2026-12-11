@@ -166,7 +166,7 @@ class LostSupervisorTests(GoalCase):
         stopped = gs.mark_lost(self.root, when=self.when, now=self.clock())
         self.assertEqual(stopped, [(goal, "T-01")])
         t = gs.read_task(self.root, goal, "T-01")
-        self.assertEqual((t["state"], t["reason"]), ("stopped", "supervisor"))
+        self.assertEqual((t["state"], t["reason"]), ("queued", "resumed"))  # G-0256: a lost task run goes on
         self.assertEqual(gs.find_lost(self.root), [])
 
     def test_a_running_task_with_the_lock_held_is_not_lost(self):

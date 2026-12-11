@@ -1570,8 +1570,8 @@ class FailedWriteTests(StartCase):
             self.run_task(goal, "T-01", self.good_scripts())
         gs.mark_lost(self.root, when=self.when, now=self.clock(), holding=True)
         view = gs.view(self.root)[goal].tasks["T-01"]
-        self.assertEqual((view.state, view.reason), ("stopped", "supervisor"))
-        self.assertEqual(self.task_state(goal), ("stopped", "supervisor"))
+        self.assertEqual((view.state, view.reason), ("queued", "resumed"))  # G-0256: a lost task goes on
+        self.assertEqual(self.task_state(goal), ("queued", "resumed"))
 
 
 # ----------------------------------------------------------------------------------------------------- the owner merges (W9.R17)
@@ -1884,9 +1884,20 @@ class SuperviseTests(StartCase):
             with mock.patch.object(gs, "deny_expired", lambda *a, **k: []):
                 self.scenario_expired_approval_is_denied_before_anything()
 
-    def test_a_task_that_is_running_while_no_supervisor_holds_the_lock_is_stopped_as_lost(self):
+    def test_a_task_that_is_running_while_no_supervisor_holds_its_lock_goes_back_to_the_queue_and_runs(self):
         goal = self.approved(1)
         self.move(goal, "T-01", "running", "start")
+        self.make_env(self.good_scripts())
+        out = gr.supervise(self.env, goal)  # G-0256: found lost, put back to queued (resumed), then run by this supervisor
+        self.assertEqual(self.task_state(goal), ("in review", "checked"))
+        self.assertEqual(out.exit, 0)
+        self.assertIn("resumed", "\n".join(self.logbook_kinds()))
+
+    def test_a_lost_fix_try_is_still_stopped_as_lost(self):
+        goal = self.approved(1)
+        self.move(goal, "T-01", "running", "start")
+        self.move(goal, "T-01", "failed", "tests")
+        self.move(goal, "T-01", "running", "start", fix_try=True)
         self.make_env()
         out = gr.supervise(self.env, goal)
         self.assertEqual(self.task_state(goal), ("stopped", "supervisor"))
@@ -1993,8 +2004,13 @@ class LeftoverTests(StartCase):
         self.assertEqual(self.task_state(goal)[0], "running")
         self.make_env()
         gs.mark_lost(self.root, when=self.when, now=self.clock(), holding=True)
-        self.assertEqual(gr.sweep_unused(self.env), [(goal, "T-01")])
-        self.assertFalse(wt.exists())
+        # G-0256: the task goes back to the queue and its next start uses the worktree, so it is not swept
+        self.assertEqual(self.task_state(goal), ("queued", "resumed"))
+        self.assertEqual(gr.sweep_unused(self.env), [])
+        self.assertTrue(wt.exists())
+        self.assertEqual(gr.lost_point(self.root, goal, "T-01")[0], "builder")
+        out = self.run_task(goal, "T-01", self.good_scripts())
+        self.assertEqual((out.exit, self.task_state(goal)), (0, ("in review", "checked")), self.out)
         self.assertIn("umwayi/g-0001-t-01", rs.git(self.root, "branch", "--list"))
 
     def test_a_worktree_where_a_builder_started_is_never_swept(self):
