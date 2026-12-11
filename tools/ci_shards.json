@@ -584,6 +584,10 @@
    "seconds": 19.5,
    "shard": 1
   },
+  "tests/goal/test_review_points.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/goal/test_roles.py": {
    "seconds": 0.1,
    "shard": 1

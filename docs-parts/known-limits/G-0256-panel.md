@@ -9,4 +9,5 @@ number: 405
 - The never list is path patterns. A file that decides something and has an ordinary name is not caught by it.
 - The class of a pull request is read from its paths: a change that is all docs by path counts as docs whatever it says.
 - The veto is a file in the root or the kill switch. An owner who cannot reach the root in 30 minutes cannot stop a merge of a class they turned on.
-- A fix after two rejects is said in one line; the builder's fix try is not started by the panel.
+- A fix try after two rejects is given the task's own fix packet. The judges' codes are in the line the step prints, not in the builder's prompt.
+- The draw is not read by `goal approve`: a person types the names the draw printed.

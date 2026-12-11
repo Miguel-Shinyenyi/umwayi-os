@@ -109,7 +109,7 @@ A failed task no longer halts its goal at once (queue rows Q-0187 and Q-0202). W
 
 **A refused plan is planned once more** (queue row Q-0104). When a plan was refused because the guide's last tool call got Ask me first, and a rule now answers Yes to that action type (and command word), the loop plans the same text once more in place of the next queue row, once in a run of the loop, and says so. A goal with the same text that came later means it was done already.
 
-**No failure without its why, continued** (queue row Q-0189). A scope failure writes the files that were outside the packet, a fix try the closed files it touched, and a failed helper its exit code, each as one line in the task's why file (owner only, 0600, redacted, capped). None of it reaches the logbook, the queue or the terminal.
+**No failure without its why, continued** (queue row Q-0189). A scope failure writes the files that were outside the packet, a fix try the closed files it touched, and a failed helper its exit code and the last five lines of its error output, each as one line in the task's why file (owner only, 0600, redacted, capped). None of it reaches the logbook, the queue or the terminal.
 
 **One list of what waits for the owner** (queue row Q-0201). Before a wait the loop says `Owner list (N):` and one numbered line for each thing that waits, each with its command: the kill switch, a plan to approve, a task that needs an answer, a task in review with its pull request number, a failed or stopped task. It says the list again only when it changed. `goalloop.waiting_for_owner` builds it from ids and fixed words.
 
@@ -124,7 +124,8 @@ A supervisor can end in the middle of a task: a container that ends, a computer 
   - the builder had ended (the tester or the check was cut): no builder runs again. The task goes on with the scope check, the merge of main, the tester and the check, as [a stale task with its commit](#a-stale-task-with-its-commit-g-0091) does;
   - the builder was cut: the builder runs again in the worktree it left, with every file it had written, and the line `The builder goes on in the worktree it left.`;
   - no worktree had been made yet, or it cannot be trusted: the task starts as any other.
-- **Not resumed:** a fix try, a task that was resumed three times, a task whose history cannot be read. These are `stopped (supervisor)` with one open `lost` task row, as before.
+- **A lost fix try** goes back to where the task was before the try: `in review` at its reviewed tip, or `failed` with its reason. No try is counted, so the loop may start a new one.
+- **Not resumed:** a task that was resumed three times, a task whose history cannot be read. These are `stopped (supervisor)` with one open `lost` task row, as before.
 - **Spend:** the run that was cut keeps its open reservation in the day's count until `umwayi budget settle-lost`. It is not in the task's own count.
 
 Test: `tests/goal/test_resume_lost.py`.

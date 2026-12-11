@@ -38,7 +38,7 @@ A file of the owner's employer is not on this list as a path, because its name m
 
 ### Shadow mode
 
-`python3 -m deploy.shadow judge ROOT NUMBER --builder NAME --panel A B C` asks GitHub (read only) for the pull request's files, state and checks, takes the two names that are not the builder as judges, runs each once through `umwayi agent run`, and writes one row to `panel-shadow.jsonl`: what the panel would have done next to whether the owner merged. `python3 -m deploy.shadow report` prints, per class, how many rows match. A class can be turned on only after 20 pull requests of that class where every row matches and none that the panel would have merged needed a fix afterwards. Turning it on is the owner's Yes rule.
+`python3 -m deploy.shadow judge ROOT NUMBER --builder NAME --panel A B C` asks GitHub (read only) for the pull request's files, state and checks, takes the two names that are not the builder as judges, runs each once through `umwayi agent run`, and writes one row to `panel-shadow.jsonl`: what the panel would have done next to whether the owner merged. `python3 -m deploy.shadow replay ROOT FIRST LAST --builder NAME --panel A B C` does the same for every pull request of a range that has no row yet, one after the other, and stops at the kill switch: the start of shadow mode over the pull requests that are already merged. `python3 -m deploy.shadow report` prints, per class, how many rows match. A class can be turned on only after 20 pull requests of that class where every row matches and none that the panel would have merged needed a fix afterwards. Turning it on is the owner's Yes rule.
 
 A pull request that goes to the owner for a reason outside the vote (the never list, a failed condition) sends one message over ntfy.
 
@@ -62,7 +62,7 @@ A pull request that goes to the owner for a reason outside the vote (the never l
 
 - **No real judge run.** OpenCode has no `agent run` that was verified, Muse's gate was not confirmed, and a read only judge run of any of the three is not proven.
 - **The merge step never ran against GitHub.** No Yes rule for `goal_merge` exists, so it cannot merge today.
-- **Shadow mode runs by itself for a project that names a panel** (`"panel": [A, B, C]` in the projects file): after a slice, the driver has the two agents that did not build a pull request judge it, at most three pull requests a slice, and writes the row to `panel-shadow.jsonl` in the project's home. It never merges. `draw` and `merge` are still called by a person: wiring the merge into a starter is a change of its own, after shadow mode has its rows.
+- **Shadow mode runs by itself for a project that names a panel** (`"panel": [A, B, C]` in the projects file): after a slice, the driver has the two agents that did not build a pull request judge it, at most three pull requests a slice, and writes the row to `panel-shadow.jsonl` in the project's home. It never merges. A project that also says `"panel_merges": true` has the driver ask the merge step for one judged pull request after a slice; the step still needs every condition above, so with no Yes rule of the owner it merges nothing. Two rejects then start one fix try of the task (`fix_after_reject`), as the loop starts a CI fix try. `draw` prints the `goal approve` line with the drawn builder and tester for a person to run.
 - **Plans and answers still need a person's hands.** The vote only decides what to print.
 - **Shared blind spots.** Two judges that agree are not proof. Shadow mode is how that is measured before anything is turned on.
 

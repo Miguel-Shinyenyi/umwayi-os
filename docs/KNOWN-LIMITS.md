@@ -2679,7 +2679,7 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 - One fix try on a code conflict (Q-0174, Q-0197, goal G-0127) is the task branch of G-0127 applied here. It ran with fake helpers only.
 - The loop marks its own open draft ready, once (Q-0180, goal G-0131, owner 2026-12-12). The guard test allows that one call and still refuses any merge or push word. It was never run against GitHub.
 - A plan refused on an Ask me first is planned once more after a rule answers Yes (Q-0104). The rules are asked about the action type and the first command word only, so a rule that looks at the whole command may answer otherwise for the real call.
-- Q-0189: a scope failure now names its files and a failed helper its exit code, in the owner's why file only. Still not kept: what a helper wrote to its error output, and a word for every refusal of `goal run`.
+- Q-0189: a scope failure now names its files and a failed helper its exit code, in the owner's why file only. The last five lines of a failed child's error output go there too. That output is what `umwayi agent run` wrote; whether a helper's own error text reaches it depends on the helper.
 - Q-0198 is closed with no change (owner, 2026-12-12): a fix try may change no test, also not one the plan lists. A task that changes a behaviour on purpose must get the old test right in its first build; when it does not, a person fixes the test.
 - Goal G-0098 (the tester's reason) is not applied: PR 355 keeps the tester's line in the why file another way, and the two do not fit together.
 - The loop's own fix try is for a failed task. A stopped task still halts its goal.
@@ -2814,7 +2814,7 @@ touch nothing on GitHub then.
 
 - `deploy/modal_projects.py` is read as source by its test. No real `modal` imported it, so an option name may be wrong at the first run.
 - No AI helper is installed or signed in in the image. Headless sign-in of any helper on Modal is not proven.
-- A task that a dying container cut goes on from the newest snapshot (limit 404). Work since that snapshot is redone: a snapshot is written at the end of a slice only.
+- A task that a dying container cut goes on from the newest snapshot (limit 404). A snapshot is written every half hour while a slice runs, so at most that much is redone. Such a snapshot can hold a file that was being written; git's leftover lock files are removed at restore, and nothing else is repaired.
 - The lease on a Volume is not a lock: two containers that start at the same moment can both take it. Slices are shorter than the schedule to keep them apart.
 - The drain waits for the task in hand. A task longer than the drain window (a quarter of the slice, at most 30 minutes) is cut at the end of the slice.
 - The daily cap is read once a minute, so a helper run that is going may pass it by its own cap.
@@ -2834,7 +2834,7 @@ touch nothing on GitHub then.
 - The reader side of `run.lock` is chosen by the run id in the environment, as the id itself is (limit 397). A plain `agent run` that is given such a value runs as a reader.
 - A resumed builder is given the same prompt and finds its earlier files. Whether a real helper goes on well from half done work is not proven.
 - The run that was cut keeps an open reservation. It counts in the day's limits in full, and not in the task's own budget, until `budget settle-lost`.
-- A lost fix try is not resumed: the task is stopped with a queue row.
+- A lost fix try is not gone on with: the task goes back to where it was before the try (in review or failed), no try is counted, and the loop may start a new try.
 - Each task lock and each worktree lock is a small file in `.umwayi` that is never deleted.
 
 ## The panel
@@ -2848,7 +2848,8 @@ touch nothing on GitHub then.
 - The never list is path patterns. A file that decides something and has an ordinary name is not caught by it.
 - The class of a pull request is read from its paths: a change that is all docs by path counts as docs whatever it says.
 - The veto is a file in the root or the kill switch. An owner who cannot reach the root in 30 minutes cannot stop a merge of a class they turned on.
-- A fix after two rejects is said in one line; the builder's fix try is not started by the panel.
+- A fix try after two rejects is given the task's own fix packet. The judges' codes are in the line the step prints, not in the builder's prompt.
+- The draw is not read by `goal approve`: a person types the names the draw printed.
 
 ## Goal loop conflict fix try (G-0127)
 

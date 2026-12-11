@@ -5,7 +5,7 @@ number: 406
 - One fix try on a code conflict (Q-0174, Q-0197, goal G-0127) is the task branch of G-0127 applied here. It ran with fake helpers only.
 - The loop marks its own open draft ready, once (Q-0180, goal G-0131, owner 2026-12-12). The guard test allows that one call and still refuses any merge or push word. It was never run against GitHub.
 - A plan refused on an Ask me first is planned once more after a rule answers Yes (Q-0104). The rules are asked about the action type and the first command word only, so a rule that looks at the whole command may answer otherwise for the real call.
-- Q-0189: a scope failure now names its files and a failed helper its exit code, in the owner's why file only. Still not kept: what a helper wrote to its error output, and a word for every refusal of `goal run`.
+- Q-0189: a scope failure now names its files and a failed helper its exit code, in the owner's why file only. The last five lines of a failed child's error output go there too. That output is what `umwayi agent run` wrote; whether a helper's own error text reaches it depends on the helper.
 - Q-0198 is closed with no change (owner, 2026-12-12): a fix try may change no test, also not one the plan lists. A task that changes a behaviour on purpose must get the old test right in its first build; when it does not, a person fixes the test.
 - Goal G-0098 (the tester's reason) is not applied: PR 355 keeps the tester's line in the why file another way, and the two do not fit together.
 - The loop's own fix try is for a failed task. A stopped task still halts its goal.

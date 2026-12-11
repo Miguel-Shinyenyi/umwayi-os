@@ -37,7 +37,7 @@ The aim: umwayi-os runs away from the laptop, several independent projects side 
 | `deploy/modal_projects.py` | The Modal app: one function, one Volume and one schedule per project. Names four Secrets, reads none. Installs the AI helper at one exact version when `HELPER_VERSION` is set. | `tests/test_modal_projects.py` (as source) |
 | `deploy/projects.example.json` | Examples only: a toy hackathon project and two hackathon entries with a deadline, each with a place holder repo and `enabled` false. | `tests/test_deploy_projects.py` |
 | `deploy/first_goal.py` | The first small real goal, started by the owner: at most 300 UU in all. Without `--start` it only prints. | `tests/test_deploy_proof.py` |
-| `deploy/proof.py` | The proof harness: each later run of the owner writes one result row (the probe, a snapshot and restore, two projects at once, a conflict). | `tests/test_deploy_proof.py` |
+| `deploy/proof.py` | The proof harness: each later run of the owner writes one result row. `probe`, `snapshot`, `conflict` record; `kill-resume FILE ROOT GOAL` kills a goal loop in the middle of a task, starts it again and sees the task go on; `conflict-watch FILE ROOT NUMBER` times how long a pull request conflicts with main. | `tests/test_deploy_proof.py` |
 | `deploy/review.py` | The end review of a root, read only: the chain check, tasks by state and why, pull requests, spend against the cap, pauses seen, what waits for the owner. | `tests/test_deploy_review.py` |
 | `deploy/shadow.py`, `umwayi/panel.py` | [The panel](panel.md) in shadow mode: two judges vote on a pull request and nothing is merged. | `tests/test_panel.py` |
 
@@ -87,7 +87,7 @@ The aim: umwayi-os runs away from the laptop, several independent projects side 
 - **No AI helper in the image yet.** `HELPER_VERSION` in `deploy/modal_projects.py` is empty, so none is installed and every slice says `helper_missing`. The owner sets one exact version. Headless sign-in of any helper is not proven.
 - **The panel has never run a real judge.** Every test uses made up answers. `goal_merge` is Ask me first until the owner writes a Yes rule.
 - **The proof harness has not been run.** `proof-results.jsonl` does not exist until the owner runs it.
-- **A task cut by a dying container goes on from the newest snapshot** ([goals page](goals.md#a-task-whose-supervisor-ended-goes-on-g-0256)). A snapshot is written at the end of a slice only, so work since then is redone.
+- **A task cut by a dying container goes on from the newest snapshot** ([goals page](goals.md#a-task-whose-supervisor-ended-goes-on-g-0256)). A snapshot is written every half hour while a slice runs and at its end, so at most that much is redone. A snapshot of a running slice was never restored for real.
 - **Landlock on Modal.** Modal containers run under gVisor, which may not offer Landlock; the `landlock` suite finds out. Nothing here is called enforced or confined.
 - **The spend.** umwayi's budget governor counts UU of the AI helpers. It does not count what Modal charges for the containers.
 - **Weeks of unattended running** are not shown by any test here.
