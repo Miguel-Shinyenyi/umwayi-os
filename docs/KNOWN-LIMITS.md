@@ -2432,7 +2432,13 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 - A stale stop of a fix try is not resumed. Neither is a task in a repo with no `tools/merge_main.py`, or with a removed worktree. Each takes the old path after `yes`.
 - A resumed task that then stops for another reason, such as an unclear tester, is not resumed again.
 
-### 387. The 120 second repair try of the goal loop
+### 387. A repair beside a builder is not fully apart from it
+
+- Only a second process can repair beside a builder, for example a second `goal loop`. The loop that runs a task waits for it and repairs after it.
+- The repair and the merge step of the running task both fetch `origin/main` in one repository. If the two fetches collide, the repair is tried on a later pass, but the running task can stop as `needs owner (stale)`. This is not tested.
+- `goal publish` run by hand does not take `goal.repair.lock`, so do not run it for a task while the loop repairs that task's pull request.
+
+### 388. The 120 second repair try of the goal loop
 
 - A CI fix try runs a builder, a tester and a guide check. With real helpers it will often be cut off before it ends.
 - A helper is stopped with SIGTERM, then SIGKILL to the group of `agent run`. If `agent run` has to be killed, an AI

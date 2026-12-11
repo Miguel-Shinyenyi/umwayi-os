@@ -65,6 +65,7 @@ except ImportError:  # for example on Windows
     fcntl = None
 
 RUN_LOCK_REL = ".umwayi/goal.run.lock"  # G-0063: held for a whole run, so a second run on the same root is refused
+REPAIR_LOCK_REL = ".umwayi/goal.repair.lock"  # G-0102: held for a whole repair, so there are never two at once
 LOCK_TRIES = 100  # a record write waits this many times for the goal lock (another command holds it for a moment)
 LOCK_WAIT_S = 0.1
 POLL_S = 1.0  # the watch wakes this often
@@ -97,22 +98,55 @@ def run_lock(root):
     """G-0063: the one run per root. A flock on `.umwayi/goal.run.lock`, held by `supervise`, `run_fix_try`'s command and `goal start` for
     the whole time their child may run. It is not the goal lock: that one is taken only around a record write, so `approve` and `answer`
     work during a run. Held means `GoalLockBusy` (exit 3). Always taken before the goal lock, never the other way round."""
+    with _file_lock(root, RUN_LOCK_REL, "run lock", "another umwayi goal run holds the run lock"):
+        yield
+
+
+@contextmanager
+def repair_lock(root):
+    """G-0102: one repair of a published branch at a time. A flock on `.umwayi/goal.repair.lock`, held for the whole of a main
+    merge of the goal loop and of its publish of a passed fix try. Held means `GoalLockBusy`. It never waits."""
+    with _file_lock(root, REPAIR_LOCK_REL, "repair lock", "another umwayi goal repair holds the repair lock"):
+        yield
+
+
+@contextmanager
+def waited_goal_lock(root, sleep=time.sleep):
+    """G-0102: the goal lock for a record write beside a running task, which holds it for a moment at a time. It tries
+    `LOCK_TRIES` times, then raises `GoalLockBusy`."""
+    for attempt in range(LOCK_TRIES):
+        cm = gs.lock(root)
+        try:
+            cm.__enter__()
+            break
+        except gs.GoalLockBusy:
+            if attempt + 1 >= LOCK_TRIES:
+                raise
+            sleep(LOCK_WAIT_S)
+    try:
+        yield
+    finally:
+        cm.__exit__(None, None, None)
+
+
+@contextmanager
+def _file_lock(root, rel, name, busy):
+    """A flock on `rel`, not waited for."""
     if fcntl is None:
         raise gs.GoalError("file locking is not available here, so nothing was done")
     gs._real_dir(Path(root) / ".umwayi", True)
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
-        fd = os.open(Path(root) / RUN_LOCK_REL, flags, 0o600)
+        fd = os.open(Path(root) / rel, flags, 0o600)
     except OSError:
-        raise gs.GoalError("the run lock cannot be opened (is it a link or a folder?)") from None
+        raise gs.GoalError(f"the {name} cannot be opened (is it a link or a folder?)") from None
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as e:
             if e.errno in gs._BUSY:
-                raise gs.GoalLockBusy("another umwayi goal run holds the run lock (.umwayi/goal.run.lock). "
-                                      "Nothing was done.") from None
-            raise gs.GoalError("the operating system refused the run lock") from None
+                raise gs.GoalLockBusy(f"{busy} ({rel}). Nothing was done.") from None
+            raise gs.GoalError(f"the operating system refused the {name}") from None
         try:
             yield
         finally:

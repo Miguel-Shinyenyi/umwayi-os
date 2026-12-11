@@ -420,6 +420,10 @@
    "seconds": 19.5,
    "shard": 2
   },
+  "tests/goal/test_goal_repair_lock.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/goal/test_goal_words.py": {
    "seconds": 10.1,
    "shard": 2

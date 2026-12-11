@@ -9,9 +9,10 @@ The loop repeats passes until it is stopped. Each pass does these steps, in this
   4. publish a ready task when the slot is free: when `origin` is one GitHub repo, a task is in review with no draft pull
      request, and no pull request is open, `goal.auto_publish` pushes it and opens a DRAFT pull request, still asking the
      `goal_publish` rule; while a pull request is open (or the list cannot be read) nothing is pushed and one line says so;
-     Then (G-0081), when GitHub says the one open published pull request is CONFLICTING and no run is going,
-     `goalpush.merge_open` merges main into its branch, runs the task's checks and publishes it, or one queue row asks
-     the owner;
+     Then (G-0081), when GitHub says the one open published pull request is CONFLICTING, `goalpush.merge_open` merges
+     main into its branch, runs the task's checks and publishes it, or one queue row asks the owner. It runs under
+     `goal.repair.lock`, never two at once. (G-0102) It also takes the run lock when that is free; when a run holds it,
+     the repair goes on only while a task other than the repaired one is running (`_repair_locks`);
      (G-0114) that merge, and the CI fix try of step 7, is one repair try of at most `REPAIR_S` seconds for a head of
      the pull request. Whatever its result, the pass goes on to start the next task;
   5. the end check: a task that failed or was stopped, or a goal whose every task is merged, ends the loop;
@@ -45,6 +46,7 @@ there is no approved goal that is not stopped).
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import shutil
 import sys
@@ -193,6 +195,22 @@ def _merge_record(ctx, goal, task, result, number, head):
         goallog.MAIN_MERGE_KIND, {"result": result, "pr": number, "head": head})
 
 
+@contextlib.contextmanager
+def _repair_locks(ctx, goal, task):
+    """G-0102: the locks of one repair. Always the repair lock. Also the run lock when it is free, so no run starts
+    meanwhile. When a run holds it, the repair goes on beside it only while some task is running and none of them is the
+    repaired one; otherwise this raises `GoalLockBusy`."""
+    with gr.repair_lock(ctx.root), contextlib.ExitStack() as locks:
+        try:
+            locks.enter_context(gr.run_lock(ctx.root))
+        except gs.GoalLockBusy:
+            running = {(g, t) for g, view in gs.view(ctx.root).items()
+                       for t, tv in view.tasks.items() if tv.state == "running"}
+            if not running or (goal, task) in running:
+                raise
+        yield
+
+
 def _conflict(ctx, st):
     """Step 4, second part (G-0081): bring the one open published pull request up to date when GitHub says it conflicts."""
     try:
@@ -231,8 +249,11 @@ def _bring_up(ctx, st):
     if runs is None or any(r["status"] != "completed" for r in runs):
         st.note(ctx, f"Main merge waits: a CI run of pull request #{number} is going or cannot be read.")
         return
-    with gr.run_lock(ctx.root):  # no goal run or fix try may be going, and none starts while this works
+    with _repair_locks(ctx, goal, task):
+        if _merge_done(ctx, goal, task, head) != []:
+            return  # another loop dealt with this head before the lock was ours
         st.held.add(key)  # one try for this head, however it ends
+        sleep = ctx.env().sleep
         with gr.time_limit(REPAIR_S):
             word = goalpush.merge_open(ctx.root, goal, task, repo, head, when=ctx.when)
             if word not in (goalpush.PUSHED, "unrecorded", "kill") and gr.time_left() == 0:
@@ -241,11 +262,11 @@ def _bring_up(ctx, st):
             ctx.warn(f"Main merge: the repair try of pull request #{number} was cut off after {REPAIR_S} seconds. Nothing "
                      "was published and this loop does not try it again.")
         elif word == goalpush.PUSHED:
-            with gs.lock(ctx.root):
+            with gr.waited_goal_lock(ctx.root, sleep):
                 _merge_record(ctx, goal, task, "pushed", number, head)
             ctx.say(f"Main merge: main is merged into {branch}, its checks passed and pull request #{number} was updated.")
         elif word in taskqueue.CONFLICT_WHY:
-            with gs.lock(ctx.root):
+            with gr.waited_goal_lock(ctx.root, sleep):
                 row, _added = taskqueue.add_conflict(ctx.root, goal, task, number, word, ctx.when)
                 _merge_record(ctx, goal, task, "asked", number, head)
             ctx.warn(f"{rules.ASK}: pull request #{number} conflicts with main ({word}). Nothing was published. "
