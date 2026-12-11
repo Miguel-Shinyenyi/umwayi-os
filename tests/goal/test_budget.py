@@ -63,6 +63,12 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(gb.spent_uu(frozenset({run_id(1)}), after, "claude-build", run_id(1)), 7)  # an old id is not own
         self.assertEqual(gb.spent_uu(frozenset(), after, "nobody", run_id(1)), 0)
 
+    def test_the_narrowed_window_holds_only_the_own_run(self):
+        after = ledger([reserve(1), reserve(3)], [settle(1, 5), settle(3, 7)])
+        counted = gb.own_before(frozenset(), after, "claude-build", run_id(3))
+        self.assertEqual(gb.spent_uu(counted, after, "claude-build"), 7)
+        self.assertEqual(gb.own_before(frozenset(), after, "claude-build", run_id(9)), frozenset())
+
     def test_the_sum_is_rounded_up_to_whole_uu(self):
         after = ledger([reserve(1)], [budget.Settle(run_id(1), "claude-build", "claude-code", "measured", 1, (), (0, 0, 0, 0), 1, 0)])
         self.assertEqual(gb.spent_uu(frozenset(), after, "claude-build"), 1)

@@ -28,6 +28,13 @@ def _window(before, ledger, agent, run):
     return [run] if run in new else new
 
 
+def own_before(before, ledger, agent, run):
+    """`before` widened to every other reservation when the child's own run is in the window, so the counting calls
+    below see only that run. Unchanged when it is not."""
+    own = _window(before, ledger, agent, run)
+    return frozenset(before) | (frozenset(ledger.reserves) - frozenset(own))
+
+
 def spent_micros(before, ledger, agent, run=None):
     """Micros of the child's run (see `_window`): the settle if there is one, else the full reservation."""
     total = 0

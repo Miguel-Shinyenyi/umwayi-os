@@ -1,6 +1,6 @@
 section: Concurrency step 2 (run ids on entries)
 title: spend and some entries are still not matched to one run
-number: 394
+number: 396
 
 - Spend counts the child's own run. When the ledger holds no reservation under its id, every new run of that agent in the window counts, as before.
 - A helper whose environment is an allow list (an enforced start without the broker, an OpenCode run) does not get the supervisor's variable, so its hook's `umwayi check` entries have no id. They count against every run whose window holds them.
