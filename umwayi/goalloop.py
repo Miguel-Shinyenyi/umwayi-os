@@ -37,6 +37,10 @@ publish or a repair is going). When `main` moved, here or before an earlier star
 ends with `RESTART`; `goal.loop` then names the command that starts it again, on the new code. A `main` that cannot be
 fast-forwarded is only said in a line.
 
+(G-0256) SIGUSR1 asks the loop to end after the work in hand: the pass that is going ends as it would (a running task
+reaches its own end), the halt check of the next pass or of the next second of a wait then ends the loop with 0 and one
+line. A starter outside the goal system uses it so that its time limit cuts no task in the middle.
+
 Waiting happens only for the owner: for an answer at a gate, or for a merge while no task may start.
 A wait is `wait_s` seconds, in slices of one second that look for a stop, so a stop or the kill switch ends the loop within
 one second of the wait and within the next pass otherwise. Nothing is slept between two passes that did work.
@@ -62,7 +66,9 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import shutil
+import signal
 import sys
+import threading
 import time
 
 from umwayi import fsutil, goal as gl, goalci, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs
@@ -74,6 +80,23 @@ ALL = "all"  # the one word that stands for every approved goal that is not stop
 DEFAULT_WAIT_S = 60
 MAX_WAIT_S = 3600
 REPAIR_S = 120  # G-0114: the longest one repair try of a pull request may take
+# G-0256: SIGUSR1 asks the loop to end after the work in hand: a running task goes to its own end, then nothing more starts.
+# A starter outside the goal system sends it before its time is up, so no task is cut in the middle.
+_DRAIN = threading.Event()
+DRAIN_LINE = "Loop: asked to end after the work in hand (SIGUSR1). The goal loop ends. Nothing more starts."
+
+
+@contextlib.contextmanager
+def _drain_signal():
+    sig = getattr(signal, "SIGUSR1", None)
+    if sig is None or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    old = signal.signal(sig, lambda *_a: _DRAIN.set())
+    try:
+        yield
+    finally:
+        signal.signal(sig, old)
 MIN_QUEUED = 2  # G-0134: with fewer approved tasks waiting to be built, the loop asks for one plan
 _NO_ROW = "queue.md has no open task row"  # how `goal next` starts its refusal when there is nothing to plan
 MAX_WAITING = 1  # G-0132: the most finished, unpublished tasks beside which a new task still starts
@@ -131,6 +154,8 @@ def _halt(ctx, goal):
     ks = kill.state(ctx.root)
     if kill.stopped(ks):
         return ASK, f"{rules.ASK}: {kill.reason(ks)} The goal loop of {_name(goal)} ends. Nothing more starts."
+    if _DRAIN.is_set():
+        return OK, DRAIN_LINE
     if goal == ALL:
         return None
     try:
@@ -665,7 +690,13 @@ def _wait(ctx, goal, wait_s, sleep):
 def run_loop(ctx, goal, wait_s=DEFAULT_WAIT_S, max_passes=None, sleep=None):
     """Repeat passes until one ends the loop (see the module text). `max_passes` and `sleep` are for a test: a loop that is
     given a number of passes ends with 0 after the last one. Every error is an exit code; usage errors are left for the
-    dispatcher (64)."""
+    dispatcher (64). While it runs, SIGUSR1 asks it to end after the work in hand (G-0256)."""
+    _DRAIN.clear()
+    with _drain_signal():
+        return _run_loop(ctx, goal, wait_s, max_passes, sleep)
+
+
+def _run_loop(ctx, goal, wait_s, max_passes, sleep):
     check_wait(wait_s)
     sleep = sleep or time.sleep
     st = _State()

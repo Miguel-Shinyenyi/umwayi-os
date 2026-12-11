@@ -92,6 +92,12 @@ A running `goal loop` has its code in memory, so a moved `main` changes nothing 
 
 A `main` that you move by hand (a `git pull` in the root) does not restart the loop. Test: `tests/goal/test_loop_restart.py`.
 
+### The loop ends after the work in hand (G-0256)
+
+`SIGUSR1` asks a running `goal loop` to drain. The pass that is going ends as it would: a running task reaches its own end and nothing is cut. The halt check of the next pass, or of the next second of a wait, then ends the loop with exit 0 and the line `Loop: asked to end after the work in hand (SIGUSR1). The goal loop ends. Nothing more starts.` The kill switch still comes first. The signal is for one run of the loop; the handler of before comes back when the loop ends.
+
+The loop itself still starts no process. The starter is outside the goal system: [`deploy/driver.py`](modal-deploy.md#projects-that-run-by-themselves-g-0256) starts the loop, starts it again after the [restart exit](#the-loop-asks-to-be-started-again-g-0135) and sends the drain before its time is up. Test: `tests/goal/test_loop_drain.py`.
+
 ### A pull request with no publish record (G-0136)
 
 The loop records an open pull request of a task branch that has no publish record (`umwayi/goalloop.py`, `goalpr.record_found`). This covers a pull request that you opened by hand, and one that `gh` opened without reporting it. In each pass, before the publish step, the loop looks at every task in review, of a goal that is not stopped, that has no publish record. For its branch `umwayi/g-0007-t-02` it asks GitHub for the open pull requests (`gh pr list` only).
@@ -102,6 +108,21 @@ The loop records an open pull request of a task branch that has no publish recor
 - **Nothing else is done:** recording opens, pushes, merges and marks ready nothing, and writes no number into the status part. It asks no rule, because it writes only the logbook.
 
 Only `goal loop` records; `run`, `publish` and `sync` do not. Test: `tests/test_goal_loop_adopt_pr.py`, with GitHub faked.
+
+### A helper at its usage limit (G-0256)
+
+A helper whose account has no usage left prints a line that says so and exits with a code that is not 0. That says nothing about the work, so the supervisor does not end the task (`umwayi/usagepause.py`, `run_child` in `umwayi/goalrun.py`).
+
+- **What counts:** the helper ended by itself, its exit code is not 0, and its output had one of the fixed usage limit lines. The text is not kept.
+- **What happens:** one logbook entry of the source `umwayi goal pause` with the goal, the task, the role, the count and both times; one line on the terminal; then a wait of 30 minutes, or until the reset time the line names plus one minute when that is within 6 hours. Then the same helper starts again in the same worktree, with its own budget step, cap and run id.
+- **Nothing is counted as a try,** and the task does not change state. The spend of the paused run counts.
+- **Every helper:** the builder, the tester, the check, a fix try and the planning guide.
+- **It ends early** on the kill switch, a signal, a stop of the goal or the time limit of a repair try, each as for a running helper.
+- **At most 8 pauses** for one helper start. The next exit at the limit is an ordinary failed run.
+
+Which model a role uses is set where the role is named: `goal approve --model M --effort E` for the builder, `--tester-model` and `--tester-effort` for the tester, `goal start --guide-model` and `--guide-effort` for the guide and its check. So a costly model for the builder only is `--model` with a cheaper `--tester-model` and `--guide-model`.
+
+Test: `tests/goal/test_usage_pause.py`.
 
 ### A branch past the reviewed tip (G-0093)
 
@@ -252,10 +273,12 @@ Otherwise the task takes the path of any other task after `yes`: the builder sta
 
 ### A gap becomes a queue task (G-0053)
 
-A limit that a task leaves behind is not left in a part file alone. The supervisor adds one open `task` row to `queue.md` for it (`taskqueue.add_gap`, called by `queue_gap` in `umwayi/goalrun.py`). There are two gaps:
+A limit that a task leaves behind is not left in a part file alone. The supervisor adds one open `task` row to `queue.md` for it (`taskqueue.add_gap`, called by `queue_gap` in `umwayi/goalrun.py`). The gaps:
 
 - **`known_limit`: the task's known-limits part is there.** The scope check reads `docs-parts/known-limits/G-0007-T-02.md`; a part that parses always has a body, so a part that is there is a limit. The row is added when the task leaves `running` for `in review`, `failed`, `needs owner` or `stopped` after that check passed. A task that ends before the scope check has read the part (a builder that exits 2, no commit) adds nothing. A task with no limits part adds nothing.
 - **`fix_cap`: the third failed fix try.** When a fix try ends `failed` and it is the third failed try (`goalfix.MAX_TRIES`), the task goes to `needs owner` with the cause `fix_cap`, and the row is added in the same move. A try below the cap adds nothing. A task already at the cap is refused before any move and adds nothing.
+
+- **`lost` (G-0256): the task's supervisor ended while it ran** (a container that ended, a computer that slept). The next goal command that writes marks the task `stopped (supervisor)`, as before, and now adds the row (`taskqueue.add_lost`), so the work returns to the queue and is planned again. Its branch and worktree are kept.
 
 The row names the goal id, the task id and a fixed phrase, for example `Goal G-0007 task T-02 ended with a known limit` or `Goal G-0007 task T-02 hit fix_cap, three fix tries failed`. The recommendation column says which file or branch to read. Nothing a helper wrote, no diff and no log text reaches the row, because it is built from the two ids and fixed words only.
 
@@ -338,6 +361,8 @@ Newest first. Each row names where it was decided.
 | 2026-12-11 | `goal loop` publishes a passed fix try under `goal.repair.lock`, also beside a running builder of another task ([CI of the published pull request](#ci-of-the-published-pull-request-g-0077)). | G-0116 T-01: a long builder run held the run lock, so a passed fix waited for it. |
 | 2026-12-11 | `goal start` takes the plan lock (`.umwayi/goal.plan.lock`), not the run lock, and holds the goal lock only for each record write, so a task run and a planning run may go at once ([The supervisor](#the-supervisor-built-w97)). `agent run` still lets one helper of a root run at a time. | G-0120 T-01: a planning run and a task run refused each other. |
 | 2026-12-11 | One open pull request of umwayi-os (a head branch under `umwayi/`) and one from outside may be open at once. Only the former holds the publish slot. | The owner: move faster, and see how soon the loop repairs a conflict that an outside merge makes. |
+| 2026-12-11 | `SIGUSR1` ends `goal loop` after the work in hand, and a task whose supervisor ended gets an open task row ([The loop ends after the work in hand](#the-loop-ends-after-the-work-in-hand-g-0256)). | A starter with a time limit must be able to end the loop without cutting a task, and lost work must return to the queue (owner, G-0256). |
+| 2026-12-11 | A helper that stops at its usage limit is paused and started again, at most 8 times, and no try is counted ([A helper at its usage limit](#a-helper-at-its-usage-limit-g-0256)). | A spent allowance says nothing about the work. Three such exits would have stopped a task for a reason outside the code (owner, G-0256). |
 | 2026-12-11 | The worktree of a planning run is removed as soon as the plan is recorded. | Kept plan worktrees filled the cap of 8 and stopped every next plan with `worktree_cap`. |
 | 2026-12-11 | `goal loop` gives a conflicting or CI failed pull request one repair try of at most 120 seconds, then starts the next task. A fix try of the loop that does not pass leaves the task in review ([One repair try](#one-repair-try-g-0114)). | G-0114 T-01: a long or failed repair held back the next task. |
 | 2026-12-11 | `goal loop` repairs a conflicting pull request under `goal.repair.lock`, also beside a running builder of another task ([A conflicting pull request](#a-conflicting-pull-request-g-0081)). | G-0102 T-01: a long builder run held the run lock, so a conflicting pull request waited for it. |

@@ -182,7 +182,7 @@ def _housekeeping(ctx, holding=False, supervisor=False):
         if not task:
             gr.remove_plan_worktree(ctx.env(), goal)
     if supervisor or (gs.find_lost(ctx.root, holding=True) and gr.run_free(ctx.root)):
-        gs.mark_lost(ctx.root, when=ctx.when, now=ctx.now, holding=holding)
+        taskqueue.add_lost(ctx.root, gs.mark_lost(ctx.root, when=ctx.when, now=ctx.now, holding=holding), ctx.when)
 
 
 def _per_day(ctx):

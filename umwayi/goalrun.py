@@ -50,13 +50,14 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
+import dataclasses
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 from umwayi import agents, budget, fsutil, goalbudget, goaldocs, goalfix as gf, goalgit as gg, goallog, goalpacket as gp
 from umwayi import goalstate as gs, goalwatch as gw, goalwhy
-from umwayi import enforce, kill, logbook, rules, runlock, taskqueue, units, watched
+from umwayi import enforce, kill, logbook, rules, runlock, taskqueue, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 try:
@@ -1014,6 +1015,7 @@ class OutputReader(threading.Thread):
         self.queue = queue.Queue(maxsize=4096)
         self.line_count = self.byte_count = self.skipped = 0
         self.saw_timeout = self.saw_budget = False
+        self.usage = None  # G-0256: a usage limit line was printed: its reset time, or 0 when it named none
         self.done = threading.Event()
 
     def _line(self, text, flagged):
@@ -1025,6 +1027,9 @@ class OutputReader(threading.Thread):
             self.saw_timeout = True
         if _BUDGET_TEXT.search(text):
             self.saw_budget = True
+        limit = usagepause.seen(text)
+        if limit is not None:
+            self.usage = max(self.usage or 0, limit)
         sig = gw.signature(text)
         if sig is not None:
             self.queue.put(("error", sig))
@@ -1708,6 +1713,52 @@ class _Run:
             pass  # left over: the next start says so (`leftover`)
 
     def run_child(self, role, argv, prompt, fp_fn, cap, before, agent, nonce_tag):
+        """One helper run, and again after a pause each time the helper stopped at its usage limit (G-0256,
+        `umwayi/usagepause.py`): at most MAX_PAUSES times. Each new start has its own budget step, cap and run id. A run
+        with a finding of its own (a stop, a guard file, a lost broker, an unchecked call, over its cap) is not repeated."""
+        n = earlier = 0
+        while True:
+            res = self.run_child_once(role, argv, prompt, fp_fn, cap, before, agent, nonce_tag)
+            usage = getattr(res.reader, "usage", None)
+            if (n >= usagepause.MAX_PAUSES or not usagepause.paused(res.code, res.why, usage)
+                    or res.guard or res.broker_lost or res.unchecked or res.over):
+                return dataclasses.replace(res, spent_uu=res.spent_uu + earlier) if earlier else res
+            n += 1
+            earlier += res.spent_uu
+            stopped = self.usage_pause(role, n, usage)
+            if stopped:
+                return dataclasses.replace(res, why=stopped, spent_uu=earlier)
+            cap, before = self.step_budget(role, agent, self.platform_of(agent))
+            argv = list(argv)
+            argv[argv.index("--cap-uu") + 1] = str(cap)
+            argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
+
+    def usage_pause(self, role, n, reset):
+        """Write the pause entry, say one line and wait in slices of a second. Returns None when the wait is over, or the
+        word of what ended it (kill, signal, owner, repair_time), which `after_stop` then handles as for a stopped child."""
+        e = self.env
+        wait = usagepause.wait_s(reset, e.now())
+        with self.locked():
+            try:
+                logbook.append(self.root, usagepause.entry(e.when(), e.now(), self.goal, self.task_or_none(), role, n, wait))
+            except UmwayiError:
+                self.say(RECORD_FAILED)
+                raise _Done(Outcome(2, "", "", "record")) from None
+        self.say(f"Usage limit: the {role} helper of goal {self.goal} stopped at its usage limit. Pause {n} of "
+                 f"{usagepause.MAX_PAUSES}: it starts again in {wait // 60} min. No try is counted.")
+        for _ in range(wait):
+            if e.stop.is_set():
+                return "signal"
+            if kill.stopped(kill.state(self.root)):
+                return "kill"
+            if self.goal_stopped():
+                return "owner"
+            if _time_up():
+                return "repair_time"
+            e.sleep(1)
+        return None
+
+    def run_child_once(self, role, argv, prompt, fp_fn, cap, before, agent, nonce_tag):
         e = self.env
         environ = e.child_environ()
         # W55a, and the check and the guide too (first real goal run, 2026-11-22): no __pycache__ left in the worktree by a
@@ -3070,7 +3121,8 @@ def _pick_task(env, goal):
         when, now = env.when(), env.now()
         gs.repair(env.root, when=when, now=now)
         gs.deny_expired(env.root, when=when, now=now)
-        gs.mark_lost(env.root, when=when, now=now, holding=True)  # the run lock is ours: a running task has no supervisor
+        lost = gs.mark_lost(env.root, when=when, now=now, holding=True)  # the run lock is ours: a running task has no supervisor
+        taskqueue.add_lost(env.root, lost, when)  # G-0256: the lost work returns to the queue as an open task row
         sweep_unused(env)
         if kill.stopped(kill.state(env.root)):
             kill_all(env)
