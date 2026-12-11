@@ -1160,6 +1160,7 @@ def report_lines(ctx, goal):
              f"State: {_goal_word(ctx, goal)}. Guide {g['guide']}, builder {g['builder'] or '(none)'}, "
              f"tester {g['tester'] or '(none)'}.", ""]
     needs, review, causes = [], [], _causes(ctx)
+    bases = _start_bases(ctx, goal)
     for task in gs.list_tasks(ctx.root, goal):
         t = gs.read_task(ctx.root, goal, task)
         p = gp.packet_from_dict(t["packet"])
@@ -1191,7 +1192,7 @@ def report_lines(ctx, goal):
                   f"- Minutes: {minutes}", f"- Spent: {int(t.get('spent_uu') or 0)} of {p.budget_uu} UU",
                   _branch_line(t, runs),
                   *_worktree_line(ctx, goal, t, runs),
-                  f"- Files changed: {_files_changed(ctx, goal, t)}",
+                  f"- Files changed: {_files_changed(ctx, goal, task, bases.get(task) or t['base'])}",
                   "- The tester's verdicts: " + (", ".join(f"{n} {v}" for n, v in verdicts) or "none"),
                   f"- The guide's word: {guide_word or 'none'}",
                   f"- Skipped log lines: {len(skipped)}", ""]
@@ -1245,11 +1246,28 @@ def _worktree_rule(state):
     return "exists"
 
 
-def _files_changed(ctx, goal, t):
-    if not t["tip"] or not t["base"] or t["state"] in ("merged",):
+def _start_bases(ctx, goal):
+    """{task: the base its branch was made from}: the base of its last start in the logbook that was not a fix try. A fix
+    try records the branch head it began at as the task's base, which would leave out the work before it. A logbook that
+    cannot be read gives none."""
+    try:
+        records = [gs.parse_entry(e) for e in logbook.read_checked(ctx.root) if e.source == gs.SOURCE]
+    except (UmwayiError, OSError):
+        return {}
+    return {r.task: r.base for r in records
+            if r.kind == "state" and r.goal == goal and r.new == "running" and r.base and not r.fix_try}
+
+
+def _files_changed(ctx, goal, task, base):
+    """The number of files that differ between the task's base and the tip of its branch now, asked at the root, so it
+    needs no worktree and no state. `not counted` with no base, no branch, or no answer from git."""
+    if not base:
         return "not counted"
     try:
-        return str(len(gr.GIT.changed(ctx.root, gr.GIT.worktree_path(ctx.root, goal, t["id"]), t["base"])))
+        tip = gr.GIT.branch_tip(ctx.root, gp.branch_name(goal, task))
+        if tip is None:
+            return "not counted"
+        return str(len(gr.GIT.changed_between(ctx.root, base, tip)))
     except (UmwayiError, ValueError):
         return "not counted"
 
