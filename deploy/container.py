@@ -27,6 +27,7 @@ HELPER_COMMANDS = ("claude", "muse", "opencode", "kiro-cli")
 HELPER_MISSING, NO_SIGN_IN = "helper_missing", "no_sign_in_variable"
 MARGIN_S = 600  # after the slice: the driver's own end, then the snapshot
 FLAG_EVERY_S = 60
+LIVE_SNAPSHOT_S = 1800  # while a slice runs: a container that dies loses at most this much work
 GIT_IDENTITY = (("user.name", "umwayi-os"), ("user.email", "umwayi-os@users.noreply.github.com"), ("init.defaultBranch", "main"))
 
 
@@ -124,6 +125,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             run(as_user(project, ["git", "config", "--global", key, value]), env=env)
 
         def keep_flag():
+            waited = 0
             while not done.wait(FLAG_EVERY_S):
                 try:
                     if reload is not None:
@@ -131,6 +133,14 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
                     mirror_flag(project, store)
                 except Exception:  # noqa: BLE001  a Volume that cannot be read again leaves the flag as it was
                     pass
+                waited += FLAG_EVERY_S
+                if waited >= LIVE_SNAPSHOT_S and not done.is_set():
+                    waited = 0
+                    try:  # a snapshot of the running slice; one that cannot be written leaves the earlier ones whole
+                        if snapshot.save(project.home, store) is not None:
+                            commit()
+                    except Exception:  # noqa: BLE001
+                        pass
 
         threading.Thread(target=keep_flag, daemon=True).start()
         argv = as_user(project, ["python3", "-B", "-m", "deploy.driver", "run", project.id, "--slice-seconds", str(slice_s)])

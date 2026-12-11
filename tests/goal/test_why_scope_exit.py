@@ -31,6 +31,39 @@ class WhyTests(rs.RunCase):
         self.assertEqual((out.state, out.word), ("failed", "agent_exit_nonzero"))
         self.assertIn("builder helper ended with exit code 7 (agent_exit_nonzero)", self.why(goal))
 
+    def test_the_last_error_lines_of_a_child_are_read_once_and_bounded(self):
+        import sys
+        from umwayi import goalrun as gr
+        code = "import sys; sys.stderr.write('first\\n' + 'x' * 5000 + '\\nwhy it broke\\nlast line\\n'); sys.exit(3)"
+        proc = gr._spawn([sys.executable, "-c", code], self.root, None)
+        proc.communicate()
+        tail = gr.stderr_tail(proc)
+        self.assertEqual(tail[-2:], ["why it broke", "last line"])
+        self.assertNotIn("first", tail)  # only the end is kept
+        self.assertLessEqual(sum(len(t) for t in tail), gr.STDERR_KEPT)
+        self.assertEqual(gr.stderr_tail(proc), [])  # read once, then the file is gone
+        quiet = gr._spawn([sys.executable, "-c", "pass"], self.root, None)
+        quiet.communicate()
+        self.assertEqual(gr.stderr_tail(quiet), [])
+
+    def test_a_failed_real_child_leaves_its_error_lines_in_the_why_file_only(self):
+        import sys
+        from umwayi import goalrun as gr
+        goal = self.approved(1)
+        real = rs.ChildDouble.spawn
+
+        def spawn(children, argv, cwd, environ):
+            real(children, argv, cwd, environ).kill()  # the ledger entries of the double; its own process is not used
+            code = "import sys; sys.stdin.read(); sys.stderr.write('the helper could not sign in\\n'); sys.exit(2)"
+            return gr._spawn([sys.executable, "-c", code], cwd, None)
+
+        from unittest import mock
+        with mock.patch.object(rs.ChildDouble, "spawn", spawn):
+            out = self.run_task(goal, "T-01", [{"steps": [], "spend": 1}])
+        self.assertEqual(out.state, "failed")
+        self.assertIn("builder error output: the helper could not sign in", self.why(goal))
+        self.assertNotIn("could not sign in", self.everything_else())
+
     def test_a_task_that_passes_writes_no_why_file(self):
         goal = self.approved(1)
         self.assertEqual(self.run_task(goal, "T-01", self.good_scripts()).exit, 0)

@@ -259,11 +259,46 @@ class _Done(Exception):
 # ----------------------------------------------------------------------------------------------- the environment
 
 
-def _spawn(argv, cwd, environ, stderr=subprocess.DEVNULL):
+STDERR_KEPT = 2000  # bytes of a child's error output that are kept for the owner's why file (Q-0189)
+
+
+def _spawn(argv, cwd, environ, stderr=None):
     """The one place a child is started (W9.R7.9): an argument list, no shell, a pipe for the prompt and for the
-    output, its own process group. `argv` is built by `child_argv` or is the fixed list of a repo tool or test run."""
-    return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
+    output, its own process group. `argv` is built by `child_argv` or is the fixed list of a repo tool or test run.
+    Its error output goes to a file with no name that only this process holds; `stderr_tail` reads its end afterwards."""
+    import tempfile
+    keep = None
+    if stderr is None:
+        try:
+            keep = tempfile.TemporaryFile()
+            stderr = keep
+        except OSError:
+            stderr = subprocess.DEVNULL
+    proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
                             start_new_session=True, cwd=str(cwd), env=environ, shell=False, close_fds=True)
+    proc.umwayi_stderr = keep
+    return proc
+
+
+def stderr_tail(proc) -> list:
+    """The last lines of what a child wrote to its error output, at most STDERR_KEPT bytes, and the file is closed. []
+    for a child that has no such file. Only the owner's why file takes these lines (0600, redacted, capped)."""
+    f = getattr(proc, "umwayi_stderr", None)
+    if f is None:
+        return []
+    try:
+        size = f.seek(0, os.SEEK_END)
+        f.seek(max(0, size - STDERR_KEPT))
+        text = f.read().decode("utf-8", "replace")
+    except (OSError, ValueError):
+        return []
+    finally:
+        try:
+            f.close()
+        except OSError:
+            pass
+        proc.umwayi_stderr = None
+    return [ln.strip() for ln in text.splitlines() if ln.strip()][-5:]
 
 
 MERGE_TOOL = os.path.join("tools", "merge_main.py")  # G-0034: the repo's own merge tool, relative to the task's worktree
@@ -1838,6 +1873,9 @@ class _Run:
         except OSError:
             pass
         code = proc.returncode
+        tail = stderr_tail(proc)
+        if code != 0 and tail and self.task_or_none():  # Q-0189: what the child said on its error output, for the owner only
+            self.keep_why([f"{role} error output: {line}" for line in tail])
         after = budget.read_ledger(self.root)
         counted = goalbudget.own_before(before, after, agent, run)  # W9.R15.2: this child's run, when the ledger has it
         uu = goalbudget.spent_uu(counted, after, agent)

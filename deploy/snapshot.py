@@ -5,8 +5,11 @@ of the project's home, as a database keeps a checkpoint: each one is written und
 by its SHA-256 and only then renamed to `snap-NNNNNNNN.tar`, so a container that dies in the middle leaves the earlier
 snapshot whole. Restore takes the newest snapshot whose checksum matches and falls back to the one before it.
 
-A snapshot is taken at the end of a slice, when the goal loop has ended, so nothing is being written. Standard library
-only. Nothing here reads what the files say.
+A snapshot is taken at the end of a slice, when the goal loop has ended, so nothing is being written, and every half
+hour while a slice runs, so a container that dies loses at most that much. A snapshot of a running slice can hold a
+file that was being written: the logbook has its own repair for a torn end, a task that was running is found lost and
+goes on from its kept work, and `restore` takes away the lock files git leaves when it is cut (`clear_git_locks`: in a
+new container nobody holds them). Standard library only. Nothing here reads what the files say.
 """
 from __future__ import annotations
 
@@ -16,7 +19,7 @@ import re
 import tarfile
 from pathlib import Path
 
-KEEP = 2
+KEEP = 3
 LEASE = "LEASE"
 STOP = "STOP"  # next to the snapshots: the owner's stop flag for the project, copied into its home before a slice
 _NAME = re.compile(r"snap-([0-9]{8})\.tar")
@@ -121,10 +124,31 @@ def restore(store, home) -> int | None:
                     continue
                 kw = {"filter": "tar"} if hasattr(tarfile, "tar_filter") else {}  # newer Pythons check once more
                 t.extractall(home, members=members, numeric_owner=True, **kw)  # noqa: S202  every member was checked above
+            clear_git_locks(home)
             return n
         except (OSError, tarfile.TarError):
             continue
     return None
+
+
+def clear_git_locks(home) -> int:
+    """Remove the `*.lock` files inside the `.git` folders under `home`: what a git that was cut in the middle leaves
+    (index.lock, HEAD.lock, a ref's lock), which would refuse every later git command. Only for a home that was just
+    unpacked in a new container, where no git is running. umwayi's own lock files (`.umwayi/*.lock`) are not touched:
+    those are held with flock and are never stale. Returns how many were removed."""
+    removed = 0
+    for folder, dirs, files in os.walk(str(home)):
+        parts = Path(folder).parts
+        if ".git" not in parts:
+            continue
+        for name in files:
+            if name.endswith(".lock"):
+                try:
+                    os.unlink(os.path.join(folder, name))
+                    removed += 1
+                except OSError:
+                    pass
+    return removed
 
 
 def take_lease(store, now: int, ttl_s: int) -> bool:

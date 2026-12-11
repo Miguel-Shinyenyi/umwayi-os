@@ -1893,16 +1893,27 @@ class SuperviseTests(StartCase):
         self.assertEqual(out.exit, 0)
         self.assertIn("resumed", "\n".join(self.logbook_kinds()))
 
-    def test_a_lost_fix_try_is_still_stopped_as_lost(self):
-        goal = self.approved(1)
+    def test_a_lost_fix_try_goes_back_to_where_the_task_was_and_counts_no_try(self):
+        from umwayi import goalfix, goallog
+        goal = self.approved(2, goal_budget=200) if False else self.approved(1)
         self.move(goal, "T-01", "running", "start")
         self.move(goal, "T-01", "failed", "tests")
         self.move(goal, "T-01", "running", "start", fix_try=True)
-        self.make_env()
-        out = gr.supervise(self.env, goal)
-        self.assertEqual(self.task_state(goal), ("stopped", "supervisor"))
-        self.assertEqual(out.exit, 2)
-        self.assert_no_child()
+        gs.mark_lost(self.root, when=self.when, now=self.clock(), holding=True)
+        self.assertEqual(self.task_state(goal), ("failed", "tests"))  # as before the try
+        events = goallog.read(gs.events_path(self.root, goal, "T-01").read_bytes())[0]
+        self.assertEqual(goalfix.try_results(events), [])
+        self.assertIn("supervisor_lost", self.logbook_text())
+
+    def test_a_lost_fix_try_of_a_task_in_review_leaves_it_in_review_at_its_reviewed_tip(self):
+        goal = self.approved(1)
+        self.move(goal, "T-01", "running", "start")
+        self.move(goal, "T-01", "in review", "checked", branch=f"umwayi/{goal.lower()}-t-01", tip="b" * 40)
+        self.move(goal, "T-01", "running", "start", fix_try=True)
+        gs.mark_lost(self.root, when=self.when, now=self.clock(), holding=True)
+        t = gs.read_task(self.root, goal, "T-01")
+        self.assertEqual((t["state"], t["reason"], t["tip"]), ("in review", "checked", "b" * 40))
+        self.assertEqual(gs.view(self.root)[goal].tasks["T-01"].state, "in review")  # the logbook says the same
 
     def test_a_second_supervisor_is_refused_with_the_goal_lock_error(self):
         goal = self.approved(1)

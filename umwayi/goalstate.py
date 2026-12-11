@@ -1479,8 +1479,9 @@ MAX_RESUMES = 3  # G-0256: how often one task goes back to `queued` after its su
 
 
 def _last_start(root, goal, task):
-    """(the last move into `running` was a fix try, how often the task was resumed so far), read from the logbook."""
-    fix, resumes = False, 0
+    """(the last move into `running` was a fix try, how often the task was resumed so far, the state and the reason the
+    task had before that move), read from the logbook."""
+    fix, resumes, origin, state = False, 0, (None, None), (None, None)
     for e in logbook.read_checked(root):
         if getattr(e, "source", None) != SOURCE:
             continue
@@ -1488,27 +1489,44 @@ def _last_start(root, goal, task):
         if r.kind != "state" or (r.goal, r.task) != (goal, task):
             continue
         if r.new == "running":
-            fix = r.fix_try
+            fix, origin = r.fix_try, state
         elif (r.new, r.reason) == ("queued", "resumed"):
             resumes += 1
-    return fix, resumes
+        state = (r.new, r.reason)
+    return fix, resumes, origin
+
+
+LOST_FACT = [("cause", {"word": "supervisor_lost"})]
 
 
 def mark_lost(root, *, when, now, holding=False):
     """Every running task with no supervisor ends its run here. G-0256: a task run (not a fix try) goes back to `queued`
     with the reason `resumed`, at most MAX_RESUMES times, and its next start goes on from the work that is kept
-    (`goalrun.lost_point`). A fix try, a task past that count, or one whose history cannot be read is `stopped
-    (supervisor)` as before. Returns every task that was lost."""
+    (`goalrun.lost_point`). A fix try that was lost goes back to where the task was before the try, `in review` at its
+    reviewed tip or `failed` with its reason, and no try is counted: the next look of the loop may try again. A task
+    past the count, or one whose history cannot be read, is `stopped (supervisor)` as before. Returns every task that
+    was lost."""
     lost = find_lost(root, holding)
     for goal, task in lost:
         try:
-            fix, resumes = _last_start(root, goal, task)
+            fix, resumes, origin = _last_start(root, goal, task)
         except UmwayiError:
-            fix, resumes = True, MAX_RESUMES
-        if not fix and resumes < MAX_RESUMES:
-            change_state(root, goal, task, "queued", "resumed", when=when, now=now)
-        else:
-            change_state(root, goal, task, "stopped", "supervisor", when=when, now=now)
+            fix, resumes, origin = True, MAX_RESUMES, (None, None)
+        try:
+            if not fix and resumes < MAX_RESUMES:
+                change_state(root, goal, task, "queued", "resumed", when=when, now=now)
+                continue
+            t = read_task(root, goal, task)
+            if fix and origin[0] == "in review" and t.get("branch") and t.get("tip"):
+                change_state(root, goal, task, "in review", "checked", when=when, now=now, branch=t["branch"], tip=t["tip"],
+                             not_done="nodiff", facts=LOST_FACT)
+                continue
+            if fix and origin[0] == "failed" and origin[1] in gp.REASONS["failed"]:
+                change_state(root, goal, task, "failed", origin[1], when=when, now=now, facts=LOST_FACT)
+                continue
+        except GoalError:
+            pass  # that move was refused: the old end below
+        change_state(root, goal, task, "stopped", "supervisor", when=when, now=now)
     return lost
 
 

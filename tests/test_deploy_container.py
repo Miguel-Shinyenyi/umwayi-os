@@ -112,6 +112,25 @@ class SliceTests(Case):
         self.assertFalse((self.store / snapshot.LEASE).exists())
 
 
+class LiveSnapshotTests(Case):
+    def test_a_long_slice_writes_snapshots_while_it_runs(self):
+        import time
+        from unittest import mock
+
+        def in_driver():
+            end = time.monotonic() + 5
+            while snapshot.numbers(self.store) == [] and time.monotonic() < end:
+                time.sleep(0.02)
+            self.seen = snapshot.numbers(self.store)
+
+        self.in_driver = in_driver
+        with mock.patch.object(container, "FLAG_EVERY_S", 0.05), mock.patch.object(container, "LIVE_SNAPSHOT_S", 0.1):
+            r = self.slice()
+        self.assertEqual(self.seen, [1])  # written while the driver was still running
+        self.assertEqual(r["saved"], 2)  # and the one at the end
+        self.assertGreaterEqual(len(self.commits), 3)
+
+
 class HelperTests(Case):
     def test_no_helper_or_no_sign_in_is_said_plainly_and_nothing_starts(self):
         r = self.slice(which=lambda name: None)

@@ -30,15 +30,27 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(os.readlink(self.back / "root" / "link"), "LOGBOOK.md")
         self.assertTrue((self.back / "root" / ".umwayi" / "run.lock").exists())
 
-    def test_numbers_go_up_and_only_the_newest_two_are_kept(self):
-        for want in (1, 2, 3, 4):
+    def test_restore_takes_away_the_lock_files_a_cut_git_left_and_no_other(self):
+        git = self.home / "root" / ".git"
+        (git / "refs" / "heads").mkdir(parents=True)
+        for name in ("index.lock", "HEAD.lock", "refs/heads/main.lock", "config"):
+            (git / name).write_text("x")
+        (self.home / "root" / "notes.lock").write_text("a file of the project")
+        sn.save(self.home, self.store)
+        self.assertEqual(sn.restore(self.store, self.back), 1)
+        back = self.back / "root"
+        self.assertEqual(sorted(p.name for p in (back / ".git").rglob("*") if p.is_file()), ["config"])
+        self.assertTrue((back / "notes.lock").exists())
+        self.assertTrue((back / ".umwayi" / "run.lock").exists())  # umwayi's flock files stay
+
+    def test_numbers_go_up_and_only_the_newest_three_are_kept(self):
+        for want in (1, 2, 3, 4, 5):
             (self.home / "root" / "LOGBOOK.md").write_text(f"entry {want}\n")
             self.assertEqual(sn.save(self.home, self.store), want)
-        self.assertEqual(sn.numbers(self.store), [3, 4])
-        self.assertEqual(sorted(os.listdir(self.store)), ["snap-00000003.tar", "snap-00000003.tar.sha256",
-                                                          "snap-00000004.tar", "snap-00000004.tar.sha256"])
-        self.assertEqual(sn.restore(self.store, self.back), 4)
-        self.assertEqual((self.back / "root" / "LOGBOOK.md").read_text(), "entry 4\n")
+        self.assertEqual(sn.numbers(self.store), [3, 4, 5])
+        self.assertEqual(len(os.listdir(self.store)), 6)
+        self.assertEqual(sn.restore(self.store, self.back), 5)
+        self.assertEqual((self.back / "root" / "LOGBOOK.md").read_text(), "entry 5\n")
 
     def test_a_damaged_newest_snapshot_falls_back_to_the_one_before(self):
         sn.save(self.home, self.store)
