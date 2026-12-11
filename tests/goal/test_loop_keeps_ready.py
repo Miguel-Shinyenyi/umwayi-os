@@ -96,11 +96,11 @@ class PlansOnceTests(ReadyCase):
 
 class PlansNothingTests(ReadyCase):
     def test_two_queued_approved_tasks_call_nothing(self):
-        goal = self.g_ready(3)
-        self.publishing = False  # T-01 stays ready, so T-02 and T-03 stay queued
+        goal = self.g_ready(4)
+        self.publishing = False  # T-01 and T-02 stay ready (G-0132 starts one beside a waiting task), so two stay queued
         self.task_row()
         self.run_loop(goal)
-        self.assertEqual(self.states(goal), ["in review", "queued", "queued"])
+        self.assertEqual(self.states(goal), ["in review", "in review", "queued", "queued"])
         self.assertEqual(self.calls, [])
 
     def test_a_plan_that_waits_calls_nothing(self):

@@ -17,6 +17,9 @@
 
 A head of the pull request on which the loop tried a main merge gets nothing here: one repair try per head.
 
+(G-0133) Every early return that stops work on a pull request says one line with its cause, once for each cause and head
+(`once`, with the memory `said` that the loop keeps beside `held`). With no published pull request in review nothing is said.
+
 (G-0102) While `goal.repair.lock` is held, no fix try starts and no passed fix try is published; a later pass tries again.
 (G-0116) The publish of a passed fix try takes `goal.repair.lock`, and the run lock when that is free. When a run holds the
 run lock, it goes on only while a task other than the published one is running, so that builder is in another worktree.
@@ -231,74 +234,127 @@ def _killed(ctx):
     return kill.stopped(kill.state(ctx.root))
 
 
-def step(ctx, say, held, repair_s=None):
+def once(say, said, cause, number, head, line):
+    """Says `line` unless `said` already has this cause for this pull request and head."""
+    key = (cause, number, head)
+    if key not in said:
+        said.add(key)
+        say(line)
+
+
+def numbers(mine):
+    """`#7` or `#7, #8`: the pull request numbers of the entries of `_published`."""
+    return ", ".join(f"#{n}" for n in sorted(m[2] for m in mine))
+
+
+def step(ctx, say, held, repair_s=None, said=None):
     """One look at the CI. Returns True when a fix try or a publish ran, so the loop starts its next pass at once. `say`
     prints a line for the owner; `held` is a set the loop keeps, so a refused publish, rerun or fix try is not asked for
-    again until the loop is started again."""
+    again until the loop is started again. `said` is a set the loop keeps for `once`."""
+    said = set() if said is None else said
+    at = [None, None]  # the pull request and head being looked at, once known
     try:
-        return _step(ctx, say, held, repair_s)
+        return _step(ctx, say, held, repair_s, said, at)
     except gs.GoalLockBusy:
-        say("CI waits: another umwayi goal command holds a goal lock.")
+        once(say, said, "ci_lock", *at, "CI waits: another umwayi goal command holds a goal lock.")
     except (goallog.LogWriteFailed, OSError):
-        say("CI waits: a record could not be written or read, so nothing more was done.")
+        once(say, said, "ci_record", *at, "CI waits: a record could not be written or read, so nothing more was done.")
     return False
 
 
-def _step(ctx, say, held, repair_s):
+def _step(ctx, say, held, repair_s, said, at):
     if _killed(ctx):
+        mine = _published(ctx)
+        if mine:
+            once(say, said, "ci_kill", numbers(mine), None,
+                 f"CI waits: the kill switch is on or cannot be read, so nothing is done for pull request {numbers(mine)}.")
         return False
     try:
         repo = goalpush.origin_repo(ctx.root)
     except UmwayiError:
-        return False
-    mine = _published(ctx) if repo else []
+        repo = None
+    mine = _published(ctx)
     if not mine:
+        return False
+    if not repo:
+        once(say, said, "ci_origin", numbers(mine), None,
+             f"CI waits: origin is not one GitHub repo that can be read, so pull request {numbers(mine)} is not looked at.")
         return False
     gh = shutil.which("gh")
     open_now = goalpr.open_numbers(repo)
     if not gh or not gh.startswith("/") or open_now is None:
-        say(f"CI waits: the open pull requests of {repo} could not be read.")
+        once(say, said, "ci_list", numbers(mine), None, f"CI waits: the open pull requests of {repo} could not be read.")
         return False
-    mine = [m for m in mine if m[2] in open_now]
+    published, mine = mine, [m for m in mine if m[2] in open_now]
+    if not mine:
+        once(say, said, "ci_not_open", numbers(published), None,
+             f"CI waits: pull request {numbers(published)} of a task in review is not open on {repo}, so no CI is read.")
+        return False
     if len(mine) != 1:
+        once(say, said, "ci_two", numbers(mine), None,
+             f"CI waits: more than one published pull request is open ({numbers(mine)}), so the CI of none is read.")
         return False
     goal, task, number, branch = mine[0]
+    at[0] = number
     head = read_head(gh, repo, number, branch)
     if head is None:
-        say(f"CI waits: the head of pull request #{number} could not be read.")
+        once(say, said, "ci_head", number, None, f"CI waits: the head of pull request #{number} could not be read.")
         return False
+    at[1] = head
+
+    def why(cause, line):
+        once(say, said, cause, number, head, line)
+
     if ("main", goal, task, head) in held or any(
             e["kind"] == goallog.MAIN_MERGE_KIND and e["data"]["head"] == head for e in _events(ctx, goal, task) or ()):
-        return False  # G-0114: this head had its one repair try, a main merge
+        # G-0114: this head had its one repair try, a main merge
+        why("ci_after_merge", f"CI: pull request #{number} already had its one repair try for this head, a main merge, so its "
+                              "CI is not read.")
+        return False
     tip = gr.GIT.branch_tip(ctx.root, branch)
     if tip != head:
-        if gr.unpassed_repair(ctx.root, goal, task):
-            return False  # G-0114: its repair try said its one line; what it left on the branch is not published
+        if gr.unpassed_repair(ctx.root, goal, task):  # G-0114: what a failed try left on the branch is not published
+            why("ci_tried", f"CI: the fix try of goal {goal} task {task} did not pass, so what it left on {branch} is not "
+                            f"published to pull request #{number}.")
+            return False
         others = [n for n in open_now if n != number]
         if _unpublished_fix(ctx, goal, task, branch, head, tip) and not others and ("publish", goal, task, tip) not in held:
-            return _publish_fix(ctx, say, held, repo, goal, task, number, branch, head, tip)
-        say(f"CI waits: pull request #{number} does not have the tip of {branch}. Publish it with: umwayi goal publish "
-            f"{goal} {task} --repo {repo}")
+            return _publish_fix(ctx, say, held, said, repo, goal, task, number, branch, head, tip)
+        why("ci_tip", f"CI waits: pull request #{number} does not have the tip of {branch}. Publish it with: umwayi goal "
+                      f"publish {goal} {task} --repo {repo}")
         return False
     done = _done(ctx, goal, task, head)
     if done is None:
-        say(f"CI waits: the event log of goal {goal} task {task} cannot be read.")
+        why("ci_events", f"CI waits: the event log of goal {goal} task {task} cannot be read.")
         return False
     steps = [d["step"] for d in done]
+    if "flake" in steps:
+        why("ci_tried", f"CI: this head of pull request #{number} was already noted as a flake, so its CI is not read again.")
+        return False
+    if "no_names" in steps:
+        why("ci_tried", f"CI: this head of pull request #{number} failed twice with no failing test name. That is for you.")
+        return False
     # `unstarted` takes back the one `fix` before it: that try was refused before it began
-    if "flake" in steps or "no_names" in steps or steps.count("fix") > steps.count("unstarted"):
+    if steps.count("fix") > steps.count("unstarted"):
+        why("ci_tried", f"CI: this head of pull request #{number} already had its one fix try, so no other starts.")
         return False
     rerun = next((d for d in done if d["step"] == "rerun"), None)
     runs = read_runs(gh, repo, head)
-    if not runs or any(r["status"] != "completed" for r in runs):
+    if runs is None:
+        why("ci_runs", f"CI waits: the CI runs of pull request #{number} could not be read.")
+        return False
+    if not runs:
+        why("ci_no_run", f"CI waits: pull request #{number} has no CI run for its head, apart from skipped ones.")
+        return False
+    if any(r["status"] != "completed" for r in runs):
+        why("ci_going", f"CI waits: a CI run of pull request #{number} is not finished.")
         return False
     again = None  # the run of the rerun, once GitHub shows its new attempt
     if rerun is not None:
         again = next((r for r in runs if r["databaseId"] == rerun["run"]), None)
-        if again is not None and again["attempt"] <= rerun["attempt"]:
-            say(f"CI waits: the rerun of pull request #{number} has no result yet.")
-            return False
-        if again is None and runs[0]["databaseId"] < rerun["run"]:
+        if (again is not None and again["attempt"] <= rerun["attempt"]) or (
+                again is None and runs[0]["databaseId"] < rerun["run"]):
+            why("ci_rerun", f"CI waits: the rerun of pull request #{number} has no result yet.")
             return False
     failed = [r for r in runs if r.get("conclusion") == "failure"]
     if not failed:
@@ -306,24 +362,26 @@ def _step(ctx, say, held, repair_s):
             seen = again or runs[0]
             _record(ctx, goal, task, "flake", number, head, seen["databaseId"], seen["attempt"])
             _log(ctx, goal, task, "CI flake noted", f"Failed test shards that passed on the rerun, pull request {number}.")
-            say(f"CI: the rerun of pull request #{number} passed, so the failure was a flake. No fix try.")
+            why("ci_tried", f"CI: the rerun of pull request #{number} passed, so the failure was a flake. No fix try.")
+        else:
+            why("ci_no_failure", f"CI: no CI run of pull request #{number} failed, so nothing is rerun or fixed.")
         return False
     run, jobs = None, []
     for r in failed:
         jobs = failed_shards(gh, repo, r["databaseId"])
         if jobs is None:
-            say(f"CI waits: the jobs of pull request #{number} could not be read.")
+            why("ci_jobs", f"CI waits: the jobs of pull request #{number} could not be read.")
             return False
         if jobs:
             run = r
             break
     if run is None:
-        say(f"CI: pull request #{number} failed outside the test shards. That is for you; nothing is rerun.")
+        why("ci_outside", f"CI: pull request #{number} failed outside the test shards. That is for you; nothing is rerun.")
         return False
     if rerun is None:
-        _rerun(ctx, say, held, gh, repo, goal, task, number, branch, head, run)
+        _rerun(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run)
         return False
-    return _second_failure(ctx, say, held, gh, repo, goal, task, number, branch, head, run, jobs, repair_s)
+    return _second_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run, jobs, repair_s)
 
 
 def _unpublished_fix(ctx, goal, task, branch, head, tip):
@@ -342,7 +400,7 @@ def _unpublished_fix(ctx, goal, task, branch, head, tip):
         return False
 
 
-def _publish_fix(ctx, say, held, repo, goal, task, number, branch, head, tip):
+def _publish_fix(ctx, say, held, said, repo, goal, task, number, branch, head, tip):
     """G-0090: run `goal publish` for the new tip of a passed fix try. Returns True when it ran."""
     from umwayi import goalloop  # late: goalloop imports this module
 
@@ -350,8 +408,10 @@ def _publish_fix(ctx, say, held, repo, goal, task, number, branch, head, tip):
     # publish may merge main and run tests in the task's worktree, so it takes the locks of a main merge (G-0102, G-0116):
     # the repair lock, and the run lock too unless a run holds it while the builder works in another task's worktree
     with goalloop._repair_locks(ctx, goal, task):
-        if not _unpublished_fix(ctx, goal, task, branch, head, tip):
-            return False  # another loop dealt with this tip before the lock was ours
+        if not _unpublished_fix(ctx, goal, task, branch, head, tip):  # another loop was there before the lock was ours
+            once(say, said, "ci_taken", number, head,
+                 f"CI: the fix for pull request #{number} changed before this loop could publish it, so nothing was pushed.")
+            return False
         if _killed(ctx):
             say(f"CI waits: the kill switch is on or cannot be read, so the fix of goal {goal} task {task} was not pushed.")
             return False
@@ -377,10 +437,10 @@ def _publish_fix(ctx, say, held, repo, goal, task, number, branch, head, tip):
     return True
 
 
-def _rerun(ctx, say, held, gh, repo, goal, task, number, branch, head, run):
+def _rerun(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run):
     key = ("rerun", goal, task, head)
     if key in held:
-        return
+        return  # the line with the cause was said when the key was added
     answer = goalpublish.decide(ctx.root, goalpublish.action(goal, task, repo, branch), ctx.when,
                                 kill_state=kill.state(ctx.root))
     if answer != "yes":
@@ -389,7 +449,7 @@ def _rerun(ctx, say, held, gh, repo, goal, task, number, branch, head, run):
             "nothing was rerun.")
         return
     if not _log(ctx, goal, task, "CI rerun attempt starts", f"Runs to rerun: 1, pull request {number}."):
-        say("CI: the logbook could not be written, so nothing was rerun.")
+        once(say, said, "ci_logbook", number, head, "CI: the logbook could not be written, so nothing was rerun.")
         return
     _record(ctx, goal, task, "rerun", number, head, run["databaseId"], run["attempt"])  # first: never a second rerun
     ran, done = 0, 0
@@ -405,22 +465,26 @@ def _rerun(ctx, say, held, gh, repo, goal, task, number, branch, head, run):
         say(f"CI: the rerun of pull request #{number} was not accepted. It is not tried again; rerun it yourself.")
 
 
-def _second_failure(ctx, say, held, gh, repo, goal, task, number, branch, head, run, jobs, repair_s):
+def _second_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run, jobs, repair_s):
     key = ("fix", goal, task, head)
     if key in held:
-        return False
+        return False  # the line with the cause was said when the key was added
+
+    def why(cause, line):
+        once(say, said, cause, number, head, line)
+
     names = []
     for job in jobs:
         log = _ask(log_argv(gh, repo, job))
         if log is None:
-            say(f"CI waits: the run log of pull request #{number} could not be read.")
+            why("ci_log", f"CI waits: the run log of pull request #{number} could not be read.")
             return False
         names += [n for n in test_names(log) if n not in names]
     names = names[:goallog.MAX_CI_NAMES]
     if not names:
         _record(ctx, goal, task, "no_names", number, head, run["databaseId"], run["attempt"])
         _log(ctx, goal, task, "CI failed twice with no test name", f"Fix tries started: 0, pull request {number}.")
-        say(f"CI: pull request #{number} failed twice and its log names no failing test. That is for you; no fix try.")
+        why("ci_tried", f"CI: pull request #{number} failed twice and its log names no failing test. That is for you; no fix try.")
         return False
     with gr.run_lock(ctx.root):  # as `goal fix --run`: no second child on this root
         # G-0102: no try while a repair goes on. Looked at and let go, so a repair of another branch may run beside the try.
@@ -431,10 +495,14 @@ def _second_failure(ctx, say, held, gh, repo, goal, task, number, branch, head, 
             gl._tamper_check(ctx)
             gl._housekeeping(ctx, holding=True, supervisor=True)
             t = gs.read_task(ctx.root, goal, task)
-        if _killed(ctx) or t["state"] != "in review" or gs.read_goal(ctx.root, goal)["stopped"]:
+        stop = ("the kill switch is on or cannot be read" if _killed(ctx) else
+                f"task {task} is no longer in review" if t["state"] != "in review" else
+                f"goal {goal} is stopped" if gs.read_goal(ctx.root, goal)["stopped"] else None)
+        if stop:
+            why("ci_stop " + stop, f"CI: {stop}, so no fix try starts for pull request #{number}.")
             return False
         if not _log(ctx, goal, task, "CI fix try asked for", f"Failing test names: {len(names)}, pull request {number}."):
-            say("CI: the logbook could not be written, so no fix try was started.")
+            why("ci_logbook", "CI: the logbook could not be written, so no fix try was started.")
             return False
         _record(ctx, goal, task, "fix", number, head, run["databaseId"], run["attempt"], names)
         env, limit = ctx.env(), contextlib.nullcontext()
@@ -448,6 +516,7 @@ def _second_failure(ctx, say, held, gh, repo, goal, task, number, branch, head, 
         if not started:
             held.add(key)
             _record(ctx, goal, task, "unstarted", number, head, run["databaseId"], run["attempt"])
+    said.add(("ci_tried", number, head))  # each line below names how the try ended, so a later pass adds none
     if o.word == gr.REPAIR_CUT:
         say(f"CI: the fix try of goal {goal} task {task} was cut off after {repair_s} seconds. This loop does not try it "
             "again. The task stays in review.")

@@ -2646,7 +2646,7 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 - git's own error text is dropped, so a refused fetch does not say whether the network, the sign-in or the history was the cause.
 - The new test file has no row in `tools/ci_map.json`, because this task may not change the tools folder. `tests/test_ci_map.py` is expected to fail until `python -m tools.ci_map update` is run.
 
-### 393. The plan the loop asks for can repeat a queue row and can leave an empty goal
+### 397. The plan the loop asks for can repeat a queue row and can leave an empty goal
 
 - `goal next` leaves its queue row open. After you approve the plan, a restarted loop can plan the same oldest row again.
   Close the row when you approve its plan.
@@ -2704,3 +2704,38 @@ The `Files changed:` line of `goal report` compares the base of the task with th
 ### 391. A taken number is repaired only after the merge tool fails with exit 2
 
 `goalpush.merge_open` renumbers the task's own known-limits part only when the merge tool exits 2. When the tool exits 3 and the add-only conflict step finishes the merge, no docs build runs, so a repeated number can be pushed. `goal publish` does not renumber either. A number that leaves a gap, but is not taken, is not changed. A repeated number in a part of another task is left for the owner.
+
+## Goal publish after a stopped publish (G-0129)
+
+### 393. Only a merge of main that git makes with no conflict is accepted past the reviewed tip
+
+- A merge that had a conflict is still `moved`, also when the merge tool or the keep both step of publish resolved it. The branch then needs the owner.
+- The generated files commit is known by its whole message and by its files. A hand edit of a covered file in a commit with that message is accepted. That includes any file under `docs-parts/`. The content is not checked.
+- The generated files are not verified again before the push.
+- The check needs `git merge-tree --write-tree` (git 2.38 or later). With an older git such a branch is `moved`.
+- `docs/goals.md`, section "A branch past the reviewed tip", still says that a merge commit is `moved`. It was outside the files of this task.
+- This replaces the first point of the G-0093 limit.
+
+## Concurrency step 1 (queue lock and one-step reservation)
+
+### 394. Spend, blocked calls and failures are still matched to a run by time and helper name
+
+`queue.md` has one writer at a time (a lock on the root folder, so no lock file appears) and a budget reservation is checked and written in one step.
+AI helpers still take turns on `.umwayi/run.lock`. Before they may run at once, each log entry needs a run id.
+A trouble between two runs is one line in `.umwayi/trouble.log` and one open queue task.
+
+## Own could not start rows (G-0130)
+
+### 395. No command can reach a could not start row of the goal whose guide starts
+
+`goal start` and `goal next` make a new goal and run its planning run once. No command runs that planning run again. A `could not start` row is written only when that one run does not start the guide. So through the commands the guide never starts while an open row of its own goal exists, and the close step closes nothing. The tests seed the row before the run. Old rows now stay open until the owner answers or closes them.
+
+The entry `Old could not start rows (G-0096)` describes which rows closed before G-0130. Its case "counted as a start, though the guide never ran" now closes a row only if the run also exits 0. A guide that ran, printed no `UMWAYI-PLAN` line with the nonce and ended with a failing exit is read as not started.
+
+## Why the goal loop leaves a pull request
+
+### 396. The CI and main merge steps say nothing when the records of published pull requests cannot be read
+
+Both steps learn from the logbook and the goal records which pull requests umwayi published (`goalci._published` and
+`goalpr.own_number`). When those cannot be read, the answer is the same as "none", so neither step prints a line. They
+touch nothing on GitHub then.

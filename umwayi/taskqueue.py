@@ -18,14 +18,19 @@ standard library `queue` when a file inside the package is run directly.)
 
 from __future__ import annotations
 
+import functools
 import os
 import re
+import threading
+import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
 from umwayi import logbook
 from umwayi.fsutil import atomic_write
+from umwayi import trouble
 from umwayi.errors import UmwayiError, UsageError
 
 QUEUE_NAME = "queue.md"
@@ -49,6 +54,11 @@ LEGACY_MESSAGE = (
 _ID = re.compile(r"^Q-(\d{4,})$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SEP = re.compile(r"^:?-{3,}:?$")
+
+try:
+    import fcntl
+except ImportError:  # for example on Windows
+    fcntl = None
 
 HEADER_LINE = "| " + " | ".join(COLUMNS) + " |"
 SEPARATOR_LINE = "| " + " | ".join("---" for _ in COLUMNS) + " |"
@@ -292,6 +302,59 @@ def _check_id(row_id: str) -> str:
 # --------------------------------------------------------------- commands
 
 
+LOCK_WAIT_SECONDS = 15.0  # each change is a few milliseconds; a wait this long means a holder is stuck
+_holding = threading.local()
+
+
+@contextmanager
+def locked(root):
+    """One writer of queue.md at a time, so a read, the write and its logbook entry are one step: two processes can no
+    longer take the same id or write over each other's row. Re-entrant in one thread. The kernel lets go when the holder
+    dies. A wait past LOCK_WAIT_SECONDS changes nothing and is reported (umwayi/trouble.py)."""
+    key = os.path.realpath(root)
+    held = getattr(_holding, "roots", None)
+    if held is None:
+        held = _holding.roots = set()
+    if key in held:
+        yield
+        return
+    if fcntl is None:
+        raise UmwayiError("queue: file locking is not available on this platform, so queue.md cannot be changed")
+    try:
+        fd = os.open(root, os.O_RDONLY)  # the root folder itself: no lock file to create, so nothing new appears in it
+    except FileNotFoundError:
+        yield  # no root: the change gives its own error and writes nothing
+        return
+    except OSError:
+        raise UmwayiError("queue: the root folder cannot be opened to lock queue.md. Nothing was changed.") from None
+    try:
+        deadline = time.monotonic() + LOCK_WAIT_SECONDS
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    trouble.report(root, "queue_busy", time.strftime("%Y-%m-%d"), queue=False)
+                    raise UmwayiError("queue: another umwayi process held queue.md too long. Nothing was changed.") from None
+                time.sleep(0.02)
+        held.add(key)
+        try:
+            yield
+        finally:
+            held.discard(key)
+    finally:
+        os.close(fd)
+
+
+def _one_writer(change):
+    @functools.wraps(change)
+    def run(root, *args, **kwargs):
+        with locked(root):
+            return change(root, *args, **kwargs)
+    return run
+
+
 def list_rows(root: Path, status: str | None = None, kind: str | None = None) -> list[Row]:
     doc = parse(_read(_queue_path(root)))
     return [r for r in doc.rows if (status is None or r.status == status) and (kind is None or r.kind == kind)]
@@ -338,6 +401,7 @@ def _plan_add(root: Path, kind: str, title: str, recommendation: str, when: str)
     return path, old_text, new_text, row, doc, created
 
 
+@_one_writer
 def add(root: Path, kind: str, title: str, recommendation: str, when: str) -> Row:
     path, old_text, new_text, row, doc, created = _plan_add(root, kind, title, recommendation, when)
     before = "queue.md did not exist, so it was created from the template" if created else (
@@ -357,6 +421,7 @@ def add(root: Path, kind: str, title: str, recommendation: str, when: str) -> Ro
     return row
 
 
+@_one_writer
 def add_with_entry(root: Path, kind: str, title: str, recommendation: str, when: str, entry_for) -> Row:
     """Add one open row and write the entry `entry_for(row)` in the same queue commit: both, or neither.
 
@@ -392,6 +457,7 @@ def oldest_open_task(root: Path) -> Row | None:
     return min(rows, key=lambda r: _id_number(r.id), default=None)
 
 
+@_one_writer
 def add_once(root: Path, kind: str, title: str, recommendation: str, when: str) -> tuple[Row, bool]:
     """Add the row unless an open row of the same kind and title exists. Returns (row, added)."""
     if kind not in KINDS:
@@ -466,19 +532,18 @@ def add_conflict(root: Path, goal: str, task: str, number: int, why: str, when: 
 _START_ROW = re.compile(r"Goal G-(\d{4,}) could not start its planning run \([a-z0-9_]+\)")
 
 
-def stale_start_rows(root: Path, goal: str) -> list[Row]:
-    """G-0096: the open decision rows `Goal G-NNNN could not start its planning run (WORD)` of a goal with a lower number
-    than `goal`. A missing queue.md has none. Reads only."""
+def own_start_rows(root: Path, goal: str) -> list[Row]:
+    """G-0130: the open decision rows `Goal G-NNNN could not start its planning run (WORD)` that name `goal` itself. A row
+    of an earlier or a later goal is not among them. A missing queue.md has none. Reads only."""
     if not (isinstance(goal, str) and _GAP_GOAL.match(goal)):
         raise UsageError("a goal id looks like G-0007")
     path = _queue_path(root)
     if not path.exists() and not path.is_symlink():
         return []
-    number = int(goal[2:])
     found = []
     for r in parse(_read(path)).rows:
         m = _START_ROW.fullmatch(r.title)
-        if m and r.status == "open" and r.kind == "decision" and int(m.group(1)) < number:
+        if m and r.status == "open" and r.kind == "decision" and f"G-{m.group(1)}" == goal:
             found.append(r)
     return found
 
@@ -492,10 +557,13 @@ def add_row(root: Path, kind: str, title: str, recommendation: str, when: str,
     return add(root, kind, title, recommendation, when), True
 
 
+@_one_writer
 def _transition(root: Path, row_id: str, new_status: str, when: str, command: str, answer_text: str = "",
-                revisit_if: str | None = None) -> Row:
+                revisit_if: str | None = None, reason: str | None = None) -> Row:
     when = _require_date(when)
     row_id = _check_id(row_id)
+    if reason is not None:
+        reason = _check_text(reason, "reason", MAX_REVISIT, required=True)
     if new_status == "answered":
         answer_text = _check_text(answer_text, "answer", MAX_ANSWER, required=True)
         if revisit_if is not None:
@@ -527,6 +595,8 @@ def _transition(root: Path, row_id: str, new_status: str, when: str, command: st
             raise UmwayiError(f"{row_id} is already closed")
         new = Row(old.id, old.kind, old.title, "closed", old.recommendation, old.answer, old.answered)
         added = f"{row_id} closed on {when} (status {old.status} to closed)"
+        if reason is not None:
+            added += f"; reason: {reason}"  # in the logbook only, never in queue.md
         not_done = "No other row was changed. The answer and the date answered were left as they were."
 
     line_no = doc.row_lines[idx]
@@ -561,10 +631,12 @@ def answer(root: Path, row_id: str, answer_text: str, when: str, revisit_if: str
     return _transition(root, row_id, "answered", when, "answer", answer_text, revisit_if)
 
 
-def close(root: Path, row_id: str, when: str) -> Row:
-    return _transition(root, row_id, "closed", when, "close")
+def close(root: Path, row_id: str, when: str, reason: str | None = None) -> Row:
+    """Close a row. A `reason` (one line) goes into the logbook entry of the close."""
+    return _transition(root, row_id, "closed", when, "close", reason=reason)
 
 
+@_one_writer
 def migrate(root: Path, when: str) -> int:
     """Convert the old six column layout to the current one. Returns the row count.
 
