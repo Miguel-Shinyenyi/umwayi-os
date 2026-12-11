@@ -2674,11 +2674,14 @@ A task that reaches review clean now has its worktree removed at once. Two thing
   fetches.
 - The loop does not start itself again. Until something outside it does, you start it with the line it prints.
 
-### 406. Which Part C rows are not built, and what the loop's own fix tries do not cover
+### 406. What the Part C rows cover and what they leave
 
-- Not built: one fix try on a code conflict (Q-0174, Q-0197, goal G-0127). Its branch does not apply to the loop and publish code as they are now, and the guide had rejected it for a broken test.
-- The loop marks its own open draft ready, once (Q-0180, goal G-0131, owner 2026-12-12). The guard test now allows that one call and still refuses any merge or push word. It was never run against GitHub: the tests use a stand-in.
-- Not built: a plan that names the old tests a change replaces (Q-0198); the rest of the silent failures (Q-0189); a plan that retries once after a Yes rule appears (Q-0104).
+- One fix try on a code conflict (Q-0174, Q-0197, goal G-0127) is the task branch of G-0127 applied here. It ran with fake helpers only.
+- The loop marks its own open draft ready, once (Q-0180, goal G-0131, owner 2026-12-12). The guard test allows that one call and still refuses any merge or push word. It was never run against GitHub.
+- A plan refused on an Ask me first is planned once more after a rule answers Yes (Q-0104). The rules are asked about the action type and the first command word only, so a rule that looks at the whole command may answer otherwise for the real call.
+- Q-0189: a scope failure now names its files and a failed helper its exit code, in the owner's why file only. Still not kept: what a helper wrote to its error output, and a word for every refusal of `goal run`.
+- Not built: a fix try that may change a test the plan lists (Q-0198). Today a fix try may change no test at all, and that is a guard of the fix loop: it is the owner's to change.
+- Goal G-0098 (the tester's reason) is not applied: PR 355 keeps the tester's line in the why file another way, and the two do not fit together.
 - The loop's own fix try is for a failed task. A stopped task still halts its goal.
 - A fix try takes the run lock alone, so the loop's own fix try waits for every other task run of the root.
 - The owner list is said by the loop that waits. A loop that is not running says nothing; `deploy/review.py` gives the same facts for a root.
@@ -2836,15 +2839,16 @@ touch nothing on GitHub then.
 
 ## The panel
 
-### 405. The panel is rules and a shadow harness: nothing merges and no real judge has run
+### 405. The panel has never run a real judge, and its merge step cannot merge until the owner allows it
 
-- No merge step exists. `panel.ask_merge` only asks the gate; nothing calls a merge command.
 - No real judge was run. The tests give made up answers. A read only judge run of Claude Code, Muse Code or OpenCode is not proven.
-- The draw is not wired into `goal approve`, and plan approval and Ask me first answers by two judges are a vote function only.
+- The merge step (`deploy/panelstep.py merge`) was never run against GitHub. It needs 20 matching shadow rows of the class and the owner's Yes rule for `goal_merge`; neither exists.
+- Nothing calls the panel's steps by itself. The goal loop does not draw roles or ask for a merge.
+- The judges' votes on a plan and on an answer only print the command: `goal approve` and `goal answer` still need a person at a terminal.
 - The never list is path patterns. A file that decides something and has an ordinary name is not caught by it.
 - The class of a pull request is read from its paths: a change that is all docs by path counts as docs whatever it says.
-- Shadow mode reads the pull request's checks as GitHub reports them at that moment. For a merged pull request it takes mergeable as true.
-- The veto window is a number, not a wait.
+- The veto is a file in the root or the kill switch. An owner who cannot reach the root in 30 minutes cannot stop a merge of a class they turned on.
+- A fix after two rejects is said in one line; the builder's fix try is not started by the panel.
 
 ## Goal loop conflict fix try (G-0127)
 

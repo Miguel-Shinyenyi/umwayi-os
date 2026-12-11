@@ -1,0 +1,241 @@
+"""The panel's steps that act (G-0256, plan part B, P-02 and P-05 to P-08). Each one stops at the first thing that is not
+exactly right, and says which.
+
+    python3 -m deploy.panelstep draw ROOT GOAL TASK --panel A B C [--seed HEX]
+    python3 -m deploy.panelstep merge ROOT NUMBER --builder NAME --panel A B C --goal G --task T [--shadow FILE]
+    python3 -m deploy.panelstep plan ROOT GOAL --builder NAME --panel A B C
+    python3 -m deploy.panelstep answer ROOT GOAL TASK --builder NAME --panel A B C
+
+`draw` picks the builder and the two judges of a task from a seed, writes the role entry to the root's logbook, and
+prints the roles. It starts nothing.
+
+`merge` is the only place in this repository that merges a pull request, and it does so only when every one of these
+holds, in this order: the pull request's facts can be read; no changed file is on the never list; both judges accept
+(after at most one second round); CI is green, there is no conflict, the logbook chain is whole and the three agents
+differ; shadow mode has at least 20 matching rows for the pull request's class and none that needed a fix; the rules
+gate answers Yes to `goal_merge` for that class, with its entry written (the owner's Yes rule: without one the answer is
+Ask me first and nothing merges); the owner was told and did not say stop inside the veto window (a file `STOP-MERGE`
+in the root); the pull request's head is still the one that was judged. Any other outcome merges nothing: a fix goes
+back to the builder, a split or a failed condition goes to the owner with one message.
+
+`plan` and `answer` let the two judges vote on a goal's plan or on an Ask me first answer. They never approve or
+answer: those commands need a person at a terminal (W9.R2.6), and this file does not get around that. On two accepts,
+and a Yes of the gate for `panel_approve` or `panel_answer`, they print the command for the person to run.
+
+Standard library only. The judges' text is read for one verdict line and nothing else.
+"""
+from __future__ import annotations
+
+import json
+import secrets
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from deploy import notify, review, shadow
+from umwayi import kill, logbook, panel, rules
+from umwayi.errors import UmwayiError
+
+VETO_FILE = "STOP-MERGE"
+MERGED, REFUSED = "merged", "not_merged"
+
+
+def _gh_head(root: str, number: int) -> str | None:
+    p = subprocess.run(["gh", "pr", "view", str(number), "--json", "headRefOid", "--jq", ".headRefOid"], cwd=root,
+                       capture_output=True, text=True, timeout=120, check=False)
+    head = p.stdout.strip()
+    return head if p.returncode == 0 and len(head) >= 40 and all(c in "0123456789abcdef" for c in head) else None
+
+
+def _gh_merge(root: str, number: int, head: str) -> bool:
+    """The one merge command. It names the head that was judged, so a pull request that moved is not merged."""
+    p = subprocess.run(["gh", "pr", "merge", str(number), "--merge", "--match-head-commit", head], cwd=root,
+                       capture_output=True, text=True, timeout=300, check=False)
+    return p.returncode == 0
+
+
+def draw(root, goal: str, task: str, names, seed=None, when=None, out=print) -> panel.Roles:
+    """Draw the roles of one task and write the role entry before anything starts."""
+    seed = seed or secrets.token_hex(16)
+    roles = panel.draw(seed, names, f"{goal} {task}")
+    logbook.append(Path(root), panel.role_entry(when or time.strftime("%Y-%m-%d", time.gmtime()), goal, task, seed, roles))
+    out(f"Panel roles for goal {goal} task {task}: builder {roles.builder}; judges {roles.judges[0]} and {roles.judges[1]}. "
+        "The entry is in the logbook. Nothing was started.")
+    return roles
+
+
+def _tell(kind_word: str, text: str, environ, post) -> None:
+    notify.send(notify.Message(f"panel:{kind_word}", "owner", text), environ, **({} if post is None else {"post": post}))
+
+
+def merge(root, number: int, builder: str, names, goal: str, task: str, *, shadow_file=shadow.RESULTS, run=shadow._agent_run,
+          gh=shadow._gh, head_of=_gh_head, do_merge=_gh_merge, sleep=time.sleep, veto_s=panel.VETO_MINUTES * 60,
+          when=None, out=print, environ=None, post=None, seed=None) -> tuple:
+    """(MERGED or REFUSED, the fixed word of why). See the module text for the order."""
+    root = str(root)
+    when = when or time.strftime("%Y-%m-%d", time.gmtime())
+
+    def stop(word, tell=False):
+        out(f"Panel: pull request #{number} was not merged ({word}).")
+        if tell:
+            _tell(f"{number}:{word}", f"Panel: pull request #{number} goes to you ({word}). Nothing was merged.", environ, post)
+        return REFUSED, word
+
+    if kill.stopped(kill.state(Path(root))):
+        return stop("kill_switch")
+    facts = gh(root, number)
+    head = head_of(root, number)
+    if facts is None or head is None:
+        return stop("unreadable", tell=True)
+    if facts.get("merged"):
+        return stop("already_merged")
+    never = panel.never_delegated(facts["paths"])
+    if never:
+        return stop(never, tell=True)
+    try:
+        roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"pr {number}")
+    except panel.PanelError:
+        return stop("not_three_agents", tell=True)
+    first, second, round_n = shadow.vote(root, number, roles, run)
+    conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
+                  "chain_whole": review.chain(root)[0]}
+    result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles)
+    if result == panel.FIX:
+        return stop(f"fix:{word}")  # back to the builder as a fix try; not the owner's problem yet
+    if result != panel.MERGE:
+        return stop(word if result == panel.OWNER else "split", tell=True)
+    cls = panel.classify(facts["paths"])
+    latest = {r.get("pr"): r for r in shadow.read_rows(shadow_file)}
+    if not panel.may_turn_on(list(latest.values()), cls)[0]:
+        return stop("shadow_not_enough")
+    try:
+        answer, logged = panel.ask_merge(root, goal, task, number, cls, when)
+    except (panel.PanelError, UmwayiError):
+        return stop("gate_error", tell=True)
+    if answer != rules.YES or logged is not True:
+        return stop("gate_asks")
+    _tell(f"{number}:veto", f"Panel: both judges accept pull request #{number} ({cls}). It merges in {veto_s // 60} "
+          "minutes unless you say stop.", environ, post)
+    veto = Path(root) / VETO_FILE
+    for _ in range(int(veto_s)):
+        if veto.exists() or kill.stopped(kill.state(Path(root))):
+            return stop("owner_said_stop")
+        sleep(1)
+    if veto.exists() or kill.stopped(kill.state(Path(root))):
+        return stop("owner_said_stop")
+    if head_of(root, number) != head:
+        return stop("head_moved", tell=True)
+    if not do_merge(root, number, head):
+        return stop("merge_failed", tell=True)
+    out(f"Panel: pull request #{number} ({cls}) was merged at the head that was judged. Judges: {roles.judges[0]}, "
+        f"{roles.judges[1]}. Builder: {roles.builder}.")
+    return MERGED, "agree"
+
+
+def _ask(root, action_type: str, goal: str, task: str | None, when: str) -> bool:
+    action = {"type": action_type, "goal": goal}
+    if task:
+        action["task"] = task
+    try:
+        decision, logged = rules.check_and_log(json.dumps(action), Path(root) / "rules.yaml", Path(root), when,
+                                               kill_state=kill.state(Path(root)))
+    except UmwayiError:
+        return False
+    return decision.answer == rules.YES and logged is True
+
+
+def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secrets.token_hex(8)) -> tuple:
+    def ask(agent, others=None):
+        n = nonce()
+        lines = [f"You are a judge. You only read: change no file, run nothing that writes. Subject: {subject}.", question,
+                 f"Codes you may use: {', '.join(panel.CODES)}. An accept has exactly the code ok."]
+        if others:
+            lines.append(f"Another judge gave these codes: {', '.join(others)}. You may keep or change your verdict.")
+        lines += [f'End with exactly one line: {panel.TAG} {n} {{"verdict": "accept" or "reject", "codes": [...], "line": "one short sentence"}}',
+                  f"Nonce: {n}"]
+        return panel.parse_verdict(run(str(root), agent, "\n".join(lines)), n)
+
+    first, second = ask(roles.judges[0]), ask(roles.judges[1])
+    if panel.decide(first, second, 1)[0] != panel.AGAIN:
+        return first, second, 1
+    return ask(roles.judges[0], second.codes), ask(roles.judges[1], first.codes), 2
+
+
+def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None, post=None,
+         seed=None) -> str:
+    """The judges' vote on a goal's plan: `approve`, `refuse`, or `owner`. It approves nothing itself."""
+    when = when or time.strftime("%Y-%m-%d", time.gmtime())
+    roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"plan {goal}")
+    first, second, round_n = _vote_text(root, f"the plan of goal {goal}",
+                                        f"Read the plan with: umwayi goal show {goal}. Accept only when each task is small, has "
+                                        "a check that can fail, names its files, and no task touches a file only the owner "
+                                        "decides.", roles, run)
+    what = panel.decide_plan(first, second, round_n)
+    if what == "approve" and _ask(root, "panel_approve", goal, None, when):
+        out(f"Panel: both judges accept the plan of goal {goal} and the rules allow it. A person runs: umwayi goal approve {goal} ...")
+        return "approve"
+    if what == "refuse":
+        out(f"Panel: both judges refuse the plan of goal {goal}. Start a new goal with a better text.")
+        return "refuse"
+    out(f"Panel: the plan of goal {goal} goes to the owner.")
+    _tell(f"plan:{goal}", f"Panel: the plan of goal {goal} goes to you.", environ, post)
+    return "owner"
+
+
+def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None,
+           post=None, seed=None) -> str:
+    """The judges' vote on a task that needs an answer: `yes`, `no`, or `owner`. It answers nothing itself, and a
+    question about a file or action of the never list always goes to the owner."""
+    when = when or time.strftime("%Y-%m-%d", time.gmtime())
+    roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}")
+    first, second, round_n = _vote_text(root, f"goal {goal} task {task}, which waits for an answer",
+                                        f"Read it with: umwayi goal report {goal}. Accept means the answer yes is safe and "
+                                        "inside the task; reject means no. Reject anything about rules, budgets, secrets, "
+                                        "workflows or publishing outside the repo.", roles, run)
+    what = panel.decide_plan(first, second, round_n)
+    if what == "approve" and _ask(root, "panel_answer", goal, task, when):
+        out(f"Panel: both judges say yes for goal {goal} task {task} and the rules allow it. A person runs: umwayi goal "
+            f"answer {goal} {task} yes")
+        return "yes"
+    if what == "refuse":
+        out(f"Panel: both judges say no for goal {goal} task {task}. A person runs: umwayi goal answer {goal} {task} no")
+        return "no"
+    out(f"Panel: goal {goal} task {task} goes to the owner.")
+    _tell(f"answer:{goal}:{task}", f"Panel: goal {goal} task {task} waits for your answer.", environ, post)
+    return "owner"
+
+
+def main(argv=None, out=print, **kw) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+
+    def opt(name, n=1):
+        i = argv.index(name)
+        return argv[i + 1] if n == 1 else argv[i + 1:i + 1 + n]
+
+    try:
+        cmd, root = argv[0], argv[1]
+        if not Path(root).is_dir():
+            raise ValueError
+        names = opt("--panel", 3)
+        if len(names) != 3:
+            raise ValueError
+        if cmd == "draw":
+            draw(root, argv[2], argv[3], names, opt("--seed") if "--seed" in argv else None, out=out)
+            return 0
+        if cmd == "merge":
+            result, _word = merge(root, int(argv[2]), opt("--builder"), names, opt("--goal"), opt("--task"),
+                                  shadow_file=opt("--shadow") if "--shadow" in argv else shadow.RESULTS, out=out, **kw)
+            return 0 if result == MERGED else 3
+        if cmd == "plan":
+            return 0 if plan(root, argv[2], opt("--builder"), names, out=out, **kw) == "approve" else 3
+        if cmd == "answer":
+            return 0 if answer(root, argv[2], argv[3], opt("--builder"), names, out=out, **kw) in ("yes", "no") else 3
+        raise ValueError
+    except (ValueError, IndexError, panel.PanelError, UmwayiError):
+        out("usage: python3 -m deploy.panelstep draw|merge|plan|answer ROOT ... --panel A B C (see the module text)")
+        return 64
+
+
+if __name__ == "__main__":
+    sys.exit(main())

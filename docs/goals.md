@@ -107,9 +107,13 @@ A failed task no longer halts its goal at once (queue rows Q-0187 and Q-0202). W
 - **A try that could not start** (the run lock, a rule, the budget) is said in one line and not asked for again in that run of the loop. The failed task then ends the loop with exit 2, as before.
 - **Not retried:** a stopped task. A lost task [goes on by itself](#a-task-whose-supervisor-ended-goes-on-g-0256) in another way.
 
+**A refused plan is planned once more** (queue row Q-0104). When a plan was refused because the guide's last tool call got Ask me first, and a rule now answers Yes to that action type (and command word), the loop plans the same text once more in place of the next queue row, once in a run of the loop, and says so. A goal with the same text that came later means it was done already.
+
+**No failure without its why, continued** (queue row Q-0189). A scope failure writes the files that were outside the packet, a fix try the closed files it touched, and a failed helper its exit code, each as one line in the task's why file (owner only, 0600, redacted, capped). None of it reaches the logbook, the queue or the terminal.
+
 **One list of what waits for the owner** (queue row Q-0201). Before a wait the loop says `Owner list (N):` and one numbered line for each thing that waits, each with its command: the kill switch, a plan to approve, a task that needs an answer, a task in review with its pull request number, a failed or stopped task. It says the list again only when it changed. `goalloop.waiting_for_owner` builds it from ids and fixed words.
 
-Test: `tests/goal/test_loop_retries_failed.py`.
+Tests: `tests/goal/test_loop_retries_failed.py`, `tests/goal/test_loop_retries_refused_plan.py`, `tests/goal/test_why_scope_exit.py`.
 
 ### A task whose supervisor ended goes on (G-0256)
 

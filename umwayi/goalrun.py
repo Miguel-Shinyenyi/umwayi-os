@@ -2034,6 +2034,8 @@ class _Run:
     def after_exit(self, res, role="builder"):
         if res.code != 0:
             cause = cause_of_exit(res.code, res.reader.saw_timeout, res.reader.saw_budget, role)
+            # Q-0189: the exit code itself, which the cause word hides (2, 1, a signal), in the owner's why file
+            self.keep_why([f"{role} helper ended with exit code {res.code if isinstance(res.code, int) else 'none'} ({cause})"])
             self.finish(cause)
 
     # ---- the task, end to end (W9.R8)
@@ -2160,6 +2162,8 @@ class _Run:
         changed = [p for _code, p in diff]
         bad = gp.scope_violations(changed, self.packet.files, own=self.own)
         if bad:
+            # Q-0189: which files, for the owner only (the why file is 0600, redacted and capped; no entry or row names them)
+            self.keep_why([f"scope: a changed file is outside the packet or protected: {b}" for b in bad[:20] if isinstance(b, str)])
             self.finish("protected_file_changed" if any(isinstance(b, str) and gp.is_protected(b) for b in bad)
                         else "file_outside_packet")
         name = f"{self.goal}-{self.task}.md"
@@ -2644,7 +2648,9 @@ class _FixRun(_Run):
             if git.commit_for_builder(root, path, self.branch):
                 self.say(f"Goal {self.goal} task {self.task}: the builder ran confined, so umwayi committed its work.")
         if git.count_ahead(root, path, self.base) >= 1:
-            if any(fix_scope_word(p, self.own) for _code, p in git.changed(root, path, self.base)):
+            closed = [(fix_scope_word(p, self.own), p) for _code, p in git.changed(root, path, self.base)]
+            if any(word for word, _p in closed):
+                self.keep_why([f"fix scope: a fix try may not change this {word} file: {p}" for word, p in closed if word][:20])
                 self.finish("fix_scope")
         super().scope_check()
 

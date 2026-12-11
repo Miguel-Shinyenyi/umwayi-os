@@ -1,11 +1,12 @@
 section: The panel
-title: The panel is rules and a shadow harness: nothing merges and no real judge has run
+title: The panel has never run a real judge, and its merge step cannot merge until the owner allows it
 number: 405
 
-- No merge step exists. `panel.ask_merge` only asks the gate; nothing calls a merge command.
 - No real judge was run. The tests give made up answers. A read only judge run of Claude Code, Muse Code or OpenCode is not proven.
-- The draw is not wired into `goal approve`, and plan approval and Ask me first answers by two judges are a vote function only.
+- The merge step (`deploy/panelstep.py merge`) was never run against GitHub. It needs 20 matching shadow rows of the class and the owner's Yes rule for `goal_merge`; neither exists.
+- Nothing calls the panel's steps by itself. The goal loop does not draw roles or ask for a merge.
+- The judges' votes on a plan and on an answer only print the command: `goal approve` and `goal answer` still need a person at a terminal.
 - The never list is path patterns. A file that decides something and has an ordinary name is not caught by it.
 - The class of a pull request is read from its paths: a change that is all docs by path counts as docs whatever it says.
-- Shadow mode reads the pull request's checks as GitHub reports them at that moment. For a merged pull request it takes mergeable as true.
-- The veto window is a number, not a wait.
+- The veto is a file in the root or the kill switch. An owner who cannot reach the root in 30 minutes cannot stop a merge of a class they turned on.
+- A fix after two rejects is said in one line; the builder's fix try is not started by the panel.

@@ -1,10 +1,13 @@
 section: Goal loop
-title: Which Part C rows are not built, and what the loop's own fix tries do not cover
+title: What the Part C rows cover and what they leave
 number: 406
 
-- Not built: one fix try on a code conflict (Q-0174, Q-0197, goal G-0127). Its branch does not apply to the loop and publish code as they are now, and the guide had rejected it for a broken test.
-- The loop marks its own open draft ready, once (Q-0180, goal G-0131, owner 2026-12-12). The guard test now allows that one call and still refuses any merge or push word. It was never run against GitHub: the tests use a stand-in.
-- Not built: a plan that names the old tests a change replaces (Q-0198); the rest of the silent failures (Q-0189); a plan that retries once after a Yes rule appears (Q-0104).
+- One fix try on a code conflict (Q-0174, Q-0197, goal G-0127) is the task branch of G-0127 applied here. It ran with fake helpers only.
+- The loop marks its own open draft ready, once (Q-0180, goal G-0131, owner 2026-12-12). The guard test allows that one call and still refuses any merge or push word. It was never run against GitHub.
+- A plan refused on an Ask me first is planned once more after a rule answers Yes (Q-0104). The rules are asked about the action type and the first command word only, so a rule that looks at the whole command may answer otherwise for the real call.
+- Q-0189: a scope failure now names its files and a failed helper its exit code, in the owner's why file only. Still not kept: what a helper wrote to its error output, and a word for every refusal of `goal run`.
+- Not built: a fix try that may change a test the plan lists (Q-0198). Today a fix try may change no test at all, and that is a guard of the fix loop: it is the owner's to change.
+- Goal G-0098 (the tester's reason) is not applied: PR 355 keeps the tester's line in the why file another way, and the two do not fit together.
 - The loop's own fix try is for a failed task. A stopped task still halts its goal.
 - A fix try takes the run lock alone, so the loop's own fix try waits for every other task run of the root.
 - The owner list is said by the loop that waits. A loop that is not running says nothing; `deploy/review.py` gives the same facts for a root.

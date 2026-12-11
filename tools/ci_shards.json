@@ -508,6 +508,10 @@
    "seconds": 19.5,
    "shard": 3
   },
+  "tests/goal/test_loop_retries_refused_plan.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/goal/test_loop_says_why.py": {
    "seconds": 19.5,
    "shard": 1
@@ -655,6 +659,10 @@
   "tests/goal/test_watch.py": {
    "seconds": 0.4,
    "shard": 3
+  },
+  "tests/goal/test_why_scope_exit.py": {
+   "seconds": 19.5,
+   "shard": 1
   },
   "tests/goal/test_worktree.py": {
    "seconds": 18.3,
@@ -1065,6 +1073,10 @@
    "shard": 3
   },
   "tests/test_panel.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
+  "tests/test_panelstep.py": {
    "seconds": 19.5,
    "shard": 2
   },

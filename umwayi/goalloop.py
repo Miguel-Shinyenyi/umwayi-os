@@ -677,6 +677,31 @@ def _wants_plan(ctx, goal):
     return _recorded_planner(ctx, goal)
 
 
+def _refused_to_retry(ctx):
+    """G-0256 (queue row Q-0104): the newest goal whose plan was refused because the guide's last tool call got Ask me
+    first, when the rules now answer Yes to that kind of call and no later goal has the same text. Its goal record, or
+    None. The rules are asked without a logbook entry: this only looks. Anything that cannot be read is None."""
+    import json
+    try:
+        names = gs.list_goals(ctx.root)
+        for i in range(len(names) - 1, -1, -1):
+            g = gs.read_goal(ctx.root, names[i])
+            ask = g.get(gs.REFUSED_ASK_KEY)
+            if not g.get("refused") or not isinstance(ask, dict) or g.get("stopped"):
+                continue
+            if any(gs.read_goal(ctx.root, later).get("text") == g.get("text") for later in names[i + 1:]):
+                return None  # it was planned again already
+            action = {"type": ask["type"]}
+            if "command" in ask:
+                action["command"] = ask["command"]
+            decision, _logged = rules.check_and_log(json.dumps(action), ctx.root / "rules.yaml", ctx.root, ctx.when, log=False,
+                                                    kill_state=kill.state(ctx.root))
+            return g if decision.answer == rules.YES else None
+    except (UmwayiError, OSError, KeyError, TypeError):
+        return None
+    return None
+
+
 def _keep_ready(ctx, goal, st):
     """Step 9 (G-0134): call `goal next` once in a loop run, and never approve its plan. The lines of that command are
     held until it ends: a plan shows them all, a refusal shows one line only. No open task row says nothing."""
@@ -693,8 +718,15 @@ def _keep_ready(ctx, goal, st):
     st.planned = True
     said, warned = [], []
     held = dataclasses.replace(ctx, now=ctx.env().now(), out=said.append, err=warned.append)
+    again = _refused_to_retry(ctx)
     try:
-        code = gl.next_goal(held, g["guide"], g["plan_budget_uu"], g["guide_model"], g["guide_effort"])
+        if again is not None:  # Q-0104: the same text once more, now that a rule answers Yes to what was asked
+            ctx.say("Loop: a plan was refused on an Ask me first that a rule now answers with Yes. The same goal is "
+                    "planned once more.")
+            code = gl.start(held, again["text"], again["guide"], again["plan_budget_uu"], again.get("guide_model") or "",
+                            again.get("guide_effort") or "")
+        else:
+            code = gl.next_goal(held, g["guide"], g["plan_budget_uu"], g["guide_model"], g["guide_effort"])
     except gs.RecordFailed:
         raise
     except UmwayiError as e:
