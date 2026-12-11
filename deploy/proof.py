@@ -4,6 +4,10 @@
     python3 -m deploy.proof probe FILE 'JSON'                     record what `modal run ...::probe` printed
     python3 -m deploy.proof snapshot FILE HOME STORE              save HOME, restore it elsewhere, compare every file
     python3 -m deploy.proof conflict FILE SECONDS yes|no          record how long the loop took to clear a conflict
+    python3 -m deploy.proof kill-resume FILE ROOT GOAL            kill a goal loop in the middle of a task, start it again,
+                                                                  and see the task go on from its kept work
+    python3 -m deploy.proof conflict-watch FILE ROOT NUMBER       wait until pull request NUMBER conflicts with main, then
+                                                                  time how long until it no longer does
 
 Two projects at once is `two_projects`, called with two drivers (the owner's real ones, or a test's). A row holds a
 name, yes or no, the time, and facts that are numbers, yes or no, or fixed words: never output, a path or a secret.
@@ -134,6 +138,108 @@ def conflict_row(path, seconds: float, cleared: bool) -> dict:
     return record(path, "conflict_with_outside_pr", cleared, {"seconds_to_clear": seconds, "cleared": cleared})
 
 
+KILL_WAIT_S = 1800  # how long kill-resume waits for a task to be running, and then for it to leave the queue again
+WATCH_S = 4 * 3600
+
+
+def _loop_argv(root: str, goal: str) -> list:
+    return [sys.executable, "-m", "umwayi", "--root", root, "goal", "loop", goal, "--wait-seconds", "5"]
+
+
+def _running_task(root, goal):
+    from umwayi import goalstate as gs
+    try:
+        for task in gs.list_tasks(root, goal):
+            if gs.read_task(root, goal, task)["state"] == "running":
+                return task
+    except Exception:  # noqa: BLE001  a record that cannot be read now is read again a second later
+        return None
+    return None
+
+
+def kill_resume(path, root, goal, spawn=None, sleep=time.sleep, wait_s=KILL_WAIT_S, state=None) -> dict:
+    """Start `goal loop GOAL`, wait until a task is running, kill the loop's whole process group (as a container that
+    ends does), start the loop again, and watch that task: yes when it was put back to `queued (resumed)` and then left
+    the queue again without a queue row or a person. Real helpers spend real credits: the owner's run."""
+    import signal
+    import subprocess
+    from umwayi import goalstate as gs
+    tool = str(Path(__file__).resolve().parent.parent)
+    spawn = spawn or (lambda argv: subprocess.Popen(argv, cwd=tool, start_new_session=True, stdin=subprocess.DEVNULL,
+                                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                                    env={**os.environ, "PYTHONPATH": tool}))
+    state = state or (lambda task: tuple(gs.read_task(root, goal, task)[k] for k in ("state", "reason")))
+    facts, ok, start = {}, False, time.monotonic()
+    first = spawn(_loop_argv(str(root), goal))
+    second = None
+    try:
+        task = None
+        for _ in range(int(wait_s)):
+            task = _running_task(root, goal)
+            if task or first.poll() is not None:
+                break
+            sleep(1)
+        if not task:
+            return record(path, "kill_resume", False, {"why": "no_task_ran"})
+        try:
+            os.killpg(first.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            first.kill()
+        first.wait()
+        facts["killed_after_s"] = time.monotonic() - start
+        second = spawn(_loop_argv(str(root), goal))
+        seen = []
+        for _ in range(int(wait_s)):
+            now = state(task)
+            if not seen or seen[-1] != now:
+                seen.append(now)
+            if ("queued", "resumed") in seen and now[0] not in ("queued", "running"):
+                break
+            if second.poll() is not None and now[0] in ("queued", "running"):
+                break
+            sleep(1)
+        facts["resumed"] = ("queued", "resumed") in seen
+        facts["ended_as"] = seen[-1][0].replace(" ", "_") if seen else "unknown"
+        facts["seconds"] = time.monotonic() - start
+        ok = facts["resumed"] and facts["ended_as"] in ("in_review", "merged")
+    finally:
+        for p in (first, second):
+            if p is not None and p.poll() is None:
+                try:
+                    os.killpg(p.pid, signal.SIGTERM)
+                except (ProcessLookupError, PermissionError):
+                    p.terminate()
+                p.wait()
+    return record(path, "kill_resume", ok, facts)
+
+
+def _mergeable(root: str, number: int):
+    import subprocess
+    p = subprocess.run(["gh", "pr", "view", str(number), "--json", "mergeable,state", "--jq", ".state + \" \" + .mergeable"],
+                       cwd=root, capture_output=True, text=True, timeout=120, check=False)
+    return p.stdout.strip() if p.returncode == 0 else None
+
+
+def conflict_watch(path, root, number: int, ask=_mergeable, sleep=time.sleep, every_s=30, watch_s=WATCH_S) -> dict:
+    """Wait until GitHub says pull request NUMBER conflicts with main (an outside pull request merged), then time how
+    long until it no longer does (the loop merged main into it) or it is closed. It only reads."""
+    began = conflict_at = None
+    waited = 0
+    while waited <= watch_s:
+        answer = ask(str(root), number) or ""
+        state, _, mergeable = answer.partition(" ")
+        if conflict_at is None and mergeable == "CONFLICTING":
+            conflict_at = waited
+        elif conflict_at is not None and (mergeable == "MERGEABLE" or state in ("MERGED", "CLOSED")):
+            return conflict_row(path, waited - conflict_at, mergeable == "MERGEABLE" or state == "MERGED")
+        if began is None:
+            began = waited
+        sleep(every_s)
+        waited += every_s
+    return record(path, "conflict_with_outside_pr", False,
+                  {"why": "never_conflicted" if conflict_at is None else "not_cleared", "watched_s": waited})
+
+
 def main(argv=None, out=print) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     try:
@@ -148,10 +254,15 @@ def main(argv=None, out=print) -> int:
             row = snapshot_row(argv[1], argv[2], argv[3])
         elif argv[:1] == ["conflict"] and len(argv) == 4 and argv[3] in ("yes", "no"):
             row = conflict_row(argv[1], float(argv[2]), argv[3] == "yes")
+        elif argv[:1] == ["kill-resume"] and len(argv) == 4 and Path(argv[2]).is_dir():
+            row = kill_resume(argv[1], argv[2], argv[3])
+        elif argv[:1] == ["conflict-watch"] and len(argv) == 4 and Path(argv[2]).is_dir() and int(argv[3]) > 0:
+            row = conflict_watch(argv[1], argv[2], int(argv[3]))
         else:
             raise ValueError
     except (ValueError, IndexError, OSError):
-        out("usage: python3 -m deploy.proof table [FILE] | probe FILE JSON | snapshot FILE HOME STORE | conflict FILE SECONDS yes|no")
+        out("usage: python3 -m deploy.proof table [FILE] | probe FILE JSON | snapshot FILE HOME STORE | conflict FILE SECONDS "
+            "yes|no | kill-resume FILE ROOT GOAL | conflict-watch FILE ROOT NUMBER")
         return 64
     out(f"{row['name']}: {'yes' if row['ok'] else 'NO'}")
     return 0 if row["ok"] else 2

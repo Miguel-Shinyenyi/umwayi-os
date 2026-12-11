@@ -52,6 +52,66 @@ class RowTests(unittest.TestCase):
         self.assertEqual(proof.rows(self.file)[-1]["facts"], {"cleared": True, "seconds_to_clear": 240.0})
 
 
+class KillResumeTests(unittest.TestCase):
+    """The stand-in loop is a real process that is really killed; the task's states are scripted."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.file = Path(self.tmp.name) / proof.RESULTS
+        self.spawned = []
+
+    def spawn(self, argv):
+        import subprocess
+        import sys
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+        self.spawned.append((argv, p))
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.wait()))
+        return p
+
+    def run_it(self, states, running="T-01"):
+        from unittest import mock
+        seq = iter(states)
+        last = [states[-1] if states else ("queued", "approved")]
+        with mock.patch.object(proof, "_running_task", lambda root, goal: running):
+            return proof.kill_resume(self.file, self.tmp.name, "G-0001", spawn=self.spawn, sleep=lambda s: None, wait_s=20,
+                                     state=lambda task: next(seq, last[0]))
+
+    def test_a_task_that_is_resumed_and_reaches_review_is_yes_and_the_first_loop_was_really_killed(self):
+        row = self.run_it([("running", "start"), ("queued", "resumed"), ("running", "start"), ("in review", "checked")])
+        self.assertEqual((row["ok"], row["facts"]["resumed"], row["facts"]["ended_as"]), (True, True, "in_review"))
+        self.assertEqual(len(self.spawned), 2)
+        self.assertEqual(self.spawned[0][0][-5:], ["goal", "loop", "G-0001", "--wait-seconds", "5"])
+        self.assertEqual(self.spawned[0][1].poll(), -9)  # SIGKILL, as a container that ends
+
+    def test_a_task_that_is_stopped_or_never_resumed_is_no(self):
+        self.assertFalse(self.run_it([("running", "start"), ("stopped", "supervisor")])["ok"])
+        self.assertFalse(self.run_it([("running", "start"), ("queued", "resumed"), ("failed", "builder")])["ok"])
+        self.assertEqual(self.run_it([], running=None)["facts"], {"why": "no_task_ran"})
+
+
+class ConflictWatchTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.file = Path(self.tmp.name) / proof.RESULTS
+
+    def watch(self, answers):
+        seq = iter(answers)
+        return proof.conflict_watch(self.file, self.tmp.name, 7, ask=lambda root, n: next(seq, answers[-1]),
+                                    sleep=lambda s: None, every_s=30, watch_s=600)
+
+    def test_the_time_from_conflicting_to_mergeable_is_recorded(self):
+        row = self.watch(["OPEN MERGEABLE", "OPEN UNKNOWN", "OPEN CONFLICTING", "OPEN CONFLICTING", "OPEN CONFLICTING", "OPEN MERGEABLE"])
+        self.assertEqual((row["ok"], row["facts"]), (True, {"cleared": True, "seconds_to_clear": 90.0}))
+
+    def test_a_pull_request_that_never_conflicts_or_never_clears_is_no(self):
+        self.assertEqual(self.watch(["OPEN MERGEABLE"])["facts"]["why"], "never_conflicted")
+        self.assertEqual(self.watch(["OPEN CONFLICTING"])["facts"]["why"], "not_cleared")
+        self.assertFalse(self.watch(["OPEN CONFLICTING", "CLOSED CONFLICTING"])["ok"])
+        self.assertEqual(self.watch([None])["facts"]["why"], "never_conflicted")
+
+
 class TwoProjectsTests(dt.Case):
     def test_two_projects_run_their_slices_at_the_same_time_in_homes_that_are_apart(self):
         file = Path(self.tmp.name) / proof.RESULTS
