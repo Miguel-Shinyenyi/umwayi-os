@@ -2648,3 +2648,9 @@ Cases that `helper_started` reads wrongly today, found by reading the code, not 
 
 - Counted as a start, though the guide never ran: the start entry cannot be written, `agent run` hits an unexpected error between the reservation and the start, or it is killed there.
 - Not counted, though the guide ran: another `agent run` of the same agent is refused during the window, or OpenCode refuses after its process started. The rows stay open for a later run.
+
+## Goal report
+
+### 385. Files changed also counts what a merge of main brought into the task branch
+
+The `Files changed:` line of `goal report` compares the base of the task with the tip of its branch. When main moved after the task started and was merged into the branch, the files that only main changed are counted too. So the number can be larger than the work of the builder.

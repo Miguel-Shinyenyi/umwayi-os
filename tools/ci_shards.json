@@ -808,53 +808,57 @@
    "seconds": 19.5,
    "shard": 3
   },
-  "tests/test_goal_rules.py": {
+  "tests/test_goal_report_files.py": {
    "seconds": 19.5,
    "shard": 1
+  },
+  "tests/test_goal_rules.py": {
+   "seconds": 19.5,
+   "shard": 2
   },
   "tests/test_goal_sync.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/test_goalconflict_wording.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/test_goalmerge.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/test_goalpr.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/test_goalpublish.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/test_goalpublish_after_number.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/test_goalpublish_behind.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/test_goalpublish_cmd.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/test_goalpublish_number.py": {
    "seconds": 19.5,
-   "shard": 1
+   "shard": 2
   },
   "tests/test_goalpublish_number_worktree.py": {
    "seconds": 19.5,
-   "shard": 2
+   "shard": 3
   },
   "tests/test_goalpublish_says_pr.py": {
    "seconds": 19.5,
-   "shard": 3
+   "shard": 1
   },
   "tests/test_goalpublish_tests.py": {
    "seconds": 19.5,
