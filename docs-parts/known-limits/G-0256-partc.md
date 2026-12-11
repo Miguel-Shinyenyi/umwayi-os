@@ -12,3 +12,5 @@ number: 406
 - A fix try takes the run lock alone, so the loop's own fix try waits for every other task run of the root.
 - The owner list is said by the loop that waits. A loop that is not running says nothing; `deploy/review.py` gives the same facts for a root.
 - The terminal session on Modal relies on the Volume being committed when the session's container ends. That was not seen.
+- Goal pull request mode (`"goal_pr": "goal"`) publishes and marks ready only. A conflict with main, a red check and a fix after review are not repaired on a goal's pull request: the loop says it waits. A fix try of an earlier task leaves that task's branch off the straight line, and the goal is then `not_straight` until a person sorts it.
+- In that mode the pull request's text is each task's own text one after the other, and it is written when the pull request is opened: later tasks are commits, not new text.

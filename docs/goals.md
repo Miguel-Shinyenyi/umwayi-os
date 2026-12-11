@@ -98,6 +98,19 @@ A `main` that you move by hand (a `git pull` in the root) does not restart the l
 
 The loop itself still starts no process. The starter is outside the goal system: [`deploy/driver.py`](modal-deploy.md#projects-that-run-by-themselves-g-0256) starts the loop, starts it again after the [restart exit](#the-loop-asks-to-be-started-again-g-0135) and sends the drain before its time is up. Test: `tests/goal/test_loop_drain.py`.
 
+### One pull request for a goal (G-0256)
+
+Off by default. With `"goal_pr": "goal"` in `umwayi.json`, a goal is published as one branch and one draft pull request, and each task in review is one more commit on it (`umwayi/goalbranch.py`). The tasks, their branches and worktrees, the scope check, the tester and the guide's check are as before: tasks are [stacked](#stacked-tasks-g-0037), so the branch of the latest task in review already holds the commits of the earlier ones.
+
+- **What a publish does,** stopping at the first step that fails: the kill switch; the goal's tasks in review, read from the logbook view; the straight line (each earlier reviewed tip is inside the latest one, and the latest task branch is at its reviewed tip); the `goal_publish` rule, asked about the branch `umwayi/g-0007`; one push of the latest tip to that branch, with no force; one draft pull request, opened only when that branch has none open; a publish record for each task that is now on it, with the one number.
+- **Ready:** the pull request is marked ready once, and only when every task of the goal is in review or merged.
+- **The merge:** you merge it once. Every task's tip is then inside `main`, so each is observed as merged by the rule that was there.
+- **One pull request at a time still holds:** an open pull request of another goal holds the goal back, and the loop says which.
+- **Refused, with a word and nothing pushed:** `not_straight`, `moved`, `nothing`, `name`, `state`, `origin`, `no`, `ask`, `kill`. A history on the remote branch that is not ours makes git refuse the push (`failed`): no force word exists in the push.
+- **Not in this mode yet:** the conflict step, the repair try and the CI fix try work on a task's own pull request. For a goal's pull request the loop says that it waits, and a red check or a conflict is yours.
+
+Test: `tests/goal/test_goal_pr_mode.py`.
+
 ### A failed task is worked again by itself (G-0256)
 
 A failed task no longer halts its goal at once (queue rows Q-0187 and Q-0202). While it has fix tries left, the loop gives it one by itself, before the end check of the pass: the same `goal fix G T --run` the owner would type, on the task's own branch, under the same rules, budget and locks.
@@ -430,6 +443,7 @@ Newest first. Each row names where it was decided.
 | 2026-12-11 | `goal start` takes the plan lock (`.umwayi/goal.plan.lock`), not the run lock, and holds the goal lock only for each record write, so a task run and a planning run may go at once ([The supervisor](#the-supervisor-built-w97)). `agent run` still lets one helper of a root run at a time. | G-0120 T-01: a planning run and a task run refused each other. |
 | 2026-12-11 | When the main merge of `goal loop` ends with `conflict`, one fix try has a builder merge main by hand; you are asked only if it fails ([A conflicting pull request](#a-conflicting-pull-request-g-0081)). | G-0127 T-01: every changed line conflict waited for the owner. |
 | 2026-12-11 | One open pull request of umwayi-os (a head branch under `umwayi/`) and one from outside may be open at once. Only the former holds the publish slot. | The owner: move faster, and see how soon the loop repairs a conflict that an outside merge makes. |
+| 2026-12-12 | With `"goal_pr": "goal"` a goal is one branch and one draft pull request, each task a commit ([One pull request for a goal](#one-pull-request-for-a-goal-g-0256)). Off by default. | The owner: most of a goal in a single pull request, the tasks as commits (plan of 2026-12-11, T-00). |
 | 2026-12-12 | `goal loop` gives a failed task a fix try by itself within the cap of three, and says one list of what waits for the owner ([A failed task is worked again by itself](#a-failed-task-is-worked-again-by-itself-g-0256)). | Dropped work must return to work without a reminder, and the owner should not have to ask what waits (owner, queue rows Q-0187, Q-0201, Q-0202). |
 | 2026-12-11 | A task whose supervisor ended goes back to `queued` and goes on from its kept work, and two task runs of different tasks go at once under a lock per task ([Two task runs at once](#two-task-runs-at-once-g-0256)). | One build at a time and a lost task that waits for a person do not fit a system that runs by itself (owner, G-0256). |
 | 2026-12-11 | `SIGUSR1` ends `goal loop` after the work in hand, and a task whose supervisor ended gets an open task row ([The loop ends after the work in hand](#the-loop-ends-after-the-work-in-hand-g-0256)). | A starter with a time limit must be able to end the loop without cutting a task, and lost work must return to the queue (owner, G-0256). |

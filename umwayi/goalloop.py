@@ -84,7 +84,7 @@ import threading
 import time
 
 from umwayi import fsutil, goal as gl, goalci, goalconflict, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs
-from umwayi import goalsync, guidance, kill, rules, taskqueue
+from umwayi import goalbranch, goalsync, guidance, kill, rules, taskqueue
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK = gl.OK, gl.NO, gl.ASK
@@ -265,6 +265,9 @@ def _publish(ctx, st, every=False):
     if busy is None:
         st.note(ctx, f"Publish waits: the open pull requests of {repo} could not be read, so nothing was pushed.")
         return
+    if goalbranch.mode(ctx.root) == goalbranch.GOAL:  # G-0256 (T-00): one pull request for the whole goal
+        _publish_goal(ctx, st, repo, pending[0][0], busy)
+        return
     if busy:
         st.note(ctx, f"Publish waits: pull request #{busy[0]} is open on {repo}. A ready task is published after it is merged or closed.")
         return
@@ -274,6 +277,28 @@ def _publish(ctx, st, every=False):
         gl.auto_publish(ctx, goal, only=task)
     else:
         gl.auto_publish(ctx, goal)
+
+
+def _publish_goal(ctx, st, repo, goal, busy):
+    """Goal pull request mode: the reviewed tasks of `goal` go to the goal's one pull request as one more commit each. A
+    pull request of another goal that is open still holds it back: one pull request at a time."""
+    try:
+        own = {goalpr.own_number(ctx.root, goal, task) for task in gs.list_tasks(ctx.root, goal)} - {None}
+    except UmwayiError:
+        own = set()
+    other = [n for n in busy if n not in own]
+    if other:
+        st.note(ctx, f"Publish waits: pull request #{other[0]} is open on {repo}. Goal {goal} is published after it is merged "
+                     "or closed.")
+        return
+    word, number, tasks = goalbranch.publish(ctx.root, goal, repo, when=ctx.when)
+    if word == goalbranch.PUSHED and number:
+        ctx.say(f"Goal publish: goal {goal} is on pull request #{number} with {len(tasks)} task(s), each one commit. Only you "
+                "merge it.")
+    elif word == goalbranch.PUSHED:
+        ctx.say(f"Goal publish: goal {goal} was pushed to {goalbranch.branch(goal)}. No pull request was opened.")
+    else:
+        st.note(ctx, f"Goal publish: goal {goal} was not published ({word}).")
 
 
 def _merge_done(ctx, goal, task, head):

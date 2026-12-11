@@ -18,7 +18,7 @@ from umwayi.errors import ConfigError
 CONFIG_NAME = "umwayi.json"
 MAX_CONFIG_BYTES = 64 * 1024  # an umwayi.json larger than this is refused unread (S.2)
 _REQUIRED = {"memory_dir", "private_paths"}
-_OPTIONAL = {"social_channels", "provenance"}  # layer 7: channel names for the social helper; W49: {"record": true}
+_OPTIONAL = {"social_channels", "provenance", "goal_pr"}  # layer 7: channel names for the social helper; W49: {"record": true}
 _CHANNEL = re.compile(r"^[a-z][a-z0-9-]{0,19}$")
 MAX_CHANNELS = 5
 
@@ -31,6 +31,7 @@ class Config:
     social_channels: tuple[str, ...] = ()
     provenance_record: bool = False  # W49: write a provenance record for each task that reaches `in review` (off by default)
     provenance_key: str | None = None  # W49: the file of the owner's public key that signs the records (never a private key)
+    goal_pr: str = "task"  # G-0256: `goal` publishes a whole goal as one pull request (umwayi/goalbranch.py); `task` is one each
 
 
 def _clean_rel(value: object, what: str) -> str:
@@ -85,8 +86,11 @@ def load_config(root: Path) -> Config:
     if (not isinstance(prov, dict) or set(prov) - {"record", "public_key"} or not isinstance(prov.get("record", False), bool)
             or (key is not None and (not isinstance(key, str) or not key.startswith("/") or "\x00" in key))):
         raise ConfigError('config: provenance must be an object with "record": true or false and an optional "public_key": an absolute path')
+    goal_pr = data.get("goal_pr", "task")
+    if goal_pr not in ("task", "goal"):
+        raise ConfigError('config: goal_pr must be "task" or "goal"')
     return Config(root=root, memory_dir=memory_dir, private_paths=private, social_channels=channels,
-                  provenance_record=prov.get("record", False), provenance_key=key)
+                  provenance_record=prov.get("record", False), provenance_key=key, goal_pr=goal_pr)
 
 
 def _channels(value: object) -> tuple[str, ...]:
