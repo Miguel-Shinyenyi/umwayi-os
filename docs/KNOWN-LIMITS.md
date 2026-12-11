@@ -2379,6 +2379,12 @@ The number step removes only a worktree that it made itself, and only a clean on
 - A number tool that fails or changes another file can leave the tree with a change. It then stays until you remove it.
 - By reading the code, not by a test: the real `tools.pr_number` runs `umwayi goal docs build`, which can also write limits parts and `docs/KNOWN-LIMITS.md`. The step then refuses with `path`, so a task with a new limits part may keep its worktree and get no number.
 
+### 385. A pull request found after a failed open is printed but not recorded
+
+When `gh pr create` gives no number and `goal publish` then finds an open pull request on the task branch, it prints the number only. The logbook still says that no draft was opened, and the number is not written into the status part of the task. So `goal status` still counts the task as not published, a later publish of it answers that the pull request is open and waits, and the CI and conflict steps of `goal loop` do not look at it. Write the number into the status part by hand.
+
+The lookup does not check that the pull request it finds is still a draft.
+
 ## Sign-in
 
 ### 347. A token login is accepted on a measured shape, with no plan word to check
