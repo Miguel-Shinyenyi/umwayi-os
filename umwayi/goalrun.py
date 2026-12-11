@@ -15,7 +15,9 @@ What it does (W9.R7, W9.R8, W9.R10, W9.R16, W9.R17), and nothing else:
   * (G-0091) after a yes to a stale stop whose commit is kept, no builder run: the scope check, the merge tool and the
     checks;
   * (G-0047) one fix try of a failed or in review task by `run_fix_try`: the same steps on the same task branch, from
-    the fix packet of `umwayi/goalfix.py`, with one `fix_try` event at its end and the cap of three failed tries.
+    the fix packet of `umwayi/goalfix.py`, with one `fix_try` event at its end and the cap of three failed tries;
+  * (G-0114) a time limit on a repair try of the goal loop (`time_limit`): a repo tool or a helper that is still going
+    is stopped, and a fix try that fails or is cut off under it leaves the task in review at its reviewed tip.
 
 What it never does itself: `git push`, `merge`, `rebase`, `pull`, `fetch`, `reset`, `clean`, `checkout`, `switch`,
 `branch`, `commit` or any other git write beyond the worktree functions of `umwayi/goalgit.py` (this module starts no
@@ -52,8 +54,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from umwayi import agents, budget, goalbudget, goaldocs, goalfix as gf, goalgit as gg, goallog, goalpacket as gp, goalstate as gs
-from umwayi import goalwatch as gw
+from umwayi import agents, budget, fsutil, goalbudget, goaldocs, goalfix as gf, goalgit as gg, goallog, goalpacket as gp
+from umwayi import goalstate as gs, goalwatch as gw
 from umwayi import enforce, kill, logbook, rules, runlock, taskqueue, units, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
@@ -169,6 +171,38 @@ def run_free(root):
         return False
 
 
+# ----------------------------------------------------------------------------------------------- the repair time limit
+
+REPAIR_CUT = "repair_timeout"  # the word of the Outcome of a fix try that its time limit cut off
+_LIMIT_END = None  # G-0114: when the repair try that is going must be over, or None (no limit). One try at a time.
+
+
+def _clock():
+    return time.monotonic()  # a test replaces it
+
+
+@contextmanager
+def time_limit(seconds):
+    """G-0114: everything the supervisor starts inside this block is stopped when `seconds` have passed."""
+    global _LIMIT_END
+    old, _LIMIT_END = _LIMIT_END, _clock() + seconds
+    try:
+        yield
+    finally:
+        _LIMIT_END = old
+
+
+def time_left():
+    """The seconds left of the limit in force (never below 0), or None when there is none."""
+    return None if _LIMIT_END is None else max(0.0, _LIMIT_END - _clock())
+
+
+def _time_up():
+    """True when too little is left to run a helper: its stop may take STOP_GRACE_S, which is inside the limit."""
+    left = time_left()
+    return left is not None and left <= STOP_GRACE_S
+
+
 # ----------------------------------------------------------------------------------------------- the outcome
 
 
@@ -245,7 +279,10 @@ def tool_environ(environ=None):
 
 def _run_tool(argv, worktree, environ):
     """Start one fixed repo tool in the task's worktree through `_spawn` and return its exit code, or None when it could not start or
-    passed MERGE_TIMEOUT_S (then its process group is killed). Its output is read and dropped: no text of it reaches a record."""
+    passed MERGE_TIMEOUT_S or the repair time limit (then its process group is killed). Its output is read and dropped: no text of it
+    reaches a record."""
+    if time_left() == 0:
+        return None
     try:
         proc = _spawn(list(argv), worktree, environ)
     except (OSError, ValueError):
@@ -254,10 +291,21 @@ def _run_tool(argv, worktree, environ):
 
 
 def _finish_tool(proc):
-    """(exit code or None, error output) of a started tool, within MERGE_TIMEOUT_S."""
-    try:
-        _out, err = proc.communicate(timeout=MERGE_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
+    """(exit code or None, error output) of a started tool, within MERGE_TIMEOUT_S and the repair time limit."""
+    end = time.monotonic() + MERGE_TIMEOUT_S
+    while True:
+        left, limit = end - time.monotonic(), time_left()
+        if limit is not None:
+            left = min(left, limit)
+        step = left if limit is None else min(left, 0.2)  # under a limit, look at it again often
+        try:
+            _out, err = proc.communicate(timeout=max(step, 0.0))
+            return proc.returncode, err or b""
+        except subprocess.TimeoutExpired:
+            if step < left:
+                continue
+        except OSError:
+            return None, b""
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
@@ -267,9 +315,6 @@ def _finish_tool(proc):
         except subprocess.TimeoutExpired:
             pass
         return None, b""
-    except OSError:
-        return None, b""
-    return proc.returncode, err or b""
 
 
 def _run_test(module, worktree, environ):
@@ -1083,6 +1128,31 @@ def stack_base_task(root, goal, task):
     return on
 
 
+def unpassed_repair(root, goal, task):
+    """G-0114: True when the task is in review because a repair try of its pull request failed or was cut off: only such
+    an `in review` entry names a cause. Its branch may then hold commits that no one reviewed. Reads only."""
+    try:
+        tv = gs.view(root)[goal].tasks[task]
+    except (UmwayiError, KeyError):
+        return False
+    return tv.state == "in review" and tv.cause is not None
+
+
+def reviewed_base(root, goal, task, tip):
+    """G-0114: the base of a task stacked on `task`: `tip`, its branch tip, or, after a repair try that did not pass and
+    left commits, the head of the pull request that the try started from."""
+    if not unpassed_repair(root, goal, task):
+        return tip
+    path = gs.events_path(root, goal, task)
+    try:
+        data = fsutil.read_regular(path, goallog.MAX_LOG + goallog.MAX_LINE + 1)
+    except OSError:
+        return None
+    heads = [e["data"]["head"] for e in goallog.read(data)[0]
+             if e["kind"] == goallog.CI_KIND and e["data"]["step"] == "fix"]
+    return heads[-1] if heads else tip
+
+
 def resume_point(root, goal, task):
     """G-0091: (BASE, the builder's commit, the worktree) when the work of a stale task can go on with no builder run,
     else None. All of these must hold: the task is queued by a yes; it last left `running` for `needs owner (stale)`, not
@@ -1406,7 +1476,8 @@ class _Run:
             except runlock.RunLockBusy:
                 if i + 1 < BUSY_TRIES:
                     self.say(f"The run lock is held. Waiting {int(self.env.busy_wait)} s (try {i + 1} of {BUSY_TRIES}).")
-                    self.env.sleep(self.env.busy_wait)
+                    left = time_left()
+                    self.env.sleep(self.env.busy_wait if left is None else min(self.env.busy_wait, left))
                     self.step_signal()
             except runlock.RunLockUnavailable:
                 self.finish("agent_cannot_be_gated")
@@ -1425,6 +1496,7 @@ class _Run:
             tip = None
             try:
                 tip = GIT.branch_tip(self.root, gp.branch_name(self.goal, stack_on))
+                tip = tip and reviewed_base(self.root, self.goal, stack_on, tip)
             except (UmwayiError, ValueError):
                 pass
             if tip is None:
@@ -1685,6 +1757,8 @@ class _Run:
                     why = "kill"
                 elif self.goal_stopped():
                     why = "owner"  # `umwayi goal stop` (W9.R16.3): the owner ended the goal while this child ran
+                elif _time_up():
+                    why = "repair_time"  # G-0114
                 else:
                     try:
                         logbook.check_writable(self.root, e.when())
@@ -2183,6 +2257,9 @@ class _FixRun(_Run):
         self.capped = False
         self.try_done = False
         self.made_here = False
+        self.repair = time_left() is not None  # G-0114: a try with a time limit is a repair try of the goal loop
+        self.reviewed = self.t.get("tip")
+        self.reverted = False  # the repair try did not pass and the task went back to `in review`
         try:
             fp = gf.read_fix(self.root, goal, task)
         except ValueError as err:
@@ -2198,24 +2275,59 @@ class _FixRun(_Run):
 
     # ---- before the start move nothing changes
 
-    def refuse(self, cause):
+    def drop_made_tree(self):
         if self.made_here and not getattr(self, "builder_started", False) and self.worktree is not None:
             try:
                 gg.remove_unused(self.root, self.goal, self.task, self.base)
             except (UmwayiError, ValueError):
                 pass
             self.worktree = None
+
+    def refuse(self, cause):
+        self.drop_made_tree()
         state, _reason = gp.reason_for(cause)
         raise _Done(Outcome(3 if state == "needs owner" else 2, self.t["state"], self.t["reason"], cause))
 
+    def cut(self):
+        """G-0114: the time limit passed. No `fix_try` event, so no try is counted. A started task goes back to
+        `in review` at its reviewed tip."""
+        if not self.fix_started:
+            self.drop_made_tree()
+            raise _Done(Outcome(2, self.t["state"], self.t["reason"], REPAIR_CUT))
+        self.try_done = True
+        self.discard_unused_worktree()
+        self.move("in review", "checked", branch=self.branch, tip=self.reviewed, not_done="nodiff",
+                  facts=[("cause", {"word": "agent_timeout"})])
+        raise _Done(Outcome(2, "in review", "checked", REPAIR_CUT))
+
+    def step_kill(self):
+        if _time_up() and not kill.stopped(kill.state(self.root)):
+            self.cut()
+        super().step_kill()
+
+    def step_signal(self):
+        super().step_signal()
+        if time_left() == 0:
+            self.cut()
+
+    def after_stop(self, role, res):
+        super().after_stop(role, res)  # the kill switch, the owner and the guard findings come first
+        if res.why == "repair_time":
+            self.cut()
+
     def finish(self, cause, **kw):
+        # a failure, or a merge tool that was stopped, once the time is up is the cut and not a failed try
+        if _time_up() and (cause == "main_behind_origin" or gp.reason_for(cause)[0] == "failed"):
+            self.cut()
         if not self.fix_started:
             self.refuse(cause)
         try:
             super().finish(cause, **kw)
-        except _Done as d:
+        except _Done:
             if self.capped:
                 raise _Done(_outcome(gf.CAP_CAUSE)) from None
+            if self.reverted:
+                raise _Done(Outcome(2, "in review", "checked", cause)) from None
             raise
 
     def move(self, new, reason, **kw):
@@ -2233,6 +2345,12 @@ class _FixRun(_Run):
                 kw["recommendation"] = (f"Goal {self.goal} task {self.task}: {gf.MAX_TRIES} fix tries failed, so umwayi tries "
                                         "no more. Read the task and its branch, then decide. Answering this queue item "
                                         "starts nothing.")
+        if self.repair and self.fix_started and new == "failed":
+            # G-0114: a repair try never blocks the next task, so the pull request's task stays in review
+            facts = [f for f in (kw.get("facts") or []) if f[0] == "cause"] or [("cause", {"word": "check_failed"})]
+            new, reason = "in review", "checked"
+            kw = {"branch": self.branch, "tip": self.reviewed, "facts": facts, "not_done": "nodiff"}
+            self.reverted = True
         out = super().move(new, reason, **kw)
         self.capped = self.capped or cap
         if cap:
@@ -2405,7 +2523,7 @@ def run_fix_try(env, goal, task, fix_budget_uu=None, ci_head=None):
 
 class _PlanRun(_Run):
     """The guide's planning run (W9.R5.1, W9.R8.15). It has no task: its events are the goal's, its worktree is
-    `g-0007-plan` at BASE with no branch, and it is removed only when the plan is approved, denied or discarded."""
+    `g-0007-plan` at BASE with no branch, and it is removed as soon as the plan is recorded or refused (W9.R8.15)."""
 
     def __init__(self, env, goal):
         self.env, self.goal, self.task = env, goal, "plan"
@@ -2636,13 +2754,14 @@ def run_plan(env, goal):
     prompt. On success the plan is recorded as a proposal (plan.json, the entry, the approval request, one queue row)
     and the Outcome has exit 0; a refused plan is exit 2 with its word and the goal stays in `plan` with no packets
     (no retry) and its worktree is removed unless the guide changed it (W55a); a rule, the kill switch, the run lock
-    or a worktree problem is exit 3 and changes nothing. A good plan's worktree stays until `remove_plan_worktree`."""
+    or a worktree problem is exit 3 and changes nothing. A recorded plan's worktree is removed at once (Q-0157)."""
     run = _PlanRun(env, goal)
     with _Signals(env):
         try:
             res = run.run()
             gs.record_plan(env.root, goal, run.packets, run.agent_of("guide"), when=env.when(), now=env.now(),
                            plan_spent_uu=res.spent_uu)
+            remove_plan_worktree(env, goal)  # Q-0157: it holds no work, and kept ones fill the worktree cap
             return Outcome(0, "plan", "", "planned")
         except _Done as d:
             return d.outcome
@@ -2652,7 +2771,8 @@ def run_plan(env, goal):
 
 
 def remove_plan_worktree(env, goal):
-    """The plan's worktree is removed when the plan is approved, denied or discarded (W9.R8.15), by `goalgit.remove_plan`:
+    """The plan's worktree is removed when the plan is recorded (W9.R8.15), and asked for again when it is approved,
+    denied or discarded (a leftover of an earlier version), by `goalgit.remove_plan`:
     only if it is clean, never forced. A plan whose tree changed (`readonly`) keeps it as evidence. Returns a word."""
     try:
         done = gg.remove_plan(env.root, goal)

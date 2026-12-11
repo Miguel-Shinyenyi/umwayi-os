@@ -501,9 +501,10 @@ def merge_open(root, goal: str, task: str, repo: str, head: str, *, when: str) -
 
     Returns one fixed word. `pushed`: merged, checked and pushed. Nothing was pushed: `kill`, `name`, `state`, `moved`
     (the branch is not `head`), `origin`, `no`, `ask`, `unlogged`, `fetch`, `unchanged` (the branch already holds
-    origin/main), and the words of `taskqueue.CONFLICT_WHY`. `unrecorded`: the push ran and its entry was not written.
-    Only `conflict_check` after a clean run of the merge tool leaves a local merge commit; every other refusal leaves
-    the branch at `head`."""
+    origin/main), `timeout` (G-0114: too little of the repair time limit is left to push), and the words of
+    `taskqueue.CONFLICT_WHY`. `unrecorded`: the push ran and its entry was not written.
+    Only `timeout` and `conflict_check` after a clean run of the merge tool leave a local merge commit; every other
+    refusal leaves the branch at `head`."""
     switch = kill.state(root)
     if kill.stopped(switch):
         return "kill"
@@ -559,6 +560,10 @@ def merge_open(root, goal: str, task: str, repo: str, head: str, *, when: str) -
         word = _check_merge(root, when, goal, task, path, new)
         if word is not None:
             return word
+    from umwayi import goalrun  # late, as above
+    left = goalrun.time_left()
+    if left is not None and left < gg.GIT_TIMEOUT:
+        return "timeout"  # G-0114: a push may take that long, so none starts that could pass the limit
     return _push_logged(root, when, goal, task, push_argv(directory, new, branch, gh=_gh_path()))
 
 
