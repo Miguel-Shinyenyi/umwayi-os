@@ -2637,3 +2637,8 @@ A plan refused as `builder` names the last Ask me first that `umwayi check` logg
 ### 384. No test covers a refusal by agent run after the supervisor started it
 
 `helper_started` in `umwayi/goalrun.py` decides whether the guide started. It reads the budget reservation of the run and the words of the `umwayi agent run` entries. No test makes that child refuse, because the fix try that added the check may not edit tests. A new refusal in `agent run` that comes after the reservation and uses other words would count as a start.
+
+Cases that `helper_started` reads wrongly today, found by reading the code, not by a test:
+
+- Counted as a start, though the guide never ran: the start entry cannot be written, `agent run` hits an unexpected error between the reservation and the start, or it is killed there.
+- Not counted, though the guide ran: another `agent run` of the same agent is refused during the window, or OpenCode refuses after its process started. The rows stay open for a later run.
