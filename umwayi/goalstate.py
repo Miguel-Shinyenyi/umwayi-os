@@ -6,7 +6,8 @@ follow it (W9.R13). Entries have fixed shapes, built and parsed here only (W9.R1
 hashes, never the goal text, a prompt, a diff or helper output.
 
 State lives under `.umwayi/goals/G-0007/` (mode 0700): `goal.json`, `plan.json`, `T-02.json` and `T-02.events.jsonl`.
-`.umwayi/goal.lock` (mode 0600) is the one-supervisor lock (W9.R19).
+`.umwayi/goal.lock` (mode 0600) is the lock of every record write (W9.R19, G-0063). The locks that last for a whole run
+are in `umwayi/goalrun.py`: the run lock of a task run and the plan lock of a planning run (G-0120).
 """
 
 from __future__ import annotations
