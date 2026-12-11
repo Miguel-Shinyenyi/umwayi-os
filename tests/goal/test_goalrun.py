@@ -1745,9 +1745,7 @@ class PlanRunTests(StartCase):
         self.assertEqual(argv[argv.index("--workdir") + 1], wt)
         self.assertNotEqual(os.path.realpath(wt), os.path.realpath(self.root))
         self.assertEqual(argv[5], "claude-guide")
-        self.assertTrue(os.path.isdir(wt))  # it stays until the plan is decided
-        self.assertEqual(rs.git(wt, "branch", "--show-current"), "")  # detached: no branch
-        self.assertEqual(rs.git(wt, "rev-parse", "HEAD"), rs.git(self.root, "rev-parse", "main"))
+        self.assertFalse(os.path.exists(wt))  # Q-0157: gone as soon as the plan is recorded
 
     def test_the_planning_prompt_is_the_one_that_holds_the_goal_text(self):
         goal, out = self.plan([plan_line()])
@@ -1792,12 +1790,11 @@ class PlanRunTests(StartCase):
         self.assertEqual(gr.remove_plan_worktree(self.env, goal), "kept")
         self.assertTrue((Path(self.port.worktree_path(self.root, goal, "plan")) / "umwayi" / "sneaky.py").exists())
 
-    def test_the_plan_worktree_is_removed_when_the_plan_is_decided(self):
+    def test_the_plan_worktree_is_removed_when_the_plan_is_recorded(self):
         goal, out = self.plan([plan_line()])
-        self.assertEqual(gr.remove_plan_worktree(self.env, goal), "removed")
+        self.assertIn("plan worktree removed", self.logbook_kinds()[-1])
         self.assertFalse(Path(self.port.worktree_path(self.root, goal, "plan")).exists())
         self.assertEqual(gr.remove_plan_worktree(self.env, goal), "none")
-        self.assertIn("plan worktree removed", self.logbook_kinds()[-1])
 
     def test_a_plan_with_a_context_file_that_does_not_exist_is_refused(self):
         line = plan_line()

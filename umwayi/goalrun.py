@@ -2405,7 +2405,7 @@ def run_fix_try(env, goal, task, fix_budget_uu=None, ci_head=None):
 
 class _PlanRun(_Run):
     """The guide's planning run (W9.R5.1, W9.R8.15). It has no task: its events are the goal's, its worktree is
-    `g-0007-plan` at BASE with no branch, and it is removed only when the plan is approved, denied or discarded."""
+    `g-0007-plan` at BASE with no branch, and it is removed as soon as the plan is recorded or refused (W9.R8.15)."""
 
     def __init__(self, env, goal):
         self.env, self.goal, self.task = env, goal, "plan"
@@ -2636,13 +2636,14 @@ def run_plan(env, goal):
     prompt. On success the plan is recorded as a proposal (plan.json, the entry, the approval request, one queue row)
     and the Outcome has exit 0; a refused plan is exit 2 with its word and the goal stays in `plan` with no packets
     (no retry) and its worktree is removed unless the guide changed it (W55a); a rule, the kill switch, the run lock
-    or a worktree problem is exit 3 and changes nothing. A good plan's worktree stays until `remove_plan_worktree`."""
+    or a worktree problem is exit 3 and changes nothing. A recorded plan's worktree is removed at once (Q-0157)."""
     run = _PlanRun(env, goal)
     with _Signals(env):
         try:
             res = run.run()
             gs.record_plan(env.root, goal, run.packets, run.agent_of("guide"), when=env.when(), now=env.now(),
                            plan_spent_uu=res.spent_uu)
+            remove_plan_worktree(env, goal)  # Q-0157: it holds no work, and kept ones fill the worktree cap
             return Outcome(0, "plan", "", "planned")
         except _Done as d:
             return d.outcome
@@ -2652,7 +2653,8 @@ def run_plan(env, goal):
 
 
 def remove_plan_worktree(env, goal):
-    """The plan's worktree is removed when the plan is approved, denied or discarded (W9.R8.15), by `goalgit.remove_plan`:
+    """The plan's worktree is removed when the plan is recorded (W9.R8.15), and asked for again when it is approved,
+    denied or discarded (a leftover of an earlier version), by `goalgit.remove_plan`:
     only if it is clean, never forced. A plan whose tree changed (`readonly`) keeps it as evidence. Returns a word."""
     try:
         done = gg.remove_plan(env.root, goal)

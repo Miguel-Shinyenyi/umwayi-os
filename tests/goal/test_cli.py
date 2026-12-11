@@ -88,10 +88,10 @@ class GuardTests(cs.CmdCase):
 
 
 class ApproveTests(cs.CmdCase):
-    def test_approve_queues_the_tasks_and_removes_the_plan_worktree(self):
+    def test_approve_queues_the_tasks_and_no_plan_worktree_is_left(self):
         goal = self.g_start(2)
         wt = gr.GIT.worktree_path(self.root, goal, "plan")
-        self.assertTrue(__import__("os").path.isdir(wt))
+        self.assertFalse(__import__("os").path.exists(wt))
         self.assertEqual(self.g_approve(goal), 0, self.err)
         self.assertEqual([gs.read_task(self.root, goal, t)["state"] for t in ("T-01", "T-02")], ["queued", "queued"])
         self.assertFalse(__import__("os").path.exists(wt))

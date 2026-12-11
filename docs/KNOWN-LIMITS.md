@@ -2438,6 +2438,10 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 - The repair and the merge step of the running task both fetch `origin/main` in one repository. If the two fetches collide, the repair is tried on a later pass, but the running task can stop as `needs owner (stale)`. This is not tested.
 - `goal publish` run by hand does not take `goal.repair.lock`, so do not run it for a task while the loop repairs that task's pull request.
 
+### 388. The publish slot goes by the branch name
+
+- An outside pull request made from a branch under `umwayi/` holds the slot of umwayi-os, and one that umwayi-os made from another branch would not. umwayi-os makes only `umwayi/` branches.
+
 ## Cloud runs (G-0170), found while building the Modal test app
 
 ### 351. The Modal test app is written but has not run, and Modal spend is not counted
