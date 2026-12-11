@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-11 | 357 | queue.md has one writer at a time, a budget reservation is checked and written in one step, and trouble between runs is recorded | tests.test_concurrency, 9 tests pass |
 | 2026-12-11 | 355 | A failed task says why. The tester and guide lines are kept in an owner only why file, a failed task gets a queue row with its cause, and a fix try is told why when no check failed. | tests/goal/test_goal_why.py new; test_queue_gap counts its gap rows apart from the new failed row. |
 | 2026-12-11 | 354 | goal loop's main merge gives the task's own known-limits part the next free number when its number is taken, then merges again | python3 -m unittest tests.test_goalpush_limit_number, 5 tests |
 | 2026-12-11 | 353 | The shard assignment moves files only when the heaviest shard holds more than 1.12 times the mean, so a change no longer moves about 150 entries it never touched. | tests/test_ci_shards.py, two new cases; the pin on the exact balance is replaced by the limit. |
@@ -34,7 +35,6 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-11 | 346 | goal report counts Files changed from the diff of the task branch against its base, with no worktree and in every state | tests.test_goal_report_files and tests.goal.test_report, 13 tests pass |
 | 2026-12-11 | 345 | A started goal planning run closes the open could not start rows of earlier goals through the queue writer. | tests.test_close_stale_start_rows, 11 tests |
 | 2026-12-11 | 344 | GOAL_COMMANDS in umwayi/cli.py is written one name per line with a trailing comma, with no change in behaviour | tests.test_goal_command_lines, 5 tests |
-| 2026-12-11 | see the pull request | queue.md has one writer at a time, a budget reservation is checked and written in one step, and trouble between runs is recorded | tests.test_concurrency, 9 tests pass |
 | 2026-12-10 | 343 | A plan refused as builder names the action type and command word of the last Ask me first of the guide run. | tests.goal.test_plan_refused_ask |
 | 2026-12-10 | 342 | The conflict step reads the exits 0 wording of a unittest check, and the plan prompt states the wording of check 1 | python3 -m unittest tests.test_goalconflict_wording |
 | 2026-12-10 | 341 | goal publish merges main and pushes to the open pull request when the branch moved past the reviewed tip only by number step commits | tests.test_goalpublish_after_number (15 tests) and tests.goal.test_worktree |
