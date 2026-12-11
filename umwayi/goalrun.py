@@ -65,6 +65,7 @@ except ImportError:  # for example on Windows
     fcntl = None
 
 RUN_LOCK_REL = ".umwayi/goal.run.lock"  # G-0063: held for a whole run, so a second run on the same root is refused
+PLAN_LOCK_REL = ".umwayi/goal.plan.lock"  # G-0120: held for a whole planning run, so there are never two at once
 REPAIR_LOCK_REL = ".umwayi/goal.repair.lock"  # G-0102: held for a whole repair, so there are never two at once
 LOCK_TRIES = 100  # a record write waits this many times for the goal lock (another command holds it for a moment)
 LOCK_WAIT_S = 0.1
@@ -96,10 +97,19 @@ _BUDGET_TEXT = re.compile(r"was stopped: it passed its budget of \d+ UU")
 
 @contextmanager
 def run_lock(root):
-    """G-0063: the one run per root. A flock on `.umwayi/goal.run.lock`, held by `supervise`, `run_fix_try`'s command and `goal start` for
+    """G-0063: the one task run per root. A flock on `.umwayi/goal.run.lock`, held by `supervise` and by `run_fix_try`'s command for
     the whole time their child may run. It is not the goal lock: that one is taken only around a record write, so `approve` and `answer`
     work during a run. Held means `GoalLockBusy` (exit 3). Always taken before the goal lock, never the other way round."""
     with _file_lock(root, RUN_LOCK_REL, "run lock", "another umwayi goal run holds the run lock"):
+        yield
+
+
+@contextmanager
+def plan_lock(root):
+    """G-0120: the one planning run per root. A flock on `.umwayi/goal.plan.lock`, held by `goal start` for the whole planning run in
+    place of the run lock, so a task run and a planning run may go at once. Held means `GoalLockBusy` (exit 3). It never waits and is
+    taken before the goal lock."""
+    with _file_lock(root, PLAN_LOCK_REL, "plan lock", "another umwayi goal planning run holds the plan lock"):
         yield
 
 
@@ -113,7 +123,7 @@ def repair_lock(root):
 
 @contextmanager
 def waited_goal_lock(root, sleep=time.sleep):
-    """G-0102: the goal lock for a record write beside a running task, which holds it for a moment at a time. It tries
+    """G-0102: the goal lock for a record write beside another run, which holds it for a moment at a time. It tries
     `LOCK_TRIES` times, then raises `GoalLockBusy`."""
     for attempt in range(LOCK_TRIES):
         cm = gs.lock(root)
@@ -1110,6 +1120,18 @@ class RoleResult:
 STACK_STATES = ("merged", "in review")  # G-0037: an earlier task in one of these lets a queued task start
 
 
+def _again_if_unlisted(make):
+    """G-0120: a task run and a planning run may add their worktrees at once. The other one's folder can appear between git's
+    worktree list and the folder listing of the leftover check, and then reads as unlisted. So a refusal for unlisted folders
+    only is asked once more; a folder that git really does not list is refused again."""
+    try:
+        return make()
+    except gg.Refused as r:
+        if r.reason != "leftover" or not r.found or any(kind != "unlisted" for kind, _text in r.found):
+            raise
+    return make()
+
+
 def stack_base_task(root, goal, task):
     """G-0037, stacked tasks: may `task` start, and on what? Reads the task files of the earlier tasks (a dropped one is
     skipped). False when an earlier task is in any state but merged or in review (queued, running, needs owner, failed,
@@ -1518,7 +1540,7 @@ class _Run:
 
     def check_start(self):
         try:
-            return gg.start_check(self.root, self.goal, self.task_or_none())
+            return _again_if_unlisted(lambda: gg.start_check(self.root, self.goal, self.task_or_none()))
         except gg.Refused as r:
             self.say(str(r))
             if r.reason == "leftover" and r.found and all(kind == "cap" for kind, _t in r.found):
@@ -1623,7 +1645,7 @@ class _Run:
         """`goalgit.make`: leftover once more, the worktree root, `worktree add -b`, then the checks. A wrong new worktree
         was removed by goalgit (no force) and is `dirty`."""
         try:
-            made = gg.make(self.root, self.goal, self.task, self.base)
+            made = _again_if_unlisted(lambda: gg.make(self.root, self.goal, self.task, self.base))
         except gg.Refused as r:
             self.finish(REFUSED_CAUSE[r.reason])
         except gg.GitError:
@@ -2426,7 +2448,7 @@ class _FixRun(_Run):
             self.worktree, self.base = path, head
             return
         try:
-            made = gg.make_fix(self.root, self.branch)
+            made = _again_if_unlisted(lambda: gg.make_fix(self.root, self.branch))
         except gg.Refused as r:
             if r.reason == "no_branch":
                 self.finish("no_branch")
@@ -2548,6 +2570,20 @@ def run_fix_try(env, goal, task, fix_budget_uu=None, ci_head=None):
 # ----------------------------------------------------------------------------------------------- the planning run
 
 
+class _LockedWriter:
+    """An event log writer whose appends are made under the goal lock of a run. A probe writes nothing and takes no lock."""
+
+    def __init__(self, run, writer):
+        self.run, self.writer = run, writer
+
+    def append(self, kind, data):
+        with self.run.locked():
+            self.writer.append(kind, data)
+
+    def probe(self):
+        self.writer.probe()
+
+
 class _PlanRun(_Run):
     """The guide's planning run (W9.R5.1, W9.R8.15). It has no task: its events are the goal's, its worktree is
     `g-0007-plan` at BASE with no branch, and it is removed as soon as the plan is recorded or refused (W9.R8.15)."""
@@ -2566,14 +2602,13 @@ class _PlanRun(_Run):
         self.prior = 0
         self.own = ()
 
-    @contextmanager
-    def locked(self):
-        """The planning run belongs to `goal start`, which holds the goal lock itself (G-0063 changes the task runs only)."""
-        yield
-
     def events(self):
+        """The goal's event log. G-0120: `goal start` holds no goal lock during the planning run, so every event of it, the
+        watch's too, is written under the goal lock (`_LockedWriter`)."""
         if self.writer is None:
-            self.writer = self.open_writer(gs.goal_dir(self.root, self.goal) / "goal.events.jsonl")
+            with self.locked():
+                writer = self.open_writer(gs.goal_dir(self.root, self.goal) / "goal.events.jsonl")
+            self.writer = _LockedWriter(self, writer)
         return self.writer
 
     def agent_of(self, role):
@@ -2585,15 +2620,20 @@ class _PlanRun(_Run):
     def ask_owner(self, cause, title):
         """Ask me first, a closed door, or a config problem before the plan exists: one queue decision, exit 3, and no
         change to the goal (the goal stays in `plan` with no packets, W9.R5.2)."""
-        taskqueue.add_once(self.root, "decision", title,
-                           "Answering this item starts nothing. Fix the cause, then start a new goal.", self.env.when())
+        with self.locked():
+            taskqueue.add_once(self.root, "decision", title,
+                               "Answering this item starts nothing. Fix the cause, then start a new goal.", self.env.when())
         raise _Done(Outcome(3, "plan", "", cause))
 
     def finish(self, cause, **kw):
         self.ask_owner(cause, f"Goal {self.goal} could not start its planning run ({cause})")
 
+    def mark_killed(self):
+        with self.locked():
+            kill_all(self.env)
+
     def stop_running(self, cause, **kw):
-        kill_all(self.env)
+        self.mark_killed()
         raise _Done(Outcome(3 if cause == "kill_switch" else 2, "plan", "", cause))
 
     def after_started(self, code, reader):
@@ -2609,7 +2649,8 @@ class _PlanRun(_Run):
             for row in taskqueue.own_start_rows(self.root, self.goal):
                 if kill.stopped(kill.state(self.root)):
                     return
-                taskqueue.close(self.root, row.id, self.env.when(), reason=STARTED_REASON.format(goal=self.goal))
+                with self.locked():
+                    taskqueue.close(self.root, row.id, self.env.when(), reason=STARTED_REASON.format(goal=self.goal))
         except (UmwayiError, OSError):
             self.say(STALE_NOT_CLOSED)
 
@@ -2617,7 +2658,7 @@ class _PlanRun(_Run):
         if self.env.stop.is_set():
             raise _Done(Outcome(2, "plan", "signal", "signal_received"))
         if kill.stopped(kill.state(self.root)):
-            kill_all(self.env)
+            self.mark_killed()
             raise _Done(Outcome(3, "plan", "kill", "kill_switch"))
 
     def step_signal(self):
@@ -2631,12 +2672,14 @@ class _PlanRun(_Run):
     def step_rules(self, role, agent, platform):
         action = {"type": "goal_start", "goal": self.goal, "task": "plan", "role": "guide", "agent": agent,
                   "platform": platform, "budget_uu": int(self.g["plan_budget_uu"])}
-        decision, logged = rules.check_and_log(json.dumps(action), self.root / "rules.yaml", self.root, self.env.when(),
-                                               kill_state=kill.state(self.root))
+        with self.locked():
+            decision, logged = rules.check_and_log(json.dumps(action), self.root / "rules.yaml", self.root, self.env.when(),
+                                                   kill_state=kill.state(self.root))
         if not logged:
             raise _Done(Outcome(2, "plan", "", "unlogged"))
         if decision.answer == rules.NO:
-            gs.stop_goal(self.root, self.goal, "owner", when=self.env.when(), now=self.env.now())
+            with self.locked():
+                gs.stop_goal(self.root, self.goal, "owner", when=self.env.when(), now=self.env.now())
             raise _Done(Outcome(2, "stopped", "owner", "rules_said_no"))
         if decision.answer != rules.YES or decision.autonomy is not None:
             self.finish("rules_said_ask")
@@ -2665,18 +2708,19 @@ class _PlanRun(_Run):
 
     def begin_builder(self, agent, cap):
         try:
-            made = gg.make_plan(self.root, self.goal, self.base)
+            made = _again_if_unlisted(lambda: gg.make_plan(self.root, self.goal, self.base))
         except gg.Refused as r:
             self.finish(REFUSED_CAUSE[r.reason])
         except gg.GitError:
             self.finish("worktree_not_made")
         self.worktree = made.path
         path = made.path
-        try:
-            logbook.append(self.root, gs.worktree_entry(self.env.when(), self.goal, "", "made", base=self.base))
-        except (UmwayiError, ValueError):
-            self.env.out(RECORD_FAILED)
-            raise _Done(Outcome(2, "", "", "record")) from None
+        with self.locked():
+            try:
+                logbook.append(self.root, gs.worktree_entry(self.env.when(), self.goal, "", "made", base=self.base))
+            except (UmwayiError, ValueError):
+                self.env.out(RECORD_FAILED)
+                raise _Done(Outcome(2, "", "", "record")) from None
         self.record_event("worktree", {"action": "made", "base": self.base[:8]})
         try:
             self.step_gate(agent, path)
@@ -2709,9 +2753,10 @@ class _PlanRun(_Run):
         res = self.run_child("guide", argv, planning_prompt(self.g["text"], nonce), None, cap, before, agent, None)
         word = self.plan_word(res, nonce)
         if word is not None:
-            gs.refuse_plan(self.root, self.goal, agent, word, when=e.when(), now=e.now(), plan_spent_uu=res.spent_uu,
-                           context=getattr(self, "refused_context", None),
-                           protected=getattr(self, "refused_protected", None), ask=getattr(self, "refused_ask", None))
+            with self.locked():
+                gs.refuse_plan(self.root, self.goal, agent, word, when=e.when(), now=e.now(), plan_spent_uu=res.spent_uu,
+                               context=getattr(self, "refused_context", None),
+                               protected=getattr(self, "refused_protected", None), ask=getattr(self, "refused_ask", None))
             if word != "readonly":  # W55a: a refused plan removes its worktree; a changed one stays as evidence
                 self.drop_plan_worktree()
             raise _Done(Outcome(2, "plan", "", word))
@@ -2729,7 +2774,7 @@ class _PlanRun(_Run):
     def plan_word(self, res, nonce):
         """None, or the fixed word that refuses the plan (W9.R5.2, W9.R5.3). Stops end the run in place."""
         if res.why == "kill":
-            kill_all(self.env)
+            self.mark_killed()
             raise _Done(Outcome(3, "plan", "kill", "kill_switch"))
         if res.why == "signal":
             raise _Done(Outcome(2, "plan", "signal", "signal_received"))
@@ -2786,14 +2831,17 @@ def run_plan(env, goal):
     prompt. On success the plan is recorded as a proposal (plan.json, the entry, the approval request, one queue row)
     and the Outcome has exit 0; a refused plan is exit 2 with its word and the goal stays in `plan` with no packets
     (no retry) and its worktree is removed unless the guide changed it (W55a); a rule, the kill switch, the run lock
-    or a worktree problem is exit 3 and changes nothing. A recorded plan's worktree is removed at once (Q-0157)."""
+    or a worktree problem is exit 3 and changes nothing. A recorded plan's worktree is removed at once (Q-0157).
+
+    G-0120: the caller holds the plan lock and not the goal lock; the run takes the goal lock for each record write."""
     run = _PlanRun(env, goal)
     with _Signals(env):
         try:
             res = run.run()
-            gs.record_plan(env.root, goal, run.packets, run.agent_of("guide"), when=env.when(), now=env.now(),
-                           plan_spent_uu=res.spent_uu)
-            remove_plan_worktree(env, goal)  # Q-0157: it holds no work, and kept ones fill the worktree cap
+            with run.locked():
+                gs.record_plan(env.root, goal, run.packets, run.agent_of("guide"), when=env.when(), now=env.now(),
+                               plan_spent_uu=res.spent_uu)
+                remove_plan_worktree(env, goal)  # Q-0157: it holds no work, and kept ones fill the worktree cap
             return Outcome(0, "plan", "", "planned")
         except _Done as d:
             return d.outcome
@@ -2978,8 +3026,9 @@ def supervise(env, goal):
 
 
 def _pick_task(env, goal):
-    """The start steps of a run, under the goal lock: an Outcome when the run ends here, else the id of the queued task to run."""
-    with gs.lock(env.root):
+    """The start steps of a run, under the goal lock: an Outcome when the run ends here, else the id of the queued task to run.
+    G-0120: it waits for the lock, which a planning run holds for a moment at a time."""
+    with waited_goal_lock(env.root, env.sleep):
         logbook.read_checked_chain(env.root)  # a broken chain or record stops everything (exit 2 by the caller)
         gs.view(env.root)
         when, now = env.when(), env.now()

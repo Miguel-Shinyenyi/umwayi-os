@@ -516,6 +516,10 @@
    "seconds": 19.5,
    "shard": 3
   },
+  "tests/goal/test_plan_lock.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/goal/test_plan_prompt_files.py": {
    "seconds": 19.5,
    "shard": 1

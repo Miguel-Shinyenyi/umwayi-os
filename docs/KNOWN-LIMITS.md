@@ -2703,3 +2703,17 @@ The `Files changed:` line of `goal report` compares the base of the task with th
 `goal start` and `goal next` make a new goal and run its planning run once. No command runs that planning run again. A `could not start` row is written only when that one run does not start the guide. So through the commands the guide never starts while an open row of its own goal exists, and the close step closes nothing. The tests seed the row before the run. Old rows now stay open until the owner answers or closes them.
 
 The entry `Old could not start rows (G-0096)` describes which rows closed before G-0130. Its case "counted as a start, though the guide never ran" now closes a row only if the run also exits 0. A guide that ran, printed no `UMWAYI-PLAN` line with the nonce and ended with a failing exit is read as not started.
+
+## Goal planning beside a task run (G-0120)
+
+### 394. A planning run and a task run may go at once, but their helpers still take turns
+
+`goal start` and `goal run` no longer refuse each other. Their AI helpers still do not run at the same time.
+
+- `umwayi agent run` holds `.umwayi/run.lock` for its whole run. The supervisor of the second run waits for it (5 tries,
+  60 seconds apart). A helper that runs longer than that makes the other run ask you (`run_lock_busy`): a planning run
+  ends with exit 3 and no plan, and a task goes to `needs owner`.
+- The tests use a fake child that does not take that lock, so they do not show this wait.
+- The plan worktree counts toward the cap of 8 worktrees. At the cap, one run can be refused because of the other.
+- `goal approve`, `goal answer`, `goal merged` and `goal sync` do not wait for the goal lock. One of them can be refused
+  while a planning run writes a record. Run it again.
