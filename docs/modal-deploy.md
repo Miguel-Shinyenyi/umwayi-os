@@ -28,7 +28,7 @@ The aim: umwayi-os runs away from the laptop, several independent projects side 
 
 | File | What it does | Test |
 | --- | --- | --- |
-| `deploy/projects.json`, `deploy/projects.py` | The projects: id, kind (`self` or `hackathon`), public repo, branch prefix, Volume, queue file, daily cap in UU, schedule, enabled, and optionally a deadline and `loops` (1 to 4 goal loops side by side, each on another goal). A hackathon project needs an open source licence, and its repo is asked about once without a token (a 200 is the proof that it is public). | `tests/test_deploy_projects.py` |
+| `deploy/projects.json`, `deploy/projects.py` | The projects: id, kind (`self` or `hackathon`), public repo, branch prefix, Volume, queue file, daily cap in UU, schedule, enabled, and optionally a deadline, `loops` (1 to 4 goal loops side by side, each on another goal) and `panel` (three agent names: each new pull request is then judged in shadow mode). A hackathon project needs an open source licence, and its repo is asked about once without a token (a 200 is the proof that it is public). | `tests/test_deploy_projects.py` |
 | `deploy/driver.py` | The starter outside the goal system: one slice of `umwayi goal loop all` for one project. Starts the loop again after its restart exit, asks it to drain before the slice ends, stops at the daily cap and at the stop flag. | `tests/test_deploy_driver.py` |
 | `deploy/notify.py`, `deploy/rootstate.py` | Messages over ntfy: needs owner, budget, done, kill, each once, and one digest a day. Ids and counts only. | `tests/test_deploy_notify.py` |
 | `deploy/safety.py` | The pre-push hook: a push that holds an entry of the owner's blocklist is refused with a count, never the word. | `tests/test_deploy_safety.py` |

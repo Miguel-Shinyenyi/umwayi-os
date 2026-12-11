@@ -39,11 +39,13 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from deploy import notify, projects as pj, rootstate, safety
+from deploy import notify, projects as pj, rootstate, safety, shadow
 
 TOOL = str(Path(__file__).resolve().parent.parent)
 STOP_FLAG = "STOP"
 STATE_FILE = "driver-state.json"
+SHADOW_FILE = "panel-shadow.jsonl"
+MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
 SLICE_S = 6 * 3600
 MIN_SLICE_S, MAX_SLICE_S = 60, 23 * 3600
 MAX_RESTARTS = 20
@@ -211,7 +213,35 @@ class Driver:
         before = rootstate.read(self.root, self.today())
         result = self.slice()
         self.tell(before)
+        self.judge_new()
         return result
+
+    def judge_new(self, judge=None) -> int:
+        """Shadow mode by itself: when the project names a panel, each pull request that umwayi opened and that has no row
+        yet is judged by the two agents that did not build it, at most MAX_JUDGED after a slice. Nothing is merged, and a
+        failure here never changes how the slice ended. Returns how many were judged."""
+        if len(getattr(self.p, "panel", ())) != 3 or self.stop_asked() or self.over_cap():
+            return 0
+        done = 0
+        try:
+            from umwayi import goalstate as gs
+            file = self.home / SHADOW_FILE
+            seen = {r.get("pr") for r in shadow.read_rows(file)}
+            pulls = rootstate.read(self.root, self.today()).pulls
+            for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
+                if number in seen or done >= MAX_JUDGED:
+                    continue
+                builder = gs.read_goal(self.root, goal).get("builder")
+                if builder not in self.p.panel:
+                    self.out(f"Project {self.p.id}: pull request #{number} was built by an agent outside the panel. Not judged.")
+                    continue
+                kw = {} if self.post is None else {"post": self.post}
+                (judge or shadow.judge)(str(self.root), number, builder, list(self.p.panel), file, out=self.out,
+                                        environ=self.environ, **kw)
+                done += 1
+        except Exception:  # noqa: BLE001  shadow mode is a measurement: it never ends a slice badly
+            self.out(f"Project {self.p.id}: shadow mode could not judge a pull request.")
+        return done
 
     def slice(self) -> Result:
         start = self.mono()

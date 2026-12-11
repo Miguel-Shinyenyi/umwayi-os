@@ -222,6 +222,60 @@ class ParallelTests(Case):
         self.assertEqual(len([line for line in self.out if "asked to end after the work in hand" in line]), 2)
 
 
+class ShadowTests(Case):
+    def setUp(self):
+        super().setUp()
+        self.judged = []
+        self.pulls = {("G-0001", "T-01"): 7, ("G-0001", "T-02"): 9}
+
+    def judge(self, root, number, builder, names, file, **kw):
+        self.judged.append((number, builder, tuple(names)))
+        with open(file, "a", encoding="utf-8") as f:
+            import json
+            from umwayi import panel
+            f.write(json.dumps(panel.shadow_row(number, "docs", "merge", False)) + "\n")
+
+    def run_shadow(self, project, builder="b"):
+        d = self.driver(project)
+        self.home.mkdir(parents=True, exist_ok=True)
+        state = rootstate.RootState(False, 0, (), {}, (), dict(self.pulls))
+        from umwayi import goalstate as gs
+        with mock.patch.object(rootstate, "read", return_value=state), \
+                mock.patch.object(gs, "read_goal", return_value={"builder": builder}):
+            return d.judge_new(judge=self.judge)
+
+    def test_a_project_with_a_panel_has_each_new_pull_request_judged_once(self):
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"))
+        self.assertEqual(self.run_shadow(project), 2)
+        self.assertEqual(self.judged, [(7, "b", ("a", "b", "c")), (9, "b", ("a", "b", "c"))])
+        self.assertEqual(self.run_shadow(project), 0)  # both have a row now
+        self.assertEqual(len(self.judged), 2)
+
+    def test_no_panel_a_builder_outside_it_the_stop_flag_or_the_cap_judge_nothing(self):
+        self.assertEqual(self.run_shadow(PROJECT), 0)
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"))
+        self.assertEqual(self.run_shadow(project, builder="someone-else"), 0)
+        self.assertTrue(any("outside the panel" in line for line in self.out))
+        self.home.mkdir(parents=True, exist_ok=True)
+        (self.home / driver.STOP_FLAG).touch()
+        self.assertEqual(self.run_shadow(project), 0)
+        (self.home / driver.STOP_FLAG).unlink()
+        self.spend(50)
+        self.assertEqual(self.run_shadow(project), 0)
+        self.assertEqual(self.judged, [])
+
+    def test_at_most_three_are_judged_after_one_slice_and_an_error_changes_nothing(self):
+        self.pulls = {("G-0001", f"T-{n:02d}"): n for n in range(1, 8)}
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"))
+        self.assertEqual(self.run_shadow(project), 3)
+
+        def boom(*a, **k):
+            raise RuntimeError("a judge fell over")
+
+        d = self.driver(project)
+        self.assertEqual(d.judge_new(judge=boom), 0)
+
+
 class TellTests(Case):
     def test_after_a_slice_the_owner_gets_ids_and_counts_and_the_topic_is_never_printed(self):
         self.modes("exit 0")

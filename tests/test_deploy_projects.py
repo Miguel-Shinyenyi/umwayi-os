@@ -40,6 +40,13 @@ class FileTests(unittest.TestCase):
             with self.assertRaises(pj.ProjectsError, msg=bad):
                 pj.parse(text(SELF, dict(GOOD, deadline=bad)))
 
+    def test_a_panel_is_three_different_agent_names_or_none(self):
+        self.assertEqual(pj.find(pj.parse(text(SELF, GOOD)), "toy").panel, ())
+        self.assertEqual(pj.find(pj.parse(text(SELF, dict(GOOD, panel=["a", "b", "c"]))), "toy").panel, ("a", "b", "c"))
+        for bad in (["a", "b"], ["a", "a", "b"], ["a", "b", "c d"], "abc", ["a", "b", 3], None):
+            with self.assertRaises(pj.ProjectsError, msg=bad):
+                pj.parse(text(SELF, dict(GOOD, panel=bad)))
+
     def test_loops_is_one_by_default_and_at_most_four(self):
         self.assertEqual(pj.find(pj.parse(text(SELF, GOOD)), "toy").loops, 1)
         self.assertEqual(pj.find(pj.parse(text(SELF, dict(GOOD, loops=3))), "toy").loops, 3)

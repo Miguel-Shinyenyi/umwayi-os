@@ -62,7 +62,7 @@ A pull request that goes to the owner for a reason outside the vote (the never l
 
 - **No real judge run.** OpenCode has no `agent run` that was verified, Muse's gate was not confirmed, and a read only judge run of any of the three is not proven.
 - **The merge step never ran against GitHub.** No Yes rule for `goal_merge` exists, so it cannot merge today.
-- **Nobody calls the steps yet.** The goal loop does not call `draw` or `merge`; a person or a starter does. Wiring them into the loop is a change of its own, after shadow mode has its rows.
+- **Shadow mode runs by itself for a project that names a panel** (`"panel": [A, B, C]` in the projects file): after a slice, the driver has the two agents that did not build a pull request judge it, at most three pull requests a slice, and writes the row to `panel-shadow.jsonl` in the project's home. It never merges. `draw` and `merge` are still called by a person: wiring the merge into a starter is a change of its own, after shadow mode has its rows.
 - **Plans and answers still need a person's hands.** The vote only decides what to print.
 - **Shared blind spots.** Two judges that agree are not proof. Shadow mode is how that is measured before anything is turned on.
 

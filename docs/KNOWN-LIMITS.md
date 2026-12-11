@@ -2843,7 +2843,7 @@ touch nothing on GitHub then.
 
 - No real judge was run. The tests give made up answers. A read only judge run of Claude Code, Muse Code or OpenCode is not proven.
 - The merge step (`deploy/panelstep.py merge`) was never run against GitHub. It needs 20 matching shadow rows of the class and the owner's Yes rule for `goal_merge`; neither exists.
-- Nothing calls the panel's steps by itself. The goal loop does not draw roles or ask for a merge.
+- Only shadow mode runs by itself, for a project that names a panel, and each judged pull request costs two helper runs from the project's daily cap. Nothing draws roles or asks for a merge by itself.
 - The judges' votes on a plan and on an answer only print the command: `goal approve` and `goal answer` still need a person at a terminal.
 - The never list is path patterns. A file that decides something and has an ordinary name is not caught by it.
 - The class of a pull request is read from its paths: a change that is all docs by path counts as docs whatever it says.
