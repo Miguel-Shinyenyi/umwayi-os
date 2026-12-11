@@ -2703,3 +2703,13 @@ The `Files changed:` line of `goal report` compares the base of the task with th
 `queue.md` has one writer at a time (`.umwayi/queue.lock`) and a budget reservation is checked and written in one step.
 AI helpers still take turns on `.umwayi/run.lock`. Before they may run at once, each log entry needs a run id.
 A trouble between two runs is one line in `.umwayi/trouble.log` and one open queue task.
+
+## Concurrency step 2 (run ids on entries)
+
+### 394. spend and some entries are still not matched to one run
+
+- Spend and the measured spend still count every new run of the same agent in the window, as W9.R15.2 says. Runs that overlap will each be charged for the others until that requirement changes.
+- A helper whose environment is an allow list (an enforced start without the broker, an OpenCode run) does not get the supervisor's variable, so its hook's `umwayi check` entries have no id. They count against every run whose window holds them.
+- An entry with no id, an id with no reservation (a refusal before the reservation) or the id of an ended run counts as before.
+- A started helper is still told by any new reservation of the agent when the child's own id has none.
+- The id comes from the environment. A process that is given another unsettled run's id writes entries that this run leaves out.
