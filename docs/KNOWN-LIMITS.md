@@ -2695,3 +2695,11 @@ The `Files changed:` line of `goal report` compares the base of the task with th
 ### 391. A taken number is repaired only after the merge tool fails with exit 2
 
 `goalpush.merge_open` renumbers the task's own known-limits part only when the merge tool exits 2. When the tool exits 3 and the add-only conflict step finishes the merge, no docs build runs, so a repeated number can be pushed. `goal publish` does not renumber either. A number that leaves a gap, but is not taken, is not changed. A repeated number in a part of another task is left for the owner.
+
+## Concurrency step 1 (queue lock and one-step reservation)
+
+### 393. Spend, blocked calls and failures are still matched to a run by time and helper name
+
+`queue.md` has one writer at a time (`.umwayi/queue.lock`) and a budget reservation is checked and written in one step.
+AI helpers still take turns on `.umwayi/run.lock`. Before they may run at once, each log entry needs a run id.
+A trouble between two runs is one line in `.umwayi/trouble.log` and one open queue task.
