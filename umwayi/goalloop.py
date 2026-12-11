@@ -21,11 +21,13 @@ The loop repeats passes until it is stopped. Each pass does these steps, in this
      note a flake, or start a fix try on that task's branch. (G-0090) When a fix try passed and the pull request does
      not have its tip yet, `goal.publish` pushes it there first, once for that tip. After either, steps 1, 5 and 6 are
      looked at again and the pass goes on;
-  8. run the next runnable task: the same pick, budget check and run as the refill of `goal run`, when no task beyond the
-     open pull request is ready. Before it starts (G-0084, `umwayi/goalsync.py`) the root's clean `main` is
-     fast-forwarded to a freshly fetched `origin/main`, or one line says why not; after a move the guard runs again.
+  8. run the next runnable task: the same pick, budget check and run as the refill of `goal run`, when at most one
+     finished task (in review, with no draft pull request) waits to be published, counted over every goal that is not
+     stopped. So two waiting tasks stop new starts, and one line says so. A logbook view that cannot be read stops new
+     starts too. Before the task starts (G-0084, `umwayi/goalsync.py`) the root's clean `main` is fast-forwarded to a
+     freshly fetched `origin/main`, or one line says why not; after a move the guard runs again.
 
-Waiting happens only for the owner: for an answer at a gate, or for a merge while a task in review is ready and unpublished.
+Waiting happens only for the owner: for an answer at a gate, or for a merge while no task may start.
 A wait is `wait_s` seconds, in slices of one second that look for a stop, so a stop or the kill switch ends the loop within
 one second of the wait and within the next pass otherwise. Nothing is slept between two passes that did work.
 
@@ -61,6 +63,7 @@ ALL = "all"  # the one word that stands for every approved goal that is not stop
 DEFAULT_WAIT_S = 60
 MAX_WAIT_S = 3600
 REPAIR_S = 120  # G-0114: the longest one repair try of a pull request may take
+MAX_WAITING = 1  # G-0132: the most finished, unpublished tasks beside which a new task still starts
 
 
 def check_wait(wait_s):
@@ -135,11 +138,12 @@ def _observe(ctx):
 
 
 def _unpublished(ctx):
-    """(goal, task), in order, of each task in review with no draft pull request in the logbook (a goal that is stopped is left out)."""
+    """(goal, task), in order, of each task in review with no draft pull request in the logbook (a goal that is stopped is left
+    out), or None when the logbook view cannot be read."""
     try:
         views = gs.view(ctx.root)
     except UmwayiError:
-        return []
+        return None
     found = []
     for goal in sorted(views):
         view = views[goal]
@@ -459,9 +463,15 @@ def _pass(ctx, goal, st):
         go_on, code, halted = _may_start(ctx, goal, st)
         if not go_on:
             return code
-    if gl._ready_count(ctx) >= 1:
+    waiting = _unpublished(ctx)  # not gl._ready_count: that is the stricter gate of `goal run`
+    if waiting is None or len(waiting) > MAX_WAITING:
         st.idle = not worked
-        st.note(ctx, "Loop: a task in review is ready and not published. Nothing more starts until it is published and merged.")
+        if waiting is None:
+            st.note(ctx, "Loop: the logbook view cannot be read, so no task starts.")
+        else:
+            names = ", ".join(f"goal {g} task {t}" for g, t in waiting)
+            st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task starts while two "
+                         "or more wait.")
         return None
     pick = gl._next_runnable(ctx, None if every else goal, st.skipped, halted)
     if pick is None:

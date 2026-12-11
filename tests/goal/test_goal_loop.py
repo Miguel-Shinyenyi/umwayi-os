@@ -128,16 +128,17 @@ class LoopCase(cs.CmdCase):
 
 class PassTests(LoopCase):
     def test_each_pass_observes_merges_publishes_a_ready_task_when_the_slot_is_free_and_runs_the_next_task(self):
-        goal = self.g_ready(3)
+        goal = self.g_ready(4)
         merged_in_a_nap = lambda n: (setattr(self, "merge_next", ["T-01"]), setattr(self, "open_prs", []))  # the owner merges T-01
         self.on_nap = merged_in_a_nap
-        self.assertEqual(self.loop(goal, passes=4), 0, self.err)
+        self.assertEqual(self.loop(goal, passes=5), 0, self.err)
         self.assertEqual(self.trace, ["observe", "run T-01", "publish T-01",
                                       "observe", "run T-02",
-                                      "observe",  # T-02 is ready and T-01's pull request is open: nothing to publish, nothing to run
-                                      "observe", "publish T-02", "run T-03"])
-        self.assertEqual(self.started, [(goal, "T-01"), (goal, "T-02"), (goal, "T-03")])
-        self.assertEqual(self.states(goal), ["merged", "in review", "in review"])
+                                      "observe", "run T-03",  # one finished task waits behind T-01's pull request
+                                      "observe",  # two wait: nothing to publish, nothing to run
+                                      "observe", "publish T-02", "run T-04"])
+        self.assertEqual(self.started, [(goal, "T-01"), (goal, "T-02"), (goal, "T-03"), (goal, "T-04")])
+        self.assertEqual(self.states(goal), ["merged", "in review", "in review", "in review"])
         self.assertEqual(self.naps, 1)  # the only wait was for the owner's merge
         self.assertIn("Publish waits: pull request #1 is open on owner/project.", self.text())
 
@@ -149,12 +150,12 @@ class PassTests(LoopCase):
         self.assertEqual(self.trace.count("observe"), 3)
 
     def test_a_ready_task_is_not_published_while_a_pull_request_is_open(self):
-        goal = self.g_ready(2)
+        goal = self.g_ready(3)
         self.open_prs = [7]
         self.publishing = True
         self.loop(goal, passes=3)
-        self.assertEqual(self.published, [])  # T-01 is ready, pull request 7 is open: nothing is pushed
-        self.assertEqual(self.started, [(goal, "T-01")])  # and no task beyond the ready one starts
+        self.assertEqual(self.published, [])  # pull request 7 is open: nothing is pushed
+        self.assertEqual(self.started, [(goal, "T-01"), (goal, "T-02")])  # and no task beyond two waiting ones starts
         self.assertIn("Publish waits: pull request #7 is open", self.text())
 
     def test_a_pull_request_list_that_cannot_be_read_publishes_nothing(self):
@@ -209,23 +210,23 @@ class StopTests(LoopCase):
         self.assertEqual((self.started, self.naps, self.trace), ([], 0, []))
 
     def test_goal_stop_during_a_wait_ends_the_loop_within_one_pass(self):
-        self.publishing = False  # T-01 stays ready, so the loop waits
-        goal = self.g_ready(2)
+        self.publishing = False  # T-01 and T-02 stay ready, so the loop waits
+        goal = self.g_ready(3)
         self.on_nap = lambda n: self.call("stop", goal)
         self.assertEqual(self.loop(goal, passes=10), 0, self.err)
         self.assertEqual(self.naps, 1)
-        self.assertEqual(self.started, [(goal, "T-01")])
-        self.assertEqual(self.trace.count("observe"), 2)  # the pass that ran T-01 and the pass that waited: no pass after the stop
+        self.assertEqual(self.started, [(goal, "T-01"), (goal, "T-02")])
+        self.assertEqual(self.trace.count("observe"), 3)  # two passes that ran a task and the one that waited: none after the stop
         self.assertIn(f"Goal {goal} is stopped. The goal loop ends.", self.text())
 
     def test_the_kill_switch_during_a_wait_ends_the_loop_within_one_pass_with_3(self):
         self.publishing = False
-        goal = self.g_ready(2)
+        goal = self.g_ready(3)
         self.on_nap = lambda n: kill.turn_on(self.root, self.when)
         self.assertEqual(self.loop(goal, passes=10), 3)
         self.assertEqual(self.naps, 1)
-        self.assertEqual(self.started, [(goal, "T-01")])
-        self.assertEqual(self.trace.count("observe"), 2)
+        self.assertEqual(self.started, [(goal, "T-01"), (goal, "T-02")])
+        self.assertEqual(self.trace.count("observe"), 3)
 
     def test_the_kill_switch_before_the_start_starts_nothing(self):
         goal = self.g_ready(2)
