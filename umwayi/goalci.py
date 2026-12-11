@@ -14,6 +14,8 @@
   5. a rerun with a failed shard again starts one fix try on the task's own branch (`goalrun.run_fix_try`), with the
      names of the failing tests in its Failure line.
 
+(G-0102) While `goal.repair.lock` is held, no fix try starts and no passed fix try is published; a later pass tries again.
+
 What was done is kept as `ci` events in the task's event log, so a later pass and a restarted loop do not do it again.
 From the run log only names that match the fixed shape of a test id are kept, never other text. Nothing here merges a
 pull request, opens one or marks one ready. The one push is that of `goal publish`, under the `goal_publish` rule, and the
@@ -331,7 +333,8 @@ def _unpublished_fix(ctx, goal, task, branch, head, tip):
 def _publish_fix(ctx, say, held, repo, goal, task, number, branch, tip):
     """G-0090: run `goal publish` for the new tip of a passed fix try. Returns True when it ran."""
     command = f"umwayi goal publish {goal} {task} --repo {repo}"
-    with gr.run_lock(ctx.root):  # publish may merge main and run tests in the worktree: no goal run or fix try meanwhile
+    # publish may merge main and run tests in the worktree: no goal run, fix try or other repair (G-0102) meanwhile
+    with gr.run_lock(ctx.root), gr.repair_lock(ctx.root):
         if _killed(ctx):
             say(f"CI waits: the kill switch is on or cannot be read, so the fix of goal {goal} task {task} was not pushed.")
             return False
@@ -403,6 +406,10 @@ def _second_failure(ctx, say, held, gh, repo, goal, task, number, branch, head, 
         say(f"CI: pull request #{number} failed twice and its log names no failing test. That is for you; no fix try.")
         return False
     with gr.run_lock(ctx.root):  # as `goal fix --run`: no second child on this root
+        # G-0102: no try while a repair goes on. Looked at and let go, so a repair of another branch may run beside the try.
+        # Busy raises before anything is recorded, so a later pass asks again.
+        with gr.repair_lock(ctx.root):
+            pass
         with gs.lock(ctx.root):
             gl._tamper_check(ctx)
             gl._housekeeping(ctx, holding=True, supervisor=True)
