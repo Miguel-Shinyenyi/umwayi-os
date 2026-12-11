@@ -92,6 +92,7 @@ ALL = "all"  # the one word that stands for every approved goal that is not stop
 DEFAULT_WAIT_S = 60
 MAX_WAIT_S = 3600
 REPAIR_S = 120  # G-0114: the longest one repair try of a pull request may take
+OWNER_LIST_AGAIN_S = 3600  # the owner list is said again after this long, also when it did not change
 # G-0256: SIGUSR1 asks the loop to end after the work in hand: a running task goes to its own end, then nothing more starts.
 # A starter outside the goal system sends it before its time is up, so no task is cut in the middle.
 _DRAIN = threading.Event()
@@ -279,6 +280,19 @@ def _publish(ctx, st, every=False):
         gl.auto_publish(ctx, goal)
 
 
+def _goal_mode_waits(ctx, st):
+    """In goal pull request mode the conflict step, the CI step and the ready step of a task's own pull request do not
+    apply: the goal's pull request is on another branch. One line says so, with the numbers, and nothing else is done.
+    True in that mode."""
+    if goalbranch.mode(ctx.root) != goalbranch.GOAL:
+        return False
+    mine = goalci._published(ctx)
+    if mine:
+        st.note(ctx, f"Goal pull request {goalci.numbers(mine)}: in goal mode a conflict with main or a red check is not "
+                     "repaired by the loop. It waits for you.")
+    return True
+
+
 def _publish_goal(ctx, st, repo, goal, busy):
     """Goal pull request mode: the reviewed tasks of `goal` go to the goal's one pull request as one more commit each. A
     pull request of another goal that is open still holds it back: one pull request at a time."""
@@ -341,6 +355,8 @@ def _conflict(ctx, st):
     True when a fix try of the conflict was asked for (G-0127), so what may stop a start is looked at again."""
     at = [None, None]  # the pull request and head being looked at, once known
     ran = []  # G-0127: a fix try of a conflict ran in this pass
+    if _goal_mode_waits(ctx, st):
+        return False
     try:
         _bring_up(ctx, st, at, ran)
     except gs.GoalLockBusy:
@@ -529,6 +545,8 @@ def _retry_failed(ctx, goal, st):
 
 def _ready(ctx, st):
     """Step 4, third part (G-0131): mark the one open published draft ready, once, so that CI starts. Never merges."""
+    if goalbranch.mode(ctx.root) == goalbranch.GOAL:
+        return  # a goal's pull request is marked ready by `goalbranch.publish`, when its last task is in review
     try:
         _mark_ready(ctx, st)
     except gs.GoalLockBusy:
@@ -813,7 +831,8 @@ def _pass(ctx, goal, st):
     go_on, code, halted = _may_start(ctx, goal, st)
     if not go_on:
         return code
-    worked = goalci.step(ctx, ctx.say, st.held, repair_s=REPAIR_S, said=st.said)  # `once` stops repeats, not `st.note`
+    worked = (False if goalbranch.mode(ctx.root) == goalbranch.GOAL  # the line of `_goal_mode_waits` was said in this pass
+              else goalci.step(ctx, ctx.say, st.held, repair_s=REPAIR_S, said=st.said))  # `once` stops repeats, not `st.note`
     if worked:  # a fix try or its publish ran: look again at what may stop a start, then go on
         halt = _halt(ctx, goal)
         if halt:
@@ -896,8 +915,11 @@ def waiting_for_owner(ctx):
 def _say_waiting(ctx, st):
     """Before a wait: the list of what waits for the owner, said again only when it changed since the last time."""
     lines = tuple(waiting_for_owner(ctx))
-    if lines and lines != getattr(st, "waiting", None):
+    last = getattr(st, "waiting_at", None)
+    again = last is not None and ctx.now - last >= OWNER_LIST_AGAIN_S  # what is stuck for hours is said again each hour
+    if lines and (lines != getattr(st, "waiting", None) or again):
         ctx.say(f"Owner list ({len(lines)}):", *[f"  {n}. {line}" for n, line in enumerate(lines, 1)])
+        st.waiting_at = ctx.now
     st.waiting = lines
 
 

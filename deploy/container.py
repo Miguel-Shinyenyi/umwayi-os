@@ -237,6 +237,16 @@ def probe(volume_dir: str, run=_run) -> dict:
             out[name] = True
         except OSError:
             out[name] = False
+    for name, folder in (("flock_dir_disk", "/tmp"), ("flock_dir_volume", volume_dir)):  # umwayi also locks folders
+        try:
+            fd = os.open(folder, os.O_RDONLY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                out[name] = True
+            finally:
+                os.close(fd)
+        except OSError:
+            out[name] = False
     path = os.path.join(volume_dir, ".probe.owner")
     try:
         open(path, "w").close()

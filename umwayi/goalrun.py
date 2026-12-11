@@ -2803,6 +2803,8 @@ class _MergeRun(_FixRun):
         self.merge = goalcommit.start_merge(self.root, self.tree, self.base)
         # a conflict no builder may resolve: a deleted or binary file, or a test, workflow, rules, budget, guard or
         # protected file. No helper starts, so no failed try is counted.
+        if self.merge is not None:  # which files conflict, for the owner only (review point on pull request 356)
+            self.keep_why([f"conflict with main in: {p}" for p in list(self.merge.conflicted)[:20] if p.isprintable()])
         if self.merge is None or any(not p.isprintable() or fix_scope_word(p) for p in self.merge.conflicted):
             self.try_done = True
             self.finish("check_failed" if self.merge is None else "fix_scope")

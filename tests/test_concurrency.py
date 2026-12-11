@@ -1,5 +1,7 @@
 """Concurrency step 1 (owner, 2026-12-11): queue.md has one writer at a time, a budget reservation is checked and
 written in one step, and trouble between runs is recorded."""
+import os
+import time
 import subprocess
 import sys
 import tempfile
@@ -70,6 +72,37 @@ class QueueWriterTests(unittest.TestCase):
             t.join(10)
         self.assertFalse((self.root / "queue.md").exists())
         self.assertIn(" queue_busy", (self.root / trouble.LOG_REL).read_text())
+
+
+class RealHolderTests(unittest.TestCase):
+    """The guide's review point on pull request 357: the wait that runs out, with a second process as the holder, not a
+    thread and not a mock of the lock."""
+
+    def test_a_writer_gives_up_after_the_wait_while_another_process_holds_the_queue_lock(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / ".umwayi").mkdir()
+            code = ("import sys, time; from pathlib import Path; from umwayi import taskqueue\n"
+                    "with taskqueue.locked(Path(sys.argv[1])):\n    print('held', flush=True); time.sleep(30)\n")
+            env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1]))
+            holder = subprocess.Popen([sys.executable, "-c", code, str(root)], stdout=subprocess.PIPE, text=True, env=env)
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), "held")
+                began = time.monotonic()
+                with mock.patch.object(taskqueue, "LOCK_WAIT_SECONDS", 1.0):
+                    with self.assertRaises(UmwayiError):
+                        taskqueue.add(root, "task", "late", "", WHEN)
+                waited = time.monotonic() - began
+                self.assertGreaterEqual(waited, 0.9)  # it really waited
+                self.assertLess(waited, 10)
+                self.assertFalse((root / "queue.md").exists())
+                self.assertIn(" queue_busy", (root / trouble.LOG_REL).read_text())
+            finally:
+                holder.kill()
+                holder.wait()
+                holder.stdout.close()
+            row = taskqueue.add(root, "task", "after the holder died", "", WHEN)  # the kernel freed the lock
+            self.assertTrue(row.id)
 
 
 class TroubleTests(unittest.TestCase):

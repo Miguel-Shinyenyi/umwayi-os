@@ -2688,6 +2688,20 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 - The terminal session on Modal relies on the Volume being committed when the session's container ends. That was not seen.
 - Goal pull request mode (`"goal_pr": "goal"`) publishes and marks ready only. A conflict with main, a red check and a fix after review are not repaired on a goal's pull request: the loop says it waits. A fix try of an earlier task leaves that task's branch off the straight line, and the goal is then `not_straight` until a person sorts it.
 - In that mode the pull request's text is each task's own text one after the other, and it is written when the pull request is opened: later tasks are commits, not new text.
+- In goal mode the loop says one line for the goal's pull request and runs none of the repair steps of a task's own pull request (the conflict step, the CI step, the ready step).
+- Not tested: git older than 2.38 (the merge check uses `merge-tree --write-tree`; on an older git that command fails and the step that uses it refuses), and a computer with no `fcntl` (Windows), where the queue lock, the budget step and every goal lock refuse.
+- Review points of the guide that are not built: the content check of a regenerated file after a hand merge (pull request 356), one test that plants a flake and a spent fix count together (pull request 360), the wording of goals.md against the review queue note (pull request 359), and measured times in `tools/ci_shards.json` in place of the 19.5 second place holders.
+
+### 408. Answers to the guide's review points on pull requests 355 to 361, and what is still open
+
+- Without `fcntl` (Windows) no lock can be taken: a queue write, a budget reservation and every goal run refuse with `file locking is not available here` and change nothing. umwayi-os is not run there.
+- The main merge reads git's own merge with `git merge-tree --write-tree`, which needs git 2.38. On an older git that command fails, the branch counts as `moved`, nothing is pushed and the loop asks the owner.
+- A generated files commit after a merge of main is accepted by its message and by the files it touches. Its contents are not compared with what the merge tool would write.
+- Two planning runs of one goal cannot be going at once: `goal start` holds `.umwayi/goal.plan.lock` for the whole run, so the nonce kept on the run is one run's.
+- With the kill switch on, the main merge step reads only the logbook to name the pull request, asks GitHub nothing and does nothing else.
+- A line of the loop that went through `st.note` was only printed (and not printed again while it stayed the same). No record was ever written by it.
+- A helper whose environment is an allow list gets no run id, so its check entries name no run. `deploy/review.py` counts such entries for a day; how often it happens in a real goal run is not measured.
+- Still open: a test with a flake and a spent fix count in one task; one planted fault for each close condition of the old start rows; the wording of W9.R15.2 checked against goals.md by a test; the shared fixtures of the loop tests; measured times in `tools/ci_shards.json` in place of the 19.5 s that new files get.
 
 ## Goal loop fix publish (G-0090)
 

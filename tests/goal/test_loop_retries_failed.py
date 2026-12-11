@@ -91,6 +91,17 @@ class WaitingListTests(cs.CmdCase):
         self.assertEqual(heads, ["Owner list (1):"], self.out)
         self.assertIn(f"  1. goal {goal} task T-01 needs you (ask): umwayi goal answer {goal} T-01 yes|no", self.out)
 
+    def test_a_list_that_did_not_change_is_said_again_after_an_hour(self):
+        import dataclasses
+        goal = self.g_approved(1)
+        gs.change_state(self.root, goal, "T-01", "needs owner", "ask", when=self.when, now=self.clock())
+        st, ctx = goalloop._State(), self.ctx()
+        goalloop._say_waiting(ctx, st)
+        goalloop._say_waiting(dataclasses.replace(ctx, now=ctx.now + 1800), st)
+        self.assertEqual(len([line for line in self.out if line.startswith("Owner list")]), 1)
+        goalloop._say_waiting(dataclasses.replace(ctx, now=ctx.now + goalloop.OWNER_LIST_AGAIN_S), st)
+        self.assertEqual(len([line for line in self.out if line.startswith("Owner list")]), 2)
+
     def test_nothing_waiting_is_no_list(self):
         self.g_approved(1)
         self.assertEqual(goalloop.waiting_for_owner(self.ctx()), [])

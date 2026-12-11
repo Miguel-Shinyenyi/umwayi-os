@@ -107,7 +107,7 @@ Off by default. With `"goal_pr": "goal"` in `umwayi.json`, a goal is published a
 - **The merge:** you merge it once. Every task's tip is then inside `main`, so each is observed as merged by the rule that was there.
 - **One pull request at a time still holds:** an open pull request of another goal holds the goal back, and the loop says which.
 - **Refused, with a word and nothing pushed:** `not_straight`, `moved`, `nothing`, `name`, `state`, `origin`, `no`, `ask`, `kill`. A history on the remote branch that is not ours makes git refuse the push (`failed`): no force word exists in the push.
-- **Not in this mode yet:** the conflict step, the repair try and the CI fix try work on a task's own pull request. For a goal's pull request the loop says that it waits, and a red check or a conflict is yours.
+- **Not in this mode:** the conflict step, the repair try, the CI fix try and the ready step of a task's own pull request. Their code reads one branch as both the pull request's head and the task's branch, and a goal's pull request has another head. In this mode the loop says one line (`Goal pull request #N: in goal mode a conflict with main or a red check is not repaired by the loop. It waits for you.`) and does none of them.
 
 Test: `tests/goal/test_goal_pr_mode.py`.
 
@@ -122,9 +122,9 @@ A failed task no longer halts its goal at once (queue rows Q-0187 and Q-0202). W
 
 **A refused plan is planned once more** (queue row Q-0104). When a plan was refused because the guide's last tool call got Ask me first, and a rule now answers Yes to that action type (and command word), the loop plans the same text once more in place of the next queue row, once in a run of the loop, and says so. A goal with the same text that came later means it was done already.
 
-**No failure without its why, continued** (queue row Q-0189). A scope failure writes the files that were outside the packet, a fix try the closed files it touched, and a failed helper its exit code and the last five lines of its error output, each as one line in the task's why file (owner only, 0600, redacted, capped). None of it reaches the logbook, the queue or the terminal.
+**No failure without its why, continued** (queue row Q-0189). A scope failure writes the files that were outside the packet, a fix try on a conflict the files that conflict with main, a fix try the closed files it touched, and a failed helper its exit code and the last five lines of its error output, each as one line in the task's why file (owner only, 0600, redacted, capped). None of it reaches the logbook, the queue or the terminal.
 
-**One list of what waits for the owner** (queue row Q-0201). Before a wait the loop says `Owner list (N):` and one numbered line for each thing that waits, each with its command: the kill switch, a plan to approve, a task that needs an answer, a task in review with its pull request number, a failed or stopped task. It says the list again only when it changed. `goalloop.waiting_for_owner` builds it from ids and fixed words.
+**One list of what waits for the owner** (queue row Q-0201). Before a wait the loop says `Owner list (N):` and one numbered line for each thing that waits, each with its command: the kill switch, a plan to approve, a task that needs an answer, a task in review with its pull request number, a failed or stopped task. It says the list again when it changed, and once an hour while it has not, so what is stuck for hours is not said once and then lost. `goalloop.waiting_for_owner` builds it from ids and fixed words.
 
 Tests: `tests/goal/test_loop_retries_failed.py`, `tests/goal/test_loop_retries_refused_plan.py`, `tests/goal/test_why_scope_exit.py`.
 
@@ -199,7 +199,8 @@ Test: `tests/goal/test_usage_pause.py`.
 The pull request number step commits on top of the reviewed tip. `publish` (by command, automatic or from `sync`) still takes such a branch: it merges main into it when it lacks `origin/main` (as of the last fetch), runs the task's test files and pushes it to the open pull request, as for [a fixed task](#the-commands-built-w98). The reviewed tip in the logbook does not change.
 
 - **Accepted:** the branch descends from the reviewed tip, and each commit after it (at most 20) has one parent, `umwayi-os supervisor <umwayi-os@invalid>` as author and committer, the whole message `umwayi-os supervisor: the number N of the pull request of BRANCH`, and changes only the task's status part or `docs/status-log.md`, as plain files.
-- **Otherwise** the answer is `moved` and nothing is pushed. A merge commit after the reviewed tip is `moved` too.
+- **Also accepted (G-0129):** a merge of main (two parents, the second on `origin/main`, and exactly the tree git's own merge of them gives), and directly on it the merge tool's generated files commit (its whole message, and only files that `tools/generated_files.json` covers).
+- **Otherwise** the answer is `moved` and nothing is pushed. A merge that was resolved by hand has another tree than git's own merge, so it is `moved`; such a conflict now gets [one fix try](#a-conflicting-pull-request-g-0081) first.
 - **Gates:** the same as for any publish: the kill switch, the `goal_publish` rule, and a failed task test after the merge records the task as failed.
 
 Test: `tests/test_goalpublish_after_number.py`.

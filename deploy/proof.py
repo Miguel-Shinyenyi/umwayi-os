@@ -29,7 +29,7 @@ from pathlib import Path
 from deploy import snapshot
 
 RESULTS = "proof-results.jsonl"
-PROBE_KEYS = ("useradd", "runuser", "flock_disk", "flock_volume", "volume_keeps_owner")
+PROBE_KEYS = ("useradd", "runuser", "flock_disk", "flock_dir_disk", "flock_volume", "flock_dir_volume", "volume_keeps_owner")
 _NAME = re.compile(r"[a-z][a-z0-9_]{1,39}")
 _WORD = re.compile(r"[A-Za-z0-9_.:-]{0,64}")
 
@@ -84,7 +84,7 @@ def table(path) -> list:
 def probe_row(path, probe: dict) -> dict:
     """The probe's facts. Yes only when users can be made and the disk locks: what the design needs."""
     facts = {k: probe.get(k) for k in PROBE_KEYS}
-    ok = all(probe.get(k) is True for k in ("useradd", "runuser", "flock_disk"))
+    ok = all(probe.get(k) is True for k in ("useradd", "runuser", "flock_disk")) and probe.get("flock_dir_disk") is not False
     return record(path, "probe", ok, facts)
 
 

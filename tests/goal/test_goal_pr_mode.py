@@ -201,5 +201,20 @@ class LoopTests(Case):
         self.assertEqual(self.numbers(), [PR, None])  # held back: one pull request at a time
 
 
+    def test_in_goal_mode_the_repair_steps_of_a_tasks_own_pull_request_say_one_line_and_do_nothing(self):
+        from umwayi import goalci
+        self.build("T-01")
+        self.publish()
+        st = goalloop._State()
+        with mock.patch.object(goalci, "step") as ci, mock.patch.object(goalloop, "_bring_up") as bring, \
+                mock.patch.object(goalloop, "_mark_ready") as ready:
+            self.assertFalse(goalloop._conflict(self.ctx(), st))
+            goalloop._ready(self.ctx(), st)
+        for called in (ci, bring, ready):
+            called.assert_not_called()
+        self.assertTrue(any("in goal mode a conflict with main or a red check is not repaired by the loop" in line
+                            for line in self.out), self.out)
+
+
 if __name__ == "__main__":
     unittest.main()
