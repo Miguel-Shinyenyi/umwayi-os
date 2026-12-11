@@ -64,17 +64,22 @@ The aim: umwayi-os runs away from the laptop, several independent projects side 
 
 **What Modal costs is not counted.** The budget governor counts UU of AI helpers: what a model run costs. It does not see what Modal charges for a container's CPU, memory and time, for a Volume's storage, or for a schedule that fires and finds nothing to do. The bound on that is the slice (5 hours), the schedule, and the limit the owner sets on the Modal account itself.
 
-**What only the owner does.**
+**The steps to deploy, when the owner wants to.** Nothing here was run. Each step is the owner's; from the umwayi-os folder, after this pull request is merged.
 
-1. Creates four Modal Secrets. This repo holds only their names and the names of the variables they set:
+1. **Modal sign-in, once.** `python3 -m pip install modal`, then `python3 -m modal setup` (a browser sign-in). Set a spending limit on the Modal account.
+2. **Four Modal Secrets,** in the Modal dashboard or with `modal secret create NAME KEY=VALUE`. This repo holds only their names and the names of the variables they set:
    - `umwayi-github` sets `GH_TOKEN`: a fine grained token for the project's public repo (contents and pull requests).
-   - `umwayi-ntfy` sets `NTFY_TOPIC`: a random topic name of at least 16 letters and digits. Subscribe to it in the ntfy app.
+   - `umwayi-ntfy` sets `NTFY_TOPIC`: a random topic name of at least 16 letters and digits. Subscribe to it in the ntfy app on the phone.
    - `umwayi-blocklist` sets `UMWAYI_BLOCKLIST`: names that must never be pushed, one per line.
-   - `umwayi-helper` sets the sign-in variable of the AI helper that the project's `agents.yaml` names.
-2. Runs `modal run deploy/modal_projects.py::probe` and reads the facts it prints (see Q-m3).
-3. Sets `"enabled": true` for a project in `deploy/projects.json` through a pull request, then `modal deploy deploy/modal_projects.py`.
-4. Starts and approves the first goal of a project in a shell of its container: plans are still approved by a person at a terminal.
-5. Stops a project: `modal run deploy/modal_projects.py::flag --project ID`. The loop ends after the work in hand and no slice starts until `--no-stop`.
+   - `umwayi-helper` sets the sign-in variable of the AI helper: one of `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `MUSE_API_KEY`, `OPENCODE_API_KEY`.
+3. **The probe.** `modal run deploy/modal_projects.py::probe`, then record it: `python3 -m deploy.proof probe proof-results.jsonl 'WHAT IT PRINTED'`. Go on only when `useradd`, `runuser` and `flock_disk` are true (Q-m3).
+4. **The helper's version.** Read the newest version with `npm view @anthropic-ai/claude-code version`, and set `HELPER_VERSION` in `deploy/modal_projects.py` to those three numbers through a pull request. It is empty today on purpose: a version that was not read from the registry could be one that does not exist, and the image would not build.
+5. **Enable one project.** Set `"enabled": true` for it in `deploy/projects.json` through a pull request. For a hackathon project, copy its entry from `deploy/projects.example.json` and put the real repo in place of the place holder.
+6. **One slice by hand first.** `modal run deploy/modal_projects.py::once --project ID --slice-seconds 1800`. It prints the exit code and the snapshot numbers. A first slice clones the repo and ends at once when no goal is approved.
+7. **The first goal.** `python3 -m deploy.first_goal ROOT --guide NAME` prints the caps (at most 300 UU) and the approve line; with `--start` it starts the planning run. A plan is approved by a person at a terminal (Q-m5).
+8. **The schedule.** `modal deploy deploy/modal_projects.py`. From then on each enabled project runs a slice of 5 hours on its schedule. `modal app stop umwayi-os-projects` ends that.
+9. **Stop one project.** `modal run deploy/modal_projects.py::flag --project ID`: the loop ends after the work in hand, and no slice starts until `--no-stop`.
+10. **Look.** `python3 -m deploy.review ROOT --cap UU` for the end review of a root; `python3 -m deploy.proof table` for the proof rows; `python3 -m deploy.shadow report` for the panel's shadow rows.
 
 ### Not built, not proven
 
@@ -102,3 +107,4 @@ The aim: umwayi-os runs away from the laptop, several independent projects side 
 - **Q-m2.** If Landlock is missing on Modal, which confinement there? Recommendation: bubblewrap if the container allows it; otherwise say cooperative and run only public goals.
 - **Q-m3.** `probe` reports whether `useradd` and `runuser` work in the container, whether `flock` works on its disk and on a Volume, and whether a Volume keeps a file's owner and mode. If `useradd` fails, projects cannot be separate users there and the design needs the owner's word.
 - **Q-m4.** Which AI helper signs in headless on Modal, and with which variable? Recommendation: try the one the self project already uses, with one small goal capped at about 300 UU.
+- **Q-m5.** How is the first plan of a project approved when its root lives in a snapshot? Approval needs a terminal, and a plain `modal shell` neither restores the snapshot nor writes the next one. Recommendation: one more entry that restores, opens a shell as the project's user, and snapshots when the shell ends; until then the first goal of a project is started and approved in a root on the laptop.
