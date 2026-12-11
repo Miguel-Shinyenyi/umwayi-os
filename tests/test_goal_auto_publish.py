@@ -110,7 +110,7 @@ class OnePullRequestAtATimeTests(AutoPublishTests):
 
     def test_the_list_question_is_read_only_and_fixed(self):
         self.assertEqual(goalpr.list_argv("/usr/local/bin/gh", REPO),
-                         ["/usr/local/bin/gh", "pr", "list", "--repo", REPO, "--state", "open", "--json", "number", "--limit", "20"])
+                         ["/usr/local/bin/gh", "pr", "list", "--repo", REPO, "--state", "open", "--json", "number,headRefName", "--limit", "20"])
         with self.assertRaises(ValueError):
             goalpr.list_argv("gh", REPO)
 

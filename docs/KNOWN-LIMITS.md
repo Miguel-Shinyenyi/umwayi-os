@@ -2452,6 +2452,10 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
   add to that branch by hand afterwards are not in its base.
 - The publish of a passed fix try, on a later pass, has no time limit.
 
+### 389. The publish slot goes by the branch name
+
+- An outside pull request made from a branch under `umwayi/` holds the slot of umwayi-os, and one that umwayi-os made from another branch would not. umwayi-os makes only `umwayi/` branches.
+
 ## Cloud runs (G-0170), found while building the Modal test app
 
 ### 351. The Modal test app is written but has not run, and Modal spend is not counted
