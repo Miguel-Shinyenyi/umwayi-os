@@ -61,10 +61,10 @@ class AssignmentFileTests(unittest.TestCase):
         problems = ci_shards.assignment_problems(ASSIGN, REPO)
         self.assertEqual(problems, [], generated_files.stale_message("tools/ci_shards.json", problems))
 
-    def test_the_file_is_the_fixed_point_of_balance(self):
+    def test_the_file_is_the_fixed_point_of_balance(self):  # guidance lesson A2 names this test
+        # fixed point: rebalance would move nothing (Q-0140: only past LIMIT, not the exact longest-first result)
         seconds = {f: v["seconds"] for f, v in ASSIGN["files"].items()}
-        again = ci_shards.balance(seconds, ASSIGN["shards"])
-        self.assertEqual(again, {f: v["shard"] for f, v in ASSIGN["files"].items()})
+        self.assertIsNone(ci_shards.moves_needed(ASSIGN, seconds))
 
     def test_balance_is_deterministic_and_order_free(self):
         seconds = {f"tests/t{i}.py": float((i * 37) % 11 + 1) for i in range(40)}
@@ -696,6 +696,18 @@ class RebalanceTests(unittest.TestCase):
         before = (root / "assign.json").read_bytes()
         self.assertEqual(self.run_on(root, "rebalance").stdout.strip(), "ci_shards: nothing to rebalance")
         self.assertEqual((root / "assign.json").read_bytes(), before)
+
+    def test_a_file_inside_the_limit_is_left_as_it_is(self):
+        # longest first would put these the other way round; the totals 11, 10, 10 are inside the limit
+        root = self.make({"test_a.py": (3, 10.0), "test_b.py": (1, 11.0), "test_c.py": (2, 10.0)})
+        before = (root / "assign.json").read_bytes()
+        self.assertEqual(self.run_on(root, "check-balance").returncode, 0)
+        self.assertEqual(self.run_on(root, "rebalance").stdout.strip(), "ci_shards: nothing to rebalance")
+        self.assertEqual((root / "assign.json").read_bytes(), before)
+
+    def test_one_very_long_file_does_not_fail_the_check(self):
+        root = self.make({"test_a.py": (1, 100.0), "test_b.py": (2, 1.0), "test_c.py": (3, 1.0)})
+        self.assertEqual(self.run_on(root, "check-balance").returncode, 0)
 
     def test_rebalance_keeps_every_file_and_every_number_of_seconds(self):
         root = self.make({"test_a.py": (1, 10.0), "test_b.py": (1, 9.5), "test_c.py": (2, 8.0)})
