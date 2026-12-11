@@ -13,14 +13,28 @@ It is the one place umwayi fetches or merges in the owner's working copy. Both l
 through the runner of `umwayi/goalgit.py` (a clean environment, no hooks, a time limit). The fetch alone gets `HOME`
 and the `gh` credential helper, as the push of `goal publish` does. git's own words are dropped, so each answer is a
 fixed sentence.
+
+`take_main_idle(root)` (G-0135) is the same update for a loop that waits. It also needs that no publish and no repair is
+going: it holds `.umwayi/goal.publish.lock` alone and `goal.repair.lock`. Every `goal publish` holds the publish lock
+shared (`publishing`), so publishes do not hold up each other.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import contextlib
+import dataclasses
+import os
+from pathlib import Path
 
 from umwayi import goalgit as gg, goalpush, goalrun as gr, goalstate as gs, kill
 from umwayi.errors import UmwayiError
+
+try:
+    import fcntl
+except ImportError:  # for example on Windows
+    fcntl = None
+
+PUBLISH_LOCK_REL = ".umwayi/goal.publish.lock"
 
 _PREFIX = ("git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "gc.auto=0",
            "-c", "maintenance.auto=false", "-c", "merge.autostash=false", "-C")
@@ -32,10 +46,11 @@ _FETCH = ("fetch", "--no-tags", "--no-prune", "--recurse-submodules=no", "--refm
 _TAKE = ("merge", "--ff-only", "--no-overwrite-ignore", "refs/remotes/origin/main")
 
 
-@dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True)
 class Taken:
     moved: bool
     line: str  # what happened to main, or why nothing did
+    current: bool = False  # main already holds origin/main as just fetched
 
 
 def _kept(why: str) -> Taken:
@@ -81,7 +96,7 @@ def _take(root) -> Taken:
     if _git([*_PREFIX, directory, *_TAKE])[0] != 0:
         return _kept("git refused the fast-forward to origin/main (has main diverged from it?)")
     if gg.read_base(root) == before:
-        return _kept("it already holds every commit of origin/main")
+        return dataclasses.replace(_kept("it already holds every commit of origin/main"), current=True)
     return Taken(True, "main was fast-forwarded to origin/main.")
 
 
@@ -98,3 +113,48 @@ def take_main(root) -> Taken:
         return _kept("a goal run is going")
     except (UmwayiError, OSError):
         return _kept("git or the run lock could not be used")
+
+
+@contextlib.contextmanager
+def _publish_lock(root, alone: bool):
+    """A flock on `.umwayi/goal.publish.lock`. `alone`: exclusive, and `GoalLockBusy` at once while a publish holds it.
+    Otherwise shared, and it waits for an idle update that is going (git's time limit bounds that)."""
+    if fcntl is None:
+        raise gs.GoalError("file locking is not available here")
+    gs._real_dir(Path(root) / ".umwayi", True)
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    fd = os.open(Path(root) / PUBLISH_LOCK_REL, flags, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB if alone else fcntl.LOCK_SH)
+        except BlockingIOError:
+            raise gs.GoalLockBusy("a publish is going") from None
+        yield
+    finally:
+        os.close(fd)  # closing releases the lock
+
+
+@contextlib.contextmanager
+def publishing(root):
+    """Held for the whole of one publish, so the idle update does not move `main` under it. A lock that cannot be used
+    does not stop the publish: the idle update needs the same folder and then does nothing."""
+    with contextlib.ExitStack() as locks:
+        try:
+            locks.enter_context(_publish_lock(root, alone=False))
+        except (UmwayiError, OSError):
+            pass
+        yield
+
+
+def take_main_idle(root):
+    """`take_main` for a loop that waits: also nothing while a publish or a repair is going. None when the root has no
+    `origin/main`, so there is nothing to follow. It raises for no git or lock problem."""
+    try:
+        if not gg.run_git("has_origin_main", root).ok:
+            return None
+        with _publish_lock(root, alone=True), gr.repair_lock(root):
+            return take_main(root)
+    except gs.GoalLockBusy:
+        return _kept("a publish or a repair is going")
+    except (UmwayiError, OSError):
+        return _kept("git or a lock could not be used")

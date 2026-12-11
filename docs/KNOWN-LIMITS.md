@@ -2467,7 +2467,7 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 - A builder or helper that exits with an error, a scope failure, a merge tool or a git or GitHub call still keeps only a fixed word. Its output is not kept.
 - The why file holds a helper's own words. Redaction is a pattern filter and can miss a secret.
 
-### 400. A pull request that the goal loop records is recorded in the words of a draft that umwayi opened
+### 401. A pull request that the goal loop records is recorded in the words of a draft that umwayi opened
 
 - The entry says `Opened as a draft: 1`, with `asked for: 0`, also when the pull request is not a draft or umwayi did not open it. The readers of a publish record in `umwayi/goal.py` know only those words.
 - The base of the pull request is not read, so one that targets a branch other than `main` is recorded too.
@@ -2662,6 +2662,17 @@ A task that reaches review clean now has its worktree removed at once. Two thing
   the loop that is refused this way.
 - The lines of the planning run are printed when it ends, so the loop says nothing while the guide plans.
 - `loop all` takes the guide and plan budget of the newest approved goal that is not stopped.
+
+### 400. The loop restart follows only its own updates of main, and an idle loop holds the run lock while it fetches
+
+- A `main` that the owner moves by hand does not make the loop ask to be started again.
+- Before each wait the loop fetches `origin` while it holds the run lock. A `goal run`, `goal start` or `goal fix --run`
+  started in those seconds is Ask me first.
+- A restart forgets what the loop held in memory, so a repair, a rerun or a refused publish may be tried once more.
+- The new process is `python -m umwayi`. It finds the package as that command does from the same folder and environment.
+- Two lines of the G-0084 limit are out of date: the loop now restarts after it moves `main`, and a loop that waits now
+  fetches.
+- The loop does not start itself again. Until something outside it does, you start it with the line it prints.
 
 ## Goal loop fix publish (G-0090)
 
