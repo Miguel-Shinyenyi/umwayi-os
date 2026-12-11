@@ -24,10 +24,10 @@ Standard library only.
   python -m tools.ci_shards check [--assignments FILE] [--root DIR]
       Fails (exit 2) when a test file is in no shard or a listed file is gone.
   python -m tools.ci_shards check-balance [--assignments FILE]
-      Fails (exit 2) when the assignment is not the fixed point of `balance` run on its own seconds (what tests/test_ci_shards.py pins):
-      the state after `assign-missing` or a merge that left the shards uneven. Reads only.
+      Fails (exit 2) when the heaviest shard holds more than LIMIT times the mean of the shards and `balance` on the same seconds would
+      do better (what tests/test_ci_shards.py pins). An assignment inside the limit passes, so a new test file moves no other. Reads only.
   python -m tools.ci_shards rebalance [--assignments FILE]
-      Rebalances the assignment file from its own seconds, in place, only when its bytes change. After it, `check-balance` passes.
+      Rebalances the assignment file from its own seconds, in place, only when `check-balance` would fail. After it, `check-balance` passes.
   python -m tools.ci_shards assign-missing [--assignments FILE] [--root DIR]
       W21. The small repair: each test file under tests/ that is in no shard goes to the shard with the least total
       seconds (a file with no seconds counts as the average of the others, ties go to the lowest shard, files in name
@@ -89,6 +89,33 @@ def balance(seconds, n):
         totals[k] += seconds[name]
         out[name] = k + 1
     return out
+
+
+LIMIT = 1.12  # the heaviest shard may hold this many times the mean before any file is moved
+
+
+def heaviest(seconds, shards, n):
+    """The total of the heaviest of the n shards over the mean total, or 1.0 when there is no time at all."""
+    totals = [0.0] * n
+    for name, sec in seconds.items():
+        k = shards.get(name)
+        if isinstance(k, int) and 1 <= k <= n:
+            totals[k - 1] += sec
+    mean = sum(seconds.values()) / n
+    return max(totals) / mean if mean else 1.0
+
+
+def moves_needed(assign, seconds):
+    """None when the assignment may stay as it is, else the balanced {file: shard}. A file in no shard counts as a need."""
+    n = assign["shards"]
+    now = {f: v.get("shard") for f, v in assign["files"].items()}
+    placed = all(isinstance(k, int) and not isinstance(k, bool) and 1 <= k <= n for k in now.values())
+    if placed and heaviest(seconds, now, n) <= LIMIT:
+        return None
+    want = balance(seconds, n)
+    if placed and heaviest(seconds, want, n) >= heaviest(seconds, now, n):
+        return None  # one very long file: moving others cannot help
+    return want
 
 
 def assignment_problems(assign, root):
@@ -597,13 +624,14 @@ def _own_seconds(assign):
 def cmd_check_balance(argv):
     o = parse_opts(argv, ("--assignments",))
     assign = load_assignments(o.get("--assignments", ASSIGN_PATH))
-    want = balance(_own_seconds(assign), assign["shards"])
-    wrong = sorted(f for f, v in assign["files"].items() if v.get("shard") != want[f])
-    if wrong:
+    seconds = _own_seconds(assign)
+    want = moves_needed(assign, seconds)
+    if want is not None:
+        wrong = sorted(f for f, v in assign["files"].items() if v.get("shard") != want[f])
         print(f"ci_shards: the assignment is not balanced: {len(wrong)} file(s) would move, for example {wrong[0]}", file=sys.stderr)
         print("ci_shards: To fix it, run: python -m tools.ci_shards rebalance", file=sys.stderr)
         return 2
-    print("ci_shards: the assignment is the fixed point of balance")
+    print("ci_shards: the assignment is balanced")
     return 0
 
 
@@ -611,14 +639,13 @@ def cmd_rebalance(argv):
     o = parse_opts(argv, ("--assignments",))
     path = Path(o.get("--assignments", ASSIGN_PATH))
     assign = load_assignments(path)
-    want = balance(_own_seconds(assign), assign["shards"])
-    new = {"shards": assign["shards"], "files": {f: {"shard": want[f], "seconds": v["seconds"]} for f, v in assign["files"].items()}}
-    text = json.dumps(new, indent=1, sort_keys=True) + "\n"
-    if path.read_text(encoding="utf-8") != text:
-        path.write_text(text, encoding="utf-8")
-        print("ci_shards: rebalanced")
-    else:
+    want = moves_needed(assign, _own_seconds(assign))
+    if want is None:
         print("ci_shards: nothing to rebalance")
+        return 0
+    new = {"shards": assign["shards"], "files": {f: {"shard": want[f], "seconds": v["seconds"]} for f, v in assign["files"].items()}}
+    path.write_text(json.dumps(new, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    print("ci_shards: rebalanced")
     return 0
 
 
