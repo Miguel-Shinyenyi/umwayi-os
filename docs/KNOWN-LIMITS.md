@@ -2467,7 +2467,7 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 - A builder or helper that exits with an error, a scope failure, a merge tool or a git or GitHub call still keeps only a fixed word. Its output is not kept.
 - The why file holds a helper's own words. Redaction is a pattern filter and can miss a secret.
 
-### 398. A pull request that the goal loop records is recorded in the words of a draft that umwayi opened
+### 399. A pull request that the goal loop records is recorded in the words of a draft that umwayi opened
 
 - The entry says `Opened as a draft: 1`, with `asked for: 0`, also when the pull request is not a draft or umwayi did not open it. The readers of a publish record in `umwayi/goal.py` know only those words.
 - The base of the pull request is not read, so one that targets a branch other than `main` is recorded too.
@@ -2653,6 +2653,15 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 - It runs only when a task is about to start. A loop that waits for a merge does not fetch.
 - git's own error text is dropped, so a refused fetch does not say whether the network, the sign-in or the history was the cause.
 - The new test file has no row in `tools/ci_map.json`, because this task may not change the tools folder. `tests/test_ci_map.py` is expected to fail until `python -m tools.ci_map update` is run.
+
+### 398. The plan the loop asks for can repeat a queue row and can leave an empty goal
+
+- `goal next` leaves its queue row open. After you approve the plan, a restarted loop can plan the same oldest row again.
+  Close the row when you approve its plan.
+- A daily budget refusal comes after `goal next` made the goal. An empty goal and its queue row stay, one for each run of
+  the loop that is refused this way.
+- The lines of the planning run are printed when it ends, so the loop says nothing while the guide plans.
+- `loop all` takes the guide and plan budget of the newest approved goal that is not stopped.
 
 ## Goal loop fix publish (G-0090)
 

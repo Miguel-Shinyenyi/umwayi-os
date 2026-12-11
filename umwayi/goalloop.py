@@ -28,6 +28,9 @@ The loop repeats passes until it is stopped. Each pass does these steps, in this
      stopped. So two waiting tasks stop new starts, and one line says so. A logbook view that cannot be read stops new
      starts too. Before the task starts (G-0084, `umwayi/goalsync.py`) the root's clean `main` is fast-forwarded to a
      freshly fetched `origin/main`, or one line says why not; after a move the guard runs again.
+  9. (G-0134) keep work waiting: when fewer than two approved tasks are queued and no plan waits for approval, call
+     `goal.next_goal` once in this run of the loop, with the guide and plan budget recorded for the goal. It also runs in
+     the pass that finds every task merged, before the loop ends. The loop never approves the plan (`_keep_ready`).
 
 Waiting happens only for the owner: for an answer at a gate, or for a merge while no task may start.
 A wait is `wait_s` seconds, in slices of one second that look for a stop, so a stop or the kill switch ends the loop within
@@ -65,6 +68,8 @@ ALL = "all"  # the one word that stands for every approved goal that is not stop
 DEFAULT_WAIT_S = 60
 MAX_WAIT_S = 3600
 REPAIR_S = 120  # G-0114: the longest one repair try of a pull request may take
+MIN_QUEUED = 2  # G-0134: with fewer approved tasks waiting to be built, the loop asks for one plan
+_NO_ROW = "queue.md has no open task row"  # how `goal next` starts its refusal when there is nothing to plan
 MAX_WAITING = 1  # G-0132: the most finished, unpublished tasks beside which a new task still starts
 
 
@@ -86,6 +91,7 @@ class _State:
         self.prev = []
         self.now = []
         self.idle = False
+        self.planned = False  # G-0134: `goal next` was called in this run of the loop
 
     def begin(self):
         self.prev, self.now, self.idle = self.now, [], False
@@ -459,10 +465,89 @@ def _after(ctx, o, every_goal=None):
     return NO, f"No: a task ended as {o.state or 'failed'} ({o.word or 'unknown'}). The goal loop ends."
 
 
+def _plan_waits(ctx):
+    """True when a goal has a plan that the owner has not answered."""
+    for goal in gs.list_goals(ctx.root):
+        g = gs.read_goal(ctx.root, goal)
+        if g["plan"] is not None and g["plan"]["answer"] is None and not g["approved"] and not g["stopped"]:
+            return True
+    return False
+
+
+def _queued_count(ctx):
+    """The approved tasks that wait to be built. A goal with a failed or stopped task builds nothing, so it counts none."""
+    n = 0
+    for goal in gs.list_goals(ctx.root):
+        kept = _tasks_of_open_goal(ctx, goal)
+        if kept is None or any(t["state"] in ("failed", "stopped") for t in kept):
+            continue
+        n += sum(1 for t in kept if t["state"] == "queued")
+    return n
+
+
+def _recorded_planner(ctx, goal):
+    """The goal file that names the guide and the plan budget: the loop's goal, or with `all` the newest approved goal
+    that is not stopped. None when there is none."""
+    for name in reversed(gs.list_goals(ctx.root)) if goal == ALL else (goal,):
+        g = gs.read_goal(ctx.root, name)
+        if g["approved"] and not g["stopped"]:
+            return g
+    return None
+
+
+def _wants_plan(ctx, goal):
+    """The goal record to plan with, or None when no planning run may start now."""
+    if _halt(ctx, goal):
+        return None
+    quiet = dataclasses.replace(ctx, out=lambda line: None)  # the pass says its own lines about halted goals
+    end = _end_all(quiet, _State())[0] if goal == ALL else _end(ctx, goal)
+    if (end and end[0] != OK) or _gate(ctx):
+        return None
+    if _plan_waits(ctx) or _queued_count(ctx) >= MIN_QUEUED or not gr.run_free(ctx.root):
+        return None
+    return _recorded_planner(ctx, goal)
+
+
+def _keep_ready(ctx, goal, st):
+    """Step 9 (G-0134): call `goal next` once in a loop run, and never approve its plan. The lines of that command are
+    held until it ends: a plan shows them all, a refusal shows one line only. No open task row says nothing."""
+    if st.planned:
+        return
+    try:
+        g = _wants_plan(ctx, goal)
+        if g is None:
+            return
+        before = set(gs.list_goals(ctx.root))
+    except UmwayiError:
+        st.note(ctx, "Loop: no plan was made, a record could not be read.")
+        return
+    st.planned = True
+    said, warned = [], []
+    held = dataclasses.replace(ctx, now=ctx.env().now(), out=said.append, err=warned.append)
+    try:
+        code = gl.next_goal(held, g["guide"], g["plan_budget_uu"], g["guide_model"], g["guide_effort"])
+    except gs.RecordFailed:
+        raise
+    except UmwayiError as e:
+        if not str(e).startswith(_NO_ROW):
+            ctx.warn(f"Loop: no plan was made. {e}")
+        return
+    if code != OK:
+        ctx.warn(f"Loop: no plan was made. {(warned or said or ['goal next refused.'])[-1]}")
+        return
+    ctx.say(*said)
+    ctx.warn(*warned)
+    new = [name for name in gs.list_goals(ctx.root) if name not in before]
+    what = f"the plan of goal {new[-1]}" if new else "a new plan"
+    ctx.say(f"Loop: {what} waits for your approval. The loop does not approve it.")
+
+
 def _may_start(ctx, goal, st):
     """Steps 5 and 6: (True, None, halted goals), or (False, what the pass returns, None) when nothing may start."""
     end, halted = _end_all(ctx, st) if goal == ALL else (_end(ctx, goal), set())
     if end:
+        if end[0] == OK:
+            _keep_ready(ctx, goal, st)  # every task is merged: the last chance of this run to have a plan waiting
         (ctx.say if end[0] == OK else ctx.warn)(end[1])
         return False, end[0], None
     gate = _gate(ctx)
@@ -513,11 +598,13 @@ def _pass(ctx, goal, st):
             names = ", ".join(f"goal {g} task {t}" for g, t in waiting)
             st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task starts while two "
                          "or more wait.")
+        _keep_ready(ctx, goal, st)
         return None
     pick = gl._next_runnable(ctx, None if every else goal, st.skipped, halted)
     if pick is None:
         st.idle = not worked
         st.note(ctx, "Loop: no task can start now. Waiting for a merge.")
+        _keep_ready(ctx, goal, st)
         return None
     picked_goal, task = pick
     taken = goalsync.take_main(ctx.root)
@@ -536,6 +623,7 @@ def _pass(ctx, goal, st):
         ctx.warn(end[1])
         return end[0]
     st.idle = o.word in ("waiting", "all_merged")  # a run that started nothing waits; a task that reached review goes on at once
+    _keep_ready(ctx, goal, st)  # after the run, so a task that just failed or needs you starts no planning
     return None
 
 
