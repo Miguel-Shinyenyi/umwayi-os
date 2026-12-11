@@ -16,12 +16,20 @@ A day is the logbook date of the reservation; a run that passes midnight counts 
 
 from __future__ import annotations
 
+import os
 import re
+import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from umwayi import credits, logbook, runlock, units
 from umwayi.errors import ConfigError, UmwayiError, UsageError
+
+try:
+    import fcntl
+except ImportError:  # for example on Windows
+    fcntl = None
 
 SOURCE = "umwayi budget"
 MIN_RUNS, MIN_DAYS = 20, 7  # B.R1.8: calibration needs at least 20 measured runs over at least 7 days
@@ -138,6 +146,36 @@ def parse_ledger(entries: list) -> Ledger:
 def read_ledger(root: Path) -> Ledger:
     """From an intact logbook only (read_checked refuses a broken chain or a hand edit)."""
     return parse_ledger(logbook.read_checked(root))
+
+
+ONE_STEP_WAIT_SECONDS = 15.0
+
+
+@contextmanager
+def one_step(root):
+    """One reader-then-writer of the ledger at a time: what is read inside is still true when the entry is written.
+    The lock is on the .umwayi folder itself, so no lock file appears. The kernel lets go when the holder dies."""
+    if fcntl is None:
+        raise UmwayiError("budget: file locking is not available on this platform, so nothing can be reserved")
+    folder = Path(root) / ".umwayi"
+    try:
+        folder.mkdir(exist_ok=True)
+        fd = os.open(folder, os.O_RDONLY)
+    except OSError:
+        raise UmwayiError("budget: the .umwayi folder cannot be locked") from None
+    try:
+        deadline = time.monotonic() + ONE_STEP_WAIT_SECONDS
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise UmwayiError("budget: another run held the ledger too long") from None
+                time.sleep(0.02)
+        yield
+    finally:
+        os.close(fd)
 
 
 # ------------------------------------------------------------ change entries (B.5)
