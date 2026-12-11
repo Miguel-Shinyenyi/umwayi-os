@@ -2655,7 +2655,7 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 - The lines of the planning run are printed when it ends, so the loop says nothing while the guide plans.
 - `loop all` takes the guide and plan budget of the newest approved goal that is not stopped.
 
-### 399. The loop restart follows only its own updates of main, and an idle loop holds the run lock while it fetches
+### 400. The loop restart follows only its own updates of main, and an idle loop holds the run lock while it fetches
 
 - A `main` that the owner moves by hand does not make the loop ask to be started again.
 - Before each wait the loop fetches `origin` while it holds the run lock. A `goal run`, `goal start` or `goal fix --run`
@@ -2760,3 +2760,17 @@ touch nothing on GitHub then.
 - An entry with no id, an id with no reservation (a refusal before the reservation) or the id of an ended run counts as before.
 - A started helper is still told by any new reservation of the agent when the child's own id has none.
 - The id comes from the environment. A process that is given another unsettled run's id writes entries that this run leaves out.
+
+## Goal planning beside a task run (G-0120)
+
+### 399. A planning run and a task run may go at once, but their helpers still take turns
+
+`goal start` and `goal run` no longer refuse each other. Their AI helpers still do not run at the same time.
+
+- `umwayi agent run` holds `.umwayi/run.lock` for its whole run. The supervisor of the second run waits for it (5 tries,
+  60 seconds apart). A helper that runs longer than that makes the other run ask you (`run_lock_busy`): a planning run
+  ends with exit 3 and no plan, and a task goes to `needs owner`.
+- The tests use a fake child that does not take that lock, so they do not show this wait.
+- The plan worktree counts toward the cap of 8 worktrees. At the cap, one run can be refused because of the other.
+- `goal approve`, `goal answer`, `goal merged` and `goal sync` do not wait for the goal lock. One of them can be refused
+  while a planning run writes a record. Run it again.

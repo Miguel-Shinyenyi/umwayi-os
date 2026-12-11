@@ -164,6 +164,7 @@
   "tests/goal/test_owner_commands.py": ["umwayi.json"],
   "tests/goal/test_packet.py": [],
   "tests/goal/test_plan_expiry.py": ["umwayi.json"],
+  "tests/goal/test_plan_lock.py": ["umwayi.json"],
   "tests/goal/test_plan_prompt_files.py": [],
   "tests/goal/test_plan_refused_ask.py": ["umwayi.json"],
   "tests/goal/test_planning_prompt_limits.py": [],
