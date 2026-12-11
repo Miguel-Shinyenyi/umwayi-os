@@ -66,7 +66,8 @@ class FakeGitHub:
         if what == "list":
             return 0, json.dumps([{"number": n} for n in self.open]).encode()
         if what == "head":
-            return 0, json.dumps({"state": self.state, "headRefName": self.branch, "headRefOid": self.head}).encode()
+            return 0, json.dumps({"state": self.state, "headRefName": self.branch, "headRefOid": self.head,
+                                  "mergeable": "MERGEABLE"}).encode()
         if what == "runs":
             return 0, json.dumps([dict(self.run, databaseId=RUN, headSha=self.head, workflowName="tests")]).encode()
         if what == "jobs":
@@ -222,7 +223,8 @@ class FlakeTests(CiCase):
         self.look(self.fix_scripts())
         self.look(self.fix_scripts(), held=set())
         self.assertEqual(self.ci_steps(), ["rerun", "flake"])
-        self.assertEqual(len([s for s in self.said if "flake" in s]), 1)
+        self.assertEqual(len([s for s in self.said if "the failure was a flake" in s]), 1)
+        self.assertEqual(len([s for s in self.said if "already noted as a flake" in s]), 1)  # G-0133: the restarted loop
         self.assertEqual(len([e for e in logbook.read_checked(self.root) if e.added.endswith("CI flake noted")]), 1)
         self.assertEqual(self.children.started(), 0)
         self.assertEqual(self.tries(), [])

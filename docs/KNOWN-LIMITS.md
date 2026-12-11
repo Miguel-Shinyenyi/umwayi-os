@@ -2723,9 +2723,17 @@ A trouble between two runs is one line in `.umwayi/trouble.log` and one open que
 
 The entry `Old could not start rows (G-0096)` describes which rows closed before G-0130. Its case "counted as a start, though the guide never ran" now closes a row only if the run also exits 0. A guide that ran, printed no `UMWAYI-PLAN` line with the nonce and ended with a failing exit is read as not started.
 
+## Why the goal loop leaves a pull request
+
+### 396. The CI and main merge steps say nothing when the records of published pull requests cannot be read
+
+Both steps learn from the logbook and the goal records which pull requests umwayi published (`goalci._published` and
+`goalpr.own_number`). When those cannot be read, the answer is the same as "none", so neither step prints a line. They
+touch nothing on GitHub then.
+
 ## Concurrency step 2 (run ids on entries)
 
-### 396. spend and some entries are still not matched to one run
+### 397. spend and some entries are still not matched to one run
 
 - Spend counts the child's own run. When the ledger holds no reservation under its id, every new run of that agent in the window counts, as before.
 - A helper whose environment is an allow list (an enforced start without the broker, an OpenCode run) does not get the supervisor's variable, so its hook's `umwayi check` entries have no id. They count against every run whose window holds them.
