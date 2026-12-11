@@ -17,7 +17,9 @@ What it does (W9.R7, W9.R8, W9.R10, W9.R16, W9.R17), and nothing else:
   * (G-0047) one fix try of a failed or in review task by `run_fix_try`: the same steps on the same task branch, from
     the fix packet of `umwayi/goalfix.py`, with one `fix_try` event at its end and the cap of three failed tries;
   * (G-0114) a time limit on a repair try of the goal loop (`time_limit`): a repo tool or a helper that is still going
-    is stopped, and a fix try that fails or is cut off under it leaves the task in review at its reviewed tip.
+    is stopped, and a fix try that fails or is cut off under it leaves the task in review at its reviewed tip;
+  * (G-0127) one fix try of a conflicting pull request by `run_merge_try`: a builder resolves the merge of main by hand,
+    and the merge is started, committed or aborted by `umwayi/goalcommit.py`.
 
 What it never does itself: `git push`, `merge`, `rebase`, `pull`, `fetch`, `reset`, `clean`, `checkout`, `switch`,
 `branch`, `commit` or any other git write beyond the worktree functions of `umwayi/goalgit.py` (this module starts no
@@ -1212,7 +1214,8 @@ def reviewed_base(root, goal, task, tip):
     except OSError:
         return None
     heads = [e["data"]["head"] for e in goallog.read(data)[0]
-             if e["kind"] == goallog.CI_KIND and e["data"]["step"] == "fix"]
+             if (e["kind"] == goallog.CI_KIND and e["data"]["step"] == "fix")
+             or (e["kind"] == goallog.MAIN_MERGE_KIND and e["data"]["result"] == "try")]
     return heads[-1] if heads else tip
 
 
@@ -2697,6 +2700,105 @@ def run_fix_try(env, goal, task, fix_budget_uu=None, ci_head=None):
         except gs.RecordFailed:
             env.out(RECORD_FAILED)
             return Outcome(2, "", "", "record")
+
+# ----------------------------------------------------------------------------------------------- the merge by hand (G-0127)
+
+
+def merge_builder_prompt(packet, conflicted, checks, goal, task, branch, nonce, mode="", rules=()):
+    """The builder prompt of the fix try of a conflicting pull request. `conflicted` are the paths git left in conflict
+    and `checks` the argument lists of the task's own unittest checks."""
+    lines = ["You are the builder of one fix try. Work only in the current folder. You are on the branch " + branch + ".",
+             *task_card("builder", gp.own_files(goal, task), mode, rules),
+             "A merge of origin/main into this branch is in progress and stopped with conflicts. Resolve them by hand.",
+             "Task that built this branch: " + packet.goal,
+             "Edit only these conflicted files. Keep what the task did and what main did, and remove every conflict "
+             "marker:", *["- " + p for p in conflicted],
+             "These checks must pass on the merge:", *["- python3 -m unittest " + " ".join(argv[4:]) for argv in checks],
+             "Do not commit, abort, push or edit any other file, not even your status file. umwayi commits the merge, runs "
+             "the checks and pushes. Leave no untracked file, such as a __pycache__ folder.",
+             BUILDER_TEST_SCOPE, "Write no em dash. When you are done, stop.", "Nonce: " + nonce]
+    return "\n".join(lines) + "\n"
+
+
+class _MergeRun(_FixRun):
+    """The one fix try of a conflicting pull request (G-0127): one builder run, no tester and no guide's check. The start
+    steps, the watch, the failed try count and the way back to `in review` are those of a fix try with a time limit."""
+
+    def __init__(self, env, goal, task, head, publish):
+        super().__init__(env, goal, task, ci_head=head)
+        self.publish = publish  # (the merge commit) -> the word of goalpush.push_resolved
+        self.merge = None
+        self.tree = None
+
+    def begin_builder(self, agent, cap):
+        from umwayi import goalcommit  # late: only a merge by hand needs it
+        super().begin_builder(agent, cap)
+        self.tree = self.worktree
+        self.merge = goalcommit.start_merge(self.root, self.tree, self.base)
+        # a conflict no builder may resolve: a deleted or binary file, or a test, workflow, rules, budget, guard or
+        # protected file. No helper starts, so no failed try is counted.
+        if self.merge is None or any(not p.isprintable() or fix_scope_word(p) for p in self.merge.conflicted):
+            self.try_done = True
+            self.finish("check_failed" if self.merge is None else "fix_scope")
+
+    def write_scope(self, role, platform, files, own):
+        return super().write_scope(role, platform, self.merge.conflicted, ())
+
+    def go_merge(self, checks):
+        from umwayi import goalcommit
+        self.count_mark = logbook_mark(self.root)
+        mode = enforce.mode_text(self.env.root, goal=self.goal, today=self.env.when())
+        nonce = self.env.nonce()
+
+        # the conflicted paths are known only after the start steps, so the prompt is made when the child is given it
+        def prompt():
+            return merge_builder_prompt(self.packet, self.merge.conflicted, checks, self.goal, self.task, self.branch,
+                                        nonce, mode=mode, rules=self.card_rules("builder"))
+        try:
+            res = self.start_role("builder", prompt)
+            self.after_stop("builder", res)
+            self.after_exit(res)
+            self.step_kill()
+            new, cause = goalcommit.finish_merge(self.root, self.tree, self.merge)
+            if new is None:
+                self.finish(cause)
+            word = self.publish(new)
+            if word == "kill":
+                self.stop_running("kill_switch")
+            if word not in ("pushed", "unrecorded"):
+                self.finish("check_failed")
+            self.try_done = True
+            self.record_event(gf.FIX_TRY_KIND, {"try_n": self.try_n, "result": "passed"})
+            self.move("in review", "checked", branch=self.branch, tip=self.reviewed, not_done="nodiff",
+                      facts=[("spent", {"a": str(self.spent_total()), "b": str(self.fix_budget)})])
+            return Outcome(0, "in review", "checked", word)
+        finally:
+            if self.tree is not None:
+                goalcommit.abort_merge(self.root, self.tree)
+
+    def run_child(self, role, argv, prompt, *args):
+        return super().run_child(role, argv, prompt(), *args)
+
+
+def run_merge_try(env, goal, task, head, checks, publish):
+    """G-0127: one fix try on the task branch that merges main by hand. The caller holds the run lock and a time limit,
+    and the branch is at `head`. Returns an Outcome: its word is `pushed` (or `unrecorded`) when the merge was pushed. A
+    refusal before the start changes nothing. A state of `needs owner` or `stopped` was recorded by the run itself."""
+    try:
+        run = _MergeRun(env, goal, task, head, publish)
+    except _Done as d:
+        return d.outcome
+    except (gs.GoalError, ValueError):
+        return Outcome(2, "", "", "state")
+    with _Signals(env):
+        try:
+            return run.go_merge(checks)
+        except _Done as d:
+            return d.outcome
+        except gs.RecordFailed:
+            env.out(RECORD_FAILED)
+            return Outcome(2, "", "", "record")
+
 
 # ----------------------------------------------------------------------------------------------- the planning run
 

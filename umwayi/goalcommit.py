@@ -7,11 +7,15 @@ reads that commit as it reads a builder's own. A file outside the packet is stil
 Like `umwayi/goalpush.py`, this module builds its own fixed argument lists and starts git only through `goalgit._spawn` (the one runner:
 no shell, a clean environment, a time limit). `goalgit`'s own list keeps only its three worktree writes. No hooks,
 no signing, a fixed author and message, never a push.
+
+It also holds the git steps of the merge by hand of a conflicting pull request (G-0127): start the merge, commit it after
+the builder resolved it, or abort it.
 """
 from __future__ import annotations
 
 import os
 import re
+from dataclasses import dataclass
 
 from umwayi import goalgit as gg
 
@@ -53,6 +57,129 @@ def commit_worktree(root, worktree: str, branch: str) -> bool:
         return _git(commit)[0] == 0
     except gg.GitError:
         return False
+
+
+# ----------------------------------------------------------------------------------------------- the merge by hand (G-0127)
+
+# The supervisor starts the merge of origin/main and leaves its conflicts in the task's worktree, a builder edits the
+# conflicted files, and the supervisor commits only when nothing but those files differs from git's own merge.
+ORIGIN_MAIN = "refs/remotes/origin/main"
+_MARKERS = (b"<<<<<<< ", b"||||||| ", b">>>>>>> ")
+_FILE_MODES = ("100644", "100755")
+
+
+@dataclass(frozen=True)
+class Merge:
+    """A merge that stopped with conflicts: the two parents, the conflicted paths and what git merged by itself."""
+    head: str
+    main: str
+    conflicted: tuple
+    merged: dict  # path -> (mode, blob) of every path that has no conflict
+
+
+def _in(directory: str, *args) -> tuple:
+    return _git([*_PREFIX[:-1], "-c", "rerere.enabled=false", "--literal-pathspecs", "-C", directory, *args])
+
+
+def _read(directory: str, *args) -> bytes:
+    code, out = _in(directory, *args)
+    if code != 0:
+        raise gg.GitError("git did not answer")
+    return out
+
+
+def _index(directory: str) -> tuple:
+    """({path: (mode, blob)} of the merged entries, {path: {stage: (mode, blob)}} of the conflicted ones)."""
+    merged, unmerged = {}, {}
+    for record in _read(directory, "ls-files", "--stage", "-z").split(b"\0"):
+        if record:
+            info, _, raw = record.partition(b"\t")
+            mode, blob, stage = info.decode("ascii").split(" ")
+            path = raw.decode("utf-8")
+            if stage == "0":
+                merged[path] = (mode, blob)
+            else:
+                unmerged.setdefault(path, {})[stage] = (mode, blob)
+    return merged, unmerged
+
+
+def _merging(directory: str) -> bool:
+    return _in(directory, "rev-parse", "--verify", "--quiet", "MERGE_HEAD")[0] == 0
+
+
+def start_merge(root, worktree: str, head: str):
+    """Merge origin/main into the clean worktree at `head` and leave the conflicts there. None when it did not stop with
+    conflicts that a person can edit: every conflicted path must be a text file that both sides still hold."""
+    try:
+        directory = gg.check_path(root, worktree, must_exist=True)
+        if _merging(directory) or _read(directory, "rev-parse", "HEAD").decode("ascii").strip() != head \
+                or _read(directory, "status", "--porcelain", "--untracked-files=all"):
+            return None
+        main = _read(directory, "rev-parse", "--verify", ORIGIN_MAIN).decode("ascii").strip()
+        _in(directory, "merge", "--no-commit", "--no-ff", main)
+        merged, unmerged = _index(directory)
+        if not unmerged or not _merging(directory):
+            return None
+        for stages in unmerged.values():
+            if not {"2", "3"} <= set(stages) or any(mode not in _FILE_MODES for mode, _blob in stages.values()):
+                return None
+            if any(b"\0" in _read(directory, "cat-file", "blob", blob) for _mode, blob in stages.values()):
+                return None
+    except (gg.GitError, gg.PathRefused, ValueError, UnicodeDecodeError):
+        return None
+    return Merge(head, main, tuple(sorted(unmerged)), merged)
+
+
+def _resolved(directory: str, merge: Merge):
+    """None when the index and the work tree hold the merge with only the conflicted files edited by hand, else a word."""
+    merged, unmerged = _index(directory)
+    if unmerged:
+        return "no_commit"
+    for path in merge.conflicted:
+        if path not in merged or merged[path][0] not in _FILE_MODES:
+            return "no_commit"
+        text = _read(directory, "cat-file", "blob", merged.pop(path)[1])
+        if any(line.startswith(_MARKERS) for line in text.split(b"\n")):
+            return "no_commit"
+    if merged != merge.merged:
+        return "file_outside_packet"
+    if _in(directory, "diff", "--quiet")[0] != 0 or _read(directory, "ls-files", "--others", "--exclude-standard"):
+        return "tree_not_clean"
+    return None
+
+
+def finish_merge(root, worktree: str, merge: Merge) -> tuple:
+    """(commit, None) when the merge is committed on the branch with only the conflicted files edited, else (None, word):
+    `no_commit` (not resolved), `file_outside_packet`, `tree_not_clean`. A builder that committed the merge itself is
+    judged the same way."""
+    try:
+        directory = gg.check_path(root, worktree, must_exist=True)
+        pending = _merging(directory)
+        if pending:  # a file that is gone, a link or still holds a marker is refused below
+            _read(directory, "add", "--", *merge.conflicted)
+        word = _resolved(directory, merge)
+        if word is not None:
+            return None, word
+        if pending:
+            _read(directory, "commit", "--no-verify", "--no-edit", "--quiet")
+        words = _read(directory, "rev-list", "--parents", "-n", "1", "HEAD").decode("ascii").split()
+        if words[1:] != [merge.head, merge.main]:
+            return None, "no_commit"
+    except (gg.GitError, gg.PathRefused, ValueError):
+        return None, "no_commit"
+    return words[0], None
+
+
+def abort_merge(root, worktree: str) -> None:
+    """Undo a merge that is still in progress, so the branch and its files are as before. Nothing else is touched: with no
+    merge in progress this does nothing."""
+    try:
+        directory = gg.check_path(root, worktree, must_exist=True)
+        if _merging(directory):
+            _in(directory, "restore", "--source=HEAD", "--staged", "--worktree", "--", ".")
+            _in(directory, "merge", "--abort")
+    except (gg.GitError, gg.PathRefused):
+        pass  # it stays: the next start sees a worktree that is not clean
 
 
 def number_part(branch: str) -> str:

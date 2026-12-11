@@ -924,6 +924,10 @@
    "seconds": 19.5,
    "shard": 1
   },
+  "tests/test_goalloop_conflict_try.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/test_goalmerge.py": {
    "seconds": 19.5,
    "shard": 2

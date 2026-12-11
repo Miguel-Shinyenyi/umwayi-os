@@ -262,6 +262,7 @@
   "tests/test_goal_rules.py": ["rules.yaml"],
   "tests/test_goal_sync.py": ["umwayi.json"],
   "tests/test_goalconflict_wording.py": [],
+  "tests/test_goalloop_conflict_try.py": ["umwayi.json"],
   "tests/test_goalmerge.py": [],
   "tests/test_goalpr.py": [],
   "tests/test_goalpublish.py": [],

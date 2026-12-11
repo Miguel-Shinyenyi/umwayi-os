@@ -2845,3 +2845,15 @@ touch nothing on GitHub then.
 - The class of a pull request is read from its paths: a change that is all docs by path counts as docs whatever it says.
 - Shadow mode reads the pull request's checks as GitHub reports them at that moment. For a merged pull request it takes mergeable as true.
 - The veto window is a number, not a wait.
+
+## Goal loop conflict fix try (G-0127)
+
+### 407. The fix try of a conflict has little time and no tester
+
+- The try shares the 120 seconds of one repair try with the merge tool, the checks and the push. A helper is stopped 10
+  seconds before the limit and no push starts with less than 20 seconds left. A slow helper is cut off and the owner is
+  asked.
+- No tester and no guide's check see the merge made by hand. Only the task's own unittest checks run on it. A builder can
+  drop a line of main inside a conflicted file and those checks may not see it.
+- A conflict in a test, generated, protected or other guarded file, or in a deleted or binary file, starts no helper.
+- A kill switch turned on while the helper runs stops the task, as for every running task.
