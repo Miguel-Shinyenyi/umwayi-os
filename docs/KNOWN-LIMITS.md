@@ -2696,9 +2696,20 @@ The `Files changed:` line of `goal report` compares the base of the task with th
 
 `goalpush.merge_open` renumbers the task's own known-limits part only when the merge tool exits 2. When the tool exits 3 and the add-only conflict step finishes the merge, no docs build runs, so a repeated number can be pushed. `goal publish` does not renumber either. A number that leaves a gap, but is not taken, is not changed. A repeated number in a part of another task is left for the owner.
 
+## Goal publish after a stopped publish (G-0129)
+
+### 393. Only a merge of main that git makes with no conflict is accepted past the reviewed tip
+
+- A merge that had a conflict is still `moved`, also when the merge tool or the keep both step of publish resolved it. The branch then needs the owner.
+- The generated files commit is known by its whole message and by its files. A hand edit of a covered file in a commit with that message is accepted. That includes any file under `docs-parts/`. The content is not checked.
+- The generated files are not verified again before the push.
+- The check needs `git merge-tree --write-tree` (git 2.38 or later). With an older git such a branch is `moved`.
+- `docs/goals.md`, section "A branch past the reviewed tip", still says that a merge commit is `moved`. It was outside the files of this task.
+- This replaces the first point of the G-0093 limit.
+
 ## Concurrency step 1 (queue lock and one-step reservation)
 
-### 393. Spend, blocked calls and failures are still matched to a run by time and helper name
+### 394. Spend, blocked calls and failures are still matched to a run by time and helper name
 
 `queue.md` has one writer at a time (a lock on the root folder, so no lock file appears) and a budget reservation is checked and written in one step.
 AI helpers still take turns on `.umwayi/run.lock`. Before they may run at once, each log entry needs a run id.
