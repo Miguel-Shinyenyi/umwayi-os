@@ -424,6 +424,10 @@
    "seconds": 19.5,
    "shard": 3
   },
+  "tests/goal/test_goal_why.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/goal/test_goal_words.py": {
    "seconds": 10.1,
    "shard": 1

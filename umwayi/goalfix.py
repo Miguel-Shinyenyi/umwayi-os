@@ -171,10 +171,35 @@ def fix_packet(goal, record, events=(), try_n=COUNTED):
             fix["ci"] = True  # the checks passed; what failed is the CI of the pull request
         else:
             fix["finish"] = FINISH_TEXT
+            why = why_sentence(reason, events)
+            if why:
+                fix["why"] = why
     failure = last or goallog.ci_line(names)
     if failure:
         fix["failure"] = failure
     return {"packet": packet, "fix": fix}
+
+
+def why_sentence(reason, events):
+    """What a fix try is told when no check failed: why the task ended, from fixed words and numbers only, or None when
+    nothing more than "not finished" is known. Never a helper's text."""
+    guide = None
+    for e in events or ():
+        if e["kind"] == "started" and e["data"].get("role") == "check":
+            guide = None
+        elif e["kind"] == "guide_check":
+            guide = e["data"]
+    if guide and guide.get("verdict") in ("reject", "unclear"):
+        word = guide.get("why") if guide.get("why") in gp.CHECK_WHYS else "other"
+        numbers = sorted(n for n in guide.get("checks") or () if isinstance(n, int) and not isinstance(n, bool))
+        named = f" about check {', '.join(str(n) for n in numbers)}" if numbers else ""
+        said = "rejected the work" if guide["verdict"] == "reject" else "could not accept the work"
+        return (f"No acceptance check failed, but the guide {said}{named} (why word: {word}). Judge your diff again "
+                "for that and fix it on the task branch.")
+    if reason in gp.REASONS["failed"] and reason != "tests":
+        return (f"The task ended failed with the reason word {reason} and no check failed. Remove that cause and finish "
+                "the work on the task branch.")
+    return None
 
 
 def read_fix(root, goal, task, try_n=COUNTED):
