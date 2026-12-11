@@ -2773,14 +2773,14 @@ touch nothing on GitHub then.
 
 ## Goal planning beside a task run (G-0120)
 
-### 399. A planning run and a task run may go at once, but their helpers still take turns
+### 399. A planning run and a task run may go at once
 
-`goal start` and `goal run` no longer refuse each other. Their AI helpers still do not run at the same time.
+`goal start` and `goal run` no longer refuse each other.
 
-- `umwayi agent run` holds `.umwayi/run.lock` for its whole run. The supervisor of the second run waits for it (5 tries,
-  60 seconds apart). A helper that runs longer than that makes the other run ask you (`run_lock_busy`): a planning run
-  ends with exit 3 and no plan, and a task goes to `needs owner`.
-- The tests use a fake child that does not take that lock, so they do not show this wait.
+- Since G-0256 the two helpers run at the same time: each takes `.umwayi/run.lock` as a reader and the lock of its own
+  worktree alone. Before that, the second run waited for the first.
+- The tests of this goal use a fake child that takes no lock. `tests/test_run_lock_shared.py` shows the locks with the
+  real `agent run`.
 - The plan worktree counts toward the cap of 8 worktrees. At the cap, one run can be refused because of the other.
 - `goal approve`, `goal answer`, `goal merged` and `goal sync` do not wait for the goal lock. One of them can be refused
   while a planning run writes a record. Run it again.
@@ -2808,3 +2808,15 @@ touch nothing on GitHub then.
 - The blocklist scan matches plain text, whatever the case. A name that is split, encoded or inside a binary file is not found.
 - Plans are approved by a person at a terminal, so an unattended project stops at each new plan and sends a message.
 - Notifications need the ntfy service. A message that cannot be sent is tried again at the next slice, not sooner.
+
+## Concurrency step 3 (two goal helpers at once)
+
+### 404. Two helpers may run at once, two task builds may not, and what they share is not proven safe
+
+- Two task runs on one root still refuse each other: `goal run` holds `.umwayi/goal.run.lock` alone (L-03, not built). So the two helpers that meet are a planning guide and one task's helper.
+- A live task is still told from a lost one by that same lock, so L-03 needs a lock per task before two builds can go.
+- Not proven with real helpers: two Claude Code processes of one account at once (their shared files in the home folder, their sign-in), and the telemetry capture file, which is one path for every run.
+- A writer can wait for ever: while goal helpers keep the lock shared, a job, a workflow or a chat is refused each time it asks.
+- The reader side is chosen by the run id in the environment, as the id itself is (limit 397). A plain `agent run` that is given such a value runs as a reader.
+- `take_main` of the goal loop does not hold the plan lock (L-02, not built): a planning guide may read the root while `main` is fast-forwarded.
+- Each worktree lock is a small file in `.umwayi` that is never deleted.

@@ -2199,9 +2199,13 @@ class _Run:
         if decision.answer != rules.YES:
             return Result(3, verdict + [not_started, self._ask_owner()])
 
-        # 4. the run lock
+        # 4. the run lock. G-0256 (L-01): a helper that a goal supervisor started (it was given a run id) takes it shared, and
+        # the lock of its own worktree exclusive: two goal helpers may run at once, never two in one worktree.
         try:
-            stack.enter_context(runlock.held(root))
+            beside = self.mode == RUN and logbook.supervised_run(root) is not None
+            stack.enter_context(runlock.held(root, shared=beside))
+            if beside:
+                stack.enter_context(runlock.held(root, runlock.work_lock_name(a.workdir)))
         except (runlock.RunLockBusy, runlock.RunLockUnavailable) as e:
             busy = isinstance(e, runlock.RunLockBusy)
             reason = runlock.BUSY_REASON if busy else runlock.unavailable_reason(e)

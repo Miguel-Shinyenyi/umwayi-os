@@ -13,11 +13,18 @@ never deleted, because deleting a flock file lets two processes lock two
 different files with the same name.
 
 This is separate from .umwayi/logbook.lock, which only guards one logbook append.
+
+G-0256 (L-01), readers and writers: an AI helper that a goal supervisor started takes the lock SHARED (LOCK_SH), so the
+helpers of two goal runs (a planning run beside a task run) may go at once, each in its own worktree. Each of them
+also holds an exclusive lock named after its worktree (`work_lock_name`), so no two helpers are ever in one worktree.
+Everything else (a job, a workflow, a chat, a plain `agent run`, `budget settle-lost`) still takes the lock exclusive:
+it starts only when no helper runs, and no goal helper starts while it runs.
 """
 
 from __future__ import annotations
 
 import errno
+import hashlib
 import os
 from contextlib import contextmanager
 from pathlib import Path
@@ -53,10 +60,17 @@ def unavailable_reason(e: Exception) -> str:
     return f"The run lock {LOCK_REL} could not be taken ({e}), so nothing runs."
 
 
+def work_lock_name(workdir) -> str:
+    """The lock file of one worktree: a name made from its real path, so two spellings of one folder are one lock."""
+    real = os.path.realpath(str(workdir))
+    return f"work-{hashlib.sha256(real.encode('utf-8', 'surrogateescape')).hexdigest()[:16]}.lock"
+
+
 @contextmanager
-def held(root: Path, name: str = LOCK_NAME):
+def held(root: Path, name: str = LOCK_NAME, shared: bool = False):
     """Hold the run lock for the whole block, or raise at once. `name` is another lock file of the same folder with the
-    same rules (W6: .umwayi/serve.lock, one `umwayi serve` for a root); the default is the run lock."""
+    same rules (W6: .umwayi/serve.lock, one `umwayi serve` for a root); the default is the run lock. `shared` takes it
+    as a reader: beside other readers, never beside an exclusive holder."""
     if fcntl is None:
         raise RunLockUnavailable("file locking is not available on this platform")
     d = Path(root) / STATE_DIR
@@ -70,7 +84,7 @@ def held(root: Path, name: str = LOCK_NAME):
         raise RunLockUnavailable(f"{STATE_DIR}/{name} cannot be opened (is it a link or a folder?)") from None
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
         except OSError as e:
             if e.errno in _BUSY:
                 raise RunLockBusy(BUSY_REASON) from None

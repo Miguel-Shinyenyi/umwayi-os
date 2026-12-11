@@ -1540,9 +1540,10 @@ class _Run:
             raise _Done(Outcome(2, self.t["state"], "", "roles"))
 
     def step_lock(self):  # 6, the run lock: probed, never held (the child holds it for its own run)
+        # G-0256 (L-01): probed as the child will take it, shared: another goal run's helper does not make it busy
         for i in range(BUSY_TRIES):
             try:
-                with runlock.held(self.root):
+                with runlock.held(self.root, shared=True):
                     return
             except runlock.RunLockBusy:
                 if i + 1 < BUSY_TRIES:
