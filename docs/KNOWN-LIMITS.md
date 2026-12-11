@@ -2749,3 +2749,17 @@ touch nothing on GitHub then.
 - An entry with no id, an id with no reservation (a refusal before the reservation) or the id of an ended run counts as before.
 - A started helper is still told by any new reservation of the agent when the child's own id has none.
 - The id comes from the environment. A process that is given another unsettled run's id writes entries that this run leaves out.
+
+## Goal planning beside a task run (G-0120)
+
+### 399. A planning run and a task run may go at once, but their helpers still take turns
+
+`goal start` and `goal run` no longer refuse each other. Their AI helpers still do not run at the same time.
+
+- `umwayi agent run` holds `.umwayi/run.lock` for its whole run. The supervisor of the second run waits for it (5 tries,
+  60 seconds apart). A helper that runs longer than that makes the other run ask you (`run_lock_busy`): a planning run
+  ends with exit 3 and no plan, and a task goes to `needs owner`.
+- The tests use a fake child that does not take that lock, so they do not show this wait.
+- The plan worktree counts toward the cap of 8 worktrees. At the cap, one run can be refused because of the other.
+- `goal approve`, `goal answer`, `goal merged` and `goal sync` do not wait for the goal lock. One of them can be refused
+  while a planning run writes a record. Run it again.

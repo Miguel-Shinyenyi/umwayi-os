@@ -11,7 +11,8 @@ process). Nothing here starts a process, opens a network connection or runs git:
 
 Exit codes (W9.R3.2), never 1:
   start                      0 a plan was made and waits for approval; 2 No, a refused or invalid plan, an error;
-                             3 Ask me first (the rules, the kill switch, the budget, the run lock, the goal lock)
+                             3 Ask me first (the rules, the kill switch, the budget, the plan lock, the run lock of
+                             `agent run`, the goal lock)
   show, status, report       0 printed; 2 an unexpected error
   approve, answer, merged,   0 done; 2 refused (expired, not a terminal, not the right state, a failed check;
   stop                       nothing changed) or an unexpected error
@@ -172,12 +173,15 @@ def _housekeeping(ctx, holding=False, supervisor=False):
     (W9.R9.5), find a lost supervisor (W9.R19.5) and remove the worktree of a plan that was just denied.
 
     G-0063: a run holds the run lock, not the goal lock, so a task that is running while the run lock is held belongs to a live
-    supervisor and is never marked lost. `supervisor=True` says the caller holds the run lock itself, so a running task is lost."""
+    supervisor and is never marked lost. `supervisor=True` says the caller holds the run lock itself, so a running task is lost.
+
+    G-0120: the run lock is probed only when a task is running, because the probe holds it for a moment and a task run that
+    starts just then would be refused."""
     gs.repair(ctx.root, when=ctx.when, now=ctx.now)
     for goal, task in gs.deny_expired(ctx.root, when=ctx.when, now=ctx.now):
         if not task:
             gr.remove_plan_worktree(ctx.env(), goal)
-    if supervisor or gr.run_free(ctx.root):
+    if supervisor or (gs.find_lost(ctx.root, holding=True) and gr.run_free(ctx.root)):
         gs.mark_lost(ctx.root, when=ctx.when, now=ctx.now, holding=holding)
 
 
@@ -207,18 +211,20 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
     agents.find(agents.load(ctx.root), guide)  # a name that is not in agents.yaml is a usage error (64)
     if callable(text):  # `goal next`: the text is read only after the checks above have passed
         text = text()
-    with gr.run_lock(ctx.root), gs.lock(ctx.root):  # the planning child runs here: no second child on this root (G-0063)
-        _tamper_check(ctx)
-        _housekeeping(ctx, holding=True, supervisor=True)
-        try:
-            goal = gs.start_goal(ctx.root, text, guide, plan_budget_uu, when=ctx.when, now=ctx.now,
-                                 guide_model=guide_model, guide_effort=guide_effort)
-        except gs.RecordFailed:
-            raise
-        except gs.GoalError as e:
-            raise Refused(f"{str(e).rstrip('.')}. Nothing was made.") from None
+    env = ctx.env()
+    with gr.plan_lock(ctx.root):  # G-0120: one planning run per root; a task run may go beside it
+        with gr.waited_goal_lock(ctx.root, env.sleep):  # let go before the guide starts
+            _tamper_check(ctx)
+            _housekeeping(ctx, holding=True)
+            try:
+                goal = gs.start_goal(ctx.root, text, guide, plan_budget_uu, when=ctx.when, now=ctx.now,
+                                     guide_model=guide_model, guide_effort=guide_effort)
+            except gs.RecordFailed:
+                raise
+            except gs.GoalError as e:
+                raise Refused(f"{str(e).rstrip('.')}. Nothing was made.") from None
         ctx.say(f"Goal {goal} made. The guide {guide} plans it now.")
-        o = gr.run_plan(ctx.env(), goal)
+        o = gr.run_plan(env, goal)
     if o.exit == OK:
         ctx.say(f"Goal {goal} has a plan that waits for you. Read it with: umwayi goal show {goal}",
                 f"Approve it with: umwayi goal approve {goal} --builder NAME --tester NAME --model M --effort E "
@@ -1375,7 +1381,7 @@ def fix_run(ctx, goal, task):
         raise AskFirst(f"{str(e).rstrip('.')}. No fix try was started.") from None
     try:
         try:
-            with gs.lock(ctx.root):
+            with gr.waited_goal_lock(ctx.root, env.sleep):  # G-0120: a planning run holds it for a moment at a time
                 _tamper_check(ctx)
                 _housekeeping(ctx, holding=True, supervisor=True)
                 _fix_needs_failed(ctx, goal, task)
@@ -1894,6 +1900,11 @@ def map_data(root, now):
                      for at, tid, _n, kind in events[-MAP_EVENTS:]]
     doc["tasks"] = tasks
     sup = doc["supervisor"]
+    if holder is not None and not alive and not running:  # G-0120: a planning run holds the plan lock, not the run lock
+        planning = _map_flock_holder(root / gr.PLAN_LOCK_REL)
+        if planning and planning[0]:
+            alive, pid_known = planning
+            sup.update(alive=alive, pid_known=pid_known, state="alive")
     sup["last_event_age_s"] = None if newest is None else now - newest
     if holder is not None:
         if alive:

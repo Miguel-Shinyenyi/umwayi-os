@@ -132,16 +132,7 @@ class SecondRunTests(RunLockScopeCase):
         self.assertTrue(gr.run_free(self.root))
         self.assertTrue(gs.lock_free(self.root))
 
-    def test_a_planning_start_during_a_run_is_refused(self):
-        seen = {}
-
-        def during():
-            seen["code"] = self.command("start", cs.GOAL_TEXT, "claude-guide", 20)
-
-        self.during_run(during)
-        self.assertEqual(self.long_run(), 0, self.err)
-        self.assertEqual(seen["code"], 3)
-        self.assertEqual(self.side_spawns, [])
+    # A planning start during a run is allowed since G-0120 (it takes the plan lock): tests/goal/test_plan_lock.py.
 
 
 class LockTraceTests(RunLockScopeCase):
