@@ -101,6 +101,7 @@ class ReservationTests(BudgetCase):
         me = types.SimpleNamespace(root=self.root, clock=lambda: WHEN,
                                    agent=types.SimpleNamespace(name=agent, platform="claude-code"))
         step = next(v for v in vars(agents).values() if isinstance(v, type) and "_reserve_entry" in vars(v))
+        me._budget_log = step._budget_log.__get__(me)
         return step._reserve_entry(me, units.load(self.root, WHEN), run, WHEN, None, "R-1")
 
     def test_the_second_of_two_runs_cannot_take_room_the_first_took(self):

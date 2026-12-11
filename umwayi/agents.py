@@ -2428,39 +2428,33 @@ class _Run:
         return None
 
     def _log_change(self, u) -> str | None:
-        """The units.yaml change entry, decided under the logbook lock, so two runs write it once."""
-        when = self.clock()
-
-        def build(entries):
-            change = budget.pending_change(u, budget.parse_ledger(entries))
-            return None if change is None else budget.change_entry(when, change)
-
+        """The units.yaml change entry, read and written in one step, so two runs write it once."""
         try:
-            logbook.append_with(self.root, when, build)
+            with budget.one_step(self.root):
+                change = budget.pending_change(u, budget.read_ledger(self.root))
+                if change is None:
+                    return None
+                e = budget.change_entry(self.clock(), change)
+                return self._budget_log(e.added, e.checked, e.not_done)
         except UmwayiError as e:
             return str(e).rstrip(". ")
-        return None
 
     def _reserve_entry(self, u, run: str, day: str, cap_uu, rule_id) -> tuple:
-        """The limits are checked again and the reserve entry is written in one step under the logbook lock, so two runs
+        """The limits are checked again and the reserve entry is written in one step (budget.one_step), so two runs
         cannot both take the same room. (why it could not be written or None, the Fit that no longer fits or None)."""
-        a, when, late = self.agent, self.clock(), []
-
-        def build(entries):
-            f = budget.fit(budget.parse_ledger(entries), u, a.name, a.platform, day, cap_uu)
-            if not f.ok:
-                late.append(f)
-                return None
-            return budget.entry(when, budget.reserve_text(run, a.name, a.platform, f.need),
-                                f"the limits per_day, per_agent_per_day and per_platform_per_day fit; rule "
-                                f"{rule_id or '(none)'} gave Yes for budget_check",
-                                "Nothing is spent until the agent runs; the rest is released when the run is settled.")
-
+        a = self.agent
         try:
-            logbook.append_with(self.root, when, build)
+            with budget.one_step(self.root):
+                f = budget.fit(budget.read_ledger(self.root), u, a.name, a.platform, day, cap_uu)
+                if not f.ok:
+                    return None, f
+                return self._budget_log(
+                    budget.reserve_text(run, a.name, a.platform, f.need),
+                    f"the limits per_day, per_agent_per_day and per_platform_per_day fit; rule "
+                    f"{rule_id or '(none)'} gave Yes for budget_check",
+                    "Nothing is spent until the agent runs; the rest is released when the run is settled."), None
         except UmwayiError as e:
             return str(e).rstrip(". "), None
-        return None, late[0] if late else None
 
     def _ask_budget(self, need_uu: int) -> str:
         title = f"Spend up to {need_uu} UU on agent {self.agent.name}?"
