@@ -40,6 +40,13 @@ class FileTests(unittest.TestCase):
             with self.assertRaises(pj.ProjectsError, msg=bad):
                 pj.parse(text(SELF, dict(GOOD, deadline=bad)))
 
+    def test_loops_is_one_by_default_and_at_most_four(self):
+        self.assertEqual(pj.find(pj.parse(text(SELF, GOOD)), "toy").loops, 1)
+        self.assertEqual(pj.find(pj.parse(text(SELF, dict(GOOD, loops=3))), "toy").loops, 3)
+        for bad in (0, 5, "2", True, 1.5, None):
+            with self.assertRaises(pj.ProjectsError, msg=bad):
+                pj.parse(text(SELF, dict(GOOD, loops=bad)))
+
     def test_a_project_is_a_user_with_its_own_home_and_its_root_inside_it(self):
         p = pj.find(pj.parse(text(SELF, GOOD)), "toy")
         self.assertEqual((p.user, p.home, p.root), ("umwayi-toy", "/home/umwayi-toy", "/home/umwayi-toy/root"))

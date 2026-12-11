@@ -16,7 +16,8 @@ One slice, in this order:
   4. `umwayi goal loop all` is started as a child, with the tool this file belongs to. Its lines are passed on;
   5. every second: the stop flag, the cap and the clock. Any of them sends SIGUSR1, which lets the task in hand end
      and then ends the loop (a drain). A loop that is still there at the end of the slice gets SIGTERM, then SIGKILL;
-  6. a loop that exits 3 with the restart line is started again, up to MAX_RESTARTS times in a slice;
+  6. a loop that exits 3 with the restart line is started again, up to MAX_RESTARTS times in a slice. A project with
+     `loops` above 1 runs that many loops side by side: each builds a task of another goal (a task has one supervisor);
   7. the owner is told what changed (`notify.py`): ids and counts only.
 
 A kill in the middle (a container that ends) loses nothing that was logged: the next slice's loop marks the running task
@@ -122,9 +123,10 @@ class Driver:
 
     # ---- the loop child
 
-    def _read(self, proc):
+    def _read(self, proc, tail):
         for line in proc.stdout:
             line = line.rstrip("\n")
+            tail.append(line)
             self.tail.append(line)
             self.out(f"[{self.p.id}] {line}")
 
@@ -140,15 +142,22 @@ class Driver:
             while proc.poll() is None and self.mono() < end:
                 self.sleep(1)
 
-    def once(self, deadline, drain_at) -> tuple:
-        """One run of the loop child. (exit code or None, the fixed word of why it was drained or cut, or None)."""
-        env = dict(self.environ, PYTHONPATH=TOOL, PYTHONDONTWRITEBYTECODE="1")
+    def _start(self, env):
         proc = self.spawn(loop_argv(str(self.root)), env)
-        reader = threading.Thread(target=self._read, args=(proc,), daemon=True)
+        tail = collections.deque(maxlen=KEPT_LINES)
+        reader = threading.Thread(target=self._read, args=(proc, tail), daemon=True)
         reader.start()
-        why, tick = None, 0
+        return [proc, tail, reader]
+
+    def once(self, deadline, drain_at, restarts=0) -> tuple:
+        """The loop children of one slice: `loops` of them side by side, each on its own goal (a task has one
+        supervisor, so two loops never build the same task). A child that asks to be started again is, while nothing
+        asked for a drain. (the worst exit code, the fixed word of why it was drained or cut or None, restarts)."""
+        env = dict(self.environ, PYTHONPATH=TOOL, PYTHONDONTWRITEBYTECODE="1")
+        kids = [self._start(env) for _ in range(getattr(self.p, "loops", 1))]
+        codes, why, tick = [], None, 0
         try:
-            while proc.poll() is None:
+            while any(k[0].poll() is None for k in kids):
                 self.sleep(1)
                 tick += 1
                 if why is None:
@@ -159,19 +168,31 @@ class Driver:
                     elif tick % 60 == 0 and self.over_cap():
                         why = "daily_cap"
                     if why is not None:
-                        try:
-                            proc.send_signal(signal.SIGUSR1)  # to the loop only: its children go to their own end
-                        except (ProcessLookupError, PermissionError):
-                            pass
+                        for proc, _tail, _reader in kids:
+                            try:
+                                proc.send_signal(signal.SIGUSR1)  # to the loop only: its children go to their own end
+                            except (ProcessLookupError, PermissionError):
+                                pass
                 if self.mono() >= deadline:
                     why = "cut"
-                    self._end(proc)
+                    for proc, _tail, _reader in kids:
+                        self._end(proc)
                     break
+                for i, (proc, tail, reader) in enumerate(kids):  # a loop that asked to be started again
+                    if (why is None and proc.poll() == 3 and any(RESTART_MARK in line for line in tail)
+                            and restarts < MAX_RESTARTS):
+                        reader.join(5)
+                        restarts += 1
+                        self.out(f"Project {self.p.id}: main moved. The loop is started again ({restarts} of {MAX_RESTARTS}).")
+                        kids[i] = self._start(env)
         finally:
-            if proc.poll() is None:
-                self._end(proc)
-            reader.join(5)
-        return proc.returncode, why
+            for proc, _tail, reader in kids:
+                if proc.poll() is None:
+                    self._end(proc)
+                reader.join(5)
+                codes.append(proc.returncode)
+        worst = 2 if any(c not in (0, 3) for c in codes) else (3 if 3 in codes else 0)
+        return worst, why, restarts
 
     def run(self) -> Result:
         if not self.p.enabled:
@@ -196,27 +217,21 @@ class Driver:
         start = self.mono()
         deadline = start + self.slice_s
         drain_at = deadline - drain_window(self.slice_s)
-        restarts = 0
-        while True:
-            if self.over_cap():
-                self.out(f"Ask me first: project {self.p.id} is at its cap of {self.p.daily_cap_uu} UU for today, or its "
-                         "ledger cannot be read. Nothing more starts.")
-                return Result(3, "daily_cap", None, restarts)
-            self.tail.clear()
-            code, why = self.once(deadline, drain_at)
-            if why == "cut":
-                self.out(f"No: project {self.p.id}: the loop did not end in time and was stopped. A task that was running is "
-                         "marked lost by the next start and gets a queue row.")
-                return Result(2, "cut", code, restarts)
-            if why is not None:
-                return Result(0 if code == 0 else (3 if code == 3 else 2), why, code, restarts)
-            if code == 3 and any(RESTART_MARK in line for line in self.tail) and restarts < MAX_RESTARTS:
-                restarts += 1
-                self.out(f"Project {self.p.id}: main moved. The loop is started again ({restarts} of {MAX_RESTARTS}).")
-                continue
-            if code == 0:
-                return Result(0, "loop_ended", code, restarts)
-            return Result(3 if code == 3 else 2, "loop_asked" if code == 3 else "loop_failed", code, restarts)
+        if self.over_cap():
+            self.out(f"Ask me first: project {self.p.id} is at its cap of {self.p.daily_cap_uu} UU for today, or its "
+                     "ledger cannot be read. Nothing more starts.")
+            return Result(3, "daily_cap", None, 0)
+        self.tail.clear()
+        code, why, restarts = self.once(deadline, drain_at)
+        if why == "cut":
+            self.out(f"No: project {self.p.id}: the loop did not end in time and was stopped. A task that was running is "
+                     "found lost by the next start and goes on from its kept work.")
+            return Result(2, "cut", code, restarts)
+        if why is not None:
+            return Result(code, why, code, restarts)
+        if code == 0:
+            return Result(0, "loop_ended", code, restarts)
+        return Result(3 if code == 3 else 2, "loop_asked" if code == 3 else "loop_failed", code, restarts)
 
     def tell(self, before) -> None:
         try:

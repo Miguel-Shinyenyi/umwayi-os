@@ -635,8 +635,8 @@ def _next_runnable(ctx, first, skipped, halted=()):
             task = gr.next_queued(ctx.root, goal)
         except UmwayiError:
             continue
-        if task is None:
-            continue
+        if task is None or not gs.task_free(ctx.root, goal, task):
+            continue  # nothing queued, or (G-0256) another goal run holds this task: a second loop takes another goal
         which = gr.budget_block(ctx.root, goal, task)
         if which is None:
             return goal, task

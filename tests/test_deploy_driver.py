@@ -194,7 +194,32 @@ class SliceTests(Case):
             r = self.driver(slice_s=100).run()
         self.assertEqual((r.exit, r.reason), (2, "cut"))
         self.assertIsNotNone(self.procs[0].poll())
-        self.assertTrue(any("marked lost" in line for line in self.out))
+        self.assertTrue(any("found lost by the next start and goes on" in line for line in self.out))
+
+
+class ParallelTests(Case):
+    def two(self, **kw):
+        return self.driver(dataclasses.replace(PROJECT, loops=2), **kw)
+
+    def test_a_project_with_two_loops_runs_two_side_by_side_and_ends_when_both_ended(self):
+        self.modes("exit 0", "exit 0")
+        r = self.two().run()
+        self.assertEqual((r.exit, r.reason, len(self.spawned)), (0, "loop_ended", 2), self.out)
+
+    def test_the_worst_exit_of_the_loops_is_the_slices_and_one_that_asks_is_started_again_alone(self):
+        self.modes("exit 0", "exit 2")
+        self.assertEqual(self.two().run().exit, 2)
+        self.spawned.clear()
+        self.modes("restart", "exit 0", "exit 0")
+        r = self.two().run()
+        self.assertEqual((r.exit, r.restarts, len(self.spawned)), (0, 1, 3), self.out)
+
+    @needs_usr1
+    def test_a_drain_reaches_every_loop(self):
+        self.modes("drain", "drain")
+        r = self.two(slice_s=400).run()
+        self.assertEqual((r.exit, r.reason), (0, "slice_end"), self.out)
+        self.assertEqual(len([line for line in self.out if "asked to end after the work in hand" in line]), 2)
 
 
 class TellTests(Case):

@@ -40,6 +40,18 @@ class LockTests(rs.RunCase):
             gs.mark_lost(self.root, when=self.when, now=self.clock(), holding=True)
         self.assertEqual((self.state(one, "T-01"), self.state(two, "T-01")), ("running", "queued"))
 
+    def test_a_second_loop_takes_the_task_of_another_goal_when_the_first_goals_task_is_held(self):
+        from tests.goal import goalsupport
+        from umwayi import goal as gl
+        one, two = self.approved(1), self.approved(1)
+        ctx = gl.Ctx(self.root, int(self.clock()), self.out.append, self.out.append)
+        self.assertEqual(gl._next_runnable(ctx, None, set()), (one, "T-01"))
+        with gs.task_lock(self.root, one, "T-01"):  # another loop is about to run it
+            self.assertEqual(gl._next_runnable(ctx, None, set()), (two, "T-01"))
+            with gs.task_lock(self.root, two, "T-01"):
+                self.assertIsNone(gl._next_runnable(ctx, None, set()))
+        self.assertIsNotNone(goalsupport)
+
     def test_a_second_run_of_the_same_task_starts_nothing(self):
         goal = self.approved(1)
         self.make_env(self.good_scripts())

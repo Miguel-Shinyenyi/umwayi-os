@@ -11,11 +11,15 @@ import signal
 import sys
 import time
 
+import fcntl
+
 path = os.environ["FAKE_LOOP"]
-with open(path, encoding="utf-8") as f:
+with open(path, "r+", encoding="utf-8") as f:  # two stand-ins may start at once: each takes its own line
+    fcntl.flock(f, fcntl.LOCK_EX)
     lines = f.read().split("\n")
-mode = lines[0] if lines and lines[0] else "exit 0"
-with open(path, "w", encoding="utf-8") as f:
+    mode = lines[0] if lines and lines[0] else "exit 0"
+    f.seek(0)
+    f.truncate()
     f.write("\n".join(lines[1:]))
 print(f"fake loop: {mode}; root {sys.argv[sys.argv.index('--root') + 1] if '--root' in sys.argv else '?'}", flush=True)
 if mode.startswith("exit"):

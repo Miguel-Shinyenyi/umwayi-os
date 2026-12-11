@@ -145,7 +145,7 @@ Locks here work as readers and writers do in an operating system. Whoever only n
 | A job, a workflow, a chat, a plain `agent run`, `budget settle-lost` | alone | |
 
 - **So:** two tasks of two goals build at the same time on one root, and a planning run beside them. The tasks of one goal still run in plan order. A second run of the same task starts nothing and says it waits.
-- **Started by you:** one `goal loop` runs one task at a time. Two builds are two loops, for example `umwayi goal loop G-0007` and `umwayi goal loop G-0008` in two terminals.
+- **Two loops, two goals:** one `goal loop` runs one task at a time. A second loop on the same root (`umwayi goal loop all` twice, or one loop for each goal) does not pick a task whose lock another run holds: it takes the next task of another goal. The driver of a project starts as many loops as the project's `loops` says (1 to 4).
 - **`main` is not moved under a helper:** the update of `main` takes the run lock alone and the plan lock, so it waits while any task run or planning run is going and says which.
 - **A fresh worktree of another run is not swept**, and a task is marked lost only when its own lock is free.
 - Every lock is a `flock`: the kernel frees it when its holder dies. None is ever waited for, and they are always taken in the same order (run lock, plan lock, task lock, goal lock), so two runs cannot wait for each other.
