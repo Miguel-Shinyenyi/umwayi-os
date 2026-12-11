@@ -106,17 +106,28 @@ class ReservationTests(BudgetCase):
 
     def test_the_second_of_two_runs_cannot_take_room_the_first_took(self):
         self.limits(per_day=150)
-        self.assertEqual(self.reserve("a" * 16), (None, None))
-        why, late = self.reserve("b" * 16, "helper")
+        self.assertEqual(self.reserve("a" * 16), (None, None, "a" * 16))
+        why, late, _ = self.reserve("b" * 16, "helper")
         self.assertIsNone(why)
         self.assertEqual(late.limit, "per_day")
         self.assertEqual(list(budget.read_ledger(self.root).reserves), ["a" * 16])
 
     def test_both_are_written_when_both_fit(self):
         self.limits(per_day=200)
-        self.assertEqual(self.reserve("a" * 16), (None, None))
-        self.assertEqual(self.reserve("b" * 16, "helper"), (None, None))
+        self.assertEqual(self.reserve("a" * 16), (None, None, "a" * 16))
+        self.assertEqual(self.reserve("b" * 16, "helper"), (None, None, "b" * 16))
         self.assertEqual(len(budget.read_ledger(self.root).reserves), 2)
+
+    def test_two_runs_that_were_given_one_id_do_not_both_take_it(self):
+        """G-0256 C0: the id is chosen inside the one step, so the ledger never holds an id twice (that would stop every
+        budget read). The later run takes a fresh id, names the given one and is reported."""
+        self.limits(per_day=300)
+        self.assertEqual(self.reserve("a" * 16), (None, None, "a" * 16))
+        why, late, run = self.reserve("a" * 16)
+        self.assertEqual((why, late), (None, None))
+        led = budget.read_ledger(self.root)
+        self.assertEqual((led.reserves["a" * 16].parent, led.reserves[run].parent), (None, "a" * 16))
+        self.assertIn("run_id_taken", (self.root / trouble.LOG_REL).read_text())
 
 
 if __name__ == "__main__":
