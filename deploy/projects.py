@@ -27,8 +27,8 @@ KINDS = ("self", "hackathon")
 USER_PREFIX = "umwayi-"
 HOME_BASE = "/home"
 KEYS = {"id", "kind", "repo", "branch_prefix", "volume", "queue_file", "daily_cap_uu", "schedule", "enabled", "licence",
-        "deadline", "loops", "panel", "panel_merges"}
-REQUIRED = KEYS - {"licence", "deadline", "loops", "panel", "panel_merges"}
+        "deadline", "loops", "panel", "panel_merges", "panel_approves"}
+REQUIRED = KEYS - {"licence", "deadline", "loops", "panel", "panel_merges", "panel_approves"}
 _AGENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 MAX_LOOPS = 4
 MAX_CAP_UU = 100_000
@@ -66,6 +66,7 @@ class Project:
     loops: int = 1  # how many goal loops the driver runs side by side: each builds a task of another goal
     panel: tuple = ()  # three agent names, or none: with them, each new pull request is judged in shadow mode
     panel_merges: bool = False  # the driver also asks the merge step; it still needs the rows and the owner's Yes rule
+    panel_approves: bool = False  # the panel may approve a plan and answer a retry; same rows, and its own Yes rules
 
     def past_deadline(self, day: str) -> bool:
         """True when `day` (YYYY-MM-DD) is after the deadline. No deadline is never past."""
@@ -135,7 +136,14 @@ def _one(n: int, raw) -> Project:
         raise ProjectsError(f"{where} has a panel that is not three different agent names")
     return Project(raw["id"], raw["kind"], raw["repo"], raw["branch_prefix"], raw["volume"], raw["queue_file"],
                    raw["daily_cap_uu"], raw["schedule"], raw["enabled"], licence, deadline, loops, tuple(names),
-                   _panel_merges(raw, names, where))
+                   _panel_merges(raw, names, where), _panel_flag(raw, "panel_approves", names, where))
+
+
+def _panel_flag(raw, key, names, where) -> bool:
+    flag = raw.get(key, False)
+    if not isinstance(flag, bool) or (flag and len(names) != 3):
+        raise ProjectsError(f"{where} has a {key} that is not allowed (it needs a panel)")
+    return flag
 
 
 def _panel_merges(raw, names, where) -> bool:

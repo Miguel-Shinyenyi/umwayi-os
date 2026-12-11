@@ -202,7 +202,7 @@ class ShadowTests(unittest.TestCase):
         for n in range(1, 4):
             self.judge(n)
         text = "\n".join(shadow.report(self.file))
-        self.assertIn("3 pull request(s) judged", text)
+        self.assertIn("3 pull request(s) and vote(s) judged", text)
         self.assertIn("docs: 3 of 3 match the owner; needs 20, all matching. Not yet.", text)
 
     def test_a_replay_judges_each_number_once_passes_over_what_cannot_be_read_and_stops_at_the_kill_switch(self):

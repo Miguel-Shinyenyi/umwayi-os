@@ -152,13 +152,49 @@ def replay(root: str, first: int, last: int, builder: str, names, file=RESULTS, 
     return judged, passed
 
 
+def append_row(file, row: dict) -> None:
+    with open(file, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row, sort_keys=True) + "\n")
+
+
+def settle(root, file=RESULTS) -> int:
+    """Fill in what the owner really did for the vote rows that still wait for it: a plan that is approved now is a yes,
+    one that was stopped, refused or timed out is a no; a task that left `needs owner` for `queued` was answered yes,
+    for `stopped` no. Each settled vote is one new row. Returns how many were settled. Reads the root, changes only the
+    shadow file."""
+    from umwayi import goalstate as gs
+    latest = {}
+    for r in read_rows(file):
+        if r.get("id"):
+            latest[r["id"]] = r
+    done = 0
+    for key, r in latest.items():
+        if r.get("match") is not None:
+            continue
+        parts = key.split(":")
+        try:
+            g = gs.read_goal(Path(root), parts[1])
+            if parts[0] == "plan":
+                yes = True if g.get("approved") else (False if g.get("stopped") or g.get("refused") or g.get("plan") is None else None)
+            else:
+                state = gs.read_task(Path(root), parts[1], parts[2])["state"]
+                yes = None if state == "needs owner" else state != "stopped"
+        except Exception:  # noqa: BLE001  a goal that cannot be read stays pending
+            continue
+        if yes is None:
+            continue
+        append_row(file, panel.vote_row(parts[0], parts[1], parts[2] if len(parts) > 2 else None, r["panel"], yes))
+        done += 1
+    return done
+
+
 def read_rows(file) -> list:
     out = []
     try:
         for line in Path(file).read_text(encoding="utf-8").splitlines():
             try:
                 r = json.loads(line)
-                if isinstance(r, dict) and r.get("class") in panel.CLASSES:
+                if isinstance(r, dict) and r.get("class") in panel.VOTE_CLASSES:
                     out.append(r)
             except ValueError:
                 continue
@@ -168,10 +204,10 @@ def read_rows(file) -> list:
 
 
 def report(file=RESULTS) -> list:
-    rows = read_rows(file)
-    latest = {r.get("pr"): r for r in rows}  # the newest row of a pull request counts
-    lines = [f"Shadow mode: {len(latest)} pull request(s) judged. Nothing is merged by the panel."]
-    for cls in panel.CLASSES:
+    rows = panel.settled(read_rows(file))  # the newest row of each pull request or vote, once the owner's decision is known
+    latest = {n: r for n, r in enumerate(rows)}
+    lines = [f"Shadow mode: {len(latest)} pull request(s) and vote(s) judged. Nothing is merged by the panel."]
+    for cls in panel.VOTE_CLASSES:
         ok, good = panel.may_turn_on(list(latest.values()), cls)
         total = sum(1 for r in latest.values() if r["class"] == cls)
         lines.append(f"  {cls}: {good} of {total} match the owner; needs {panel.SHADOW_NEEDED}, all matching. "

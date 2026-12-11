@@ -56,21 +56,24 @@ A pull request that goes to the owner for a reason outside the vote (the never l
   6. the rules gate answers Yes to `goal_merge` for that class, with its entry written. With no Yes rule of the owner this is Ask me first, and nothing merges;
   7. the owner is told over ntfy and has the veto window (30 minutes): a file `STOP-MERGE` in the root, or the kill switch, stops it;
   8. the head is still the one that was judged. The merge command names that head, so a pull request that moved is not merged.
-- **`plan ROOT GOAL ...` and `answer ROOT GOAL TASK ...`** let the two judges vote on a plan or on an Ask me first answer. They approve and answer nothing: `goal approve` and `goal answer` need a person at a terminal (W9.R2.6), and the panel does not get around that. On two accepts and a Yes of the gate for `panel_approve` or `panel_answer`, they print the command for a person to run. A split goes to the owner with one message.
+- **`plan ROOT GOAL ...` and `answer ROOT GOAL TASK ...`** let the two judges vote on a plan or on a task that needs an answer. Called by hand they print the command for a person. A split goes to the owner with one message.
+- **Votes in shadow mode.** For a project that names a panel, the driver has the judges vote once on each plan that waits and on each task that needs an answer, after a slice. Each vote is a row in `panel-shadow.jsonl` with no owner decision yet; `shadow.settle` fills in what the owner then did (approved or not, answered yes or no), and only settled rows count. `deploy.shadow report` shows the classes `plan` and `answer` beside the pull request classes.
+- **The panel approves and answers by itself** only for a project that says `"panel_approves": true`, and only when all of these hold: two accepts (for an answer: two of the same word); for a plan, no file of the never list among the files it names; for an answer, the task's reason is `busy` or `stale` (a retry) and nothing else, so a rule, a budget, a guard file, a config problem and the fix cap always go to the owner; 20 settled rows of that kind that all match the owner; and a Yes of the owner's rules to `panel_approve` or `panel_answer`, asked by `goal approve` and `goal answer` themselves at that moment and written to the logbook. A plan is approved with the builder, the tester, the models and the task budget of the newest approved goal: what the owner chose last. With no terminal and no such Yes, both commands refuse as they always did (W9.R5.5).
 
 ### Not built, not proven
 
 - **No real judge run.** OpenCode has no `agent run` that was verified, Muse's gate was not confirmed, and a read only judge run of any of the three is not proven.
 - **The merge step never ran against GitHub.** No Yes rule for `goal_merge` exists, so it cannot merge today.
 - **Shadow mode runs by itself for a project that names a panel** (`"panel": [A, B, C]` in the projects file): after a slice, the driver has the two agents that did not build a pull request judge it, at most three pull requests a slice, and writes the row to `panel-shadow.jsonl` in the project's home. It never merges. A project that also says `"panel_merges": true` has the driver ask the merge step for one judged pull request after a slice; the step still needs every condition above, so with no Yes rule of the owner it merges nothing. Two rejects then start one fix try of the task (`fix_after_reject`), as the loop starts a CI fix try. `draw` prints the `goal approve` line with the drawn builder and tester for a person to run.
-- **Plans and answers still need a person's hands.** The vote only decides what to print.
+- **The panel's approve and answer never ran with a real judge.** No Yes rule for `panel_approve` or `panel_answer` exists, and no row is settled, so today the panel only votes.
 - **Shared blind spots.** Two judges that agree are not proof. Shadow mode is how that is measured before anything is turned on.
 
 ## Decisions log
 
 - 2026-12-11 (owner, Q-0080): build the panel. `goal_merge` stays Ask me first until the owner writes a Yes rule per class, and only after 20 matching pull requests in shadow mode.
 - 2026-12-11 (this page): the rules are pure functions in `umwayi/panel.py`; the harness that runs judges is outside the package, in `deploy/shadow.py`.
-- 2026-12-12 (owner): build the rest. The one merge command is in `deploy/panelstep.py`, behind every condition above; plan approval and answers stay a person's commands at a terminal.
+- 2026-12-12 (owner): build the rest. The one merge command is in `deploy/panelstep.py`, behind every condition above.
+- 2026-12-12 (owner): approving a plan and answering a retry should not need the owner's hands at a terminal. `goal approve` and `goal answer` take the panel's way when the owner's rules say Yes to `panel_approve` or `panel_answer`; `goal merged` does not.
 
 ## Open questions
 

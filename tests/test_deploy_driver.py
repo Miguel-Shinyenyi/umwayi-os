@@ -287,6 +287,36 @@ class ShadowTests(Case):
         self.assertEqual(go(merging), 1)
         self.assertEqual(asked, [(7, "G-0001", "T-01", True)])  # one after a slice: the veto window is waited for
 
+    def test_plans_and_tasks_that_wait_are_voted_on_once_and_the_panel_acts_only_when_the_project_says_so(self):
+        votes = []
+
+        def plan(root, goal, guide, names, **kw):
+            votes.append(("plan", goal, guide, kw["auto"]))
+            from deploy import shadow as sh
+            from umwayi import panel
+            sh.append_row(kw["shadow_file"], panel.vote_row("plan", goal, None, "merge", None))
+
+        def answer(root, goal, task, builder, names, **kw):
+            votes.append(("answer", goal, task, kw["auto"]))
+
+        def go(project):
+            d = self.driver(project)
+            self.home.mkdir(parents=True, exist_ok=True)
+            state = rootstate.RootState(False, 0, (), {("G-0001", "T-01"): "needs owner", ("G-0001", "T-02"): "queued"},
+                                        ("G-0007",), {})
+            from umwayi import goalstate as gs
+            with mock.patch.object(rootstate, "read", return_value=state), \
+                    mock.patch.object(gs, "read_goal", return_value={"guide": "a", "builder": "b"}):
+                return d.vote_waiting(plan=plan, answer=answer)
+
+        self.assertEqual(go(PROJECT), 0)  # no panel: nothing
+        with_panel = dataclasses.replace(PROJECT, panel=("a", "b", "c"))
+        self.assertEqual(go(with_panel), 2)
+        self.assertEqual(votes, [("plan", "G-0007", "a", False), ("answer", "G-0001", "T-01", False)])  # votes only
+        votes.clear()
+        self.assertEqual(go(dataclasses.replace(with_panel, panel_approves=True)), 1)  # the plan has its row; the answer again
+        self.assertEqual(votes, [("answer", "G-0001", "T-01", True)])
+
     def test_at_most_three_are_judged_after_one_slice_and_an_error_changes_nothing(self):
         self.pulls = {("G-0001", f"T-{n:02d}"): n for n in range(1, 8)}
         project = dataclasses.replace(PROJECT, panel=("a", "b", "c"))

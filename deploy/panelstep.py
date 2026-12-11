@@ -194,9 +194,60 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
     return ask(roles.judges[0], second.codes), ask(roles.judges[1], first.codes), 2
 
 
+def _panel_ctx(root, out, action):
+    """The command context of the panel: no terminal, and the action it claims. A test replaces this to give its clock."""
+    from umwayi import goal as gl
+    return gl.make_ctx(root, out=out, err=out, tty=lambda: False, panel=action)
+
+
+def _plan_files(root, goal: str) -> list:
+    from umwayi import goal as gl
+    ctx = gl.make_ctx(root)
+    return [f for p, _t in gl._packets(ctx, goal) for f in p.files]
+
+
+def _approve_as_before(root, goal: str, out) -> bool:
+    """Approve the plan with the builder, tester, models and task budget of the newest approved goal of the root: what the
+    owner chose last. The command asks the rules itself (`panel_approve`) and refuses without their Yes. True when the
+    goal is approved afterwards."""
+    from umwayi import goal as gl
+    from umwayi import goalstate as gs
+    try:
+        last = None
+        for name in gs.list_goals(Path(root)):
+            g = gs.read_goal(Path(root), name)
+            if g.get("approved") and not g.get("stopped") and name != goal:
+                last = (name, g)
+        if last is None:
+            return False
+        name, g = last
+        tasks = [gs.read_task(Path(root), name, t) for t in gs.list_tasks(Path(root), name)]
+        task_uu = max(int(t["packet"]["budget_uu"]) for t in tasks)
+        builder_model, builder_effort = tasks[0]["packet"].get("model") or None, tasks[0]["packet"].get("effort") or None
+        count = len(gl._packets(gl.make_ctx(root), goal))
+        ctx = _panel_ctx(root, out, "panel_approve")
+        code = gl.dispatch(ctx, _Args(goal_command="approve", goal=goal, builder=g["builder"], tester=g["tester"],
+                                      model=builder_model, effort=builder_effort, task_budget_uu=task_uu,
+                                      goal_budget_uu=task_uu * count + int(gs.read_goal(Path(root), goal)["plan_budget_uu"]),
+                                      budget=(), keep=None, tester_model=g.get("tester_model") or "",
+                                      tester_effort=g.get("tester_effort") or "", plan_hours=None, wait_hours=None,
+                                      accept_proposed=None))
+        return code == 0 and bool(gs.read_goal(Path(root), goal).get("approved"))
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+        return False
+
+
+class _Args:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
 def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None, post=None,
-         seed=None) -> str:
-    """The judges' vote on a goal's plan: `approve`, `refuse`, or `owner`. It approves nothing itself."""
+         seed=None, shadow_file=None, auto=False, approve=_approve_as_before) -> str:
+    """The judges' vote on a goal's plan: `approve`, `refuse`, or `owner`. With `shadow_file` the vote is one pending
+    shadow row. It approves nothing itself unless `auto`: then two accepts approve the plan with no terminal when the
+    plan names no file of the never list, shadow mode has 20 matching plan rows, and the owner's rules answer Yes to
+    `panel_approve` (asked by `goal approve` itself). `builder` is the agent that is not to judge: the plan's guide."""
     when = when or time.strftime("%Y-%m-%d", time.gmtime())
     roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"plan {goal}")
     first, second, round_n = _vote_text(root, f"the plan of goal {goal}",
@@ -204,7 +255,29 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
                                         "a check that can fail, names its files, and no task touches a file only the owner "
                                         "decides.", roles, run)
     what = panel.decide_plan(first, second, round_n)
-    if what == "approve" and _ask(root, "panel_approve", goal, None, when):
+    if shadow_file is not None:
+        shadow.append_row(shadow_file, panel.vote_row("plan", goal, None, {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER), None))
+    if what == "approve" and auto:
+        try:
+            never = panel.never_delegated(_plan_files(root, goal))
+        except (UmwayiError, OSError, KeyError, TypeError):
+            never = "path_unclear"
+        rows = panel.settled(shadow.read_rows(shadow_file)) if shadow_file is not None else []
+        if never:
+            out(f"Panel: the plan of goal {goal} names a file only the owner decides ({never}). It goes to the owner.")
+        elif not panel.may_turn_on(rows, "plan")[0]:
+            out(f"Panel: both judges accept the plan of goal {goal}. Shadow mode has too few matching plan rows, so it "
+                "waits for the owner.")
+            return "approve"
+        elif approve(root, goal, out):
+            out(f"Panel: both judges accept the plan of goal {goal}, and it is approved with the roles and budget of the "
+                "last approved goal.")
+            return "approved"
+        else:
+            out(f"Panel: both judges accept the plan of goal {goal}, but it was not approved (no Yes rule for "
+                "panel_approve, or the approval was refused). It waits for the owner.")
+            return "approve"
+    elif what == "approve" and _ask(root, "panel_approve", goal, None, when):
         out(f"Panel: both judges accept the plan of goal {goal} and the rules allow it. A person runs: umwayi goal approve {goal} ...")
         return "approve"
     if what == "refuse":
@@ -215,10 +288,25 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
     return "owner"
 
 
+def _answer_for(root, goal: str, task: str, word: str, out) -> bool:
+    """`goal answer` with no terminal, as the panel. The command asks the rules itself (`panel_answer`)."""
+    from umwayi import goal as gl
+    from umwayi import goalstate as gs
+    try:
+        ctx = _panel_ctx(root, out, "panel_answer")
+        code = gl.dispatch(ctx, _Args(goal_command="answer", goal=goal, task=task, answer=word))
+        return code == 0 and gs.read_task(Path(root), goal, task)["state"] != "needs owner"
+    except (UmwayiError, OSError, KeyError):
+        return False
+
+
 def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None,
-           post=None, seed=None) -> str:
-    """The judges' vote on a task that needs an answer: `yes`, `no`, or `owner`. It answers nothing itself, and a
-    question about a file or action of the never list always goes to the owner."""
+           post=None, seed=None, shadow_file=None, auto=False, give=_answer_for) -> str:
+    """The judges' vote on a task that needs an answer: `yes`, `no`, or `owner`. With `shadow_file` the vote is one
+    pending shadow row. It answers nothing itself unless `auto`: then it answers with no terminal only for a task whose
+    reason is one of `panel.ANSWER_REASONS` (a retry: busy, stale), with 20 matching answer rows in shadow mode and a
+    Yes of the owner's rules to `panel_answer`. Any other reason (a rule, a budget, a guard file, a config, the fix
+    cap) always goes to the owner."""
     when = when or time.strftime("%Y-%m-%d", time.gmtime())
     roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}")
     first, second, round_n = _vote_text(root, f"goal {goal} task {task}, which waits for an answer",
@@ -226,6 +314,22 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
                                         "inside the task; reject means no. Reject anything about rules, budgets, secrets, "
                                         "workflows or publishing outside the repo.", roles, run)
     what = panel.decide_plan(first, second, round_n)
+    if shadow_file is not None:
+        shadow.append_row(shadow_file, panel.vote_row("answer", goal, task, {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER), None))
+    if auto and what in ("approve", "refuse"):
+        from umwayi import goalstate as gs
+        try:
+            reason = gs.read_task(Path(root), goal, task)["reason"]
+        except (UmwayiError, OSError, KeyError):
+            reason = None
+        rows = panel.settled(shadow.read_rows(shadow_file)) if shadow_file is not None else []
+        word = "yes" if what == "approve" else "no"
+        if reason in panel.ANSWER_REASONS and panel.may_turn_on(rows, "answer")[0] and give(root, goal, task, word, out):
+            out(f"Panel: both judges say {word} for goal {goal} task {task} ({reason}), and it is answered.")
+            return "answered_" + word
+        out(f"Panel: both judges say {word} for goal {goal} task {task}. It waits for the owner ({reason or 'unknown'}: not a "
+            "reason the panel answers, too few matching rows, or no Yes rule for panel_answer).")
+        return word
     if what == "approve" and _ask(root, "panel_answer", goal, task, when):
         out(f"Panel: both judges say yes for goal {goal} task {task} and the rules allow it. A person runs: umwayi goal "
             f"answer {goal} {task} yes")

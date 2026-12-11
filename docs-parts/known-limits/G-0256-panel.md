@@ -5,7 +5,10 @@ number: 405
 - No real judge was run. The tests give made up answers. A read only judge run of Claude Code, Muse Code or OpenCode is not proven.
 - The merge step (`deploy/panelstep.py merge`) was never run against GitHub. It needs 20 matching shadow rows of the class and the owner's Yes rule for `goal_merge`; neither exists.
 - Only shadow mode runs by itself, for a project that names a panel, and each judged pull request costs two helper runs from the project's daily cap. Nothing draws roles or asks for a merge by itself.
-- The judges' votes on a plan and on an answer only print the command: `goal approve` and `goal answer` still need a person at a terminal.
+- `goal approve` and `goal answer` take the panel's way on the caller's word that it is the panel plus the owner's Yes rule. The commands cannot see that two judges really voted: whoever can run them with that claim in a root whose rules say Yes can approve. The Yes rule is the control.
+- A plan the panel approves gets the roles, models and task budget of the newest approved goal. A plan that needs another builder or a larger budget is approved with the wrong ones; the owner can stop the goal.
+- The panel answers only `busy` and `stale`. Every other reason waits for the owner, also when both judges agree.
+- A vote row is settled by reading the goal later: a plan that timed out counts as the owner's no.
 - The never list is path patterns. A file that decides something and has an ordinary name is not caught by it.
 - The class of a pull request is read from its paths: a change that is all docs by path counts as docs whatever it says.
 - The veto is a file in the root or the kill switch. An owner who cannot reach the root in 30 minutes cannot stop a merge of a class they turned on.

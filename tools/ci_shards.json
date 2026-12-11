@@ -1084,6 +1084,10 @@
    "seconds": 19.5,
    "shard": 2
   },
+  "tests/test_panel_approves.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/test_panelstep.py": {
    "seconds": 19.5,
    "shard": 2

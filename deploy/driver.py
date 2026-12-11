@@ -215,7 +215,45 @@ class Driver:
         self.tell(before)
         self.judge_new()
         self.merge_judged()
+        self.vote_waiting()
         return result
+
+    def vote_waiting(self, plan=None, answer=None) -> int:
+        """For a project that names a panel: the two judges vote on each plan that waits for approval and on each task
+        that needs an answer, once each, at most MAX_JUDGED after a slice. Every vote is a shadow row next to what the
+        owner then does (`shadow.settle` fills that in). With `panel_approves` in the projects file the panel also acts:
+        it approves a plan or answers a retry, and only with 20 matching rows of that kind and the owner's Yes rule
+        (`panel_approve`, `panel_answer`). Without them it only votes. A failure here never changes how the slice
+        ended. Returns how many votes were taken."""
+        if len(getattr(self.p, "panel", ())) != 3 or self.stop_asked() or self.over_cap():
+            return 0
+        done = 0
+        try:
+            from deploy import panelstep
+            from umwayi import goalstate as gs
+            file = self.home / SHADOW_FILE
+            shadow.settle(self.root, file)
+            voted = {r.get("id") for r in shadow.read_rows(file)}
+            state = rootstate.read(self.root, self.today())
+            auto = bool(getattr(self.p, "panel_approves", False))
+            kw = dict(shadow_file=file, auto=auto, out=self.out, environ=self.environ)
+            if self.post is not None:
+                kw["post"] = self.post
+            for goal in state.plans or ():
+                guide = gs.read_goal(self.root, goal).get("guide")
+                if done >= MAX_JUDGED or f"plan:{goal}" in voted or guide not in self.p.panel:
+                    continue
+                (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw)
+                done += 1
+            for (goal, task), st in sorted((state.tasks or {}).items()):
+                builder = gs.read_goal(self.root, goal).get("builder") if st == "needs owner" else None
+                if st != "needs owner" or done >= MAX_JUDGED or f"answer:{goal}:{task}" in voted or builder not in self.p.panel:
+                    continue
+                (answer or panelstep.answer)(str(self.root), goal, task, builder, list(self.p.panel), **kw)
+                done += 1
+        except Exception:  # noqa: BLE001
+            self.out(f"Project {self.p.id}: the panel could not vote on what waits.")
+        return done
 
     def merge_judged(self, merge=None) -> int:
         """For a project whose file says `panel_merges`: ask the panel's merge step for each open pull request that has a

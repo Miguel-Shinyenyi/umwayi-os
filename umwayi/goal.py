@@ -98,6 +98,7 @@ class Ctx:
     err: object
     tty: object = _is_terminal
     gate: object = None
+    panel: object = None  # G-0256: `panel_approve` or `panel_answer` when the panel's two judges agreed (deploy/panelstep.py)
     env_kw: dict = field(default_factory=dict)
 
     @property
@@ -147,10 +148,29 @@ def _exists(ctx, goal):
         raise Refused(f"There is no goal {goal} in this root. Nothing changed.")
 
 
-def _owner(ctx):
-    """W9.R2.6 and W9-Q9: approve, answer and merged need a terminal on standard input and output."""
-    if not ctx.tty():
-        raise Refused(NOT_A_TERMINAL)
+def _owner(ctx, panel=None):
+    """W9.R2.6 and W9-Q9: approve, answer and merged need a terminal on standard input and output.
+
+    G-0256 (owner, 2026-12-12): `approve` and `answer` are also allowed with no terminal when the caller is the panel
+    (`ctx.panel` names the action) and the owner's rules answer Yes to that action at this moment, with the entry
+    written. With no such Yes rule the answer is Ask me first and the command is refused as before. `merged` and `sync`
+    never take this way."""
+    if ctx.tty():
+        return
+    if panel is not None and ctx.panel == panel.get("type") and _panel_yes(ctx, panel):
+        return
+    raise Refused(NOT_A_TERMINAL)
+
+
+def _panel_yes(ctx, action) -> bool:
+    """True only for an exact Yes of the rules to the panel's action, no autonomy on it, and its logbook entry written."""
+    import json
+    try:
+        decision, logged = rules.check_and_log(json.dumps(action), ctx.root / "rules.yaml", ctx.root, ctx.when,
+                                               kill_state=kill.state(ctx.root))
+    except UmwayiError:
+        return False
+    return decision.answer == rules.YES and decision.autonomy is None and logged is True
 
 
 def _guard(ctx):
@@ -413,7 +433,7 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
     per_task_override = _parse_budgets(budgets)
     for k in keep or ():
         _need_task(k)
-    _owner(ctx)
+    _owner(ctx, {"type": "panel_approve", "goal": goal})
     _guard(ctx)
     _exists(ctx, goal)
     try:
@@ -715,7 +735,7 @@ def answer(ctx, goal, task, word):
     _need_task(task)
     if word not in ("yes", "no"):
         raise UsageError("goal answer: the answer is yes or no")
-    _owner(ctx)
+    _owner(ctx, {"type": "panel_answer", "goal": goal, "task": task, "answer": word})
     _exists(ctx, goal)
     lock = _locked(ctx)
     try:

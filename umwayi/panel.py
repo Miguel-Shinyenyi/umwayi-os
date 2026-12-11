@@ -39,6 +39,8 @@ MAX_VERDICT_BYTES = 2048
 CODES = ("tests_missing", "tests_fail", "scope", "wrong_behaviour", "unsafe", "docs_missing", "unclear", "style",
          "not_the_goal", "ok")
 CLASSES = ("docs", "tests", "code")
+VOTE_CLASSES = CLASSES + ("plan", "answer")  # shadow rows are also kept for the votes on a plan and on an answer
+ANSWER_REASONS = ("busy", "stale")  # the reasons of a task that needs the owner which the panel may answer: a retry
 SHADOW_NEEDED = 20
 VETO_MINUTES = 30
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
@@ -221,10 +223,31 @@ def panel_result(paths, first, second, round_n, conditions: dict, roles: Roles |
 
 def shadow_row(number: int, cls: str, result: str, owner_merged: bool, fixed_later: bool = False) -> dict:
     """One line of shadow mode: what the panel would have done next to what the owner did."""
-    if cls not in CLASSES or result not in (MERGE, FIX, AGAIN, OWNER) or not isinstance(number, int):
+    if cls not in VOTE_CLASSES or result not in (MERGE, FIX, AGAIN, OWNER) or not isinstance(number, int):
         raise PanelError("a shadow row needs a number, a class and a result")
     return {"pr": number, "class": cls, "panel": result, "owner_merged": bool(owner_merged), "fixed_later": bool(fixed_later),
             "match": (result == MERGE) == bool(owner_merged)}
+
+
+def vote_row(kind: str, goal: str, task: str | None, result: str, owner_yes: bool | None) -> dict:
+    """One shadow line for a vote on a plan or on an answer. `result` is `merge` for two accepts, `fix` for two rejects,
+    else `owner`. `owner_yes` is what the owner really did (approved, or answered yes), or None while that is not known:
+    such a row is pending and counts for nothing."""
+    if kind not in ("plan", "answer") or result not in (MERGE, FIX, AGAIN, OWNER):
+        raise PanelError("a vote row is for a plan or an answer")
+    key = f"{kind}:{goal}" + (f":{task}" if task else "")
+    row = {"id": key, "class": kind, "panel": result, "owner_merged": owner_yes, "fixed_later": False,
+           "match": None if owner_yes is None else (result == MERGE) == bool(owner_yes)}
+    return row
+
+
+def settled(rows) -> list:
+    """The newest row of each pull request or vote, without those whose owner's decision is not known yet."""
+    latest = {}
+    for r in rows or ():
+        if isinstance(r, dict):
+            latest[r.get("id") or f"pr:{r.get('pr')}"] = r
+    return [r for r in latest.values() if r.get("match") is not None]
 
 
 def may_turn_on(rows, cls: str) -> tuple:
