@@ -280,6 +280,7 @@
   "tests/test_provsign.py": [],
   "tests/test_prqueue.py": [],
   "tests/test_ptysupport.py": [],
+  "tests/test_publish_repair_lock.py": ["umwayi.json"],
   "tests/test_queue.py": [],
   "tests/test_quickstart.py": ["README.md", "docs", "rules.yaml"],
   "tests/test_reopen.py": ["adapters", "rules.yaml"],
