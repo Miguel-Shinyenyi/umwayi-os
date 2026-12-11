@@ -1532,7 +1532,7 @@ def publish(ctx, goal, task, repo, own_only=False):
             t = gs.read_task(ctx.root, goal, task)
             events, _skipped = _events(ctx, goal, task)
             verdicts = tuple((e["data"]["n"], e["data"]["verdict"]) for e in events if e["kind"] == "check_result")
-            files = _files_changed(ctx, goal, t)
+            files = _files_changed(ctx, goal, task, _start_bases(ctx, goal).get(task) or t["base"])
         except UmwayiError:
             verdicts, files = (), "not counted"
         pr, number = goalpr.open_draft(ctx.root, goal, task, repo, when=ctx.when, verdicts=verdicts,
