@@ -424,6 +424,10 @@
    "seconds": 19.5,
    "shard": 3
   },
+  "tests/goal/test_goal_why.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/goal/test_goal_words.py": {
    "seconds": 10.1,
    "shard": 1
@@ -764,6 +768,10 @@
    "seconds": 0.2,
    "shard": 3
   },
+  "tests/test_concurrency.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/test_confine.py": {
    "seconds": 19.5,
    "shard": 1
@@ -823,6 +831,10 @@
   "tests/test_goal_fix_failure_line.py": {
    "seconds": 19.5,
    "shard": 3
+  },
+  "tests/test_goal_own_rows.py": {
+   "seconds": 19.5,
+   "shard": 2
   },
   "tests/test_goal_report_files.py": {
    "seconds": 19.5,
@@ -891,6 +903,10 @@
   "tests/test_goalpush_limit_number.py": {
    "seconds": 19.5,
    "shard": 2
+  },
+  "tests/test_goalpush_stopped.py": {
+   "seconds": 19.5,
+   "shard": 1
   },
   "tests/test_goalpush_worktree.py": {
    "seconds": 19.5,

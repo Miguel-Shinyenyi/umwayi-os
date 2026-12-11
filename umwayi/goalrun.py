@@ -55,7 +55,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from umwayi import agents, budget, fsutil, goalbudget, goaldocs, goalfix as gf, goalgit as gg, goallog, goalpacket as gp
-from umwayi import goalstate as gs, goalwatch as gw
+from umwayi import goalstate as gs, goalwatch as gw, goalwhy
 from umwayi import enforce, kill, logbook, rules, runlock, taskqueue, units, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
@@ -80,7 +80,8 @@ MAX_PART_FILE = 64 * 1024  # a status or limits part is read up to this size
 CHILD_PREFIX = [sys.executable, "-m", "umwayi", "agent", "run"]
 RECORD_FAILED = gs.RECORD_FAILED
 GAP_NOT_QUEUED = "umwayi could not add the queue row that names the gap of this task. Nothing else changed."
-STALE_NOT_CLOSED = "umwayi could not close the old could not start rows in the queue. The planning run goes on."
+STALE_NOT_CLOSED = "umwayi could not close the could not start rows of this goal in the queue. The planning run goes on."
+STARTED_REASON = "the guide of goal {goal} started, so its could not start row no longer holds"  # G-0130
 PLATFORM_OPTIONS = ("claude-code", "kiro")  # the platform table of W9.R15.6: these take a model and an effort
 
 TAGS = {"guide": "UMWAYI-PLAN", "tester": "UMWAYI-RESULT", "check": "UMWAYI-CHECK"}
@@ -1318,14 +1319,26 @@ class _Run:
                 raise _Done(Outcome(2, "", "", "state")) from None
             if new in COUNT_STATES and getattr(self, "limits_found", False):
                 self.queue_gap("known_limit")
+            if new == "failed":  # no failed task without a row that says why
+                cause = next((d["word"] for name, d in kw.get("facts") or () if name == "cause"), reason)
+                self.queue_gap("failed", cause)
             return obj
 
-    def queue_gap(self, gap):
+    def close_failed_row(self):
+        with self.locked():
+            try:
+                row = taskqueue.find_open(self.root, "task", taskqueue.gap_title(self.goal, self.task, "failed"))
+                if row is not None:
+                    taskqueue.close(self.root, row.id, self.env.when())
+            except UmwayiError:
+                self.say(GAP_NOT_QUEUED)
+
+    def queue_gap(self, gap, cause=""):
         """G-0053: one open task row that names the gap (the goal id, the task id and a fixed phrase), once per gap while it is
         open. The task has already ended, so a row that cannot be written is said in one line and changes no outcome."""
         with self.locked():
             try:
-                taskqueue.add_gap(self.root, self.goal, self.task, gap, self.env.when())
+                taskqueue.add_gap(self.root, self.goal, self.task, gap, self.env.when(), cause)
             except UmwayiError:
                 self.say(GAP_NOT_QUEUED)
 
@@ -1688,12 +1701,13 @@ class _Run:
             self.blocked = block_since(self.root, mark)
         guard = tuple(watched.changed(guard_before, watched.snapshot(self.root)))
         if helper_started(self.root, c2_mark, before, after, agent):
-            self.after_started()
+            self.after_started(code, reader)
         return RoleResult(code, why, reader, uu, cap, uu > cap, guard, broker_lost_since(self.root, lost_mark),
                           unchecked_since(self.root, c2_mark))
 
-    def after_started(self):
-        """Runs after a child whose AI helper started (`helper_started`). A task run does nothing here."""
+    def after_started(self, code, reader):
+        """Runs after a child that `helper_started` reads as started, with its exit code and its output. A task run does
+        nothing here."""
 
     def stop_child(self, proc):
         """SIGTERM to the child (which stops the AI helper and its group, settles the budget and writes its entries),
@@ -2067,12 +2081,20 @@ class _Run:
             self.finish("result_unparsed", facts=unparsed_facts("tester", parsed.word))
         for n, verdict, _evidence in parsed.value:
             self.record_event("check_result", {"n": n, "verdict": verdict})
+        self.keep_why([f"tester check {n} {verdict}: {evidence}" for n, verdict, evidence in parsed.value if verdict != "pass"])
         self.verdicts = parsed.value
         words = {v for _n, v, _e in parsed.value}
         if "fail" in words:
             self.finish("check_failed")
         if "unclear" in words:
             self.finish("check_unclear")
+
+
+    def keep_why(self, lines):
+        """The helper's own line for a result that is not a pass, kept for the owner. `status` and `report` give the
+        path; a line that could not be written is said here."""
+        if lines and not goalwhy.write(self.root, self.goal, self.task, self.env.when(), lines):
+            self.say(f"Goal {self.goal} task {self.task}: the reason could not be written to {goalwhy.shown(self.goal, self.task)}")
 
 
     def check_run(self):
@@ -2089,8 +2111,11 @@ class _Run:
         parsed = gp.parse_check(res.reader.tagged_text(), nonce)
         if not parsed.ok:
             self.finish("result_unparsed", facts=unparsed_facts("check", parsed.word))
-        verdict, _reason, why, numbers = parsed.value
-        # G-0014: one event of fixed words: the verdict, the why word and the check numbers. Never the reason text.
+        verdict, reason, why, numbers = parsed.value
+        # G-0014: one event of fixed words: the verdict, the why word and the check numbers. Never the reason text:
+        # that goes only to the owner's why file (goalwhy).
+        if verdict != "accept":
+            self.keep_why([f"guide {verdict}: {reason}"])
         self.record_event("guide_check", {"verdict": verdict, "why": why or goallog.NO_WHY, "checks": list(numbers)})
         if verdict == "reject":
             self.finish("guide_rejected")
@@ -2238,6 +2263,7 @@ def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", ru
     if fix.get("publish") is True:
         lead = "The tests of the task failed after main was merged into the branch: make the tests named below pass."
     lines = [f"This is fix try {fix.get('try_n')} of {gf.MAX_TRIES} on the task branch {branch}. " + lead,
+             *([fix["why"]] if fix.get("why") else []),
              "Do not edit or delete a test, a workflow, a rules file, a budget file or a guard file: a diff that does fails "
              "this try.",
              *([f"Failure: {fix['failure']}"] if goallog.failure_line(fix.get("failure")) else []),
@@ -2355,6 +2381,7 @@ class _FixRun(_Run):
         self.capped = self.capped or cap
         if cap:
             self.queue_gap("fix_cap")  # G-0053: the third failed try names its gap
+            self.close_failed_row()  # no further try, so the row that waits for one goes
         return out
 
     # ---- the start steps that differ from a task's
@@ -2569,15 +2596,20 @@ class _PlanRun(_Run):
         kill_all(self.env)
         raise _Done(Outcome(3 if cause == "kill_switch" else 2, "plan", "", cause))
 
-    def after_started(self):
-        """G-0096: the guide started, so the open `could not start` rows of earlier goals are closed through the queue
-        writer. The kill switch is read before each row. A queue that cannot be read or written is said in one line and
-        changes nothing about the planning run."""
+    def after_started(self, code, reader):
+        """G-0096, G-0130: the guide started, so the open `could not start` rows of this goal, and of no other, are closed
+        through the queue writer, each with its reason. The budget reservation that `helper_started` reads is made before
+        the helper starts, so it is not enough: the run must also exit 0 or print the plan line with this run's nonce. The
+        kill switch is read before each row. A queue that cannot be read or written is said in one line and changes nothing
+        about the planning run."""
+        answer = f"{TAGS['guide']} {self.nonce} "
+        if code != 0 and not any(line.startswith(answer) for line in reader.tagged_text().split("\n")):
+            return
         try:
-            for row in taskqueue.stale_start_rows(self.root, self.goal):
+            for row in taskqueue.own_start_rows(self.root, self.goal):
                 if kill.stopped(kill.state(self.root)):
                     return
-                taskqueue.close(self.root, row.id, self.env.when())
+                taskqueue.close(self.root, row.id, self.env.when(), reason=STARTED_REASON.format(goal=self.goal))
         except (UmwayiError, OSError):
             self.say(STALE_NOT_CLOSED)
 
@@ -2661,7 +2693,7 @@ class _PlanRun(_Run):
     def run(self):
         e = self.env
         agent = self.agent_of("guide")
-        nonce = e.nonce()
+        nonce = self.nonce = e.nonce()
         self.step_kill()
         self.step_state("guide")
         platform = self.platform_of(agent)
