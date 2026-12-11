@@ -15,6 +15,8 @@
      names of the failing tests in its Failure line.
 
 (G-0102) While `goal.repair.lock` is held, no fix try starts and no passed fix try is published; a later pass tries again.
+(G-0116) The publish of a passed fix try takes `goal.repair.lock`, and the run lock when that is free. When a run holds the
+run lock, it goes on only while a task other than the published one is running, so that builder is in another worktree.
 
 What was done is kept as `ci` events in the task's event log, so a later pass and a restarted loop do not do it again.
 From the run log only names that match the fixed shape of a test id are kept, never other text. Nothing here merges a
@@ -264,7 +266,7 @@ def _step(ctx, say, held):
     if tip != head:
         others = [n for n in open_now if n != number]
         if _unpublished_fix(ctx, goal, task, branch, head, tip) and not others and ("publish", goal, task, tip) not in held:
-            return _publish_fix(ctx, say, held, repo, goal, task, number, branch, tip)
+            return _publish_fix(ctx, say, held, repo, goal, task, number, branch, head, tip)
         say(f"CI waits: pull request #{number} does not have the tip of {branch}. Publish it with: umwayi goal publish "
             f"{goal} {task} --repo {repo}")
         return False
@@ -330,11 +332,16 @@ def _unpublished_fix(ctx, goal, task, branch, head, tip):
         return False
 
 
-def _publish_fix(ctx, say, held, repo, goal, task, number, branch, tip):
+def _publish_fix(ctx, say, held, repo, goal, task, number, branch, head, tip):
     """G-0090: run `goal publish` for the new tip of a passed fix try. Returns True when it ran."""
+    from umwayi import goalloop  # late: goalloop imports this module
+
     command = f"umwayi goal publish {goal} {task} --repo {repo}"
-    # publish may merge main and run tests in the worktree: no goal run, fix try or other repair (G-0102) meanwhile
-    with gr.run_lock(ctx.root), gr.repair_lock(ctx.root):
+    # publish may merge main and run tests in the task's worktree, so it takes the locks of a main merge (G-0102, G-0116):
+    # the repair lock, and the run lock too unless a run holds it while the builder works in another task's worktree
+    with goalloop._repair_locks(ctx, goal, task):
+        if not _unpublished_fix(ctx, goal, task, branch, head, tip):
+            return False  # another loop dealt with this tip before the lock was ours
         if _killed(ctx):
             say(f"CI waits: the kill switch is on or cannot be read, so the fix of goal {goal} task {task} was not pushed.")
             return False
@@ -346,7 +353,7 @@ def _publish_fix(ctx, say, held, repo, goal, task, number, branch, tip):
             say(f"CI waits: the goal_publish rule did not say Yes ({answer}), so the fix of goal {goal} task {task} was "
                 f"not pushed. Publish it with: {command}")
             return False
-        with gs.lock(ctx.root):  # first: never a second publish of this tip
+        with gr.waited_goal_lock(ctx.root, ctx.env().sleep):  # first: never a second publish of this tip
             goallog.Writer(gs.events_path(ctx.root, goal, task), lambda: ctx.now).open().append(
                 goallog.FIX_PUBLISH_KIND, {"pr": number, "tip": tip})
         say(f"CI: a fix try of goal {goal} task {task} passed. Publishing it to pull request #{number}.")
