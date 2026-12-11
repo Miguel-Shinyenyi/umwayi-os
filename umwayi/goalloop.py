@@ -17,6 +17,9 @@ The loop repeats passes until it is stopped. Each pass does these steps, in this
      the repair goes on only while a task other than the repaired one is running (`_repair_locks`);
      (G-0114) that merge, and the CI fix try of step 7, is one repair try of at most `REPAIR_S` seconds for a head of
      the pull request. Whatever its result, the pass goes on to start the next task;
+     Then (G-0131), when that one open published pull request is still a draft and no check of it is queued or running,
+     `goalpr.mark_ready` marks it ready once (the command is named there, not here), so that CI starts. It needs a Yes of the `goal_publish` rule and
+     the kill switch off;
   5. the end check: a task that failed or was stopped, or a goal whose every task is merged, ends the loop;
   6. the owner gate: a task that needs the owner starts no work; the loop prints which goal and task wait and waits;
   7. (G-0077, `umwayi/goalci.py`) read the CI of the one open published pull request: rerun a failed shard once, then
@@ -51,8 +54,9 @@ Waiting happens only for the owner: for an answer at a gate, or for a merge whil
 A wait is `wait_s` seconds, in slices of one second that look for a stop, so a stop or the kill switch ends the loop within
 one second of the wait and within the next pass otherwise. Nothing is slept between two passes that did work.
 
-What it never does: merge a pull request, mark one ready, or push by itself (a push stays with `goal.auto_publish`,
-`goal.publish` and `goalpush.merge_open`, all under the `goal_publish` rule). It starts no process of its own; `goalrun` starts the helpers
+What it never does: merge a pull request, or push by itself (a push stays with `goal.auto_publish`,
+`goal.publish` and `goalpush.merge_open`, all under the `goal_publish` rule). The only pull request it marks ready is its
+own open draft, as in step 4. It starts no process of its own; `goalrun` starts the helpers
 and repo tools, `goalgit`, `goalsync` and `goalpush` start git and `goalpr` starts `gh`.
 
 Exit codes, never 1: 0 the loop was stopped (the goal stopped, Ctrl-C) or the goal is done (every task merged); 2 a task
@@ -441,6 +445,42 @@ def _retry_failed(ctx, goal, st):
     return False
 
 
+def _ready(ctx, st):
+    """Step 4, third part (G-0131): mark the one open published draft ready, once, so that CI starts. Never merges."""
+    try:
+        _mark_ready(ctx, st)
+    except gs.GoalLockBusy:
+        st.note(ctx, "Ready waits: another goal command holds the goal lock.")
+    except (UmwayiError, OSError):
+        st.note(ctx, "Ready waits: a record could not be written or read, so nothing more was done.")
+
+
+def _mark_ready(ctx, st):
+    if kill.stopped(kill.state(ctx.root)):
+        return
+    repo = goalpush.origin_repo(ctx.root)
+    mine = goalci._published(ctx) if repo else []  # the logbook only: with none, GitHub is asked nothing
+    if all(goalpr.ready_tried(ctx.root, goal, task, number) for goal, task, number, _branch in mine):
+        return
+    open_now = goalpr.open_numbers(repo)
+    mine = [m for m in mine if m[2] in (open_now or ())]
+    if len(mine) != 1:
+        return
+    goal, task, number, _branch = mine[0]
+    key = ("ready", goal, task, number)
+    if key in st.held:
+        return  # the rule refused in this loop; a restarted loop asks again
+    word = goalpr.mark_ready(ctx.root, goal, task, repo, number, when=ctx.when)
+    if word == "marked":
+        ctx.say(f"Ready: pull request #{number} was marked ready, so that CI starts. Only you merge it.")
+    elif word in ("no", "ask", "unlogged"):
+        st.held.add(key)
+        ctx.warn(f"Ready: the goal_publish rule did not say Yes ({word}), so pull request #{number} stays a draft.")
+    elif word in ("failed", "unrecorded"):
+        ctx.warn(f"Ready: marking pull request #{number} ready was tried and not confirmed ({word}). It is not tried again; "
+                 "look at it yourself.")
+
+
 def _end(ctx, goal):
     """Step 5: None, or (exit code, line) when the loop has nothing more to do for this goal."""
     try:
@@ -649,6 +689,7 @@ def _pass(ctx, goal, st):
     _adopt(ctx, st)
     _publish(ctx, st, every)
     _conflict(ctx, st)
+    _ready(ctx, st)
     if _retry_failed(ctx, goal, st):  # G-0256: a failed task with tries left is worked again before anything ends the loop
         return None  # the next pass looks again at once: another try, a publish, or the end check
     go_on, code, halted = _may_start(ctx, goal, st)

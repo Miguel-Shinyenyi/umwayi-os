@@ -1,5 +1,10 @@
 """Goal publish, step 3 (docs/goal-publish-design.md, option 1 part c; blocker B4 of G-0149): open a DRAFT pull request for one task branch
-that `umwayi/goalpush.py` has just pushed. It never merges, never marks the pull request ready and never pushes.
+that `umwayi/goalpush.py` has just pushed. It never merges and never pushes. Opening leaves the pull request a draft.
+
+`mark_ready` is for the goal loop only (G-0131), so that CI starts: it runs `gh pr ready` once for the pull request of a task in review,
+when that pull request is an open draft on the task branch and every check of it is finished (a skipped check is finished) or there is
+none, the kill switch is off and the rules say Yes to `goal_publish`. A logbook entry written before the call means no later pass and no
+restarted loop asks again, also when the call failed. It never merges.
 
 `open_draft(root, goal, task, repo, when=...)` runs, in this order:
 
@@ -74,7 +79,7 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int)
         f"The builder {builder} wrote the change in its own git worktree and committed it on the branch of the task. The tester {tester}, "
         f"which did not build it, checked it against the {len(checks)} acceptance checks of the plan and passed {passed} of them. Then "
         f"the guide checked the result against the plan and accepted it. umwayi pushed the branch and opened this pull request as a "
-        "draft. It does not merge, and it does not mark the pull request ready.",
+        "draft. It does not merge. A running goal loop may mark the pull request ready once, so that CI starts.",
         "",
         "Like a carpenter's piece that a second carpenter has measured before it leaves the shop. That picture stops being true in "
         "one place: the second carpenter only measured what the checks name, so a fault outside the checks can still be here.",
@@ -268,6 +273,110 @@ def reopen(root, goal: str, task: str, repo: str, number: int, *, when: str) -> 
     if not recorded:
         return "unrecorded"
     return "reopened" if done else "failed"
+
+
+def draft_argv(gh: str, repo: str, number: int) -> list:
+    """The argument list that asks GitHub whether one pull request is a draft and how its checks stand. Pure. Reads only."""
+    return [*view_argv(gh, repo, number)[:-1], "state,isDraft,headRefName,statusCheckRollup"]
+
+
+def ready_argv(gh: str, repo: str, number: int) -> list:
+    """The argument list that marks one draft pull request ready. Pure. It has no merge word."""
+    view_argv(gh, repo, number)  # the same shape checks
+    return [gh, "pr", "ready", str(number), "--repo", repo]
+
+
+def _finished(check) -> bool:
+    """True for a check that is over: a completed check run (skipped too) or a commit status with a result."""
+    if not isinstance(check, dict):
+        return False
+    if check.get("__typename") == "CheckRun":
+        return check.get("status") == "COMPLETED"
+    return check.get("__typename") == "StatusContext" and check.get("state") in ("SUCCESS", "FAILURE", "ERROR")
+
+
+def idle_draft(repo: str, number: int, branch: str) -> bool:
+    """True only when GitHub says the pull request is an open draft on `branch` with no check queued or running. No answer or
+    an answer of another shape is False."""
+    gh = shutil.which("gh")
+    if not gh or not os.path.isabs(gh):
+        return False
+    try:
+        code, out = _gh(draft_argv(gh, repo, number))
+        data = json.loads(out.decode("utf-8")) if code == 0 else None
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return False
+    if not (isinstance(data, dict) and data.get("state") == "OPEN" and data.get("isDraft") is True
+            and data.get("headRefName") == branch):
+        return False
+    checks = data.get("statusCheckRollup")
+    return isinstance(checks, list) and all(_finished(c) for c in checks)
+
+
+def _ready_what(goal: str, task: str, end: str) -> str:
+    return f"Goal {goal} task {task}: pull request ready attempt {end}"
+
+
+def ready_tried(root, goal: str, task: str, number: int) -> bool:
+    """True when the logbook says `gh pr ready` was already tried for this pull request, or when it cannot be read."""
+    try:
+        entries = logbook.read_checked(root)
+    except (UmwayiError, OSError):
+        return True
+    want = (_ready_what(goal, task, "starts"), f"Pull requests to mark ready: 1, number {number}.")
+    return any(e.source == SOURCE and (e.added, e.checked) == want for e in entries)
+
+
+def mark_ready(root, goal: str, task: str, repo: str, number: int, *, when: str) -> str:
+    """Mark the draft pull request of a task in review ready, once. It never merges. Returns one word: `marked`; nothing ran:
+    `kill`, `name`, `state`, `local`, `tried`, `waits` (not an open draft with finished checks, or no readable answer), `no`,
+    `ask`, `unlogged`, `gh`; it ran: `failed`, `unrecorded`. A busy goal lock raises `GoalLockBusy` and nothing ran."""
+    if kill.stopped(kill.state(root)):
+        return "kill"
+    if not (isinstance(goal, str) and _GOAL.fullmatch(goal) and isinstance(task, str) and _TASK.fullmatch(task)
+            and isinstance(repo, str) and _REPO.fullmatch(repo) and type(number) is int and number > 0):
+        return "name"
+    branch = gp.branch_name(goal, task)
+    try:
+        act = goalpublish.action(goal, task, repo, branch)
+        view = gs.view(root).get(goal)
+    except (goalpublish.PublishRefused, UmwayiError):
+        return "state"
+    tv = view.tasks.get(task) if view is not None and not view.stopped else None
+    if tv is None or tv.state != "in review" or tv.branch != branch:
+        return "state"
+    if not _origin_on_github(root, repo):
+        return "local"
+    if ready_tried(root, goal, task, number):
+        return "tried"
+    if not idle_draft(repo, number, branch):
+        return "waits"
+    answer = goalpublish.decide(root, act, when, kill_state=kill.state(root))
+    if answer != "yes":
+        return answer if answer in ("no", "unlogged") else "ask"
+    gh = shutil.which("gh")
+    if not gh or not os.path.isabs(gh):
+        return "gh"
+    with gs.lock(root):  # so two loops cannot both pass the look above
+        if ready_tried(root, goal, task, number):
+            return "tried"
+        if not _log(root, when, goal, task, "pull request ready attempt starts", f"Pull requests to mark ready: 1, number {number}.",
+                    "None was marked ready yet."):
+            return "unlogged"
+    ran, done = 0, 0
+    try:
+        if not kill.stopped(kill.state(root)):
+            ran = 1
+            done = 1 if _gh(ready_argv(gh, repo, number))[0] == 0 else 0
+    finally:
+        recorded = _log(root, when, goal, task, "pull request ready attempt ended",
+                        f"Pull requests asked to be marked ready: {ran}. Marked ready: {done}, number {number}.",
+                        "Nothing was merged.")
+    if not ran:
+        return "kill"
+    if not recorded:
+        return "unrecorded"
+    return "marked" if done else "failed"
 
 
 def merged_argv(gh: str, repo: str, branch: str) -> list:

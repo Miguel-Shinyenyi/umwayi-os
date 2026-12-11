@@ -1028,6 +1028,10 @@
    "seconds": 20.8,
    "shard": 3
   },
+  "tests/test_loop_ready_draft.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/test_memory.py": {
    "seconds": 0.1,
    "shard": 3

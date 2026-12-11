@@ -321,10 +321,18 @@ class NeverMergesTests(LoopCase):
         self.assertEqual(rs.git(self.root, "rev-parse", "main"), main)
         self.assertNotIn("merged", self.states(goal))
 
-    def test_the_loop_has_no_command_that_merges_or_marks_ready_in_its_text(self):
+    def test_the_loop_has_no_command_that_merges_or_pushes_in_its_text(self):
+        """Owner, 2026-12-12 (queue row Q-0180, goal G-0131): the loop may mark its own open draft ready, once, so that CI
+        starts. It does so only through `goalpr.mark_ready`, under the `goal_publish` rule. It still names no command
+        itself, and nothing that merges or pushes."""
         src = inspect.getsource(goalloop)
-        for word in ('"merge"', '"ready"', '"push"', "pr merge", "pr ready", "gh pr"):
+        for word in ('"merge"', '"push"', "pr merge", "pr ready", "gh pr", "--admin", "--auto"):
             self.assertNotIn(word, src)
+        self.assertEqual(src.count("goalpr.mark_ready("), 1)  # one place, and it is not a merge
+        from umwayi import goalpr as pr
+        ready = inspect.getsource(pr.mark_ready)
+        for word in ('"merge"', "pr merge", "--admin", "--auto", '"push"'):
+            self.assertNotIn(word, ready)
 
     def test_only_the_owner_moves_a_task_to_merged_and_the_loop_only_observes_it(self):
         goal = self.g_ready(2)
