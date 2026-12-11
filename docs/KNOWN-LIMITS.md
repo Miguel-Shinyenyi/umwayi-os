@@ -2684,3 +2684,11 @@ Cases that `helper_started` reads wrongly today, found by reading the code, not 
 ### 385. Files changed also counts what a merge of main brought into the task branch
 
 The `Files changed:` line of `goal report` compares the base of the task with the tip of its branch. When main moved after the task started and was merged into the branch, the files that only main changed are counted too. So the number can be larger than the work of the builder.
+
+## Own could not start rows (G-0130)
+
+### 391. No command can reach a could not start row of the goal whose guide starts
+
+`goal start` and `goal next` make a new goal and run its planning run once. No command runs that planning run again. A `could not start` row is written only when that one run does not start the guide. So through the commands the guide never starts while an open row of its own goal exists, and the close step closes nothing. The tests seed the row before the run. Old rows now stay open until the owner answers or closes them.
+
+The entry `Old could not start rows (G-0096)` describes which rows closed before G-0130. Its case "counted as a start, though the guide never ran" now closes a row only if the run also exits 0. A guide that ran, printed no `UMWAYI-PLAN` line with the nonce and ended with a failing exit is read as not started.

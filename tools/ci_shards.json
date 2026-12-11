@@ -820,6 +820,10 @@
    "seconds": 19.5,
    "shard": 3
   },
+  "tests/test_goal_own_rows.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/test_goal_report_files.py": {
    "seconds": 19.5,
    "shard": 1

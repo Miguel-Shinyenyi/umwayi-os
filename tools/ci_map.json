@@ -236,6 +236,7 @@
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
   "tests/test_goal_fix_failure_line.py": ["umwayi.json"],
+  "tests/test_goal_own_rows.py": ["umwayi.json"],
   "tests/test_goal_report_files.py": ["umwayi.json"],
   "tests/test_goal_rules.py": ["rules.yaml"],
   "tests/test_goal_sync.py": ["umwayi.json"],
