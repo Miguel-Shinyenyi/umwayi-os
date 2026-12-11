@@ -23,6 +23,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
 | 2026-12-11 | 346 | goal report counts Files changed from the diff of the task branch against its base, with no worktree and in every state | tests.test_goal_report_files and tests.goal.test_report, 13 tests pass |
+| 2026-12-11 | 345 | A started goal planning run closes the open could not start rows of earlier goals through the queue writer. | tests.test_close_stale_start_rows, 11 tests |
 | 2026-12-11 | 344 | GOAL_COMMANDS in umwayi/cli.py is written one name per line with a trailing comma, with no change in behaviour | tests.test_goal_command_lines, 5 tests |
 | 2026-12-10 | 343 | A plan refused as builder names the action type and command word of the last Ask me first of the guide run. | tests.goal.test_plan_refused_ask |
 | 2026-12-10 | 342 | The conflict step reads the exits 0 wording of a unittest check, and the plan prompt states the wording of check 1 | python3 -m unittest tests.test_goalconflict_wording |

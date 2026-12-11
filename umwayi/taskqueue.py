@@ -458,6 +458,26 @@ def add_conflict(root: Path, goal: str, task: str, number: int, why: str, when: 
                     "publish it. Answering this queue item starts nothing.", when)
 
 
+_START_ROW = re.compile(r"Goal G-(\d{4,}) could not start its planning run \([a-z0-9_]+\)")
+
+
+def stale_start_rows(root: Path, goal: str) -> list[Row]:
+    """G-0096: the open decision rows `Goal G-NNNN could not start its planning run (WORD)` of a goal with a lower number
+    than `goal`. A missing queue.md has none. Reads only."""
+    if not (isinstance(goal, str) and _GAP_GOAL.match(goal)):
+        raise UsageError("a goal id looks like G-0007")
+    path = _queue_path(root)
+    if not path.exists() and not path.is_symlink():
+        return []
+    number = int(goal[2:])
+    found = []
+    for r in parse(_read(path)).rows:
+        m = _START_ROW.fullmatch(r.title)
+        if m and r.status == "open" and r.kind == "decision" and int(m.group(1)) < number:
+            found.append(r)
+    return found
+
+
 def add_row(root: Path, kind: str, title: str, recommendation: str, when: str,
             if_not_open: bool = False) -> tuple[Row, bool]:
     """`queue add`, with or without --if-not-open. Returns (row, added). The command line and the local backend (W6)
