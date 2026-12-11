@@ -892,6 +892,10 @@
    "seconds": 19.5,
    "shard": 2
   },
+  "tests/test_goalpush_stopped.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/test_goalpush_worktree.py": {
    "seconds": 19.5,
    "shard": 3
