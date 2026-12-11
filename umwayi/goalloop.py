@@ -30,6 +30,11 @@ The loop repeats passes until it is stopped. Each pass does these steps, in this
      `goal.next_goal` once in this run of the loop, with the guide and plan budget recorded for the goal. It also runs in
      the pass that finds every task merged, before the loop ends. The loop never approves the plan (`_keep_ready`).
 
+(G-0135) A pass that is about to wait first updates `main` again (`goalsync.take_main_idle`: nothing while a helper, a
+publish or a repair is going). When `main` moved, here or before an earlier start of this loop, the loop says one line and
+ends with `RESTART`; `goal.loop` then names the command that starts it again, on the new code. A `main` that cannot be
+fast-forwarded is only said in a line.
+
 Waiting happens only for the owner: for an answer at a gate, or for a merge while no task may start.
 A wait is `wait_s` seconds, in slices of one second that look for a stop, so a stop or the kill switch ends the loop within
 one second of the wait and within the next pass otherwise. Nothing is slept between two passes that did work.
@@ -40,7 +45,8 @@ and repo tools, `goalgit`, `goalsync` and `goalpush` start git and `goalpr` star
 
 Exit codes, never 1: 0 the loop was stopped (the goal stopped, Ctrl-C) or the goal is done (every task merged); 2 a task
 failed or was stopped, a record could not be read or written, or the goal has no approved plan; 3 Ask me first (the kill
-switch, the guard, a rule or the budget refused a start); 64 usage (a bad goal id, a bad `--wait-seconds`).
+switch, the guard, a rule or the budget refused a start); 64 usage (a bad goal id, a bad `--wait-seconds`). `run_loop`
+also returns `RESTART` (75); the command never exits with it: `goal.loop` names the command to start again and exits 3.
 
 `goal loop all` (G-0076) runs the same passes over every approved goal that is not stopped, with these differences. A goal's
 stop does not end the loop: the goal is left out from the next pass. Step 4 publishes at most one task. A failed or stopped
@@ -69,6 +75,8 @@ REPAIR_S = 120  # G-0114: the longest one repair try of a pull request may take
 MIN_QUEUED = 2  # G-0134: with fewer approved tasks waiting to be built, the loop asks for one plan
 _NO_ROW = "queue.md has no open task row"  # how `goal next` starts its refusal when there is nothing to plan
 MAX_WAITING = 1  # G-0132: the most finished, unpublished tasks beside which a new task still starts
+RESTART = 75  # G-0135: main moved, so the loop must be run again to use the new code
+RESTART_LINE = "Loop: main was fast-forwarded to origin/main. Start the loop again to run the new code."
 
 
 def check_wait(wait_s):
@@ -90,6 +98,7 @@ class _State:
         self.now = []
         self.idle = False
         self.planned = False  # G-0134: `goal next` was called in this run of the loop
+        self.moved = False  # G-0135: main moved since this loop began
 
     def begin(self):
         self.prev, self.now, self.idle = self.now, [], False
@@ -569,6 +578,7 @@ def _pass(ctx, goal, st):
     taken = goalsync.take_main(ctx.root)
     st.note(ctx, f"Loop: before goal {picked_goal} task {task}, {taken.line}")
     if taken.moved:
+        st.moved = True
         gl._guard(ctx)  # the update may have changed a file the guard pins
     ctx.say(f"Loop: goal {picked_goal} task {task} starts next.")
     try:
@@ -584,6 +594,20 @@ def _pass(ctx, goal, st):
     st.idle = o.word in ("waiting", "all_merged")  # a run that started nothing waits; a task that reached review goes on at once
     _keep_ready(ctx, goal, st)  # after the run, so a task that just failed or needs you starts no planning
     return None
+
+
+def _restart_due(ctx, st):
+    """G-0135: before a wait, take a moved `origin/main`. True when the loop must restart: nothing is going and `main`
+    moved, now or before an earlier start of this loop."""
+    taken = goalsync.take_main_idle(ctx.root)
+    if taken is None:
+        return False
+    if taken.moved or (taken.current and st.moved):
+        ctx.say(RESTART_LINE)
+        return True
+    if not taken.current:
+        st.note(ctx, f"Loop: while idle, {taken.line}")
+    return False
 
 
 def _wait(ctx, goal, wait_s, sleep):
@@ -610,6 +634,8 @@ def run_loop(ctx, goal, wait_s=DEFAULT_WAIT_S, max_passes=None, sleep=None):
             passes += 1
             pctx = dataclasses.replace(ctx, now=ctx.env().now())  # a fresh time for each pass
             code = _pass(pctx, goal, st)
+            if code is None and st.idle and _restart_due(pctx, st):
+                code = RESTART
             _flush()
             if code is not None:
                 return code
