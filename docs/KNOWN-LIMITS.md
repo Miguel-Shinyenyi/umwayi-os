@@ -2631,3 +2631,9 @@ A plan refused as `builder` names the last Ask me first that `umwayi check` logg
 - It is the last one, not a proof that it made the guide's run fail.
 - A check logged by another session in the same root during the guide's run counts too.
 - A permission request (`acp_permission`) is not named, only a `tool_` action type.
+
+## Goal report
+
+### 384. Files changed also counts what a merge of main brought into the task branch
+
+The `Files changed:` line of `goal report` compares the base of the task with the tip of its branch. When main moved after the task started and was merged into the branch, the files that only main changed are counted too. So the number can be larger than the work of the builder.
