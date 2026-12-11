@@ -2631,3 +2631,9 @@ A plan refused as `builder` names the last Ask me first that `umwayi check` logg
 - It is the last one, not a proof that it made the guide's run fail.
 - A check logged by another session in the same root during the guide's run counts too.
 - A permission request (`acp_permission`) is not named, only a `tool_` action type.
+
+## Old could not start rows (G-0096)
+
+### 384. No test covers a refusal by agent run after the supervisor started it
+
+`helper_started` in `umwayi/goalrun.py` decides whether the guide started. It reads the budget reservation of the run and the words of the `umwayi agent run` entries. No test makes that child refuse, because the fix try that added the check may not edit tests. A new refusal in `agent run` that comes after the reservation and uses other words would count as a start.

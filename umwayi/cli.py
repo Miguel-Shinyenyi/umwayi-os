@@ -1096,8 +1096,23 @@ def _cmd_goal_docs(args, out) -> int:
         return _crashed(e)
 
 
-GOAL_COMMANDS = ("start", "next", "show", "approve", "run", "loop", "status", "answer", "merged", "stop", "report", "map", "publish",
-                 "fix", "sync")
+GOAL_COMMANDS = (
+    "start",
+    "next",
+    "show",
+    "approve",
+    "run",
+    "loop",
+    "status",
+    "answer",
+    "merged",
+    "stop",
+    "report",
+    "map",
+    "publish",
+    "fix",
+    "sync",
+)
 
 
 def _cmd_goal(args, out) -> int:
