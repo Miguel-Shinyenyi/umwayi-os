@@ -214,7 +214,33 @@ class Driver:
         result = self.slice()
         self.tell(before)
         self.judge_new()
+        self.merge_judged()
         return result
+
+    def merge_judged(self, merge=None) -> int:
+        """For a project whose file says `panel_merges`: ask the panel's merge step for each open pull request that has a
+        shadow row. The step itself decides, and merges only with 20 matching rows of the class, the owner's Yes rule for
+        `goal_merge` and no veto; two rejects start one fix try. One pull request after a slice, because the veto window
+        is waited for. A failure here never changes how the slice ended. Returns how many were asked."""
+        if not getattr(self.p, "panel_merges", False) or len(self.p.panel) != 3 or self.stop_asked():
+            return 0
+        try:
+            from deploy import panelstep
+            from umwayi import goalstate as gs
+            file = self.home / SHADOW_FILE
+            seen = {r.get("pr") for r in shadow.read_rows(file)}
+            pulls = rootstate.read(self.root, self.today()).pulls
+            for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
+                builder = gs.read_goal(self.root, goal).get("builder")
+                if number not in seen or builder not in self.p.panel:
+                    continue
+                kw = {} if self.post is None else {"post": self.post}
+                (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel), goal, task,
+                                           shadow_file=file, out=self.out, environ=self.environ, start_fix=True, **kw)
+                return 1
+        except Exception:  # noqa: BLE001
+            self.out(f"Project {self.p.id}: the panel's merge step could not be asked.")
+        return 0
 
     def judge_new(self, judge=None) -> int:
         """Shadow mode by itself: when the project names a panel, each pull request that umwayi opened and that has no row

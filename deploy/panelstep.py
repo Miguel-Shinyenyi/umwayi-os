@@ -2,7 +2,7 @@
 exactly right, and says which.
 
     python3 -m deploy.panelstep draw ROOT GOAL TASK --panel A B C [--seed HEX]
-    python3 -m deploy.panelstep merge ROOT NUMBER --builder NAME --panel A B C --goal G --task T [--shadow FILE]
+    python3 -m deploy.panelstep merge ROOT NUMBER --builder NAME --panel A B C --goal G --task T [--shadow FILE] [--fix]
     python3 -m deploy.panelstep plan ROOT GOAL --builder NAME --panel A B C
     python3 -m deploy.panelstep answer ROOT GOAL TASK --builder NAME --panel A B C
 
@@ -62,7 +62,34 @@ def draw(root, goal: str, task: str, names, seed=None, when=None, out=print) -> 
     logbook.append(Path(root), panel.role_entry(when or time.strftime("%Y-%m-%d", time.gmtime()), goal, task, seed, roles))
     out(f"Panel roles for goal {goal} task {task}: builder {roles.builder}; judges {roles.judges[0]} and {roles.judges[1]}. "
         "The entry is in the logbook. Nothing was started.")
+    out(f"To use them, a person approves with: umwayi goal approve {goal} --builder {roles.builder} --tester "
+        f"{roles.judges[0]} --model M --effort E --task-budget-uu N --goal-budget-uu N")
     return roles
+
+
+def fix_after_reject(root, goal: str, task: str, head: str, out=print, run_fix=None) -> str:
+    """Two rejects: one fix try of the task on its own branch, started as the goal loop starts a CI fix try (the run
+    lock, the repair lock looked at, the tamper check, the task still in review). Returns the state the try left, or
+    `not_started`. The cap of three failed tries holds. The builder is given the task's own fix packet: the judges' codes
+    are in the line this prints and in the logbook entry of the vote, not in the prompt."""
+    from umwayi import goal as gl
+    from umwayi import goalrun as gr
+    from umwayi import goalstate as gs
+    ctx = gl.make_ctx(root, out=out, err=out)
+    try:
+        with gr.run_lock(ctx.root):
+            with gr.repair_lock(ctx.root):
+                pass
+            with gs.lock(ctx.root):
+                gl._tamper_check(ctx)
+                gl._housekeeping(ctx, holding=True, supervisor=True)
+                t = gs.read_task(ctx.root, goal, task)
+            if t["state"] != "in review" or gs.read_goal(ctx.root, goal)["stopped"] or kill.stopped(kill.state(ctx.root)):
+                return "not_started"
+            o = (run_fix or gr.run_fix_try)(ctx.env(), goal, task, ci_head=head)
+            return o.state or "not_started"
+    except (UmwayiError, OSError):
+        return "not_started"
 
 
 def _tell(kind_word: str, text: str, environ, post) -> None:
@@ -71,8 +98,9 @@ def _tell(kind_word: str, text: str, environ, post) -> None:
 
 def merge(root, number: int, builder: str, names, goal: str, task: str, *, shadow_file=shadow.RESULTS, run=shadow._agent_run,
           gh=shadow._gh, head_of=_gh_head, do_merge=_gh_merge, sleep=time.sleep, veto_s=panel.VETO_MINUTES * 60,
-          when=None, out=print, environ=None, post=None, seed=None) -> tuple:
-    """(MERGED or REFUSED, the fixed word of why). See the module text for the order."""
+          when=None, out=print, environ=None, post=None, seed=None, start_fix=False, run_fix=None) -> tuple:
+    """(MERGED or REFUSED, the fixed word of why). See the module text for the order. With `start_fix`, two rejects start
+    one fix try of the task (`fix_after_reject`)."""
     root = str(root)
     when = when or time.strftime("%Y-%m-%d", time.gmtime())
 
@@ -102,7 +130,11 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
                   "chain_whole": review.chain(root)[0]}
     result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles)
     if result == panel.FIX:
-        return stop(f"fix:{word}")  # back to the builder as a fix try; not the owner's problem yet
+        if start_fix:  # back to the builder as a fix try; not the owner's problem yet
+            left = fix_after_reject(root, goal, task, head, out, run_fix)
+            out(f"Panel: both judges reject pull request #{number} ({word}). A fix try of goal {goal} task {task} "
+                f"{'ended as ' + left if left != 'not_started' else 'did not start'}.")
+        return stop(f"fix:{word}")
     if result != panel.MERGE:
         return stop(word if result == panel.OWNER else "split", tell=True)
     cls = panel.classify(facts["paths"])
@@ -225,7 +257,8 @@ def main(argv=None, out=print, **kw) -> int:
             return 0
         if cmd == "merge":
             result, _word = merge(root, int(argv[2]), opt("--builder"), names, opt("--goal"), opt("--task"),
-                                  shadow_file=opt("--shadow") if "--shadow" in argv else shadow.RESULTS, out=out, **kw)
+                                  shadow_file=opt("--shadow") if "--shadow" in argv else shadow.RESULTS, out=out,
+                                  start_fix="--fix" in argv, **kw)
             return 0 if result == MERGED else 3
         if cmd == "plan":
             return 0 if plan(root, argv[2], opt("--builder"), names, out=out, **kw) == "approve" else 3

@@ -27,8 +27,8 @@ KINDS = ("self", "hackathon")
 USER_PREFIX = "umwayi-"
 HOME_BASE = "/home"
 KEYS = {"id", "kind", "repo", "branch_prefix", "volume", "queue_file", "daily_cap_uu", "schedule", "enabled", "licence",
-        "deadline", "loops", "panel"}
-REQUIRED = KEYS - {"licence", "deadline", "loops", "panel"}
+        "deadline", "loops", "panel", "panel_merges"}
+REQUIRED = KEYS - {"licence", "deadline", "loops", "panel", "panel_merges"}
 _AGENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 MAX_LOOPS = 4
 MAX_CAP_UU = 100_000
@@ -65,6 +65,7 @@ class Project:
     deadline: str | None = None  # YYYY-MM-DD (UTC): the last day the project may start work, for example a hackathon's end
     loops: int = 1  # how many goal loops the driver runs side by side: each builds a task of another goal
     panel: tuple = ()  # three agent names, or none: with them, each new pull request is judged in shadow mode
+    panel_merges: bool = False  # the driver also asks the merge step; it still needs the rows and the owner's Yes rule
 
     def past_deadline(self, day: str) -> bool:
         """True when `day` (YYYY-MM-DD) is after the deadline. No deadline is never past."""
@@ -133,7 +134,15 @@ def _one(n: int, raw) -> Project:
             and all(isinstance(n, str) and _AGENT.fullmatch(n) for n in names)):
         raise ProjectsError(f"{where} has a panel that is not three different agent names")
     return Project(raw["id"], raw["kind"], raw["repo"], raw["branch_prefix"], raw["volume"], raw["queue_file"],
-                   raw["daily_cap_uu"], raw["schedule"], raw["enabled"], licence, deadline, loops, tuple(names))
+                   raw["daily_cap_uu"], raw["schedule"], raw["enabled"], licence, deadline, loops, tuple(names),
+                   _panel_merges(raw, names, where))
+
+
+def _panel_merges(raw, names, where) -> bool:
+    flag = raw.get("panel_merges", False)
+    if not isinstance(flag, bool) or (flag and len(names) != 3):
+        raise ProjectsError(f"{where} has a panel_merges that is not allowed (it needs a panel)")
+    return flag
 
 
 def parse(text: str) -> tuple:

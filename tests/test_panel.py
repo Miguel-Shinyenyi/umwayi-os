@@ -205,6 +205,24 @@ class ShadowTests(unittest.TestCase):
         self.assertIn("3 pull request(s) judged", text)
         self.assertIn("docs: 3 of 3 match the owner; needs 20, all matching. Not yet.", text)
 
+    def test_a_replay_judges_each_number_once_passes_over_what_cannot_be_read_and_stops_at_the_kill_switch(self):
+        gone = {12}
+        kw = dict(run=self.run_judge, gh=lambda root, n: None if n in gone else self.facts, out=self.said.append)
+        self.assertEqual(shadow.replay(self.tmp.name, 10, 14, "claude-code", NAMES, self.file, **kw), (4, 1))
+        self.assertEqual(sorted(r["pr"] for r in shadow.read_rows(self.file)), [10, 11, 13, 14])
+        self.asked.clear()
+        self.assertEqual(shadow.replay(self.tmp.name, 10, 15, "claude-code", NAMES, self.file, **kw), (1, 1))  # only 15 is new
+        self.assertEqual(len(self.asked), 2)
+        self.assertEqual(shadow.replay(self.tmp.name, 20, 30, "claude-code", NAMES, self.file, stopped=lambda: True, **kw), (0, 0))
+        for first, last in ((0, 5), (9, 3), (1, 500)):
+            with self.assertRaises(panel.PanelError):
+                shadow.replay(self.tmp.name, first, last, "claude-code", NAMES, self.file, **kw)
+        self.assertEqual(shadow.main(["replay", self.tmp.name, "40", "41", "--builder", NAMES[0], "--panel", *NAMES,
+                                      "--file", str(self.file)], out=self.said.append, run=self.run_judge,
+                                     gh=lambda r, n: self.facts), 0)
+        self.assertEqual(shadow.main(["replay", self.tmp.name, "x", "41", "--builder", NAMES[0], "--panel", *NAMES],
+                                     out=self.said.append), 64)
+
     def test_the_commands(self):
         self.assertEqual(shadow.main(["report", str(self.file)], out=self.said.append), 0)
         for bad in ([], ["judge"], ["judge", self.tmp.name, "x", "--builder", "a", "--panel", "a", "b", "c"],

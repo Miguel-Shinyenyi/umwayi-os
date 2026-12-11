@@ -47,6 +47,14 @@ class FileTests(unittest.TestCase):
             with self.assertRaises(pj.ProjectsError, msg=bad):
                 pj.parse(text(SELF, dict(GOOD, panel=bad)))
 
+    def test_panel_merges_is_off_by_default_and_needs_a_panel(self):
+        self.assertFalse(pj.find(pj.parse(text(SELF, dict(GOOD, panel=["a", "b", "c"]))), "toy").panel_merges)
+        self.assertTrue(pj.find(pj.parse(text(SELF, dict(GOOD, panel=["a", "b", "c"], panel_merges=True))), "toy").panel_merges)
+        for bad in (dict(GOOD, panel_merges=True), dict(GOOD, panel=["a", "b", "c"], panel_merges="yes")):
+            with self.assertRaises(pj.ProjectsError):
+                pj.parse(text(SELF, bad))
+        self.assertFalse(any(p.panel_merges or p.panel for p in pj.load()))  # the real file turns none of it on
+
     def test_loops_is_one_by_default_and_at_most_four(self):
         self.assertEqual(pj.find(pj.parse(text(SELF, GOOD)), "toy").loops, 1)
         self.assertEqual(pj.find(pj.parse(text(SELF, dict(GOOD, loops=3))), "toy").loops, 3)

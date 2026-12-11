@@ -264,6 +264,29 @@ class ShadowTests(Case):
         self.assertEqual(self.run_shadow(project), 0)
         self.assertEqual(self.judged, [])
 
+    def test_the_merge_step_is_asked_only_for_a_project_that_says_so_and_only_for_a_judged_pull_request(self):
+        asked = []
+
+        def merge(root, number, builder, names, goal, task, **kw):
+            asked.append((number, goal, task, kw.get("start_fix")))
+
+        def go(project):
+            d = self.driver(project)
+            self.home.mkdir(parents=True, exist_ok=True)
+            state = rootstate.RootState(False, 0, (), {}, (), dict(self.pulls))
+            from umwayi import goalstate as gs
+            with mock.patch.object(rootstate, "read", return_value=state), \
+                    mock.patch.object(gs, "read_goal", return_value={"builder": "b"}):
+                return d.merge_judged(merge=merge)
+
+        with_panel = dataclasses.replace(PROJECT, panel=("a", "b", "c"))
+        self.assertEqual(go(with_panel), 0)  # a panel alone is shadow mode only
+        merging = dataclasses.replace(with_panel, panel_merges=True)
+        self.assertEqual(go(merging), 0)  # no pull request has a shadow row yet
+        self.run_shadow(merging)
+        self.assertEqual(go(merging), 1)
+        self.assertEqual(asked, [(7, "G-0001", "T-01", True)])  # one after a slice: the veto window is waited for
+
     def test_at_most_three_are_judged_after_one_slice_and_an_error_changes_nothing(self):
         self.pulls = {("G-0001", f"T-{n:02d}"): n for n in range(1, 8)}
         project = dataclasses.replace(PROJECT, panel=("a", "b", "c"))

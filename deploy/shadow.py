@@ -1,6 +1,7 @@
 """Shadow mode of the panel (G-0256, plan part B, P-03 and P-04): the judges vote, nothing is merged.
 
     python3 -m deploy.shadow judge ROOT NUMBER --builder NAME --panel A B C [--file FILE] [--seed HEX]
+    python3 -m deploy.shadow replay ROOT FIRST LAST --builder NAME --panel A B C [--file FILE]
     python3 -m deploy.shadow report [FILE]
 
 `judge` is the owner's command, run later with real helpers: it asks GitHub (through `gh`, read only) for the pull
@@ -8,6 +9,10 @@ request's changed files, its state and its checks, draws the two judges from the
 is never one of them), runs each judge once through `umwayi agent run` with a read only prompt, and writes one row next
 to what the owner did: merged or not. On a split it runs the one second round. It never merges, approves, comments or
 pushes; the gate is not even asked here.
+
+`replay` judges every pull request from FIRST to LAST that has no row yet, one after the other (the owner's start for
+shadow mode: the pull requests already merged or closed, next to what the owner did with each). A number that is not a
+pull request or cannot be read is said and passed over. It stops at the kill switch.
 
 `report` prints, for each class, how many rows match the owner's decision and whether the class could be turned on
 (at least 20 rows, all matching, none fixed afterwards). Turning it on is the owner's Yes rule, never this file.
@@ -121,6 +126,32 @@ def judge(root: str, number: int, builder: str, names, file=RESULTS, seed=None, 
     return row
 
 
+MAX_REPLAY = 200
+
+
+def replay(root: str, first: int, last: int, builder: str, names, file=RESULTS, out=print, stopped=None, **kw) -> tuple:
+    """Judge each pull request of first..last that has no row in `file`. (judged, passed over). `stopped()` true ends it
+    (the kill switch by default)."""
+    from umwayi import kill
+    if not (isinstance(first, int) and isinstance(last, int) and 1 <= first <= last and last - first < MAX_REPLAY):
+        raise panel.PanelError(f"a replay is a range of at most {MAX_REPLAY} pull request numbers")
+    stopped = stopped or (lambda: kill.stopped(kill.state(Path(root))))
+    seen = {r.get("pr") for r in read_rows(file)}
+    judged = passed = 0
+    for number in range(first, last + 1):
+        if stopped():
+            out("Shadow replay: the kill switch is on. It ends here.")
+            break
+        if number in seen:
+            continue
+        if judge(root, number, builder, names, file, out=out, **kw) is None:
+            passed += 1
+        else:
+            judged += 1
+    out(f"Shadow replay: {judged} pull request(s) judged, {passed} passed over. Nothing was merged.")
+    return judged, passed
+
+
 def read_rows(file) -> list:
     out = []
     try:
@@ -155,6 +186,14 @@ def main(argv=None, out=print, **kw) -> int:
             for line in report(argv[1] if len(argv) == 2 else RESULTS):
                 out(line)
             return 0
+        if argv[:1] == ["replay"]:
+            root, first, last, rest = argv[1], int(argv[2]), int(argv[3]), argv[4:]
+            i = rest.index("--panel")
+            if not Path(root).is_dir():
+                raise ValueError
+            replay(root, first, last, rest[rest.index("--builder") + 1], rest[i + 1:i + 4],
+                   rest[rest.index("--file") + 1] if "--file" in rest else RESULTS, out=out, **kw)
+            return 0
         if argv[:1] != ["judge"]:
             raise ValueError
         root, number = argv[1], int(argv[2])
@@ -168,7 +207,8 @@ def main(argv=None, out=print, **kw) -> int:
             raise ValueError
         row = judge(root, number, builder, names, file, seed, out=out, **kw)
     except (ValueError, IndexError, panel.PanelError):
-        out("usage: python3 -m deploy.shadow judge ROOT NUMBER --builder NAME --panel A B C [--file FILE] [--seed HEX] | report [FILE]")
+        out("usage: python3 -m deploy.shadow judge ROOT NUMBER --builder NAME --panel A B C [--file FILE] [--seed HEX] | "
+            "replay ROOT FIRST LAST --builder NAME --panel A B C [--file FILE] | report [FILE]")
         return 64
     return 0 if row is not None else 2
 

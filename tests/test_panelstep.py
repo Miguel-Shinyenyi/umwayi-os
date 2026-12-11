@@ -112,6 +112,36 @@ class MergeTests(Case):
                          ("not_merged", "not_three_agents"))
         self.assertEqual(self.merges, [])
 
+    def test_two_rejects_start_one_fix_try_only_when_asked_and_only_for_a_task_in_review(self):
+        from umwayi import goalrun as gr
+        self.ready()
+        self.answers = {"muse-code": "reject", "opencode": "reject"}
+        tries = []
+
+        def run_fix(env, goal, task, ci_head=None):
+            tries.append((goal, task, ci_head))
+            return gr.Outcome(0, "in review", "checked", "in_review")
+
+        self.assertEqual(self.merge(run_fix=run_fix)[1], "fix:tests_missing")  # not asked for: no try
+        self.assertEqual(tries, [])
+        goal = self.approved(1)
+        self.heads = [HEAD, HEAD]
+        self.assertEqual(panelstep.merge(self.root, 7, "claude-code", NAMES, goal, "T-01", shadow_file=self.shadow, run=self.judge,
+                                         gh=lambda r, n: self.facts, head_of=lambda r, n: HEAD, out=self.said.append,
+                                         do_merge=lambda r, n, h: self.merges.append(1) or True, seed=SEED, start_fix=True,
+                                         run_fix=run_fix)[1], "fix:tests_missing")
+        self.assertEqual(tries, [])  # the task is queued, not in review: nothing starts
+        self.assertTrue(any("did not start" in line for line in self.said))
+        self.move(goal, "T-01", "running", "start")
+        self.move(goal, "T-01", "in review", "checked", branch=f"umwayi/{goal.lower()}-t-01", tip="b" * 40)
+        self.assertEqual(panelstep.fix_after_reject(self.root, goal, "T-01", HEAD, self.said.append, run_fix), "in review")
+        self.assertEqual(tries, [(goal, "T-01", HEAD)])
+        self.assertEqual(self.merges, [])
+
+    def test_the_draw_prints_the_approve_line_for_a_person(self):
+        roles = panelstep.draw(self.root, "G-0001", "T-01", NAMES, SEED, when=self.when, out=self.said.append)
+        self.assertIn(f"umwayi goal approve G-0001 --builder {roles.builder} --tester {roles.judges[0]}", self.said[-1])
+
     def test_every_item_of_the_never_list_stops_the_merge_before_any_judge_is_asked(self):
         self.ready()
         for path in ("rules.yaml", "units.yaml", "agents.yaml", ".github/workflows/ci.yml", "umwayi/kill.py", "umwayi/budget.py",
