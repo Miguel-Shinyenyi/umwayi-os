@@ -135,6 +135,7 @@
   "tests/goal/test_goal_loop_conflict.py": ["umwayi.json"],
   "tests/goal/test_goal_map.py": ["umwayi.json"],
   "tests/goal/test_goal_next.py": ["umwayi.json"],
+  "tests/goal/test_goal_repair_lock.py": ["umwayi.json"],
   "tests/goal/test_goal_words.py": ["umwayi.json"],
   "tests/goal/test_goalfix.py": ["umwayi.json"],
   "tests/goal/test_goalfix_finish.py": ["umwayi.json"],

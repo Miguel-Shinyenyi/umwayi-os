@@ -2426,6 +2426,12 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 - A stale stop of a fix try is not resumed. Neither is a task in a repo with no `tools/merge_main.py`, or with a removed worktree. Each takes the old path after `yes`.
 - A resumed task that then stops for another reason, such as an unclear tester, is not resumed again.
 
+### 386. A repair beside a builder is not fully apart from it
+
+- Only a second process can repair beside a builder, for example a second `goal loop`. The loop that runs a task waits for it and repairs after it.
+- The repair and the merge step of the running task both fetch `origin/main` in one repository. If the two fetches collide, the repair is tried on a later pass, but the running task can stop as `needs owner (stale)`. This is not tested.
+- `goal publish` run by hand does not take `goal.repair.lock`, so do not run it for a task while the loop repairs that task's pull request.
+
 ## Cloud runs (G-0170), found while building the Modal test app
 
 ### 351. The Modal test app is written but has not run, and Modal spend is not counted
