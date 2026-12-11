@@ -61,7 +61,8 @@ class AssignmentFileTests(unittest.TestCase):
         problems = ci_shards.assignment_problems(ASSIGN, REPO)
         self.assertEqual(problems, [], generated_files.stale_message("tools/ci_shards.json", problems))
 
-    def test_the_file_needs_no_move(self):
+    def test_the_file_is_the_fixed_point_of_balance(self):  # guidance lesson A2 names this test
+        # fixed point: rebalance would move nothing (Q-0140: only past LIMIT, not the exact longest-first result)
         seconds = {f: v["seconds"] for f, v in ASSIGN["files"].items()}
         self.assertIsNone(ci_shards.moves_needed(ASSIGN, seconds))
 
