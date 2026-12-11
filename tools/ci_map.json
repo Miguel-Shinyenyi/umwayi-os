@@ -162,6 +162,7 @@
   "tests/goal/test_plan_refused_ask.py": ["umwayi.json"],
   "tests/goal/test_planning_prompt_limits.py": [],
   "tests/goal/test_planted_words.py": ["umwayi.json"],
+  "tests/goal/test_pr_slot.py": [],
   "tests/goal/test_propose.py": ["umwayi.json"],
   "tests/goal/test_queue_gap.py": ["umwayi.json"],
   "tests/goal/test_report.py": ["umwayi.json"],
