@@ -302,7 +302,6 @@ def _check_id(row_id: str) -> str:
 # --------------------------------------------------------------- commands
 
 
-LOCK_REL = ".umwayi/queue.lock"
 LOCK_WAIT_SECONDS = 15.0  # each change is a few milliseconds; a wait this long means a holder is stuck
 _holding = threading.local()
 
@@ -322,10 +321,12 @@ def locked(root):
     if fcntl is None:
         raise UmwayiError("queue: file locking is not available on this platform, so queue.md cannot be changed")
     try:
-        (Path(root) / ".umwayi").mkdir(exist_ok=True)
-        fd = os.open(Path(root) / LOCK_REL, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o644)
+        fd = os.open(root, os.O_RDONLY)  # the root folder itself: no lock file to create, so nothing new appears in it
+    except FileNotFoundError:
+        yield  # no root: the change gives its own error and writes nothing
+        return
     except OSError:
-        raise UmwayiError(f"queue: cannot open the lock file {LOCK_REL}. Nothing was changed.") from None
+        raise UmwayiError("queue: the root folder cannot be opened to lock queue.md. Nothing was changed.") from None
     try:
         deadline = time.monotonic() + LOCK_WAIT_SECONDS
         while True:
