@@ -12,6 +12,12 @@ The owner asked (2026-12-11, plan part B, queue row Q-0080) for a panel of three
 - `deploy/shadow.py`: shadow mode. The owner runs it later with real helpers; the judges vote and nothing is merged.
 - `tests/test_panel.py`: made up judge answers only. No real helper was run.
 
+### Who is on the panel
+
+Three agents of the root's `agents.yaml`, one each of Claude Code, Muse Code and OpenCode (the platforms `claude-code`, `muse` and `opencode`), never two of one (owner, 2026-12-12). Three agents of one helper share that helper's blind spots, so two of them agreeing says little. Every step checks this before any judge is asked (`shadow.panel_problem`): with three Claude Code agents, two of one helper, a Kiro agent or a name that `agents.yaml` does not have, nobody votes, nothing merges, and the driver says `the panel does nothing (not_three_platforms)`.
+
+To have a panel, `agents.yaml` (the owner's file) needs one agent of each: a `platform: muse` agent (`command: muse`) and a `platform: opencode` agent (`command: opencode`, with its `provider` and `model`) beside a Claude Code one. `agents.example.yaml` shows the OpenCode entry, and `umwayi agent check NAME` says whether each can be gated.
+
 ### The protocol
 
 1. **The draw.** `panel.draw(seed, three names, task)` gives one builder and two judges. The same seed gives the same roles, the order of the names changes nothing, and the builder is never a judge. `panel.role_entry` is the logbook entry (source `umwayi panel`) with the seed, the builder and the judges, written before the task starts.
@@ -62,7 +68,7 @@ A pull request that goes to the owner for a reason outside the vote (the never l
 
 ### Not built, not proven
 
-- **No real judge run.** OpenCode has no `agent run` that was verified, Muse's gate was not confirmed, and a read only judge run of any of the three is not proven.
+- **No real judge run.** A read only judge run of Claude Code, Muse Code or OpenCode is not proven. Muse's gate file format is an assumption that was never checked against a real Muse, and an OpenCode run through umwayi was never verified on the owner's computer. Until `agents.yaml` has a Muse agent and an OpenCode agent that pass `agent check`, there is no panel at all.
 - **The merge step never ran against GitHub.** No Yes rule for `goal_merge` exists, so it cannot merge today.
 - **Shadow mode runs by itself for a project that names a panel** (`"panel": [A, B, C]` in the projects file): after a slice, the driver has the two agents that did not build a pull request judge it, at most three pull requests a slice, and writes the row to `panel-shadow.jsonl` in the project's home. It never merges. A project that also says `"panel_merges": true` has the driver ask the merge step for one judged pull request after a slice; the step still needs every condition above, so with no Yes rule of the owner it merges nothing. Two rejects then start one fix try of the task (`fix_after_reject`), as the loop starts a CI fix try. `draw` prints the `goal approve` line with the drawn builder and tester for a person to run.
 - **The panel's approve and answer never ran with a real judge.** No Yes rule for `panel_approve` or `panel_answer` exists, and no row is settled, so today the panel only votes.

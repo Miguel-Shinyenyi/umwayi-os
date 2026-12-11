@@ -7,6 +7,9 @@ lines the push would add are read (`git diff` or, for a new branch, the commits 
 looked through for the words of the blocklist. One hit refuses the whole push (exit 1, as git expects), and the message
 gives a count: never the word, the line or the file, because the message goes into logs.
 
+umwayi's own pushes run with git's hooks switched off, so they are checked by `umwayi/blocklist.py` inside the push
+itself. This hook is for a push that a person makes by hand in the project's clone.
+
 The blocklist is the owner's: names that must never appear in public work (an employer, a client, a person). It is read
 from the environment variable UMWAYI_BLOCKLIST, one entry per line, set from a Modal Secret; it is never written to the
 repo, printed or logged. A hackathon project with no blocklist is refused: closed. The self project is scanned when a

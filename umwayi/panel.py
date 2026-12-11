@@ -41,6 +41,7 @@ CODES = ("tests_missing", "tests_fail", "scope", "wrong_behaviour", "unsafe", "d
 CLASSES = ("docs", "tests", "code")
 VOTE_CLASSES = CLASSES + ("plan", "answer")  # shadow rows are also kept for the votes on a plan and on an answer
 ANSWER_REASONS = ("busy", "stale")  # the reasons of a task that needs the owner which the panel may answer: a retry
+PANEL_PLATFORMS = ("claude-code", "muse", "opencode")  # the owner, 2026-12-12: one agent of each, never two of one
 SHADOW_NEEDED = 20
 VETO_MINUTES = 30
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
@@ -90,6 +91,16 @@ def draw(seed: str, names, key: str = "") -> Roles:
         raise PanelError("the panel needs three different agent names")
     order = sorted(names, key=lambda n: hashlib.sha256(f"{seed}|{key}|{n}".encode()).hexdigest())
     return Roles(order[0], (order[1], order[2]))
+
+
+def platforms_problem(platforms) -> str | None:
+    """`not_three_platforms` unless the three agents are one each of Claude Code, Muse Code and OpenCode. Three agents of
+    one helper share that helper's blind spots, so two of them agreeing says little: such a panel is no panel."""
+    try:
+        got = sorted(platforms)
+    except TypeError:
+        return "not_three_platforms"
+    return None if got == sorted(PANEL_PLATFORMS) else "not_three_platforms"
 
 
 def roles_problem(roles: Roles) -> str | None:

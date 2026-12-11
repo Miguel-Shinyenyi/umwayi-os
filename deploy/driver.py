@@ -156,6 +156,7 @@ class Driver:
         supervisor, so two loops never build the same task). A child that asks to be started again is, while nothing
         asked for a drain. (the worst exit code, the fixed word of why it was drained or cut or None, restarts)."""
         env = dict(self.environ, PYTHONPATH=TOOL, PYTHONDONTWRITEBYTECODE="1")
+        env["UMWAYI_PROJECT_KIND"] = self.p.kind  # umwayi/blocklist.py: a hackathon project with no blocklist pushes nothing
         kids = [self._start(env) for _ in range(getattr(self.p, "loops", 1))]
         codes, why, tick = [], None, 0
         try:
@@ -225,7 +226,7 @@ class Driver:
         it approves a plan or answers a retry, and only with 20 matching rows of that kind and the owner's Yes rule
         (`panel_approve`, `panel_answer`). Without them it only votes. A failure here never changes how the slice
         ended. Returns how many votes were taken."""
-        if len(getattr(self.p, "panel", ())) != 3 or self.stop_asked() or self.over_cap():
+        if len(getattr(self.p, "panel", ())) != 3 or self.stop_asked() or self.over_cap() or not self.panel_ok():
             return 0
         done = 0
         try:
@@ -255,12 +256,20 @@ class Driver:
             self.out(f"Project {self.p.id}: the panel could not vote on what waits.")
         return done
 
+    def panel_ok(self) -> bool:
+        """True when the project's panel is one agent each of Claude Code, Muse Code and OpenCode in the root's agents.yaml.
+        Otherwise one line says so and the panel does nothing: three agents of one helper are no panel."""
+        word = shadow.panel_problem(self.root, self.p.panel)
+        if word:
+            self.out(f"Project {self.p.id}: the panel does nothing ({word}). {shadow.PANEL_TEXT}")
+        return word is None
+
     def merge_judged(self, merge=None) -> int:
         """For a project whose file says `panel_merges`: ask the panel's merge step for each open pull request that has a
         shadow row. The step itself decides, and merges only with 20 matching rows of the class, the owner's Yes rule for
         `goal_merge` and no veto; two rejects start one fix try. One pull request after a slice, because the veto window
         is waited for. A failure here never changes how the slice ended. Returns how many were asked."""
-        if not getattr(self.p, "panel_merges", False) or len(self.p.panel) != 3 or self.stop_asked():
+        if not getattr(self.p, "panel_merges", False) or len(self.p.panel) != 3 or self.stop_asked() or not self.panel_ok():
             return 0
         try:
             from deploy import panelstep
@@ -284,7 +293,7 @@ class Driver:
         """Shadow mode by itself: when the project names a panel, each pull request that umwayi opened and that has no row
         yet is judged by the two agents that did not build it, at most MAX_JUDGED after a slice. Nothing is merged, and a
         failure here never changes how the slice ended. Returns how many were judged."""
-        if len(getattr(self.p, "panel", ())) != 3 or self.stop_asked() or self.over_cap():
+        if len(getattr(self.p, "panel", ())) != 3 or self.stop_asked() or self.over_cap() or not self.panel_ok():
             return 0
         done = 0
         try:

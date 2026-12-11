@@ -267,20 +267,26 @@ class _Done(Exception):
 STDERR_KEPT = 2000  # bytes of a child's error output that are kept for the owner's why file (Q-0189)
 
 
-def _spawn(argv, cwd, environ, stderr=None):
+def _spawn(argv, cwd, environ, stderr=subprocess.DEVNULL):
     """The one place a child is started (W9.R7.9): an argument list, no shell, a pipe for the prompt and for the
-    output, its own process group. `argv` is built by `child_argv` or is the fixed list of a repo tool or test run.
-    Its error output goes to a file with no name that only this process holds; `stderr_tail` reads its end afterwards."""
-    import tempfile
-    keep = None
-    if stderr is None:
-        try:
-            keep = tempfile.TemporaryFile()
-            stderr = keep
-        except OSError:
-            stderr = subprocess.DEVNULL
-    proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
+    output, its own process group. `argv` is built by `child_argv` or is the fixed list of a repo tool or test run."""
+    return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
                             start_new_session=True, cwd=str(cwd), env=environ, shell=False, close_fds=True)
+
+
+def _spawn_helper(argv, cwd, environ):
+    """`_spawn` for an AI helper's `agent run` (Q-0189): its error output goes to a file with no name that only this
+    process holds. `stderr_tail` reads its end and closes it when the child has ended."""
+    import tempfile
+    try:
+        keep = tempfile.TemporaryFile()
+    except OSError:
+        return _spawn(argv, cwd, environ)
+    try:
+        proc = _spawn(argv, cwd, environ, stderr=keep)
+    except BaseException:
+        keep.close()
+        raise
     proc.umwayi_stderr = keep
     return proc
 
@@ -446,7 +452,7 @@ class Env:
     clock: object = time.time
     mono: object = time.monotonic
     sleep: object = time.sleep
-    spawn: object = _spawn
+    spawn: object = _spawn_helper
     gate: object = _gate
     nonce: object = lambda: secrets.token_hex(8)  # noqa: E731
     environ: object = None

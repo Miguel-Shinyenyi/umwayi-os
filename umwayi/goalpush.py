@@ -510,7 +510,15 @@ def push(root, goal: str, task: str, repo: str, *, when: str) -> str:
 
 
 def _push_logged(root, when: str, goal: str, task: str, argv: list) -> str:
-    """Run the one push between its two entries: `pushed`, `failed`, `kill`, `unlogged` or `unrecorded`."""
+    """Run the one push between its two entries: `pushed`, `failed`, `kill`, `unlogged` or `unrecorded`. Before it, the
+    owner's blocklist (G-0256, umwayi/blocklist.py): `blocklist`, `blocklist_missing` or `blocklist_unread` push nothing."""
+    from umwayi import blocklist
+    tip = argv[-1].split(":", 1)[0] if argv else ""
+    word, found = blocklist.refusal(gg.real_root(root), tip, lambda a: gg._spawn(a))
+    if word is not None:
+        _log(root, when, goal, task, "push refused by the blocklist check",
+             f"Pushes run: 0. Entries of the blocklist found: {found}. Word: {word}.", "Nothing was pushed.")
+        return word
     if not _log(root, when, goal, task, "push attempt starts", "Branches to push: 1.", "No push has run yet."):
         return "unlogged"
     ran, done, stopped = 0, 0, False

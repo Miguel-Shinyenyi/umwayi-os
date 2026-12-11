@@ -6,7 +6,7 @@ from pathlib import Path
 
 from deploy import panelstep, shadow
 from tests.goal import runsupport as rs
-from tests.test_panel import NAMES, SEED, line
+from tests.test_panel import NAMES, SEED, fake_platforms, line
 from umwayi import kill, logbook, panel
 
 HEAD = "a" * 40
@@ -22,6 +22,10 @@ class Case(rs.RunCase):
         self.answers = {}
         self.shadow = self.root.parent / "panel-shadow.jsonl"
         self.on_nap = None
+        from unittest import mock
+        p = mock.patch.object(shadow, "platforms_of", fake_platforms)
+        p.start()
+        self.addCleanup(p.stop)
 
     def allow(self, action="goal_merge", cls="docs"):
         more = f"      class: {cls}\n" if cls else ""
@@ -152,6 +156,20 @@ class MergeTests(Case):
             result, word = self.merge()
             self.assertEqual((result, self.merges, self.asked), ("not_merged", [], []), path)
             self.assertIsNotNone(word)
+
+    def test_a_panel_of_one_helper_merges_nothing_and_asks_no_judge(self):
+        self.ready()
+        names = ["claude-code", "claude-two", "claude-three"]
+        got = panelstep.merge(self.root, 7, "claude-code", names, "G-0001", "T-01", shadow_file=self.shadow, run=self.judge,
+                              gh=lambda r, n: self.facts, head_of=lambda r, n: HEAD, out=self.said.append,
+                              do_merge=lambda r, n, h: self.merges.append(1) or True, seed=SEED)
+        self.assertEqual((got, self.merges, self.asked), (("not_merged", "not_three_platforms"), [], []))
+        for step in (lambda: panelstep.plan(self.root, "G-0001", "claude-code", names, run=self.judge, out=self.said.append),
+                     lambda: panelstep.answer(self.root, "G-0001", "T-01", "claude-code", names, run=self.judge, out=self.said.append),
+                     lambda: panelstep.draw(self.root, "G-0001", "T-01", names, SEED, when=self.when, out=self.said.append)):
+            with self.assertRaises(panel.PanelError):
+                step()
+        self.assertEqual(self.asked, [])
 
     def test_the_merge_command_is_in_one_place_and_names_the_head(self):
         src = Path(panelstep.__file__).read_text(encoding="utf-8")

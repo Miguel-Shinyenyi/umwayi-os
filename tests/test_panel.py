@@ -10,11 +10,18 @@ from tests.goal import runsupport as rs
 from umwayi import panel, rules, watched
 
 NAMES = ["claude-code", "muse-code", "opencode"]
+REAL_PLATFORMS = shadow.platforms_of
 SEED = "ab" * 16
 N1, N2 = "1" * 16, "2" * 16
 OK = panel.Verdict("accept", ("ok",), "fine")
 NO = panel.Verdict("reject", ("tests_missing",), "no test")
 GOOD = {"ci_green": True, "mergeable": True, "checks_passed": True, "chain_whole": True}
+
+
+def fake_platforms(root, names):
+    """A stand-in for the root's agents.yaml: the platform is read from the start of the name."""
+    table = (("claude", "claude-code"), ("muse", "muse"), ("opencode", "opencode"), ("kiro", "kiro"))
+    return [next((p for start, p in table if str(n).startswith(start)), None) for n in names]
 
 
 def line(nonce, verdict="accept", codes=("ok",), text="fine"):
@@ -147,6 +154,10 @@ class ShadowTests(unittest.TestCase):
         self.asked, self.said, self.posts = [], [], []
         self.answers = {}
         self.facts = {"paths": ["docs/a.md"], "merged": True, "mergeable": True, "ci_green": True}
+        from unittest import mock
+        p = mock.patch.object(shadow, "platforms_of", fake_platforms)
+        p.start()
+        self.addCleanup(p.stop)
 
     def run_judge(self, root, agent, prompt):
         nonce = prompt.rsplit("Nonce: ", 1)[1].strip()
@@ -222,6 +233,31 @@ class ShadowTests(unittest.TestCase):
                                      gh=lambda r, n: self.facts), 0)
         self.assertEqual(shadow.main(["replay", self.tmp.name, "x", "41", "--builder", NAMES[0], "--panel", *NAMES],
                                      out=self.said.append), 64)
+
+    def test_three_agents_of_one_helper_or_two_of_one_are_no_panel_and_nobody_is_asked(self):
+        """The owner, 2026-12-12: the panel is one agent each of Claude Code, Muse Code and OpenCode, never two of one."""
+        for names in (["claude-a", "claude-b", "claude-c"], ["claude-a", "claude-b", "muse-code"],
+                      ["claude-a", "muse-code", "kiro-test"], ["claude-a", "muse-code", "someone"],
+                      ["claude-a", "muse-code"], ["claude-a", "claude-a", "muse-code"]):
+            self.assertIsNotNone(shadow.panel_problem(self.tmp.name, names), names)
+            if len(names) == 3 and len(set(names)) == 3:
+                with self.assertRaises(panel.PanelError):
+                    shadow.judge(self.tmp.name, 7, names[0], names, self.file, SEED, run=self.run_judge,
+                                 gh=lambda root, n: self.facts, out=self.said.append)
+                with self.assertRaises(panel.PanelError):
+                    shadow.replay(self.tmp.name, 1, 2, names[0], names, self.file, run=self.run_judge,
+                                  gh=lambda root, n: self.facts, out=self.said.append)
+        self.assertEqual(self.asked, [])
+        self.assertIsNone(shadow.panel_problem(self.tmp.name, NAMES))
+        self.assertIsNone(panel.platforms_problem(["opencode", "muse", "claude-code"]))
+        for bad in (["claude-code"] * 3, ["claude-code", "muse", "kiro"], ["claude-code", "muse", None], None, []):
+            self.assertEqual(panel.platforms_problem(bad), "not_three_platforms")
+
+    def test_the_platform_of_a_name_is_read_from_the_roots_agents_file(self):
+        from unittest import mock
+        with mock.patch.object(shadow, "platforms_of", shadow.platforms_of.__wrapped__ if hasattr(shadow.platforms_of, "__wrapped__") else REAL_PLATFORMS):
+            self.assertEqual(shadow.platforms_of(self.tmp.name, ["a", "b"]), [None, None])  # no agents.yaml: no platform
+            self.assertEqual(shadow.panel_problem(self.tmp.name, NAMES), "not_three_platforms")
 
     def test_the_commands(self):
         self.assertEqual(shadow.main(["report", str(self.file)], out=self.said.append), 0)

@@ -35,14 +35,14 @@ class WhyTests(rs.RunCase):
         import sys
         from umwayi import goalrun as gr
         code = "import sys; sys.stderr.write('first\\n' + 'x' * 5000 + '\\nwhy it broke\\nlast line\\n'); sys.exit(3)"
-        proc = gr._spawn([sys.executable, "-c", code], self.root, None)
+        proc = gr._spawn_helper([sys.executable, "-c", code], self.root, None)
         proc.communicate()
         tail = gr.stderr_tail(proc)
         self.assertEqual(tail[-2:], ["why it broke", "last line"])
         self.assertNotIn("first", tail)  # only the end is kept
         self.assertLessEqual(sum(len(t) for t in tail), gr.STDERR_KEPT)
         self.assertEqual(gr.stderr_tail(proc), [])  # read once, then the file is gone
-        quiet = gr._spawn([sys.executable, "-c", "pass"], self.root, None)
+        quiet = gr._spawn_helper([sys.executable, "-c", "pass"], self.root, None)
         quiet.communicate()
         self.assertEqual(gr.stderr_tail(quiet), [])
 
@@ -55,7 +55,7 @@ class WhyTests(rs.RunCase):
         def spawn(children, argv, cwd, environ):
             real(children, argv, cwd, environ).kill()  # the ledger entries of the double; its own process is not used
             code = "import sys; sys.stdin.read(); sys.stderr.write('the helper could not sign in\\n'); sys.exit(2)"
-            return gr._spawn([sys.executable, "-c", code], cwd, None)
+            return gr._spawn_helper([sys.executable, "-c", code], cwd, None)
 
         from unittest import mock
         with mock.patch.object(rs.ChildDouble, "spawn", spawn):

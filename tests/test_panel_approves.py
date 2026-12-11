@@ -8,7 +8,7 @@ import unittest
 
 from deploy import panelstep, shadow
 from tests.goal import cmdsupport as cs
-from tests.test_panel import NAMES, SEED, line
+from tests.test_panel import NAMES, SEED, fake_platforms, line
 from umwayi import goal as gl
 from umwayi import goalstate as gs
 from umwayi import panel
@@ -22,9 +22,10 @@ class Case(cs.CmdCase):
         self.shadow = self.root.parent / "panel-shadow.jsonl"
         self.answers = {}
         from unittest import mock
-        p = mock.patch.object(panelstep, "_panel_ctx", lambda root, out, action: self.as_panel(action))  # the test's clock and gate
-        p.start()
-        self.addCleanup(p.stop)
+        for p in (mock.patch.object(panelstep, "_panel_ctx", lambda root, out, action: self.as_panel(action)),  # the test's clock and gate
+                  mock.patch.object(shadow, "platforms_of", fake_platforms)):
+            p.start()
+            self.addCleanup(p.stop)
 
     def allow(self, action):
         with open(self.root / "rules.yaml", "a", encoding="utf-8") as f:

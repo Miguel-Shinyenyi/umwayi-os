@@ -185,6 +185,48 @@ class PlantedFaultTests(Case):
                 goalbranch.push_argv("/x", "a" * 40, bad)
 
 
+class BlocklistTests(Case):
+    """G-0256 T-06: umwayi pushes with git's hooks off, so the blocklist is checked inside the one function that pushes."""
+
+    def test_a_push_that_holds_a_listed_name_is_refused_with_a_count_and_never_the_name(self):
+        import os
+        self.build("T-01")
+        with mock.patch.dict(os.environ, {"UMWAYI_BLOCKLIST": "Zentrobank\npiece1\n"}):
+            self.assertEqual(self.publish()[0], "blocklist")
+        self.assertIsNone(self.remote())
+        self.assertEqual(self.github.creates, [])
+        text = self.logbook_text()
+        self.assertIn("push refused by the blocklist check", text)
+        self.assertIn("Entries of the blocklist found: 1.", text)
+        self.assertNotIn("zentrobank", (text + "\n".join(self.out)).lower())
+        self.assertNotIn("piece1\n", text.split("push refused by the blocklist check")[1][:300])
+
+    def test_a_clean_push_goes_and_a_hackathon_project_with_no_blocklist_pushes_nothing(self):
+        import os
+        self.build("T-01")
+        with mock.patch.dict(os.environ, {"UMWAYI_PROJECT_KIND": "hackathon"}):
+            os.environ.pop("UMWAYI_BLOCKLIST", None)
+            self.assertEqual(self.publish()[0], "blocklist_missing")
+        self.assertIsNone(self.remote())
+        with mock.patch.dict(os.environ, {"UMWAYI_BLOCKLIST": "Zentrobank", "UMWAYI_PROJECT_KIND": "hackathon"}):
+            self.assertEqual(self.publish()[0], "pushed")
+        self.assertIsNotNone(self.remote())
+
+    def test_the_task_push_of_goal_publish_is_checked_too(self):
+        import os
+        self.build("T-01")
+        with mock.patch.dict(os.environ, {"UMWAYI_BLOCKLIST": "piece1"}):
+            self.assertEqual(goalpush.push(self.root, self.goal, "T-01", REPO, when=self.when), "blocklist")
+        self.assertIsNone(self.remote("umwayi/g-0001-t-01"))
+
+    def test_the_words_and_what_cannot_be_read(self):
+        from umwayi import blocklist
+        self.assertEqual(blocklist.words({"UMWAYI_BLOCKLIST": " Zentrobank \nab\nzentrobank,Other Client"}), ["zentrobank", "other client"])
+        self.assertEqual(blocklist.refusal("/x", "not-a-tip", None, {"UMWAYI_BLOCKLIST": "zentrobank"}), ("blocklist_unread", 0))
+        self.assertEqual(blocklist.refusal("/x", "a" * 40, lambda a: (1, b""), {"UMWAYI_BLOCKLIST": "zentrobank"}), ("blocklist_unread", 0))
+        self.assertEqual(blocklist.refusal("/x", "a" * 40, None, {}), (None, 0))
+
+
 class LoopTests(Case):
     def test_the_loop_publishes_the_goal_and_waits_for_another_goals_pull_request(self):
         self.build("T-01")

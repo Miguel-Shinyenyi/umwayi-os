@@ -58,6 +58,8 @@ def _gh_merge(root: str, number: int, head: str) -> bool:
 def draw(root, goal: str, task: str, names, seed=None, when=None, out=print) -> panel.Roles:
     """Draw the roles of one task and write the role entry before anything starts."""
     seed = seed or secrets.token_hex(16)
+    if shadow.panel_problem(root, names):
+        raise panel.PanelError(shadow.PANEL_TEXT)
     roles = panel.draw(seed, names, f"{goal} {task}")
     logbook.append(Path(root), panel.role_entry(when or time.strftime("%Y-%m-%d", time.gmtime()), goal, task, seed, roles))
     out(f"Panel roles for goal {goal} task {task}: builder {roles.builder}; judges {roles.judges[0]} and {roles.judges[1]}. "
@@ -122,9 +124,9 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     if never:
         return stop(never, tell=True)
     try:
-        roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"pr {number}")
+        roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"pr {number}", root=root)
     except panel.PanelError:
-        return stop("not_three_agents", tell=True)
+        return stop(shadow.panel_problem(root, names) or "not_three_agents", tell=True)
     first, second, round_n = shadow.vote(root, number, roles, run)
     conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
                   "chain_whole": review.chain(root)[0]}
@@ -249,7 +251,7 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
     plan names no file of the never list, shadow mode has 20 matching plan rows, and the owner's rules answer Yes to
     `panel_approve` (asked by `goal approve` itself). `builder` is the agent that is not to judge: the plan's guide."""
     when = when or time.strftime("%Y-%m-%d", time.gmtime())
-    roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"plan {goal}")
+    roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"plan {goal}", root=root)
     first, second, round_n = _vote_text(root, f"the plan of goal {goal}",
                                         f"Read the plan with: umwayi goal show {goal}. Accept only when each task is small, has "
                                         "a check that can fail, names its files, and no task touches a file only the owner "
@@ -308,7 +310,7 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     Yes of the owner's rules to `panel_answer`. Any other reason (a rule, a budget, a guard file, a config, the fix
     cap) always goes to the owner."""
     when = when or time.strftime("%Y-%m-%d", time.gmtime())
-    roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}")
+    roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}", root=root)
     first, second, round_n = _vote_text(root, f"goal {goal} task {task}, which waits for an answer",
                                         f"Read it with: umwayi goal report {goal}. Accept means the answer yes is safe and "
                                         "inside the task; reject means no. Reject anything about rules, budgets, secrets, "

@@ -78,9 +78,40 @@ def _gh(root: str, number: int) -> dict | None:
             "ci_green": bool(checks) and all(c.get("conclusion") in ("SUCCESS", "SKIPPED", "NEUTRAL") for c in checks)}
 
 
-def judges_for(builder: str, names, seed: str, key: str) -> panel.Roles:
-    """The roles when the builder is already known (a pull request that exists): the two other names, in drawn order."""
+def platforms_of(root, names) -> list:
+    """The platform of each agent name, read from the root's agents.yaml. A name that is not there is None."""
+    from umwayi import agents
+    try:
+        loaded = agents.load(Path(root))
+    except Exception:  # noqa: BLE001  an agents file that cannot be read names no platform
+        return [None for _ in names]
+    out = []
+    for name in names:
+        try:
+            out.append(agents.find(loaded, name).platform)
+        except Exception:  # noqa: BLE001
+            out.append(None)
+    return out
+
+
+def panel_problem(root, names) -> str | None:
+    """The fixed word of why these three names are no panel, or None: three different agents of the root's agents.yaml,
+    one each of Claude Code, Muse Code and OpenCode."""
+    names = list(names or ())
+    if len(names) != 3 or len(set(names)) != 3:
+        return "not_three_agents"
+    return panel.platforms_problem(platforms_of(root, names))
+
+
+PANEL_TEXT = "The panel is three agents of agents.yaml, one each of Claude Code, Muse Code and OpenCode."
+
+
+def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Roles:
+    """The roles when the builder is already known (a pull request that exists): the two other names, in drawn order.
+    With `root`, the three names must be a real panel (`panel_problem`), or nobody judges."""
     names = list(names)
+    if root is not None and panel_problem(root, names):
+        raise panel.PanelError(PANEL_TEXT)
     if builder not in names:
         raise panel.PanelError("the builder is one of the three names")
     drawn = panel.draw(seed, names, key)
@@ -109,7 +140,7 @@ def judge(root: str, number: int, builder: str, names, file=RESULTS, seed=None, 
         out(f"No: pull request #{number} could not be read. Nothing was judged.")
         return None
     seed = seed or secrets.token_hex(16)
-    roles = judges_for(builder, names, seed, f"pr {number}")
+    roles = judges_for(builder, names, seed, f"pr {number}", root=root)
     first, second, round_n = vote(root, number, roles, run)
     conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
                   "chain_whole": True}
@@ -135,6 +166,8 @@ def replay(root: str, first: int, last: int, builder: str, names, file=RESULTS, 
     from umwayi import kill
     if not (isinstance(first, int) and isinstance(last, int) and 1 <= first <= last and last - first < MAX_REPLAY):
         raise panel.PanelError(f"a replay is a range of at most {MAX_REPLAY} pull request numbers")
+    if panel_problem(root, names):
+        raise panel.PanelError(PANEL_TEXT)
     stopped = stopped or (lambda: kill.stopped(kill.state(Path(root))))
     seen = {r.get("pr") for r in read_rows(file)}
     judged = passed = 0
