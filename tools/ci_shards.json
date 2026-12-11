@@ -484,6 +484,10 @@
    "seconds": 1.7,
    "shard": 3
   },
+  "tests/goal/test_loop_keeps_ready.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/goal/test_loop_one_waiting.py": {
    "seconds": 19.5,
    "shard": 1

@@ -23,6 +23,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
 | 2026-12-11 | 363 | goal start holds goal.plan.lock for the planning run in place of the run lock, and the goal lock only for each record write | tests.goal.test_plan_lock, 12 tests pass |
+| 2026-12-11 | 362 | goal loop runs goal next once when under two approved tasks wait to build and no plan waits, and never approves | tests.goal.test_loop_keeps_ready, 15 passed |
 | 2026-12-11 | 361 | the goal supervisor gives each child a run id (new option `agent run --run-id`); the budget reservation and the `agent run` and `umwayi check` entries name it, and the readers of blocked calls, counts, unchecked calls, a lost broker and a started helper leave out only another run's entries. Spend counts the child's own run, by the owner's change of W9.R15.2. Helpers still take turns on the run lock. | tests.test_run_id |
 | 2026-12-11 | 360 | The goal loop says once for each cause and head why its CI step or main merge step leaves a pull request | tests.goal.test_loop_says_why, test_goal_ci, test_goal_loop_repair, test_goal_loop_conflict |
 | 2026-12-11 | 359 | goal loop starts the next queued task while at most one finished task waits to be published, and none while two or more wait | python3 -B -m unittest tests.goal.test_loop_one_waiting tests.goal.test_goal_loop tests.goal.test_goal_loop_all, 49 passed |
