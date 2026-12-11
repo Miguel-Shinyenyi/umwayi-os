@@ -2462,7 +2462,7 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 - Which task is running is read once, when the locks are taken. The run lock is not held after that, so another run can start while the publish goes on.
 - A publish that merges main runs the merge tool, which fetches `origin/main` in the same repository as the running task. If the two fetches collide, the loop does not try that tip again, or the running task can stop as `needs owner (stale)`. This is not tested.
 
-### 391. The why is kept for results of the tester and the guide only
+### 392. The why is kept for results of the tester and the guide only
 
 - A builder or helper that exits with an error, a scope failure, a merge tool or a git or GitHub call still keeps only a fixed word. Its output is not kept.
 - The why file holds a helper's own words. Redaction is a pattern filter and can miss a secret.
@@ -2689,3 +2689,9 @@ Cases that `helper_started` reads wrongly today, found by reading the code, not 
 ### 385. Files changed also counts what a merge of main brought into the task branch
 
 The `Files changed:` line of `goal report` compares the base of the task with the tip of its branch. When main moved after the task started and was merged into the branch, the files that only main changed are counted too. So the number can be larger than the work of the builder.
+
+## Known-limits numbers in a main merge
+
+### 391. A taken number is repaired only after the merge tool fails with exit 2
+
+`goalpush.merge_open` renumbers the task's own known-limits part only when the merge tool exits 2. When the tool exits 3 and the add-only conflict step finishes the merge, no docs build runs, so a repeated number can be pushed. `goal publish` does not renumber either. A number that leaves a gap, but is not taken, is not changed. A repeated number in a part of another task is left for the owner.

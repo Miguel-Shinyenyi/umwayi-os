@@ -23,6 +23,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
 | 2026-12-11 | 355 | A failed task says why. The tester and guide lines are kept in an owner only why file, a failed task gets a queue row with its cause, and a fix try is told why when no check failed. | tests/goal/test_goal_why.py new; test_queue_gap counts its gap rows apart from the new failed row. |
+| 2026-12-11 | 354 | goal loop's main merge gives the task's own known-limits part the next free number when its number is taken, then merges again | python3 -m unittest tests.test_goalpush_limit_number, 5 tests |
 | 2026-12-11 | 353 | The shard assignment moves files only when the heaviest shard holds more than 1.12 times the mean, so a change no longer moves about 150 entries it never touched. | tests/test_ci_shards.py, two new cases; the pin on the exact balance is replaced by the limit. |
 | 2026-12-11 | 352 | goal loop publishes a passed fix try under goal.repair.lock, also beside a builder in another worktree | tests.test_publish_repair_lock, 11 passed |
 | 2026-12-11 | 351 | A planning run removes its worktree as soon as the plan is recorded, and a pull request from outside no longer holds the publish slot of umwayi-os. | tests/goal/test_pr_slot.py new; test_goalrun and test_cli changed for the earlier removal. |
