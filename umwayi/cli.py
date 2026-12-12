@@ -234,7 +234,10 @@ def build_parser() -> argparse.ArgumentParser:
     qc = qsub.add_parser("close", help="close a row")
     qc.add_argument("id", help="row id, for example Q-0001")
     qm = qsub.add_parser("migrate", help="convert an old six column queue.md to the current layout (once)")
-    for sp in (qa, qn, qc, qm):
+    qf = qsub.add_parser("first", help="put an open task row first, so it is planned before the older rows")
+    qf.add_argument("id", help="row id, for example Q-0001")
+    qf.add_argument("--undo", action="store_true", help="take the row out of the rows put first")
+    for sp in (qa, qn, qc, qm, qf):
         sp.add_argument("--date", type=_date_arg, help="date YYYY-MM-DD (default: today, from the system clock)")
 
     pr = sub.add_parser("pr", help="pull request commands (G7): the queue of built branches, read only")
@@ -889,6 +892,9 @@ def _cmd_queue(args, out) -> int:
     elif cmd == "close":
         row = taskqueue.close(root, args.id, when)
         out.write(f"Closed {row.id}\n")
+    elif cmd == "first":
+        row = taskqueue.put_first(root, args.id, when, undo=args.undo)
+        out.write(f"{row.id} is {'back in its place by age' if args.undo else 'first in the queue'}: {row.title}\n")
     else:
         count = taskqueue.migrate(root, when)
         out.write(f"Migrated queue.md: {count} rows now have an answer column\n")

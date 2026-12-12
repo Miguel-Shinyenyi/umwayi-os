@@ -80,6 +80,16 @@
           "help": "convert an old six column queue.md to the current layout (once)",
           "line": "convert an old six column queue.md to the current layout (once)",
           "children": []
+        },
+        {
+          "name": "first",
+          "path": [
+            "queue",
+            "first"
+          ],
+          "help": "put an open task row first, so it is planned before the older rows",
+          "line": "put an open task row first, so it is planned before the older rows",
+          "children": []
         }
       ]
     },

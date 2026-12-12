@@ -320,6 +320,7 @@
   "tests/test_ptysupport.py": [],
   "tests/test_publish_repair_lock.py": ["umwayi.json"],
   "tests/test_queue.py": [],
+  "tests/test_queue_first.py": [],
   "tests/test_quickstart.py": ["README.md", "docs", "rules.yaml"],
   "tests/test_reopen.py": ["adapters", "rules.yaml"],
   "tests/test_routing.py": [".github", ".kiro", "docs", "jobs.yaml", "schedule.example.yaml", "workflows"],

@@ -454,16 +454,65 @@ def oldest_open_task(root: Path) -> Row | None:
     if not path.exists() and not path.is_symlink():
         return None
     rows = [r for r in parse(_read(path)).rows if r.status == "open" and r.kind == "task"]
-    return min(rows, key=lambda r: _id_number(r.id), default=None)
+    return min(rows, key=_order(root), default=None)
+
+
+FIRST_FILE = ".umwayi/queue-first.json"  # row ids the owner put first, the newest choice first
+MAX_FIRST = 20
+
+
+def first_ids(root: Path) -> list:
+    """The row ids put first (`queue first`), in the order they are taken. Unreadable or missing: none, so the queue is
+    oldest first as before."""
+    import json
+    try:
+        ids = json.loads((Path(root) / FIRST_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [i for i in ids if isinstance(i, str) and _ID.fullmatch(i)][:MAX_FIRST] if isinstance(ids, list) else []
+
+
+def _order(root: Path):
+    """The sort key of open task rows: the rows put first, in their order, then the rest oldest first."""
+    first = {i: n for n, i in enumerate(first_ids(root))}
+    return lambda r: (0, first[r.id]) if r.id in first else (1, _id_number(r.id))
+
+
+@_one_writer
+def put_first(root: Path, row_id: str, when: str, undo: bool = False) -> Row:
+    """Put an open task row first, so `goal next` plans from it before the older rows (the owner, 2026-12-12: the owner
+    says what matters most). The newest choice comes first; at most MAX_FIRST rows are kept. With `undo` the row goes
+    back to its place by age. queue.md itself is not changed: the order is a small file of the root, and one logbook
+    entry says what was done. A row that is not an open task is refused (64)."""
+    import json
+    when = _require_date(when)
+    row = next((r for r in parse(_read(_queue_path(root))).rows if r.id == row_id), None)
+    if row is None:
+        raise UsageError(f"{row_id} is not in queue.md")
+    if not undo and (row.status != "open" or row.kind != "task"):
+        raise UsageError(f"{row_id} is not an open task row, so it cannot be put first")
+    ids = [i for i in first_ids(root) if i != row_id]
+    if not undo:
+        ids.insert(0, row_id)
+    path = Path(root) / FIRST_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(path, json.dumps(ids[:MAX_FIRST]).encode("utf-8"))
+    logbook.append(root, logbook.Entry(
+        date=when, source="umwayi queue first",
+        added=f"{row_id} was {'taken out of the rows put first' if undo else 'put first in the queue'}: {row.title}",
+        checked=f"{row_id} is in queue.md" + ("" if undo else " and is an open task row"),
+        not_done="queue.md was not changed. Nothing was planned or started."))
+    return row
 
 
 def open_tasks(root: Path) -> list:
-    """The open task rows, oldest first (the lowest Q id first). A missing queue.md has none."""
+    """The open task rows in the order they are planned: the rows the owner put first (`put_first`), then the rest oldest
+    first (the lowest Q id first). A missing queue.md has none."""
     path = _queue_path(root)
     if not path.exists() and not path.is_symlink():
         return []
     rows = [r for r in parse(_read(path)).rows if r.status == "open" and r.kind == "task"]
-    return sorted(rows, key=lambda r: _id_number(r.id))
+    return sorted(rows, key=_order(root))
 
 
 @_one_writer
