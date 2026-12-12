@@ -197,6 +197,19 @@ class NoDuplicateWorkTests(NextCase):
         self.assertEqual(self.rows()["Q-0001"].status, "open")
         self.assertIn("Queue row Q-0001 was planned 2 times with no plan that could be built", "\n".join(self.out))
 
+    def test_a_row_whose_plan_was_stopped_before_approval_is_not_planned_again(self):
+        """Seen 2026-12-12: the judges refused the plan of G-0143, the goal was stopped, and the loop planned the same row
+        again as G-0144 with the same result."""
+        self.queue(row("Q-0001", title="A row whose plan the judges refuse"), row("Q-0002", title="The next work item"))
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 0, self.err)
+        first = gs.list_goals(self.root)[-1]
+        gs.stop_goal(self.root, first, "owner", when=self.when, now=self.clock())
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 0, self.err)
+        self.assertIn("Q-0002", gs.read_goal(self.root, gs.list_goals(self.root)[-1])["text"])
+        self.assertEqual(len(gs.list_goals(self.root)), 2)
+        self.assertIn(f"Queue row Q-0001 had a plan that was stopped before it was approved (goal {first})", "\n".join(self.out))
+        self.assertEqual({r.id: r.status for r in taskqueue.list_rows(self.root) if r.kind == "task"}["Q-0001"], "open")
+
     def test_a_gap_row_that_asks_the_owner_to_decide_is_passed_over_and_stays_open(self):
         """Seen 2026-12-12 in a real slice: 31 of 72 open rows were of this kind and the oldest, the loop planned a fix
         from one twice, and both judges refused each plan as not the goal."""

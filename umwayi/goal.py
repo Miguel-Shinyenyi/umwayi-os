@@ -296,6 +296,8 @@ def _next_row(ctx):
     * a goal of it is merged, or its guide answered `covered` (the repository already does it): the row is closed
       through the queue writer, with the goal named as the reason, and the next row is looked at;
     * a goal of it still waits, is approved or runs: the row is in work and is passed over;
+    * a goal of it had a whole plan that was stopped before any approval (the panel's judges refused it, or the owner
+      stopped it): the row is passed over and one line says so. The same text would give the same plan again;
     * MAX_ROW_PLANS goals of it were refused or stopped: the row is passed over and one line says so. It stays open
       for the owner; it is never planned a third time by itself."""
     planned = _row_goals(ctx)
@@ -314,6 +316,13 @@ def _next_row(ctx):
                 ctx.say(f"Queue row {row.id} is closed: " + (f"goal {done} found it already done." if covered else f"goal {done} is merged."))
             except (UmwayiError, OSError):
                 ctx.say(f"Queue row {row.id} is done (goal {done}) but could not be closed. It is passed over.")
+            continue
+        turned_down = next((name for name, g in goals if g["plan"] is not None and g["stopped"] and not g["approved"]), None)
+        if turned_down is not None:
+            # a whole plan was made from this row and then stopped before any approval: the panel's judges refused it, or
+            # the owner stopped it. The same text gives the same plan again, so the row waits for the owner.
+            ctx.say(f"Queue row {row.id} had a plan that was stopped before it was approved (goal {turned_down}). "
+                    "It is passed over and waits for the owner.")
             continue
         words = [("refused" if g["refused"] else _goal_word(ctx, name)) for name, g in goals]
         if any(w not in ("refused", "stopped") for w in words):

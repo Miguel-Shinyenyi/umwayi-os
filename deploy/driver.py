@@ -531,7 +531,7 @@ class Driver:
     def stop_refused_plan(self, goal) -> bool:
         """A plan both judges refuse, when the panel acts: the goal is stopped with umwayi's own `goal stop`. A plan that
         waits keeps the loop from planning anything else, so a refused one would end all new work. Its queue row stays
-        open and is planned again, at most `goal.MAX_ROW_PLANS` times. A stop only makes things safer."""
+        open and `goal next` passes it over from then on: it waits for the owner. A stop only makes things safer."""
         try:
             if not self.goal_stop(str(self.root), goal):
                 return False
