@@ -130,7 +130,10 @@ def plan_lock(root):
 @contextmanager
 def repair_lock(root):
     """G-0102: one repair of a published branch at a time. A flock on `.umwayi/goal.repair.lock`, held for the whole of a main
-    merge of the goal loop and of its publish of a passed fix try. Held means `GoalLockBusy`. It never waits."""
+    merge of the goal loop and of its publish of a passed fix try. Held means `GoalLockBusy`. It never waits.
+
+    (G-0149) One repair lane per root, and it covers every goal of that root (rule 10 of docs/review-queue-design.md). The lock
+    takes no goal and no task on purpose: the goals of one root share its main and its files. Another root has its own lane."""
     with _file_lock(root, REPAIR_LOCK_REL, "repair lock", "another umwayi goal repair holds the repair lock"):
         yield
 
