@@ -60,7 +60,7 @@ A pull request that goes to the owner for a reason outside the vote (the never l
   4. CI is green, there is no conflict, the logbook chain is whole, and the three agents differ;
   5. shadow mode has at least 20 rows of the pull request's class, all matching the owner, none fixed afterwards;
   6. the rules gate answers Yes to `goal_merge` for that class, with its entry written. With no Yes rule of the owner this is Ask me first, and nothing merges;
-  7. the owner is told over ntfy and has the veto window (30 minutes): a file `STOP-MERGE` in the root, or the kill switch, stops it;
+  7. the owner is told over ntfy and has the veto window (3 minutes; the owner, 2026-12-12: 30 was too long for now): a file `STOP-MERGE` in the root, or the kill switch, stops it;
   8. the head is still the one that was judged. The merge command names that head, so a pull request that moved is not merged.
 - **`plan ROOT GOAL ...` and `answer ROOT GOAL TASK ...`** let the two judges vote on a plan or on a task that needs an answer. Called by hand they print the command for a person. A split goes to the owner with one message.
 - **Votes in shadow mode.** For a project that names a panel, the driver has the judges vote once on each plan that waits and on each task that needs an answer, after a slice. Each vote is a row in `panel-shadow.jsonl` with no owner decision yet; `shadow.settle` fills in what the owner then did (approved or not, answered yes or no), and only settled rows count. `deploy.shadow report` shows the classes `plan` and `answer` beside the pull request classes.
