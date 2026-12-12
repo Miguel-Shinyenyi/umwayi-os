@@ -152,6 +152,81 @@ class PlanStepTests(Case):
         self.assertFalse(gs.read_goal(self.root, goal)["approved"])
 
 
+MORE_AGENTS = """  - name: claude-build2
+    platform: claude-code
+    command: claude
+    workdir: {work}
+  - name: oc-build
+    platform: opencode
+    command: opencode
+    workdir: {work}
+    timeout_minutes: 90
+    provider: ollama
+    model: ollama/m
+  - name: oc-short
+    platform: opencode
+    command: opencode
+    workdir: {work}
+    timeout_minutes: 5
+    provider: ollama
+    model: ollama/m
+"""
+
+
+class BuilderTurnTests(Case):
+    """The owner, 2026-12-12: the builders take turns. Before this the panel approved every plan with the builder of the
+    last approved goal, so the same helper built every task."""
+
+    def setUp(self):
+        super().setUp()
+        path = self.root / "agents.yaml"
+        path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + MORE_AGENTS.replace("{work}", str(self.work)),
+                        encoding="utf-8")
+        self.allow("panel_approve")
+        self.said = []
+
+    def approve(self, builders):
+        goal = self.g_start()
+        ok = panelstep._approve_as_before(str(self.root), goal, self.said.append, builders=builders)
+        g = gs.read_goal(self.root, goal)
+        packet = gs.read_task(self.root, goal, "T-01")["packet"] if ok else {}
+        return ok, g.get("builder"), packet.get("model"), packet.get("effort")
+
+    def test_the_order_of_turns(self):
+        names = ("a", "b", "c")
+        self.assertEqual(panelstep.next_builders(names, "a"), ["b", "c", "a"])
+        self.assertEqual(panelstep.next_builders(names, "c"), ["a", "b", "c"])
+        self.assertEqual(panelstep.next_builders(names, "someone-else"), ["a", "b", "c"])
+        self.assertEqual(panelstep.next_builders(names, "a", avoid=("b", None)), ["c", "a"])
+        self.assertEqual(panelstep.next_builders((), "a"), [])
+
+    def test_each_approval_takes_the_next_builder_and_the_words_the_owner_chose_for_that_helper(self):
+        self.g_approved()  # the owner's own approval: claude-build, sonnet, high
+        turns = ("claude-build", "oc-build", "claude-build2")
+        self.assertEqual(self.approve(turns), (True, "oc-build", "ollama/m", ""))  # OpenCode runs its own model, no effort
+        self.assertEqual(self.approve(turns), (True, "claude-build2", "sonnet", "high"))  # what the owner chose for that helper
+        self.assertEqual(self.approve(turns), (True, "claude-build", "sonnet", "high"))
+        self.assertEqual(sum("take turns" in line for line in self.said), 3)
+
+    def test_a_builder_goal_approve_refuses_is_passed_and_the_next_one_builds(self):
+        self.g_approved()
+        ok, builder, _model, _effort = self.approve(("claude-build", "oc-short", "claude-build2"))  # oc-short: its timeout is too short
+        self.assertEqual((ok, builder), (True, "claude-build2"))
+        self.assertTrue(any("oc-short could not be the builder" in line for line in self.said))
+
+    def test_the_guide_and_the_tester_never_take_a_turn_and_no_list_keeps_the_last_builder(self):
+        self.g_approved()
+        self.assertEqual(self.approve(("claude-guide", "kiro-test"))[0], False)  # the goal's guide and the tester: nobody is left
+        self.assertEqual(self.approve(())[:2], (True, "claude-build"))  # no list: as before
+
+    def test_the_panel_step_passes_the_projects_builders_on(self):
+        self.g_approved()
+        goal = self.g_start()
+        what = panelstep.plan(str(self.root), goal, "claude-guide", NAMES, run=self.judge, seed=SEED, shadow_file=self.shadow,
+                              auto=True, out=self.said.append, needed=0, builders=("claude-build", "oc-build"))
+        self.assertEqual((what, gs.read_goal(self.root, goal)["builder"]), ("approved", "oc-build"))
+
+
 class AnswerStepTests(Case):
     def vote(self, goal, auto=True, **kw):
         return panelstep.answer(self.root, goal, "T-01", "claude-build", ["claude-build", "muse-code", "opencode"],

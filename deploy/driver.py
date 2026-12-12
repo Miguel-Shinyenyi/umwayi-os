@@ -487,7 +487,8 @@ class Driver:
                 guide = gs.read_goal(self.root, goal).get("guide")
                 if done >= MAX_JUDGED or f"plan:{goal}" in voted or not self.seated(guide):
                     continue
-                what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw)
+                more = {"builders": tuple(self.p.builders)} if getattr(self.p, "builders", ()) else {}
+                what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw, **more)
                 done += 1
                 if auto and what == "refuse":
                     self.stop_refused_plan(goal)
