@@ -289,7 +289,9 @@ def _row_goals(ctx) -> dict:
 
 def _next_row(ctx):
     """The open task row `goal next` plans from, or None (the owner, 2026-12-12: no duplicate work, and no row planned
-    over and over). Oldest first, and for each row the goals already planned from it are looked at:
+    over and over). Oldest first. A gap row that asks the owner to decide (`taskqueue.asks_the_owner`) is passed over:
+    it is a question, and a plan made from it is refused as not the goal. For each other row the goals already planned
+    from it are looked at:
 
     * a goal of it is merged, or its guide answered `covered` (the repository already does it): the row is closed
       through the queue writer, with the goal named as the reason, and the next row is looked at;
@@ -297,7 +299,11 @@ def _next_row(ctx):
     * MAX_ROW_PLANS goals of it were refused or stopped: the row is passed over and one line says so. It stays open
       for the owner; it is never planned a third time by itself."""
     planned = _row_goals(ctx)
+    asks = 0
     for row in taskqueue.open_tasks(ctx.root):
+        if taskqueue.asks_the_owner(row.title):
+            asks += 1  # a question for the owner (a known limit, a fix cap, a failed task): nothing to plan from
+            continue
         goals = planned.get(row.id, [])
         done = next((name for name, g in goals if g["refused"] == gp.COVERED or _goal_word(ctx, name) == "merged"), None)
         if done is not None:
@@ -316,7 +322,11 @@ def _next_row(ctx):
             ctx.say(f"Queue row {row.id} was planned {len(goals)} times with no plan that could be built ({', '.join(n for n, _g in goals)}). "
                     "It is passed over and waits for the owner.")
             continue
+        if asks:
+            ctx.say(f"{asks} older queue row(s) ask you to decide about a gap and were passed over: nothing is planned from them.")
         return row
+    if asks:
+        ctx.say(f"{asks} open queue row(s) ask you to decide about a gap: nothing is planned from them.")
     return None
 
 
