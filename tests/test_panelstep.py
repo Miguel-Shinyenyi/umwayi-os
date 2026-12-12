@@ -16,7 +16,7 @@ YES = ("  - id: {id}\n    title: the panel may\n    text: Allowed.\n    verdict:
 class Case(rs.RunCase):
     def setUp(self):
         super().setUp()
-        self.facts = {"paths": ["docs/a.md"], "merged": False, "mergeable": True, "ci_green": True}
+        self.facts = {"paths": ["docs/a.md"], "merged": False, "mergeable": True, "ci_green": True, "diff": "+ one added line\n"}
         self.heads = [HEAD, HEAD]
         self.merges, self.asked, self.posts, self.said, self.naps = [], [], [], [], 0
         self.answers = {}
@@ -71,6 +71,13 @@ class MergeTests(Case):
         self.assertEqual(sorted(self.asked), ["muse-code", "opencode"])  # the builder did not judge
         self.assertTrue(any("merges in 0 minutes unless you say stop" in p for p in self.posts))
         self.assertIn("goal_merge", self.logbook_text())
+
+    def test_a_change_that_cannot_be_read_or_is_too_large_merges_nothing_and_asks_no_judge(self):
+        for word, diff in (("unreadable", None), ("too_large", "+x\n" * (shadow.MAX_DIFF_CHARS // 3 + 1))):
+            self.ready()
+            self.facts["diff"] = diff
+            self.assertEqual(self.merge(), ("not_merged", word), word)
+            self.assertEqual((self.merges, self.asked), ([], []), word)
 
     def test_each_thing_that_is_not_right_merges_nothing(self):
         cases = {

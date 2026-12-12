@@ -42,6 +42,7 @@ canary seen on a trusted scratch folder. Until then: no Muse goal run, no agents
 
 - 2026-11-26 (the guide, G-0091 and G-0092): no Muse goal run and no agents.yaml entry for Muse until a run is shown to gate tool calls; the label stays cooperative; this note first; no second Muse run without the owner's yes.
 - 2026-11-26 (this note): three options and a recommendation; nothing built.
+- 2026-12-12 (the owner: "on the gated run issue, this is the time to tackle it"): option 2 is built for every Muse run. `muse.READ_ONLY_FLAGS` (`--disable-shell --disable-write --disable-web-tools`) are always in the argument list, a caller cannot pass `--trust-workspace` or `--enable-shell-tool`, and `agent check` no longer asks for `.muse/hooks.json`. Shown on Muse Code 1.4.28 in a scratch folder: a write and a shell command were skipped, a read worked. A Muse agent can judge, test and guide; it cannot build. Options 1 and 3 stay unbuilt, so a writing Muse role stays refused.
 
 ## Open questions
 

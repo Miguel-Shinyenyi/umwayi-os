@@ -37,6 +37,12 @@ NEXT_STEP = {
     STEP_CAP_MISSING: "Give the goal a step cap, a whole number from 1 to 1000.",
 }
 FORBIDDEN_FLAGS = ("--yolo", "--disable-sandbox")
+# G-0256 (owner, 2026-12-12): every Muse run that umwayi starts is read only. Muse does not load a project hook in a folder
+# it does not trust, so umwayi's gate cannot see its tool calls (docs/muse-trust-and-hook.md). With these flags Muse has no
+# tool that needs the gate: it cannot write a file, run a command or reach the web. Shown to hold on Muse Code 1.4.28
+# (2026-12-12, a scratch folder: a write and a shell command were both skipped, a read worked). So a Muse agent can be a
+# judge, a tester or a guide, and cannot be a builder.
+READ_ONLY_FLAGS = ("--disable-shell", "--disable-write", "--disable-web-tools")
 APPROVAL_FLAG = "--disable-approval"
 MAX_STEPS = 1000
 KEY_WORDS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
@@ -71,10 +77,10 @@ def command(max_steps, prompt_file: str, extra=()) -> list:
     for arg in extra:
         if not isinstance(arg, str) or not _SAFE_ARG.match(arg):
             raise ValueError("an extra argument is a plain word")
-        if arg.lower().split("=", 1)[0] in ("--max-model-steps", "--contributor-mode"):
-            raise ValueError("the step cap and the contributor flag are set by umwayi, not by the caller")
-    return ["muse", "exec", "--max-model-steps", str(max_steps), "--contributor-mode", "off", "--json", "--prompt-file", prompt_file,
-            *extra]
+        if arg.lower().split("=", 1)[0] in ("--max-model-steps", "--contributor-mode", "--trust-workspace", "--enable-shell-tool"):
+            raise ValueError("the step cap, the contributor flag and what Muse may do are set by umwayi, not by the caller")
+    return ["muse", "exec", "--max-model-steps", str(max_steps), "--contributor-mode", "off", "--json", *READ_ONLY_FLAGS,
+            "--prompt-file", prompt_file, *extra]
 
 
 def exec_argv(max_steps, prompt: str, command_path: str = "muse") -> list:

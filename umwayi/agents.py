@@ -1668,14 +1668,10 @@ def _muse_checks(agent: Agent, plat: Platform, gate: Gate, root: Path, src: Path
     version_ok, detail, gate.version = _muse_version_line(code, out, plat, agent.command)
     if not done("version", version_ok, detail):
         return gate
-    command = muse_gate_command(root, src)
-    try:
-        muse.check_hook_file(agent.workdir, command)
-        hook_ok, detail = True, ".muse/hooks.json calls the gate"
-    except muse.MuseRefused as e:
-        hook_ok, detail = False, f"{e}; the file must have a PreToolUse command `{command}`"
-    if not done("hook file", hook_ok, detail):
-        return gate
+    # G-0256: no hook file is asked for. Muse loads no project hook in a folder it does not trust, so the file proved
+    # nothing; every Muse run is started read only instead (muse.READ_ONLY_FLAGS), with no tool that needs the gate.
+    done("hook file", True, "not needed: Muse is started read only (" + " ".join(muse.READ_ONLY_FLAGS)
+         + "), so it has no tool the gate would have to see")
     done("key variables", True, ("removed from the child, names only: " + ", ".join(removed)) if removed else "none set")
     return gate
 
@@ -3171,6 +3167,7 @@ class _Run:
         # the owner ended it (:quit or the end of input): the agent gets the end of its stdin and should exit
         if claude or opencode:
             self._track()  # what it started, before its exit orphans it
+        self._end_line(chat)
         try:
             self.proc.stdin.close()
         except (OSError, ValueError):
@@ -3207,6 +3204,7 @@ class _Run:
                 why = self.log(f"ACP run of agent {a.name} ended: {outcome[1]}", "the agent was stopped", NOT_LOGGED)
             return self.result(2, list(outcome[2]), why)
         self._track()  # what it started, before its exit orphans it
+        self._end_line(run)
         try:
             self.proc.stdin.close()
         except (OSError, ValueError):
@@ -3219,6 +3217,17 @@ class _Run:
                            "the agent was stopped (SIGTERM, then SIGKILL after 10 s)", NOT_LOGGED)
             return self.result(2, [f"Agent {a.name} did not exit after the run ended, so it was stopped (exit 2)."], why)
         return self._end(code)
+
+    def _end_line(self, run) -> None:
+        """G-0256: the agent's last line gets its line end, so umwayi's own line starts a new one. A reader of a tagged last
+        line (a result, a verdict) then sees it whole. Seen with a real OpenCode run on 2026-12-12."""
+        if getattr(run, "mid_line", False):
+            stream = self.out or sys.stdout
+            try:
+                stream.write("\n")
+                stream.flush()
+            except (OSError, ValueError):
+                pass
 
     def _end(self, code: int) -> Result:
         if self.mode == LOGIN:
