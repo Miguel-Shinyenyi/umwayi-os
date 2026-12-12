@@ -27,6 +27,7 @@ session/request_permission (the V2 toolCall shape of 10.42) when an ask rule or 
                     (another option id) | "no_options" (no configOptions at all): a session/new answer that names no model
   ignore_config     OpenCode ignores the inline config: no plugin, no canary, no ask rule, the free default model
   auth_required     "session_new" | "prompt": that call answers with the ACP auth_required error
+  limit_models      [model, ...]: a prompt sent while one of these is the model answers with a usage limit error
   init              "garbage" | {"protocolVersion": N} | {"error": {...}}
   turns             one list of actions per session/prompt; actions: {"chunk": TEXT}, {"tag": "UMWAYI-RESULT", "body": {...}}
                     (the tagged last line of a goal role, with the Nonce line of the prompt), {"tool": NAME, "input": {...},
@@ -337,6 +338,9 @@ while True:
         continue
     if SPEC.get("auth_required") == "prompt":
         error(m, -32000, "auth_required")
+        continue
+    if model in (SPEC.get("limit_models") or ()):  # this model's free usage is used up (seen for real, 2026-12-12)
+        error(m, -32603, "Free usage limit reached. Connect a provider or subscribe to keep going, or switch models.")
         continue
     if first_prompt and SPEC.get("canary") == "first_prompt" and plugin is not None:
         write_canary(plugin["token"])

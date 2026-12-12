@@ -84,6 +84,18 @@ A pull request that goes to the owner for a reason outside the vote (the never l
 
 - **The owner, 2026-12-12.** A judge is recognised by its helper, not by its name. The panel is three to six agents of `agents.yaml`, of Claude Code, Muse Code and OpenCode only, with at least one of each. A helper may have more than one agent on it: the guide and the builder of Claude Code, a reading and a writing agent of Muse Code.
 - **One helper never gives two judges.** `panel.pick` takes no judge from the author's helper, whoever of that helper wrote the change, and exactly one from each of the two other helpers, drawn by the seed among that helper's agents. This replaces the older text above where it says one agent each and two names that are not the builder.
+- **A member whose model is used up changes to its next model.** The owner, 2026-12-12. An OpenCode agent may name further models of the same provider in `agents.yaml`:
+
+  ```yaml
+      model: opencode/deepseek-v4.1-flash-free
+      models:
+        - opencode/big-pickle
+  ```
+
+  When a model answers a prompt that its usage limit is reached, `agent run` writes the model down for the day (`.umwayi/models-used-up.json`), says so in one line, and does the run again with the next model of the list. The next run starts on that model at once. A new day starts with the first model again. When every model is used up the run fails once for each and says that none is left. Seen on pull request 381: the member's one model answered `Free usage limit reached` twice, gave no verdict, and the merge went to the owner.
+  - Only an error that names a usage limit, a rate limit or a quota counts. Any other error ends the run as before.
+  - The agent's own error text is never written to the logbook; the entry names the model.
+  - Limits: the list is for OpenCode agents only. Which models are in it is the owner's choice in `agents.yaml`. The words of a real limit error were seen from `opencode run`, not yet from a real ACP session.
 - **An agent that writes never judges.** A Muse agent with `writes: true` is left out of the draw (`shadow.writers_of`).
 - **The command line** of `deploy.panelstep` and `deploy.shadow` takes three to six names after `--panel`, as the projects file does. Only `draw`, which also draws a builder, needs exactly three.
 - **A merged pull request is recorded by the driver** (Q-0238, the owner, 2026-12-12). At every slice start, after the root took the main of origin, each task in review whose pull request GitHub says is merged is recorded with its merge commit (`driver.record_merged`). `goal merged` asks the owner's rules for `panel_merged`, needs the commit named, and still refuses a commit that is not on the local main. With no Yes rule the task waits for the owner as before.

@@ -328,7 +328,9 @@ def token_pass(environ, agent, seat: bool) -> dict:
 
 
 KEYS = ("name", "platform", "command", "transport", "workdir", "kiro_agent", "trust_tools",
-        "max_turns", "timeout_minutes", "provider", "model", "env_keep", "confine", "token_env", "writes")
+        "max_turns", "timeout_minutes", "provider", "model", "env_keep", "confine", "token_env", "writes", "models")
+MAX_MODELS = 8  # further models of an OpenCode agent
+MODELS_USED_UP = "models-used-up.json"  # in the root's state folder: which model said its limit is reached, and on which day
 REQUIRED = ("name", "platform", "command", "workdir")
 RUN, CHAT, LOGIN = "run", "chat", "login"  # LOGIN: `umwayi agent login NAME` (10.R12.9, part 7c-2)
 CLI, ACP = "cli", "acp"
@@ -358,6 +360,7 @@ class Agent:
     confine: bool = False  # W78 step 6: an enforced `claude -p` run of this agent starts through Landlock (off by default)
     token_env: str | None = None  # G-0059 build 2: the NAME of the owner's token variable (docs/seatbelt-signin-design.md); build 4: token_pass
     writes: bool = False  # platform muse only (the owner, 2026-12-12): the run may write and run commands, behind the gate (a builder)
+    models: tuple = ()  # platform opencode only (the owner, 2026-12-12): further models of the same provider, used in turn when one is used up
 
 
 @dataclass(frozen=True)
@@ -649,13 +652,26 @@ def check_text(text: str, root: Path) -> tuple:
                 elif provider_ok and model.split("/", 1)[0] != provider:
                     problem(f"{label}: model must start with the same provider as provider, followed by '/'",
                             "agents", i, "model")
+        models = item.get("models")
+        if "models" in item:
+            if pname != "opencode":
+                problem(f"{label}: models is only for platform opencode", "agents", i, "models")
+            elif not (isinstance(models, list) and 0 < len(models) <= MAX_MODELS
+                      and all(isinstance(m, str) and _OPENCODE_MODEL.fullmatch(m) for m in models)
+                      and len(set(models)) == len(models) and model not in models):
+                problem(f"{label}: models must be a list of 1 to {MAX_MODELS} further models, each provider/model-id, "
+                        "each named once and none of them the model", "agents", i, "models")
+            elif any(m.split("/", 1)[0] != provider for m in models):
+                problem(f"{label}: every one of models must start with the same provider as provider, followed by '/'",
+                        "agents", i, "models")
         if len(problems) == before:
             parsed.append(Agent(name, pname, cmd, transport, item["workdir"], kiro_agent,
                                 tuple(tools) if isinstance(tools, list) else (), max_turns, timeout, line("agents", i),
                                 provider if pname == "opencode" else None, model if pname == "opencode" else None,
                                 tuple(env_keep) if isinstance(env_keep, list) else (), confine is True,
                                 token_env if isinstance(token_env, str) and pname == "claude-code" else None,
-                                writes is True and pname == "muse"))
+                                writes is True and pname == "muse",
+                                tuple(models) if isinstance(models, list) and pname == "opencode" else ()))
     if problems:
         return None, sorted(problems, key=lambda p: p.line)
     return parsed, []
@@ -3275,7 +3291,9 @@ class _Run:
                                f"within {acp.GATE_WAIT:.0f} s of session/new; the agent was stopped",
                                "No prompt was sent.")
             else:
-                why = self.log(f"ACP run of agent {a.name} ended: {outcome[1]}", "the agent was stopped", NOT_LOGGED)
+                self.model_used_up = outcome[1] == acp.MODEL_USED_UP  # `run_agent` then takes the agent's next model
+                why = self.log(f"ACP run of agent {a.name} ended: {outcome[1]}"
+                               + (f" (model {a.model})" if self.model_used_up else ""), "the agent was stopped", NOT_LOGGED)
             return self.result(2, list(outcome[2]), why)
         self._track()  # what it started, before its exit orphans it
         self._end_line(run)
@@ -3407,6 +3425,48 @@ def login_agent(root, name: str, clock, given: str | None = None) -> Result:
     return _Run(root, agent, None, clock, mode=LOGIN).go()
 
 
+def _used_up(root) -> dict:
+    """{agent name: {model: day}} from the state folder; an empty dict when the file is missing or not in shape."""
+    try:
+        path = Path(root) / kill.STATE_DIR / MODELS_USED_UP
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 64 * 1024:
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def model_now(root, agent: Agent, today: str) -> str | None:
+    """The model an OpenCode agent uses now: the first of `model` and `models` that did not say today that its usage
+    limit is reached. When every one said so, the first again (a limit may have been lifted since)."""
+    marked = _used_up(root).get(agent.name)
+    marked = marked if isinstance(marked, dict) else {}
+    for m in (agent.model, *agent.models):
+        if marked.get(m) != today:
+            return m
+    return agent.model
+
+
+def mark_used_up(root, agent: Agent, model: str, today: str) -> bool:
+    """Write down that `model` of `agent` said today that its usage limit is reached. Older days are dropped. False when
+    it could not be written: the next run then tries that model again, and nothing else is lost."""
+    try:
+        data = _used_up(root)
+        mine = data.get(agent.name) if isinstance(data.get(agent.name), dict) else {}
+        data[agent.name] = {m: d for m, d in mine.items() if d == today and m in (agent.model, *agent.models)}
+        data[agent.name][model] = today
+        folder = Path(root) / kill.STATE_DIR
+        if folder.is_symlink() or not folder.is_dir():
+            return False
+        tmp = folder / (MODELS_USED_UP + ".tmp")
+        tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, folder / MODELS_USED_UP)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap_uu: str | None = None,
               model: str | None = None, effort: str | None = None, workdir: str | None = None,
               scope_file: str | None = None) -> Result:
@@ -3438,5 +3498,27 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
             problem = None  # an invalid units.yaml is refused (64, one entry) by the run itself
         if problem is not None:
             raise UsageError(f"agent: {problem}. Nothing was started.")
-    return _Run(root, agent, prompt, clock, options=options,
-                worktree=None if workdir is None else os.path.basename(agent.workdir), scope_file=scope_file).go()
+    def once(a):
+        run = _Run(root, a, prompt, clock, options=options,
+                   worktree=None if workdir is None else os.path.basename(a.workdir), scope_file=scope_file)
+        return run, run.go()
+
+    if agent.platform != "opencode" or not agent.models:
+        return once(agent)[1]
+    # The owner, 2026-12-12: "have it change across the free multiple models when one is used up". A model that answers
+    # that its usage limit is reached is written down for the day, and the run is done again with the next model of the
+    # agent's list. Each model is tried at most once in a run. Every gate of a run holds in every one of them.
+    today, lines = str(clock())[:10], []
+    for _ in range(1 + len(agent.models)):
+        using = replace(agent, model=model_now(root, agent, today))
+        run, result = once(using)
+        if not getattr(run, "model_used_up", False):
+            return Result(result.code, lines + list(result.lines))
+        kept = mark_used_up(root, agent, using.model, today)
+        after = model_now(root, agent, today)
+        if not kept or after == using.model or _used_up(root).get(agent.name, {}).get(after) == today:
+            return Result(result.code, lines + list(result.lines)
+                          + [f"Agent {agent.name}: no further model is left for today." if kept else
+                             f"Agent {agent.name}: the used up model could not be written down, so no other one was tried."])
+        lines.append(f"Agent {agent.name}: the model {using.model} is used up for today. The run is done again with {after}.")
+    return Result(result.code, lines + list(result.lines))
