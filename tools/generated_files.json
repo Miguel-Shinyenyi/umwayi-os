@@ -30,6 +30,11 @@
    "verify": [{"argv": ["python", "-m", "tools.ci_map", "table", "--check"]}]
   },
   {
+   "path": "ui/src/data/cli-map.json",
+   "regenerate": [{"argv": ["python", "ui/tools/cli_map.py"]}],
+   "verify": [{"argv": ["python", "ui/tools/cli_map.py", "--check"]}]
+  },
+  {
    "path": "ui/dist/build.json",
    "regenerate": [
     {"argv": ["npm", "ci", "--ignore-scripts"], "cwd": "ui"},

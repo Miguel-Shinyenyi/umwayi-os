@@ -17,7 +17,9 @@ What it does (W9.R7, W9.R8, W9.R10, W9.R16, W9.R17), and nothing else:
   * (G-0047) one fix try of a failed or in review task by `run_fix_try`: the same steps on the same task branch, from
     the fix packet of `umwayi/goalfix.py`, with one `fix_try` event at its end and the cap of three failed tries;
   * (G-0114) a time limit on a repair try of the goal loop (`time_limit`): a repo tool or a helper that is still going
-    is stopped, and a fix try that fails or is cut off under it leaves the task in review at its reviewed tip.
+    is stopped, and a fix try that fails or is cut off under it leaves the task in review at its reviewed tip;
+  * (G-0127) one fix try of a conflicting pull request by `run_merge_try`: a builder resolves the merge of main by hand,
+    and the merge is started, committed or aborted by `umwayi/goalcommit.py`.
 
 What it never does itself: `git push`, `merge`, `rebase`, `pull`, `fetch`, `reset`, `clean`, `checkout`, `switch`,
 `branch`, `commit` or any other git write beyond the worktree functions of `umwayi/goalgit.py` (this module starts no
@@ -50,13 +52,14 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
+import dataclasses
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 from umwayi import agents, budget, fsutil, goalbudget, goaldocs, goalfix as gf, goalgit as gg, goallog, goalpacket as gp
 from umwayi import goalstate as gs, goalwatch as gw, goalwhy
-from umwayi import enforce, kill, logbook, rules, runlock, taskqueue, units, watched
+from umwayi import enforce, kill, logbook, rules, runlock, taskqueue, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 try:
@@ -90,17 +93,26 @@ TAG_LIMITS = {"UMWAYI-PLAN": gp.MAX_PLAN_BYTES, "UMWAYI-RESULT": gp.MAX_RESULT_B
 
 _TIMEOUT_TEXT = re.compile(r"was stopped after its timeout of \d+ min")
 _BUDGET_TEXT = re.compile(r"was stopped: it passed its budget of \d+ UU")
+# G-0256 (the guide's review point on pull request 357): `agent run` refused at its reservation although the supervisor's own
+# budget step had just found room: another run took the room in between. The supervisor looks again in place of asking the owner.
+_RACE_TEXT = re.compile(r"was not started\. \(exit 3\) See umwayi budget status\.")
+RACE_TRIES = 2
+RACE_WAIT_S = 5
 
 
 # ----------------------------------------------------------------------------------------------- the run lock
 
 
 @contextmanager
-def run_lock(root):
-    """G-0063: the one task run per root. A flock on `.umwayi/goal.run.lock`, held by `supervise` and by `run_fix_try`'s command for
+def run_lock(root, shared=False):
+    """G-0063: the task runs of a root. A flock on `.umwayi/goal.run.lock`, held by `supervise` and by `run_fix_try`'s command for
     the whole time their child may run. It is not the goal lock: that one is taken only around a record write, so `approve` and `answer`
-    work during a run. Held means `GoalLockBusy` (exit 3). Always taken before the goal lock, never the other way round."""
-    with _file_lock(root, RUN_LOCK_REL, "run lock", "another umwayi goal run holds the run lock"):
+    work during a run. Held means `GoalLockBusy` (exit 3). Always taken before the goal lock, never the other way round.
+
+    G-0256 (L-03), readers and writers: `supervise` takes it `shared`, and the lock of its one task alone (`goalstate.task_lock`),
+    so two task runs of different tasks go at once. Whoever needs the root to itself takes it alone, as before: a fix try, a
+    repair, the update of `main`, and every probe that asks whether any run is going (`run_free`)."""
+    with _file_lock(root, RUN_LOCK_REL, "run lock", "another umwayi goal run holds the run lock", shared):
         yield
 
 
@@ -141,8 +153,8 @@ def waited_goal_lock(root, sleep=time.sleep):
 
 
 @contextmanager
-def _file_lock(root, rel, name, busy):
-    """A flock on `rel`, not waited for."""
+def _file_lock(root, rel, name, busy, shared=False):
+    """A flock on `rel`, not waited for. `shared`: as a reader, beside other readers."""
     if fcntl is None:
         raise gs.GoalError("file locking is not available here, so nothing was done")
     gs._real_dir(Path(root) / ".umwayi", True)
@@ -153,7 +165,7 @@ def _file_lock(root, rel, name, busy):
         raise gs.GoalError(f"the {name} cannot be opened (is it a link or a folder?)") from None
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
         except OSError as e:
             if e.errno in gs._BUSY:
                 raise gs.GoalLockBusy(f"{busy} ({rel}). Nothing was done.") from None
@@ -252,11 +264,52 @@ class _Done(Exception):
 # ----------------------------------------------------------------------------------------------- the environment
 
 
+STDERR_KEPT = 2000  # bytes of a child's error output that are kept for the owner's why file (Q-0189)
+
+
 def _spawn(argv, cwd, environ, stderr=subprocess.DEVNULL):
     """The one place a child is started (W9.R7.9): an argument list, no shell, a pipe for the prompt and for the
     output, its own process group. `argv` is built by `child_argv` or is the fixed list of a repo tool or test run."""
     return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
                             start_new_session=True, cwd=str(cwd), env=environ, shell=False, close_fds=True)
+
+
+def _spawn_helper(argv, cwd, environ):
+    """`_spawn` for an AI helper's `agent run` (Q-0189): its error output goes to a file with no name that only this
+    process holds. `stderr_tail` reads its end and closes it when the child has ended."""
+    import tempfile
+    try:
+        keep = tempfile.TemporaryFile()
+    except OSError:
+        return _spawn(argv, cwd, environ)
+    try:
+        proc = _spawn(argv, cwd, environ, stderr=keep)
+    except BaseException:
+        keep.close()
+        raise
+    proc.umwayi_stderr = keep
+    return proc
+
+
+def stderr_tail(proc) -> list:
+    """The last lines of what a child wrote to its error output, at most STDERR_KEPT bytes, and the file is closed. []
+    for a child that has no such file. Only the owner's why file takes these lines (0600, redacted, capped)."""
+    f = getattr(proc, "umwayi_stderr", None)
+    if f is None:
+        return []
+    try:
+        size = f.seek(0, os.SEEK_END)
+        f.seek(max(0, size - STDERR_KEPT))
+        text = f.read().decode("utf-8", "replace")
+    except (OSError, ValueError):
+        return []
+    finally:
+        try:
+            f.close()
+        except OSError:
+            pass
+        proc.umwayi_stderr = None
+    return [ln.strip() for ln in text.splitlines() if ln.strip()][-5:]
 
 
 MERGE_TOOL = os.path.join("tools", "merge_main.py")  # G-0034: the repo's own merge tool, relative to the task's worktree
@@ -399,7 +452,7 @@ class Env:
     clock: object = time.time
     mono: object = time.monotonic
     sleep: object = time.sleep
-    spawn: object = _spawn
+    spawn: object = _spawn_helper
     gate: object = _gate
     nonce: object = lambda: secrets.token_hex(8)  # noqa: E731
     environ: object = None
@@ -1013,7 +1066,8 @@ class OutputReader(threading.Thread):
         self._lock = threading.Lock()
         self.queue = queue.Queue(maxsize=4096)
         self.line_count = self.byte_count = self.skipped = 0
-        self.saw_timeout = self.saw_budget = False
+        self.saw_timeout = self.saw_budget = self.saw_race = False
+        self.usage = None  # G-0256: a usage limit line was printed: its reset time, or 0 when it named none
         self.done = threading.Event()
 
     def _line(self, text, flagged):
@@ -1025,6 +1079,11 @@ class OutputReader(threading.Thread):
             self.saw_timeout = True
         if _BUDGET_TEXT.search(text):
             self.saw_budget = True
+        if _RACE_TEXT.search(text):
+            self.saw_race = True
+        limit = usagepause.seen(text)
+        if limit is not None:
+            self.usage = max(self.usage or 0, limit)
         sig = gw.signature(text)
         if sig is not None:
             self.queue.put(("error", sig))
@@ -1203,8 +1262,34 @@ def reviewed_base(root, goal, task, tip):
     except OSError:
         return None
     heads = [e["data"]["head"] for e in goallog.read(data)[0]
-             if e["kind"] == goallog.CI_KIND and e["data"]["step"] == "fix"]
+             if (e["kind"] == goallog.CI_KIND and e["data"]["step"] == "fix")
+             or (e["kind"] == goallog.MAIN_MERGE_KIND and e["data"]["result"] == "try")]
     return heads[-1] if heads else tip
+
+
+def lost_point(root, goal, task):
+    """G-0256: how a task goes on after its supervisor ended (`goalstate.mark_lost` put it back to `queued (resumed)`).
+    ("commit", BASE, the builder's commit, the worktree) when the builder had ended: no builder runs again. ("builder",
+    BASE, None, the worktree) when the builder was cut: it runs again in the worktree it left, with what it had
+    written. None when there is nothing to go on from (no worktree was made yet, or it cannot be trusted): the task then
+    starts as any other. Which helper was cut is read from the task's own event log. Reads only."""
+    try:
+        t = gs.read_task(root, goal, task)
+        branch, base = gp.branch_name(goal, task), t.get("base") or ""
+        if (t["state"], t["reason"]) != ("queued", "resumed") or not base:
+            return None
+        path = gg.verify_tree(root, GIT.worktree_path(root, goal, task))
+        if not gg.on_branch(root, path, branch):
+            return None
+        events = goallog.read(fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
+        roles = [e["data"].get("role") for e in events if e["kind"] == "started"]
+        head = GIT.head(root, path)
+        if (roles and roles[-1] != "builder" and not GIT.status(root, path) and head == GIT.branch_tip(root, branch)
+                and GIT.count_ahead(root, path, base) >= 1):
+            return "commit", base, head, path
+        return "builder", base, None, path
+    except (UmwayiError, ValueError, OSError, KeyError, TypeError):
+        return None
 
 
 def resume_point(root, goal, task):
@@ -1535,9 +1620,10 @@ class _Run:
             raise _Done(Outcome(2, self.t["state"], "", "roles"))
 
     def step_lock(self):  # 6, the run lock: probed, never held (the child holds it for its own run)
+        # G-0256 (L-01): probed as the child will take it, shared: another goal run's helper does not make it busy
         for i in range(BUSY_TRIES):
             try:
-                with runlock.held(self.root):
+                with runlock.held(self.root, shared=True):
                     return
             except runlock.RunLockBusy:
                 if i + 1 < BUSY_TRIES:
@@ -1556,6 +1642,10 @@ class _Run:
         G-0037 (stacked tasks): when an earlier task of the goal is in review, BASE is not `main` but the tip of the task
         branch of the latest earlier task in review, so the new task builds on work the owner has not merged yet. The
         scope check then counts only the files changed after that tip."""
+        kept = getattr(self, "kept_tree", None)
+        if kept is not None:  # G-0256: the builder goes on in the worktree it left; nothing is made, so nothing is checked
+            self.base = kept[0]
+            return
         self.base = self.check_start()
         stack_on = getattr(self, "stack_on", None)
         if stack_on:
@@ -1666,6 +1756,11 @@ class _Run:
                   facts=[("kill", {}), ("rules", {}), ("packet", {"h": self.t["sha256"][:8]}), ("lock", {}),
                          ("spent", {"a": str(self.spent_total()), "b": str(int(self.packet.budget_uu))})])
         self.t = gs.read_task(self.root, self.goal, self.task)
+        kept = getattr(self, "kept_tree", None)
+        if kept is not None:  # G-0256: the worktree of the run that was lost
+            self.worktree = kept[1]
+            self.step_gate(agent, self.worktree)
+            return
         self.make_worktree()
         path = self.worktree
         self.append_worktree_entry("made")
@@ -1708,6 +1803,67 @@ class _Run:
             pass  # left over: the next start says so (`leftover`)
 
     def run_child(self, role, argv, prompt, fp_fn, cap, before, agent, nonce_tag):
+        """One helper run, and again after a pause each time the helper stopped at its usage limit (G-0256,
+        `umwayi/usagepause.py`): at most MAX_PAUSES times. Each new start has its own budget step, cap and run id. A run
+        with a finding of its own (a stop, a guard file, a lost broker, an unchecked call, over its cap) is not repeated."""
+        n = earlier = races = 0
+        while True:
+            res = self.run_child_once(role, argv, prompt, fp_fn, cap, before, agent, nonce_tag)
+            usage = getattr(res.reader, "usage", None)
+            if (res.code == 3 and res.why is None and getattr(res.reader, "saw_race", False) and races < RACE_TRIES
+                    and not (res.guard or res.broker_lost or res.unchecked)):
+                # a budget race: the budget step is asked again. With no room left it ends the task as it always did.
+                races += 1
+                self.say(f"Budget: another run took the room the {role} helper of goal {self.goal} was about to use. "
+                         f"Looking again ({races} of {RACE_TRIES}).")
+                for _ in range(RACE_WAIT_S):
+                    if self.env.stop.is_set() or kill.stopped(kill.state(self.root)):
+                        return res
+                    self.env.sleep(1)
+                cap, before = self.step_budget(role, agent, self.platform_of(agent))
+                argv = list(argv)
+                argv[argv.index("--cap-uu") + 1] = str(cap)
+                argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
+                continue
+            if (n >= usagepause.MAX_PAUSES or not usagepause.paused(res.code, res.why, usage)
+                    or res.guard or res.broker_lost or res.unchecked or res.over):
+                return dataclasses.replace(res, spent_uu=res.spent_uu + earlier) if earlier else res
+            n += 1
+            earlier += res.spent_uu
+            stopped = self.usage_pause(role, n, usage)
+            if stopped:
+                return dataclasses.replace(res, why=stopped, spent_uu=earlier)
+            cap, before = self.step_budget(role, agent, self.platform_of(agent))
+            argv = list(argv)
+            argv[argv.index("--cap-uu") + 1] = str(cap)
+            argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
+
+    def usage_pause(self, role, n, reset):
+        """Write the pause entry, say one line and wait in slices of a second. Returns None when the wait is over, or the
+        word of what ended it (kill, signal, owner, repair_time), which `after_stop` then handles as for a stopped child."""
+        e = self.env
+        wait = usagepause.wait_s(reset, e.now())
+        with self.locked():
+            try:
+                logbook.append(self.root, usagepause.entry(e.when(), e.now(), self.goal, self.task_or_none(), role, n, wait))
+            except UmwayiError:
+                self.say(RECORD_FAILED)
+                raise _Done(Outcome(2, "", "", "record")) from None
+        self.say(f"Usage limit: the {role} helper of goal {self.goal} stopped at its usage limit. Pause {n} of "
+                 f"{usagepause.MAX_PAUSES}: it starts again in {wait // 60} min. No try is counted.")
+        for _ in range(wait):
+            if e.stop.is_set():
+                return "signal"
+            if kill.stopped(kill.state(self.root)):
+                return "kill"
+            if self.goal_stopped():
+                return "owner"
+            if _time_up():
+                return "repair_time"
+            e.sleep(1)
+        return None
+
+    def run_child_once(self, role, argv, prompt, fp_fn, cap, before, agent, nonce_tag):
         e = self.env
         environ = e.child_environ()
         # W55a, and the check and the guide too (first real goal run, 2026-11-22): no __pycache__ left in the worktree by a
@@ -1745,6 +1901,9 @@ class _Run:
         except OSError:
             pass
         code = proc.returncode
+        tail = stderr_tail(proc)
+        if code != 0 and tail and self.task_or_none():  # Q-0189: what the child said on its error output, for the owner only
+            self.keep_why([f"{role} error output: {line}" for line in tail])
         after = budget.read_ledger(self.root)
         counted = goalbudget.own_before(before, after, agent, run)  # W9.R15.2: this child's run, when the ledger has it
         uu = goalbudget.spent_uu(counted, after, agent)
@@ -1941,6 +2100,8 @@ class _Run:
     def after_exit(self, res, role="builder"):
         if res.code != 0:
             cause = cause_of_exit(res.code, res.reader.saw_timeout, res.reader.saw_budget, role)
+            # Q-0189: the exit code itself, which the cause word hides (2, 1, a signal), in the owner's why file
+            self.keep_why([f"{role} helper ended with exit code {res.code if isinstance(res.code, int) else 'none'} ({cause})"])
             self.finish(cause)
 
     # ---- the task, end to end (W9.R8)
@@ -1986,10 +2147,17 @@ class _Run:
         A stale task whose commit is kept has no builder run (G-0091, `take_kept_work`)."""
         self.count_mark = logbook_mark(self.root)  # W78 5(g): the counts of this task start here
         kept = resume_point(self.root, self.goal, self.task)
-        if kept is None:
-            self.build()
-        else:
+        lost = None if kept is not None else lost_point(self.root, self.goal, self.task)
+        if kept is not None:
             self.take_kept_work(*kept)
+        elif lost is not None and lost[0] == "commit":  # G-0256: the builder had ended before the supervisor was lost
+            self.take_kept_work(*lost[1:])
+        else:
+            if lost is not None:
+                self.kept_tree = (lost[1], lost[3])
+                self.say(f"Goal {self.goal} task {self.task}: its supervisor ended while the builder ran. The builder "
+                         "goes on in the worktree it left.")
+            self.build()
         self.merge_main()
         self.tester_run()
         self.check_run()
@@ -2060,6 +2228,8 @@ class _Run:
         changed = [p for _code, p in diff]
         bad = gp.scope_violations(changed, self.packet.files, own=self.own)
         if bad:
+            # Q-0189: which files, for the owner only (the why file is 0600, redacted and capped; no entry or row names them)
+            self.keep_why([f"scope: a changed file is outside the packet or protected: {b}" for b in bad[:20] if isinstance(b, str)])
             self.finish("protected_file_changed" if any(isinstance(b, str) and gp.is_protected(b) for b in bad)
                         else "file_outside_packet")
         name = f"{self.goal}-{self.task}.md"
@@ -2544,7 +2714,9 @@ class _FixRun(_Run):
             if git.commit_for_builder(root, path, self.branch):
                 self.say(f"Goal {self.goal} task {self.task}: the builder ran confined, so umwayi committed its work.")
         if git.count_ahead(root, path, self.base) >= 1:
-            if any(fix_scope_word(p, self.own) for _code, p in git.changed(root, path, self.base)):
+            closed = [(fix_scope_word(p, self.own), p) for _code, p in git.changed(root, path, self.base)]
+            if any(word for word, _p in closed):
+                self.keep_why([f"fix scope: a fix try may not change this {word} file: {p}" for word, p in closed if word][:20])
                 self.finish("fix_scope")
         super().scope_check()
 
@@ -2600,6 +2772,107 @@ def run_fix_try(env, goal, task, fix_budget_uu=None, ci_head=None):
         except gs.RecordFailed:
             env.out(RECORD_FAILED)
             return Outcome(2, "", "", "record")
+
+# ----------------------------------------------------------------------------------------------- the merge by hand (G-0127)
+
+
+def merge_builder_prompt(packet, conflicted, checks, goal, task, branch, nonce, mode="", rules=()):
+    """The builder prompt of the fix try of a conflicting pull request. `conflicted` are the paths git left in conflict
+    and `checks` the argument lists of the task's own unittest checks."""
+    lines = ["You are the builder of one fix try. Work only in the current folder. You are on the branch " + branch + ".",
+             *task_card("builder", gp.own_files(goal, task), mode, rules),
+             "A merge of origin/main into this branch is in progress and stopped with conflicts. Resolve them by hand.",
+             "Task that built this branch: " + packet.goal,
+             "Edit only these conflicted files. Keep what the task did and what main did, and remove every conflict "
+             "marker:", *["- " + p for p in conflicted],
+             "These checks must pass on the merge:", *["- python3 -m unittest " + " ".join(argv[4:]) for argv in checks],
+             "Do not commit, abort, push or edit any other file, not even your status file. umwayi commits the merge, runs "
+             "the checks and pushes. Leave no untracked file, such as a __pycache__ folder.",
+             BUILDER_TEST_SCOPE, "Write no em dash. When you are done, stop.", "Nonce: " + nonce]
+    return "\n".join(lines) + "\n"
+
+
+class _MergeRun(_FixRun):
+    """The one fix try of a conflicting pull request (G-0127): one builder run, no tester and no guide's check. The start
+    steps, the watch, the failed try count and the way back to `in review` are those of a fix try with a time limit."""
+
+    def __init__(self, env, goal, task, head, publish):
+        super().__init__(env, goal, task, ci_head=head)
+        self.publish = publish  # (the merge commit) -> the word of goalpush.push_resolved
+        self.merge = None
+        self.tree = None
+
+    def begin_builder(self, agent, cap):
+        from umwayi import goalcommit  # late: only a merge by hand needs it
+        super().begin_builder(agent, cap)
+        self.tree = self.worktree
+        self.merge = goalcommit.start_merge(self.root, self.tree, self.base)
+        # a conflict no builder may resolve: a deleted or binary file, or a test, workflow, rules, budget, guard or
+        # protected file. No helper starts, so no failed try is counted.
+        if self.merge is not None:  # which files conflict, for the owner only (review point on pull request 356)
+            self.keep_why([f"conflict with main in: {p}" for p in list(self.merge.conflicted)[:20] if p.isprintable()])
+        if self.merge is None or any(not p.isprintable() or fix_scope_word(p) for p in self.merge.conflicted):
+            self.try_done = True
+            self.finish("check_failed" if self.merge is None else "fix_scope")
+
+    def write_scope(self, role, platform, files, own):
+        return super().write_scope(role, platform, self.merge.conflicted, ())
+
+    def go_merge(self, checks):
+        from umwayi import goalcommit
+        self.count_mark = logbook_mark(self.root)
+        mode = enforce.mode_text(self.env.root, goal=self.goal, today=self.env.when())
+        nonce = self.env.nonce()
+
+        # the conflicted paths are known only after the start steps, so the prompt is made when the child is given it
+        def prompt():
+            return merge_builder_prompt(self.packet, self.merge.conflicted, checks, self.goal, self.task, self.branch,
+                                        nonce, mode=mode, rules=self.card_rules("builder"))
+        try:
+            res = self.start_role("builder", prompt)
+            self.after_stop("builder", res)
+            self.after_exit(res)
+            self.step_kill()
+            new, cause = goalcommit.finish_merge(self.root, self.tree, self.merge)
+            if new is None:
+                self.finish(cause)
+            word = self.publish(new)
+            if word == "kill":
+                self.stop_running("kill_switch")
+            if word not in ("pushed", "unrecorded"):
+                self.finish("check_failed")
+            self.try_done = True
+            self.record_event(gf.FIX_TRY_KIND, {"try_n": self.try_n, "result": "passed"})
+            self.move("in review", "checked", branch=self.branch, tip=self.reviewed, not_done="nodiff",
+                      facts=[("spent", {"a": str(self.spent_total()), "b": str(self.fix_budget)})])
+            return Outcome(0, "in review", "checked", word)
+        finally:
+            if self.tree is not None:
+                goalcommit.abort_merge(self.root, self.tree)
+
+    def run_child(self, role, argv, prompt, *args):
+        return super().run_child(role, argv, prompt(), *args)
+
+
+def run_merge_try(env, goal, task, head, checks, publish):
+    """G-0127: one fix try on the task branch that merges main by hand. The caller holds the run lock and a time limit,
+    and the branch is at `head`. Returns an Outcome: its word is `pushed` (or `unrecorded`) when the merge was pushed. A
+    refusal before the start changes nothing. A state of `needs owner` or `stopped` was recorded by the run itself."""
+    try:
+        run = _MergeRun(env, goal, task, head, publish)
+    except _Done as d:
+        return d.outcome
+    except (gs.GoalError, ValueError):
+        return Outcome(2, "", "", "state")
+    with _Signals(env):
+        try:
+            return run.go_merge(checks)
+        except _Done as d:
+            return d.outcome
+        except gs.RecordFailed:
+            env.out(RECORD_FAILED)
+            return Outcome(2, "", "", "record")
+
 
 # ----------------------------------------------------------------------------------------------- the planning run
 
@@ -2986,7 +3259,7 @@ def sweep_unused(env):
             if t["state"] in ("queued", "dropped", "plan", "merged") or not t.get("base"):
                 continue
             path = GIT.worktree_path(env.root, goal, task)
-            if not os.path.lexists(path):
+            if not os.path.lexists(path) or not gs.task_free(env.root, goal, task):  # G-0256: another run's fresh worktree stays
                 continue
             data = gs.events_path(env.root, goal, task)
             started = [ev for ev in (goallog.read(data.read_bytes())[0] if data.exists() else [])
@@ -3054,11 +3327,16 @@ def supervise(env, goal):
     lock is held only for the start steps below (the repair, the merge observation and the pick) and then let go; `run_task` takes
     it again for each of its own record writes and never holds it while a child runs, so `approve` and `answer` work during a run."""
     logbook.read_checked_chain(env.root)  # G-0120: before the run lock, whose file a refused run must not be the first to make
-    with run_lock(env.root):
+    with run_lock(env.root, shared=True):
         task = _pick_task(env, goal)
         if isinstance(task, Outcome):
             return task
-        return run_task(env, goal, task)
+        try:
+            with gs.task_lock(env.root, goal, task):  # G-0256 (L-03): one supervisor for this task; other tasks may run
+                return run_task(env, goal, task)
+        except gs.GoalLockBusy:  # another run picked the same task a moment earlier: nothing starts here
+            t = gs.read_task(env.root, goal, task)
+            return Outcome(EXIT_OF_STATE.get(t["state"], 2), t["state"], t["reason"], "waiting")
 
 
 def _pick_task(env, goal):
@@ -3070,7 +3348,8 @@ def _pick_task(env, goal):
         when, now = env.when(), env.now()
         gs.repair(env.root, when=when, now=now)
         gs.deny_expired(env.root, when=when, now=now)
-        gs.mark_lost(env.root, when=when, now=now, holding=True)  # the run lock is ours: a running task has no supervisor
+        lost = gs.mark_lost(env.root, when=when, now=now, holding=True)  # a running task whose own lock is free has no supervisor
+        taskqueue.add_lost(env.root, gs.stopped_of(env.root, lost), when)  # G-0256: a task that does not go on gets a row
         sweep_unused(env)
         if kill.stopped(kill.state(env.root)):
             kill_all(env)

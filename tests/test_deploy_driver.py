@@ -1,0 +1,377 @@
+"""deploy/driver.py (G-0256 T-03, T-06): one slice of a project's goal loop, with a stand-in for the loop."""
+import dataclasses
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from deploy import driver, notify, projects as pj, rootstate
+from umwayi import budget, logbook, units
+
+FAKE = Path(__file__).resolve().parent / "data" / "fake_loop.py"
+PROJECT = pj.Project("toy", "hackathon", "https://github.com/someone/toy", "umwayi/", "umwayi-project-toy", "queue.md", 50,
+                     "0 */6 * * *", True, "MIT")
+TOPIC = "t" * 24
+needs_usr1 = unittest.skipUnless(hasattr(signal, "SIGUSR1"), "no SIGUSR1 on this platform")
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name) / "home"
+        self.script = Path(self.tmp.name) / "modes"
+        self.out, self.posts, self.spawned, self.cloned, self.clock = [], [], [], [], 0.0
+        self.procs = []
+        self.addCleanup(self.reap)
+        self.on_tick = None
+
+    def reap(self):
+        for p in self.procs:
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+            p.stdout.close()
+
+    def modes(self, *modes):
+        self.script.write_text("\n".join(modes), encoding="utf-8")
+
+    def spawn(self, argv, environ):
+        self.spawned.append((argv, environ))
+        p = subprocess.Popen([sys.executable, str(FAKE), *argv[3:]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             env=dict(os.environ, FAKE_LOOP=str(self.script)), start_new_session=True, text=True)
+        self.procs.append(p)
+        return p
+
+    def clone(self, repo, root):
+        self.cloned.append(repo)
+        os.makedirs(os.path.join(root, ".git"))
+        return True
+
+    def sleep(self, seconds):
+        self.clock += seconds
+        if self.on_tick:
+            self.on_tick()
+        time.sleep(0.02)
+
+    def post(self, url, data, headers):
+        self.posts.append((url, data.decode(), headers))
+        return 200
+
+    def driver(self, project=PROJECT, slice_s=400, **kw):
+        args = dict(out=self.out.append, spawn=self.spawn, clone=self.clone, mono=lambda: self.clock, sleep=self.sleep,
+                    today=lambda: "2026-12-11", environ={notify.TOPIC_ENV: TOPIC}, post=self.post)
+        args.update(kw)
+        return driver.Driver(project, self.home, slice_s, **args)
+
+    def spend(self, uu):
+        root = self.home / "root"
+        root.mkdir(parents=True, exist_ok=True)
+        run = f"{len(self.out) + uu:016x}"
+        logbook.append(root, budget.entry("2026-12-11", budget.reserve_text(run, "a", "claude-code", uu * units.MICROS_PER_UU),
+                                          "x", "x"))
+
+
+class GateTests(Case):
+    def test_a_project_that_is_not_enabled_starts_nothing(self):
+        r = self.driver(dataclasses.replace(PROJECT, enabled=False)).run()
+        self.assertEqual((r.exit, r.reason, self.spawned, self.cloned), (3, "not_enabled", [], []))
+
+    def test_the_stop_flag_starts_nothing_and_the_commands_set_and_clear_it(self):
+        file = Path(self.tmp.name) / "projects.json"
+        raw = {"version": 1, "projects": [dataclasses.asdict(dataclasses.replace(PROJECT, id="self", kind="self", licence=None))]}
+        raw["projects"][0].pop("licence")
+        raw["projects"][0].pop("deadline")
+        import json
+        file.write_text(json.dumps(raw))
+        base = ["self", "--home", str(self.home), "--projects", str(file)]
+        self.assertEqual(driver.main(["stop", *base], out=self.out.append), 0)
+        self.assertTrue((self.home / driver.STOP_FLAG).exists())
+        self.assertEqual(driver.main(["run", *base], out=self.out.append, spawn=self.spawn, clone=self.clone), 0)
+        self.assertEqual(self.spawned, [])
+        self.assertEqual(driver.main(["go", *base], out=self.out.append), 0)
+        self.assertFalse((self.home / driver.STOP_FLAG).exists())
+        for bad in (["run"], ["nope", "self"], ["run", "other", "--projects", str(file)],
+                    ["run", *base, "--slice-seconds", "5"]):
+            self.assertEqual(driver.main(bad, out=self.out.append), 64, bad)
+
+    def test_a_project_past_its_deadline_starts_nothing(self):
+        r = self.driver(dataclasses.replace(PROJECT, deadline="2026-12-10")).run()
+        self.assertEqual((r.exit, r.reason, self.spawned, self.cloned), (3, "deadline_passed", [], []))
+        self.modes("exit 0")
+        self.assertEqual(self.driver(dataclasses.replace(PROJECT, deadline="2026-12-11")).run().exit, 0)  # its last day
+
+    def test_the_first_start_clones_into_the_home_and_installs_the_hook(self):
+        self.modes("exit 0")
+        r = self.driver().run()
+        self.assertEqual((r.exit, r.reason), (0, "loop_ended"), self.out)
+        self.assertEqual(self.cloned, [PROJECT.repo])
+        hook = self.home / "root" / ".git" / "hooks" / "pre-push"
+        self.assertTrue(os.access(hook, os.X_OK))
+        self.assertIn("deploy.safety prepush hackathon", hook.read_text())
+        self.modes("exit 0")
+        self.driver().run()
+        self.assertEqual(len(self.cloned), 1)  # not again
+
+    def test_a_repo_that_is_not_public_or_a_failed_clone_starts_nothing(self):
+        r = self.driver(fetch=lambda url: (404, {})).run()
+        self.assertEqual((r.exit, r.reason, self.cloned, self.spawned), (2, "repo_not_public", [], []))
+        r = self.driver(clone=lambda repo, root: False).run()
+        self.assertEqual((r.exit, r.reason, self.spawned), (2, "clone_failed", []))
+
+    def test_at_the_daily_cap_or_with_an_unreadable_ledger_nothing_starts(self):
+        self.spend(50)
+        (self.home / "root" / ".git").mkdir()
+        r = self.driver().run()
+        self.assertEqual((r.exit, r.reason, self.spawned), (3, "daily_cap", []))
+        with mock.patch.object(rootstate, "spent_today_uu", return_value=None):
+            self.assertEqual(self.driver().run().reason, "daily_cap")
+
+
+class SliceTests(Case):
+    def test_the_loop_is_started_with_the_tool_and_the_projects_root(self):
+        self.modes("exit 0")
+        self.driver().run()
+        argv, environ = self.spawned[0]
+        self.assertEqual(argv[1:], ["-m", "umwayi", "--root", str(self.home / "root"), "goal", "loop", "all",
+                                    "--wait-seconds", "60"])
+        self.assertEqual(environ["PYTHONPATH"], driver.TOOL)
+        self.assertTrue(any(line.startswith("[toy] fake loop: exit 0") for line in self.out))
+
+    def test_a_loop_that_asks_to_be_started_again_is_started_again(self):
+        self.modes("restart", "restart", "exit 0")
+        r = self.driver().run()
+        self.assertEqual((r.exit, r.reason, r.restarts, len(self.spawned)), (0, "loop_ended", 2, 3), self.out)
+
+    def test_restarts_are_bounded_and_an_exit_3_without_the_line_is_not_one(self):
+        self.modes(*["restart"] * 5)
+        with mock.patch.object(driver, "MAX_RESTARTS", 2):
+            r = self.driver().run()
+        self.assertEqual((r.exit, r.reason, r.restarts, len(self.spawned)), (3, "loop_asked", 2, 3))
+        self.spawned.clear()
+        self.modes("exit 3", "exit 0")
+        r = self.driver().run()
+        self.assertEqual((r.exit, r.reason, len(self.spawned)), (3, "loop_asked", 1))
+
+    def test_a_failed_loop_is_exit_2(self):
+        self.modes("exit 2")
+        r = self.driver().run()
+        self.assertEqual((r.exit, r.reason, r.loop_code), (2, "loop_failed", 2))
+
+    @needs_usr1
+    def test_before_the_end_of_the_slice_the_loop_is_asked_to_drain_and_ends_in_order(self):
+        self.modes("drain")
+        r = self.driver(slice_s=400).run()
+        self.assertEqual((r.exit, r.reason, r.loop_code), (0, "slice_end", 0), self.out)
+        self.assertGreaterEqual(self.clock, 400 - driver.drain_window(400))
+        self.assertLess(self.clock, 400)
+        self.assertTrue(any("asked to end after the work in hand" in line for line in self.out))
+
+    @needs_usr1
+    def test_the_stop_flag_drains_a_running_loop_within_a_second(self):
+        self.modes("drain")
+        self.on_tick = lambda: (self.home / driver.STOP_FLAG).touch() if self.clock == 5 else None
+        r = self.driver(slice_s=4000).run()
+        self.assertEqual((r.exit, r.reason), (0, "stop_flag"))
+        self.assertLess(self.clock, 30)
+
+    @needs_usr1
+    def test_spend_that_reaches_the_cap_during_a_slice_drains_the_loop(self):
+        self.modes("drain")
+        self.on_tick = lambda: self.spend(60) if self.clock == 3 else None
+        r = self.driver(slice_s=20000).run()
+        self.assertEqual((r.exit, r.reason), (0, "daily_cap"))
+        self.assertLess(self.clock, 200)
+
+    def test_a_loop_that_does_not_end_is_cut_at_the_end_of_the_slice(self):
+        self.modes("deaf")
+        with mock.patch.object(driver, "TERM_GRACE_S", 2):
+            r = self.driver(slice_s=100).run()
+        self.assertEqual((r.exit, r.reason), (2, "cut"))
+        self.assertIsNotNone(self.procs[0].poll())
+        self.assertTrue(any("found lost by the next start and goes on" in line for line in self.out))
+
+
+class ParallelTests(Case):
+    def two(self, **kw):
+        return self.driver(dataclasses.replace(PROJECT, loops=2), **kw)
+
+    def test_a_project_with_two_loops_runs_two_side_by_side_and_ends_when_both_ended(self):
+        self.modes("exit 0", "exit 0")
+        r = self.two().run()
+        self.assertEqual((r.exit, r.reason, len(self.spawned)), (0, "loop_ended", 2), self.out)
+
+    def test_the_worst_exit_of_the_loops_is_the_slices_and_one_that_asks_is_started_again_alone(self):
+        self.modes("exit 0", "exit 2")
+        self.assertEqual(self.two().run().exit, 2)
+        self.spawned.clear()
+        self.modes("restart", "exit 0", "exit 0")
+        r = self.two().run()
+        self.assertEqual((r.exit, r.restarts, len(self.spawned)), (0, 1, 3), self.out)
+
+    @needs_usr1
+    def test_a_drain_reaches_every_loop(self):
+        self.modes("drain", "drain")
+        r = self.two(slice_s=400).run()
+        self.assertEqual((r.exit, r.reason), (0, "slice_end"), self.out)
+        self.assertEqual(len([line for line in self.out if "asked to end after the work in hand" in line]), 2)
+
+
+class ShadowTests(Case):
+    def setUp(self):
+        super().setUp()
+        from deploy import shadow as sh
+        ok = mock.patch.object(sh, "platforms_of", lambda root, names: ["claude-code", "muse", "opencode"])
+        ok.start()
+        self.addCleanup(ok.stop)
+        self.judged = []
+        self.pulls = {("G-0001", "T-01"): 7, ("G-0001", "T-02"): 9}
+
+    def judge(self, root, number, builder, names, file, **kw):
+        self.judged.append((number, builder, tuple(names)))
+        with open(file, "a", encoding="utf-8") as f:
+            import json
+            from umwayi import panel
+            f.write(json.dumps(panel.shadow_row(number, "docs", "merge", False)) + "\n")
+
+    def run_shadow(self, project, builder="b"):
+        d = self.driver(project)
+        self.home.mkdir(parents=True, exist_ok=True)
+        state = rootstate.RootState(False, 0, (), {}, (), dict(self.pulls))
+        from umwayi import goalstate as gs
+        with mock.patch.object(rootstate, "read", return_value=state), \
+                mock.patch.object(gs, "read_goal", return_value={"builder": builder}):
+            return d.judge_new(judge=self.judge)
+
+    def test_a_project_with_a_panel_has_each_new_pull_request_judged_once(self):
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"))
+        self.assertEqual(self.run_shadow(project), 2)
+        self.assertEqual(self.judged, [(7, "b", ("a", "b", "c")), (9, "b", ("a", "b", "c"))])
+        self.assertEqual(self.run_shadow(project), 0)  # both have a row now
+        self.assertEqual(len(self.judged), 2)
+
+    def test_no_panel_a_builder_outside_it_the_stop_flag_or_the_cap_judge_nothing(self):
+        self.assertEqual(self.run_shadow(PROJECT), 0)
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"))
+        self.assertEqual(self.run_shadow(project, builder="someone-else"), 0)
+        self.assertTrue(any("outside the panel" in line for line in self.out))
+        self.home.mkdir(parents=True, exist_ok=True)
+        (self.home / driver.STOP_FLAG).touch()
+        self.assertEqual(self.run_shadow(project), 0)
+        (self.home / driver.STOP_FLAG).unlink()
+        self.spend(50)
+        self.assertEqual(self.run_shadow(project), 0)
+        self.assertEqual(self.judged, [])
+
+    def test_the_merge_step_is_asked_only_for_a_project_that_says_so_and_only_for_a_judged_pull_request(self):
+        asked = []
+
+        def merge(root, number, builder, names, goal, task, **kw):
+            asked.append((number, goal, task, kw.get("start_fix")))
+
+        def go(project):
+            d = self.driver(project)
+            self.home.mkdir(parents=True, exist_ok=True)
+            state = rootstate.RootState(False, 0, (), {}, (), dict(self.pulls))
+            from umwayi import goalstate as gs
+            with mock.patch.object(rootstate, "read", return_value=state), \
+                    mock.patch.object(gs, "read_goal", return_value={"builder": "b"}):
+                return d.merge_judged(merge=merge)
+
+        with_panel = dataclasses.replace(PROJECT, panel=("a", "b", "c"))
+        self.assertEqual(go(with_panel), 0)  # a panel alone is shadow mode only
+        merging = dataclasses.replace(with_panel, panel_merges=True)
+        self.assertEqual(go(merging), 0)  # no pull request has a shadow row yet
+        self.run_shadow(merging)
+        self.assertEqual(go(merging), 1)
+        self.assertEqual(asked, [(7, "G-0001", "T-01", True)])  # one after a slice: the veto window is waited for
+
+    def test_plans_and_tasks_that_wait_are_voted_on_once_and_the_panel_acts_only_when_the_project_says_so(self):
+        votes = []
+
+        def plan(root, goal, guide, names, **kw):
+            votes.append(("plan", goal, guide, kw["auto"]))
+            from deploy import shadow as sh
+            from umwayi import panel
+            sh.append_row(kw["shadow_file"], panel.vote_row("plan", goal, None, "merge", None))
+
+        def answer(root, goal, task, builder, names, **kw):
+            votes.append(("answer", goal, task, kw["auto"]))
+
+        def go(project):
+            d = self.driver(project)
+            self.home.mkdir(parents=True, exist_ok=True)
+            state = rootstate.RootState(False, 0, (), {("G-0001", "T-01"): "needs owner", ("G-0001", "T-02"): "queued"},
+                                        ("G-0007",), {})
+            from umwayi import goalstate as gs
+            with mock.patch.object(rootstate, "read", return_value=state), \
+                    mock.patch.object(gs, "read_goal", return_value={"guide": "a", "builder": "b"}):
+                return d.vote_waiting(plan=plan, answer=answer)
+
+        self.assertEqual(go(PROJECT), 0)  # no panel: nothing
+        with_panel = dataclasses.replace(PROJECT, panel=("a", "b", "c"))
+        self.assertEqual(go(with_panel), 2)
+        self.assertEqual(votes, [("plan", "G-0007", "a", False), ("answer", "G-0001", "T-01", False)])  # votes only
+        votes.clear()
+        self.assertEqual(go(dataclasses.replace(with_panel, panel_approves=True)), 1)  # the plan has its row; the answer again
+        self.assertEqual(votes, [("answer", "G-0001", "T-01", True)])
+
+    def test_a_panel_that_is_not_one_agent_of_each_helper_does_nothing_and_says_why(self):
+        from deploy import shadow as sh
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True, panel_approves=True)
+        with mock.patch.object(sh, "platforms_of", lambda root, names: ["claude-code"] * 3):
+            self.assertEqual(self.run_shadow(project), 0)
+            d = self.driver(project)
+            self.assertEqual((d.merge_judged(merge=lambda *a, **k: self.judged.append(a)), d.vote_waiting()), (0, 0))
+        self.assertEqual(self.judged, [])
+        self.assertTrue(any("the panel does nothing (not_three_platforms)" in line and "one each of Claude Code, Muse Code and OpenCode" in line
+                            for line in self.out), self.out)
+
+    def test_at_most_three_are_judged_after_one_slice_and_an_error_changes_nothing(self):
+        self.pulls = {("G-0001", f"T-{n:02d}"): n for n in range(1, 8)}
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"))
+        self.assertEqual(self.run_shadow(project), 3)
+
+        def boom(*a, **k):
+            raise RuntimeError("a judge fell over")
+
+        d = self.driver(project)
+        self.assertEqual(d.judge_new(judge=boom), 0)
+
+
+class TellTests(Case):
+    def test_after_a_slice_the_owner_gets_ids_and_counts_and_the_topic_is_never_printed(self):
+        self.modes("exit 0")
+        self.spend(30)
+        (self.home / "root" / ".git").mkdir()
+        self.driver().run()
+        kinds = sorted(h["Title"] for _u, _t, h in self.posts)
+        self.assertEqual(kinds, ["umwayi: Budget", "umwayi: Daily digest"])
+        self.assertTrue(all(u == f"https://ntfy.sh/{TOPIC}" for u, _t, _h in self.posts))
+        self.assertTrue(all(notify.safe(t) for _u, t, _h in self.posts))
+        self.assertNotIn(TOPIC, "\n".join(self.out))
+        self.assertIn("[toy]", "\n".join(self.out))
+        self.posts.clear()
+        self.modes("exit 0")
+        self.driver().run()
+        self.assertEqual(self.posts, [])  # the same news is not sent twice
+
+    def test_a_send_that_fails_changes_nothing_about_the_slice(self):
+        self.modes("exit 0")
+
+        def post(url, data, headers):
+            raise OSError(f"cannot reach {url}")
+
+        r = self.driver(post=post).run()
+        self.assertEqual(r.exit, 0)
+        self.assertNotIn(TOPIC, "\n".join(self.out))
+        self.assertTrue(any("not sent" in line for line in self.out))
+
+
+if __name__ == "__main__":
+    unittest.main()

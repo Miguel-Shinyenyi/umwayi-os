@@ -16,6 +16,7 @@ LOG_REL = ".umwayi/trouble.log"
 MAX_BYTES = 256 * 1024
 KINDS = {
     "budget_race": "two runs asked for the same room under a day limit, and the later one was refused",
+    "run_id_taken": "a run was given the id of a run that had a reservation already; it took a new id and counts for that run",
     "queue_busy": "queue.md stayed locked by another umwayi process, and a change was not made",
 }
 

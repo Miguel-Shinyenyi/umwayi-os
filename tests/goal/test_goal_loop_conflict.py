@@ -168,9 +168,9 @@ class Case(cs.CmdCase):
 
     # ---- running
 
-    def loop(self, passes=1):
+    def loop(self, passes=1, helpers=0):
         code = goalloop.run_loop(self.ctx(), self.goal, 1, passes, lambda s: None)
-        self.assertEqual(self.children.started(), 0)
+        self.assertEqual(self.children.started(), helpers)
         return code
 
     def rows(self):
@@ -241,7 +241,7 @@ class ChangedLineTests(Case):
     theirs = {"lines.txt": "first, changed by main\nlast\n"}
 
     def test_one_owner_ask_over_repeated_passes_and_restarts_and_the_branch_does_not_move(self):
-        self.loop(passes=3)
+        self.loop(passes=3, helpers=1)  # G-0127: one fix try first; this helper resolves nothing
         self.loop(passes=2)
         self.assert_unmoved()
         self.assertEqual(self.order, ["tool"])
@@ -249,7 +249,7 @@ class ChangedLineTests(Case):
         self.assertEqual(rs.git(self.tree, "status", "--porcelain", "--untracked-files=all"), "")
 
     def test_an_answered_ask_is_not_written_again_for_the_same_head(self):
-        self.loop()
+        self.loop(helpers=1)
         taskqueue.answer(self.root, self.rows()[0].id, "I will do it.", self.when, revisit_if="none")
         self.loop(passes=2)
         self.assertEqual(len(self.rows()), 1)
@@ -261,7 +261,7 @@ class DeletedLineTests(Case):
     theirs = {"lines.txt": "first\nold\nfrom main\nlast\n"}
 
     def test_a_deleted_line_asks_and_pushes_nothing(self):
-        self.loop(passes=3)
+        self.loop(passes=3, helpers=1)
         self.assert_unmoved()
         self.assertEqual(len(self.rows()), 1)
 

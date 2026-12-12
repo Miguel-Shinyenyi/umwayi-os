@@ -1,0 +1,4 @@
+date: 2026-12-11
+pr: 366
+what: The rest of T-04 to T-09 and the panel, with fake model tests only. A project pushes to its own repo only (`submit_refused`); a project has an optional deadline; `deploy/projects.example.json` shows a toy and two hackathon entries; a container says plainly when no helper is installed or no sign-in variable is set; the helper is installed at one exact version when the owner sets it; `deploy/first_goal.py` (at most 300 UU, the owner starts it); `deploy/proof.py` (result rows); `deploy/review.py` (the read only end review); `umwayi/panel.py` and `deploy/shadow.py` (the draw, verdicts, the vote, the never list, the `goal_merge` gate, shadow mode). Nothing merges and nothing ran with a real helper.
+tests: tests.test_panel, tests.test_deploy_proof, tests.test_deploy_review, tests.test_deploy_safety, tests.test_deploy_container, tests.test_deploy_projects

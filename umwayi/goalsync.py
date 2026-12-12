@@ -108,7 +108,11 @@ def take_main(root) -> Taken:
         return _kept(why)
     try:
         with gr.run_lock(root):
-            return _take(root)
+            try:
+                with gr.plan_lock(root):  # G-0256 (L-02): no planning helper reads the root while main moves under it
+                    return _take(root)
+            except gs.GoalLockBusy:
+                return _kept("a planning run is going")
     except gs.GoalLockBusy:
         return _kept("a goal run is going")
     except (UmwayiError, OSError):

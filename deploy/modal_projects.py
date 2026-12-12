@@ -1,0 +1,129 @@
+"""umwayi-os projects on Modal (G-0256): each enabled project of `deploy/projects.json` runs by itself, in slices.
+
+    modal run deploy/modal_projects.py::probe                       what this kind of container allows; no project runs
+    modal run deploy/modal_projects.py::once --project self         one slice of one project, now
+    modal run deploy/modal_projects.py::flag --project self         set the stop flag (--no-stop takes it away)
+    modal shell deploy/modal_projects.py::shell_project             a terminal in a container; then, inside it:
+        python3 -m deploy.container shell self                      a shell as the project's user in its restored root
+    modal deploy deploy/modal_projects.py                           the owner's step: each enabled project then runs on its schedule
+
+One slice is `deploy/container.py`, as root in a container: the project's lease, the newest good snapshot of its home
+from the project's own Volume, the project's Linux user, the driver as that user, the next snapshot, a commit. The work
+is on the container's disk, so file locks behave as on any Linux; the Volume only holds whole, checked snapshots.
+
+Secrets: this file names four Modal Secrets and never reads what they hold. The owner creates them; each sets the
+environment variables listed next to it:
+    umwayi-github     GH_TOKEN            a fine grained token: the project's public repo, contents and pull requests
+    umwayi-ntfy       NTFY_TOPIC          a long random topic name for notifications
+    umwayi-blocklist  UMWAYI_BLOCKLIST    names that must never be pushed, one per line
+    umwayi-helper     the sign-in variable of the AI helper that the project's agents.yaml uses
+Every run is labelled cooperative: nothing here is called enforced or confined. No project is enabled until the owner
+sets `enabled` in the projects file, so a deploy of this file as it is schedules nothing.
+
+Only this file and `modal_app.py` import `modal`. `tests/test_modal_projects.py` reads this file as source.
+"""
+from __future__ import annotations
+
+import pathlib
+
+import modal
+
+from deploy import projects as pj
+
+APP_NAME = "umwayi-os-projects"
+TOOL = "/opt/umwayi-os"
+VOLUMES = "/vol"
+SLICE_S = 18000  # 5 hours: shorter than the shortest schedule a project should have (6 hours), so two slices do not meet
+TIMEOUT_S = SLICE_S + 1800
+SECRET_NAMES = ("umwayi-github", "umwayi-ntfy", "umwayi-blocklist", "umwayi-helper")
+# T-04: the AI helper in the image, at one exact version. Empty means none is installed, and every slice then says
+# `helper_missing` and starts nothing. The owner sets the version (three numbers, no range, never `latest`).
+HELPER_PACKAGE = "@anthropic-ai/claude-code"
+HELPER_VERSION = ""
+REPO = pathlib.Path(__file__).resolve().parent.parent
+PROJECTS = pj.load()
+
+_base = modal.Image.debian_slim(python_version="3.12").apt_install("git", "gh", "util-linux", "passwd")
+if HELPER_VERSION:
+    _base = _base.apt_install("nodejs", "npm").run_commands(f"npm install --global {HELPER_PACKAGE}@{HELPER_VERSION}")
+image = _base.add_local_dir(REPO, remote_path=TOOL,
+                            ignore=[".git", "**/.git", "**/node_modules", "**/__pycache__", ".umwayi", "memory/private"])
+app = modal.App(APP_NAME, image=image)
+volumes = {p.id: modal.Volume.from_name(p.volume, create_if_missing=True) for p in PROJECTS}
+secrets = [modal.Secret.from_name(name) for name in SECRET_NAMES]
+
+
+def _slice(project_id: str, slice_s: int) -> dict:
+    import sys
+
+    sys.path.insert(0, TOOL)
+    from deploy import container
+
+    project = pj.find(PROJECTS, project_id)
+    volume = volumes[project.id]
+    return container.run_slice(project, slice_s, f"{VOLUMES}/{project.id}", commit=volume.commit, reload=volume.reload)
+
+
+def _make(project):
+    """One Modal function per project: its own Volume and its own schedule. A project that is not enabled gets none."""
+    schedule = modal.Cron(project.schedule) if project.enabled else None
+
+    @app.function(name=f"project_{project.id.replace('-', '_')}", volumes={f"{VOLUMES}/{project.id}": volumes[project.id]},
+                  secrets=secrets, timeout=TIMEOUT_S, cpu=2.0, memory=4096, schedule=schedule, serialized=True)
+    def run(slice_s: int = SLICE_S) -> dict:
+        return _slice(project.id, slice_s)
+
+    return run
+
+
+FUNCTIONS = {p.id: _make(p) for p in PROJECTS}
+
+
+@app.function(timeout=600, cpu=1.0, memory=1024, volumes={f"{VOLUMES}/probe": volumes[PROJECTS[0].id]})
+def probe_container() -> dict:
+    import sys
+
+    sys.path.insert(0, TOOL)
+    from deploy import container
+
+    return container.probe(f"{VOLUMES}/probe")
+
+
+@app.function(timeout=300, volumes={f"{VOLUMES}/{p.id}": volumes[p.id] for p in PROJECTS})
+def set_flag(project_id: str, stop: bool) -> str:
+    """The owner's stop flag, next to the project's snapshots. A slice copies it into the project's home before it starts
+    the driver and once a minute while it runs."""
+    import os
+
+    project = pj.find(PROJECTS, project_id)
+    path = f"{VOLUMES}/{project.id}/STOP"
+    if stop:
+        open(path, "a").close()
+    elif os.path.exists(path):
+        os.unlink(path)
+    volumes[project.id].commit()
+    return f"project {project.id}: stop flag {'set' if stop else 'gone'}"
+
+
+@app.function(timeout=4 * 3600, cpu=1.0, memory=2048, secrets=secrets,
+              volumes={f"{VOLUMES}/{p.id}": volumes[p.id] for p in PROJECTS})
+def shell_project() -> str:
+    """Q-m5: the container for a person's terminal session. Open it with `modal shell deploy/modal_projects.py::shell_project`
+    and run `python3 -m deploy.container shell PROJECT` inside: that restores the project's snapshot, opens a shell as the
+    project's user, and writes the next snapshot when the shell ends. Called as a function it does nothing."""
+    return "open this with: modal shell deploy/modal_projects.py::shell_project"
+
+
+@app.local_entrypoint()
+def probe():
+    print(probe_container.remote())
+
+
+@app.local_entrypoint()
+def once(project: str, slice_seconds: int = 1800):
+    print(FUNCTIONS[pj.find(PROJECTS, project).id].remote(slice_seconds))
+
+
+@app.local_entrypoint()
+def flag(project: str, stop: bool = True):
+    print(set_flag.remote(pj.find(PROJECTS, project).id, stop))

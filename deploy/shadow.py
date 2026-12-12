@@ -1,0 +1,286 @@
+"""Shadow mode of the panel (G-0256, plan part B, P-03 and P-04): the judges vote, nothing is merged.
+
+    python3 -m deploy.shadow judge ROOT NUMBER --builder NAME --panel A B C [--file FILE] [--seed HEX]
+    python3 -m deploy.shadow replay ROOT FIRST LAST --builder NAME --panel A B C [--file FILE]
+    python3 -m deploy.shadow report [FILE]
+
+`judge` is the owner's command, run later with real helpers: it asks GitHub (through `gh`, read only) for the pull
+request's changed files, its state and its checks, draws the two judges from the three names (the pull request's builder
+is never one of them), runs each judge once through `umwayi agent run` with a read only prompt, and writes one row next
+to what the owner did: merged or not. On a split it runs the one second round. It never merges, approves, comments or
+pushes; the gate is not even asked here.
+
+`replay` judges every pull request from FIRST to LAST that has no row yet, one after the other (the owner's start for
+shadow mode: the pull requests already merged or closed, next to what the owner did with each). A number that is not a
+pull request or cannot be read is said and passed over. It stops at the kill switch.
+
+`report` prints, for each class, how many rows match the owner's decision and whether the class could be turned on
+(at least 20 rows, all matching, none fixed afterwards). Turning it on is the owner's Yes rule, never this file.
+
+A judge's answer is read for one verdict line only. Its text is never run, shown or stored beyond the fixed codes.
+"""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+
+from deploy import notify
+from umwayi import panel
+
+TOOL = str(Path(__file__).resolve().parent.parent)
+RESULTS = "panel-shadow.jsonl"
+JUDGE_TIMEOUT_S = 1800
+
+
+def judge_prompt(number: int, nonce: str, others=None) -> str:
+    """The whole prompt of one judge. Fixed sentences, a number, a nonce and, in round 2, the other judge's codes."""
+    lines = [
+        f"You are a judge of pull request #{number} of this repository. You only read: change no file, run no command "
+        "that writes, push nothing, comment nothing.",
+        "Read the change (git diff against main), the tests it adds or changes, and the docs it touches.",
+        "Accept only when the change does what its description says, has tests that would fail without it, stays in "
+        "its scope and is safe. Otherwise reject and say why with codes.",
+        f"Codes you may use: {', '.join(panel.CODES)}. An accept has exactly the code ok.",
+    ]
+    if others:
+        lines.append(f"Another judge, who did not see your answer, gave these codes: {', '.join(others)}. You may keep or "
+                     "change your verdict.")
+    lines.append(f"End with exactly one line, and nothing after it: {panel.TAG} {nonce} "
+                 '{"verdict": "accept" or "reject", "codes": [...], "line": "one short sentence"}')
+    lines.append(f"Nonce: {nonce}")
+    return "\n".join(lines)
+
+
+def _agent_run(root: str, agent: str, prompt: str) -> str:
+    p = subprocess.run([sys.executable, "-m", "umwayi", "--root", root, "agent", "run", agent, "-"], input=prompt, text=True,
+                       capture_output=True, cwd=TOOL, timeout=JUDGE_TIMEOUT_S, check=False,
+                       env={**os.environ, "PYTHONPATH": TOOL})
+    return p.stdout if p.returncode == 0 else ""
+
+
+def _gh(root: str, number: int) -> dict | None:
+    """The pull request's facts, read only: changed files, merged or not, mergeable, checks."""
+    p = subprocess.run(["gh", "pr", "view", str(number), "--json", "files,state,mergedAt,mergeable,statusCheckRollup"],
+                       cwd=root, capture_output=True, text=True, timeout=120, check=False)
+    if p.returncode != 0:
+        return None
+    try:
+        d = json.loads(p.stdout)
+    except ValueError:
+        return None
+    checks = d.get("statusCheckRollup") or []
+    return {"paths": [f.get("path") for f in d.get("files") or []], "merged": bool(d.get("mergedAt")),
+            "mergeable": d.get("mergeable") == "MERGEABLE" or bool(d.get("mergedAt")),
+            "ci_green": bool(checks) and all(c.get("conclusion") in ("SUCCESS", "SKIPPED", "NEUTRAL") for c in checks)}
+
+
+def platforms_of(root, names) -> list:
+    """The platform of each agent name, read from the root's agents.yaml. A name that is not there is None."""
+    from umwayi import agents
+    try:
+        loaded = agents.load(Path(root))
+    except Exception:  # noqa: BLE001  an agents file that cannot be read names no platform
+        return [None for _ in names]
+    out = []
+    for name in names:
+        try:
+            out.append(agents.find(loaded, name).platform)
+        except Exception:  # noqa: BLE001
+            out.append(None)
+    return out
+
+
+def panel_problem(root, names) -> str | None:
+    """The fixed word of why these three names are no panel, or None: three different agents of the root's agents.yaml,
+    one each of Claude Code, Muse Code and OpenCode."""
+    names = list(names or ())
+    if len(names) != 3 or len(set(names)) != 3:
+        return "not_three_agents"
+    return panel.platforms_problem(platforms_of(root, names))
+
+
+PANEL_TEXT = "The panel is three agents of agents.yaml, one each of Claude Code, Muse Code and OpenCode."
+
+
+def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Roles:
+    """The roles when the builder is already known (a pull request that exists): the two other names, in drawn order.
+    With `root`, the three names must be a real panel (`panel_problem`), or nobody judges."""
+    names = list(names)
+    if root is not None and panel_problem(root, names):
+        raise panel.PanelError(PANEL_TEXT)
+    if builder not in names:
+        raise panel.PanelError("the builder is one of the three names")
+    drawn = panel.draw(seed, names, key)
+    order = [n for n in (drawn.builder, *drawn.judges) if n != builder]
+    return panel.Roles(builder, (order[0], order[1]))
+
+
+def vote(root: str, number: int, roles: panel.Roles, run=_agent_run, nonce=lambda: secrets.token_hex(8)) -> tuple:
+    """Both judges once, each before it could see the other's answer; on a split, one more round with the other's codes.
+    (first, second, round)."""
+    def ask(agent, others=None):
+        n = nonce()
+        return panel.parse_verdict(run(root, agent, judge_prompt(number, n, others)), n)
+
+    first, second = ask(roles.judges[0]), ask(roles.judges[1])
+    if panel.decide(first, second, 1)[0] != panel.AGAIN:
+        return first, second, 1
+    again_first, again_second = ask(roles.judges[0], second.codes), ask(roles.judges[1], first.codes)
+    return again_first, again_second, 2
+
+
+def judge(root: str, number: int, builder: str, names, file=RESULTS, seed=None, run=_agent_run, gh=_gh, out=print,
+          environ=None, post=None) -> dict | None:
+    facts = gh(root, number)
+    if facts is None:
+        out(f"No: pull request #{number} could not be read. Nothing was judged.")
+        return None
+    seed = seed or secrets.token_hex(16)
+    roles = judges_for(builder, names, seed, f"pr {number}", root=root)
+    first, second, round_n = vote(root, number, roles, run)
+    conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
+                  "chain_whole": True}
+    result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles)
+    row = dict(panel.shadow_row(number, panel.classify(facts["paths"]), result, facts["merged"]),
+               word=word, round=round_n, seed=seed, builder=roles.builder, judges=list(roles.judges))
+    with open(file, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row, sort_keys=True) + "\n")
+    out(f"Shadow: pull request #{number} ({row['class']}): the panel says {result} ({word}); the owner "
+        f"{'merged it' if facts['merged'] else 'has not merged it'}. {'Match' if row['match'] else 'NO match'}. Nothing was merged.")
+    if result == panel.OWNER and word not in panel.CODES:
+        m = notify.Message(f"panel:{number}:{word}", "owner", f"Panel: pull request #{number} goes to you ({word}).")
+        notify.send(m, environ, **({} if post is None else {"post": post}))
+    return row
+
+
+MAX_REPLAY = 200
+
+
+def replay(root: str, first: int, last: int, builder: str, names, file=RESULTS, out=print, stopped=None, **kw) -> tuple:
+    """Judge each pull request of first..last that has no row in `file`. (judged, passed over). `stopped()` true ends it
+    (the kill switch by default)."""
+    from umwayi import kill
+    if not (isinstance(first, int) and isinstance(last, int) and 1 <= first <= last and last - first < MAX_REPLAY):
+        raise panel.PanelError(f"a replay is a range of at most {MAX_REPLAY} pull request numbers")
+    if panel_problem(root, names):
+        raise panel.PanelError(PANEL_TEXT)
+    stopped = stopped or (lambda: kill.stopped(kill.state(Path(root))))
+    seen = {r.get("pr") for r in read_rows(file)}
+    judged = passed = 0
+    for number in range(first, last + 1):
+        if stopped():
+            out("Shadow replay: the kill switch is on. It ends here.")
+            break
+        if number in seen:
+            continue
+        if judge(root, number, builder, names, file, out=out, **kw) is None:
+            passed += 1
+        else:
+            judged += 1
+    out(f"Shadow replay: {judged} pull request(s) judged, {passed} passed over. Nothing was merged.")
+    return judged, passed
+
+
+def append_row(file, row: dict) -> None:
+    with open(file, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row, sort_keys=True) + "\n")
+
+
+def settle(root, file=RESULTS) -> int:
+    """Fill in what the owner really did for the vote rows that still wait for it: a plan that is approved now is a yes,
+    one that was stopped, refused or timed out is a no; a task that left `needs owner` for `queued` was answered yes,
+    for `stopped` no. Each settled vote is one new row. Returns how many were settled. Reads the root, changes only the
+    shadow file."""
+    from umwayi import goalstate as gs
+    latest = {}
+    for r in read_rows(file):
+        if r.get("id"):
+            latest[r["id"]] = r
+    done = 0
+    for key, r in latest.items():
+        if r.get("match") is not None:
+            continue
+        parts = key.split(":")
+        try:
+            g = gs.read_goal(Path(root), parts[1])
+            if parts[0] == "plan":
+                yes = True if g.get("approved") else (False if g.get("stopped") or g.get("refused") or g.get("plan") is None else None)
+            else:
+                state = gs.read_task(Path(root), parts[1], parts[2])["state"]
+                yes = None if state == "needs owner" else state != "stopped"
+        except Exception:  # noqa: BLE001  a goal that cannot be read stays pending
+            continue
+        if yes is None:
+            continue
+        append_row(file, panel.vote_row(parts[0], parts[1], parts[2] if len(parts) > 2 else None, r["panel"], yes))
+        done += 1
+    return done
+
+
+def read_rows(file) -> list:
+    out = []
+    try:
+        for line in Path(file).read_text(encoding="utf-8").splitlines():
+            try:
+                r = json.loads(line)
+                if isinstance(r, dict) and r.get("class") in panel.VOTE_CLASSES:
+                    out.append(r)
+            except ValueError:
+                continue
+    except OSError:
+        pass
+    return out
+
+
+def report(file=RESULTS) -> list:
+    rows = panel.settled(read_rows(file))  # the newest row of each pull request or vote, once the owner's decision is known
+    latest = {n: r for n, r in enumerate(rows)}
+    lines = [f"Shadow mode: {len(latest)} pull request(s) and vote(s) judged. Nothing is merged by the panel."]
+    for cls in panel.VOTE_CLASSES:
+        ok, good = panel.may_turn_on(list(latest.values()), cls)
+        total = sum(1 for r in latest.values() if r["class"] == cls)
+        lines.append(f"  {cls}: {good} of {total} match the owner; needs {panel.SHADOW_NEEDED}, all matching. "
+                     + ("Could be turned on by the owner's Yes rule." if ok else "Not yet."))
+    return lines
+
+
+def main(argv=None, out=print, **kw) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    try:
+        if argv[:1] == ["report"] and len(argv) <= 2:
+            for line in report(argv[1] if len(argv) == 2 else RESULTS):
+                out(line)
+            return 0
+        if argv[:1] == ["replay"]:
+            root, first, last, rest = argv[1], int(argv[2]), int(argv[3]), argv[4:]
+            i = rest.index("--panel")
+            if not Path(root).is_dir():
+                raise ValueError
+            replay(root, first, last, rest[rest.index("--builder") + 1], rest[i + 1:i + 4],
+                   rest[rest.index("--file") + 1] if "--file" in rest else RESULTS, out=out, **kw)
+            return 0
+        if argv[:1] != ["judge"]:
+            raise ValueError
+        root, number = argv[1], int(argv[2])
+        rest = argv[3:]
+        builder = rest[rest.index("--builder") + 1]
+        i = rest.index("--panel")
+        names = rest[i + 1:i + 4]
+        file = rest[rest.index("--file") + 1] if "--file" in rest else RESULTS
+        seed = rest[rest.index("--seed") + 1] if "--seed" in rest else None
+        if number < 1 or not Path(root).is_dir():
+            raise ValueError
+        row = judge(root, number, builder, names, file, seed, out=out, **kw)
+    except (ValueError, IndexError, panel.PanelError):
+        out("usage: python3 -m deploy.shadow judge ROOT NUMBER --builder NAME --panel A B C [--file FILE] [--seed HEX] | "
+            "replay ROOT FIRST LAST --builder NAME --panel A B C [--file FILE] | report [FILE]")
+        return 64
+    return 0 if row is not None else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

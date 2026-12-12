@@ -473,6 +473,7 @@ GAP_PHRASES = {
     "known_limit": "ended with a known limit",
     "fix_cap": "hit fix_cap, three fix tries failed",
     "failed": "failed and waits for another try",
+    "lost": "was lost when its supervisor ended and waits to be planned again",
 }
 _GAP_GOAL = re.compile(r"^G-\d{4,}$")
 _GAP_TASK = re.compile(r"^T-\d{2}$")
@@ -492,6 +493,9 @@ def gap_recommendation(goal: str, task: str, gap: str, cause: str = "") -> str:
         word = cause if re.fullmatch(r"[a-z0-9_]{1,40}", cause or "") else "unknown"
         return (f"Cause: {word}. Read umwayi goal report {goal}, then run umwayi goal fix {goal} {task} --run on its "
                 "branch, not a new goal. Answering this queue item starts nothing.")
+    if gap == "lost":  # G-0256: a killed supervisor (a container that ended, a machine that slept) loses no work silently
+        return (f"The supervisor of goal {goal} task {task} ended while the task ran, so the task is stopped. Its branch and "
+                "worktree are kept. Plan the same work again as a new goal. Answering this queue item starts nothing.")
     if gap == "known_limit":
         what = f"Read docs-parts/known-limits/{goal}-{task}.md on the task branch"
     else:
@@ -503,6 +507,16 @@ def add_gap(root: Path, goal: str, task: str, gap: str, when: str, cause: str = 
     """Add one open task row that names a gap (goal docs: "A gap becomes a queue task"), unless an open row with the same title
     is there. Returns (row, added). The row holds ids and fixed words only: no helper output, diff or log text."""
     return add_once(root, "task", gap_title(goal, task, gap), gap_recommendation(goal, task, gap, cause), when)
+
+
+def add_lost(root: Path, lost, when: str) -> None:
+    """G-0256: one open task row for each (goal, task) that `goalstate.mark_lost` just stopped, so the work returns to the
+    queue. A row that cannot be written changes nothing: the task's own record already says `stopped (supervisor)`."""
+    for goal, task in lost or ():
+        try:
+            add_gap(root, goal, task, "lost", when)
+        except UmwayiError:
+            pass
 
 
 # G-0081: why the goal loop could not bring a conflicting pull request up to date. A word outside this list asks nothing.

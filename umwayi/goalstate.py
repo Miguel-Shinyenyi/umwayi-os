@@ -395,6 +395,54 @@ def lock(root):
         os.close(fd)
 
 
+def task_lock_rel(goal, task) -> str:
+    return f".umwayi/task-{goal}-{task}.lock"
+
+
+@contextmanager
+def task_lock(root, goal, task):
+    """G-0256 (L-03): the one supervisor of one task. A flock on `.umwayi/task-GOAL-TASK.lock`, held by `supervise` for as long
+    as it runs that task. Two task runs on one root each hold their own, so a task with a free lock and the state `running` has no
+    supervisor, whatever else runs. Never waited for: held means `GoalLockBusy`. The kernel frees it when its holder dies."""
+    if fcntl is None:
+        raise GoalError("file locking is not available here, so nothing was done")
+    if not (isinstance(goal, str) and re.fullmatch(r"G-\d{4,}", goal) and isinstance(task, str) and re.fullmatch(r"T-\d{2}", task)):
+        raise GoalError("a task lock needs a goal id and a task id")
+    _real_dir(Path(root) / ".umwayi", True)
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(Path(root) / task_lock_rel(goal, task), flags, 0o600)
+    except OSError:
+        raise GoalError("the task lock cannot be opened (is it a link or a folder?)") from None
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as e:
+            if e.errno in _BUSY:
+                raise GoalLockBusy(f"another umwayi goal run works on goal {goal} task {task}. Nothing was done.") from None
+            raise GoalError("the operating system refused the task lock") from None
+        try:
+            yield
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+    finally:
+        os.close(fd)
+
+
+def task_free(root, goal, task) -> bool:
+    """True when no supervisor holds the lock of this task (or it has no lock file yet). A probe that makes no file."""
+    try:
+        if not os.path.lexists(Path(root) / task_lock_rel(goal, task)):
+            return True
+        with task_lock(root, goal, task):
+            return True
+    except (GoalLockBusy, GoalError):  # busy, or it cannot be probed: not free
+        return False
+
+
 def lock_free(root):
     p = Path(root) / LOCK_REL
     if not os.path.lexists(p):
@@ -1422,13 +1470,71 @@ def find_lost(root, holding=False):
     for goal in list_goals(root):
         for task in list_tasks(root, goal):
             t = _file_state(root, goal, task)
-            if t is not None and t["state"] == "running":
+            if t is not None and t["state"] == "running" and task_free(root, goal, task):  # G-0256: its own supervisor is gone
                 out.append((goal, task))
     return out
 
 
+MAX_RESUMES = 3  # G-0256: how often one task goes back to `queued` after its supervisor ended
+
+
+def _last_start(root, goal, task):
+    """(the last move into `running` was a fix try, how often the task was resumed so far, the state and the reason the
+    task had before that move), read from the logbook."""
+    fix, resumes, origin, state = False, 0, (None, None), (None, None)
+    for e in logbook.read_checked(root):
+        if getattr(e, "source", None) != SOURCE:
+            continue
+        r = parse_entry(e)
+        if r.kind != "state" or (r.goal, r.task) != (goal, task):
+            continue
+        if r.new == "running":
+            fix, origin = r.fix_try, state
+        elif (r.new, r.reason) == ("queued", "resumed"):
+            resumes += 1
+        state = (r.new, r.reason)
+    return fix, resumes, origin
+
+
+LOST_FACT = [("cause", {"word": "supervisor_lost"})]
+
+
 def mark_lost(root, *, when, now, holding=False):
+    """Every running task with no supervisor ends its run here. G-0256: a task run (not a fix try) goes back to `queued`
+    with the reason `resumed`, at most MAX_RESUMES times, and its next start goes on from the work that is kept
+    (`goalrun.lost_point`). A fix try that was lost goes back to where the task was before the try, `in review` at its
+    reviewed tip or `failed` with its reason, and no try is counted: the next look of the loop may try again. A task
+    past the count, or one whose history cannot be read, is `stopped (supervisor)` as before. Returns every task that
+    was lost."""
     lost = find_lost(root, holding)
     for goal, task in lost:
+        try:
+            fix, resumes, origin = _last_start(root, goal, task)
+        except UmwayiError:
+            fix, resumes, origin = True, MAX_RESUMES, (None, None)
+        try:
+            if not fix and resumes < MAX_RESUMES:
+                change_state(root, goal, task, "queued", "resumed", when=when, now=now)
+                continue
+            t = read_task(root, goal, task)
+            if fix and origin[0] == "in review" and t.get("branch") and t.get("tip"):
+                change_state(root, goal, task, "in review", "checked", when=when, now=now, branch=t["branch"], tip=t["tip"],
+                             not_done="nodiff", facts=LOST_FACT)
+                continue
+            if fix and origin[0] == "failed" and origin[1] in gp.REASONS["failed"]:
+                change_state(root, goal, task, "failed", origin[1], when=when, now=now, facts=LOST_FACT)
+                continue
+        except GoalError:
+            pass  # that move was refused: the old end below
         change_state(root, goal, task, "stopped", "supervisor", when=when, now=now)
     return lost
+
+
+def stopped_of(root, tasks):
+    """Those of `tasks` ((goal, task) pairs) whose file says `stopped` now."""
+    out = []
+    for goal, task in tasks or ():
+        t = _file_state(root, goal, task)
+        if t is not None and t["state"] == "stopped":
+            out.append((goal, task))
+    return out

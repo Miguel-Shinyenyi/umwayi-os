@@ -1,0 +1,67 @@
+"""What a project's root says now, as ids and counts only (G-0256 T-05, T-06). Read through umwayi's own readers; nothing
+is written and no helper text, path or secret is ever part of the result.
+
+A part that cannot be read is left as None, and the caller treats None as "not known": it never counts as good news.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from umwayi import budget, goalpr, goalstate as gs, kill, taskqueue, units
+from umwayi.errors import UmwayiError
+
+
+@dataclass(frozen=True)
+class RootState:
+    kill: bool | None = None  # the kill switch is on (or cannot be read: True)
+    spent_uu: int | None = None  # used plus still reserved today, whole UU rounded up
+    owner_rows: tuple | None = None  # ids of the open decision rows of the queue
+    tasks: dict | None = None  # (goal, task) -> state
+    plans: tuple | None = None  # goals whose plan waits for approval
+    pulls: dict = field(default_factory=dict)  # (goal, task) -> pull request number, for tasks in review
+
+
+def spent_today_uu(root, day: str) -> int | None:
+    """UU used or reserved on `day`, rounded up; 0 for a root with no logbook yet; None when the ledger cannot be read."""
+    root = Path(root)
+    if not (root / "LOGBOOK.md").exists():
+        return 0
+    try:
+        d = budget.day_totals(budget.read_ledger(root), day)
+    except (UmwayiError, OSError):
+        return None
+    return -(-(d.used + d.reserved) // units.MICROS_PER_UU)
+
+
+def read(root, day: str) -> RootState:
+    root = Path(root)
+    try:
+        killed = kill.stopped(kill.state(root))
+    except (UmwayiError, OSError):
+        killed = True
+    try:
+        rows = tuple(r.id for r in taskqueue.list_rows(root, status="open", kind="decision"))
+    except (UmwayiError, OSError):
+        rows = None if (root / "queue.md").exists() else ()
+    tasks, plans, pulls = {}, [], {}
+    try:
+        for goal in gs.list_goals(root):
+            g = gs.read_goal(root, goal)
+            if g.get("stopped"):
+                continue
+            if g.get("plan") is not None and not g.get("approved") and not g.get("refused"):
+                plans.append(goal)
+            for task in gs.list_tasks(root, goal):
+                state = gs.read_task(root, goal, task)["state"]
+                tasks[(goal, task)] = state
+                if state == "in review":
+                    try:
+                        number = goalpr.own_number(root, goal, task)
+                    except (UmwayiError, OSError):
+                        number = None
+                    if isinstance(number, int) and number > 0:
+                        pulls[(goal, task)] = number
+    except (UmwayiError, OSError, KeyError, TypeError):
+        tasks, plans = None, None
+    return RootState(killed, spent_today_uu(root, day), rows, tasks, None if plans is None else tuple(plans), pulls)

@@ -1,0 +1,229 @@
+"""deploy/panelstep.py (G-0256, plan part B): the draw, the merge step behind every condition and the gate, and the
+votes on a plan and on an answer. Made up judges and a stand-in for GitHub: nothing here merges anything."""
+import json
+import unittest
+from pathlib import Path
+
+from deploy import panelstep, shadow
+from tests.goal import runsupport as rs
+from tests.test_panel import NAMES, SEED, fake_platforms, line
+from umwayi import kill, logbook, panel
+
+HEAD = "a" * 40
+YES = ("  - id: {id}\n    title: the panel may\n    text: Allowed.\n    verdict: yes\n    matchers:\n      type: {type}\n{more}")
+
+
+class Case(rs.RunCase):
+    def setUp(self):
+        super().setUp()
+        self.facts = {"paths": ["docs/a.md"], "merged": False, "mergeable": True, "ci_green": True}
+        self.heads = [HEAD, HEAD]
+        self.merges, self.asked, self.posts, self.said, self.naps = [], [], [], [], 0
+        self.answers = {}
+        self.shadow = self.root.parent / "panel-shadow.jsonl"
+        self.on_nap = None
+        from unittest import mock
+        p = mock.patch.object(shadow, "platforms_of", fake_platforms)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def allow(self, action="goal_merge", cls="docs"):
+        more = f"      class: {cls}\n" if cls else ""
+        with open(self.root / "rules.yaml", "a", encoding="utf-8") as f:
+            f.write(YES.format(id=f"{action}-{cls or 'any'}", type=action, more=more))
+
+    def shadow_rows(self, n=20, cls="docs"):
+        with open(self.shadow, "a", encoding="utf-8") as f:
+            for i in range(1, n + 1):
+                f.write(json.dumps(panel.shadow_row(1000 + i, cls, "merge", True)) + "\n")
+
+    def judge(self, root, agent, prompt):
+        nonce = prompt.rsplit("Nonce: ", 1)[1].strip()
+        self.asked.append(agent)
+        verdict = self.answers.get(agent, "accept")
+        return line(nonce, verdict, ["ok"] if verdict == "accept" else ["tests_missing"], "x")
+
+    def nap(self, seconds):
+        self.naps += 1
+        if self.on_nap:
+            self.on_nap()
+
+    def merge(self, **kw):
+        args = dict(shadow_file=self.shadow, run=self.judge, gh=lambda r, n: self.facts,
+                    head_of=lambda r, n: self.heads.pop(0) if self.heads else None,
+                    do_merge=lambda r, n, h: self.merges.append((n, h)) or True, sleep=self.nap, veto_s=3, when=self.when,
+                    out=self.said.append, environ={"NTFY_TOPIC": "t" * 20},
+                    post=lambda u, d, h: self.posts.append(d.decode()) or 200, seed=SEED)
+        args.update(kw)
+        return panelstep.merge(self.root, 7, "claude-code", NAMES, "G-0001", "T-01", **args)
+
+    def ready(self):
+        self.allow()
+        self.shadow_rows()
+
+
+class MergeTests(Case):
+    def test_everything_right_merges_once_at_the_judged_head_after_the_veto_window(self):
+        self.ready()
+        self.assertEqual(self.merge(), ("merged", "agree"))
+        self.assertEqual(self.merges, [(7, HEAD)])
+        self.assertEqual(self.naps, 3)
+        self.assertEqual(sorted(self.asked), ["muse-code", "opencode"])  # the builder did not judge
+        self.assertTrue(any("merges in 0 minutes unless you say stop" in p for p in self.posts))
+        self.assertIn("goal_merge", self.logbook_text())
+
+    def test_each_thing_that_is_not_right_merges_nothing(self):
+        cases = {
+            "gate_asks": lambda: self.shadow_rows(),  # no Yes rule of the owner
+            "shadow_not_enough": lambda: (self.allow(), self.shadow_rows(19)),
+            "guard_list": lambda: (self.ready(), self.facts.update(paths=["docs/a.md", "rules.yaml"])),
+            "ci_not_green": lambda: (self.ready(), self.facts.update(ci_green=False)),
+            "conflict": lambda: (self.ready(), self.facts.update(mergeable=False)),
+            "already_merged": lambda: (self.ready(), self.facts.update(merged=True)),
+            "fix:tests_missing": lambda: (self.ready(), self.answers.update({"muse-code": "reject", "opencode": "reject"})),
+            "tests_missing": lambda: (self.ready(), self.answers.update({"muse-code": "reject"})),  # a split, twice
+            "head_moved": lambda: (self.ready(), self.heads.__setitem__(1, "b" * 40)),
+            "unreadable": lambda: (self.ready(), self.heads.clear()),
+            "kill_switch": lambda: (self.ready(), kill.turn_on(self.root, self.when)),
+        }
+        for word, arrange in cases.items():
+            with self.subTest(word=word):
+                self.tearDown_state()
+                arrange()
+                self.assertEqual(self.merge(), ("not_merged", word), self.said)
+                self.assertEqual(self.merges, [])
+
+    def tearDown_state(self):
+        """A fresh root state for the next case of the loop above."""
+        self.doCleanups()
+        self.setUp()
+
+    def test_a_wrong_class_rule_the_owners_stop_a_failed_merge_and_a_builder_outside_the_panel(self):
+        self.allow(cls="code")
+        self.shadow_rows()
+        self.assertEqual(self.merge(), ("not_merged", "gate_asks"))  # the Yes rule is for another class
+        self.allow()
+        self.on_nap = lambda: (self.root / panelstep.VETO_FILE).write_text("")
+        self.assertEqual(self.merge(), ("not_merged", "owner_said_stop"))
+        (self.root / panelstep.VETO_FILE).unlink()
+        self.on_nap = None
+        self.heads = [HEAD, HEAD]
+        self.assertEqual(self.merge(do_merge=lambda r, n, h: False), ("not_merged", "merge_failed"))
+        self.heads = [HEAD, HEAD]
+        self.assertEqual(panelstep.merge(self.root, 7, "someone-else", NAMES, "G-0001", "T-01", shadow_file=self.shadow,
+                                         run=self.judge, gh=lambda r, n: self.facts, head_of=lambda r, n: HEAD,
+                                         do_merge=lambda r, n, h: self.merges.append(1) or True, out=self.said.append),
+                         ("not_merged", "not_three_agents"))
+        self.assertEqual(self.merges, [])
+
+    def test_two_rejects_start_one_fix_try_only_when_asked_and_only_for_a_task_in_review(self):
+        from umwayi import goalrun as gr
+        self.ready()
+        self.answers = {"muse-code": "reject", "opencode": "reject"}
+        tries = []
+
+        def run_fix(env, goal, task, ci_head=None):
+            tries.append((goal, task, ci_head))
+            return gr.Outcome(0, "in review", "checked", "in_review")
+
+        self.assertEqual(self.merge(run_fix=run_fix)[1], "fix:tests_missing")  # not asked for: no try
+        self.assertEqual(tries, [])
+        goal = self.approved(1)
+        self.heads = [HEAD, HEAD]
+        self.assertEqual(panelstep.merge(self.root, 7, "claude-code", NAMES, goal, "T-01", shadow_file=self.shadow, run=self.judge,
+                                         gh=lambda r, n: self.facts, head_of=lambda r, n: HEAD, out=self.said.append,
+                                         do_merge=lambda r, n, h: self.merges.append(1) or True, seed=SEED, start_fix=True,
+                                         run_fix=run_fix)[1], "fix:tests_missing")
+        self.assertEqual(tries, [])  # the task is queued, not in review: nothing starts
+        self.assertTrue(any("did not start" in line for line in self.said))
+        self.move(goal, "T-01", "running", "start")
+        self.move(goal, "T-01", "in review", "checked", branch=f"umwayi/{goal.lower()}-t-01", tip="b" * 40)
+        self.assertEqual(panelstep.fix_after_reject(self.root, goal, "T-01", HEAD, self.said.append, run_fix), "in review")
+        self.assertEqual(tries, [(goal, "T-01", HEAD)])
+        self.assertEqual(self.merges, [])
+
+    def test_the_draw_prints_the_approve_line_for_a_person(self):
+        roles = panelstep.draw(self.root, "G-0001", "T-01", NAMES, SEED, when=self.when, out=self.said.append)
+        self.assertIn(f"umwayi goal approve G-0001 --builder {roles.builder} --tester {roles.judges[0]}", self.said[-1])
+
+    def test_every_item_of_the_never_list_stops_the_merge_before_any_judge_is_asked(self):
+        self.ready()
+        for path in ("rules.yaml", "units.yaml", "agents.yaml", ".github/workflows/ci.yml", "umwayi/kill.py", "umwayi/budget.py",
+                     "tools/merge_main.py", "deploy/safety.py", ".env", ".kiro/specs/umwayi-os/requirements.md"):
+            self.asked.clear()
+            self.heads = [HEAD, HEAD]
+            self.facts["paths"] = ["docs/a.md", path]
+            result, word = self.merge()
+            self.assertEqual((result, self.merges, self.asked), ("not_merged", [], []), path)
+            self.assertIsNotNone(word)
+
+    def test_a_panel_of_one_helper_merges_nothing_and_asks_no_judge(self):
+        self.ready()
+        names = ["claude-code", "claude-two", "claude-three"]
+        got = panelstep.merge(self.root, 7, "claude-code", names, "G-0001", "T-01", shadow_file=self.shadow, run=self.judge,
+                              gh=lambda r, n: self.facts, head_of=lambda r, n: HEAD, out=self.said.append,
+                              do_merge=lambda r, n, h: self.merges.append(1) or True, seed=SEED)
+        self.assertEqual((got, self.merges, self.asked), (("not_merged", "not_three_platforms"), [], []))
+        for step in (lambda: panelstep.plan(self.root, "G-0001", "claude-code", names, run=self.judge, out=self.said.append),
+                     lambda: panelstep.answer(self.root, "G-0001", "T-01", "claude-code", names, run=self.judge, out=self.said.append),
+                     lambda: panelstep.draw(self.root, "G-0001", "T-01", names, SEED, when=self.when, out=self.said.append)):
+            with self.assertRaises(panel.PanelError):
+                step()
+        self.assertEqual(self.asked, [])
+
+    def test_the_merge_command_is_in_one_place_and_names_the_head(self):
+        src = Path(panelstep.__file__).read_text(encoding="utf-8")
+        self.assertEqual(src.count('"merge", str(number)'), 1)
+        self.assertIn('"--match-head-commit", head', src)
+        for word in ("--admin", "--auto", "--squash", "--delete-branch", "goal\", \"approve", "goal\", \"answer"):
+            self.assertNotIn(word, src)
+
+
+class DrawAndVoteTests(Case):
+    def test_the_draw_writes_the_role_entry_and_starts_nothing(self):
+        roles = panelstep.draw(self.root, "G-0001", "T-01", NAMES, SEED, when=self.when, out=self.said.append)
+        self.assertEqual(roles, panel.draw(SEED, NAMES, "G-0001 T-01"))
+        added = [e.added for e in logbook.read_checked(self.root) if e.source == panel.SOURCE]
+        self.assertEqual(len(added), 1)
+        self.assertIn(f"builder {roles.builder}", added[0])
+
+    def test_a_plan_vote_never_approves_and_needs_the_gate_for_its_line(self):
+        self.assertEqual(panelstep.plan(self.root, "G-0001", "claude-code", NAMES, run=self.judge, when=self.when,
+                                        out=self.said.append, seed=SEED), "owner")  # two accepts, but no Yes rule
+        self.allow("panel_approve", None)
+        self.assertEqual(panelstep.plan(self.root, "G-0001", "claude-code", NAMES, run=self.judge, when=self.when,
+                                        out=self.said.append, seed=SEED), "approve")
+        self.assertIn("A person runs: umwayi goal approve G-0001", self.said[-1])
+        self.answers = {"muse-code": "reject", "opencode": "reject"}
+        self.assertEqual(panelstep.plan(self.root, "G-0001", "claude-code", NAMES, run=self.judge, when=self.when,
+                                        out=self.said.append, seed=SEED), "refuse")
+        self.assertEqual(self.task_state_or_none(), None)  # no goal was made, approved or changed by any of it
+
+    def task_state_or_none(self):
+        from umwayi import goalstate as gs
+        return gs.list_goals(self.root) or None
+
+    def test_an_answer_vote_prints_the_line_for_a_person_or_goes_to_the_owner(self):
+        self.allow("panel_answer", None)
+        got = panelstep.answer(self.root, "G-0001", "T-02", "claude-code", NAMES, run=self.judge, when=self.when,
+                               out=self.said.append, seed=SEED)
+        self.assertEqual(got, "yes")
+        self.assertIn("A person runs: umwayi goal answer G-0001 T-02 yes", self.said[-1])
+        self.answers = {"muse-code": "reject"}
+        got = panelstep.answer(self.root, "G-0001", "T-02", "claude-code", NAMES, run=self.judge, when=self.when,
+                               out=self.said.append, seed=SEED, environ={"NTFY_TOPIC": "t" * 20},
+                               post=lambda u, d, h: self.posts.append(d.decode()) or 200)
+        self.assertEqual(got, "owner")
+        self.assertTrue(any("waits for your answer" in p for p in self.posts))
+
+    def test_the_commands(self):
+        for bad in ([], ["merge"], ["draw", str(self.root), "G-0001", "T-01", "--panel", "a", "b"],
+                    ["merge", str(self.root), "x", "--builder", "a", "--panel", *NAMES, "--goal", "G", "--task", "T"],
+                    ["nope", str(self.root), "--panel", *NAMES], ["draw", str(self.root / "missing"), "G", "T", "--panel", *NAMES]):
+            self.assertEqual(panelstep.main(bad, out=self.said.append), 64, bad)
+        self.assertEqual(panelstep.main(["draw", str(self.root), "G-0001", "T-01", "--panel", *NAMES, "--seed", SEED],
+                                        out=self.said.append), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

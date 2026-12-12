@@ -96,7 +96,9 @@ class FailedMergeRepairTests(TwoTaskConflict):
     theirs = {"lines.txt": "first, changed by main\nlast\n"}
 
     def test_a_failed_try_says_one_line_is_not_tried_again_and_the_next_task_starts(self):
-        self.assertEqual(self.loop(passes=3), 0, self.err)
+        # G-0127: a changed line starts one fix try before the owner is asked. The stand-in helper resolves nothing, so the
+        # try fails, the owner is asked once, and nothing is tried again.
+        self.assertEqual(self.loop(passes=3, helpers=1), 0, self.err)
         self.assert_unmoved()
         self.assertEqual(self.order, ["tool"])
         self.assertEqual(len(self.lines("conflicts with main")), 1, self.out + self.err)

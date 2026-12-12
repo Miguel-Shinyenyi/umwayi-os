@@ -163,12 +163,12 @@ class BusyGoalLockAfterPushTests(BusyGoalLockCase):
 
 
 class BusyGoalLockBeforeAskTests(BusyGoalLockCase):
-    ours = "first, changed by the task\nfrom the task\nlast\n"
-    theirs = {"lines.txt": "first, changed by main\nlast\n"}
+    theirs = {"breaks.txt": "main breaks the task's check\n"}  # asks at once; a `conflict` waits for the run (G-0127)
 
     def test_neither_the_queue_row_nor_the_event_is_lost(self):
         self.step_with_a_goal_lock_taken_by("_merge_tool")
-        self.assert_unmoved()
+        self.assertNotIn("push", self.order)
+        self.assertEqual(self.github.head(), self.head)
         self.assertEqual(len(self.rows()), 1)
         self.assertEqual(self.merge_events(), ["asked"])
 

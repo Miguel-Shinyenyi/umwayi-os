@@ -510,7 +510,15 @@ def push(root, goal: str, task: str, repo: str, *, when: str) -> str:
 
 
 def _push_logged(root, when: str, goal: str, task: str, argv: list) -> str:
-    """Run the one push between its two entries: `pushed`, `failed`, `kill`, `unlogged` or `unrecorded`."""
+    """Run the one push between its two entries: `pushed`, `failed`, `kill`, `unlogged` or `unrecorded`. Before it, the
+    owner's blocklist (G-0256, umwayi/blocklist.py): `blocklist`, `blocklist_missing` or `blocklist_unread` push nothing."""
+    from umwayi import blocklist
+    tip = argv[-1].split(":", 1)[0] if argv else ""
+    word, found = blocklist.refusal(gg.real_root(root), tip, lambda a: gg._spawn(a))
+    if word is not None:
+        _log(root, when, goal, task, "push refused by the blocklist check",
+             f"Pushes run: 0. Entries of the blocklist found: {found}. Word: {word}.", "Nothing was pushed.")
+        return word
     if not _log(root, when, goal, task, "push attempt starts", "Branches to push: 1.", "No push has run yet."):
         return "unlogged"
     ran, done, stopped = 0, 0, False
@@ -700,6 +708,45 @@ def _merge_renumbered(root, when: str, goal: str, task: str, branch: str, path: 
     finally:
         if not merged:
             _move_back(path, head)
+
+
+def push_resolved(root, goal: str, task: str, repo: str, head: str, new: str, *, when: str) -> str:
+    """G-0127: check and push the merge `new` that a fix try resolved by hand on top of `head`, the head of the pull
+    request. In this order: the kill switch, the goal, the branch, `origin`, the `goal_publish` rule, the task's own
+    checks on the merge, the push (no force). Returns one fixed word, `pushed` or a refusal of `merge_open`. The caller
+    holds the run lock and the task is running its fix try."""
+    switch = kill.state(root)
+    if kill.stopped(switch):
+        return "kill"
+    branch = gp.branch_name(goal, task)
+    directory = gg.real_root(root)
+    try:
+        action = goalpublish.action(goal, task, repo, branch)
+        if gs.read_goal(root, goal)["stopped"]:
+            return "state"
+        local = gg.run_git("branch_exists", root, BRANCH=branch)
+        if not local.ok or local.text() != new or not gg.branch_has_tip(root, branch, head):
+            return "moved"
+        if not _origin_is(directory, repo):
+            return "origin"
+        path = gg.worktree_path(directory, goal, task)
+    except goalpublish.PublishRefused:
+        return "name"
+    except (gg.GitError, gg.Refused, gg.PathRefused):
+        return "worktree"
+    except UmwayiError:
+        return "state"
+    answer = goalpublish.decide(root, action, when, kill_state=switch)
+    if answer != "yes":
+        return answer if answer in ("no", "unlogged") else "ask"
+    word = _check_merge(root, when, goal, task, path, new)
+    if word is not None:
+        return word
+    from umwayi import goalrun  # late, as above
+    left = goalrun.time_left()
+    if left is not None and left < gg.GIT_TIMEOUT:
+        return "timeout"
+    return _push_logged(root, when, goal, task, push_argv(directory, new, branch, gh=_gh_path()))
 
 
 def _check_merge(root, when: str, goal: str, task: str, path: str, new: str):

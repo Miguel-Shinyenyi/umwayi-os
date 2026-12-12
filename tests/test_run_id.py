@@ -84,6 +84,20 @@ class TwoRunsTests(unittest.TestCase):
         self.reserve(OTHER)
         self.assertEqual(goalbudget.spent_micros(frozenset(), budget.read_ledger(self.root), "reviewer"), 200)
 
+    def test_a_run_started_inside_a_run_counts_for_it_whatever_its_agent_and_a_strangers_does_not(self):
+        def reserve(run, agent, parent=None):
+            e = budget.entry(WHEN, budget.reserve_text(run, agent, "claude-code", 100), "x" + logbook.supervised_mark(parent), "x")
+            logbook.append(self.root, e)
+
+        reserve(MINE, "reviewer")
+        reserve(OTHER, "reviewer")  # a sibling run of the same agent: not mine
+        reserve(GONE, "helper", parent=MINE)  # started inside mine by another agent
+        reserve("d" * 16, "reviewer", parent=OTHER)
+        led = budget.read_ledger(self.root)
+        self.assertEqual(goalbudget.spent_micros(frozenset(), led, "reviewer", MINE), 200)
+        self.assertEqual(goalbudget.spent_micros(frozenset({GONE}), led, "reviewer", MINE), 100)  # before the window
+        self.assertFalse(goalbudget.window_measured(frozenset(), led, "reviewer", MINE))
+
     def test_the_id_is_for_its_own_root_only(self):
         value = {logbook.SUPERVISED_RUN: logbook.supervised_value(self.root, MINE)}
         self.assertEqual(logbook.supervised_run(self.root, value), MINE)
@@ -108,6 +122,19 @@ class ChildTests(BudgetCase):
         self.assertEqual(named, {"umwayi agent run", "umwayi check"})
         self.given(MINE)  # the id is taken: a fresh one, and the ledger stays readable
         self.assertEqual(len(budget.read_ledger(self.root).reserves), 2)
+
+    def test_a_run_given_a_taken_id_cannot_hide_spend_from_the_run_of_that_id(self):
+        """G-0256 C0 (the guide's G-0261 point 1). A process that was given the id first reserves under it; the
+        supervisor's real child then finds it taken. Both count for the supervisor of that id: nothing is left out."""
+        self.given(MINE, "reviewer", READ)  # the copy, first
+        self.given(MINE, "reviewer", READ)  # the real child
+        led = budget.read_ledger(self.root)
+        fresh = next(i for i in led.reserves if i != MINE)
+        self.assertEqual(led.reserves[fresh].parent, MINE)
+        everything = goalbudget.spent_micros(frozenset(), led, "reviewer")
+        self.assertEqual(goalbudget.spent_micros(frozenset(), led, "reviewer", MINE), everything)
+        counted = goalbudget.own_before(frozenset(), led, "reviewer", MINE)
+        self.assertEqual(goalbudget.spent_micros(counted, led, "reviewer"), everything)  # as goalrun counts it
 
     def test_a_run_id_of_another_shape_starts_nothing(self):
         self.assertEqual(self.given("not-an-id").returncode, 64)

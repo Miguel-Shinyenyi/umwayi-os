@@ -2674,6 +2674,35 @@ A task that reaches review clean now has its worktree removed at once. Two thing
   fetches.
 - The loop does not start itself again. Until something outside it does, you start it with the line it prints.
 
+### 406. What the Part C rows cover and what they leave
+
+- One fix try on a code conflict (Q-0174, Q-0197, goal G-0127) is the task branch of G-0127 applied here. It ran with fake helpers only.
+- The loop marks its own open draft ready, once (Q-0180, goal G-0131, owner 2026-12-12). The guard test allows that one call and still refuses any merge or push word. It was never run against GitHub.
+- A plan refused on an Ask me first is planned once more after a rule answers Yes (Q-0104). The rules are asked about the action type and the first command word only, so a rule that looks at the whole command may answer otherwise for the real call.
+- Q-0189: a scope failure now names its files and a failed helper its exit code, in the owner's why file only. The last five lines of a failed child's error output go there too. That output is what `umwayi agent run` wrote; whether a helper's own error text reaches it depends on the helper.
+- Q-0198 is closed with no change (owner, 2026-12-12): a fix try may change no test, also not one the plan lists. A task that changes a behaviour on purpose must get the old test right in its first build; when it does not, a person fixes the test.
+- Goal G-0098 (the tester's reason) is not applied: PR 355 keeps the tester's line in the why file another way, and the two do not fit together.
+- The loop's own fix try is for a failed task. A stopped task still halts its goal.
+- A fix try takes the run lock alone, so the loop's own fix try waits for every other task run of the root.
+- The owner list is said by the loop that waits. A loop that is not running says nothing; `deploy/review.py` gives the same facts for a root.
+- The terminal session on Modal relies on the Volume being committed when the session's container ends. That was not seen.
+- Goal pull request mode (`"goal_pr": "goal"`) publishes and marks ready only. A conflict with main, a red check and a fix after review are not repaired on a goal's pull request: the loop says it waits. A fix try of an earlier task leaves that task's branch off the straight line, and the goal is then `not_straight` until a person sorts it.
+- In that mode the pull request's text is each task's own text one after the other, and it is written when the pull request is opened: later tasks are commits, not new text.
+- In goal mode the loop says one line for the goal's pull request and runs none of the repair steps of a task's own pull request (the conflict step, the CI step, the ready step).
+- Not tested: git older than 2.38 (the merge check uses `merge-tree --write-tree`; on an older git that command fails and the step that uses it refuses), and a computer with no `fcntl` (Windows), where the queue lock, the budget step and every goal lock refuse.
+- Review points of the guide that are not built: the content check of a regenerated file after a hand merge (pull request 356), one test that plants a flake and a spent fix count together (pull request 360), the wording of goals.md against the review queue note (pull request 359), and measured times in `tools/ci_shards.json` in place of the 19.5 second place holders.
+
+### 408. Answers to the guide's review points on pull requests 355 to 361, and what is still open
+
+- Without `fcntl` (Windows) no lock can be taken: a queue write, a budget reservation and every goal run refuse with `file locking is not available here` and change nothing. umwayi-os is not run there.
+- The main merge reads git's own merge with `git merge-tree --write-tree`, which needs git 2.38. On an older git that command fails, the branch counts as `moved`, nothing is pushed and the loop asks the owner.
+- A generated files commit after a merge of main is accepted by its message and by the files it touches. Its contents are not compared with what the merge tool would write.
+- Two planning runs of one goal cannot be going at once: `goal start` holds `.umwayi/goal.plan.lock` for the whole run, so the nonce kept on the run is one run's.
+- With the kill switch on, the main merge step reads only the logbook to name the pull request, asks GitHub nothing and does nothing else.
+- A line of the loop that went through `st.note` was only printed (and not printed again while it stayed the same). No record was ever written by it.
+- A helper whose environment is an allow list gets no run id, so its check entries name no run. `deploy/review.py` counts such entries for a day; how often it happens in a real goal run is not measured.
+- Still open: a test with a flake and a spent fix count in one task; one planted fault for each close condition of the old start rows; the wording of W9.R15.2 checked against goals.md by a test; the shared fixtures of the loop tests; measured times in `tools/ci_shards.json` in place of the 19.5 s that new files get.
+
 ## Goal loop fix publish (G-0090)
 
 ### 380. The loop tries to publish a fix tip once and does not fetch main first
@@ -2768,17 +2797,88 @@ touch nothing on GitHub then.
 - An entry with no id, an id with no reservation (a refusal before the reservation) or the id of an ended run counts as before.
 - A started helper is still told by any new reservation of the agent when the child's own id has none.
 - The id comes from the environment. A process that is given another unsettled run's id writes entries that this run leaves out.
+- A process that is given a run's id can add to that run's spend count (its reservation names the id as its parent), so it can use up another task's budget. It cannot lower the count. Each case is one `run_id_taken` line in `.umwayi/trouble.log`.
+- The parent is read from the Checked line of the reservation entry. A reservation written before G-0256 names none.
 
 ## Goal planning beside a task run (G-0120)
 
-### 399. A planning run and a task run may go at once, but their helpers still take turns
+### 399. A planning run and a task run may go at once
 
-`goal start` and `goal run` no longer refuse each other. Their AI helpers still do not run at the same time.
+`goal start` and `goal run` no longer refuse each other.
 
-- `umwayi agent run` holds `.umwayi/run.lock` for its whole run. The supervisor of the second run waits for it (5 tries,
-  60 seconds apart). A helper that runs longer than that makes the other run ask you (`run_lock_busy`): a planning run
-  ends with exit 3 and no plan, and a task goes to `needs owner`.
-- The tests use a fake child that does not take that lock, so they do not show this wait.
+- Since G-0256 the two helpers run at the same time: each takes `.umwayi/run.lock` as a reader and the lock of its own
+  worktree alone. Before that, the second run waited for the first.
+- The tests of this goal use a fake child that takes no lock. `tests/test_run_lock_shared.py` shows the locks with the
+  real `agent run`.
 - The plan worktree counts toward the cap of 8 worktrees. At the cap, one run can be refused because of the other.
 - `goal approve`, `goal answer`, `goal merged` and `goal sync` do not wait for the goal lock. One of them can be refused
   while a planning run writes a record. Run it again.
+
+## Goal supervisor
+
+### 402. The usage limit pause is not proven against a real limit
+
+- The usage limit lines are fixed patterns taken from what Claude Code has printed. No helper was run to its real limit, so the patterns, the exit code and the reset time are not proven. A helper that says it another way fails the run as before.
+- The supervisor stays alive and holds the run lock for the whole wait, so no other task of that root runs meanwhile. A supervisor that is killed during the wait leaves a lost task, as any killed supervisor does.
+- A helper that prints one of the lines for another reason and exits with a code that is not 0 is paused too, up to 8 times.
+- A planning run that pauses adds the paused run's spend to what it records as spent.
+- OpenCode and Kiro helpers: their limit lines are not known and not matched.
+
+## Modal
+
+### 403. The project runner was never run on Modal, and a cut task is not resumed
+
+- `deploy/modal_projects.py` is read as source by its test. No real `modal` imported it, so an option name may be wrong at the first run.
+- No AI helper is installed or signed in in the image. Headless sign-in of any helper on Modal is not proven.
+- A task that a dying container cut goes on from the newest snapshot (limit 404). A snapshot is written every half hour while a slice runs, so at most that much is redone. Such a snapshot can hold a file that was being written; git's leftover lock files are removed at restore, and nothing else is repaired.
+- The lease on a Volume is not a lock: two containers that start at the same moment can both take it. Slices are shorter than the schedule to keep them apart.
+- The drain waits for the task in hand. A task longer than the drain window (a quarter of the slice, at most 30 minutes) is cut at the end of the slice.
+- The daily cap is read once a minute, so a helper run that is going may pass it by its own cap.
+- The blocklist scan matches plain text, whatever the case. A name that is split, encoded or inside a binary file is not found. It reads at most the first megabyte of what the push adds. A helper that runs with the loop's environment could read the blocklist variable.
+- Plans are approved by a person at a terminal, so an unattended project stops at each new plan and sends a message.
+- Notifications need the ntfy service. A message that cannot be sent is tried again at the next slice, not sooner.
+
+## Concurrency step 3 (two goal helpers and two task runs at once)
+
+### 404. What two runs at once share is not proven with real helpers
+
+- Not proven with real helpers: two Claude Code processes of one account at once (their shared files in the home folder, their sign-in), and the telemetry capture file, which is one path for every run. The tests use fake helpers.
+- One `goal loop` still runs one task at a time. Two builds are two loops on one root; `deploy/driver.py` starts as many as the project's `loops` says. With real helpers, two loops were never run.
+- A fix try and a repair that needs the root still take the run lock alone, so they wait for every task run, and a task run waits for them.
+- A writer can wait for ever: while goal helpers keep `run.lock` shared, a job, a workflow or a chat is refused each time it asks.
+- The update of `main` takes the plan lock for the time of a fetch. A `goal start` in that moment is refused with exit 3; run it again.
+- The reader side of `run.lock` is chosen by the run id in the environment, as the id itself is (limit 397). A plain `agent run` that is given such a value runs as a reader.
+- A resumed builder is given the same prompt and finds its earlier files. Whether a real helper goes on well from half done work is not proven.
+- The run that was cut keeps an open reservation. It counts in the day's limits in full, and not in the task's own budget, until `budget settle-lost`.
+- A lost fix try is not gone on with: the task goes back to where it was before the try (in review or failed), no try is counted, and the loop may start a new try.
+- Each task lock and each worktree lock is a small file in `.umwayi` that is never deleted.
+
+## The panel
+
+### 405. The panel has never run a real judge, and its merge step cannot merge until the owner allows it
+
+- The panel is one agent each of Claude Code, Muse Code and OpenCode. The owner's `agents.yaml` has only Claude Code agents today, so no panel exists yet and every panel step refuses.
+- No real judge was run. The tests give made up answers. A read only judge run of Claude Code, Muse Code or OpenCode is not proven.
+- The merge step (`deploy/panelstep.py merge`) was never run against GitHub. It needs 20 matching shadow rows of the class and the owner's Yes rule for `goal_merge`; neither exists.
+- Only shadow mode runs by itself, for a project that names a panel, and each judged pull request costs two helper runs from the project's daily cap. Nothing draws roles or asks for a merge by itself.
+- `goal approve` and `goal answer` take the panel's way on the caller's word that it is the panel plus the owner's Yes rule. The commands cannot see that two judges really voted: whoever can run them with that claim in a root whose rules say Yes can approve. The Yes rule is the control.
+- A plan the panel approves gets the roles, models and task budget of the newest approved goal. A plan that needs another builder or a larger budget is approved with the wrong ones; the owner can stop the goal.
+- The panel answers only `busy` and `stale`. Every other reason waits for the owner, also when both judges agree.
+- A vote row is settled by reading the goal later: a plan that timed out counts as the owner's no.
+- The never list is path patterns. A file that decides something and has an ordinary name is not caught by it.
+- The class of a pull request is read from its paths: a change that is all docs by path counts as docs whatever it says.
+- The veto is a file in the root or the kill switch. An owner who cannot reach the root in 30 minutes cannot stop a merge of a class they turned on.
+- A fix try after two rejects is given the task's own fix packet. The judges' codes are in the line the step prints, not in the builder's prompt.
+- The draw is not read by `goal approve`: a person types the names the draw printed.
+
+## Goal loop conflict fix try (G-0127)
+
+### 407. The fix try of a conflict has little time and no tester
+
+- The try shares the 120 seconds of one repair try with the merge tool, the checks and the push. A helper is stopped 10
+  seconds before the limit and no push starts with less than 20 seconds left. A slow helper is cut off and the owner is
+  asked.
+- No tester and no guide's check see the merge made by hand. Only the task's own unittest checks run on it. A builder can
+  drop a line of main inside a conflicted file and those checks may not see it.
+- A conflict in a test, generated, protected or other guarded file, or in a deleted or binary file, starts no helper.
+- A kill switch turned on while the helper runs stops the task, as for every running task.

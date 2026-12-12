@@ -96,7 +96,7 @@ class UnreadableViewTests(WaitingCase):
         self.assertTrue(broken)
         self.assertEqual(self.started, [])
         self.assertEqual(self.states(goal), ["queued", "queued"])
-        self.assertIn("Loop: the logbook view cannot be read, so no task starts.", self.out)
+        self.assertIn("Loop: the logbook view cannot be read (LOGBOOK.md or LOGBOOK.record: check it with umwayi logbook verify), so no task starts.", self.out)  # it names the files (review point on pull request 359)
         self.assertNotIn("starts next", self.text())
 
 

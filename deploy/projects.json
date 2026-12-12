@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "projects": [
+    {
+      "id": "self",
+      "kind": "self",
+      "repo": "https://github.com/Miguel-Shinyenyi/umwayi-os",
+      "branch_prefix": "umwayi/",
+      "volume": "umwayi-project-self",
+      "queue_file": "queue.md",
+      "daily_cap_uu": 300,
+      "schedule": "0 */6 * * *",
+      "enabled": false
+    }
+  ]
+}

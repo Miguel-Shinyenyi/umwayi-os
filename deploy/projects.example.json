@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "projects": [
+    {
+      "id": "self",
+      "kind": "self",
+      "repo": "https://github.com/OWNER/umwayi-os",
+      "branch_prefix": "umwayi/",
+      "volume": "umwayi-project-self",
+      "queue_file": "queue.md",
+      "daily_cap_uu": 300,
+      "schedule": "0 */6 * * *",
+      "enabled": false
+    },
+    {
+      "id": "toy",
+      "kind": "hackathon",
+      "repo": "https://github.com/OWNER/umwayi-toy",
+      "branch_prefix": "umwayi/",
+      "volume": "umwayi-project-toy",
+      "queue_file": "queue.md",
+      "daily_cap_uu": 50,
+      "schedule": "30 */6 * * *",
+      "enabled": false,
+      "licence": "MIT"
+    },
+    {
+      "id": "open-agentic-web",
+      "kind": "hackathon",
+      "repo": "https://github.com/OWNER/open-agentic-web-entry",
+      "branch_prefix": "umwayi/",
+      "volume": "umwayi-project-open-agentic-web",
+      "queue_file": "queue.md",
+      "daily_cap_uu": 200,
+      "schedule": "15 */6 * * *",
+      "enabled": false,
+      "licence": "Apache-2.0",
+      "deadline": "2027-01-31"
+    },
+    {
+      "id": "twilio",
+      "kind": "hackathon",
+      "repo": "https://github.com/OWNER/twilio-entry",
+      "branch_prefix": "umwayi/",
+      "volume": "umwayi-project-twilio",
+      "queue_file": "queue.md",
+      "daily_cap_uu": 200,
+      "schedule": "45 */6 * * *",
+      "enabled": false,
+      "licence": "MIT",
+      "deadline": "2027-01-31"
+    }
+  ]
+}

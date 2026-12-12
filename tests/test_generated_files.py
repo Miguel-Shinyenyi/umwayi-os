@@ -23,7 +23,7 @@ class RealListTests(unittest.TestCase):
     def test_the_real_list_loads_and_names_the_seven_files_in_this_order(self):
         self.assertEqual([e["path"] for e in self.entries],
                          ["docs/status-log.md", "docs/KNOWN-LIMITS.md", "tools/ci_map.json", "tools/ci_shards.json", "tools/ci_map_table.md",
-                          "ui/dist/build.json"])
+                          "ui/src/data/cli-map.json", "ui/dist/build.json"])  # the cli map before the page built from it (Q-0190)
 
     def test_the_progress_page_is_not_listed_because_it_is_built_and_not_committed(self):
         self.assertNotIn("ui/dist/progress.html", [e["path"] for e in self.entries])

@@ -1,5 +1,7 @@
 """Concurrency step 1 (owner, 2026-12-11): queue.md has one writer at a time, a budget reservation is checked and
 written in one step, and trouble between runs is recorded."""
+import os
+import time
 import subprocess
 import sys
 import tempfile
@@ -72,6 +74,37 @@ class QueueWriterTests(unittest.TestCase):
         self.assertIn(" queue_busy", (self.root / trouble.LOG_REL).read_text())
 
 
+class RealHolderTests(unittest.TestCase):
+    """The guide's review point on pull request 357: the wait that runs out, with a second process as the holder, not a
+    thread and not a mock of the lock."""
+
+    def test_a_writer_gives_up_after_the_wait_while_another_process_holds_the_queue_lock(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / ".umwayi").mkdir()
+            code = ("import sys, time; from pathlib import Path; from umwayi import taskqueue\n"
+                    "with taskqueue.locked(Path(sys.argv[1])):\n    print('held', flush=True); time.sleep(30)\n")
+            env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1]))
+            holder = subprocess.Popen([sys.executable, "-c", code, str(root)], stdout=subprocess.PIPE, text=True, env=env)
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), "held")
+                began = time.monotonic()
+                with mock.patch.object(taskqueue, "LOCK_WAIT_SECONDS", 1.0):
+                    with self.assertRaises(UmwayiError):
+                        taskqueue.add(root, "task", "late", "", WHEN)
+                waited = time.monotonic() - began
+                self.assertGreaterEqual(waited, 0.9)  # it really waited
+                self.assertLess(waited, 10)
+                self.assertFalse((root / "queue.md").exists())
+                self.assertIn(" queue_busy", (root / trouble.LOG_REL).read_text())
+            finally:
+                holder.kill()
+                holder.wait()
+                holder.stdout.close()
+            row = taskqueue.add(root, "task", "after the holder died", "", WHEN)  # the kernel freed the lock
+            self.assertTrue(row.id)
+
+
 class TroubleTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -106,17 +139,28 @@ class ReservationTests(BudgetCase):
 
     def test_the_second_of_two_runs_cannot_take_room_the_first_took(self):
         self.limits(per_day=150)
-        self.assertEqual(self.reserve("a" * 16), (None, None))
-        why, late = self.reserve("b" * 16, "helper")
+        self.assertEqual(self.reserve("a" * 16), (None, None, "a" * 16))
+        why, late, _ = self.reserve("b" * 16, "helper")
         self.assertIsNone(why)
         self.assertEqual(late.limit, "per_day")
         self.assertEqual(list(budget.read_ledger(self.root).reserves), ["a" * 16])
 
     def test_both_are_written_when_both_fit(self):
         self.limits(per_day=200)
-        self.assertEqual(self.reserve("a" * 16), (None, None))
-        self.assertEqual(self.reserve("b" * 16, "helper"), (None, None))
+        self.assertEqual(self.reserve("a" * 16), (None, None, "a" * 16))
+        self.assertEqual(self.reserve("b" * 16, "helper"), (None, None, "b" * 16))
         self.assertEqual(len(budget.read_ledger(self.root).reserves), 2)
+
+    def test_two_runs_that_were_given_one_id_do_not_both_take_it(self):
+        """G-0256 C0: the id is chosen inside the one step, so the ledger never holds an id twice (that would stop every
+        budget read). The later run takes a fresh id, names the given one and is reported."""
+        self.limits(per_day=300)
+        self.assertEqual(self.reserve("a" * 16), (None, None, "a" * 16))
+        why, late, run = self.reserve("a" * 16)
+        self.assertEqual((why, late), (None, None))
+        led = budget.read_ledger(self.root)
+        self.assertEqual((led.reserves["a" * 16].parent, led.reserves[run].parent), (None, "a" * 16))
+        self.assertIn("run_id_taken", (self.root / trouble.LOG_REL).read_text())
 
 
 if __name__ == "__main__":

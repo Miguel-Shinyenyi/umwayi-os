@@ -22,10 +22,14 @@ def run_ids(ledger):
 
 
 def _window(before, ledger, agent, run):
-    """The run ids to count (W9.R15.2): `run`, the child's own id, when the ledger holds its reservation. When it does
-    not, or no id is given, every run of `agent` that appeared in the window: that over-counts, and nothing is lost."""
+    """The run ids to count (W9.R15.2): `run`, the child's own id, when the ledger holds its reservation, and every new
+    run that names it as its parent (a run its helper started, or a run that was given the same id after it was taken;
+    any agent). When the ledger does not hold it, or no id is given, every run of `agent` that appeared in the window.
+    Both over-count, and nothing is lost."""
     new = [i for i, r in ledger.reserves.items() if i not in before and r.agent == agent]
-    return [run] if run in new else new
+    if run not in new:
+        return new
+    return [run] + [i for i, r in ledger.reserves.items() if i not in before and i != run and getattr(r, "parent", None) == run]
 
 
 def own_before(before, ledger, agent, run):

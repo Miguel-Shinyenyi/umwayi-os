@@ -1,0 +1,269 @@
+"""The panel (G-0256, plan part B): one helper builds, two others judge, and only a split reaches the owner.
+
+Nothing here merges, approves or answers anything. This module is the rules of the panel as pure functions, plus the one
+question to the rules gate (`ask_merge`). Whoever uses them acts only on a Yes of that gate, and the gate answers Ask me
+first until the owner writes a Yes rule for the action type `goal_merge` and a class.
+
+  * the draw (`draw`): from a seed and three different agent names, one builder and two judges. The same seed gives the
+    same roles. The builder is never a judge. The seed, the names and the roles go into one logbook entry before the
+    task starts (`role_entry`).
+  * a verdict (`parse_verdict`): one line `UMWAYI-VERDICT NONCE {"verdict": "accept"|"reject", "codes": [...], "line": "..."}`
+    with reasons as fixed codes and one short line. A judge writes it before it sees the other's.
+  * the vote (`decide`): both accept is `merge`; both reject is `fix` (a fix try for the builder, with the codes); a
+    split is `again` once (each judge sees the other's codes), then `owner`.
+  * what no vote can waive (`merge_problem`): CI green, no conflict, the task's checks passed, the logbook chain whole,
+    three different agents.
+  * what is never delegated (`never_delegated`): a change to a file the owner alone decides, by its path. Such a pull
+    request always goes to the owner, whatever the judges say.
+  * shadow mode (`shadow_row`, `may_turn_on`): the panel's result next to the owner's real decision. A class may be
+    turned on only after 20 pull requests of that class where both agree and none needed a fix afterwards.
+
+Standard library only. No helper output is kept: a verdict's line is cut, checked and never used as an instruction.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from umwayi import kill, logbook, rules, watched
+
+SOURCE = "umwayi panel"
+TAG = "UMWAYI-VERDICT"
+ACCEPT, REJECT = "accept", "reject"
+MERGE, FIX, AGAIN, OWNER = "merge", "fix", "again", "owner"
+MAX_LINE = 200
+MAX_VERDICT_BYTES = 2048
+CODES = ("tests_missing", "tests_fail", "scope", "wrong_behaviour", "unsafe", "docs_missing", "unclear", "style",
+         "not_the_goal", "ok")
+CLASSES = ("docs", "tests", "code")
+VOTE_CLASSES = CLASSES + ("plan", "answer")  # shadow rows are also kept for the votes on a plan and on an answer
+ANSWER_REASONS = ("busy", "stale")  # the reasons of a task that needs the owner which the panel may answer: a retry
+PANEL_PLATFORMS = ("claude-code", "muse", "opencode")  # the owner, 2026-12-12: one agent of each, never two of one
+SHADOW_NEEDED = 20
+VETO_MINUTES = 30
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+_SEED = re.compile(r"[0-9a-f]{16,64}")
+_NONCE = re.compile(r"[0-9a-f]{8,64}")
+_PRINTABLE = re.compile(r"[\x20-\x7e]{0,%d}" % MAX_LINE)
+
+# What only the owner decides (the plan's never list), as path patterns of a pull request's changed files.
+NEVER = (
+    ("owner_file", re.compile(r"(^|/)(rules|autonomy|guidance|units|agents|credits|jobs)\.yaml$")),
+    ("owner_file", re.compile(r"(^|/)[A-Za-z0-9_.-]*rules[A-Za-z0-9_.-]*\.ya?ml$")),
+    ("workflow", re.compile(r"^\.github/")),
+    ("guard_list", re.compile(r"^umwayi/(watched|guidance|rules|kill|enforce|confine|scope|autonomy|panel)\.py$")),
+    ("guard_list", re.compile(r"^(tools|\.kiro/steering)/")),
+    ("mode_file", re.compile(r"(^|/)\.umwayi/")),
+    ("budget", re.compile(r"^umwayi/(budget|goalbudget|units|credits)\.py$")),
+    ("safety_file", re.compile(r"^deploy/(safety|container|modal_projects|modal_app|projects)\.(py|json)$")),
+    ("secret", re.compile(r"(?i)(^|/)(\.env(\..*)?|.*\.pem|.*secret.*|.*token.*|.*credential.*)$")),
+    ("spec", re.compile(r"^\.kiro/specs/")),
+)
+NEVER_ACTIONS = ("budget_raise", "spend_cap_raise", "secret_change", "enforced_flag", "publish_outside", "submit_outside")
+
+
+class PanelError(Exception):
+    """A value of the panel is outside its fixed shape. One line, never a helper's text."""
+
+
+@dataclass(frozen=True)
+class Roles:
+    builder: str
+    judges: tuple  # two names, in the order they are asked
+
+
+@dataclass(frozen=True)
+class Verdict:
+    verdict: str
+    codes: tuple
+    line: str
+
+
+def draw(seed: str, names, key: str = "") -> Roles:
+    """One builder and two judges from three different names. `key` (a goal and task id) makes each task's draw its own."""
+    names = list(names or ())
+    if not isinstance(seed, str) or not _SEED.fullmatch(seed):
+        raise PanelError("the seed is 16 to 64 hex digits")
+    if len(names) != 3 or len(set(names)) != 3 or not all(isinstance(n, str) and _NAME.fullmatch(n) for n in names):
+        raise PanelError("the panel needs three different agent names")
+    order = sorted(names, key=lambda n: hashlib.sha256(f"{seed}|{key}|{n}".encode()).hexdigest())
+    return Roles(order[0], (order[1], order[2]))
+
+
+def platforms_problem(platforms) -> str | None:
+    """`not_three_platforms` unless the three agents are one each of Claude Code, Muse Code and OpenCode. Three agents of
+    one helper share that helper's blind spots, so two of them agreeing says little: such a panel is no panel."""
+    try:
+        got = sorted(platforms)
+    except TypeError:
+        return "not_three_platforms"
+    return None if got == sorted(PANEL_PLATFORMS) else "not_three_platforms"
+
+
+def roles_problem(roles: Roles) -> str | None:
+    names = (roles.builder, *roles.judges)
+    if len(roles.judges) != 2 or len(set(names)) != 3:
+        return "not_three_agents"
+    return None
+
+
+def role_entry(when: str, goal: str, task: str, seed: str, roles: Roles) -> logbook.Entry:
+    """The entry written before the task starts: the seed, the builder and the judges. Anyone can draw again and compare."""
+    if roles_problem(roles):
+        raise PanelError("the builder is never a judge, and the judges are two different agents")
+    return logbook.Entry(when, SOURCE,
+                         f"Panel roles for goal {goal} task {task}: builder {roles.builder}; judges {roles.judges[0]}, {roles.judges[1]}; seed {seed}",
+                         "the draw is a pure function of the seed, the three names and the task; the builder is not a judge",
+                         "Nothing was started, merged or approved by this entry.")
+
+
+def parse_verdict(text: str, nonce: str) -> Verdict | None:
+    """The verdict of a judge's output, or None when there is not exactly one well formed verdict line with this nonce.
+    None is never an accept: the caller treats it as no verdict."""
+    if not isinstance(text, str) or not isinstance(nonce, str) or not _NONCE.fullmatch(nonce):
+        return None
+    prefix = f"{TAG} {nonce} "
+    found = [ln[len(prefix):] for ln in text.split("\n") if ln.startswith(prefix)]
+    if len(found) != 1 or len(found[0].encode("utf-8", "replace")) > MAX_VERDICT_BYTES:
+        return None
+    try:
+        data = json.loads(found[0])
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or set(data) != {"verdict", "codes", "line"} or data["verdict"] not in (ACCEPT, REJECT):
+        return None
+    codes, line = data["codes"], data["line"]
+    if not isinstance(codes, list) or not 1 <= len(codes) <= 5 or not all(c in CODES for c in codes) or len(set(codes)) != len(codes):
+        return None
+    if not isinstance(line, str) or not _PRINTABLE.fullmatch(line):
+        return None
+    if (data["verdict"] == ACCEPT) != (codes == ["ok"]):  # an accept has the one code ok; a reject says why
+        return None
+    return Verdict(data["verdict"], tuple(codes), line)
+
+
+def decide(first: Verdict | None, second: Verdict | None, round_n: int = 1) -> tuple:
+    """(what happens, codes): `merge`, `fix` with both judges' codes, `again` (round 1 of a split), or `owner`. A missing
+    verdict is never an accept: it goes to the owner."""
+    if first is None or second is None or round_n not in (1, 2):
+        return OWNER, ("unclear",)
+    if first.verdict == second.verdict == ACCEPT:
+        return MERGE, ()
+    if first.verdict == second.verdict == REJECT:
+        return FIX, tuple(sorted(set(first.codes) | set(second.codes)))
+    return (AGAIN if round_n == 1 else OWNER), tuple(sorted((set(first.codes) | set(second.codes)) - {"ok"}))
+
+
+def decide_plan(first: Verdict | None, second: Verdict | None, round_n: int = 1) -> str:
+    """For a goal plan or an Ask me first answer: `approve`, `refuse`, `again` or `owner`."""
+    what, _codes = decide(first, second, round_n)
+    return {MERGE: "approve", FIX: "refuse"}.get(what, what)
+
+
+def never_delegated(paths, actions=()) -> str | None:
+    """The fixed word of why this change is the owner's alone, or None. `paths` are the changed files of the pull request
+    (or the files a plan names); `actions` are words of NEVER_ACTIONS that the change does. A path that cannot be read as
+    a plain relative path is the owner's: closed."""
+    for a in actions or ():
+        if a in NEVER_ACTIONS:
+            return a
+    for p in paths or ():
+        if not isinstance(p, str) or not p or p.startswith("/") or ".." in p.split("/") or len(p) > 400:
+            return "path_unclear"
+        if p in watched.FILES or any(p == t or p.startswith(t + "/") for t in watched.TREES):
+            return "guard_list"
+        for word, rx in NEVER:
+            if rx.search(p):
+                return word
+    return None
+
+
+def classify(paths) -> str:
+    """`docs` when every changed file is documentation, `tests` when every one is a test or documentation, else `code`."""
+    paths = [p for p in (paths or ()) if isinstance(p, str)]
+    if not paths:
+        return "code"
+    docs = [p.startswith(("docs/", "docs-parts/")) or p in ("README.md", "PROJECT.md") for p in paths]
+    tests = [p.startswith("tests/") or p in ("tools/ci_shards.json", "tools/ci_map.json", "tools/ci_map_table.md") for p in paths]
+    if all(docs):
+        return "docs"
+    if all(d or t for d, t in zip(docs, tests)):
+        return "tests"
+    return "code"
+
+
+def merge_problem(ci_green, mergeable, checks_passed, chain_whole, roles: Roles | None) -> str | None:
+    """The fixed word of the first condition that does not hold, or None. No vote changes this. Each must be exactly True."""
+    for word, ok in (("ci_not_green", ci_green), ("conflict", mergeable), ("checks_not_passed", checks_passed),
+                     ("chain_not_whole", chain_whole)):
+        if ok is not True:
+            return word
+    if roles is None:
+        return "not_three_agents"
+    return roles_problem(roles)
+
+
+def ask_merge(root, goal: str, task: str, number: int, cls: str, when: str) -> tuple:
+    """Ask the rules gate about `goal_merge` for one pull request and class, with one logbook entry. (answer, logged).
+    Only an exact Yes with its entry written is a Yes; with no Yes rule of the owner the answer is Ask me first."""
+    if cls not in CLASSES or not isinstance(number, int) or isinstance(number, bool) or number < 1:
+        raise PanelError("goal_merge needs a pull request number and a class")
+    action = {"type": "goal_merge", "goal": goal, "task": task, "pr": number, "class": cls}
+    root = Path(root)
+    decision, logged = rules.check_and_log(json.dumps(action), root / "rules.yaml", root, when, kill_state=kill.state(root))
+    return decision.answer, logged
+
+
+def panel_result(paths, first, second, round_n, conditions: dict, roles: Roles | None, actions=()) -> tuple:
+    """What the panel would do with one pull request, before the gate is asked: (`merge` | `fix` | `again` | `owner`, word).
+    The never list and the conditions come before the vote, so no pair of accepts gets past them."""
+    never = never_delegated(paths, actions)
+    if never:
+        return OWNER, never
+    what, codes = decide(first, second, round_n)
+    if what == MERGE:
+        problem = merge_problem(conditions.get("ci_green"), conditions.get("mergeable"), conditions.get("checks_passed"),
+                                conditions.get("chain_whole"), roles)
+        if problem:
+            return OWNER, problem
+    return what, ",".join(codes) if codes else "agree"
+
+
+def shadow_row(number: int, cls: str, result: str, owner_merged: bool, fixed_later: bool = False) -> dict:
+    """One line of shadow mode: what the panel would have done next to what the owner did."""
+    if cls not in VOTE_CLASSES or result not in (MERGE, FIX, AGAIN, OWNER) or not isinstance(number, int):
+        raise PanelError("a shadow row needs a number, a class and a result")
+    return {"pr": number, "class": cls, "panel": result, "owner_merged": bool(owner_merged), "fixed_later": bool(fixed_later),
+            "match": (result == MERGE) == bool(owner_merged)}
+
+
+def vote_row(kind: str, goal: str, task: str | None, result: str, owner_yes: bool | None) -> dict:
+    """One shadow line for a vote on a plan or on an answer. `result` is `merge` for two accepts, `fix` for two rejects,
+    else `owner`. `owner_yes` is what the owner really did (approved, or answered yes), or None while that is not known:
+    such a row is pending and counts for nothing."""
+    if kind not in ("plan", "answer") or result not in (MERGE, FIX, AGAIN, OWNER):
+        raise PanelError("a vote row is for a plan or an answer")
+    key = f"{kind}:{goal}" + (f":{task}" if task else "")
+    row = {"id": key, "class": kind, "panel": result, "owner_merged": owner_yes, "fixed_later": False,
+           "match": None if owner_yes is None else (result == MERGE) == bool(owner_yes)}
+    return row
+
+
+def settled(rows) -> list:
+    """The newest row of each pull request or vote, without those whose owner's decision is not known yet."""
+    latest = {}
+    for r in rows or ():
+        if isinstance(r, dict):
+            latest[r.get("id") or f"pr:{r.get('pr')}"] = r
+    return [r for r in latest.values() if r.get("match") is not None]
+
+
+def may_turn_on(rows, cls: str) -> tuple:
+    """(True or False, how many rows of the class match). True only when at least SHADOW_NEEDED rows of the class exist,
+    every one matches the owner's decision, and no pull request the panel would have merged needed a fix afterwards."""
+    mine = [r for r in rows or () if isinstance(r, dict) and r.get("class") == cls]
+    good = [r for r in mine if r.get("match") is True and not (r.get("panel") == MERGE and r.get("fixed_later"))]
+    return (len(mine) >= SHADOW_NEEDED and len(good) == len(mine)), len(good)

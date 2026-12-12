@@ -2199,9 +2199,13 @@ class _Run:
         if decision.answer != rules.YES:
             return Result(3, verdict + [not_started, self._ask_owner()])
 
-        # 4. the run lock
+        # 4. the run lock. G-0256 (L-01): a helper that a goal supervisor started (it was given a run id) takes it shared, and
+        # the lock of its own worktree exclusive: two goal helpers may run at once, never two in one worktree.
         try:
-            stack.enter_context(runlock.held(root))
+            beside = self.mode == RUN and logbook.supervised_run(root) is not None
+            stack.enter_context(runlock.held(root, shared=beside))
+            if beside:
+                stack.enter_context(runlock.held(root, runlock.work_lock_name(a.workdir)))
         except (runlock.RunLockBusy, runlock.RunLockUnavailable) as e:
             busy = isinstance(e, runlock.RunLockBusy)
             reason = runlock.BUSY_REASON if busy else runlock.unavailable_reason(e)
@@ -2410,10 +2414,9 @@ class _Run:
                 why = self.log(f"Refused agent {a.name}: {what}", "the budget limits and budget_check passed, then "
                                "127.0.0.1 was asked for a free port", "Nothing was started.")
                 return self.result(2, [f"Refused: {what}, so agent {a.name} was not started (exit 2)."], why)
-        run = logbook.supervised_run(root)  # the supervisor's id, unless a reservation has it already (a run inside a run)
-        if run is None or run in led.reserves:
-            run = secrets.token_hex(8)
-        why, late = self._reserve_entry(u, run, day, cap_uu, decision.rule_id)
+        # the supervisor's id. When a reservation has it already (a run inside a run, or a copied id), _reserve_entry takes a
+        # fresh id and names the given one as its parent, so the supervisor of that id still counts this run.
+        why, late, run = self._reserve_entry(u, logbook.supervised_run(root), day, cap_uu, decision.rule_id)
         if late is not None:  # another run reserved the room between the check above and this write
             if receiver is not None:
                 receiver.stop()
@@ -2442,22 +2445,31 @@ class _Run:
         except UmwayiError as e:
             return str(e).rstrip(". ")
 
-    def _reserve_entry(self, u, run: str, day: str, cap_uu, rule_id) -> tuple:
-        """The limits are checked again and the reserve entry is written in one step (budget.one_step), so two runs
-        cannot both take the same room. (why it could not be written or None, the Fit that no longer fits or None)."""
+    def _reserve_entry(self, u, given: str | None, day: str, cap_uu, rule_id) -> tuple:
+        """The limits are checked again, the run id is chosen and the reserve entry is written in one step
+        (budget.one_step), so two runs cannot both take the same room or the same id. `given` is the supervisor's id or
+        None. A given id that has a reservation already is not used twice: the run takes a fresh id and its entry names
+        the given one as its parent (goalbudget counts it for that run). (why it could not be written or None, the Fit
+        that no longer fits or None, the run id)."""
         a = self.agent
         try:
             with budget.one_step(self.root):
-                f = budget.fit(budget.read_ledger(self.root), u, a.name, a.platform, day, cap_uu)
+                led = budget.read_ledger(self.root)
+                f = budget.fit(led, u, a.name, a.platform, day, cap_uu)
                 if not f.ok:
-                    return None, f
-                return self._budget_log(
+                    return None, f, given
+                taken = given is not None and given in led.reserves
+                run = given if given is not None and not taken else secrets.token_hex(8)
+                why = self._budget_log(
                     budget.reserve_text(run, a.name, a.platform, f.need),
                     f"the limits per_day, per_agent_per_day and per_platform_per_day fit; rule "
-                    f"{rule_id or '(none)'} gave Yes for budget_check",
-                    "Nothing is spent until the agent runs; the rest is released when the run is settled."), None
+                    f"{rule_id or '(none)'} gave Yes for budget_check" + logbook.supervised_mark(given if taken else None),
+                    "Nothing is spent until the agent runs; the rest is released when the run is settled.")
+            if taken and why is None:
+                trouble.report(self.root, "run_id_taken", self.clock())
+            return why, None, run
         except UmwayiError as e:
-            return str(e).rstrip(". "), None
+            return str(e).rstrip(". "), None, given
 
     def _ask_budget(self, need_uu: int) -> str:
         title = f"Spend up to {need_uu} UU on agent {self.agent.name}?"

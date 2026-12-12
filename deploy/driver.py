@@ -1,0 +1,394 @@
+"""The starter outside the goal system (G-0256 T-03, T-06): runs one project's goal loop for one slice of time.
+
+    python3 -m deploy.driver run PROJECT [--home DIR] [--slice-seconds N] [--projects FILE]
+    python3 -m deploy.driver stop PROJECT [--home DIR]      set the stop flag: the loop ends after the work in hand
+    python3 -m deploy.driver go PROJECT [--home DIR]        take the stop flag away
+
+The goal loop starts no process of its own, and since G-0135 it never starts itself again: when `main` moved it prints the
+command and exits 3. This file is the supervisor that an operating system would be for a service (as init or systemd):
+it starts the loop, starts it again after such an exit, and ends it in order before its own time is up.
+
+One slice, in this order:
+  1. the project must be enabled in the projects file; the stop flag (a file `STOP` in the project's home) starts nothing,
+     and neither does a day after the project's deadline;
+  2. the first time, the project's public repo is cloned into its home, and the pre-push blocklist hook is installed;
+  3. the day's spend is read from the project's own budget ledger; at or over the project's daily cap nothing starts;
+  4. `umwayi goal loop all` is started as a child, with the tool this file belongs to. Its lines are passed on;
+  5. every second: the stop flag, the cap and the clock. Any of them sends SIGUSR1, which lets the task in hand end
+     and then ends the loop (a drain). A loop that is still there at the end of the slice gets SIGTERM, then SIGKILL;
+  6. a loop that exits 3 with the restart line is started again, up to MAX_RESTARTS times in a slice. A project with
+     `loops` above 1 runs that many loops side by side: each builds a task of another goal (a task has one supervisor);
+  7. the owner is told what changed (`notify.py`): ids and counts only.
+
+A kill in the middle (a container that ends) loses nothing that was logged: the next slice's loop marks the running task
+as lost, and that task gets an open queue row so its work is planned again.
+
+Exit codes: 0 the slice ended in order; 2 the loop ended with No or an error, or the clone failed; 3 Ask me first (the
+project is not enabled, the cap is reached, the loop asked); 64 usage. Standard library only; it reads no secret.
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from deploy import notify, projects as pj, rootstate, safety, shadow
+
+TOOL = str(Path(__file__).resolve().parent.parent)
+STOP_FLAG = "STOP"
+STATE_FILE = "driver-state.json"
+SHADOW_FILE = "panel-shadow.jsonl"
+MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
+SLICE_S = 6 * 3600
+MIN_SLICE_S, MAX_SLICE_S = 60, 23 * 3600
+MAX_RESTARTS = 20
+TERM_GRACE_S = 30
+WAIT_SECONDS = "60"
+RESTART_MARK = "Start it with: umwayi goal loop"  # the line `goal loop` prints when main moved (umwayi/goal.py)
+KEPT_LINES = 200
+
+
+@dataclass(frozen=True)
+class Result:
+    exit: int
+    reason: str  # one fixed word
+    loop_code: int | None = None
+    restarts: int = 0
+
+
+def drain_window(slice_s: int) -> int:
+    """How long before the end of the slice the drain is asked for: a quarter of it, at most 30 minutes."""
+    return min(1800, slice_s // 4)
+
+
+def loop_argv(root: str) -> list:
+    return [sys.executable, "-m", "umwayi", "--root", root, "goal", "loop", "all", "--wait-seconds", WAIT_SECONDS]
+
+
+def _spawn(argv, environ):
+    return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environ,
+                            cwd=TOOL, start_new_session=True, text=True, errors="replace")
+
+
+def _clone(repo: str, root: str) -> bool:
+    p = subprocess.run(["git", "clone", "--quiet", "--origin", "origin", repo, root], stdin=subprocess.DEVNULL,
+                       capture_output=True, timeout=1800, check=False)
+    return p.returncode == 0
+
+
+def _today() -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime())
+
+
+class Driver:
+    def __init__(self, project, home=None, slice_s=SLICE_S, out=print, spawn=_spawn, clone=_clone, mono=time.monotonic,
+                 sleep=time.sleep, today=_today, environ=None, post=None, fetch=None):
+        self.p, self.home = project, Path(home or project.home)
+        self.root = self.home / "root"
+        self.slice_s, self.out = slice_s, out
+        self.spawn, self.clone, self.mono, self.sleep, self.today = spawn, clone, mono, sleep, today
+        self.environ = dict(os.environ if environ is None else environ)
+        self.post, self.fetch = post, fetch
+        self.tail = collections.deque(maxlen=KEPT_LINES)
+
+    # ---- the gates
+
+    def stop_asked(self) -> bool:
+        return (self.home / STOP_FLAG).exists()
+
+    def over_cap(self) -> bool:
+        """True when the day's spend is at or over the project's cap, or cannot be read: closed."""
+        spent = rootstate.spent_today_uu(self.root, self.today())
+        return spent is None or spent >= self.p.daily_cap_uu
+
+    def prepare(self) -> str | None:
+        """Clone at the first start and install the hook. None, or the fixed word of what went wrong."""
+        if not (self.root / ".git").exists():
+            if self.fetch is not None and pj.public_problems(self.p, self.fetch):
+                return "repo_not_public"
+            try:
+                self.home.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                return "home_not_made"
+            if not self.clone(self.p.repo, str(self.root)):
+                return "clone_failed"
+        if not safety.install_hook(self.root, self.p.kind, TOOL, repo=self.p.repo):
+            return "hook_not_installed"
+        return None
+
+    # ---- the loop child
+
+    def _read(self, proc, tail):
+        for line in proc.stdout:
+            line = line.rstrip("\n")
+            tail.append(line)
+            self.tail.append(line)
+            self.out(f"[{self.p.id}] {line}")
+
+    def _end(self, proc):
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            if proc.poll() is not None:
+                return
+            try:
+                os.killpg(proc.pid, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+            end = self.mono() + TERM_GRACE_S
+            while proc.poll() is None and self.mono() < end:
+                self.sleep(1)
+
+    def _start(self, env):
+        proc = self.spawn(loop_argv(str(self.root)), env)
+        tail = collections.deque(maxlen=KEPT_LINES)
+        reader = threading.Thread(target=self._read, args=(proc, tail), daemon=True)
+        reader.start()
+        return [proc, tail, reader]
+
+    def once(self, deadline, drain_at, restarts=0) -> tuple:
+        """The loop children of one slice: `loops` of them side by side, each on its own goal (a task has one
+        supervisor, so two loops never build the same task). A child that asks to be started again is, while nothing
+        asked for a drain. (the worst exit code, the fixed word of why it was drained or cut or None, restarts)."""
+        env = dict(self.environ, PYTHONPATH=TOOL, PYTHONDONTWRITEBYTECODE="1")
+        env["UMWAYI_PROJECT_KIND"] = self.p.kind  # umwayi/blocklist.py: a hackathon project with no blocklist pushes nothing
+        kids = [self._start(env) for _ in range(getattr(self.p, "loops", 1))]
+        codes, why, tick = [], None, 0
+        try:
+            while any(k[0].poll() is None for k in kids):
+                self.sleep(1)
+                tick += 1
+                if why is None:
+                    if self.stop_asked():
+                        why = "stop_flag"
+                    elif self.mono() >= drain_at:
+                        why = "slice_end"
+                    elif tick % 60 == 0 and self.over_cap():
+                        why = "daily_cap"
+                    if why is not None:
+                        for proc, _tail, _reader in kids:
+                            try:
+                                proc.send_signal(signal.SIGUSR1)  # to the loop only: its children go to their own end
+                            except (ProcessLookupError, PermissionError):
+                                pass
+                if self.mono() >= deadline:
+                    why = "cut"
+                    for proc, _tail, _reader in kids:
+                        self._end(proc)
+                    break
+                for i, (proc, tail, reader) in enumerate(kids):  # a loop that asked to be started again
+                    if (why is None and proc.poll() == 3 and any(RESTART_MARK in line for line in tail)
+                            and restarts < MAX_RESTARTS):
+                        reader.join(5)
+                        restarts += 1
+                        self.out(f"Project {self.p.id}: main moved. The loop is started again ({restarts} of {MAX_RESTARTS}).")
+                        kids[i] = self._start(env)
+        finally:
+            for proc, _tail, reader in kids:
+                if proc.poll() is None:
+                    self._end(proc)
+                reader.join(5)
+                codes.append(proc.returncode)
+        worst = 2 if any(c not in (0, 3) for c in codes) else (3 if 3 in codes else 0)
+        return worst, why, restarts
+
+    def run(self) -> Result:
+        if not self.p.enabled:
+            self.out(f"Ask me first: project {self.p.id} is not enabled in the projects file. Nothing was started.")
+            return Result(3, "not_enabled")
+        if self.stop_asked():
+            self.out(f"Project {self.p.id}: the stop flag is set. Nothing was started.")
+            return Result(0, "stop_flag")
+        if self.p.past_deadline(self.today()):
+            self.out(f"Ask me first: project {self.p.id} is past its deadline of {self.p.deadline}. Nothing was started.")
+            return Result(3, "deadline_passed")
+        problem = self.prepare()
+        if problem:
+            self.out(f"No: project {self.p.id} could not be prepared ({problem}). Nothing was started.")
+            return Result(2, problem)
+        before = rootstate.read(self.root, self.today())
+        result = self.slice()
+        self.tell(before)
+        self.judge_new()
+        self.merge_judged()
+        self.vote_waiting()
+        return result
+
+    def vote_waiting(self, plan=None, answer=None) -> int:
+        """For a project that names a panel: the two judges vote on each plan that waits for approval and on each task
+        that needs an answer, once each, at most MAX_JUDGED after a slice. Every vote is a shadow row next to what the
+        owner then does (`shadow.settle` fills that in). With `panel_approves` in the projects file the panel also acts:
+        it approves a plan or answers a retry, and only with 20 matching rows of that kind and the owner's Yes rule
+        (`panel_approve`, `panel_answer`). Without them it only votes. A failure here never changes how the slice
+        ended. Returns how many votes were taken."""
+        if len(getattr(self.p, "panel", ())) != 3 or self.stop_asked() or self.over_cap() or not self.panel_ok():
+            return 0
+        done = 0
+        try:
+            from deploy import panelstep
+            from umwayi import goalstate as gs
+            file = self.home / SHADOW_FILE
+            shadow.settle(self.root, file)
+            voted = {r.get("id") for r in shadow.read_rows(file)}
+            state = rootstate.read(self.root, self.today())
+            auto = bool(getattr(self.p, "panel_approves", False))
+            kw = dict(shadow_file=file, auto=auto, out=self.out, environ=self.environ)
+            if self.post is not None:
+                kw["post"] = self.post
+            for goal in state.plans or ():
+                guide = gs.read_goal(self.root, goal).get("guide")
+                if done >= MAX_JUDGED or f"plan:{goal}" in voted or guide not in self.p.panel:
+                    continue
+                (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw)
+                done += 1
+            for (goal, task), st in sorted((state.tasks or {}).items()):
+                builder = gs.read_goal(self.root, goal).get("builder") if st == "needs owner" else None
+                if st != "needs owner" or done >= MAX_JUDGED or f"answer:{goal}:{task}" in voted or builder not in self.p.panel:
+                    continue
+                (answer or panelstep.answer)(str(self.root), goal, task, builder, list(self.p.panel), **kw)
+                done += 1
+        except Exception:  # noqa: BLE001
+            self.out(f"Project {self.p.id}: the panel could not vote on what waits.")
+        return done
+
+    def panel_ok(self) -> bool:
+        """True when the project's panel is one agent each of Claude Code, Muse Code and OpenCode in the root's agents.yaml.
+        Otherwise one line says so and the panel does nothing: three agents of one helper are no panel."""
+        word = shadow.panel_problem(self.root, self.p.panel)
+        if word:
+            self.out(f"Project {self.p.id}: the panel does nothing ({word}). {shadow.PANEL_TEXT}")
+        return word is None
+
+    def merge_judged(self, merge=None) -> int:
+        """For a project whose file says `panel_merges`: ask the panel's merge step for each open pull request that has a
+        shadow row. The step itself decides, and merges only with 20 matching rows of the class, the owner's Yes rule for
+        `goal_merge` and no veto; two rejects start one fix try. One pull request after a slice, because the veto window
+        is waited for. A failure here never changes how the slice ended. Returns how many were asked."""
+        if not getattr(self.p, "panel_merges", False) or len(self.p.panel) != 3 or self.stop_asked() or not self.panel_ok():
+            return 0
+        try:
+            from deploy import panelstep
+            from umwayi import goalstate as gs
+            file = self.home / SHADOW_FILE
+            seen = {r.get("pr") for r in shadow.read_rows(file)}
+            pulls = rootstate.read(self.root, self.today()).pulls
+            for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
+                builder = gs.read_goal(self.root, goal).get("builder")
+                if number not in seen or builder not in self.p.panel:
+                    continue
+                kw = {} if self.post is None else {"post": self.post}
+                (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel), goal, task,
+                                           shadow_file=file, out=self.out, environ=self.environ, start_fix=True, **kw)
+                return 1
+        except Exception:  # noqa: BLE001
+            self.out(f"Project {self.p.id}: the panel's merge step could not be asked.")
+        return 0
+
+    def judge_new(self, judge=None) -> int:
+        """Shadow mode by itself: when the project names a panel, each pull request that umwayi opened and that has no row
+        yet is judged by the two agents that did not build it, at most MAX_JUDGED after a slice. Nothing is merged, and a
+        failure here never changes how the slice ended. Returns how many were judged."""
+        if len(getattr(self.p, "panel", ())) != 3 or self.stop_asked() or self.over_cap() or not self.panel_ok():
+            return 0
+        done = 0
+        try:
+            from umwayi import goalstate as gs
+            file = self.home / SHADOW_FILE
+            seen = {r.get("pr") for r in shadow.read_rows(file)}
+            pulls = rootstate.read(self.root, self.today()).pulls
+            for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
+                if number in seen or done >= MAX_JUDGED:
+                    continue
+                builder = gs.read_goal(self.root, goal).get("builder")
+                if builder not in self.p.panel:
+                    self.out(f"Project {self.p.id}: pull request #{number} was built by an agent outside the panel. Not judged.")
+                    continue
+                kw = {} if self.post is None else {"post": self.post}
+                (judge or shadow.judge)(str(self.root), number, builder, list(self.p.panel), file, out=self.out,
+                                        environ=self.environ, **kw)
+                done += 1
+        except Exception:  # noqa: BLE001  shadow mode is a measurement: it never ends a slice badly
+            self.out(f"Project {self.p.id}: shadow mode could not judge a pull request.")
+        return done
+
+    def slice(self) -> Result:
+        start = self.mono()
+        deadline = start + self.slice_s
+        drain_at = deadline - drain_window(self.slice_s)
+        if self.over_cap():
+            self.out(f"Ask me first: project {self.p.id} is at its cap of {self.p.daily_cap_uu} UU for today, or its "
+                     "ledger cannot be read. Nothing more starts.")
+            return Result(3, "daily_cap", None, 0)
+        self.tail.clear()
+        code, why, restarts = self.once(deadline, drain_at)
+        if why == "cut":
+            self.out(f"No: project {self.p.id}: the loop did not end in time and was stopped. A task that was running is "
+                     "found lost by the next start and goes on from its kept work.")
+            return Result(2, "cut", code, restarts)
+        if why is not None:
+            return Result(code, why, code, restarts)
+        if code == 0:
+            return Result(0, "loop_ended", code, restarts)
+        return Result(3 if code == 3 else 2, "loop_asked" if code == 3 else "loop_failed", code, restarts)
+
+    def tell(self, before) -> None:
+        try:
+            after = rootstate.read(self.root, self.today())
+            kw = {} if self.post is None else {"post": self.post}
+            sent, failed = notify.tell(self.p.id, self.today(), before, after, self.p.daily_cap_uu,
+                                       self.home / STATE_FILE, self.environ, **kw)
+            self.out(f"Project {self.p.id}: {sent} message(s) sent, {failed} not sent.")
+        except Exception:  # noqa: BLE001  telling the owner never changes how the slice ended
+            self.out(f"Project {self.p.id}: the owner could not be told.")
+
+
+class _Args(argparse.ArgumentParser):
+    def error(self, message):  # one usage line by `main`, not argparse's own text
+        raise SystemExit(64)
+
+
+def main(argv=None, out=print, **kw) -> int:
+    ap = _Args(prog="python3 -m deploy.driver", add_help=False)
+    ap.add_argument("command", choices=("run", "stop", "go"))
+    ap.add_argument("project")
+    ap.add_argument("--home")
+    ap.add_argument("--slice-seconds", type=int, default=SLICE_S)
+    ap.add_argument("--projects", default=str(pj.FILE))
+    try:
+        a = ap.parse_args(sys.argv[1:] if argv is None else list(argv))
+    except SystemExit:
+        out("usage: python3 -m deploy.driver run|stop|go PROJECT [--home DIR] [--slice-seconds N] [--projects FILE]")
+        return 64
+    if not MIN_SLICE_S <= a.slice_seconds <= MAX_SLICE_S:
+        out(f"usage: --slice-seconds is a whole number from {MIN_SLICE_S} to {MAX_SLICE_S}")
+        return 64
+    try:
+        project = pj.find(pj.load(a.projects), a.project)
+    except pj.ProjectsError as e:
+        out(f"No: {e}.")
+        return 64
+    home = Path(a.home or project.home)
+    if a.command in ("stop", "go"):
+        flag = home / STOP_FLAG
+        try:
+            if a.command == "stop":
+                home.mkdir(parents=True, exist_ok=True)
+                flag.touch()
+                out(f"Project {project.id}: the stop flag is set. A running loop ends after the work in hand; none starts.")
+            else:
+                flag.unlink(missing_ok=True)
+                out(f"Project {project.id}: the stop flag is gone. The next slice starts the loop.")
+        except OSError:
+            out(f"No: the stop flag of project {project.id} could not be changed.")
+            return 2
+        return 0
+    return Driver(project, home, a.slice_seconds, out, **kw).run().exit
+
+
+if __name__ == "__main__":
+    sys.exit(main())

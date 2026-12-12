@@ -64,6 +64,7 @@ class Reserve:
     platform: str
     micros: int
     date: str
+    parent: str | None = None  # the run id that was given to this run and was taken already (a run inside a run, or a copied id)
 
 
 @dataclass(frozen=True)
@@ -106,7 +107,8 @@ def parse_ledger(entries: list) -> Ledger:
             run, agent, platform, micros, shown = m.group(1), m.group(2), m.group(3), int(m.group(4)), int(m.group(5))
             if shown != units.uu(micros) or run in led.reserves:
                 raise _bad(number, "a reservation with a new run id and its UU")
-            led.reserves[run] = Reserve(run, agent, platform, micros, e.date)
+            parent = logbook.supervised_run_of(getattr(e, "checked", ""))
+            led.reserves[run] = Reserve(run, agent, platform, micros, e.date, parent if parent != run else None)
             continue
         m = _SETTLE.match(e.added)
         if m:
