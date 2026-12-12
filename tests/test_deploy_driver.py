@@ -346,6 +346,56 @@ class ShadowTests(Case):
     def panel_state(self, tasks=None, plans=(), pulls=None):
         return rootstate.RootState(False, 0, (), dict(tasks or {}), tuple(plans), dict(self.pulls if pulls is None else pulls))
 
+    def test_the_veto_window_is_a_recorded_time_and_the_merge_is_finished_after_it_with_no_new_vote(self):
+        # the owner, 2026-12-12: the driver slept 30 minutes inside the merge step and did nothing else
+        import json
+        from deploy import panelstep
+        from umwayi import goalstate as gs, panel
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True)
+        self.run_shadow(project)
+        d = self.driver(project)
+        clock = [1000.0]
+        d.now = lambda: clock[0]
+        votes, finished = [], []
+        pulls = {("G-0001", "T-01"): 7}
+
+        def merge(root, number, *a, defer=False, **kw):
+            votes.append((number, defer))
+            return panelstep.WAITING, self.heads.get(number, "h1")
+
+        def finish(root, number, head, **kw):
+            finished.append((number, head))
+            return panelstep.MERGED, "agree"
+
+        def go():
+            with mock.patch.object(rootstate, "read", return_value=self.panel_state(tasks={k: "in review" for k in pulls}, pulls=pulls)), \
+                    mock.patch.object(gs, "read_goal", return_value={"builder": "b", "guide": "a"}):
+                return d.merge_judged(merge=merge, finish=finish), d.panel_work()
+
+        self.assertEqual(go(), (1, False))                       # voted once; the window is open: no panel work, slices go on
+        self.assertEqual(votes, [(7, True)])                     # asked not to sleep
+        wait = json.loads((self.home / driver.MERGE_WAITS).read_text())["7"]
+        self.assertEqual(wait, {"head": "h1", "at": 1000.0 + panel.VETO_MINUTES * 60})
+        clock[0] += 60
+        self.assertEqual((go(), votes, finished), ((0, False), [(7, True)], []))   # inside the window: no vote, no merge
+        clock[0] += panel.VETO_MINUTES * 60
+        with mock.patch.object(rootstate, "read", return_value=self.panel_state(tasks={k: "in review" for k in pulls}, pulls=pulls)), \
+                mock.patch.object(gs, "read_goal", return_value={"builder": "b", "guide": "a"}):
+            self.assertTrue(d.panel_work())                      # the window has passed: the loop is told to hand over
+        self.assertEqual(go()[0], 1)
+        self.assertEqual((votes, finished), ([(7, True)], [(7, "h1")]))            # finished with no new vote
+        self.assertEqual(json.loads((self.home / driver.MERGE_WAITS).read_text()), {})
+        # a head that moved inside the window is judged again, never merged on the old vote
+        self.assertEqual(go()[0], 1)
+        self.heads[7] = "h2"
+        clock[0] += panel.VETO_MINUTES * 60 + 1
+        self.assertEqual(go()[0], 1)
+        self.assertEqual((len(votes), finished), (3, [(7, "h1")]))
+        # a restart keeps the window: a new driver reads the same file
+        again = self.driver(project)
+        again.now = lambda: clock[0]
+        self.assertEqual(again._merge_waits()["7"]["head"], "h2")
+
     def test_a_refused_merge_is_not_asked_again_at_the_same_head_and_is_asked_again_when_the_head_moves(self):
         # each ask costs two helper runs; under `keep` the same refused pull request would be voted on every few minutes
         from deploy import panelstep

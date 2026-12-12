@@ -72,6 +72,36 @@ class MergeTests(Case):
         self.assertTrue(any("merges in 0 minutes unless you say stop" in p for p in self.posts))
         self.assertIn("goal_merge", self.logbook_text())
 
+    def test_with_defer_the_veto_window_is_not_slept_through_and_finish_merges_after_it(self):
+        # the owner, 2026-12-12: the driver sat 30 minutes in the window and did nothing else
+        self.ready()
+        self.assertEqual(self.merge(defer=True), (panelstep.WAITING, HEAD))
+        self.assertEqual((self.merges, self.naps), ([], 0))                 # nothing merged yet, and nobody slept
+        self.assertTrue(any("merges in" in p for p in self.posts))          # the owner was told the window opened
+        self.assertTrue(any("Other work goes on meanwhile" in line for line in self.said))
+        judged = len(self.asked)
+
+        def finish(**kw):
+            args = dict(gh=lambda r, n: self.facts, head_of=lambda r, n: HEAD,
+                        do_merge=lambda r, n, h: self.merges.append((n, h)) or True, out=self.said.append,
+                        environ={"NTFY_TOPIC": "t" * 20}, post=lambda u, d, h: self.posts.append(d.decode()) or 200)
+            args.update(kw)
+            return panelstep.finish(self.root, 7, HEAD, **args)
+
+        (self.root / panelstep.VETO_FILE).touch()
+        self.assertEqual(finish(), ("not_merged", "owner_said_stop"))       # the owner's stop file still stops it
+        (self.root / panelstep.VETO_FILE).unlink()
+        self.assertEqual(finish(head_of=lambda r, n: "f" * 40), ("not_merged", "head_moved"))
+        for change, word in (({"merged": True}, "already_merged"), ({"ci_green": False}, "not_green_now"),
+                             ({"mergeable": False}, "not_green_now"), ({"paths": ["rules.yaml"]}, "never_list")):
+            self.assertEqual(finish(gh=lambda r, n: dict(self.facts, **change)), ("not_merged", word), change)
+        self.assertEqual(finish(gh=lambda r, n: None), ("not_merged", "unreadable"))
+        self.assertEqual(finish(do_merge=lambda r, n, h: False), ("not_merged", "merge_failed"))
+        self.assertEqual(self.merges, [])
+        self.assertEqual(finish(), ("merged", "agree"))
+        self.assertEqual(self.merges, [(7, HEAD)])                          # once, at the judged head
+        self.assertEqual(len(self.asked), judged)                           # no judge was asked again
+
     def test_a_change_that_cannot_be_read_or_is_too_large_merges_nothing_and_asks_no_judge(self):
         for word, diff in (("unreadable", None), ("too_large", "+x\n" * (shadow.MAX_DIFF_CHARS // 3 + 1))):
             self.ready()

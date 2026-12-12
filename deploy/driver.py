@@ -51,7 +51,8 @@ STATE_FILE = "driver-state.json"
 SHADOW_FILE = "panel-shadow.jsonl"
 MAIN_GOAL_STATE = "main-goal-state.json"
 CLIPS_DIR = "story-videos"  # clips of the stories of pull requests, when the owner's switch is on (deploy/storyclip.py)
-MERGE_ASKED = "merge-asked.json"  # pull request number -> the head the merge step refused it at (see `merge_judged`)
+MERGE_ASKED = "merge-asked.json"
+MERGE_WAITS = "merge-wait.json"  # pull request -> the head the panel accepted and the time its veto window ends  # pull request number -> the head the merge step refused it at (see `merge_judged`)
 PANEL_LOOK_S = 120     # how often, during a slice, the driver looks whether the panel has something to do
 MAIN_GOAL_FILE = "main-goal.md"  # the owner's file in the root (deploy/maingoal.py); like a credit reading, it may wait uncommitted
 MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
@@ -133,6 +134,7 @@ class Driver:
         self.environ = dict(os.environ if environ is None else environ)
         self.post, self.fetch = post, fetch
         self.tail = collections.deque(maxlen=KEPT_LINES)
+        self.now = time.time  # the wall clock of a veto window; it is kept in a file, so it outlives a restart
 
     # ---- the gates
 
@@ -711,6 +713,20 @@ class Driver:
         except (OSError, ValueError):
             return {}
 
+    def _merge_waits(self) -> dict:
+        try:
+            d = json.loads((self.home / MERGE_WAITS).read_text(encoding="utf-8"))
+            return {k: v for k, v in d.items() if isinstance(v, dict) and isinstance(v.get("head"), str)
+                    and isinstance(v.get("at"), (int, float))} if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _write_json(self, name: str, data: dict) -> None:
+        try:
+            (self.home / name).write_text(json.dumps(data), encoding="utf-8")
+        except OSError:
+            pass
+
     def panel_work(self) -> bool:
         """The owner, 2026-12-12: the loop does not sit out a slice waiting for something only the panel does. True when
         the panel has something to do right now that it has not done yet: a pull request in review whose checks have
@@ -735,8 +751,15 @@ class Driver:
                     continue
                 if number not in seen:
                     return True
-                if getattr(self.p, "panel_merges", False) and asked.get(str(number)) != panelstep._gh_head(str(self.root), number):
-                    return True
+                if getattr(self.p, "panel_merges", False):
+                    head = panelstep._gh_head(str(self.root), number)
+                    wait = self._merge_waits().get(str(number))
+                    if wait is not None and wait["head"] == head:
+                        if self.now() >= wait["at"]:
+                            return True  # the veto window has passed: the merge is to be finished
+                        continue         # inside the window: nothing to do yet, the slice goes on
+                    if asked.get(str(number)) != head:
+                        return True
             for goal in state.plans or ():
                 if f"plan:{goal}" not in voted and self.seated(gs.read_goal(self.root, goal).get("guide")):
                     return True
@@ -763,7 +786,7 @@ class Driver:
             pass
         return False
 
-    def merge_judged(self, merge=None, running=None) -> int:
+    def merge_judged(self, merge=None, running=None, finish=None) -> int:
         """For a project whose file says `panel_merges`: ask the panel's merge step for each open pull request that has a
         shadow row. The step itself decides, and merges only with 20 matching rows of the class, the owner's Yes rule for
         `goal_merge` and no veto; two rejects start one fix try. One pull request after a slice, because the veto window
@@ -771,12 +794,17 @@ class Driver:
 
         A pull request the step refused is remembered with the head it had (a small file of the home). It is not asked
         about again at that head: the same change would get the same answer, and each ask costs two helper runs, which
-        under `keep` would be spent every few minutes. A new head (a fix, a merge of main) is asked about again."""
+        under `keep` would be spent every few minutes. A new head (a fix, a merge of main) is asked about again.
+
+        The veto window is not slept through (the owner, 2026-12-12). When both judges accept and the owner's rule says
+        Yes, the head and the time the window ends are written to a small file of the home, and slices go on. A later
+        call, after that time, finishes the merge with no new vote (`panelstep.finish`): it reads the stop file, the
+        checks and the head again. A pull request merged by hand meanwhile is seen at the next slice start."""
         if not getattr(self.p, "panel_merges", False) or len(self.p.panel) < 3 or self.stop_asked() or not self.panel_ok():
             return 0
         try:
             from deploy import panelstep
-            from umwayi import goalstate as gs
+            from umwayi import goalstate as gs, panel
             file = self.home / SHADOW_FILE
             seen = {r.get("pr") for r in shadow.read_rows(file)}
             state = rootstate.read(self.root, self.today())
@@ -788,23 +816,29 @@ class Driver:
                 if number not in seen or not self.seated(builder) or self.checks_still_run(number, running):
                     continue
                 head = panelstep._gh_head(str(self.root), number)
-                asked = self._merge_asked()
+                asked, waits = self._merge_asked(), self._merge_waits()
                 if head is not None and asked.get(str(number)) == head:
                     continue  # refused at this very head before: not asked again until the head moves
                 kw = {} if self.post is None else {"post": self.post}
-                result = (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel), goal, task,
-                                                    shadow_file=file, out=self.out, environ=self.environ, start_fix=True,
-                                                    needed=self.p.panel_after, **kw)
-                merged = isinstance(result, tuple) and bool(result) and result[0] == panelstep.MERGED
-                if merged:
+                wait = waits.pop(str(number), None)
+                if wait is not None and head is not None and wait["head"] == head:
+                    if self.now() < wait["at"]:
+                        continue  # inside the veto window: no vote, no merge, other work goes on
+                    result = (finish or panelstep.finish)(str(self.root), number, head, out=self.out, environ=self.environ, **kw)
+                else:  # no window open at this head (a window at an older head is dropped: the change is judged again)
+                    result = (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel), goal, task,
+                                                        shadow_file=file, out=self.out, environ=self.environ, start_fix=True,
+                                                        needed=self.p.panel_after, defer=True, **kw)
+                word = result[0] if isinstance(result, tuple) and result else None
+                if word == panelstep.WAITING and isinstance(result[1], str):
+                    waits[str(number)] = {"head": result[1], "at": self.now() + panel.VETO_MINUTES * 60}
+                elif word == panelstep.MERGED:
                     asked.pop(str(number), None)
                 elif head is not None:
                     asked[str(number)] = head
-                if merged or head is not None:
-                    try:
-                        (self.home / MERGE_ASKED).write_text(json.dumps(asked), encoding="utf-8")
-                    except OSError:
-                        pass
+                self._write_json(MERGE_WAITS, waits)
+                if word != panelstep.WAITING and (word == panelstep.MERGED or head is not None):
+                    self._write_json(MERGE_ASKED, asked)
                 return 1
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel's merge step could not be asked.")
