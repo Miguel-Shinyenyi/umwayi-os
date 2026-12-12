@@ -248,6 +248,7 @@
   "tests/test_deploy_review.py": ["umwayi.json"],
   "tests/test_deploy_safety.py": [],
   "tests/test_deploy_snapshot.py": [],
+  "tests/test_deploy_storyclip.py": [],
   "tests/test_docs.py": [".gitignore", "PROJECT.md", "README.md", "docs"],
   "tests/test_election_clock_utc.py": [],
   "tests/test_elections.py": [],

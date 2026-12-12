@@ -868,6 +868,10 @@
    "seconds": 19.5,
    "shard": 1
   },
+  "tests/test_deploy_storyclip.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/test_docs.py": {
    "seconds": 1.6,
    "shard": 1

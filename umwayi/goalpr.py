@@ -87,6 +87,36 @@ def story_of(text) -> list | None:
     return lines[:-1]
 
 
+VIDEO_ENV = "UMWAYI_STORY_VIDEO"   # "1": the story of a pull request also becomes a video script (the owner's switch)
+VIDEO_HEAD = "## Video script"
+VIDEO_SCENES, VIDEO_SCENE_S, VIDEO_CAPTION = 5, 4, 150
+_ON_SCREEN_BANNED = re.compile(r"(?i)\b(enforced|sandboxed|confined)\b")  # the owner's rule for every video (tools/story_video.py)
+
+
+def video_script(title: str, told) -> list | None:
+    """The builder's story as the script of a short video: a title card and up to VIDEO_SCENES scenes of VIDEO_SCENE_S
+    seconds, each the first sentence of one paragraph of the story, cut to VIDEO_CAPTION characters. `told` is what
+    `story_of` gave. None when there is no usable story, or when a word on screen would be enforced, sandboxed or
+    confined: the owner's rule is that no video says them. Pure; it renders nothing and costs nothing."""
+    if not told:
+        return None
+    captions = []
+    for p in (line for line in told if line):
+        first = re.split(r"(?<=[.!?])\s", p, maxsplit=1)[0].strip()
+        captions.append(first if len(first) <= VIDEO_CAPTION else first[:VIDEO_CAPTION - 3].rstrip() + "...")
+    captions = captions[:VIDEO_SCENES]
+    title = _clean(title, 100)
+    if not captions or any(_ON_SCREEN_BANNED.search(t) for t in [title, *captions]):
+        return None
+    lines = [VIDEO_HEAD, "",
+             f"A script for a short video of this story: {len(captions)} scenes of {VIDEO_SCENE_S} seconds. Made from the builder's "
+             "story above, so it is an AI helper's text. \"Made with AI\" is shown on every frame. Rendering it is free and local "
+             "(`python3 -m deploy.storyclip`); posting it is the owner's act.", "",
+             f"Title: {title}"]
+    lines += [f"Scene {n}: {c}" for n, c in enumerate(captions, 1)]
+    return lines
+
+
 def builder_story(root, goal: str, task: str) -> str | None:
     """The free text of the task's status file in its worktree: the story the builder was asked to write there
     (`goalrun.builder_prompt`). None when the file is not there or cannot be read as a status part. Reads only."""
@@ -103,7 +133,7 @@ def builder_story(root, goal: str, task: str) -> str | None:
         return None
 
 
-def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int, story=None) -> tuple:
+def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int, story=None, video=False) -> tuple:
     """(title, body) of the draft pull request of one task. Pure. `t` is the task file, `g` the goal file, `verdicts` the tester's
     (number, word) pairs and `files` the number of files changed. Fixed words, ids, counts and the packet's own sentences;
     and, the owner, 2026-12-12, the builder's own story of the change when it wrote a usable one (`story`, the free
@@ -139,11 +169,13 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
         story = [f"Told by the builder {builder}, an AI helper, about its own change:", "", *told, "",
                  f"How it was made: task {task} of goal {goal}, planned by the guide {guide}. The tester {tester}, which did not "
                  f"build it, passed {passed} of the {len(checks)} acceptance checks, and the guide accepted the result against the plan."]
+    script = video_script(sentence, told) if video else None
     body = [HEADER, "", "Owner stop: yes. umwayi-os opened this pull request itself. The owner merges it, or the panel under the "
             "owner's rule for merges; the goal loop never does.",
             "Video: none from umwayi. The goal run may have been recorded by the owner.",
             "Limits and honesty: the tester and the guide are AI helpers; their pass is not a proof. Cooperative today.", "",
             "## Story", "", *story, "",
+            *([*script, ""] if script else []),
             "## How it was built (said plainly)", "",
             f"By an umwayi-os goal: {goal} {task}, builder {builder}, tester {tester}, guide {guide}. No person edited the code of this "
             "branch. The derived files a goal cannot make (generated maps, the pull request number) may still need a person.", "",
@@ -583,7 +615,7 @@ def open_draft(root, goal: str, task: str, repo: str, *, when: str, verdicts=(),
         return "gh", None
     try:
         title, body = pr_text(goal, task, gs.read_task(root, goal, task), gs.read_goal(root, goal), tuple(verdicts), int(files),
-                              story=builder_story(root, goal, task))
+                              story=builder_story(root, goal, task), video=os.environ.get(VIDEO_ENV) == "1")
     except (UmwayiError, KeyError, TypeError, ValueError):
         return "state", None
     if not _log(root, when, goal, task, "draft pull request attempt starts", "Pull requests to open: 1.", "None was opened yet."):

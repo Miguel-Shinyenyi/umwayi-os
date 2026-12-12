@@ -155,6 +155,17 @@ Anything that helps: the rules of a hackathon, its dates, what a judge looks at.
 - **What it cannot do.** The answer is a helper's text. It only adds task rows through the queue's writer. It closes, approves and builds nothing. A plan or pull request that changes `main-goal.md` goes to the owner (the never list, word `main_goal`). The file may wait uncommitted in the root, like a credit reading. Cooperative: the question itself stops nothing.
 - **Not shown yet.** Tests use a made up guide. No real guide has answered the question.
 
+## The story as a video
+
+The owner's switch (2026-12-12). It is off unless the projects file says `"story_video": true` for the project. Turn it on and off as you see fit; the next slice reads it.
+
+- **What it costs.** The script is made from the story the builder already wrote, by fixed code, and the clip is rendered on this computer. No helper runs for it, so it costs no UU of its own. What does cost UU is the story itself, which the builder writes with the switch on or off.
+- **The script.** With the switch on, a pull request umwayi opens carries a `## Video script` part under its story: a title and up to five scenes of four seconds, each the first sentence of one paragraph of the builder's story (`umwayi/goalpr.py`, `video_script`). No usable story, no script: the fixed fallback story is never made into a video.
+- **The clip.** After a slice, the driver makes the clip of one pull request in review that has none yet (`deploy/driver.py`, `make_clip`; `deploy/storyclip.py`). It is `story-videos/pr-NUMBER.mp4` in the project's home folder, 1280 by 720. By hand: `python3 -m deploy.storyclip NUMBER --root ROOT --out DIR`.
+- **What it needs.** `vhs` (with `ttyd` and `ffmpeg`), the recording tool of the video pack. They are your tools, not dependencies of this repository. Without `vhs` the tape and the scene files are still written, and one line says how to render them later.
+- **The rules of the video pack hold.** "Made with AI" and the pull request number are on every frame. A script with the word enforced, sandboxed or confined on screen is not made. The builder's words are written to text files that the show script only prints; they are never part of a command.
+- **What it does not do.** It posts nothing and attaches nothing to the pull request: the clip stays in the home folder, and posting it is your act. It has no voice and no picture, only text. The words are an AI helper's and are not checked against the code.
+
 ## Decisions log
 
 - 2026-12-08 (owner, G-0170): deploy umwayi-os on Modal, test it and record it; `modal run` only, no standing deploy; the owner signs in once and the builder never handles a token.
