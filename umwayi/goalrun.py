@@ -1057,6 +1057,65 @@ class TagCapture:
         return b"\n".join(self.lines).decode("utf-8", "replace")
 
 
+class MuseAnswerCapture:
+    """Keeps the last line that is a Muse end event, with a bound (queue row Q-0217). `muse exec --json` prints one JSON
+    object per line and no line of its own starts with a tag: the answer, with its tagged lines, is the `text` of the
+    last `run.terminal.completed` event. So a Muse guide, builder or tester ended as missing. Every other line is
+    dropped as it arrives; a line over MAX is dropped whole. The helper's echo of the prompt is in other events and is
+    never read."""
+
+    MAX = 1 << 20
+    MARK = b'"run.terminal.completed"'
+
+    def __init__(self, tag, limit):
+        self.prefix = tag + " "
+        self.limit = limit + 1
+        self.last = None
+        self._buf = bytearray()
+        self._skip = False
+
+    def _end_line(self):
+        if not self._skip and self.MARK in self._buf:
+            self.last = bytes(self._buf)
+        self._buf.clear()
+        self._skip = False
+
+    def feed(self, chunk):
+        data = bytes(chunk)
+        while data:
+            nl = data.find(b"\n")
+            piece, data = (data, b"") if nl == -1 else (data[:nl], data[nl + 1:])
+            if not self._skip and piece:
+                if not self._buf and piece[:1] != b"{":
+                    self._skip = True
+                elif len(self._buf) + len(piece) > self.MAX:
+                    self._buf.clear()
+                    self._skip = True
+                else:
+                    self._buf += piece
+            if nl != -1:
+                self._end_line()
+
+    def finish(self):
+        if self._buf:
+            self._end_line()
+
+    def text(self):
+        """The tagged lines of the Muse answer, as TagCapture gives them: at most four different ones, each cut at the
+        limit plus one byte. Empty when there is no end event, or it did not end as completed."""
+        if self.last is None:
+            return ""
+        from umwayi import muse
+        answer = muse.final_text(self.last.decode("utf-8", "replace"))
+        kept = []
+        for line in (answer or "").split("\n"):
+            if line.startswith(self.prefix):
+                cut = line.encode("utf-8", "replace")[:self.limit].decode("utf-8", "replace")
+                if cut not in kept and len(kept) < TagCapture.MAX_KEPT:
+                    kept.append(cut)
+        return "\n".join(kept)
+
+
 class OutputReader(threading.Thread):
     """Reads the child's standard output with a bound and keeps only counts, error signatures and the tagged lines.
 
@@ -1069,6 +1128,7 @@ class OutputReader(threading.Thread):
         self._stream = stream
         self._lines = goallog.LineReader()
         self._capture = TagCapture(tag, TAG_LIMITS[tag]) if tag else None
+        self._muse = MuseAnswerCapture(tag, TAG_LIMITS[tag]) if tag else None
         self._lock = threading.Lock()
         self.queue = queue.Queue(maxsize=4096)
         self.line_count = self.byte_count = self.skipped = 0
@@ -1105,10 +1165,12 @@ class OutputReader(threading.Thread):
                     self.byte_count += len(chunk)
                 if self._capture is not None:
                     self._capture.feed(chunk)
+                    self._muse.feed(chunk)
                 for text, flagged in self._lines.feed(chunk):
                     self._line(text, flagged)
             if self._capture is not None:
                 self._capture.finish()
+                self._muse.finish()
             for text, flagged in self._lines.flush():
                 self._line(text, flagged)
         except Exception:  # a broken pipe or a closed stream ends the reading; the exit code is what counts
@@ -1123,7 +1185,10 @@ class OutputReader(threading.Thread):
         return tuple(a - b for a, b in zip(total, last)), total
 
     def tagged_text(self):
-        return self._capture.text() if self._capture is not None else ""
+        """The tagged lines the child printed itself, or, when it printed none, those inside a Muse end event."""
+        if self._capture is None:
+            return ""
+        return self._capture.text() or self._muse.text()
 
 
 # ----------------------------------------------------------------------------------------------- the work fingerprint

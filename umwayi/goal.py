@@ -369,7 +369,7 @@ def _proposal(ctx, goal, builder, tester, model, effort, tester_model="", tester
     if not gp.roles_ok(g["guide"], builder, tester):
         raise Refused("The tester and the guide must not be the builder. Nothing changed.")
     b, t = _agent(ctx, builder, "builder"), _agent(ctx, tester, "tester")
-    if b.platform == "opencode":  # W9.13: the model is the agent's, and there is no effort
+    if b.platform in OWN_MODEL:  # W9.13: the model is the agent's, and there is no effort
         model, effort = _opencode_words(b, model, effort, "builder")
     else:
         _model_ok(b.platform, model, effort, "builder")
@@ -432,7 +432,7 @@ def show(ctx, goal, builder=None, tester=None, model=None, effort=None, tester_m
     if any(x is not None for x in (builder, tester, model, effort)):
         if builder is not None and tester is not None:
             b = _agent(ctx, builder, "builder")
-            if b.platform == "opencode":  # W9.13: the model is the agent's, and there is no effort
+            if b.platform in OWN_MODEL:  # W9.13: the model is the agent's, and there is no effort
                 model, effort = _opencode_words(b, model or "", effort or "", "builder")
         if None in (builder, tester, model, effort):
             raise UsageError("goal show: a proposal needs --builder, --tester, --model and --effort together")
@@ -451,9 +451,25 @@ def _agent(ctx, name, what):
         raise Refused(f"The {what} {name} is not an agent of agents.yaml. Nothing changed.") from None
 
 
+OWN_MODEL = ("opencode", "muse")  # platforms whose model is not chosen through umwayi, and that take no effort
+MUSE_MODEL = "muse"  # the model word recorded for a Muse builder: Muse Code picks its own model
+
+
 def _opencode_words(agent, model, effort, who):
     """W9.13 (R9): a role on OpenCode takes no effort from umwayi and no model of its own: the model is the agent's, from
-    agents.yaml. A --model that differs, or any effort, is refused. Returns (model, effort) as they are recorded."""
+    agents.yaml. A --model that differs, or any effort, is refused. Returns (model, effort) as they are recorded.
+    A role on Muse Code is the same with the fixed word `muse` for the model, and a Muse builder must be a writing agent
+    (`writes: true` in agents.yaml): one that is started read only can build nothing."""
+    if agent.platform == "muse":
+        if effort:
+            raise Refused(f"The {who} runs on Muse Code, which takes no effort from umwayi. Nothing changed.")
+        if model and model != MUSE_MODEL:
+            raise Refused(f"The {who} runs on Muse Code, which picks its own model; --model must be {MUSE_MODEL} or left out. "
+                          "Nothing changed.")
+        if who == "builder" and getattr(agent, "writes", False) is not True:
+            raise Refused(f"The {who} {agent.name} is a Muse agent that is started read only, so it cannot build. Set "
+                          "writes: true for it in agents.yaml. Nothing changed.")
+        return MUSE_MODEL, ""
     if effort:
         raise Refused(f"The {who} runs on OpenCode, which takes no effort from umwayi. Nothing changed.")
     if model and model != agent.model:
@@ -514,7 +530,7 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
         if not gp.roles_ok(guide, builder, tester):
             raise Refused("The tester and the guide must not be the builder. Nothing changed.")
         b, t, gd = _agent(ctx, builder, "builder"), _agent(ctx, tester, "tester"), _agent(ctx, guide, "guide")
-        if b.platform == "opencode":  # W9.13: the model is the agent's, and there is no effort
+        if b.platform in OWN_MODEL:  # W9.13: the model is the agent's, and there is no effort
             model, effort = _opencode_words(b, model, effort, "builder")
         else:
             if model is None or effort is None:

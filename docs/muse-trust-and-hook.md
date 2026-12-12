@@ -64,3 +64,11 @@ canary seen on a trusted scratch folder. Until then: no Muse goal run, no agents
 - **Q-t1.** Answered 2026-12-12: yes, see the decisions log.
 - **Q-t2.** May a Muse role be read only (option 2) for tester and guide? Recommendation: yes, and say in every PR that the flags were not shown to hold until a run shows it.
 - **Q-t3.** Is a workspace's skills and rules loading (option 1) acceptable for a folder the owner controls? Recommendation: only for a scratch folder with made-up content, never for the repository.
+
+## A Muse builder in a goal
+
+Built in pull request 371, tests in `tests/goal/test_muse_roles.py` and `tests/goal/test_goalrun.py`.
+
+- **Approval.** `umwayi goal approve G --builder NAME ...` takes a Muse agent as the builder when it has `writes: true`. No `--model` and no `--effort` are given: Muse Code picks its own model, and the word `muse` is recorded. A Muse agent that is started read only is refused as a builder, and the line says why.
+- **The answer.** `muse exec --json` prints an event stream and no line of its own starts with a tag. The goal run now reads the tagged line (`UMWAYI-PLAN`, `UMWAYI-RESULT`, `UMWAYI-CHECK`) out of the last `run.terminal.completed` event, with a bound of 1 MiB for that line. Before this a Muse guide or tester ended as missing (queue row Q-0217).
+- **The timeout.** The builder's `timeout_minutes` in `agents.yaml` must be at least 1.5 times the size of the largest task, as for every builder.
