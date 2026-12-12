@@ -478,5 +478,137 @@ class TellTests(Case):
         self.assertTrue(any("not sent" in line for line in self.out))
 
 
+class StaleGoalTests(Case):
+    """The stale goal stop and the worktree removal, before the loop starts."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.home / "root"
+        self.root.mkdir(parents=True)
+        self.stops, self.order, self.tasks = [], [], {}
+        patch = mock.patch.object(rootstate, "read", lambda root, day: rootstate.RootState(False, 0, (), dict(self.tasks), (), {}))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def event(self, day, goal):
+        logbook.append(self.root, logbook.Entry(day, "umwayi goal run", f"Goal {goal} task T-01: state changed", "x", "x"))
+
+    def goal_stop(self, root, goal):
+        self.order.append(("stop", goal))
+        self.stops.append(goal)
+        return True
+
+    def stale(self, **kw):
+        return self.driver(goal_stop=self.goal_stop, **kw)
+
+    def entries(self):
+        return logbook.read_checked(self.root)
+
+    def test_a_goal_with_a_stopped_or_failed_task_and_no_event_for_14_days_is_stopped_with_goal_stop(self):
+        self.tasks = {("G-0001", "T-01"): "failed", ("G-0002", "T-01"): "stopped"}
+        self.event("2026-11-20", "G-0001")  # 21 days ago
+        self.event("2026-11-27", "G-0002")  # exactly 14 days ago
+        self.assertEqual(self.stale().stop_stale(), ["G-0001", "G-0002"])
+        self.assertEqual(self.stops, ["G-0001", "G-0002"])
+
+    def test_the_default_stop_is_umwayis_own_goal_stop_and_nothing_else(self):
+        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"", b"")) as run:
+            self.assertTrue(driver._goal_stop("/r", "G-0001"))
+        self.assertEqual(run.call_args.args[0][1:], ["-m", "umwayi", "--root", "/r", "goal", "stop", "G-0001"])
+        source = Path(driver.__file__).read_text(encoding="utf-8")
+        new = source[source.index("# ---- stale goals"):source.index("# ---- the loop child")] + source[source.index("def _goal_stop"):source.index("def _today")]
+        for word in ("approve", "answer", "merge"):
+            self.assertNotIn(word, new.lower())
+
+    def test_a_goal_with_a_recent_event_and_a_goal_with_no_stopped_or_failed_task_are_left_as_they_were(self):
+        self.tasks = {("G-0001", "T-01"): "failed", ("G-0002", "T-01"): "running", ("G-0002", "T-02"): "queued"}
+        self.event("2026-11-28", "G-0001")  # 13 days ago
+        self.assertEqual(self.stale().stop_stale(), [])
+        self.assertEqual(self.stops, [])
+        self.assertEqual(len(self.entries()), 1)  # only the event: no entry was added
+
+    def test_with_25_stale_goals_exactly_20_are_stopped_in_one_slice(self):
+        self.tasks = {(f"G-{n:04d}", "T-01"): "failed" for n in range(101, 126)}
+        self.modes("exit 0")
+        r = self.stale().run()
+        self.assertEqual(r.exit, 0, self.out)
+        self.assertEqual(self.stops, [f"G-{n:04d}" for n in range(101, 121)])
+
+    def test_each_stop_writes_one_entry_and_one_message_with_ids_and_counts_is_sent(self):
+        self.tasks = {("G-0001", "T-01"): "failed", ("G-0002", "T-01"): "stopped", ("G-0003", "T-01"): "failed"}
+        before = len(self.entries())
+        self.stale().care_goals()
+        entries = self.entries()[before:]
+        self.assertEqual(len(entries), 3)
+        for goal, e in zip(self.stops, entries):
+            self.assertIn(goal, e.added)
+        self.assertEqual(len(self.posts), 1, self.posts)
+        url, text, headers = self.posts[0]
+        self.assertEqual(text, "Project toy: 3 stale goal(s) stopped (G-0001, G-0002, G-0003), 0 worktree(s) removed.")
+        self.assertTrue(notify.safe(text))
+        self.assertEqual(len([line for line in self.out if "stale goal(s) stopped" in line]), 1)
+
+    def test_nothing_stopped_sends_nothing(self):
+        self.stale().care_goals()
+        self.assertEqual((self.posts, self.stops), ([], []))
+
+    def worktrees(self, dirty):
+        paths = {}
+        for goal in ("G-0001", "G-0002"):
+            paths[goal] = Path(self.tmp.name) / f"wt-{goal}"
+            paths[goal].mkdir()
+        calls = []
+
+        def git(where, *args):
+            calls.append((where, args))
+            out = " M file.txt\n" if args[0] == "status" and Path(where) == paths[dirty] else ""
+            return subprocess.CompletedProcess(args, 0, out, "")
+
+        return paths, calls, git
+
+    def test_a_clean_worktree_of_a_stopped_goal_is_removed_a_dirty_one_is_kept_and_no_git_call_forces(self):
+        paths, calls, git = self.worktrees(dirty="G-0002")
+        d = self.driver(git=git)
+        from umwayi import goalgit as gg, goalstate as gs
+        with mock.patch.object(gs, "list_tasks", return_value=["T-01"]), \
+                mock.patch.object(gg, "real_root", lambda root: root), \
+                mock.patch.object(gg, "worktree_path", lambda root, goal, task: paths[goal]):
+            self.assertEqual(d.clear_worktrees(["G-0001", "G-0002"]), (1, 1))
+        removes = [c for c in calls if c[1][0] == "worktree"]
+        self.assertEqual(removes, [(str(self.root), ("worktree", "remove", str(paths["G-0001"])))])
+        self.assertFalse({"--force", "-f", "-ff"} & {a for _w, args in calls for a in args})
+
+    def test_an_error_in_the_stop_step_or_in_the_worktree_step_does_not_keep_run_from_the_slice(self):
+        self.tasks = {("G-0001", "T-01"): "failed"}
+
+        def boom(root, goal):
+            raise OSError("no process")
+
+        self.modes("exit 0")
+        r = self.driver(goal_stop=boom).run()
+        self.assertEqual((r.exit, r.reason, len(self.spawned)), (0, "loop_ended", 1), self.out)
+        self.assertEqual([p for p in self.posts if "stale" in p[1]], [])  # nothing was stopped, so nothing is told
+        self.spawned.clear()
+        self.modes("exit 0")
+        with mock.patch.object(driver.Driver, "clear_worktrees", side_effect=RuntimeError("git fell over")):
+            r = self.stale().run()
+        self.assertEqual((r.exit, r.reason, len(self.spawned)), (0, "loop_ended", 1), self.out)
+        self.assertTrue(any("worktrees of stopped goals could not be removed" in line for line in self.out))
+        self.spawned.clear()
+        with mock.patch.object(driver.Driver, "stale_goals", side_effect=ValueError("unreadable")):
+            self.modes("exit 0")
+            r = self.stale().run()
+        self.assertEqual((r.exit, len(self.spawned)), (0, 1), self.out)
+        self.assertTrue(any("stale goals could not be stopped" in line for line in self.out))
+
+    def test_the_stops_happen_before_the_loop_starts(self):
+        self.tasks = {("G-0001", "T-01"): "failed"}
+        self.modes("exit 0")
+        spawn = self.spawn
+        r = self.driver(goal_stop=self.goal_stop, spawn=lambda a, e: self.order.append(("spawn",)) or spawn(a, e)).run()
+        self.assertEqual(r.exit, 0, self.out)
+        self.assertEqual(self.order, [("stop", "G-0001"), ("spawn",)])
+
+
 if __name__ == "__main__":
     unittest.main()

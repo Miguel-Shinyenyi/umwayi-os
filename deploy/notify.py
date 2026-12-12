@@ -109,6 +109,22 @@ def digest(project: str, day: str, new, cap_uu: int) -> Message:
                    f"Queue decisions open: {len(new.owner_rows or ())}.")
 
 
+def stale(project: str, day: str, goals, removed: int) -> Message | None:
+    """One message for a slice that stopped stale goals: their ids (five at most) and two counts. None when none was stopped."""
+    goals = sorted(goals)
+    if not goals:
+        return None
+    msg = Message(f"stale:{day}:{','.join(goals)}", "owner",
+                  f"Project {project}: {len(goals)} stale goal(s) stopped ({_ids_of(goals)}), {removed} worktree(s) removed.")
+    return msg if safe(msg.text) else None
+
+
+def _ids_of(goals) -> str:
+    shown = goals[:5]
+    more = len(goals) - len(shown)
+    return ", ".join(shown) + (f" and {more} more" if more > 0 else "")
+
+
 def fresh(messages, sent) -> list:
     """The messages whose key is not in `sent` (a set of keys, kept by the caller)."""
     seen, out = set(sent), []
