@@ -197,6 +197,49 @@ class NoDuplicateWorkTests(NextCase):
         self.assertEqual(self.rows()["Q-0001"].status, "open")
         self.assertIn("Queue row Q-0001 was planned 2 times with no plan that could be built", "\n".join(self.out))
 
+    def test_a_row_whose_plan_was_stopped_before_approval_is_not_planned_again(self):
+        """Seen 2026-12-12: the judges refused the plan of G-0143, the goal was stopped, and the loop planned the same row
+        again as G-0144 with the same result."""
+        self.queue(row("Q-0001", title="A row whose plan the judges refuse"), row("Q-0002", title="The next work item"))
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 0, self.err)
+        first = gs.list_goals(self.root)[-1]
+        gs.stop_goal(self.root, first, "owner", when=self.when, now=self.clock())
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 0, self.err)
+        self.assertIn("Q-0002", gs.read_goal(self.root, gs.list_goals(self.root)[-1])["text"])
+        self.assertEqual(len(gs.list_goals(self.root)), 2)
+        self.assertIn(f"Queue row Q-0001 had a plan that was stopped before it was approved (goal {first})", "\n".join(self.out))
+        self.assertEqual({r.id: r.status for r in taskqueue.list_rows(self.root) if r.kind == "task"}["Q-0001"], "open")
+
+    def test_a_gap_row_that_asks_the_owner_to_decide_is_passed_over_and_stays_open(self):
+        """Seen 2026-12-12 in a real slice: 31 of 72 open rows were of this kind and the oldest, the loop planned a fix
+        from one twice, and both judges refused each plan as not the goal."""
+        self.queue(row("Q-0001", title=taskqueue.gap_title("G-0063", "T-01", "known_limit")),
+                   row("Q-0002", title=taskqueue.gap_title("G-0064", "T-02", "fix_cap")),
+                   row("Q-0003", title=taskqueue.gap_title("G-0065", "T-01", "failed")),
+                   row("Q-0004", title="Real work to build"))
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 0, self.err)
+        self.assertIn("Q-0004", gs.read_goal(self.root, gs.list_goals(self.root)[-1])["text"])
+        self.assertEqual(len(gs.list_goals(self.root)), 1)
+        self.assertEqual({r.id: r.status for r in taskqueue.list_rows(self.root) if r.kind == "task"},
+                         {"Q-0001": "open", "Q-0002": "open", "Q-0003": "open", "Q-0004": "open"})
+        self.assertIn("3 older queue row(s) ask you to decide about a gap and were passed over", "\n".join(self.out))
+
+    def test_a_lost_task_row_is_still_planned_and_only_decision_rows_left_make_no_goal(self):
+        self.queue(row("Q-0001", title=taskqueue.gap_title("G-0063", "T-01", "known_limit")),
+                   row("Q-0002", title=taskqueue.gap_title("G-0070", "T-01", "lost")))
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 0, self.err)
+        self.assertIn("Q-0002", gs.read_goal(self.root, gs.list_goals(self.root)[-1])["text"])
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 2)  # Q-0002 is in work, Q-0001 asks the owner
+        self.assertEqual(len(gs.list_goals(self.root)), 1)
+        self.assertIn("1 open queue row(s) ask you to decide about a gap", "\n".join(self.out))
+
+    def test_only_the_exact_gap_titles_count(self):
+        self.assertEqual(taskqueue.gap_of("Goal G-0063 task T-01 ended with a known limit"), "known_limit")
+        self.assertTrue(taskqueue.asks_the_owner("Goal G-0063 task T-01 hit fix_cap, three fix tries failed"))
+        self.assertFalse(taskqueue.asks_the_owner(taskqueue.gap_title("G-0063", "T-01", "lost")))
+        for title in ("A task that ended with a known limit", "Goal G-0063 task T-01 ended with a known limit and more", "", None):
+            self.assertFalse(taskqueue.asks_the_owner(title), title)
+
     def test_the_guide_is_given_what_the_row_says_and_not_only_its_title(self):
         (self.root / "queue.md").write_text(
             taskqueue.TEMPLATE + "| Q-0001 | task | Add a thing | open | Do it in umwayi/thing.py and test it. | | |\n", encoding="utf-8")

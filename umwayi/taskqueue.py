@@ -497,6 +497,26 @@ def gap_title(goal: str, task: str, gap: str) -> str:
     return f"Goal {goal} task {task} {GAP_PHRASES[gap]}"
 
 
+PLANNABLE_GAPS = ("lost",)  # a gap row whose words say: plan the same work again. Every other gap row asks the owner to decide.
+_GAP_TITLE = re.compile(r"^Goal G-\d{4,} task T-\d{2} (.+)$")
+
+
+def gap_of(title: str) -> str | None:
+    """The gap a row title names (`known_limit`, `fix_cap`, `failed`, `lost`), or None for a row that is not a gap row."""
+    m = _GAP_TITLE.match(title) if isinstance(title, str) else None
+    if m is None:
+        return None
+    return next((gap for gap, phrase in GAP_PHRASES.items() if m.group(1) == phrase), None)
+
+
+def asks_the_owner(title: str) -> bool:
+    """True for a gap row that is a question for the owner and no work to plan: a known limit and a fix cap say `decide
+    whether to plan a task for the gap`, a failed task says `run goal fix on its branch, not a new goal`. Seen
+    2026-12-12: the loop planned a fix from such a row twice, and both judges refused the plan as not the goal."""
+    gap = gap_of(title)
+    return gap is not None and gap not in PLANNABLE_GAPS
+
+
 def gap_recommendation(goal: str, task: str, gap: str, cause: str = "") -> str:
     if gap == "failed":
         word = cause if re.fullmatch(r"[a-z0-9_]{1,40}", cause or "") else "unknown"
