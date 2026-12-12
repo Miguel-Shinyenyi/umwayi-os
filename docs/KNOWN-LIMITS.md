@@ -2704,6 +2704,15 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 - A helper whose environment is an allow list gets no run id, so its check entries name no run. `deploy/review.py` counts such entries for a day; how often it happens in a real goal run is not measured.
 - Still open: a test with a flake and a spent fix count in one task; one planted fault for each close condition of the old start rows; the wording of W9.R15.2 checked against goals.md by a test; the shared fixtures of the loop tests; measured times in `tools/ci_shards.json` in place of the 19.5 s that new files get.
 
+### 410. The start gate for a broken pull request can miss a failure
+
+- When GitHub cannot be read, or does not show the pull request as open on its branch, nothing is held back.
+- A CI run that is still going holds nothing back. A task can start right after a rerun is asked or a new head is pushed, and that run can still fail.
+- Only the newest run of each workflow is read, at most the 30 runs `gh` lists for the head. A cancelled run is not a failure.
+- With two or more open published pull requests, and in goal pull request mode, nothing is held back.
+- A failure the loop cannot repair holds every new task until you repair the pull request, merge it or close it. `loop all` holds the tasks of the other goals too.
+- The refill of `goal run` does not ask this.
+
 ## Goal loop fix publish (G-0090)
 
 ### 380. The loop tries to publish a fix tip once and does not fetch main first
