@@ -162,7 +162,7 @@ class MuseTests(StdioCase):
     def setUp(self):
         super().setUp()
         import os
-        self.work = os.path.realpath(self.tmp.name) + "/work"
+        self.work = os.path.realpath(str(self.tmp)) + "/work"
         os.makedirs(self.work + "/.muse")
         with open(self.root / "rules.yaml", "a", encoding="utf-8") as f:
             f.write(MUSE_RULES.format(work=self.work))
@@ -200,7 +200,7 @@ class MuseTests(StdioCase):
 
     def test_the_mark_gets_one_byte_for_every_call_whatever_the_answer(self):
         import os
-        mark = os.path.realpath(self.tmp.name) + "/mark"
+        mark = os.path.realpath(str(self.tmp)) + "/mark"
         args = self.args + ["--mark", mark]
         payload = {"tool_name": "write_file", "tool_input": {"path": "a.txt", "content": "x"}, "cwd": self.work}
         self.assertEqual(self.raw(payload, args=args)[0], 2)  # no mark file: the call is denied
