@@ -179,7 +179,7 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     if not do_merge(root, number, head):
         return stop("merge_failed", tell=True)
     out(f"Panel: pull request #{number} ({cls}) was merged at the head that was judged. Judges: {roles.judges[0]}, "
-        f"{roles.judges[1]}. Builder: {roles.builder}.")
+        f"{roles.judges[1]}{' (one is of the builder\'s helper)' if roles.same_helper else ''}. Builder: {roles.builder}.")
     return MERGED, "agree"
 
 

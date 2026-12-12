@@ -667,7 +667,7 @@ class Driver:
         it approves a plan or answers a retry, and only with 20 matching rows of that kind and the owner's Yes rule
         (`panel_approve`, `panel_answer`). Without them it only votes. A failure here never changes how the slice
         ended. Returns how many votes were taken."""
-        if len(getattr(self.p, "panel", ())) < 3 or self.stop_asked() or self.over_cap() or not self.panel_ok():
+        if len(getattr(self.p, "panel", ())) < shadow.panel.MIN_PANEL or self.stop_asked() or self.over_cap() or not self.panel_ok():
             return 0
         done = 0
         try:
@@ -791,7 +791,7 @@ class Driver:
         vote is a shadow row, and a refused merge is remembered with its head (`merge_judged`), so this never spins.
         Read only. A failure here is False: the slice goes on as before."""
         try:
-            if len(getattr(self.p, "panel", ())) < 3 or not self.panel_ok():
+            if len(getattr(self.p, "panel", ())) < shadow.panel.MIN_PANEL or not self.panel_ok():
                 return False
             from deploy import panelstep
             from umwayi import goalstate as gs
@@ -855,7 +855,7 @@ class Driver:
         Yes, the head and the time the window ends are written to a small file of the home, and slices go on. A later
         call, after that time, finishes the merge with no new vote (`panelstep.finish`): it reads the stop file, the
         checks and the head again. A pull request merged by hand meanwhile is seen at the next slice start."""
-        if not getattr(self.p, "panel_merges", False) or len(self.p.panel) < 3 or self.stop_asked() or not self.panel_ok():
+        if not getattr(self.p, "panel_merges", False) or len(self.p.panel) < shadow.panel.MIN_PANEL or self.stop_asked() or not self.panel_ok():
             return 0
         try:
             from deploy import panelstep
@@ -930,7 +930,7 @@ class Driver:
         """Shadow mode by itself: when the project names a panel, each pull request that umwayi opened and that has no row
         yet is judged by the two agents that did not build it, at most MAX_JUDGED after a slice. Nothing is merged, and a
         failure here never changes how the slice ended. Returns how many were judged."""
-        if len(getattr(self.p, "panel", ())) < 3 or self.stop_asked() or self.over_cap() or not self.panel_ok():
+        if len(getattr(self.p, "panel", ())) < shadow.panel.MIN_PANEL or self.stop_asked() or self.over_cap() or not self.panel_ok():
             return 0
         done = 0
         try:

@@ -169,15 +169,16 @@ def platforms_of(root, names) -> list:
 
 
 def panel_problem(root, names) -> str | None:
-    """The fixed word of why these names are no panel, or None: three to six different agents of the root's agents.yaml,
-    of Claude Code, Muse Code and OpenCode only, with at least one of each."""
+    """The fixed word of why these names are no panel, or None: two to six different agents of the root's agents.yaml,
+    of the helpers that may sit on a panel (`panel.PANEL_PLATFORMS`), and of at least two of them."""
     names = list(names or ())
-    if not 3 <= len(names) <= panel.MAX_PANEL or len(set(names)) != len(names):
+    if not panel.MIN_PANEL <= len(names) <= panel.MAX_PANEL or len(set(names)) != len(names):
         return "not_three_agents"
     return panel.platforms_problem(platforms_of(root, names))
 
 
-PANEL_TEXT = "The panel is three to six agents of agents.yaml, of Claude Code, Muse Code and OpenCode, at least one of each."
+PANEL_TEXT = ("The panel is two to six agents of agents.yaml, of at least two of the helpers Claude Code, Muse Code and "
+              "OpenCode.")
 
 
 def writers_of(root, names) -> set:
@@ -288,7 +289,7 @@ def judge(root: str, number: int, builder: str, names, file=RESULTS, seed=None, 
                       "chain_whole": True}
         result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles)
     row = dict(panel.shadow_row(number, panel.classify(facts["paths"]), result, facts["merged"]),
-               word=word, round=round_n, seed=seed, builder=roles.builder, judges=list(roles.judges),
+               word=word, round=round_n, seed=seed, builder=roles.builder, judges=list(roles.judges), same_helper=roles.same_helper,
                votes=panel.votes_of(roles, first, second))
     with open(file, "a", encoding="utf-8") as f:
         f.write(json.dumps(row, sort_keys=True) + "\n")
@@ -412,13 +413,13 @@ def report(file=RESULTS, needed: int = panel.SHADOW_NEEDED) -> list:
 
 
 def names_after(argv) -> list:
-    """The three to six names after `--panel`, up to the next option or the end. Anything else is a ValueError."""
+    """The two to six names after `--panel`, up to the next option or the end. Anything else is a ValueError."""
     names = []
     for word in argv[argv.index("--panel") + 1:]:
         if word.startswith("--"):
             break
         names.append(word)
-    if not 3 <= len(names) <= panel.MAX_PANEL:
+    if not panel.MIN_PANEL <= len(names) <= panel.MAX_PANEL:
         raise ValueError
     return names
 

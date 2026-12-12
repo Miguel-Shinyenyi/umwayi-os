@@ -268,20 +268,21 @@ class ShadowTests(unittest.TestCase):
         self.assertGreater(len({j for pair in picked for j in pair}), 2)  # the seed chooses among a helper's agents
         with self.assertRaises(panel.PanelError):  # an author of a helper with no seat
             shadow.judges_for("kiro-x", names, SEED, "pr 7", root=self.tmp.name)
-        for bad in (["claude-guide", "claude-build", "muse-a"], ["claude-guide", "muse-a", "opencode", "kiro-x"],
+        for bad in (["claude-guide", "claude-build"], ["claude-guide", "muse-a", "opencode", "kiro-x"],
                     names + ["opencode-2", "opencode-3"], ["claude-guide", "claude-guide", "muse-a", "opencode"]):
             self.assertIsNotNone(shadow.panel_problem(self.tmp.name, bad), bad)
-        with self.assertRaises(panel.PanelError):  # the only agent of a helper is the author: nobody of it may judge, and nobody is needed
+        with self.assertRaises(panel.PanelError):  # one other helper and no second agent of the author's helper: nobody judges
             panel.pick(SEED, "k", "opencode", "opencode", [("claude-guide", "claude-code")])
         from unittest import mock
         with mock.patch.object(shadow, "writers_of", lambda root, names: {"muse-a"}):  # an agent that writes never judges
             for n in range(20):
                 self.assertNotIn("muse-a", shadow.judges_for("opencode", names, f"{n:02x}" * 16, "k", root=self.tmp.name).judges)
 
-    def test_the_command_line_takes_three_to_six_names_after_panel(self):
+    def test_the_command_line_takes_two_to_six_names_after_panel(self):
         self.assertEqual(shadow.names_after(["--builder", "x", "--panel", "a", "b", "c", "d", "--file", "f"]), ["a", "b", "c", "d"])
         self.assertEqual(shadow.names_after(["--panel", "a", "b", "c"]), ["a", "b", "c"])
-        for bad in (["--panel", "a", "b"], ["--panel", "a", "b", "c", "d", "e", "f", "g"], ["--builder", "x"]):
+        self.assertEqual(shadow.names_after(["--panel", "a", "b"]), ["a", "b"])
+        for bad in (["--panel", "a"], ["--panel", "a", "b", "c", "d", "e", "f", "g"], ["--builder", "x"]):
             with self.assertRaises(ValueError):
                 shadow.names_after(bad)
 
@@ -346,11 +347,41 @@ class ShadowTests(unittest.TestCase):
         self.assertEqual(shadow.main(["replay", self.tmp.name, "x", "41", "--builder", NAMES[0], "--panel", *NAMES],
                                      out=self.said.append), 64)
 
-    def test_three_agents_of_one_helper_or_two_of_one_are_no_panel_and_nobody_is_asked(self):
-        """The owner, 2026-12-12: the panel is one agent each of Claude Code, Muse Code and OpenCode, never two of one."""
-        for names in (["claude-a", "claude-b", "claude-c"], ["claude-a", "claude-b", "muse-code"],
+    def test_a_panel_of_two_helpers_takes_its_second_judge_from_the_authors_helper_and_says_so(self):
+        """The owner, 2026-12-12: the panel is the agents the owner names, of two or more helpers, so a helper is added
+        or removed in the list alone. With one other helper only, the second judge is another agent of the author's
+        helper, never the author, and the roles, the row and the logbook entry say so."""
+        names = ["claude-guide", "claude-build", "muse-a"]
+        self.assertIsNone(shadow.panel_problem(self.tmp.name, names))
+        self.assertIsNone(shadow.panel_problem(self.tmp.name, ["claude-guide", "muse-a"]))
+        for seed in ("ab" * 16, "cd" * 16, "ef" * 16):
+            for author, want in (("claude-build", {"claude-guide", "muse-a"}), ("claude-other", None), ("muse-b", None)):
+                roles = shadow.judges_for(author, names, seed, "pr 7", root=self.tmp.name)
+                self.assertTrue(roles.same_helper)
+                self.assertNotIn(author, roles.judges)
+                self.assertEqual(sorted(fake_platforms(None, roles.judges)), ["claude-code", "muse"])
+                if want:
+                    self.assertEqual(set(roles.judges), want)
+        with self.assertRaises(panel.PanelError):  # the author is the one Muse agent: no second agent of its helper
+            shadow.judges_for("muse-a", names, SEED, "pr 7", root=self.tmp.name)
+        with self.assertRaises(panel.PanelError):  # two agents, the author one of them: one judge is not a vote
+            shadow.judges_for("claude-guide", ["claude-guide", "muse-a"], SEED, "pr 7", root=self.tmp.name)
+        three = shadow.judges_for("claude-build", ["claude-guide", "muse-a", "opencode"], SEED, "pr 7", root=self.tmp.name)
+        self.assertFalse(three.same_helper)  # two other helpers sit: one judge of each, as before
+        two = shadow.judges_for("claude-build", names, SEED, "pr 7", root=self.tmp.name)
+        entry = panel.vote_entry("2026-12-12", "pull request #7", two, None, None, 1, panel.OWNER)
+        self.assertIn("one judge is of the author's helper", entry.checked)
+        self.assertNotIn("author's helper (", panel.vote_entry("2026-12-12", "pull request #7", three, None, None, 1, panel.OWNER).checked)
+        shadow.judge(self.tmp.name, 7, "claude-build", names, self.file, SEED, run=self.run_judge,
+                     gh=lambda root, n: self.facts, out=self.said.append)
+        row = json.loads(Path(self.file).read_text(encoding="utf-8").splitlines()[-1])
+        self.assertIs(row["same_helper"], True)
+
+    def test_agents_of_one_helper_or_of_a_helper_with_no_seat_are_no_panel_and_nobody_is_asked(self):
+        """A panel of one helper is no panel: its agents share that helper's blind spots."""
+        for names in (["claude-a", "claude-b", "claude-c"],
                       ["claude-a", "muse-code", "kiro-test"], ["claude-a", "muse-code", "someone"],
-                      ["claude-a", "muse-code"], ["claude-a", "claude-a", "muse-code"]):
+                      ["claude-a"], ["claude-a", "claude-a", "muse-code"]):
             self.assertIsNotNone(shadow.panel_problem(self.tmp.name, names), names)
             if len(names) == 3 and len(set(names)) == 3:
                 with self.assertRaises(panel.PanelError):
@@ -362,7 +393,8 @@ class ShadowTests(unittest.TestCase):
         self.assertEqual(self.asked, [])
         self.assertIsNone(shadow.panel_problem(self.tmp.name, NAMES))
         self.assertIsNone(panel.platforms_problem(["opencode", "muse", "claude-code"]))
-        for bad in (["claude-code"] * 3, ["claude-code", "muse", "kiro"], ["claude-code", "muse", None], None, []):
+        self.assertIsNone(panel.platforms_problem(["muse", "claude-code"]))
+        for bad in (["claude-code"] * 3, ["claude-code", "muse", "kiro"], ["claude-code", "muse", None], None, [], ["muse"]):
             self.assertEqual(panel.platforms_problem(bad), "not_three_platforms")
 
     def test_the_platform_of_a_name_is_read_from_the_roots_agents_file(self):
