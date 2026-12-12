@@ -84,6 +84,11 @@ def _clone(repo: str, root: str) -> bool:
     return p.returncode == 0
 
 
+def _git(root: str, *args):
+    return subprocess.run(["git", "-C", root, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                          errors="replace", timeout=300, check=False)
+
+
 _PLAIN = re.compile(r"[a-z0-9., -]{1,200}")
 
 
@@ -93,7 +98,8 @@ def _today() -> str:
 
 class Driver:
     def __init__(self, project, home=None, slice_s=SLICE_S, out=print, spawn=_spawn, clone=_clone, mono=time.monotonic,
-                 sleep=time.sleep, today=_today, environ=None, post=None, fetch=None):
+                 sleep=time.sleep, today=_today, environ=None, post=None, fetch=None, git=_git):
+        self.git = git
         self.p, self.home = project, Path(home or project.home)
         self.root = self.home / "root"
         self.slice_s, self.out = slice_s, out
@@ -126,6 +132,32 @@ class Driver:
         if not safety.install_hook(self.root, self.p.kind, TOOL, repo=self.p.repo):
             return "hook_not_installed"
         return None
+
+    def care_root(self) -> bool:
+        """At every slice start: a clean root is fast forwarded to the current main of origin, so the loop builds on it.
+        Only a fetch and a fast-forward-only merge touch the root. Anything else (a change not committed, a history that
+        diverged, a git call that fails or raises) leaves the root as it was, prints one line that says why, and never
+        stops the slice. True when the root is at the main of origin after the step."""
+        try:
+            def git(*args):
+                return self.git(str(self.root), *args)
+            status = git("status", "--porcelain")
+            if status.returncode != 0:
+                self.out(f"Project {self.p.id}: the root was not fast forwarded: its state could not be read.")
+                return False
+            if status.stdout.strip():
+                self.out(f"Project {self.p.id}: the root was not fast forwarded: it has changes that are not committed.")
+                return False
+            if git("fetch", "--quiet", "origin", "main").returncode != 0:
+                self.out(f"Project {self.p.id}: the root was not fast forwarded: main could not be fetched.")
+                return False
+            if git("merge", "--ff-only", "--quiet", "FETCH_HEAD").returncode != 0:
+                self.out(f"Project {self.p.id}: the root was not fast forwarded: its history differs from main.")
+                return False
+            return True
+        except Exception:  # noqa: BLE001  caring for the root never stops a slice
+            self.out(f"Project {self.p.id}: the root was not fast forwarded: a git call failed.")
+            return False
 
     # ---- the loop child
 
@@ -215,6 +247,7 @@ class Driver:
         if problem:
             self.out(f"No: project {self.p.id} could not be prepared ({problem}). Nothing was started.")
             return Result(2, problem)
+        self.care_root()
         self.log_helpers()
         before = rootstate.read(self.root, self.today())
         result = self.slice()
