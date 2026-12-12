@@ -57,6 +57,16 @@ class FileTests(unittest.TestCase):
         with self.assertRaises(pj.ProjectsError):
             pj.parse(text(SELF, dict(GOOD, panel_approves=True)))
         self.assertFalse(any(p.panel_merges or p.panel_approves or p.panel for p in pj.load()))  # the real file turns none of it on
+        # the owner's number of matching shadow rows before the panel acts: 0 to 20, 20 when not given, only with a panel
+        with_panel = dict(GOOD, panel=["a", "b", "c"])
+        self.assertEqual(pj.find(pj.parse(text(SELF, with_panel)), "toy").panel_after, 20)
+        self.assertEqual(pj.find(pj.parse(text(SELF, dict(with_panel, panel_after=0))), "toy").panel_after, 0)
+        for bad in (-1, 21, True, "0", 1.5):
+            with self.assertRaises(pj.ProjectsError, msg=bad):
+                pj.parse(text(SELF, dict(with_panel, panel_after=bad)))
+        with self.assertRaises(pj.ProjectsError):
+            pj.parse(text(SELF, dict(GOOD, panel_after=0)))
+        self.assertTrue(all(p.panel_after == 20 for p in pj.load()))
 
     def test_loops_is_one_by_default_and_at_most_four(self):
         self.assertEqual(pj.find(pj.parse(text(SELF, GOOD)), "toy").loops, 1)

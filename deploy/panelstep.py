@@ -100,7 +100,8 @@ def _tell(kind_word: str, text: str, environ, post) -> None:
 
 def merge(root, number: int, builder: str, names, goal: str, task: str, *, shadow_file=shadow.RESULTS, run=shadow._agent_run,
           gh=shadow._gh, head_of=_gh_head, do_merge=_gh_merge, sleep=time.sleep, veto_s=panel.VETO_MINUTES * 60,
-          when=None, out=print, environ=None, post=None, seed=None, start_fix=False, run_fix=None) -> tuple:
+          when=None, out=print, environ=None, post=None, seed=None, start_fix=False, run_fix=None,
+          needed=panel.SHADOW_NEEDED) -> tuple:
     """(MERGED or REFUSED, the fixed word of why). See the module text for the order. With `start_fix`, two rejects start
     one fix try of the task (`fix_after_reject`)."""
     root = str(root)
@@ -136,6 +137,7 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
                   "chain_whole": review.chain(root)[0]}
     result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles)
+    shadow.log_vote(root, f"pull request #{number} (merge step)", roles, first, second, round_n, result, when)
     if result == panel.FIX:
         if start_fix:  # back to the builder as a fix try; not the owner's problem yet
             left = fix_after_reject(root, goal, task, head, out, run_fix)
@@ -146,7 +148,7 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         return stop(word if result == panel.OWNER else "split", tell=True)
     cls = panel.classify(facts["paths"])
     latest = {r.get("pr"): r for r in shadow.read_rows(shadow_file)}
-    if not panel.may_turn_on(list(latest.values()), cls)[0]:
+    if not panel.may_turn_on(list(latest.values()), cls, needed)[0]:
         return stop("shadow_not_enough")
     try:
         answer, logged = panel.ask_merge(root, goal, task, number, cls, when)
@@ -273,7 +275,7 @@ class _Args:
 
 
 def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None, post=None,
-         seed=None, shadow_file=None, auto=False, approve=_approve_as_before) -> str:
+         seed=None, shadow_file=None, auto=False, approve=_approve_as_before, needed=panel.SHADOW_NEEDED) -> str:
     """The judges' vote on a goal's plan: `approve`, `refuse`, or `owner`. With `shadow_file` the vote is one pending
     shadow row. It approves nothing itself unless `auto`: then two accepts approve the plan with no terminal when the
     plan names no file of the never list, shadow mode has 20 matching plan rows, and the owner's rules answer Yes to
@@ -289,7 +291,9 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
                                         "no task touches a file only the owner decides.", roles, run, data=data)
     what = panel.decide_plan(first, second, round_n)
     if shadow_file is not None:
-        shadow.append_row(shadow_file, panel.vote_row("plan", goal, None, {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER), None))
+        shadow.append_row(shadow_file, dict(panel.vote_row("plan", goal, None, {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER), None),
+                                            round=round_n, votes=panel.votes_of(roles, first, second)))
+    shadow.log_vote(root, f"the plan of goal {goal}", roles, first, second, round_n, what, when)
     if what == "approve" and auto:
         try:
             never = panel.never_delegated(_plan_files(root, goal))
@@ -298,7 +302,7 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
         rows = panel.settled(shadow.read_rows(shadow_file)) if shadow_file is not None else []
         if never:
             out(f"Panel: the plan of goal {goal} names a file only the owner decides ({never}). It goes to the owner.")
-        elif not panel.may_turn_on(rows, "plan")[0]:
+        elif not panel.may_turn_on(rows, "plan", needed)[0]:
             out(f"Panel: both judges accept the plan of goal {goal}. Shadow mode has too few matching plan rows, so it "
                 "waits for the owner.")
             return "approve"
@@ -334,7 +338,7 @@ def _answer_for(root, goal: str, task: str, word: str, out) -> bool:
 
 
 def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None,
-           post=None, seed=None, shadow_file=None, auto=False, give=_answer_for) -> str:
+           post=None, seed=None, shadow_file=None, auto=False, give=_answer_for, needed=panel.SHADOW_NEEDED) -> str:
     """The judges' vote on a task that needs an answer: `yes`, `no`, or `owner`. With `shadow_file` the vote is one
     pending shadow row. It answers nothing itself unless `auto`: then it answers with no terminal only for a task whose
     reason is one of `panel.ANSWER_REASONS` (a retry: busy, stale), with 20 matching answer rows in shadow mode and a
@@ -352,7 +356,9 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
                                         roles, run, data=data)
     what = panel.decide_plan(first, second, round_n)
     if shadow_file is not None:
-        shadow.append_row(shadow_file, panel.vote_row("answer", goal, task, {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER), None))
+        shadow.append_row(shadow_file, dict(panel.vote_row("answer", goal, task, {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER), None),
+                                            round=round_n, votes=panel.votes_of(roles, first, second)))
+    shadow.log_vote(root, f"the answer for goal {goal} task {task}", roles, first, second, round_n, what, when)
     if auto and what in ("approve", "refuse"):
         from umwayi import goalstate as gs
         try:
@@ -361,7 +367,7 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
             reason = None
         rows = panel.settled(shadow.read_rows(shadow_file)) if shadow_file is not None else []
         word = "yes" if what == "approve" else "no"
-        if reason in panel.ANSWER_REASONS and panel.may_turn_on(rows, "answer")[0] and give(root, goal, task, word, out):
+        if reason in panel.ANSWER_REASONS and panel.may_turn_on(rows, "answer", needed)[0] and give(root, goal, task, word, out):
             out(f"Panel: both judges say {word} for goal {goal} task {task} ({reason}), and it is answered.")
             return "answered_" + word
         out(f"Panel: both judges say {word} for goal {goal} task {task}. It waits for the owner ({reason or 'unknown'}: not a "

@@ -27,8 +27,8 @@ KINDS = ("self", "hackathon")
 USER_PREFIX = "umwayi-"
 HOME_BASE = "/home"
 KEYS = {"id", "kind", "repo", "branch_prefix", "volume", "queue_file", "daily_cap_uu", "schedule", "enabled", "licence",
-        "deadline", "loops", "panel", "panel_merges", "panel_approves"}
-REQUIRED = KEYS - {"licence", "deadline", "loops", "panel", "panel_merges", "panel_approves"}
+        "deadline", "loops", "panel", "panel_merges", "panel_approves", "panel_after"}
+REQUIRED = KEYS - {"licence", "deadline", "loops", "panel", "panel_merges", "panel_approves", "panel_after"}
 _AGENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 MAX_LOOPS = 4
 MAX_CAP_UU = 100_000
@@ -67,6 +67,7 @@ class Project:
     panel: tuple = ()  # three agent names, or none: with them, each new pull request is judged in shadow mode
     panel_merges: bool = False  # the driver also asks the merge step; it still needs the rows and the owner's Yes rule
     panel_approves: bool = False  # the panel may approve a plan and answer a retry; same rows, and its own Yes rules
+    panel_after: int = 20  # how many matching shadow rows of a class the panel needs before it acts: 0 to 20, the owner's number
 
     def past_deadline(self, day: str) -> bool:
         """True when `day` (YYYY-MM-DD) is after the deadline. No deadline is never past."""
@@ -136,7 +137,19 @@ def _one(n: int, raw) -> Project:
         raise ProjectsError(f"{where} has a panel that is not three different agent names")
     return Project(raw["id"], raw["kind"], raw["repo"], raw["branch_prefix"], raw["volume"], raw["queue_file"],
                    raw["daily_cap_uu"], raw["schedule"], raw["enabled"], licence, deadline, loops, tuple(names),
-                   _panel_merges(raw, names, where), _panel_flag(raw, "panel_approves", names, where))
+                   _panel_merges(raw, names, where), _panel_flag(raw, "panel_approves", names, where),
+                   _panel_after(raw, names, where))
+
+
+def _panel_after(raw, names, where) -> int:
+    """`panel_after`: the owner's number of matching shadow rows a class needs before the panel acts on it, 0 to 20.
+    20 when not given. 0 means the panel acts from its first vote. Only a project with a panel may name it."""
+    if "panel_after" not in raw:
+        return 20
+    value = raw["panel_after"]
+    if not (_whole(value) and 0 <= value <= 20) or (value != 20 and not names):
+        raise ProjectsError(f"{where} has a panel_after that is not allowed")
+    return value
 
 
 def _panel_flag(raw, key, names, where) -> bool:

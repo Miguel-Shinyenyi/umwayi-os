@@ -245,7 +245,8 @@ class ShadowTests(Case):
     def setUp(self):
         super().setUp()
         from deploy import shadow as sh
-        ok = mock.patch.object(sh, "platforms_of", lambda root, names: ["claude-code", "muse", "opencode"])
+        table = {"a": "claude-code", "b": "muse", "c": "opencode", "a-guide": "claude-code"}
+        ok = mock.patch.object(sh, "platforms_of", lambda root, names: [table.get(n) for n in names])
         ok.start()
         self.addCleanup(ok.stop)
         self.judged = []
@@ -274,11 +275,22 @@ class ShadowTests(Case):
         self.assertEqual(self.run_shadow(project), 0)  # both have a row now
         self.assertEqual(len(self.judged), 2)
 
+    def test_an_author_of_the_same_helper_as_a_member_is_judged_by_the_two_others(self):
+        """The owner, 2026-12-12: the guide and the builder share the Claude Code seat, so a pull request built by an
+        agent that is not one of the three names is still judged, as long as its helper has a seat."""
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"))
+        self.assertEqual(self.run_shadow(project, builder="a-guide"), 2)
+        self.assertEqual([j[1] for j in self.judged], ["a-guide", "a-guide"])
+        from deploy import shadow as sh
+        self.assertEqual(sh.seat_of(self.home / "root", "a-guide", ["a", "b", "c"]), "a")
+        roles = sh.judges_for("a-guide", ["a", "b", "c"], "ab" * 16, "pr 7", root=self.home / "root")
+        self.assertEqual((roles.builder, sorted(roles.judges)), ("a-guide", ["b", "c"]))
+
     def test_no_panel_a_builder_outside_it_the_stop_flag_or_the_cap_judge_nothing(self):
         self.assertEqual(self.run_shadow(PROJECT), 0)
         project = dataclasses.replace(PROJECT, panel=("a", "b", "c"))
         self.assertEqual(self.run_shadow(project, builder="someone-else"), 0)
-        self.assertTrue(any("outside the panel" in line for line in self.out))
+        self.assertTrue(any("no seat in the panel" in line for line in self.out))
         self.home.mkdir(parents=True, exist_ok=True)
         (self.home / driver.STOP_FLAG).touch()
         self.assertEqual(self.run_shadow(project), 0)

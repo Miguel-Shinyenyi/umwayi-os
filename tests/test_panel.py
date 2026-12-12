@@ -248,7 +248,50 @@ class ShadowTests(unittest.TestCase):
             self.judge(n)
         text = "\n".join(shadow.report(self.file))
         self.assertIn("3 pull request(s) and vote(s) judged", text)
-        self.assertIn("docs: 3 of 3 match the owner; needs 20, all matching. Not yet.", text)
+        self.assertIn("docs: 3 of 3 match the owner, 0 waiting; needs 20, all matching. Not yet.", text)
+
+    def test_the_owners_own_number_decides_how_many_rows_a_class_needs_and_0_means_none(self):
+        """The owner, 2026-12-12: the 20 is a number of the project (`panel_after`). With 0 the panel acts from its first
+        vote; an earlier row that did not match is not counted against it. A number that is not allowed counts as 20."""
+        rows = [panel.shadow_row(n, "docs", "merge", True) for n in range(1, 4)]
+        self.assertEqual(panel.may_turn_on(rows, "docs", 3), (True, 3))
+        self.assertEqual(panel.may_turn_on(rows, "docs", 4), (False, 3))
+        self.assertEqual(panel.may_turn_on([], "code", 0), (True, 0))
+        self.assertTrue(panel.may_turn_on(rows + [panel.shadow_row(9, "docs", "merge", False)], "docs", 0)[0])
+        self.assertFalse(panel.may_turn_on(rows + [panel.shadow_row(9, "docs", "merge", False)], "docs", 3)[0])
+        for bad in (-1, 21, True, "0", None, 1.0):
+            self.assertEqual(panel.may_turn_on(rows, "docs", bad), (False, 3), bad)
+        self.judge(1)
+        text = "\n".join(shadow.report(self.file, 0))
+        self.assertIn("needs 0: the panel acts from its first vote. The owner's Yes rule decides.", text)
+
+    def test_a_row_and_the_logbook_keep_what_each_judge_said(self):
+        """The first real vote (the plan of G-0062, 2026-12-12) gave only the word fix: nobody could tell which judge
+        rejected, or why."""
+        self.answers = {"muse-code": ["reject"], "opencode": ["reject"]}
+        row = self.judge()
+        self.assertEqual([(v["agent"], v["verdict"], v["codes"], v["line"]) for v in row["votes"]],
+                         [(a, "reject", ["tests_missing"], "x") for a in row["judges"]])
+        text = "\n".join(shadow.report(self.file))
+        self.assertIn("Newest votes:", text)
+        for agent in row["judges"]:
+            self.assertIn(f"{agent} reject (tests_missing): x", text)
+        book = (Path(self.tmp.name) / "LOGBOOK.md").read_text(encoding="utf-8")
+        self.assertIn("Panel vote on pull request #7: ", book)
+        self.assertIn("reject (tests_missing)", book)
+        self.assertIn("result fix", book)
+        entry = book[book.index("Panel vote on"):].split("\n## ")[0]
+        self.assertNotIn(": x", entry)  # a judge's own sentence stays out of the logbook
+
+    def test_a_judge_with_no_verdict_is_kept_as_none_and_a_waiting_vote_is_counted_as_waiting(self):
+        self.answers = {"muse-code": [None], "opencode": ["accept"]}
+        row = self.judge()
+        self.assertEqual(sorted(v["verdict"] for v in row["votes"]), ["accept", "none"])
+        shadow.append_row(self.file, dict(panel.vote_row("plan", "G-0001", None, panel.FIX, None), votes=[]))
+        text = "\n".join(shadow.report(self.file))
+        self.assertIn("1 more wait for what the owner does", text)
+        self.assertIn("plan: 0 of 0 match the owner, 1 waiting", text)
+        self.assertIn("plan:G-0001 (plan): fix [what each judge said was not kept]", text)
 
     def test_a_replay_judges_each_number_once_passes_over_what_cannot_be_read_and_stops_at_the_kill_switch(self):
         gone = {12}

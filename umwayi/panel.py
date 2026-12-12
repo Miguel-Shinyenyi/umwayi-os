@@ -261,9 +261,45 @@ def settled(rows) -> list:
     return [r for r in latest.values() if r.get("match") is not None]
 
 
-def may_turn_on(rows, cls: str) -> tuple:
-    """(True or False, how many rows of the class match). True only when at least SHADOW_NEEDED rows of the class exist,
-    every one matches the owner's decision, and no pull request the panel would have merged needed a fix afterwards."""
+def needed_ok(needed) -> bool:
+    return isinstance(needed, int) and not isinstance(needed, bool) and 0 <= needed <= SHADOW_NEEDED
+
+
+def may_turn_on(rows, cls: str, needed: int = SHADOW_NEEDED) -> tuple:
+    """(True or False, how many rows of the class match). True only when at least `needed` rows of the class exist,
+    every one matches the owner's decision, and no pull request the panel would have merged needed a fix afterwards.
+    `needed` is the project's own number (0 to 20, 20 when not given; the owner, 2026-12-12). With 0 the owner asks for
+    no shadow rows at all: the panel acts from its first vote, and earlier rows are not counted against it. Every other
+    condition of a merge, an approval or an answer still holds. A number that is not allowed counts as 20."""
+    if not needed_ok(needed):
+        needed = SHADOW_NEEDED
     mine = [r for r in rows or () if isinstance(r, dict) and r.get("class") == cls]
     good = [r for r in mine if r.get("match") is True and not (r.get("panel") == MERGE and r.get("fixed_later"))]
-    return (len(mine) >= SHADOW_NEEDED and len(good) == len(mine)), len(good)
+    if needed == 0:
+        return True, len(good)
+    return (len(mine) >= needed and len(good) == len(mine)), len(good)
+
+
+def votes_of(roles: Roles, first, second) -> list:
+    """What each judge said, for a shadow row: the agent, the verdict, the codes and its one line. A judge that gave no
+    well formed verdict is `none`. The line is the judge's own text (printable, at most MAX_LINE): it is kept in the
+    row file and never in the logbook."""
+    out = []
+    for agent, v in zip(roles.judges, (first, second)):
+        if isinstance(v, Verdict):
+            out.append({"agent": agent, "verdict": v.verdict, "codes": list(v.codes), "line": v.line})
+        else:
+            out.append({"agent": agent, "verdict": "none", "codes": [], "line": ""})
+    return out
+
+
+def vote_entry(when: str, subject: str, roles: Roles, first, second, round_n: int, result: str) -> logbook.Entry:
+    """The logbook entry of one vote: who judged, each verdict with its codes, the round and the result. Fixed words and
+    names only: a judge's own sentence is not written here."""
+    if not _PRINTABLE.fullmatch(subject) or "|" in subject:
+        raise PanelError("the subject of a vote is one short printable line")
+    said = "; ".join(f"{v['agent']} {v['verdict']}" + (f" ({', '.join(v['codes'])})" if v["codes"] else "")
+                     for v in votes_of(roles, first, second))
+    return logbook.Entry(when, SOURCE, f"Panel vote on {subject}: {said}; round {round_n}; result {result}",
+                         f"the author {roles.builder} did not judge; each verdict line carried the nonce of its own prompt",
+                         "Nothing was merged, approved or answered by this entry.")

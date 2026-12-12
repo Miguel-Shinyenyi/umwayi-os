@@ -121,6 +121,18 @@ class PlanStepTests(Case):
         g = gs.read_goal(self.root, goal)
         self.assertEqual((bool(g["approved"]), g["builder"], g["tester"]), (True, "claude-build", "kiro-test"))
 
+    def test_with_the_projects_number_0_a_plan_is_approved_with_no_rows_but_never_without_the_rule(self):
+        """The owner, 2026-12-12: `panel_after: 0`. The rows are not asked for; two accepts, the never list and the
+        owner's Yes rule still are."""
+        self.g_approved()
+        goal = self.g_start()
+        self.terminal = False
+        self.assertEqual(self.vote(goal, needed=0), "approve")  # no Yes rule
+        self.assertFalse(gs.read_goal(self.root, goal)["approved"])
+        self.allow("panel_approve")
+        self.assertEqual(self.vote(goal, needed=0), "approved", self.out + self.err)
+        self.assertIn("Panel vote on the plan of goal", (self.root / "LOGBOOK.md").read_text(encoding="utf-8"))
+
     def test_a_reject_a_split_or_a_file_of_the_never_list_is_not_approved(self):
         self.g_approved()
         goal = self.g_start()
@@ -144,6 +156,16 @@ class AnswerStepTests(Case):
         return panelstep.answer(self.root, goal, "T-01", "claude-build", ["claude-build", "muse-code", "opencode"],
                                 run=self.judge, when=self.when, out=self.out.append, seed=SEED, shadow_file=self.shadow,
                                 auto=auto, **kw)
+
+    def test_with_the_projects_number_0_a_retry_is_answered_with_no_rows_but_never_without_the_rule(self):
+        goal = self.needs_owner("busy")
+        self.terminal = False
+        self.assertEqual(self.vote(goal, needed=0), "yes")  # no rows are asked for, but there is no Yes rule
+        self.assertEqual(self.task_state(goal)[0], "needs owner")
+        self.allow("panel_answer")
+        self.assertEqual(self.vote(goal, needed=0), "answered_yes", self.out + self.err)
+        rows = shadow.read_rows(self.shadow)
+        self.assertEqual(len(rows[-1]["votes"]), 2)  # what each judge said is in the row
 
     def test_a_retry_is_answered_by_the_panel_with_the_rows_and_the_rule(self):
         goal = self.needs_owner("busy")

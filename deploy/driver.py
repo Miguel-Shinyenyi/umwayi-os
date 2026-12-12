@@ -294,24 +294,29 @@ class Driver:
             voted = {r.get("id") for r in shadow.read_rows(file)}
             state = rootstate.read(self.root, self.today())
             auto = bool(getattr(self.p, "panel_approves", False))
-            kw = dict(shadow_file=file, auto=auto, out=self.out, environ=self.environ)
+            kw = dict(shadow_file=file, auto=auto, out=self.out, environ=self.environ, needed=self.p.panel_after)
             if self.post is not None:
                 kw["post"] = self.post
             for goal in state.plans or ():
                 guide = gs.read_goal(self.root, goal).get("guide")
-                if done >= MAX_JUDGED or f"plan:{goal}" in voted or guide not in self.p.panel:
+                if done >= MAX_JUDGED or f"plan:{goal}" in voted or not self.seated(guide):
                     continue
                 (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw)
                 done += 1
             for (goal, task), st in sorted((state.tasks or {}).items()):
                 builder = gs.read_goal(self.root, goal).get("builder") if st == "needs owner" else None
-                if st != "needs owner" or done >= MAX_JUDGED or f"answer:{goal}:{task}" in voted or builder not in self.p.panel:
+                if st != "needs owner" or done >= MAX_JUDGED or f"answer:{goal}:{task}" in voted or not self.seated(builder):
                     continue
                 (answer or panelstep.answer)(str(self.root), goal, task, builder, list(self.p.panel), **kw)
                 done += 1
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel could not vote on what waits.")
         return done
+
+    def seated(self, author) -> bool:
+        """True when the author is one of the panel, or of the same helper as one of the panel (the guide and the builder
+        share the Claude Code seat). The member of that helper sits out and the two others judge."""
+        return shadow.seat_of(self.root, author, list(self.p.panel)) is not None
 
     def panel_ok(self) -> bool:
         """True when the project's panel is one agent each of Claude Code, Muse Code and OpenCode in the root's agents.yaml.
@@ -336,11 +341,12 @@ class Driver:
             pulls = rootstate.read(self.root, self.today()).pulls
             for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
                 builder = gs.read_goal(self.root, goal).get("builder")
-                if number not in seen or builder not in self.p.panel:
+                if number not in seen or not self.seated(builder):
                     continue
                 kw = {} if self.post is None else {"post": self.post}
                 (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel), goal, task,
-                                           shadow_file=file, out=self.out, environ=self.environ, start_fix=True, **kw)
+                                           shadow_file=file, out=self.out, environ=self.environ, start_fix=True,
+                                           needed=self.p.panel_after, **kw)
                 return 1
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel's merge step could not be asked.")
@@ -362,8 +368,9 @@ class Driver:
                 if number in seen or done >= MAX_JUDGED:
                     continue
                 builder = gs.read_goal(self.root, goal).get("builder")
-                if builder not in self.p.panel:
-                    self.out(f"Project {self.p.id}: pull request #{number} was built by an agent outside the panel. Not judged.")
+                if not self.seated(builder):
+                    self.out(f"Project {self.p.id}: pull request #{number} was built by an agent whose helper has no seat "
+                             "in the panel. Not judged.")
                     continue
                 kw = {} if self.post is None else {"post": self.post}
                 (judge or shadow.judge)(str(self.root), number, builder, list(self.p.panel), file, out=self.out,
