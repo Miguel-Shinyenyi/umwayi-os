@@ -190,13 +190,29 @@ def has_topic(environ=None) -> bool:
     return bool(_TOPIC.fullmatch(environ.get(TOPIC_ENV, "")))
 
 
-def tell(project: str, day: str, old, new, cap_uu: int, state_path, environ=None, post=_post, show=None) -> tuple:
+def credit_notes(project: str, day: str, provider: str, age_days, none_day) -> list:
+    """The owner, 2026-12-12: the credit reading is a weekly notice that only informs, and credits that ended are told.
+    `age_days` is the age of the provider's reading (None: there is none); `none_day` the day a run answered that no
+    usage credits are left. One notice a week for an old reading, one a day for credits that ended. Pure."""
+    out = []
+    if none_day == day:
+        out.append(Message(f"credits:none:{provider}:{day}", "budget",
+                           f"Project {project}: {provider} has no usage credits left. Its runs are refused today. Add credits "
+                           "and write a new reading in credits.yaml."))
+    elif isinstance(age_days, int) and age_days >= 7:
+        out.append(Message(f"credits:due:{provider}:{age_days // 7}:{day[:4]}", "budget",
+                           f"Project {project}: the {provider} credit reading is {age_days} days old. Read the billing page "
+                           "and write credits.yaml. Nothing stops: building goes on until the credits end."))
+    return [m for m in out if safe(m.text)]
+
+
+def tell(project: str, day: str, old, new, cap_uu: int, state_path, environ=None, post=_post, show=None, extra=()) -> tuple:
     """Send what is new and the day's digest when it has not gone yet. (sent, failed) counts. A message that failed is not
     remembered, so the next look sends it again. With no topic set and a `show`, each message is given to `show` as one
     line and is remembered as told: a slice on a laptop loses no message (seen 2026-12-12: 0 sent, 4 not sent)."""
     state = load_sent(state_path)
     if show is not None and not has_topic(environ):
-        todo = fresh(events(project, day, old, new, cap_uu), state["sent"])
+        todo = fresh(events(project, day, old, new, cap_uu) + list(extra), state["sent"])
         if state["digest"] != day:
             todo.append(digest(project, day, new, cap_uu))
         for m in todo:
@@ -208,7 +224,7 @@ def tell(project: str, day: str, old, new, cap_uu: int, state_path, environ=None
         if todo:
             save_sent(state_path, state)
         return 0, 0
-    todo = fresh(events(project, day, old, new, cap_uu), state["sent"])
+    todo = fresh(events(project, day, old, new, cap_uu) + list(extra), state["sent"])
     if state["digest"] != day:
         todo.append(digest(project, day, new, cap_uu))
     ok = bad = 0

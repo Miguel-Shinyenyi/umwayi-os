@@ -174,6 +174,23 @@ class TellTests(unittest.TestCase):
         self.assertEqual(notify.tell("toy", "2026-12-13", None, new, 100, self.path, self.env, self.post, show=shown.append), (1, 0))
         self.assertEqual(len(shown), 2)  # with a topic nothing is printed: it is sent
 
+    def test_an_old_credit_reading_is_told_once_a_week_and_credits_that_ended_once_a_day(self):
+        # the owner, 2026-12-12: the reading is a weekly notice that only informs; credits that ended are told
+        self.assertEqual(notify.credit_notes("toy", DAY, "muse", 6, None), [])
+        self.assertEqual(notify.credit_notes("toy", DAY, "muse", None, None), [])
+        (due,) = notify.credit_notes("toy", DAY, "muse", 9, None)
+        self.assertIn("9 days old", due.text)
+        self.assertIn("Nothing stops", due.text)
+        self.assertEqual(due.key, notify.credit_notes("toy", "2026-12-14", "muse", 11, None)[0].key)   # the same week: once
+        self.assertNotEqual(due.key, notify.credit_notes("toy", "2026-12-19", "muse", 16, None)[0].key)  # the next week: again
+        (ended,) = notify.credit_notes("toy", DAY, "muse", 9, DAY)
+        self.assertIn("no usage credits left", ended.text)
+        self.assertEqual(notify.credit_notes("toy", DAY, "muse", 3, "2026-01-01"), [])  # ended on another day: not told today
+        shown = []
+        for _ in range(2):
+            notify.tell("toy", DAY, None, state(), 100, self.path, {}, self.post, show=shown.append, extra=[due, ended])
+        self.assertEqual(sum("credit" in line for line in shown), 2)  # each once, not again at the next look
+
     def test_a_message_that_was_not_sent_is_tried_again(self):
         self.fail = True
         self.assertEqual(self.tell(state(kill=True)), (0, 2))

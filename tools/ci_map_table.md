@@ -46,6 +46,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/agents/test_launch_env.py` | `adapters` |
 | `tests/agents/test_login_wizard.py` | `adapters` |
 | `tests/agents/test_muse_platform.py` | `adapters` |
+| `tests/agents/test_opencode_models.py` | `adapters` |
 | `tests/agents/test_opencode_mutants.py` | `adapters`, `rules.yaml` |
 | `tests/agents/test_opencode_private.py` | `adapters` |
 | `tests/agents/test_proc_fallback.py` | `adapters` |
@@ -201,6 +202,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_limits_numbers.py` | `docs`, `docs-parts` |
 | `tests/test_logbook_chain.py` | `rules.yaml` |
 | `tests/test_logo.py` | `.github`, `ui`, `ui/dist` |
+| `tests/test_loop_guide_turn.py` | `umwayi.json` |
 | `tests/test_loop_ready_draft.py` | `umwayi.json` |
 | `tests/test_loop_repair_first.py` | `umwayi.json` |
 | `tests/test_merge_main.py` | `.kiro`, `docs`, `docs-parts`, `tools`, `ui` |

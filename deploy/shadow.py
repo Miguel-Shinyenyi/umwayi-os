@@ -75,9 +75,11 @@ def _agent_run(root: str, agent: str, prompt: str) -> str:
     p = subprocess.run([sys.executable, "-m", "umwayi", "--root", root, "agent", "run", agent, "-"], input=prompt, text=True,
                        capture_output=True, cwd=TOOL, timeout=JUDGE_TIMEOUT_S, check=False,
                        env={**os.environ, "PYTHONPATH": TOOL})
-    if p.returncode != 0:
-        return ""
     from umwayi import muse  # a Muse run prints an event stream: its answer is inside the last event, not on a line
+    if p.returncode != 0:
+        if muse.no_credits(p.stdout):  # the owner, 2026-12-12: credits that ended stop Muse for the day and the owner is told
+            muse.mark_no_credits(root, time.strftime("%Y-%m-%d", time.gmtime()))
+        return ""
     answer = muse.final_text(p.stdout)
     return p.stdout if answer is None else answer
 

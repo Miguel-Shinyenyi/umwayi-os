@@ -90,6 +90,40 @@ class TextTests(unittest.TestCase):
                     f.write("not a status part")
                 self.assertIsNone(goalpr.builder_story(tmp, GOAL, TASK))  # unreadable: the fixed story stands
 
+    def test_a_task_in_review_has_no_worktree_so_it_is_made_again_for_the_read_and_removed_after(self):
+        # pull request #381 (2026-12-12) told the carpenter story although the builder had written its own: the worktree
+        # of a task in review is gone when its pull request is opened
+        import os
+        import tempfile
+        from umwayi import goalgit as gg, goalpacket as gp, goalworktree
+        with tempfile.TemporaryDirectory(prefix="umwayi-story-") as tmp:
+            tree = os.path.join(tmp, "tree")
+            status = os.path.join(tree, gp.own_files(GOAL, TASK)[0])
+            calls = []
+
+            def ensure(root, goal, task):
+                calls.append("ensure")
+                os.makedirs(os.path.dirname(status))
+                with open(status, "w", encoding="utf-8") as f:
+                    f.write("date: 2026-12-12\npr: none\nwhat: one line\ntests: none\n\n" + self.STORY + "\n")
+
+            def remove(root, goal, task):
+                calls.append("remove")
+                import shutil
+                shutil.rmtree(tree)
+
+            with mock.patch.object(gg, "worktree_path", return_value=tree), mock.patch.object(gg, "real_root", return_value=tmp), \
+                    mock.patch.object(goalworktree, "ensure", ensure), mock.patch.object(goalworktree, "remove", remove):
+                self.assertEqual(goalpr.builder_story(tmp, GOAL, TASK).strip(), self.STORY)
+                self.assertEqual(calls, ["ensure", "remove"])          # made for the read, gone after it
+                self.assertFalse(os.path.exists(tree))
+                with mock.patch.object(goalworktree, "ensure", lambda *a: "worktree"):
+                    self.assertIsNone(goalpr.builder_story(tmp, GOAL, TASK))   # it cannot be made: the fixed story stands
+                os.makedirs(tree)                                       # a worktree that is there is used and stays
+                calls.clear()
+                self.assertIsNone(goalpr.builder_story(tmp, GOAL, TASK))
+                self.assertEqual((calls, os.path.isdir(tree)), ([], True))
+
     def test_the_pull_request_of_a_whole_goal_tells_each_builders_story_too(self):
         from umwayi import goalbranch, goalstate as gs
         with mock.patch.object(gs, "read_goal", return_value=GOALFILE), mock.patch.object(gs, "read_task", return_value=TASKFILE), \

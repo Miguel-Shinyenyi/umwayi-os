@@ -60,7 +60,7 @@ A pull request that goes to the owner for a reason outside the vote (the never l
   4. CI is green, there is no conflict, the logbook chain is whole, and the three agents differ;
   5. shadow mode has at least 20 rows of the pull request's class, all matching the owner, none fixed afterwards;
   6. the rules gate answers Yes to `goal_merge` for that class, with its entry written. With no Yes rule of the owner this is Ask me first, and nothing merges;
-  7. the owner is told over ntfy and has the veto window (30 minutes): a file `STOP-MERGE` in the root, or the kill switch, stops it;
+  7. the owner is told over ntfy and has the veto window (3 minutes; the owner, 2026-12-12: 30 was too long for now): a file `STOP-MERGE` in the root, or the kill switch, stops it;
   8. the head is still the one that was judged. The merge command names that head, so a pull request that moved is not merged.
 - **`plan ROOT GOAL ...` and `answer ROOT GOAL TASK ...`** let the two judges vote on a plan or on a task that needs an answer. Called by hand they print the command for a person. A split goes to the owner with one message.
 - **Votes in shadow mode.** For a project that names a panel, the driver has the judges vote once on each plan that waits and on each task that needs an answer, after a slice. Each vote is a row in `panel-shadow.jsonl` with no owner decision yet; `shadow.settle` fills in what the owner then did (approved or not, answered yes or no), and only settled rows count. `deploy.shadow report` shows the classes `plan` and `answer` beside the pull request classes.
@@ -69,6 +69,12 @@ A pull request that goes to the owner for a reason outside the vote (the never l
 ### The owner's number, the seat by helper, and what each judge said
 
 - **Three CI lists are not on the never list** (the owner, 2026-12-12, on pull request 375). `tools/ci_map.json`, `tools/ci_map_table.md` and `tools/ci_shards.json` are lists a tool writes, and every pull request that adds a test file changes them. With all of `tools/` on the never list, such a pull request always went to the owner, even green and with two accepts. CI proves the three files: a shard fails when a test file is in no shard or a test did not start, the final job fails when not every test ran, and `tests/test_ci_map.py` fails when the map is not true. The panel merges only on green CI. Every other file under `tools/` stays the owner's.
+- **`testers` and `guides`** (the owner, 2026-12-12: all three helpers hold every role, none is only a judge). Two more lists of one to six agent names in the projects file, of the same kind as `builders`.
+  - `testers`: when the panel approves a plan, the tester is the name after the last approved goal's tester, never the builder and not the goal's guide. If that approval is refused, the last tester is the fall back.
+  - `guides`: when the loop plans the next goal, the guide is the name after the last goal's guide. The driver passes the list to the loop in `UMWAYI_GUIDES`.
+  - A helper that picks its own model (Muse Code, OpenCode) takes none. Any other takes the model and effort recorded for that agent or for one of the same helper, else the helper's own default. A name that is not in `agents.yaml` is passed over.
+  - Not given: the last tester and the last guide stay, as before.
+  - Limits: a Muse agent that writes (`writes: true`) is left out of the panel draw, so a Muse builder is a second Muse agent. Whether Muse and OpenCode finish real tasks as builder, tester and guide is not yet seen in the self build.
 - **`builders`** (the owner, 2026-12-12). A list of one to six agent names in the projects file. When the panel approves a plan, the builder is the name after the last approved goal's builder, so the helpers take turns: Claude Code, then Muse Code, then OpenCode, and round again. Not given, the last builder stays, as before.
   - `goal approve` still decides. A builder whose checks do not pass, whose `timeout_minutes` is too short for the task, or a Muse agent without `writes: true`, is refused there; one line says so and the next name is tried.
   - The goal's guide and the tester never take a turn.
@@ -84,6 +90,19 @@ A pull request that goes to the owner for a reason outside the vote (the never l
 
 - **The owner, 2026-12-12.** A judge is recognised by its helper, not by its name. The panel is three to six agents of `agents.yaml`, of Claude Code, Muse Code and OpenCode only, with at least one of each. A helper may have more than one agent on it: the guide and the builder of Claude Code, a reading and a writing agent of Muse Code.
 - **One helper never gives two judges.** `panel.pick` takes no judge from the author's helper, whoever of that helper wrote the change, and exactly one from each of the two other helpers, drawn by the seed among that helper's agents. This replaces the older text above where it says one agent each and two names that are not the builder.
+- **A member whose model is used up changes to its next model.** The owner, 2026-12-12. An OpenCode agent may name further models of the same provider in `agents.yaml`:
+
+  ```yaml
+      model: opencode/deepseek-v4.1-flash-free
+      models:
+        - opencode/big-pickle
+  ```
+
+  When a model answers a prompt that its usage limit is reached, `agent run` writes the model down for the day (`.umwayi/models-used-up.json`), says so in one line, and does the run again with the next model of the list. The next run starts on that model at once. A new day starts with the first model again. When every model is used up the run fails once for each and says that none is left. Seen on pull request 381: the member's one model answered `Free usage limit reached` twice, gave no verdict, and the merge went to the owner.
+  - Only an error that names a usage limit, a rate limit or a quota counts. Any other error ends the run as before.
+  - The agent's own error text is never written to the logbook; the entry names the model.
+  - **Notes for the model that takes over** (the owner, 2026-12-12). When a model is stopped, umwayi writes a handover note: which model was stopped, the files of the working folder that are changed and not committed, and the notes the stopped model kept. The note is the start of the next model's prompt, and a copy is in `.umwayi/handover/NAME.md`. In a task's worktree every model is asked to keep short notes in `.umwayi-notes.md` (what is done, what is next); the file is kept out of git. A panel judge works in no worktree and is not asked.
+  - Limits: the list is for OpenCode agents only. Which models are in it is the owner's choice in `agents.yaml`. The words of a real limit error were seen from `opencode run`, not yet from a real ACP session.
 - **An agent that writes never judges.** A Muse agent with `writes: true` is left out of the draw (`shadow.writers_of`).
 - **The command line** of `deploy.panelstep` and `deploy.shadow` takes three to six names after `--panel`, as the projects file does. Only `draw`, which also draws a builder, needs exactly three.
 - **A merged pull request is recorded by the driver** (Q-0238, the owner, 2026-12-12). At every slice start, after the root took the main of origin, each task in review whose pull request GitHub says is merged is recorded with its merge commit (`driver.record_merged`). `goal merged` asks the owner's rules for `panel_merged`, needs the commit named, and still refuses a commit that is not on the local main. With no Yes rule the task waits for the owner as before.

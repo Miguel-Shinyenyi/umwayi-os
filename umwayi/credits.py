@@ -9,7 +9,9 @@ figure goes into `credits.yaml` of the root, ROUNDED, with the date of the read,
         left_uu: 14000      # whole UU left when it was read, rounded down by the person who wrote it
         read: 2026-11-25    # the day of the read
 
-A reading older than `STALE_DAYS` is shown as stale, never as current. Billing can lag by up to an hour, so a reading says what the page said,
+A reading older than `STALE_DAYS` (a week) is due for a new read: the line says so and the owner is told once a week. It informs only: the
+old figure is still used, and no run is stopped by its age (the owner, 2026-12-12; before this a reading older than two days stopped every
+Muse run). A reading dated in the future is not used. Billing can lag by up to an hour, so a reading says what the page said,
 not what is true now. The spend of the runs since the read is NOT counted per provider yet, and the line says so. This module reads the file
 and writes nothing; no command starts, stops or refuses anything by it. The parser is strict: a problem has a line number and never the text.
 """
@@ -27,7 +29,7 @@ from umwayi.errors import ConfigError
 
 FILE_NAME = "credits.yaml"
 MAX_BYTES = 16 * 1024
-STALE_DAYS = 2
+STALE_DAYS = 7  # a new reading is due once a week; a notice, never a stop
 _NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 
 
@@ -89,9 +91,15 @@ def age_days(reading: Reading, today: str) -> int:
 
 
 def is_stale(reading: Reading, today: str) -> bool:
-    """True when the reading is older than STALE_DAYS, or dated in the future (a clock or a typo: not trusted)."""
+    """True when a new reading is due: this one is STALE_DAYS old or more, or dated in the future."""
     age = age_days(reading, today)
-    return age > STALE_DAYS or age < 0
+    return age >= STALE_DAYS or age < 0
+
+
+def usable(reading: Reading | None, today: str) -> bool:
+    """True when the figure may be used for the stop line: there is a reading and it is not dated in the future (a clock or a
+    typo: not trusted). Its age alone never makes it unusable."""
+    return reading is not None and age_days(reading, today) >= 0
 
 
 def lines(u, readings: dict, today: str) -> list:
@@ -99,8 +107,10 @@ def lines(u, readings: dict, today: str) -> list:
     out = []
     for name, r in sorted(readings.items()):
         age = age_days(r, today)
-        if is_stale(r, today):
-            state = "STALE, not current" + (" (dated in the future)" if age < 0 else "")
+        if age < 0:
+            state = "dated in the future, not used"
+        elif is_stale(r, today):
+            state = f"{age} day(s) old: a new reading is due (weekly); it is still used and nothing stops"
         else:
             state = f"{age} day(s) old"
         known = "" if name in u.providers else "; this provider is not in units.yaml"
