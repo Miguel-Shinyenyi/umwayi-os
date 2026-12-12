@@ -9,6 +9,20 @@ same way.
 
     python3 -m deploy.maingoal ROOT                   print the main goal and whether its shape is right; start nothing
     python3 -m deploy.maingoal ROOT --ask GUIDE       ask the guide once and add what is left as task rows
+    python3 -m deploy.maingoal ROOT --talk DRAFT --panel A,B,C
+                                                      the owner and the panel talk a draft over; the file is created
+                                                      only when they agree (see "How a main goal is made" below)
+
+How a main goal is made (the owner, 2026-12-12). It is not written alone: it is a talk between the owner and the panel.
+The owner brings a draft, a file in the shape of `main-goal.md`. Each of the three panel members reads it and says
+whether what it asks for can be built: yes, partly or no, why, what it would change, and what it wants to ask. The
+owner reads the three views at the terminal and answers: a line of text is a reply the panel reads in the next round
+(the owner may also change the draft file between rounds, it is read again each time), `agree` accepts the verdict,
+`stop` ends the talk. `main-goal.md` is written only when both sides agree: at least two members say yes or partly,
+none of the three is missing, and the owner types `agree` at a terminal. What the panel said is written into the file
+under "## What the panel said", so the guide later reads the limits that were agreed. A verdict of no from two
+members creates nothing: the owner changes the draft and asks again. At most MAX_ROUNDS rounds, three helper runs each.
+The draft and the owner's replies are sent to all three helpers, so nothing private belongs in them.
 
 What this is not. The guide's answer is a helper's text: it can be wrong, and it can miss something. So it only ever
 adds task rows, at most MAX_NEW a time, through the queue's one writer. It closes nothing, approves nothing and
@@ -36,6 +50,12 @@ MAX_TITLES = 60       # row titles shown to the guide, of each kind
 LOW_ROWS = 2          # the question is asked when fewer open task rows than this can be planned
 MAX_ASKS_A_DAY = 6    # a bound on what the question may spend in one day
 ROW_PREFIX = "Main goal: "
+VIEW_TAG = "UMWAYI-MAIN-GOAL-VIEW"
+FEASIBLE = ("yes", "partly", "no")
+MAX_ROUNDS = 6        # rounds of one talk: each is three helper runs
+MAX_SAID = 400        # characters of one "why", one change, one question or one reply of the owner
+MAX_ITEMS = 5         # changes or questions one member may give
+SAID_HEAD = "## What the panel said"
 _END = re.compile(r"^##\s+Where this ends\s*$", re.I | re.M)
 _HEAD = re.compile(r"^#\s+\S", re.M)
 _NEXT = re.compile(r"^##\s", re.M)
@@ -189,10 +209,188 @@ def ask(root, guide: str, when: str, run=None, out=print, nonce=lambda: secrets.
     return answer
 
 
+@dataclass(frozen=True)
+class View:
+    feasible: str   # one of FEASIBLE
+    why: str
+    change: tuple
+    ask: tuple
+
+
+def view_prompt(text: str, said, nonce: str) -> str:
+    """What one panel member is asked about a draft. `said` is the talk so far, oldest first: lines of the owner and of
+    the members. All of it is data between marker lines."""
+    from deploy import shadow
+    lines = ["You are one of three panel members. The owner of a project wants to agree its main goal with the panel "
+             "before any work starts. You only read: change no file, run nothing that writes. You may use your own read "
+             "tools to look at the repository.",
+             "Say whether what the draft asks for can be built by coding agents working through small pull requests, by "
+             "the date it names if it names one. Look at each line under 'Where this ends': can it be checked, and can "
+             "it be reached? Say what you would change in the draft, and ask the owner what you need to know. Things only "
+             "the owner can do (a sign-in, a payment, a recording of the owner) are fine when the draft says the owner "
+             "does them."]
+    lines += shadow.data_block(nonce, "The draft of the main goal", text)
+    lines += shadow.data_block(nonce, "The talk so far", "\n".join(said) or "(nothing yet)")
+    lines += [f'End with exactly one line: {VIEW_TAG} {nonce} {{"feasible": "yes" or "partly" or "no", "why": "one or two '
+              f'sentences", "change": ["at most {MAX_ITEMS} changes to the draft"], "ask": ["at most {MAX_ITEMS} questions '
+              'for the owner"]}',
+              '"partly" means it can be built with the changes you name. "change" and "ask" may be empty lists.',
+              f"Nonce: {nonce}"]
+    return "\n".join(lines)
+
+
+def parse_view(text: str, nonce: str) -> View | None:
+    """One member's view from the last line with the tag and this nonce, or None. Closed, like `parse`."""
+    found = None
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if line.startswith(f"{VIEW_TAG} {nonce} "):
+            found = line[len(VIEW_TAG) + len(nonce) + 2:]
+    if found is None:
+        return None
+    try:
+        d = json.loads(found)
+    except ValueError:
+        return None
+    if not isinstance(d, dict) or set(d) != {"feasible", "why", "change", "ask"} or d["feasible"] not in FEASIBLE \
+            or not isinstance(d["why"], str) or not d["why"].strip():
+        return None
+    lists = []
+    for k in ("change", "ask"):
+        if not isinstance(d[k], list) or len(d[k]) > MAX_ITEMS or not all(isinstance(x, str) and x.strip() for x in d[k]):
+            return None
+        lists.append(tuple(_one_line(x) for x in d[k]))
+    return View(d["feasible"], _one_line(d["why"]), lists[0], lists[1])
+
+
+def _one_line(text: str) -> str:
+    return " ".join(str(text).split())[:MAX_SAID]
+
+
+def agreed(views) -> str | None:
+    """The panel's verdict when it has one, else None: `yes` when at least two members say yes, `partly` when at least
+    two say yes or partly. A member with no view counts as missing, and with one missing there is no verdict. Pure."""
+    if len(views) != 3 or any(v is None for v in views):
+        return None
+    words = [v.feasible for v in views]
+    if words.count("yes") >= 2:
+        return "yes"
+    if words.count("yes") + words.count("partly") >= 2:
+        return "partly"
+    return None
+
+
+def with_verdict(text: str, names, views, verdict: str, when: str) -> str:
+    """The draft as it is written to main-goal.md: its own text (without an older panel part) and what the panel said."""
+    m = re.search(rf"^{re.escape(SAID_HEAD)}\s*$", text, re.M)
+    body = (text[:m.start()] if m else text).rstrip("\n")
+    lines = [body, "", SAID_HEAD, "",
+             f"Agreed between the owner and the panel on {when}. The panel's verdict: {verdict}."]
+    for name, v in zip(names, views):
+        lines.append(f"- {name}: {v.feasible}. {v.why}")
+        lines += [f"  - would change: {c}" for c in v.change]
+    return "\n".join(lines) + "\n"
+
+
+def talk(root, draft, names, when: str, run=None, read_line=input, out=print, tty=None,
+         nonce=lambda: secrets.token_hex(8)) -> bool:
+    """The talk between the owner and the panel about a draft (see the module text). True when main-goal.md was written.
+    It needs a person at a terminal: the owner's `agree` is the owner's own word, never a file's or a helper's."""
+    from deploy import shadow
+    from umwayi import logbook
+    from umwayi.fsutil import atomic_write
+    if not (tty or sys.stdin.isatty)():
+        out("Ask me first: the main goal is agreed by the owner at a terminal. Nothing was started.")
+        return False
+    draft, said = Path(draft), []
+    for round_n in range(1, MAX_ROUNDS + 1):
+        text = _draft(draft)  # read again each round: the owner may have changed it
+        out(f"Round {round_n} of at most {MAX_ROUNDS}: the three panel members read the draft.")
+        views = []
+        for name in names:
+            n = nonce()
+            v = parse_view((run or shadow._agent_run)(str(root), name, view_prompt(text, said, n)), n)
+            views.append(v)
+            if v is None:
+                out(f"  {name}: gave no view that could be read.")
+                continue
+            out(f"  {name}: {v.feasible}. {v.why}")
+            for c in v.change:
+                out(f"    would change: {c}")
+            for q in v.ask:
+                out(f"    asks you: {q}")
+            said.append(f"{name} (round {round_n}): {v.feasible}. {v.why}"
+                        + "".join(f" Change: {c}" for c in v.change) + "".join(f" Asks: {q}" for q in v.ask))
+        verdict = agreed(views)
+        if verdict is None:
+            out("The panel does not say this can be built (two members must say yes or partly, and all three must answer). "
+                "Change the draft or answer the panel; `agree` is not open in this round.")
+        else:
+            out(f"The panel's verdict: {verdict}. Type agree to create {FILE} with this verdict.")
+        out("Type a reply for the panel (one line), or stop. To change the draft, edit the file and then reply.")
+        try:
+            line = _one_line(read_line("> "))
+        except EOFError:
+            line = "stop"
+        if line.lower() == "stop" or not line:
+            out(f"The talk ended. {FILE} was not written.")
+            return False
+        if line.lower() == "agree":
+            if verdict is None:
+                out(f"There is no verdict to agree with. {FILE} was not written.")
+                return False
+            new = with_verdict(_draft(draft), names, views, verdict, when)
+            if len(new) > MAX_FILE:
+                out(f"No: with the panel's part the file would be longer than {MAX_FILE} characters. {FILE} was not written.")
+                return False
+            atomic_write(Path(root) / FILE, new.encode("utf-8"))
+            try:
+                logbook.append(Path(root), logbook.Entry(when, "umwayi main goal",
+                                                         f"{FILE} was written after a talk of {round_n} round(s) between the owner "
+                                                         f"and the panel ({', '.join(names)}); the panel's verdict: {verdict}",
+                                                         "the owner typed agree at a terminal; at least two members said yes or partly",
+                                                         "No task row was added and nothing was started by this entry."))
+            except Exception:  # noqa: BLE001  the file is written; a logbook that cannot be written does not undo it
+                pass
+            out(f"{FILE} is written. Verdict: {verdict}. The driver asks the guide about it when the queue runs low.")
+            return True
+        said.append(f"the owner (round {round_n}): {line}")
+    out(f"The talk reached {MAX_ROUNDS} rounds with no agreement. {FILE} was not written.")
+    return False
+
+
+def _draft(path: Path) -> str:
+    """The draft's text, checked like the file itself: it has to be in shape before the panel reads it."""
+    holder = path.parent
+    if path.name != FILE:
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="umwayi-maingoal-") as tmp:
+            try:
+                (Path(tmp) / FILE).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                raise MainGoalError("the draft could not be read") from None
+            return read(tmp)
+    return read(holder)
+
+
 def main(argv=None, out=print, today=None, **kw) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
+    usage = "usage: python3 -m deploy.maingoal ROOT [--ask GUIDE | --talk DRAFT --panel A,B,C]"
+    if len(argv) == 5 and argv[1] == "--talk" and argv[3] == "--panel":
+        names = argv[4].split(",")
+        if len(names) != 3 or len(set(names)) != 3 or not all(_NAME.fullmatch(n) for n in names):
+            out(usage)
+            return 64
+        if today is None:
+            import datetime
+            today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+        try:
+            return 0 if talk(argv[0], argv[2], names, today, out=out, **kw) else 2
+        except MainGoalError as e:
+            out(f"No: {e}. Nothing was written.")
+            return 2
     if len(argv) not in (1, 3) or (len(argv) == 3 and (argv[1] != "--ask" or not _NAME.fullmatch(argv[2]))):
-        out("usage: python3 -m deploy.maingoal ROOT [--ask GUIDE]")
+        out(usage)
         return 64
     root = Path(argv[0])
     try:

@@ -116,6 +116,106 @@ class AnswerTests(Case):
         self.assertEqual(self.titles(), [])
 
 
+def member(views):
+    """Made up panel members: `views` maps a name to the view it gives, or to a list of views, one a round."""
+    def run(root, agent, prompt):
+        run.prompts.append((agent, prompt))
+        nonce = prompt.rsplit("Nonce: ", 1)[1].strip()
+        v = views[agent]
+        v = v.pop(0) if isinstance(v, list) else v
+        if v is None:
+            return "no line"
+        return f"{maingoal.VIEW_TAG} {nonce} " + json.dumps({"feasible": v, "why": f"{agent} thinks {v}", "change": ["name a date"],
+                                                           "ask": ["who is it for?"]})
+    run.prompts = []
+    return run
+
+
+class TalkTests(Case):
+    """The owner, 2026-12-12: a main goal is made in a talk between the owner and the panel, and only when they agree."""
+    NAMES = ["a", "b", "c"]
+
+    def setUp(self):
+        super().setUp()
+        self.draft = self.root.parent / "draft.md"
+        self.draft.write_text(GOAL, encoding="utf-8")
+
+    def go(self, views, typed, tty=True):
+        typed = list(typed)
+        run = member(views)
+        ok = maingoal.talk(self.root, self.draft, self.NAMES, WHEN, run=run, read_line=lambda _p: typed.pop(0),
+                           out=self.out.append, tty=lambda: tty)
+        return ok, run
+
+    def written(self):
+        path = self.root / maingoal.FILE
+        return path.read_text(encoding="utf-8") if path.exists() else None
+
+    def test_the_verdict_needs_two_of_three_and_nobody_missing(self):
+        v = lambda w: maingoal.View(w, "x", (), ())  # noqa: E731
+        self.assertEqual(maingoal.agreed([v("yes"), v("yes"), v("no")]), "yes")
+        self.assertEqual(maingoal.agreed([v("yes"), v("partly"), v("no")]), "partly")
+        self.assertEqual(maingoal.agreed([v("partly"), v("partly"), v("partly")]), "partly")
+        self.assertIsNone(maingoal.agreed([v("yes"), v("no"), v("no")]))
+        self.assertIsNone(maingoal.agreed([v("yes"), v("yes"), None]))
+        self.assertIsNone(maingoal.agreed([v("yes"), v("yes")]))
+
+    def test_the_file_is_written_only_when_the_panel_and_the_owner_agree(self):
+        ok, run = self.go({"a": "yes", "b": "partly", "c": "no"}, ["agree"])
+        self.assertTrue(ok)
+        text = self.written()
+        self.assertTrue(text.startswith(GOAL.rstrip("\n")))
+        self.assertIn(maingoal.SAID_HEAD, text)
+        self.assertIn("The panel's verdict: partly.", text)
+        self.assertIn("- c: no. c thinks no", text)
+        self.assertEqual(maingoal.read(self.root), text)  # what was written is in shape
+        self.assertEqual([a for a, _p in run.prompts], self.NAMES)
+        self.assertTrue(any("asks you: who is it for?" in line for line in self.out))
+
+    def test_a_reply_of_the_owner_is_read_by_the_panel_in_the_next_round_and_the_draft_is_read_again(self):
+        typed = iter(["It is for small shops.", "agree"])
+
+        def read_line(_p):
+            line = next(typed)
+            if line != "agree":
+                self.draft.write_text(GOAL + "\nFor small shops.\n", encoding="utf-8")  # the owner also changes the draft
+            return line
+
+        run = member({"a": ["no", "yes"], "b": ["no", "yes"], "c": ["partly", "yes"]})
+        ok = maingoal.talk(self.root, self.draft, self.NAMES, WHEN, run=run, read_line=read_line, out=self.out.append, tty=lambda: True)
+        self.assertTrue(ok)
+        second = run.prompts[3][1]
+        self.assertIn("the owner (round 1): It is for small shops.", second)
+        self.assertIn("a (round 1): no. a thinks no", second)
+        self.assertIn("For small shops.", self.written())
+        self.assertIn("verdict: yes", self.written())
+
+    def test_no_agreement_no_file(self):
+        self.assertEqual(self.go({"a": "no", "b": "no", "c": "yes"}, ["agree"])[0], False)   # the panel says no
+        self.assertEqual(self.go({"a": "yes", "b": "yes", "c": None}, ["agree"])[0], False)  # a member is missing
+        self.assertEqual(self.go({"a": "yes", "b": "yes", "c": "yes"}, ["stop"])[0], False)  # the owner does not agree
+        self.assertEqual(self.go({"a": "yes", "b": "yes", "c": "yes"}, ["agree"], tty=False)[0], False)  # no terminal
+        self.assertEqual(self.go({"a": "no", "b": "no", "c": "no"}, ["more"] * maingoal.MAX_ROUNDS)[0], False)  # the rounds ran out
+        self.assertIsNone(self.written())
+
+    def test_a_draft_out_of_shape_is_refused_before_any_member_is_asked_and_the_command_checks_the_panel(self):
+        self.draft.write_text("no shape", encoding="utf-8")
+        run = member({})
+        code = maingoal.main([str(self.root), "--talk", str(self.draft), "--panel", "a,b,c"], out=self.out.append, run=run,
+                             tty=lambda: True, today=WHEN)
+        self.assertEqual((code, run.prompts), (2, []))
+        for bad in ("a,b", "a,a,b", "a,b,c d"):
+            self.assertEqual(maingoal.main([str(self.root), "--talk", str(self.draft), "--panel", bad], out=self.out.append), 64)
+
+    def test_only_the_tagged_view_with_the_nonce_counts(self):
+        good = '{"feasible": "yes", "why": "ok", "change": [], "ask": []}'
+        self.assertEqual(maingoal.parse_view(f"{maingoal.VIEW_TAG} n {good}", "n"), maingoal.View("yes", "ok", (), ()))
+        for bad in (f"{maingoal.VIEW_TAG} other {good}", f'{maingoal.VIEW_TAG} n {{"feasible": "maybe", "why": "x", "change": [], "ask": []}}',
+                    f'{maingoal.VIEW_TAG} n {{"feasible": "yes", "why": "", "change": [], "ask": []}}',
+                    f'{maingoal.VIEW_TAG} n {{"feasible": "yes", "why": "x", "change": "y", "ask": []}}', "nothing"):
+            self.assertIsNone(maingoal.parse_view(bad, "n"), bad)
+
+
 class DriverTests(Case):
     def driver(self):
         p = pj.Project("toy", "self", "o/r", "umwayi/", "v", "queue.md", 1000, "0 3 * * *", True)
