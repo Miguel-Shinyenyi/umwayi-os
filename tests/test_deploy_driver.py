@@ -379,6 +379,40 @@ GIT_ENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com"
                GIT_COMMITTER_EMAIL="t@example.com", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
 
 
+class MergedRecordTests(Case):
+    """Q-0238: at slice start a task in review whose pull request is merged on GitHub is recorded as merged."""
+
+    def go(self, tasks, pulls, merged, ok=True, stop=False):
+        d = self.driver(PROJECT)
+        self.home.mkdir(parents=True, exist_ok=True)
+        if stop:
+            (self.home / driver.STOP_FLAG).touch()
+        asked = []
+        state = rootstate.RootState(False, 0, (), tasks, (), pulls)
+
+        def record(root, goal, task, sha, out):
+            asked.append((goal, task, sha))
+            return ok
+
+        with mock.patch.object(rootstate, "read", return_value=state):
+            n = d.record_merged(view=lambda root, number: merged.get(number), record=record)
+        return n, asked
+
+    def test_only_a_task_in_review_with_a_merged_pull_request_is_recorded(self):
+        tasks = {("G-0001", "T-01"): "in review", ("G-0001", "T-02"): "in review", ("G-0002", "T-01"): "merged"}
+        pulls = {("G-0001", "T-01"): 7, ("G-0001", "T-02"): 9, ("G-0002", "T-01"): 5}
+        n, asked = self.go(tasks, pulls, {7: "a" * 40, 5: "b" * 40})
+        self.assertEqual((n, asked), (1, [("G-0001", "T-01", "a" * 40)]))
+        self.assertTrue(any("pull request #7 is merged on GitHub; goal G-0001 task T-01 is recorded as merged" in line for line in self.out))
+
+    def test_a_record_that_is_refused_says_so_and_the_stop_flag_asks_nobody(self):
+        tasks, pulls = {("G-0001", "T-01"): "in review"}, {("G-0001", "T-01"): 7}
+        n, asked = self.go(tasks, pulls, {7: "a" * 40}, ok=False)
+        self.assertEqual((n, len(asked)), (0, 1))
+        self.assertTrue(any("could not be recorded as merged" in line and "waits for the owner" in line for line in self.out))
+        self.assertEqual(self.go(tasks, pulls, {7: "a" * 40}, stop=True), (0, []))
+
+
 class RootCareTests(Case):
     """The root care step: a clean root is fast forwarded to main; anything else is left as it was, with one line."""
 

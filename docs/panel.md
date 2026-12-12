@@ -77,7 +77,9 @@ A pull request that goes to the owner for a reason outside the vote (the never l
 - **The owner, 2026-12-12.** A judge is recognised by its helper, not by its name. The panel is three to six agents of `agents.yaml`, of Claude Code, Muse Code and OpenCode only, with at least one of each. A helper may have more than one agent on it: the guide and the builder of Claude Code, a reading and a writing agent of Muse Code.
 - **One helper never gives two judges.** `panel.pick` takes no judge from the author's helper, whoever of that helper wrote the change, and exactly one from each of the two other helpers, drawn by the seed among that helper's agents. This replaces the older text above where it says one agent each and two names that are not the builder.
 - **An agent that writes never judges.** A Muse agent with `writes: true` is left out of the draw (`shadow.writers_of`).
-- **The command line** of `deploy.panelstep` and `deploy.shadow` still takes three names after `--panel`. The projects file takes three to six.
+- **The command line** of `deploy.panelstep` and `deploy.shadow` takes three to six names after `--panel`, as the projects file does. Only `draw`, which also draws a builder, needs exactly three.
+- **A merged pull request is recorded by the driver** (Q-0238, the owner, 2026-12-12). At every slice start, after the root took the main of origin, each task in review whose pull request GitHub says is merged is recorded with its merge commit (`driver.record_merged`). `goal merged` asks the owner's rules for `panel_merged`, needs the commit named, and still refuses a commit that is not on the local main. With no Yes rule the task waits for the owner as before.
+- **The newest plan is voted on first.** An old plan that still waits is rarely the one to build.
 
 ### Not built, not proven
 

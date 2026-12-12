@@ -248,6 +248,7 @@ class Driver:
             self.out(f"No: project {self.p.id} could not be prepared ({problem}). Nothing was started.")
             return Result(2, problem)
         self.care_root()
+        self.record_merged()
         self.log_helpers()
         before = rootstate.read(self.root, self.today())
         result = self.slice()
@@ -297,7 +298,7 @@ class Driver:
             kw = dict(shadow_file=file, auto=auto, out=self.out, environ=self.environ, needed=self.p.panel_after)
             if self.post is not None:
                 kw["post"] = self.post
-            for goal in state.plans or ():
+            for goal in sorted(state.plans or (), reverse=True):  # the newest plan first: an old plan that waits is rarely the one to build
                 guide = gs.read_goal(self.root, goal).get("guide")
                 if done >= MAX_JUDGED or f"plan:{goal}" in voted or not self.seated(guide):
                     continue
@@ -351,6 +352,33 @@ class Driver:
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel's merge step could not be asked.")
         return 0
+
+    def record_merged(self, view=None, record=None) -> int:
+        """At every slice start, after the root took the main of origin (Q-0238, the owner, 2026-12-12): each task in
+        review whose pull request GitHub says is merged is recorded as merged, with the merge commit. `goal merged` itself
+        asks the owner's rules (`panel_merged`) and refuses a commit that is not on the local main; with no Yes rule the
+        task waits for the owner as before. A failure here never stops the slice. Returns how many were recorded."""
+        if self.stop_asked():
+            return 0
+        done = 0
+        try:
+            from deploy import panelstep
+            state = rootstate.read(self.root, self.today())
+            for (goal, task), number in sorted((state.pulls or {}).items(), key=lambda kv: kv[1]):
+                if (state.tasks or {}).get((goal, task)) != "in review":
+                    continue
+                sha = (view or panelstep.merge_commit)(str(self.root), number)
+                if not sha:
+                    continue
+                if (record or panelstep.record_merged)(str(self.root), goal, task, sha, self.out):
+                    self.out(f"Project {self.p.id}: pull request #{number} is merged on GitHub; goal {goal} task {task} is recorded as merged.")
+                    done += 1
+                else:
+                    self.out(f"Project {self.p.id}: pull request #{number} is merged on GitHub, but goal {goal} task {task} could not be "
+                             "recorded as merged (no Yes rule for panel_merged, or the commit is not on the local main). It waits for the owner.")
+        except Exception:  # noqa: BLE001
+            self.out(f"Project {self.p.id}: merged pull requests could not be looked for.")
+        return done
 
     def judge_new(self, judge=None) -> int:
         """Shadow mode by itself: when the project names a panel, each pull request that umwayi opened and that has no row

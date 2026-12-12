@@ -278,6 +278,13 @@ class ShadowTests(unittest.TestCase):
             for n in range(20):
                 self.assertNotIn("muse-a", shadow.judges_for("opencode", names, f"{n:02x}" * 16, "k", root=self.tmp.name).judges)
 
+    def test_the_command_line_takes_three_to_six_names_after_panel(self):
+        self.assertEqual(shadow.names_after(["--builder", "x", "--panel", "a", "b", "c", "d", "--file", "f"]), ["a", "b", "c", "d"])
+        self.assertEqual(shadow.names_after(["--panel", "a", "b", "c"]), ["a", "b", "c"])
+        for bad in (["--panel", "a", "b"], ["--panel", "a", "b", "c", "d", "e", "f", "g"], ["--builder", "x"]):
+            with self.assertRaises(ValueError):
+                shadow.names_after(bad)
+
     def test_the_owners_own_number_decides_how_many_rows_a_class_needs_and_0_means_none(self):
         """The owner, 2026-12-12: the 20 is a number of the project (`panel_after`). With 0 the panel acts from its first
         vote; an earlier row that did not match is not counted against it. A number that is not allowed counts as 20."""

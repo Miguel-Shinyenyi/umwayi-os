@@ -1,7 +1,7 @@
 """Shadow mode of the panel (G-0256, plan part B, P-03 and P-04): the judges vote, nothing is merged.
 
-    python3 -m deploy.shadow judge ROOT NUMBER --builder NAME --panel A B C [--file FILE] [--seed HEX]
-    python3 -m deploy.shadow replay ROOT FIRST LAST --builder NAME --panel A B C [--file FILE]
+    python3 -m deploy.shadow judge ROOT NUMBER --builder NAME --panel A B C [D E F] [--file FILE] [--seed HEX]
+    python3 -m deploy.shadow replay ROOT FIRST LAST --builder NAME --panel A B C [D E F] [--file FILE]
     python3 -m deploy.shadow report [FILE [NEEDED]]
 
 `judge` is the owner's command, run later with real helpers: it asks GitHub (through `gh`, read only) for the pull
@@ -360,6 +360,18 @@ def report(file=RESULTS, needed: int = panel.SHADOW_NEEDED) -> list:
     return lines
 
 
+def names_after(argv) -> list:
+    """The three to six names after `--panel`, up to the next option or the end. Anything else is a ValueError."""
+    names = []
+    for word in argv[argv.index("--panel") + 1:]:
+        if word.startswith("--"):
+            break
+        names.append(word)
+    if not 3 <= len(names) <= panel.MAX_PANEL:
+        raise ValueError
+    return names
+
+
 def main(argv=None, out=print, **kw) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     try:
@@ -369,10 +381,9 @@ def main(argv=None, out=print, **kw) -> int:
             return 0
         if argv[:1] == ["replay"]:
             root, first, last, rest = argv[1], int(argv[2]), int(argv[3]), argv[4:]
-            i = rest.index("--panel")
             if not Path(root).is_dir():
                 raise ValueError
-            replay(root, first, last, rest[rest.index("--builder") + 1], rest[i + 1:i + 4],
+            replay(root, first, last, rest[rest.index("--builder") + 1], names_after(rest),
                    rest[rest.index("--file") + 1] if "--file" in rest else RESULTS, out=out, **kw)
             return 0
         if argv[:1] != ["judge"]:
@@ -380,16 +391,15 @@ def main(argv=None, out=print, **kw) -> int:
         root, number = argv[1], int(argv[2])
         rest = argv[3:]
         builder = rest[rest.index("--builder") + 1]
-        i = rest.index("--panel")
-        names = rest[i + 1:i + 4]
+        names = names_after(rest)
         file = rest[rest.index("--file") + 1] if "--file" in rest else RESULTS
         seed = rest[rest.index("--seed") + 1] if "--seed" in rest else None
         if number < 1 or not Path(root).is_dir():
             raise ValueError
         row = judge(root, number, builder, names, file, seed, out=out, **kw)
     except (ValueError, IndexError, panel.PanelError):
-        out("usage: python3 -m deploy.shadow judge ROOT NUMBER --builder NAME --panel A B C [--file FILE] [--seed HEX] | "
-            "replay ROOT FIRST LAST --builder NAME --panel A B C [--file FILE] | report [FILE]")
+        out("usage: python3 -m deploy.shadow judge ROOT NUMBER --builder NAME --panel A B C [D E F] [--file FILE] [--seed HEX] | "
+            "replay ROOT FIRST LAST --builder NAME --panel A B C [D E F] [--file FILE] | report [FILE]")
         return 64
     return 0 if row is not None else 2
 

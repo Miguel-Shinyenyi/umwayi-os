@@ -153,8 +153,9 @@ def _owner(ctx, panel=None):
 
     G-0256 (owner, 2026-12-12): `approve` and `answer` are also allowed with no terminal when the caller is the panel
     (`ctx.panel` names the action) and the owner's rules answer Yes to that action at this moment, with the entry
-    written. With no such Yes rule the answer is Ask me first and the command is refused as before. `merged` and `sync`
-    never take this way."""
+    written. With no such Yes rule the answer is Ask me first and the command is refused as before. `sync` never takes
+    this way. `merged` takes it only as `panel_merged` and only with `--commit` (the owner, 2026-12-12, Q-0238): the
+    command still refuses a commit that is not on the local main, so only a merge that really happened can be recorded."""
     if ctx.tty():
         return
     if panel is not None and ctx.panel == panel.get("type") and _panel_yes(ctx, panel):
@@ -796,7 +797,7 @@ def merged(ctx, goal, task, commit=None):
     _need_task(task)
     if commit is not None and not _SHA.fullmatch(commit):
         raise UsageError("goal merged: --commit is 40 or 64 lower case hex characters")
-    _owner(ctx)
+    _owner(ctx, {"type": "panel_merged", "goal": goal, "task": task, "commit": commit} if commit is not None else None)
     _exists(ctx, goal)
     lock = _locked(ctx)
     try:

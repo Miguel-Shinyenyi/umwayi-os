@@ -1,10 +1,10 @@
 """The panel's steps that act (G-0256, plan part B, P-02 and P-05 to P-08). Each one stops at the first thing that is not
 exactly right, and says which.
 
-    python3 -m deploy.panelstep draw ROOT GOAL TASK --panel A B C [--seed HEX]
-    python3 -m deploy.panelstep merge ROOT NUMBER --builder NAME --panel A B C --goal G --task T [--shadow FILE] [--fix]
-    python3 -m deploy.panelstep plan ROOT GOAL --builder NAME --panel A B C
-    python3 -m deploy.panelstep answer ROOT GOAL TASK --builder NAME --panel A B C
+    python3 -m deploy.panelstep draw ROOT GOAL TASK --panel A B C [D E F] [--seed HEX]
+    python3 -m deploy.panelstep merge ROOT NUMBER --builder NAME --panel A B C [D E F] --goal G --task T [--shadow FILE] [--fix]
+    python3 -m deploy.panelstep plan ROOT GOAL --builder NAME --panel A B C [D E F]
+    python3 -m deploy.panelstep answer ROOT GOAL TASK --builder NAME --panel A B C [D E F]
 
 `draw` picks the builder and the two judges of a task from a seed, writes the role entry to the root's logbook, and
 prints the roles. It starts nothing.
@@ -27,6 +27,7 @@ Standard library only. The judges' text is read for one verdict line and nothing
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import subprocess
 import sys
@@ -232,6 +233,34 @@ def _panel_ctx(root, out, action):
     return gl.make_ctx(root, out=out, err=out, tty=lambda: False, panel=action)
 
 
+_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def merge_commit(root, number: int) -> str | None:
+    """The merge commit of a pull request that GitHub says is merged, or None. Read only."""
+    try:
+        p = subprocess.run(["gh", "pr", "view", str(number), "--json", "state,mergeCommit"], cwd=str(root),
+                           capture_output=True, text=True, timeout=120, check=False)
+        d = json.loads(p.stdout) if p.returncode == 0 else {}
+        sha = (d.get("mergeCommit") or {}).get("oid")
+    except (OSError, ValueError, subprocess.SubprocessError, AttributeError):
+        return None
+    return sha if d.get("state") == "MERGED" and isinstance(sha, str) and _SHA.fullmatch(sha) else None
+
+
+def record_merged(root, goal: str, task: str, commit: str, out) -> bool:
+    """`goal merged G T --commit SHA` with no terminal (Q-0238). The command asks the rules itself (`panel_merged`) and
+    still refuses a commit that is not on the local main. True when the task is merged afterwards."""
+    from umwayi import goal as gl
+    from umwayi import goalstate as gs
+    try:
+        ctx = _panel_ctx(root, out, "panel_merged")
+        code = gl.dispatch(ctx, _Args(goal_command="merged", goal=goal, task=task, commit=commit))
+        return code == 0 and gs.read_task(Path(root), goal, task)["state"] == "merged"
+    except (UmwayiError, OSError, KeyError):
+        return False
+
+
 def _plan_files(root, goal: str) -> list:
     from umwayi import goal as gl
     ctx = gl.make_ctx(root)
@@ -396,9 +425,7 @@ def main(argv=None, out=print, **kw) -> int:
         cmd, root = argv[0], argv[1]
         if not Path(root).is_dir():
             raise ValueError
-        names = opt("--panel", 3)
-        if len(names) != 3:
-            raise ValueError
+        names = shadow.names_after(argv)
         if cmd == "draw":
             draw(root, argv[2], argv[3], names, opt("--seed") if "--seed" in argv else None, out=out)
             return 0
@@ -413,7 +440,7 @@ def main(argv=None, out=print, **kw) -> int:
             return 0 if answer(root, argv[2], argv[3], opt("--builder"), names, out=out, **kw) in ("yes", "no") else 3
         raise ValueError
     except (ValueError, IndexError, panel.PanelError, UmwayiError):
-        out("usage: python3 -m deploy.panelstep draw|merge|plan|answer ROOT ... --panel A B C (see the module text)")
+        out("usage: python3 -m deploy.panelstep draw|merge|plan|answer ROOT ... --panel A B C [D E F] (see the module text)")
         return 64
 
 

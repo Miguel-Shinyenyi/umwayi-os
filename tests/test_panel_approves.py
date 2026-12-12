@@ -8,6 +8,7 @@ import unittest
 
 from deploy import panelstep, shadow
 from tests.goal import cmdsupport as cs
+from tests.goal import runsupport as rs
 from tests.test_panel import NAMES, SEED, fake_platforms, line
 from umwayi import goal as gl
 from umwayi import goalstate as gs
@@ -81,7 +82,7 @@ class CommandTests(Case):
         self.assertEqual(gl.dispatch(self.as_panel("panel_answer"), args), 0, self.err)
         self.assertEqual(self.task_state(goal), ("queued", "answered"))
         merged = cs.ARGS["merged"](goal, "T-01")
-        for claim in ("panel_approve", "panel_answer", "merged", True):
+        for claim in ("panel_approve", "panel_answer", "merged", "panel_merged", True):  # no --commit: always the owner's
             self.assertEqual(gl.dispatch(self.as_panel(claim), merged), 2)
 
     def test_no_autonomy_can_turn_the_panels_actions_into_a_yes(self):
@@ -191,3 +192,43 @@ class AnswerStepTests(Case):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MergedRecordTests(Case):
+    """Q-0238 (the owner, 2026-12-12: "let the loop record a merged pull request"). `goal merged` with no terminal goes
+    through only as `panel_merged`, only with the commit named, only with the owner's Yes rule, and never for a commit
+    that is not on the local main."""
+
+    def in_review(self):
+        goal = self.g_approved()
+        scripts = [{"steps": rs.builder_steps(goal, "T-01"), "spend": 3}, {"steps": rs.tester_steps()}, {"steps": rs.check_steps()}]
+        self.assertEqual(self.call("run", goal, scripts=scripts), 0, self.err)
+        rs.git(self.root, "merge", "-q", "--squash", "umwayi/g-0001-t-01")
+        rs.git(self.root, "commit", "-q", "-m", "squash")
+        return goal, rs.git(self.root, "rev-parse", "HEAD")
+
+    def test_a_merge_that_happened_is_recorded_with_the_rule_and_not_without_it(self):
+        goal, sha = self.in_review()
+        self.terminal = False
+        self.assertFalse(panelstep.record_merged(self.root, goal, "T-01", sha, self.out.append))  # no Yes rule
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "in review")
+        self.allow("panel_merged")
+        tip = gs.read_task(self.root, goal, "T-01")["tip"]
+        self.assertFalse(panelstep.record_merged(self.root, goal, "T-01", tip, self.out.append))  # on the branch only
+        self.assertFalse(panelstep.record_merged(self.root, goal, "T-01", "a" * 40, self.out.append))  # no such commit
+        self.assertEqual(gl.dispatch(self.as_panel("panel_merged"), cs.ARGS["merged"](goal, "T-01")), 2)  # no commit named
+        self.assertEqual(gl.dispatch(self.as_panel("panel_answer"), cs.ARGS["merged"](goal, "T-01", sha)), 2)  # another claim
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "in review")
+        self.assertTrue(panelstep.record_merged(self.root, goal, "T-01", sha, self.out.append), self.out + self.err)
+        t = gs.read_task(self.root, goal, "T-01")
+        self.assertEqual((t["state"], t["commit"]), ("merged", sha))
+        self.assertIn("panel_merged", (self.root / "LOGBOOK.md").read_text(encoding="utf-8"))
+
+    def test_the_kill_switch_stops_the_record(self):
+        goal, sha = self.in_review()
+        self.terminal = False
+        self.allow("panel_merged")
+        from umwayi import kill
+        kill.turn_on(self.root, self.when, "test")
+        self.assertTrue(kill.stopped(kill.state(self.root)))
+        self.assertFalse(panelstep.record_merged(self.root, goal, "T-01", sha, self.out.append))
