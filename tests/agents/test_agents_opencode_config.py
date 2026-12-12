@@ -144,6 +144,16 @@ class WhatTheConfigHoldsTests(unittest.TestCase):
     def parsed(self, provider="ollama", model="ollama/qwen3-coder"):
         return json.loads(config(agent(provider, model)))
 
+    def test_a_run_tells_the_first_gate_that_nobody_can_be_asked(self):
+        """Q-0243 (a scratch run, 2026-12-12): with Ask me first passed on, the permission request, which never knows the
+        path, let a write outside the folder through. For a run the hook gets `--no-ask`, so Ask me first is a No there."""
+        hook = lambda text: json.loads(text)["plugins"][0]["options"]["hook"]
+        self.assertNotIn("--no-ask", hook(config()))
+        self.assertEqual(hook(config(no_ask=True))[-1], "--no-ask")
+        self.assertEqual(hook(config(no_ask=True))[:-1], hook(config()))
+        for odd in (1, "yes", None):
+            self.assertNotIn("--no-ask", hook(config(no_ask=odd)))
+
     def walk(self, node):
         yield node
         if isinstance(node, dict):

@@ -22,12 +22,23 @@ if a == ['--version']:
 log = os.environ.get('FAKE_MUSE_LOG')
 if log:
     with open(log, 'a') as f:
-        f.write(json.dumps({{'argv': a, 'env': sorted(os.environ)}}) + '\\n')
+        f.write(json.dumps({{'argv': a, 'env': sorted(os.environ), 'hook': os.path.exists('.muse/hooks.json')}}) + '\\n')
 print(json.dumps({{'type': 'message', 'text': 'ok'}}))
 code = 0
 for word in a[-1].split():
     if word.startswith('exit='):
         code = int(word[5:])
+    if word in ('askgate', 'breakhook') and os.path.exists('.muse/hooks.json'):
+        import subprocess
+        doc = json.load(open('.muse/hooks.json'))
+        command = doc['hooks']['PreToolUse'][0]['hooks'][0]['command']
+        if word == 'askgate':  # what a real Muse does before a tool call: the hook command, with the call on stdin
+            call = {{'tool_name': 'write_file', 'tool_input': {{'path': 'made.txt', 'content': 'x'}}, 'cwd': os.path.realpath('.')}}
+            r = subprocess.run(command, shell=True, input=json.dumps(call).encode(), capture_output=True)
+            with open(log, 'a') as f:
+                f.write(json.dumps({{'gate': r.returncode}}) + '\\n')
+        else:
+            open('.muse/hooks.json', 'w').write('{{}}')
 sys.exit(code)
 """
 
@@ -244,3 +255,84 @@ class GateRunTests(RunBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+WRITER = ("agents:\n  - name: m\n    platform: muse\n    command: muse\n    workdir: {work}\n    max_turns: 7\n"
+          "  - name: w\n    platform: muse\n    command: muse\n    workdir: {work}\n    max_turns: 7\n    writes: true\n")
+WRITER_RULES = ("rules:\n  - id: muse-start\n    title: the Muse agents may start\n    text: Allowed.\n    verdict: yes\n    matchers:\n"
+                "      type: agent_run\n      agent: [m, w]\n"
+                "  - id: muse-write\n    title: Muse may write in its folder\n    text: Allowed.\n    verdict: yes\n    matchers:\n"
+                "      platform: muse\n      type: tool_write_file\n")
+
+
+class WritesTests(RunBase):
+    """The owner, 2026-12-12: Muse builds too. An agent with `writes: true` is started with the folder trusted and with
+    umwayi's hook file in the run folder; the run counts only when the gate was asked."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_agents(WRITER)
+        self.write_rules(WRITER_RULES)
+
+    def test_writes_is_true_or_false_and_only_for_muse(self):
+        for text in ("agents:\n  - name: c\n    platform: claude-code\n    command: claude\n    workdir: {work}\n    writes: true\n",
+                     "agents:\n  - name: w\n    platform: muse\n    command: muse\n    workdir: {work}\n    max_turns: 7\n    writes: yes please\n"):
+            self.write_agents(text)
+            self.assertEqual(self.umwayi("check", "w").returncode, 64)
+            r = self.umwayi("validate")
+            self.assertEqual(r.returncode, 64, r.stdout + r.stderr)
+            self.assertIn("writes", r.stdout + r.stderr)
+
+    def test_the_check_names_the_hook_file_that_umwayi_writes_and_the_flags_of_a_writing_run(self):
+        r = self.umwayi("check", "w")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("umwayi writes .muse/hooks.json into the run folder at each start", self.lines_of(r)["hook file"][1])
+        self.assertIn("--trust-workspace", r.stdout)
+        self.assertNotIn("--disable-write", r.stdout)
+        self.assertNotIn("--trust-workspace", self.umwayi("check", "m").stdout)  # the other agent stays read only
+
+    def test_a_writing_run_has_the_hook_file_asks_the_gate_and_leaves_no_file_behind(self):
+        r = self.run_muse("exit=0 askgate", name="w")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        call, gate = self.calls()
+        self.assertTrue(call["hook"])
+        self.assertIn("--trust-workspace", call["argv"])
+        self.assertNotIn("--disable-write", call["argv"])
+        self.assertEqual(gate, {"gate": 0})  # the rule muse-write gave Yes through the hook command
+        self.assertFalse((self.work / ".muse").exists())
+        book = (self.root / "LOGBOOK.md").read_text(encoding="utf-8")
+        self.assertIn("Rule muse-write gave Yes; action type: tool_write_file", book)
+
+    def test_a_run_that_never_asked_the_gate_is_not_confirmed(self):
+        r = self.run_muse("exit=0 nothing", name="w")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("refused: hook_not_confirmed", r.stdout)
+        self.assertIn("is not confirmed: hook_not_confirmed", (self.root / "LOGBOOK.md").read_text(encoding="utf-8"))
+        self.assertFalse((self.work / ".muse").exists())
+
+    def test_a_hook_file_changed_during_the_run_is_not_confirmed(self):
+        r = self.run_muse("exit=0 breakhook", name="w")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("refused: hook_file_changed", r.stdout)
+
+    def test_a_hook_file_that_is_already_there_starts_nothing(self):
+        self.write_hook_file("echo other")
+        r = self.run_muse("exit=0 askgate", name="w")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("hook_file_present", r.stdout)
+        self.assertEqual(self.calls(), [])
+        self.assertTrue((self.work / ".muse" / "hooks.json").exists())  # not umwayi's file: left as it was
+
+    def test_the_read_only_agent_gets_no_hook_file_and_needs_no_gate(self):
+        r = self.run_muse("exit=0 askgate", name="m")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        (call,) = self.calls()
+        self.assertFalse(call["hook"])
+        self.assertIn("--disable-write", call["argv"])
+
+    def test_in_a_git_folder_the_hook_folder_is_excluded_from_every_commit(self):
+        import subprocess
+        subprocess.run(["git", "init", "-q", str(self.work)], check=True)
+        r = self.run_muse("exit=0 askgate", name="w")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("/.muse/", (self.work / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines())

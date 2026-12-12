@@ -58,6 +58,22 @@ class PlansOnceTests(ReadyCase):
         self.assertEqual(self.children.started(), 1)
         self.assertEqual(len(self.goals()), 2)
 
+    def test_a_row_the_guide_finds_already_done_is_closed_and_the_next_row_is_planned_in_the_same_run(self):
+        """The owner, 2026-12-12: a task that is already done is recognised, so nothing is built twice."""
+        goal = self.g_ready(1)
+        self.task_row("Work that is done")
+        self.task_row("Work that is not done")
+        covered = {"steps": [{"result": "UMWAYI-PLAN", "body": {"covered": True}}], "spend": 5}
+        self.assertEqual(self.run_loop(goal, passes=5, scripts=[covered, {"steps": [cs.plan_line(1)], "spend": 5}]), 0, self.err)
+        self.assertEqual(len(self.calls), 2)
+        first, second = self.goals()[-2:]
+        self.assertEqual(gs.read_goal(self.root, first)["refused"], "covered")
+        self.assertIn("Work that is not done", gs.read_goal(self.root, second)["text"])
+        rows = {r.title: r.status for r in taskqueue.list_rows(self.root) if r.kind == "task"}
+        self.assertEqual(rows, {"Work that is done": "closed", "Work that is not done": "open"})
+        self.assertIn(f"Loop: the guide of goal {first} found its queue task already done.", self.text())
+        self.assertIn(f"Loop: the plan of goal {second} waits for your approval.", self.text())
+
     def test_the_plan_waits_for_approval_and_stays_unapproved(self):
         goal = self.g_ready(1)
         self.task_row()

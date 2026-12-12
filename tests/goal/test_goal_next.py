@@ -150,6 +150,69 @@ class GoalNextChecksTests(NextCase):
         self.assertEqual(gs.read_goal(self.root, gs.list_goals(self.root)[-1])["refused"], "unclear")
 
 
+class NoDuplicateWorkTests(NextCase):
+    """The owner, 2026-12-12: a task that is already done is recognised, and no row is planned over and over."""
+
+    def covered(self):
+        return [{"steps": [{"result": "UMWAYI-PLAN", "body": {"covered": True}}], "spend": 5}]
+
+    def rows(self):
+        return {r.id: r for r in taskqueue.list_rows(self.root)}
+
+    def test_a_guide_that_finds_the_work_already_done_plans_nothing_and_the_row_is_closed_at_the_next_call(self):
+        self.queue(row("Q-0001", title="Work that is done"), row("Q-0002", title="Work that is not done"))
+        self.assertEqual(self.call_next(scripts=self.covered()), 2)
+        first = gs.list_goals(self.root)[-1]
+        g = gs.read_goal(self.root, first)
+        self.assertEqual((g["refused"], g["plan"]), ("covered", None))
+        self.assertEqual(gs.list_tasks(self.root, first), [])  # nothing to build
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 0, self.err)
+        self.assertEqual(self.rows()["Q-0001"].status, "closed")
+        self.assertIn(f"Queue row Q-0001 is closed: goal {first} found it already done.", "\n".join(self.out))
+        self.assertIn("Q-0002", gs.read_goal(self.root, gs.list_goals(self.root)[-1])["text"])
+
+    def test_anything_but_exactly_covered_true_is_no_covered_answer(self):
+        self.queue(row("Q-0001"))
+        for body in ({"covered": False}, {"covered": "yes"}, {"covered": True, "tasks": []}):
+            self.assertEqual(self.call_next(scripts=[{"steps": [{"result": "UMWAYI-PLAN", "body": body}], "spend": 5}]), 2)
+            self.assertNotEqual(gs.read_goal(self.root, gs.list_goals(self.root)[-1])["refused"], "covered")
+            self.assertEqual(self.rows()["Q-0001"].status, "open")
+
+    def test_a_row_whose_plan_waits_is_in_work_and_the_next_row_is_planned(self):
+        self.queue(row("Q-0001", title="First work item"), row("Q-0002", title="Second work item"))
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 0, self.err)
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 0, self.err)
+        texts = [gs.read_goal(self.root, g)["text"] for g in gs.list_goals(self.root)]
+        self.assertEqual([("Q-0001" in t, "Q-0002" in t) for t in texts], [(True, False), (False, True)])
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 2)  # both rows are in work: nothing is made
+        self.assertEqual(len(gs.list_goals(self.root)), 2)
+
+    def test_a_row_refused_twice_is_passed_over_and_stays_open_for_the_owner(self):
+        """Seen 2026-12-12: G-0141 and G-0142 were both planned from Q-0067 and both refused."""
+        self.queue(row("Q-0001", title="A row no plan fits"), row("Q-0002", title="The next work item"))
+        for _ in range(gl.MAX_ROW_PLANS):
+            self.assertEqual(self.call_next(scripts=[{"steps": [{"print": "no plan"}]}]), 2)
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 0, self.err)
+        self.assertIn("Q-0002", gs.read_goal(self.root, gs.list_goals(self.root)[-1])["text"])
+        self.assertEqual(self.rows()["Q-0001"].status, "open")
+        self.assertIn("Queue row Q-0001 was planned 2 times with no plan that could be built", "\n".join(self.out))
+
+    def test_the_guide_is_given_what_the_row_says_and_not_only_its_title(self):
+        (self.root / "queue.md").write_text(
+            taskqueue.TEMPLATE + "| Q-0001 | task | Add a thing | open | Do it in umwayi/thing.py and test it. | | |\n", encoding="utf-8")
+        self.assertEqual(self.call_next(scripts=self.plan_scripts()), 0, self.err)
+        text = gs.read_goal(self.root, gs.list_goals(self.root)[-1])["text"]
+        self.assertTrue(text.startswith("Plan the queue task Q-0001: Add a thing. What the row says: Do it in umwayi/thing.py"))
+
+    def test_the_planning_prompt_asks_for_the_covered_answer_and_names_the_context_limit(self):
+        from umwayi import goalrun as gr
+        import inspect
+        source = inspect.getsource(gr)
+        self.assertIn('{"covered": true}', source)
+        self.assertIn("never on a guess", source)
+        self.assertIn("KB in all", source)
+
+
 class GoalNextParserTests(NextCase):
     def test_the_parser_reads_goal_next(self):
         args = cli.build_parser().parse_args(["goal", "next", "--guide", "g", "--plan-budget-uu", "20",

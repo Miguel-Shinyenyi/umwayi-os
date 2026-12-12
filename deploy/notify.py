@@ -184,10 +184,30 @@ def save_sent(path, state: dict) -> bool:
         return False
 
 
-def tell(project: str, day: str, old, new, cap_uu: int, state_path, environ=None, post=_post) -> tuple:
+def has_topic(environ=None) -> bool:
+    """True when a usable topic is set, so a message can be sent at all. Never the topic itself."""
+    environ = os.environ if environ is None else environ
+    return bool(_TOPIC.fullmatch(environ.get(TOPIC_ENV, "")))
+
+
+def tell(project: str, day: str, old, new, cap_uu: int, state_path, environ=None, post=_post, show=None) -> tuple:
     """Send what is new and the day's digest when it has not gone yet. (sent, failed) counts. A message that failed is not
-    remembered, so the next look sends it again."""
+    remembered, so the next look sends it again. With no topic set and a `show`, each message is given to `show` as one
+    line and is remembered as told: a slice on a laptop loses no message (seen 2026-12-12: 0 sent, 4 not sent)."""
     state = load_sent(state_path)
+    if show is not None and not has_topic(environ):
+        todo = fresh(events(project, day, old, new, cap_uu), state["sent"])
+        if state["digest"] != day:
+            todo.append(digest(project, day, new, cap_uu))
+        for m in todo:
+            show(f"{KINDS[m.kind][1] if m.kind in KINDS else m.kind}: {m.text}")
+            if m.kind == "digest":
+                state["digest"] = day
+            else:
+                state["sent"].append(m.key)
+        if todo:
+            save_sent(state_path, state)
+        return 0, 0
     todo = fresh(events(project, day, old, new, cap_uu), state["sent"])
     if state["digest"] != day:
         todo.append(digest(project, day, new, cap_uu))

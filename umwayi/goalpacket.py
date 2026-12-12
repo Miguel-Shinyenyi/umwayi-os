@@ -258,6 +258,9 @@ def weak_independence(a, b):
 CONTEXT_WHYS = ("private", "missing", "bad path")  # W55b: why one context entry was refused
 
 
+COVERED = "covered"  # the word of a plan that is no plan: the work is already in the repository
+
+
 class PlanError(ValueError):
     """A plan or packet that is refused. `word` is a fixed word, `index` the packet number (1 based) or 0. For a
     context entry that was refused (W55b), `entry` is its place in the packet's context list (1 based) and `why` one
@@ -430,6 +433,10 @@ def parse_plan(data, file_size=None, is_private=None):
         raise PlanError("depth")
     if not isinstance(obj, dict):
         raise PlanError("type")
+    if set(obj) == {"covered"} and obj["covered"] is True:
+        # the guide found that the repository already does what the goal text asks for: no plan, and nothing to build.
+        # `goal next` then closes the queue row the goal was planned from (the owner, 2026-12-12: no duplicate work).
+        raise PlanError(COVERED)
     if set(obj) != {"tasks"}:
         raise PlanError("field")
     tasks = obj["tasks"]

@@ -248,7 +248,85 @@ class ShadowTests(unittest.TestCase):
             self.judge(n)
         text = "\n".join(shadow.report(self.file))
         self.assertIn("3 pull request(s) and vote(s) judged", text)
-        self.assertIn("docs: 3 of 3 match the owner; needs 20, all matching. Not yet.", text)
+        self.assertIn("docs: 3 of 3 match the owner, 0 waiting; needs 20, all matching. Not yet.", text)
+
+    def test_the_judges_are_found_by_helper_and_one_helper_never_gives_two(self):
+        """The owner, 2026-12-12: a judge is recognised by its helper. A panel may hold more than one agent of a helper
+        (the guide and the builder of Claude Code, two agents of Muse Code); whoever of a helper wrote the change, that
+        helper gives no judge, and each other helper gives exactly one."""
+        names = ["claude-guide", "claude-build", "muse-a", "muse-b", "opencode"]
+        self.assertIsNone(shadow.panel_problem(self.tmp.name, names))
+        for seed in ("ab" * 16, "cd" * 16, "ef" * 16, "01" * 16):
+            for author in ("claude-guide", "claude-build", "claude-other"):  # the last is not on the panel: still Claude Code
+                roles = shadow.judges_for(author, names, seed, "pr 7", root=self.tmp.name)
+                self.assertEqual(sorted(fake_platforms(None, roles.judges)), ["muse", "opencode"], (seed, author))
+            roles = shadow.judges_for("muse-a", names, seed, "pr 7", root=self.tmp.name)
+            self.assertEqual(sorted(fake_platforms(None, roles.judges)), ["claude-code", "opencode"])
+            roles = shadow.judges_for("opencode", names, seed, "pr 7", root=self.tmp.name)
+            self.assertEqual(sorted(fake_platforms(None, roles.judges)), ["claude-code", "muse"])
+        picked = {shadow.judges_for("opencode", names, f"{n:02x}" * 16, "pr 7", root=self.tmp.name).judges for n in range(40)}
+        self.assertGreater(len({j for pair in picked for j in pair}), 2)  # the seed chooses among a helper's agents
+        with self.assertRaises(panel.PanelError):  # an author of a helper with no seat
+            shadow.judges_for("kiro-x", names, SEED, "pr 7", root=self.tmp.name)
+        for bad in (["claude-guide", "claude-build", "muse-a"], ["claude-guide", "muse-a", "opencode", "kiro-x"],
+                    names + ["opencode-2", "opencode-3"], ["claude-guide", "claude-guide", "muse-a", "opencode"]):
+            self.assertIsNotNone(shadow.panel_problem(self.tmp.name, bad), bad)
+        with self.assertRaises(panel.PanelError):  # the only agent of a helper is the author: nobody of it may judge, and nobody is needed
+            panel.pick(SEED, "k", "opencode", "opencode", [("claude-guide", "claude-code")])
+        from unittest import mock
+        with mock.patch.object(shadow, "writers_of", lambda root, names: {"muse-a"}):  # an agent that writes never judges
+            for n in range(20):
+                self.assertNotIn("muse-a", shadow.judges_for("opencode", names, f"{n:02x}" * 16, "k", root=self.tmp.name).judges)
+
+    def test_the_command_line_takes_three_to_six_names_after_panel(self):
+        self.assertEqual(shadow.names_after(["--builder", "x", "--panel", "a", "b", "c", "d", "--file", "f"]), ["a", "b", "c", "d"])
+        self.assertEqual(shadow.names_after(["--panel", "a", "b", "c"]), ["a", "b", "c"])
+        for bad in (["--panel", "a", "b"], ["--panel", "a", "b", "c", "d", "e", "f", "g"], ["--builder", "x"]):
+            with self.assertRaises(ValueError):
+                shadow.names_after(bad)
+
+    def test_the_owners_own_number_decides_how_many_rows_a_class_needs_and_0_means_none(self):
+        """The owner, 2026-12-12: the 20 is a number of the project (`panel_after`). With 0 the panel acts from its first
+        vote; an earlier row that did not match is not counted against it. A number that is not allowed counts as 20."""
+        rows = [panel.shadow_row(n, "docs", "merge", True) for n in range(1, 4)]
+        self.assertEqual(panel.may_turn_on(rows, "docs", 3), (True, 3))
+        self.assertEqual(panel.may_turn_on(rows, "docs", 4), (False, 3))
+        self.assertEqual(panel.may_turn_on([], "code", 0), (True, 0))
+        self.assertTrue(panel.may_turn_on(rows + [panel.shadow_row(9, "docs", "merge", False)], "docs", 0)[0])
+        self.assertFalse(panel.may_turn_on(rows + [panel.shadow_row(9, "docs", "merge", False)], "docs", 3)[0])
+        for bad in (-1, 21, True, "0", None, 1.0):
+            self.assertEqual(panel.may_turn_on(rows, "docs", bad), (False, 3), bad)
+        self.judge(1)
+        text = "\n".join(shadow.report(self.file, 0))
+        self.assertIn("needs 0: the panel acts from its first vote. The owner's Yes rule decides.", text)
+
+    def test_a_row_and_the_logbook_keep_what_each_judge_said(self):
+        """The first real vote (the plan of G-0062, 2026-12-12) gave only the word fix: nobody could tell which judge
+        rejected, or why."""
+        self.answers = {"muse-code": ["reject"], "opencode": ["reject"]}
+        row = self.judge()
+        self.assertEqual([(v["agent"], v["verdict"], v["codes"], v["line"]) for v in row["votes"]],
+                         [(a, "reject", ["tests_missing"], "x") for a in row["judges"]])
+        text = "\n".join(shadow.report(self.file))
+        self.assertIn("Newest votes:", text)
+        for agent in row["judges"]:
+            self.assertIn(f"{agent} reject (tests_missing): x", text)
+        book = (Path(self.tmp.name) / "LOGBOOK.md").read_text(encoding="utf-8")
+        self.assertIn("Panel vote on pull request #7: ", book)
+        self.assertIn("reject (tests_missing)", book)
+        self.assertIn("result fix", book)
+        entry = book[book.index("Panel vote on"):].split("\n## ")[0]
+        self.assertNotIn(": x", entry)  # a judge's own sentence stays out of the logbook
+
+    def test_a_judge_with_no_verdict_is_kept_as_none_and_a_waiting_vote_is_counted_as_waiting(self):
+        self.answers = {"muse-code": [None], "opencode": ["accept"]}
+        row = self.judge()
+        self.assertEqual(sorted(v["verdict"] for v in row["votes"]), ["accept", "none"])
+        shadow.append_row(self.file, dict(panel.vote_row("plan", "G-0001", None, panel.FIX, None), votes=[]))
+        text = "\n".join(shadow.report(self.file))
+        self.assertIn("1 more wait for what the owner does", text)
+        self.assertIn("plan: 0 of 0 match the owner, 1 waiting", text)
+        self.assertIn("plan:G-0001 (plan): fix [what each judge said was not kept]", text)
 
     def test_a_replay_judges_each_number_once_passes_over_what_cannot_be_read_and_stops_at_the_kill_switch(self):
         gone = {12}

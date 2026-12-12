@@ -44,8 +44,45 @@ canary seen on a trusted scratch folder. Until then: no Muse goal run, no agents
 - 2026-11-26 (this note): three options and a recommendation; nothing built.
 - 2026-12-12 (the owner: "on the gated run issue, this is the time to tackle it"): option 2 is built for every Muse run. `muse.READ_ONLY_FLAGS` (`--disable-shell --disable-write --disable-web-tools`) are always in the argument list, a caller cannot pass `--trust-workspace` or `--enable-shell-tool`, and `agent check` no longer asks for `.muse/hooks.json`. Shown on Muse Code 1.4.28 in a scratch folder: a write and a shell command were skipped, a read worked. A Muse agent can judge, test and guide; it cannot build. Options 1 and 3 stay unbuilt, so a writing Muse role stays refused.
 
+- 2026-12-12 (the owner: "change the muse rule so it builds too"): the first part of options 1 and 3. Three recorded runs on Muse Code 1.4.28 in a scratch folder with made up content answer Q-t1: with `--trust-workspace` Muse loads `.muse/hooks.json`. The PreToolUse command ran before `read_file`, `write_file` and `bash`. Its input is one JSON object with `tool_name`, `tool_input` (`path` and `content` for a write, relative to the folder; `command` and `workdir` for a shell command) and `cwd`. A hook that exits 2 stopped the write (the file was not made) and stopped the shell command. In the third run the canary script had a fault of its own and let the second try of the shell command through; the first try was stopped. `muse.command(..., write=True)` now gives `--trust-workspace --disable-web-tools` in place of the read only flags. Nothing in umwayi asks for it yet, so every Muse run is still read only.
+
+- 2026-12-12 (the owner: "complete the muse code work as a builder"): the rest is built.
+
+### A Muse agent that builds (built 2026-12-12)
+
+- **The switch is the owner's.** `writes: true` on a `platform: muse` agent in `agents.yaml`. Without it every Muse run is read only, as before. An agent that writes never judges.
+- **The start.** `--trust-workspace --disable-web-tools`. Before the start umwayi writes `.muse/hooks.json` into the run folder. Its one PreToolUse command is `adapters/stdio/hook.py --root ROOT --platform muse --no-ask --mark FILE`. A hook file that is already there is never replaced: the run is refused (`hook_file_present`). In a git folder `/.muse/` is first added to `info/exclude`, so the file cannot be part of a commit.
+- **The action.** The hook input of Muse has `tool_name`, `tool_input` and `cwd`. The action carries `cwd` (the `workdir` of a shell command when it has one), `path` (made absolute against `cwd`, links followed) and `command`, under the names the Claude Code builder rules use, plus the generic `input_<key>` fields. Types seen: `tool_read_file`, `tool_write_file`, `tool_edit_file`, `tool_bash`, `tool_submit_reminder_decision`.
+- **No ask.** A run has nobody to ask, so Ask me first is a No, with one queue row of kind decision.
+- **The hook folder is closed.** A call that names `.muse` in a path, a command or any other text field is refused before any rule is asked.
+- **After the run.** The hook file is taken away. The run counts only when the mark file shows the gate was asked at least once (`hook_not_confirmed` otherwise) and the hook file is still the one umwayi wrote (`hook_file_changed` otherwise). Either is exit 2 with one logbook entry. Nothing is undone.
+- **Shown** on Muse Code 1.4.28 through `umwayi agent run` in a scratch root with made up content (2026-12-12): a small task was built in 41 s (two edits, the tests, `git add`, `git commit`), each call a logbook check; a write outside the folder, a write with `..`, a chained command and a write of `.muse/hooks.json` were all refused.
+- **Not built, not proven.** The owner's rules for platform muse in a real root. A Muse builder in a goal of the goal loop has not been run. Trusting the folder also loads that folder's own skills and rules into Muse (Q-t3). The check after the run finds a run that never asked; it cannot undo what such a run wrote.
+
 ## Open questions
 
-- **Q-t1.** Does `--trust-workspace` load `.muse/hooks.json`? Recommendation: find out in ONE more recorded run on a scratch folder with a canary hook, with the owner's yes (it spends free credits).
+- **Q-t1.** Answered 2026-12-12: yes, see the decisions log.
 - **Q-t2.** May a Muse role be read only (option 2) for tester and guide? Recommendation: yes, and say in every PR that the flags were not shown to hold until a run shows it.
 - **Q-t3.** Is a workspace's skills and rules loading (option 1) acceptable for a folder the owner controls? Recommendation: only for a scratch folder with made-up content, never for the repository.
+
+## A Muse builder in a goal
+
+Built in pull request 371, tests in `tests/goal/test_muse_roles.py` and `tests/goal/test_goalrun.py`.
+
+- **Approval.** `umwayi goal approve G --builder NAME ...` takes a Muse agent as the builder when it has `writes: true`. No `--model` and no `--effort` are given: Muse Code picks its own model, and the word `muse` is recorded. A Muse agent that is started read only is refused as a builder, and the line says why.
+- **The answer.** `muse exec --json` prints an event stream and no line of its own starts with a tag. The goal run now reads the tagged line (`UMWAYI-PLAN`, `UMWAYI-RESULT`, `UMWAYI-CHECK`) out of the last `run.terminal.completed` event, with a bound of 1 MiB for that line. Before this a Muse guide or tester ended as missing (queue row Q-0217).
+- **The timeout.** The builder's `timeout_minutes` in `agents.yaml` must be at least 1.5 times the size of the largest task, as for every builder.
+
+### Real goals in a scratch root (2026-12-12)
+
+Two goals were run with real helpers in a scratch root with made up content (a toy module and its test), with this change's code. Muse Code 1.4.28 and OpenCode 2.3.0 on its free model.
+
+| Goal | Guide | Builder | Tester | Result |
+|---|---|---|---|---|
+| Add `whisper` and a test | OpenCode | Muse Code | OpenCode | Built in 2 minutes: 3 files, one commit. The tester passed all 4 checks and the guide accepted. The task is in review. |
+| Add `count_words` and a test | Muse Code | OpenCode | OpenCode | The Muse guide's plan was read. The builder's first try used a shell redirect and the rule said No. Its second try built 3 files and one commit, and the tester passed all 3 checks. The task then ended as failed for its budget, before the guide's check. |
+
+What the runs showed:
+
+- A run of Muse Code or OpenCode is recorded as 100 UU, because umwayi cannot read its spend yet (queue row Q-0223). A task with three such runs and one retry passes a task budget of 400 UU. Give such a task a larger budget until the spend is read.
+- A second mistake was mine and not the product's: a scratch rule named the wrong folder, so one builder run was asked and stopped.

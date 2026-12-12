@@ -128,6 +128,59 @@ class ArgvTests(unittest.TestCase):
             gp.reason_for(cause)  # raises on an unknown cause
 
 
+class MuseAnswerCaptureTests(unittest.TestCase):
+    """Queue row Q-0217: a Muse helper in a goal role prints an event stream, and its tagged line is inside the last
+    event. Each of the three tags is read from a stream of the recorded form (Muse Code 1.4.28, 2026-12-12)."""
+
+    def event(self, kind, **payload):
+        import json
+        return json.dumps({"payload_type": kind, "record_type": "event", "payload": payload})
+
+    def stream(self, answer, terminal="completed"):
+        return "\n".join([self.event("turn.input.user", prompt="Print: UMWAYI-RESULT nonce {...} or UMWAYI-PLAN nonce {...}"),
+                          self.event("tool.call", name="write_file"),
+                          self.event("run.terminal.completed", terminal=terminal, text=answer),
+                          "Agent m finished (exit 0) after 41 s.", ""]).encode()
+
+    def read(self, tag, data, step=7):
+        c = gr.MuseAnswerCapture(tag, gr.TAG_LIMITS[tag])
+        for i in range(0, len(data), step):  # fed in small pieces, as a pipe gives them
+            c.feed(data[i:i + step])
+        c.finish()
+        return c.text()
+
+    def test_each_of_the_three_tags_is_read_out_of_the_end_event(self):
+        for tag in ("UMWAYI-RESULT", "UMWAYI-CHECK", "UMWAYI-PLAN"):
+            line = tag + ' abc {"ok": true}'
+            self.assertEqual(self.read(tag, self.stream("I did the work.\n" + line + "\nBye.")), line, tag)
+
+    def test_the_echoed_prompt_and_a_run_that_did_not_complete_give_nothing(self):
+        self.assertEqual(self.read("UMWAYI-PLAN", self.stream("no tagged line here")), "")  # the prompt names the tag: not taken
+        self.assertEqual(self.read("UMWAYI-RESULT", self.stream("UMWAYI-RESULT abc {}", terminal="failed")), "")
+        self.assertEqual(self.read("UMWAYI-RESULT", b"plain text\nUMWAYI-RESULT abc {}\n"), "")  # no Muse event at all
+
+    def test_the_bounds_hold(self):
+        big = self.event("run.terminal.completed", terminal="completed", text="x" * (gr.MuseAnswerCapture.MAX + 10)).encode() + b"\n"
+        self.assertEqual(self.read("UMWAYI-RESULT", big, step=65536), "")  # a line over the bound is dropped whole
+        five = "\n".join(f"UMWAYI-CHECK n{i} {{}}" for i in range(6))
+        self.assertEqual(len(self.read("UMWAYI-CHECK", self.stream(five)).split("\n")), gr.TagCapture.MAX_KEPT)
+        long = "UMWAYI-CHECK abc " + "y" * (gp.MAX_CHECK_BYTES * 2)
+        self.assertEqual(len(self.read("UMWAYI-CHECK", self.stream(long)).encode()), gp.MAX_CHECK_BYTES + 1)
+
+    def test_the_reader_takes_the_childs_own_tagged_line_first_and_the_muse_answer_when_there_is_none(self):
+        def tagged(data):
+            r, w = os.pipe()
+            os.write(w, data)
+            os.close(w)
+            with os.fdopen(r, "rb") as f:
+                reader = gr.OutputReader(f, "UMWAYI-RESULT")
+                reader.start()
+                reader.join(10)
+                return reader.tagged_text()
+        self.assertEqual(tagged(b"UMWAYI-RESULT own {}\n"), "UMWAYI-RESULT own {}")
+        self.assertEqual(tagged(self.stream("done\nUMWAYI-RESULT muse {}")), "UMWAYI-RESULT muse {}")
+
+
 class TagCaptureTests(unittest.TestCase):
     def test_a_tagged_line_is_kept_and_other_lines_are_dropped(self):
         c = gr.TagCapture("UMWAYI-RESULT", gp.MAX_RESULT_BYTES)

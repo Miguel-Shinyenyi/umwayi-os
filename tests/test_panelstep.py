@@ -79,6 +79,31 @@ class MergeTests(Case):
             self.assertEqual(self.merge(), ("not_merged", word), word)
             self.assertEqual((self.merges, self.asked), ([], []), word)
 
+    def test_with_the_projects_number_0_no_rows_are_needed_and_every_other_condition_still_is(self):
+        """The owner, 2026-12-12: `panel_after: 0`. Two accepts, green CI, the never list, the Yes rule and the veto
+        window are all still asked for; only the count of shadow rows is not."""
+        def go(**kw):
+            self.heads = [HEAD, HEAD]
+            return self.merge(**kw)
+
+        self.assertEqual(go(needed=0), ("not_merged", "gate_asks"))  # no rows, and no Yes rule of the owner
+        self.allow()
+        self.assertEqual(go(), ("not_merged", "shadow_not_enough"))  # the default is still 20
+        self.facts["ci_green"] = False
+        self.assertEqual(go(needed=0)[0], "not_merged")
+        self.facts["ci_green"] = True
+        self.facts["paths"] = ["docs/a.md", "rules.yaml"]
+        self.assertEqual(go(needed=0), ("not_merged", panel.never_delegated(self.facts["paths"])))
+        self.assertTrue(panel.never_delegated(self.facts["paths"]))
+        self.facts["paths"] = ["docs/a.md"]
+        self.answers = {"muse-code": "reject"}
+        self.assertEqual(go(needed=0)[0], "not_merged")
+        self.answers = {}
+        self.assertEqual(self.merges, [])
+        self.assertEqual(go(needed=0), ("merged", "agree"))
+        self.assertEqual(self.merges, [(7, HEAD)])
+        self.assertIn("Panel vote on pull request #7 (merge step)", self.logbook_text())
+
     def test_each_thing_that_is_not_right_merges_nothing(self):
         cases = {
             "gate_asks": lambda: self.shadow_rows(),  # no Yes rule of the owner

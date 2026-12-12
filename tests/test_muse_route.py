@@ -18,6 +18,27 @@ class CommandTests(unittest.TestCase):
         self.assertIn("--json", argv)
         self.assertEqual(argv[argv.index("--prompt-file") + 1], "prompt.txt")
 
+    def test_a_run_is_read_only_unless_the_caller_asks_for_one_that_writes(self):
+        """The owner, 2026-12-12: Muse may build. A writing run trusts the folder so the hook file is loaded and the gate
+        is asked; the web stays off, and yolo, the sandbox and the approvals are never touched."""
+        plain = muse.command(5, "p.txt")
+        for flag in muse.READ_ONLY_FLAGS:
+            self.assertIn(flag, plain)
+        self.assertNotIn("--trust-workspace", plain)
+        writes = muse.command(5, "p.txt", write=True)
+        self.assertIn("--trust-workspace", writes)
+        self.assertIn("--disable-web-tools", writes)
+        for flag in ("--disable-write", "--disable-shell", "--yolo", "--disable-sandbox", "--disable-approval"):
+            self.assertNotIn(flag, writes)
+        self.assertEqual(muse.exec_argv(5, "do it", "/bin/muse", write=True)[-1], "do it")
+        self.assertIn("--trust-workspace", muse.exec_argv(5, "do it", "/bin/muse", write=True))
+        self.assertNotIn("--trust-workspace", muse.exec_argv(5, "do it", "/bin/muse"))
+        for bad in (1, "yes", None):
+            with self.assertRaises(ValueError):
+                muse.command(5, "p.txt", write=bad)
+        with self.assertRaises(ValueError):  # the caller still cannot pass the flag itself
+            muse.command(5, "p.txt", ["--trust-workspace"])
+
     def test_no_step_cap_or_a_bad_one_is_refused(self):
         for bad in (None, 0, -1, 1001, 2.5, True, "30"):
             with self.assertRaises(muse.MuseRefused) as c:
@@ -150,8 +171,12 @@ class BoundaryTests(unittest.TestCase):
         import re
         root = Path(__file__).resolve().parents[1]
         pat = re.compile(r"from umwayi import[^\n]*\bmuse\b|umwayi\.muse\b|import muse\b")
-        callers = [p.name for p in (root / "umwayi").glob("*.py") if p.name != "muse.py" and pat.search(p.read_text(encoding="utf-8"))]
-        self.assertEqual(callers, ["agents.py"])  # step 1 of M2 part 2: agents.py checks a Muse agent; no start calls it (a later step)
+        callers = sorted(p.name for p in (root / "umwayi").glob("*.py") if p.name != "muse.py" and pat.search(p.read_text(encoding="utf-8")))
+        # agents.py checks and starts a Muse agent. goalrun.py only reads the answer of a Muse helper out of its event
+        # stream (queue row Q-0217): `final_text`, a pure function, and nothing else of this module.
+        self.assertEqual(callers, ["agents.py", "goalrun.py"])
+        goalrun = (root / "umwayi" / "goalrun.py").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"\bmuse\.([A-Za-z_]+)", goalrun), ["final_text"])
 
     def test_a_built_command_never_carries_a_forbidden_flag(self):
         argv = muse.command(10, "p.txt")

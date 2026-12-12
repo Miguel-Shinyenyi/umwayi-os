@@ -159,6 +159,21 @@ class TellTests(unittest.TestCase):
         self.assertEqual(self.tell(new, day="2026-12-12"), (1, 0))  # the next day's digest; the failed task is not news
         self.assertEqual(len(self.posts), 3)
 
+    def test_with_no_topic_each_message_is_printed_once_and_nothing_is_posted(self):
+        """Seen 2026-12-12 on the laptop: 0 message(s) sent, 4 not sent, and the four were lost."""
+        shown = []
+        new = state(tasks={T1: "failed"})
+        self.assertEqual(notify.tell("toy", DAY, None, new, 100, self.path, {}, self.post, show=shown.append), (0, 0))
+        self.assertEqual(len(shown), 2)  # the failed task and the digest
+        self.assertTrue(all(notify.safe(line.split(": ", 1)[1]) for line in shown), shown)
+        self.assertEqual(self.posts, [])
+        self.assertEqual(notify.tell("toy", DAY, None, new, 100, self.path, {}, self.post, show=shown.append), (0, 0))
+        self.assertEqual(len(shown), 2)  # not printed a second time
+        self.assertFalse(notify.has_topic({}))
+        self.assertTrue(notify.has_topic(self.env))
+        self.assertEqual(notify.tell("toy", "2026-12-13", None, new, 100, self.path, self.env, self.post, show=shown.append), (1, 0))
+        self.assertEqual(len(shown), 2)  # with a topic nothing is printed: it is sent
+
     def test_a_message_that_was_not_sent_is_tried_again(self):
         self.fail = True
         self.assertEqual(self.tell(state(kill=True)), (0, 2))

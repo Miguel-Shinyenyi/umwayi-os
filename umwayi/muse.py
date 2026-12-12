@@ -26,6 +26,9 @@ PRIVATE_REPO_NAMED = "private_repo_named"
 YOLO_REFUSED = "yolo_refused"
 SANDBOX_UNCONFIRMED = "sandbox_unconfirmed"  # new word: --disable-approval is refused until M3 can confirm the sandbox
 STEP_CAP_MISSING = "step_cap_missing"  # new word: a run without a step cap is not built
+HOOK_FILE_PRESENT = "hook_file_present"  # a writing run: the run folder already has a .muse/hooks.json that umwayi did not write
+HOOK_NOT_CONFIRMED = "hook_not_confirmed"  # a writing run ended and the gate was never asked
+HOOK_FILE_CHANGED = "hook_file_changed"  # a writing run ended and the hook file is not the one umwayi wrote
 
 NEXT_STEP = {
     MUSE_MISSING: "Install Muse Code and put `muse` on the PATH, then try again.",
@@ -35,14 +38,24 @@ NEXT_STEP = {
     YOLO_REFUSED: "umwayi never removes Muse's sandbox or approvals. Remove the flag.",
     SANDBOX_UNCONFIRMED: "No read-only command confirms Muse's sandbox yet (M3). Run with Muse's default approvals.",
     STEP_CAP_MISSING: "Give the goal a step cap, a whole number from 1 to 1000.",
+    HOOK_FILE_PRESENT: "Remove .muse/hooks.json from the run folder: umwayi writes its own for a Muse run that writes.",
+    HOOK_NOT_CONFIRMED: "Muse did not ask umwayi's gate in this run. Do not use what it wrote; look at the run folder by hand.",
+    HOOK_FILE_CHANGED: "The hook file was changed during the run. Do not use what it wrote; look at the run folder by hand.",
 }
 FORBIDDEN_FLAGS = ("--yolo", "--disable-sandbox")
 # G-0256 (owner, 2026-12-12): every Muse run that umwayi starts is read only. Muse does not load a project hook in a folder
 # it does not trust, so umwayi's gate cannot see its tool calls (docs/muse-trust-and-hook.md). With these flags Muse has no
 # tool that needs the gate: it cannot write a file, run a command or reach the web. Shown to hold on Muse Code 1.4.28
 # (2026-12-12, a scratch folder: a write and a shell command were both skipped, a read worked). So a Muse agent can be a
-# judge, a tester or a guide, and cannot be a builder.
+# judge, a tester or a guide with these flags.
 READ_ONLY_FLAGS = ("--disable-shell", "--disable-write", "--disable-web-tools")
+# The owner, 2026-12-12 ("change the muse rule so it builds too"): a Muse run that writes. `--trust-workspace` makes Muse
+# load the run folder's `.muse/hooks.json`, so umwayi's gate is asked before each tool call. Shown on Muse Code 1.4.28 in a
+# scratch folder (three runs, 2026-12-12): the PreToolUse command ran before `read_file`, `write_file` and `bash`; its input
+# is one JSON object with `tool_name`, `tool_input` and `cwd`; an exit 2 stopped a write and a shell command. The web stays
+# off. A caller asks for these flags with `write=True`: agents.py does for an agent with `writes: true`, after it wrote the
+# hook file (`write_hook_file`), and it checks after the run that the gate was asked (docs/muse-trust-and-hook.md).
+WRITE_FLAGS = ("--trust-workspace", "--disable-web-tools")
 APPROVAL_FLAG = "--disable-approval"
 MAX_STEPS = 1000
 KEY_WORDS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
@@ -58,7 +71,7 @@ class MuseRefused(Exception):
         super().__init__(f"{reason}: {NEXT_STEP[reason]}")
 
 
-def command(max_steps, prompt_file: str, extra=()) -> list:
+def command(max_steps, prompt_file: str, extra=(), write: bool = False) -> list:
     """The `muse exec` argument list. Always `--max-model-steps N` and `--contributor-mode off`; `--json` so a reader can parse the run.
 
     `extra` is a list of further arguments. `--yolo` and `--disable-sandbox` are refused (YOLO_REFUSED), also when written as
@@ -79,18 +92,20 @@ def command(max_steps, prompt_file: str, extra=()) -> list:
             raise ValueError("an extra argument is a plain word")
         if arg.lower().split("=", 1)[0] in ("--max-model-steps", "--contributor-mode", "--trust-workspace", "--enable-shell-tool"):
             raise ValueError("the step cap, the contributor flag and what Muse may do are set by umwayi, not by the caller")
-    return ["muse", "exec", "--max-model-steps", str(max_steps), "--contributor-mode", "off", "--json", *READ_ONLY_FLAGS,
-            "--prompt-file", prompt_file, *extra]
+    if write is not True and write is not False:
+        raise ValueError("write is True or False")
+    return ["muse", "exec", "--max-model-steps", str(max_steps), "--contributor-mode", "off", "--json",
+            *(WRITE_FLAGS if write else READ_ONLY_FLAGS), "--prompt-file", prompt_file, *extra]
 
 
-def exec_argv(max_steps, prompt: str, command_path: str = "muse") -> list:
+def exec_argv(max_steps, prompt: str, command_path: str = "muse", write: bool = False) -> list:
     """The `muse exec` argument list of a run, with the prompt as the LAST argument (design note, Q-m1: as for Claude Code; a file would need a temporary
     folder). The same flags as `command`: always `--max-model-steps N` and `--contributor-mode off`, `--json`, never `--yolo` or `--disable-sandbox` or
     `--disable-approval`. `command_path` replaces the word `muse` (the caller gives the absolute path it found). A prompt that is empty, holds a NUL or
     starts with `-` is a ValueError: it could be read as a flag."""
     if not isinstance(prompt, str) or not prompt.strip() or "\x00" in prompt or prompt.lstrip().startswith("-") or len(prompt) > 100_000:
         raise ValueError("the prompt must be text that does not start with '-', has no NUL and is at most 100000 characters")
-    argv = command(max_steps, "prompt.txt")[:-2]  # drop `--prompt-file prompt.txt`: the flags, validated once, in one place
+    argv = command(max_steps, "prompt.txt", write=write)[:-2]  # drop `--prompt-file prompt.txt`: the flags, validated once, in one place
     return [command_path, *argv[1:], prompt]
 
 
@@ -155,6 +170,93 @@ def check_hook_file(run_folder, gate_command: str) -> None:
         ok = False
     if not ok:
         raise MuseRefused(HOOK_FILE_MISSING)
+
+
+def exclude_file(run_folder) -> Path | None:
+    """The `info/exclude` of the git repository that `run_folder` is the top of, or None when it is not one. A worktree's
+    `.git` is a file that names its git folder, and that folder's `commondir` names the shared one. Reads two small files."""
+    git = Path(run_folder) / ".git"
+    try:
+        if git.is_dir():
+            return git / "info" / "exclude"
+        first = fsutil.read_regular(git, HOOK_BYTES).decode("utf-8").splitlines()[0]
+        if not first.startswith("gitdir: "):
+            return None
+        folder = (Path(run_folder) / first[len("gitdir: "):].strip()).resolve()
+        common = folder / "commondir"
+        if common.is_file():
+            folder = (folder / fsutil.read_regular(common, HOOK_BYTES).decode("utf-8").strip()).resolve()
+        return folder / "info" / "exclude"
+    except (OSError, fsutil.TooBig, ValueError, IndexError):
+        return None
+
+
+EXCLUDE_LINE = "/.muse/"
+
+
+def make_mark(path) -> bool:
+    """Make the new, empty mark file of a writing run (the gate touches it when it is asked). False when it is already
+    there or cannot be made: the run then does not start. Never raises."""
+    try:
+        with open(path, "xb"):
+            pass
+        return True
+    except OSError:
+        return False
+
+
+def write_hook_file(run_folder, gate_command: str) -> str:
+    """Write `.muse/hooks.json` for a Muse run that writes, and return its text. Refuses with HOOK_FILE_PRESENT when the
+    file, or a link in its place, is already there: umwayi never replaces a hook file it did not write. When the run folder
+    is a git repository, `/.muse/` is added to its `info/exclude` first, so the file can never be part of a commit; when
+    that line cannot be written the run is refused the same way."""
+    text = muse_hooks_text(gate_command)
+    folder = Path(run_folder) / ".muse"
+    path = folder / "hooks.json"
+    if folder.is_symlink() or path.is_symlink() or path.exists():
+        raise MuseRefused(HOOK_FILE_PRESENT)
+    try:
+        exclude = exclude_file(run_folder)
+        if exclude is not None:
+            have = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+            if EXCLUDE_LINE not in have.splitlines():
+                exclude.parent.mkdir(parents=True, exist_ok=True)
+                with open(exclude, "a", encoding="utf-8") as f:
+                    f.write(("" if not have or have.endswith("\n") else "\n") + EXCLUDE_LINE + "\n")
+        folder.mkdir(exist_ok=True)
+        with open(path, "x", encoding="utf-8") as f:
+            f.write(text)
+    except OSError:
+        raise MuseRefused(HOOK_FILE_PRESENT) from None
+    return text
+
+
+def remove_hook_file(run_folder, text: str) -> bool:
+    """Take the hook file away after the run. True when it still held exactly `text` (what umwayi wrote). The `.muse`
+    folder goes too when nothing is left in it. Never raises."""
+    folder = Path(run_folder) / ".muse"
+    path = folder / "hooks.json"
+    try:
+        same = not path.is_symlink() and fsutil.read_regular(path, HOOK_BYTES).decode("utf-8") == text
+    except (OSError, fsutil.TooBig, ValueError):
+        same = False
+    try:
+        path.unlink()
+    except OSError:
+        pass
+    try:
+        folder.rmdir()
+    except OSError:
+        pass
+    return same
+
+
+def gate_was_asked(mark_file) -> bool:
+    """True when the mark file of the run holds at least one byte: the hook adds one at every call (`--mark`)."""
+    try:
+        return Path(mark_file).stat().st_size > 0
+    except OSError:
+        return False
 
 
 def check_public(public_mark) -> None:

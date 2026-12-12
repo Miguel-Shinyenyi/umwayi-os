@@ -1,8 +1,8 @@
 """Shadow mode of the panel (G-0256, plan part B, P-03 and P-04): the judges vote, nothing is merged.
 
-    python3 -m deploy.shadow judge ROOT NUMBER --builder NAME --panel A B C [--file FILE] [--seed HEX]
-    python3 -m deploy.shadow replay ROOT FIRST LAST --builder NAME --panel A B C [--file FILE]
-    python3 -m deploy.shadow report [FILE]
+    python3 -m deploy.shadow judge ROOT NUMBER --builder NAME --panel A B C [D E F] [--file FILE] [--seed HEX]
+    python3 -m deploy.shadow replay ROOT FIRST LAST --builder NAME --panel A B C [D E F] [--file FILE]
+    python3 -m deploy.shadow report [FILE [NEEDED]]
 
 `judge` is the owner's command, run later with real helpers: it asks GitHub (through `gh`, read only) for the pull
 request's changed files, its state and its checks, draws the two judges from the three names (the pull request's builder
@@ -26,6 +26,7 @@ import os
 import secrets
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from deploy import notify
@@ -117,28 +118,89 @@ def platforms_of(root, names) -> list:
 
 
 def panel_problem(root, names) -> str | None:
-    """The fixed word of why these three names are no panel, or None: three different agents of the root's agents.yaml,
-    one each of Claude Code, Muse Code and OpenCode."""
+    """The fixed word of why these names are no panel, or None: three to six different agents of the root's agents.yaml,
+    of Claude Code, Muse Code and OpenCode only, with at least one of each."""
     names = list(names or ())
-    if len(names) != 3 or len(set(names)) != 3:
+    if not 3 <= len(names) <= panel.MAX_PANEL or len(set(names)) != len(names):
         return "not_three_agents"
     return panel.platforms_problem(platforms_of(root, names))
 
 
-PANEL_TEXT = "The panel is three agents of agents.yaml, one each of Claude Code, Muse Code and OpenCode."
+PANEL_TEXT = "The panel is three to six agents of agents.yaml, of Claude Code, Muse Code and OpenCode, at least one of each."
+
+
+def writers_of(root, names) -> set:
+    """The names that are agents which write (a Muse agent with `writes: true`). Such an agent builds; it never judges."""
+    from umwayi import agents
+    try:
+        loaded = agents.load(Path(root))
+    except Exception:  # noqa: BLE001
+        return set()
+    out = set()
+    for name in names:
+        try:
+            if getattr(agents.find(loaded, name), "writes", False) is True:
+                out.add(name)
+        except Exception:  # noqa: BLE001
+            pass
+    return out
 
 
 def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Roles:
-    """The roles when the builder is already known (a pull request that exists): the two other names, in drawn order.
-    With `root`, the three names must be a real panel (`panel_problem`), or nobody judges."""
+    """The roles when the author is already known (a pull request, a plan, a task that waits). With `root` the judges are
+    found by helper (`panel.pick`): the author's helper gives none, each other helper gives one of its agents on the
+    panel, and an agent that writes is never a judge. The author need not be one of the names: its helper is read from
+    agents.yaml. The names must be a real panel (`panel_problem`), or nobody judges. Without `root` (three names, the
+    author one of them) the two other names judge, in drawn order."""
     names = list(names)
-    if root is not None and panel_problem(root, names):
+    if root is None:
+        if builder not in names:
+            raise panel.PanelError("the builder is one of the three names")
+        drawn = panel.draw(seed, names, key)
+        order = [n for n in (drawn.builder, *drawn.judges) if n != builder]
+        return panel.Roles(builder, (order[0], order[1]))
+    if panel_problem(root, names):
         raise panel.PanelError(PANEL_TEXT)
-    if builder not in names:
-        raise panel.PanelError("the builder is one of the three names")
-    drawn = panel.draw(seed, names, key)
-    order = [n for n in (drawn.builder, *drawn.judges) if n != builder]
-    return panel.Roles(builder, (order[0], order[1]))
+    platforms = platforms_of(root, names)
+    mine = platforms[names.index(builder)] if builder in names else platforms_of(root, [builder])[0]
+    writers = writers_of(root, names)
+    return panel.pick(seed, key, builder, mine, [(n, p) for n, p in zip(names, platforms) if n not in writers])
+
+
+def seat_of(root, author: str, names) -> str | None:
+    """A panel member of the author's helper, or None when that helper has no seat: the author itself when it is one of
+    the names, else the first name of the same helper in agents.yaml (the owner, 2026-12-12: the guide and the builder are
+    both Claude Code, so a list of names must cover both). No agent of that helper judges the author's work."""
+    names = list(names)
+    if author in names:
+        return author
+    if root is None or not isinstance(author, str):
+        return None
+    mine = platforms_of(root, [author])[0]
+    seats = platforms_of(root, names)
+    return names[seats.index(mine)] if mine is not None and mine in seats else None
+
+
+def log_vote(root, subject: str, roles, first, second, round_n: int, result: str, when=None) -> bool:
+    """One logbook entry for a vote. A logbook that cannot be written never ends a vote badly: the row file has it."""
+    from umwayi import logbook
+    try:
+        logbook.append(Path(root), panel.vote_entry(when or time.strftime("%Y-%m-%d", time.gmtime()), subject, roles,
+                                                    first, second, round_n, result))
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def said_line(row: dict) -> str:
+    """`agent verdict (codes): line` for each judge of a row, or an empty text for a row from before votes were kept."""
+    parts = []
+    for v in row.get("votes") or ():
+        if isinstance(v, dict):
+            codes = ", ".join(str(c) for c in v.get("codes") or ())
+            parts.append(f"{v.get('agent')} {v.get('verdict')}" + (f" ({codes})" if codes else "")
+                         + (f": {v.get('line')}" if v.get("line") else ""))
+    return "; ".join(parts)
 
 
 def vote(root: str, number: int, roles: panel.Roles, run=_agent_run, nonce=lambda: secrets.token_hex(8), diff=None) -> tuple:
@@ -175,9 +237,11 @@ def judge(root: str, number: int, builder: str, names, file=RESULTS, seed=None, 
                       "chain_whole": True}
         result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles)
     row = dict(panel.shadow_row(number, panel.classify(facts["paths"]), result, facts["merged"]),
-               word=word, round=round_n, seed=seed, builder=roles.builder, judges=list(roles.judges))
+               word=word, round=round_n, seed=seed, builder=roles.builder, judges=list(roles.judges),
+               votes=panel.votes_of(roles, first, second))
     with open(file, "a", encoding="utf-8") as f:
         f.write(json.dumps(row, sort_keys=True) + "\n")
+    log_vote(root, f"pull request #{number}", roles, first, second, round_n, result)
     out(f"Shadow: pull request #{number} ({row['class']}): the panel says {result} ({word}); the owner "
         f"{'merged it' if facts['merged'] else 'has not merged it'}. {'Match' if row['match'] else 'NO match'}. Nothing was merged.")
     if result == panel.OWNER and word not in panel.CODES:
@@ -265,31 +329,61 @@ def read_rows(file) -> list:
     return out
 
 
-def report(file=RESULTS) -> list:
-    rows = panel.settled(read_rows(file))  # the newest row of each pull request or vote, once the owner's decision is known
-    latest = {n: r for n, r in enumerate(rows)}
-    lines = [f"Shadow mode: {len(latest)} pull request(s) and vote(s) judged. Nothing is merged by the panel."]
+REPORT_LAST = 10
+
+
+def report(file=RESULTS, needed: int = panel.SHADOW_NEEDED) -> list:
+    """The shadow rows as lines: per class how many match the owner and how many still wait for what the owner does,
+    then what each judge said in the newest votes. `needed` is the project's own number (`panel_after`)."""
+    every = read_rows(file)
+    rows = panel.settled(every)  # the newest row of each pull request or vote, once the owner's decision is known
+    newest = {}
+    for r in every:
+        newest[r.get("id") or f"pr:{r.get('pr')}"] = r
+    waiting = [r for r in newest.values() if r.get("match") is None]
+    if not panel.needed_ok(needed):
+        needed = panel.SHADOW_NEEDED
+    lines = [f"Shadow mode: {len(rows)} pull request(s) and vote(s) judged, {len(waiting)} more wait for what the owner does."]
     for cls in panel.VOTE_CLASSES:
-        ok, good = panel.may_turn_on(list(latest.values()), cls)
-        total = sum(1 for r in latest.values() if r["class"] == cls)
-        lines.append(f"  {cls}: {good} of {total} match the owner; needs {panel.SHADOW_NEEDED}, all matching. "
-                     + ("Could be turned on by the owner's Yes rule." if ok else "Not yet."))
+        ok, good = panel.may_turn_on(rows, cls, needed)
+        total = sum(1 for r in rows if r["class"] == cls)
+        wait = sum(1 for r in waiting if r.get("class") == cls)
+        lines.append(f"  {cls}: {good} of {total} match the owner, {wait} waiting; needs {needed}"
+                     + (", all matching. " if needed else ": the panel acts from its first vote. ")
+                     + ("The owner's Yes rule decides." if ok else "Not yet."))
+    last = list(newest.items())[-REPORT_LAST:]
+    if last:
+        lines.append("Newest votes:")
+    for key, r in last:
+        said = said_line(r)
+        lines.append(f"  {key} ({r.get('class')}): {r.get('panel')}" + (f" [{said}]" if said else " [what each judge said was not kept]"))
     return lines
+
+
+def names_after(argv) -> list:
+    """The three to six names after `--panel`, up to the next option or the end. Anything else is a ValueError."""
+    names = []
+    for word in argv[argv.index("--panel") + 1:]:
+        if word.startswith("--"):
+            break
+        names.append(word)
+    if not 3 <= len(names) <= panel.MAX_PANEL:
+        raise ValueError
+    return names
 
 
 def main(argv=None, out=print, **kw) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     try:
-        if argv[:1] == ["report"] and len(argv) <= 2:
-            for line in report(argv[1] if len(argv) == 2 else RESULTS):
+        if argv[:1] == ["report"] and len(argv) <= 3:
+            for line in report(argv[1] if len(argv) >= 2 else RESULTS, int(argv[2]) if len(argv) == 3 else panel.SHADOW_NEEDED):
                 out(line)
             return 0
         if argv[:1] == ["replay"]:
             root, first, last, rest = argv[1], int(argv[2]), int(argv[3]), argv[4:]
-            i = rest.index("--panel")
             if not Path(root).is_dir():
                 raise ValueError
-            replay(root, first, last, rest[rest.index("--builder") + 1], rest[i + 1:i + 4],
+            replay(root, first, last, rest[rest.index("--builder") + 1], names_after(rest),
                    rest[rest.index("--file") + 1] if "--file" in rest else RESULTS, out=out, **kw)
             return 0
         if argv[:1] != ["judge"]:
@@ -297,16 +391,15 @@ def main(argv=None, out=print, **kw) -> int:
         root, number = argv[1], int(argv[2])
         rest = argv[3:]
         builder = rest[rest.index("--builder") + 1]
-        i = rest.index("--panel")
-        names = rest[i + 1:i + 4]
+        names = names_after(rest)
         file = rest[rest.index("--file") + 1] if "--file" in rest else RESULTS
         seed = rest[rest.index("--seed") + 1] if "--seed" in rest else None
         if number < 1 or not Path(root).is_dir():
             raise ValueError
         row = judge(root, number, builder, names, file, seed, out=out, **kw)
     except (ValueError, IndexError, panel.PanelError):
-        out("usage: python3 -m deploy.shadow judge ROOT NUMBER --builder NAME --panel A B C [--file FILE] [--seed HEX] | "
-            "replay ROOT FIRST LAST --builder NAME --panel A B C [--file FILE] | report [FILE]")
+        out("usage: python3 -m deploy.shadow judge ROOT NUMBER --builder NAME --panel A B C [D E F] [--file FILE] [--seed HEX] | "
+            "replay ROOT FIRST LAST --builder NAME --panel A B C [D E F] [--file FILE] | report [FILE]")
         return 64
     return 0 if row is not None else 2
 

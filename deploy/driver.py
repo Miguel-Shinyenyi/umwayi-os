@@ -58,6 +58,10 @@ RESTART_MARK = "Start it with: umwayi goal loop"  # the line `goal loop` prints 
 KEPT_LINES = 200
 STALE_DAYS = 14  # a goal with a stopped or failed task and no logbook event for this long is stale
 MAX_STOPS = 20  # goals stopped in one slice
+READING_FILE = "credits.yaml"  # the one tracked file the owner changes in the root between slices
+MAX_SLICES = 24  # `run --slices N`: slices one after another in one call
+ENDED = ("loop_ended", "loop_asked", "loop_failed", "cut")  # how a slice ends when a further one may follow
+MAX_OLD_PLANS = 40  # old plans that were never approved, stopped in one slice
 _GOAL_ID = re.compile(r"(?<![\w-])(G-\d{4,})(?!\d)")
 
 
@@ -157,9 +161,12 @@ class Driver:
             if status.returncode != 0:
                 self.out(f"Project {self.p.id}: the root was not fast forwarded: its state could not be read.")
                 return False
-            if status.stdout.strip():
+            changed = [line for line in status.stdout.splitlines() if line.strip()]
+            if any(line != f" M {READING_FILE}" for line in changed):
                 self.out(f"Project {self.p.id}: the root was not fast forwarded: it has changes that are not committed.")
                 return False
+            # a new credit reading alone (the owner writes it every two days) no longer holds the root on an old main:
+            # a fast-forward-only merge keeps the changed file, and git refuses by itself when main changed it too.
             if git("fetch", "--quiet", "origin", "main").returncode != 0:
                 self.out(f"Project {self.p.id}: the root was not fast forwarded: main could not be fetched.")
                 return False
@@ -170,6 +177,53 @@ class Driver:
         except Exception:  # noqa: BLE001  caring for the root never stops a slice
             self.out(f"Project {self.p.id}: the root was not fast forwarded: a git call failed.")
             return False
+
+    # ---- old plans (they only ever stop a goal, with the same `goal stop` as the stale goals below)
+
+    def old_plans(self) -> list:
+        """Goals whose plan still waits for approval although a goal with a higher number was approved since, in id
+        order. The owner, or the panel, chose later work; such a plan is rarely the one to build, and the panel would
+        still vote on it, and a plan that waits keeps the loop from planning anything else."""
+        from umwayi import goalstate as gs
+        plans = rootstate.read(self.root, self.today()).plans
+        if not plans:
+            return []
+        number = lambda name: int(name.split("-", 1)[1])  # noqa: E731
+        newest = -1
+        for name in gs.list_goals(self.root):
+            try:
+                if gs.read_goal(self.root, name).get("approved"):
+                    newest = max(newest, number(name))
+            except Exception:  # noqa: BLE001
+                continue
+        return sorted((g for g in plans if number(g) < newest), key=number)
+
+    def stop_old_plans(self) -> list:
+        """Before the loop: stop at most MAX_OLD_PLANS old plans (`old_plans`) with umwayi's own `goal stop`, one logbook entry
+        each. A stop only makes things safer; the goal text stays, and the owner can start it again. An error is one
+        printed line and never keeps the slice from starting. Returns the ids that were stopped."""
+        stopped = []
+        try:
+            for goal in self.old_plans()[:MAX_OLD_PLANS]:
+                try:
+                    if not self.goal_stop(str(self.root), goal):
+                        continue
+                except Exception:  # noqa: BLE001
+                    continue
+                stopped.append(goal)
+                try:
+                    logbook.append(self.root, logbook.Entry(
+                        self.today(), "umwayi deploy", f"Old plan stop of project {self.p.id}: goal {goal} was stopped",
+                        "its plan still waited for approval and a goal with a higher number was approved since; "
+                        "it was stopped with umwayi goal stop",
+                        "Nothing else was changed by this entry."))
+                except Exception:  # noqa: BLE001
+                    pass
+        except Exception:  # noqa: BLE001
+            self.out(f"Project {self.p.id}: old plans could not be looked for.")
+        if stopped:
+            self.out(f"Project {self.p.id}: {len(stopped)} old plan(s) that were never approved were stopped: {', '.join(stopped)}.")
+        return stopped
 
     # ---- stale goals
 
@@ -345,7 +399,9 @@ class Driver:
             self.out(f"No: project {self.p.id} could not be prepared ({problem}). Nothing was started.")
             return Result(2, problem)
         self.care_root()
+        self.record_merged()
         self.care_goals()
+        self.stop_old_plans()
         self.log_helpers()
         before = rootstate.read(self.root, self.today())
         result = self.slice()
@@ -353,6 +409,38 @@ class Driver:
         self.judge_new()
         self.merge_judged()
         self.vote_waiting()
+        return result
+
+    def mark(self):
+        """What a slice can change, as one value: the goals, each task's state, the plans that wait and the open task
+        rows. Two equal marks mean the slice between them moved nothing. None when it cannot be read."""
+        try:
+            from umwayi import goalstate as gs, taskqueue
+            state = rootstate.read(self.root, self.today())
+            return (tuple(gs.list_goals(self.root)), tuple(sorted((state.tasks or {}).items())), tuple(state.plans or ()),
+                    tuple(r.id for r in taskqueue.list_rows(self.root, status="open", kind="task")))
+        except Exception:  # noqa: BLE001
+            return None
+
+    def run_many(self, slices: int) -> Result:
+        """`run --slices N`: up to N slices one after another, so the work goes on while the queue has tasks (the owner,
+        2026-12-12). Each slice is a whole `run`, with every gate of one. The next one starts only when the last one
+        moved something (`mark`), the stop flag is not set and the day's cap is not reached; so a root where nothing
+        can move ends after one slice, and never spins."""
+        before = self.mark()
+        result = self.run()
+        for n in range(2, slices + 1):
+            if result.reason not in ENDED:
+                break
+            after = self.mark()
+            if after is None or after == before:
+                self.out(f"Project {self.p.id}: the last slice moved nothing. No further slice is started.")
+                break
+            if self.stop_asked() or self.over_cap():
+                self.out(f"Project {self.p.id}: the stop flag is set or the day's cap is reached. No further slice is started.")
+                break
+            self.out(f"Project {self.p.id}: slice {n} of at most {slices} starts.")
+            before, result = after, self.run()
         return result
 
     def log_helpers(self) -> bool:
@@ -381,7 +469,7 @@ class Driver:
         it approves a plan or answers a retry, and only with 20 matching rows of that kind and the owner's Yes rule
         (`panel_approve`, `panel_answer`). Without them it only votes. A failure here never changes how the slice
         ended. Returns how many votes were taken."""
-        if len(getattr(self.p, "panel", ())) != 3 or self.stop_asked() or self.over_cap() or not self.panel_ok():
+        if len(getattr(self.p, "panel", ())) < 3 or self.stop_asked() or self.over_cap() or not self.panel_ok():
             return 0
         done = 0
         try:
@@ -392,24 +480,77 @@ class Driver:
             voted = {r.get("id") for r in shadow.read_rows(file)}
             state = rootstate.read(self.root, self.today())
             auto = bool(getattr(self.p, "panel_approves", False))
-            kw = dict(shadow_file=file, auto=auto, out=self.out, environ=self.environ)
+            kw = dict(shadow_file=file, auto=auto, out=self.out, environ=self.environ, needed=self.p.panel_after)
             if self.post is not None:
                 kw["post"] = self.post
-            for goal in state.plans or ():
+            for goal in sorted(state.plans or (), reverse=True):  # the newest plan first: an old plan that waits is rarely the one to build
                 guide = gs.read_goal(self.root, goal).get("guide")
-                if done >= MAX_JUDGED or f"plan:{goal}" in voted or guide not in self.p.panel:
+                if done >= MAX_JUDGED or f"plan:{goal}" in voted or not self.seated(guide):
                     continue
-                (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw)
+                what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw)
                 done += 1
+                if auto and what == "refuse":
+                    self.stop_refused_plan(goal)
             for (goal, task), st in sorted((state.tasks or {}).items()):
                 builder = gs.read_goal(self.root, goal).get("builder") if st == "needs owner" else None
-                if st != "needs owner" or done >= MAX_JUDGED or f"answer:{goal}:{task}" in voted or builder not in self.p.panel:
+                if st != "needs owner" or done >= MAX_JUDGED or f"answer:{goal}:{task}" in voted or not self.seated(builder):
                     continue
-                (answer or panelstep.answer)(str(self.root), goal, task, builder, list(self.p.panel), **kw)
+                what = (answer or panelstep.answer)(str(self.root), goal, task, builder, list(self.p.panel), **kw)
                 done += 1
+                if auto and what == "answered_yes":
+                    self.clear_task(goal, task)
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel could not vote on what waits.")
         return done
+
+    def clear_task(self, goal, task) -> bool:
+        """After the acting panel answers a task with a retry: clear what the last try left, so the next start does not
+        stop as leftover (seen with a real helper, 2026-12-12). The worktree is removed only when it is clean, with
+        `git worktree remove` and no force flag. The task branch is deleted only with `git branch -d`, which git refuses
+        for a branch that holds a commit of its own. So no work is ever lost: what cannot be cleared stays, one line
+        says so, and the task then waits for the owner as before. True when nothing is left."""
+        try:
+            from umwayi import goalgit as gg
+            path = gg.worktree_path(gg.real_root(self.root), goal, task)
+            branch = gg.task_branch(goal, task)
+            if os.path.lexists(path):
+                status = self.git(str(path), "status", "--porcelain")
+                if status.returncode != 0 or status.stdout.strip() or \
+                        self.git(str(self.root), "worktree", "remove", str(path)).returncode != 0:
+                    self.out(f"Project {self.p.id}: the worktree of goal {goal} task {task} has changes and was kept. The retry waits for the owner.")
+                    return False
+            if self.git(str(self.root), "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0 and \
+                    self.git(str(self.root), "branch", "-d", branch).returncode != 0:
+                self.out(f"Project {self.p.id}: the branch of goal {goal} task {task} holds a commit and was kept. The retry waits for the owner.")
+                return False
+            return True
+        except Exception:  # noqa: BLE001
+            self.out(f"Project {self.p.id}: what goal {goal} task {task} left could not be cleared.")
+            return False
+
+    def stop_refused_plan(self, goal) -> bool:
+        """A plan both judges refuse, when the panel acts: the goal is stopped with umwayi's own `goal stop`. A plan that
+        waits keeps the loop from planning anything else, so a refused one would end all new work. Its queue row stays
+        open and is planned again, at most `goal.MAX_ROW_PLANS` times. A stop only makes things safer."""
+        try:
+            if not self.goal_stop(str(self.root), goal):
+                return False
+        except Exception:  # noqa: BLE001
+            return False
+        self.out(f"Project {self.p.id}: the panel refused the plan of goal {goal}, so the goal was stopped. Its queue row stays open.")
+        try:
+            logbook.append(self.root, logbook.Entry(
+                self.today(), "umwayi deploy", f"Refused plan stop of project {self.p.id}: goal {goal} was stopped",
+                "both judges of the panel refused its plan; it was stopped with umwayi goal stop",
+                "Nothing else was changed by this entry."))
+        except Exception:  # noqa: BLE001
+            pass
+        return True
+
+    def seated(self, author) -> bool:
+        """True when the author is one of the panel, or of the same helper as one of the panel (the guide and the builder
+        share the Claude Code seat). The member of that helper sits out and the two others judge."""
+        return shadow.seat_of(self.root, author, list(self.p.panel)) is not None
 
     def panel_ok(self) -> bool:
         """True when the project's panel is one agent each of Claude Code, Muse Code and OpenCode in the root's agents.yaml.
@@ -424,7 +565,7 @@ class Driver:
         shadow row. The step itself decides, and merges only with 20 matching rows of the class, the owner's Yes rule for
         `goal_merge` and no veto; two rejects start one fix try. One pull request after a slice, because the veto window
         is waited for. A failure here never changes how the slice ended. Returns how many were asked."""
-        if not getattr(self.p, "panel_merges", False) or len(self.p.panel) != 3 or self.stop_asked() or not self.panel_ok():
+        if not getattr(self.p, "panel_merges", False) or len(self.p.panel) < 3 or self.stop_asked() or not self.panel_ok():
             return 0
         try:
             from deploy import panelstep
@@ -434,21 +575,49 @@ class Driver:
             pulls = rootstate.read(self.root, self.today()).pulls
             for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
                 builder = gs.read_goal(self.root, goal).get("builder")
-                if number not in seen or builder not in self.p.panel:
+                if number not in seen or not self.seated(builder):
                     continue
                 kw = {} if self.post is None else {"post": self.post}
                 (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel), goal, task,
-                                           shadow_file=file, out=self.out, environ=self.environ, start_fix=True, **kw)
+                                           shadow_file=file, out=self.out, environ=self.environ, start_fix=True,
+                                           needed=self.p.panel_after, **kw)
                 return 1
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel's merge step could not be asked.")
         return 0
 
+    def record_merged(self, view=None, record=None) -> int:
+        """At every slice start, after the root took the main of origin (Q-0238, the owner, 2026-12-12): each task in
+        review whose pull request GitHub says is merged is recorded as merged, with the merge commit. `goal merged` itself
+        asks the owner's rules (`panel_merged`) and refuses a commit that is not on the local main; with no Yes rule the
+        task waits for the owner as before. A failure here never stops the slice. Returns how many were recorded."""
+        if self.stop_asked():
+            return 0
+        done = 0
+        try:
+            from deploy import panelstep
+            state = rootstate.read(self.root, self.today())
+            for (goal, task), number in sorted((state.pulls or {}).items(), key=lambda kv: kv[1]):
+                if (state.tasks or {}).get((goal, task)) != "in review":
+                    continue
+                sha = (view or panelstep.merge_commit)(str(self.root), number)
+                if not sha:
+                    continue
+                if (record or panelstep.record_merged)(str(self.root), goal, task, sha, self.out):
+                    self.out(f"Project {self.p.id}: pull request #{number} is merged on GitHub; goal {goal} task {task} is recorded as merged.")
+                    done += 1
+                else:
+                    self.out(f"Project {self.p.id}: pull request #{number} is merged on GitHub, but goal {goal} task {task} could not be "
+                             "recorded as merged (no Yes rule for panel_merged, or the commit is not on the local main). It waits for the owner.")
+        except Exception:  # noqa: BLE001
+            self.out(f"Project {self.p.id}: merged pull requests could not be looked for.")
+        return done
+
     def judge_new(self, judge=None) -> int:
         """Shadow mode by itself: when the project names a panel, each pull request that umwayi opened and that has no row
         yet is judged by the two agents that did not build it, at most MAX_JUDGED after a slice. Nothing is merged, and a
         failure here never changes how the slice ended. Returns how many were judged."""
-        if len(getattr(self.p, "panel", ())) != 3 or self.stop_asked() or self.over_cap() or not self.panel_ok():
+        if len(getattr(self.p, "panel", ())) < 3 or self.stop_asked() or self.over_cap() or not self.panel_ok():
             return 0
         done = 0
         try:
@@ -460,8 +629,9 @@ class Driver:
                 if number in seen or done >= MAX_JUDGED:
                     continue
                 builder = gs.read_goal(self.root, goal).get("builder")
-                if builder not in self.p.panel:
-                    self.out(f"Project {self.p.id}: pull request #{number} was built by an agent outside the panel. Not judged.")
+                if not self.seated(builder):
+                    self.out(f"Project {self.p.id}: pull request #{number} was built by an agent whose helper has no seat "
+                             "in the panel. Not judged.")
                     continue
                 kw = {} if self.post is None else {"post": self.post}
                 (judge or shadow.judge)(str(self.root), number, builder, list(self.p.panel), file, out=self.out,
@@ -495,6 +665,9 @@ class Driver:
         try:
             after = rootstate.read(self.root, self.today())
             kw = {} if self.post is None else {"post": self.post}
+            if not notify.has_topic(self.environ):
+                self.out(f"Project {self.p.id}: no topic is set ({notify.TOPIC_ENV}), so each message is printed here and none is sent.")
+                kw["show"] = lambda line: self.out(f"Project {self.p.id}: message: {line}")
             sent, failed = notify.tell(self.p.id, self.today(), before, after, self.p.daily_cap_uu,
                                        self.home / STATE_FILE, self.environ, **kw)
             self.out(f"Project {self.p.id}: {sent} message(s) sent, {failed} not sent.")
@@ -514,10 +687,14 @@ def main(argv=None, out=print, **kw) -> int:
     ap.add_argument("--home")
     ap.add_argument("--slice-seconds", type=int, default=SLICE_S)
     ap.add_argument("--projects", default=str(pj.FILE))
+    ap.add_argument("--slices", type=int, default=1)
     try:
         a = ap.parse_args(sys.argv[1:] if argv is None else list(argv))
     except SystemExit:
-        out("usage: python3 -m deploy.driver run|stop|go PROJECT [--home DIR] [--slice-seconds N] [--projects FILE]")
+        out("usage: python3 -m deploy.driver run|stop|go PROJECT [--home DIR] [--slice-seconds N] [--projects FILE] [--slices N]")
+        return 64
+    if not 1 <= a.slices <= MAX_SLICES:
+        out(f"usage: --slices is a whole number from 1 to {MAX_SLICES}")
         return 64
     if not MIN_SLICE_S <= a.slice_seconds <= MAX_SLICE_S:
         out(f"usage: --slice-seconds is a whole number from {MIN_SLICE_S} to {MAX_SLICE_S}")
@@ -542,7 +719,8 @@ def main(argv=None, out=print, **kw) -> int:
             out(f"No: the stop flag of project {project.id} could not be changed.")
             return 2
         return 0
-    return Driver(project, home, a.slice_seconds, out, **kw).run().exit
+    driver = Driver(project, home, a.slice_seconds, out, **kw)
+    return (driver.run() if a.slices == 1 else driver.run_many(a.slices)).exit
 
 
 if __name__ == "__main__":

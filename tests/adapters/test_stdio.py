@@ -131,3 +131,81 @@ class LogbookTests(StdioCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+MUSE_RULES = """
+  - id: muse-write-here
+    title: Muse may write in its folder
+    text: Allowed.
+    verdict: yes
+    matchers:
+      platform: muse
+      type: [tool_write_file]
+      cwd__prefix: {work}
+      path__prefix: {work}/
+  - id: muse-tests
+    title: Muse may run the tests
+    text: Allowed.
+    verdict: yes
+    matchers:
+      platform: muse
+      type: tool_bash
+      cwd__prefix: {work}
+      command__startswith: ["python3 -m unittest"]
+"""
+
+
+class MuseTests(StdioCase):
+    """The hook input of Muse Code 1.4.28 (seen 2026-12-12): tool_name, tool_input and cwd; a write has a path relative
+    to the folder. The owner, 2026-12-12: Muse builds too, so a rule must be able to hold a write inside one folder."""
+
+    def setUp(self):
+        super().setUp()
+        import os
+        self.work = os.path.realpath(self.tmp.name) + "/work"
+        os.makedirs(self.work + "/.muse")
+        with open(self.root / "rules.yaml", "a", encoding="utf-8") as f:
+            f.write(MUSE_RULES.format(work=self.work))
+        self.args = ["--root", str(self.root), "--platform", "muse", "--no-ask"]
+
+    def call(self, tool, tool_input, **more):
+        return self.hook({"tool_name": tool, "tool_input": tool_input, "cwd": self.work, "hook_event_name": "PreToolUse", **more},
+                         args=self.args)
+
+    def test_a_write_inside_the_folder_is_a_yes_and_one_that_leaves_it_is_not(self):
+        import os
+        self.assertEqual(self.call("write_file", {"path": "a/new.txt", "content": "x"})[0], 0)
+        for path in ("../out.txt", "/etc/passwd", self.work + "/../out.txt", "a/../../out.txt"):
+            with self.subTest(path=path):
+                self.assertEqual(self.call("write_file", {"path": path, "content": "x"})[0], 2)
+        os.symlink("/tmp", self.work + "/link")  # a link out of the folder is followed before the rule is asked
+        self.assertEqual(self.call("write_file", {"path": "link/out.txt", "content": "x"})[0], 2)
+        self.assertEqual(self.hook({"tool_name": "write_file", "tool_input": {"path": "a.txt"}}, args=self.args)[0], 2)  # no folder
+
+    def test_a_shell_command_is_judged_by_its_command_and_its_folder(self):
+        self.assertEqual(self.call("bash", {"command": "python3 -m unittest discover", "workdir": self.work})[0], 0)
+        self.assertEqual(self.call("bash", {"command": "rm -rf x", "workdir": self.work})[0], 2)
+        self.assertEqual(self.call("bash", {"command": "python3 -m unittest", "workdir": "/tmp"})[0], 2)
+        self.assertEqual(self.call("bash", {"command": "python3 -m unittest", "workdir": 5})[0], 2)
+
+    def test_no_call_may_name_the_folder_of_the_hook_file(self):
+        for tool, tool_input in (("write_file", {"path": ".muse/hooks.json", "content": "{}"}),
+                                 ("write_file", {"path": "a/../.muse/x", "content": "{}"}),
+                                 ("bash", {"command": "python3 -m unittest .muse", "workdir": self.work})):
+            with self.subTest(tool_input=tool_input):
+                code, answer, _ = self.call(tool, tool_input)
+                self.assertEqual(code, 2)
+                self.assertIn(".muse folder", answer["reason"])
+        self.assertEqual(self.added_lines(), [])  # refused before any rule was asked: nothing in the logbook
+
+    def test_the_mark_gets_one_byte_for_every_call_whatever_the_answer(self):
+        import os
+        mark = os.path.realpath(self.tmp.name) + "/mark"
+        args = self.args + ["--mark", mark]
+        payload = {"tool_name": "write_file", "tool_input": {"path": "a.txt", "content": "x"}, "cwd": self.work}
+        self.assertEqual(self.raw(payload, args=args)[0], 2)  # no mark file: the call is denied
+        open(mark, "wb").close()
+        self.assertEqual(self.hook(payload, args=args)[0], 0)
+        self.assertEqual(self.hook({**payload, "tool_input": {"path": "../x", "content": "x"}}, args=args)[0], 2)
+        self.assertEqual(os.path.getsize(mark), 2)
+        self.assertEqual(self.raw(payload, args=self.args + ["--mark", "relative"])[0], 2)

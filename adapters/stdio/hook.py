@@ -20,7 +20,12 @@ Every error is a deny: the JSON says so when it can be written, the reason is
 on stderr, and the exit code is 2. It never exits 1.
 
     python3 adapters/stdio/hook.py --root /path/to/umwayi/root
-        [--platform NAME] [--no-ask] [--umwayi-src DIR] [--timeout 10]
+        [--platform NAME] [--no-ask] [--mark FILE] [--umwayi-src DIR] [--timeout 10]
+
+--mark FILE: one byte is added to FILE at every call, before anything else. umwayi
+reads it after a Muse run that writes, to see that the helper really asked.
+With --platform muse the action also carries cwd, path (absolute) and command,
+and a call that names the .muse folder is denied before any rule is asked.
 
 --root and --platform come from the command line only, never from the input:
 the caller cannot claim to be another platform to match its rules.
@@ -59,10 +64,18 @@ def main(argv, stdin, stdout, stderr) -> int:
     from adapters.common import umwayi_gate as gate
 
     try:
-        opts = gate.parse_args(argv, extra_flags=("--platform",), extra_switches=("--no-ask",))
+        opts = gate.parse_args(argv, extra_flags=("--platform", "--mark"), extra_switches=("--no-ask",))
         platform = gate.check_platform_name(opts.get("--platform", "stdio"))
+        if "--mark" in opts:  # first, before the input is read: the mark says the gate was asked, whatever the answer
+            gate.touch_mark(opts["--mark"])
         data = gate.read_hook_input(stdin.buffer if hasattr(stdin, "buffer") else stdin)
-        action = gate.generic_action(platform, data.get("tool_name"), data.get("tool_input"))
+        if platform == "muse":  # Muse Code sends its folder and a path relative to it (seen 2026-12-12)
+            action = gate.muse_action(data)
+            refused = gate.muse_guard(action)
+            if refused:
+                return _deny(stdout, stderr, f"umwayi adapter: blocked, {refused}.")
+        else:
+            action = gate.generic_action(platform, data.get("tool_name"), data.get("tool_input"))
     except gate.AdapterError as e:
         return _deny(stdout, stderr, f"umwayi adapter: blocked, {e}.")
     umwayi_src = opts["umwayi_src"] or gate.find_umwayi_src(here.parent)

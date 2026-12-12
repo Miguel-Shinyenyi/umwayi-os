@@ -93,14 +93,42 @@ def draw(seed: str, names, key: str = "") -> Roles:
     return Roles(order[0], (order[1], order[2]))
 
 
+MAX_PANEL = 6
+
+
 def platforms_problem(platforms) -> str | None:
-    """`not_three_platforms` unless the three agents are one each of Claude Code, Muse Code and OpenCode. Three agents of
-    one helper share that helper's blind spots, so two of them agreeing says little: such a panel is no panel."""
+    """`not_three_platforms` unless the agents (three to MAX_PANEL) are of Claude Code, Muse Code and OpenCode only, with at
+    least one of each. Agents of one helper share that helper's blind spots, so two of them agreeing says little: a panel
+    without all three helpers is no panel. A helper may have more than one agent on the panel (the guide and the builder
+    of Claude Code, a reading and a writing agent of Muse Code); `pick` never takes two judges from one helper."""
     try:
-        got = sorted(platforms)
+        got = list(platforms)
+        ok = 3 <= len(got) <= MAX_PANEL and set(got) == set(PANEL_PLATFORMS)
     except TypeError:
         return "not_three_platforms"
-    return None if got == sorted(PANEL_PLATFORMS) else "not_three_platforms"
+    return None if ok else "not_three_platforms"
+
+
+def pick(seed: str, key: str, author: str, author_platform, members) -> Roles:
+    """The two judges of one vote, by helper (the owner, 2026-12-12). `members` are the panel's (name, platform) pairs
+    that may judge. The author's helper gives no judge, whoever of that helper wrote the change; each of the two other
+    helpers gives exactly one, drawn by the seed among its agents. So one helper can never give two judges, and the
+    author is never a judge."""
+    if not isinstance(seed, str) or not _SEED.fullmatch(seed):
+        raise PanelError("the seed is 16 to 64 hex digits")
+    if not isinstance(author, str) or not _NAME.fullmatch(author) or author_platform not in PANEL_PLATFORMS:
+        raise PanelError("the author's helper has no seat in the panel")
+    rank = lambda n: hashlib.sha256(f"{seed}|{key}|{n}".encode()).hexdigest()  # noqa: E731
+    judges = []
+    for platform in PANEL_PLATFORMS:
+        if platform == author_platform:
+            continue
+        names = sorted({n for n, p in members if p == platform and n != author and isinstance(n, str) and _NAME.fullmatch(n)}, key=rank)
+        if not names:
+            raise PanelError("a helper of the panel has no agent that may judge")
+        judges.append(names[0])
+    judges.sort(key=rank)
+    return Roles(author, (judges[0], judges[1]))
 
 
 def roles_problem(roles: Roles) -> str | None:
@@ -261,9 +289,45 @@ def settled(rows) -> list:
     return [r for r in latest.values() if r.get("match") is not None]
 
 
-def may_turn_on(rows, cls: str) -> tuple:
-    """(True or False, how many rows of the class match). True only when at least SHADOW_NEEDED rows of the class exist,
-    every one matches the owner's decision, and no pull request the panel would have merged needed a fix afterwards."""
+def needed_ok(needed) -> bool:
+    return isinstance(needed, int) and not isinstance(needed, bool) and 0 <= needed <= SHADOW_NEEDED
+
+
+def may_turn_on(rows, cls: str, needed: int = SHADOW_NEEDED) -> tuple:
+    """(True or False, how many rows of the class match). True only when at least `needed` rows of the class exist,
+    every one matches the owner's decision, and no pull request the panel would have merged needed a fix afterwards.
+    `needed` is the project's own number (0 to 20, 20 when not given; the owner, 2026-12-12). With 0 the owner asks for
+    no shadow rows at all: the panel acts from its first vote, and earlier rows are not counted against it. Every other
+    condition of a merge, an approval or an answer still holds. A number that is not allowed counts as 20."""
+    if not needed_ok(needed):
+        needed = SHADOW_NEEDED
     mine = [r for r in rows or () if isinstance(r, dict) and r.get("class") == cls]
     good = [r for r in mine if r.get("match") is True and not (r.get("panel") == MERGE and r.get("fixed_later"))]
-    return (len(mine) >= SHADOW_NEEDED and len(good) == len(mine)), len(good)
+    if needed == 0:
+        return True, len(good)
+    return (len(mine) >= needed and len(good) == len(mine)), len(good)
+
+
+def votes_of(roles: Roles, first, second) -> list:
+    """What each judge said, for a shadow row: the agent, the verdict, the codes and its one line. A judge that gave no
+    well formed verdict is `none`. The line is the judge's own text (printable, at most MAX_LINE): it is kept in the
+    row file and never in the logbook."""
+    out = []
+    for agent, v in zip(roles.judges, (first, second)):
+        if isinstance(v, Verdict):
+            out.append({"agent": agent, "verdict": v.verdict, "codes": list(v.codes), "line": v.line})
+        else:
+            out.append({"agent": agent, "verdict": "none", "codes": [], "line": ""})
+    return out
+
+
+def vote_entry(when: str, subject: str, roles: Roles, first, second, round_n: int, result: str) -> logbook.Entry:
+    """The logbook entry of one vote: who judged, each verdict with its codes, the round and the result. Fixed words and
+    names only: a judge's own sentence is not written here."""
+    if not _PRINTABLE.fullmatch(subject) or "|" in subject:
+        raise PanelError("the subject of a vote is one short printable line")
+    said = "; ".join(f"{v['agent']} {v['verdict']}" + (f" ({', '.join(v['codes'])})" if v["codes"] else "")
+                     for v in votes_of(roles, first, second))
+    return logbook.Entry(when, SOURCE, f"Panel vote on {subject}: {said}; round {round_n}; result {result}",
+                         f"the author {roles.builder} did not judge; each verdict line carried the nonce of its own prompt",
+                         "Nothing was merged, approved or answered by this entry.")
