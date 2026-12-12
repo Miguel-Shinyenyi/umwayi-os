@@ -385,6 +385,9 @@ class Driver:
         asked for a drain. (the worst exit code, the fixed word of why it was drained or cut or None, restarts)."""
         env = dict(self.environ, PYTHONPATH=TOOL, PYTHONDONTWRITEBYTECODE="1")
         env["UMWAYI_PROJECT_KIND"] = self.p.kind  # umwayi/blocklist.py: a hackathon project with no blocklist pushes nothing
+        env.pop("UMWAYI_GUIDES", None)  # only the project's own list reaches the loop
+        if getattr(self.p, "guides", ()):
+            env["UMWAYI_GUIDES"] = ",".join(self.p.guides)  # umwayi/goalloop.py: the guides take turns
         kids = [self._start(env) for _ in range(getattr(self.p, "loops", 1))]
         codes, why, tick = [], None, 0
         try:
@@ -683,6 +686,8 @@ class Driver:
                 if done >= MAX_JUDGED or f"plan:{goal}" in voted or not self.seated(guide):
                     continue
                 more = {"builders": tuple(self.p.builders)} if getattr(self.p, "builders", ()) else {}
+                if getattr(self.p, "testers", ()):
+                    more["testers"] = tuple(self.p.testers)
                 what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw, **more)
                 done += 1
                 if auto and what == "refuse":

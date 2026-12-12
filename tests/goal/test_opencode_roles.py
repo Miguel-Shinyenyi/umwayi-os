@@ -46,23 +46,26 @@ class OpenCodeRoleCase(cs.CmdCase):
         return gp.packet_from_dict(gs.read_task(self.root, goal, task)["packet"])
 
 
-JUDGES_ONLY = "OpenCode only judges on the panel"
-
-
 class BuilderTests(OpenCodeRoleCase):
-    def test_an_opencode_agent_is_refused_as_builder_and_nothing_changes(self):
-        # the owner, 2026-12-12: OpenCode takes no heavy task; before this it could be approved as the builder (W9.13)
+    def test_an_opencode_builder_is_approved_with_no_model_and_no_effort_and_runs_the_agents_own_model(self):
+        goal = self.g_start()
+        self.assertEqual(self.g_approve(goal, builder="oc-build", model=None, effort=None), 0, self.err)
+        p = self.packet(goal)
+        self.assertEqual((p.model, p.effort), ("ollama/m", ""))
+
+    def test_the_agents_own_model_may_be_given(self):
+        goal = self.g_start()
+        self.assertEqual(self.g_approve(goal, builder="oc-build", model="ollama/m", effort=None), 0, self.err)
+
+    def test_another_model_or_any_effort_is_refused_and_nothing_changes(self):
         goal = self.g_start()
         before = gs.read_goal(self.root, goal)
-        for kw in (dict(model=None, effort=None), dict(model="ollama/m", effort=None), dict(model="ollama/other", effort=None),
-                   dict(model=None, effort="high")):
+        for kw in (dict(model="ollama/other", effort=None), dict(model=None, effort="high"), dict(model="ollama/m", effort="medium")):
             with self.subTest(**kw):
                 self.err.clear()
                 self.assertEqual(self.g_approve(goal, builder="oc-build", **kw), 2, self.err)
-                self.assertTrue(any(JUDGES_ONLY in line for line in self.err), self.err)
                 self.assertFalse(gs.read_goal(self.root, goal)["approved"])
         self.assertEqual(gs.read_goal(self.root, goal)["builder"], before["builder"])
-        self.assertEqual(self.g_approve(goal), 0, self.err)  # the same plan with another builder goes through
 
     def test_planted_fault_a_claude_builder_still_needs_a_model_and_an_effort(self):
         goal = self.g_start()
@@ -88,25 +91,27 @@ class BuilderTests(OpenCodeRoleCase):
 
 
 class OtherRolesTests(OpenCodeRoleCase):
-    def test_an_opencode_agent_is_refused_as_tester(self):
+    def test_an_opencode_tester_is_approved_and_takes_no_model(self):
         goal = self.g_start()
-        self.assertEqual(self.g_approve(goal, tester="oc-test"), 2, self.err)
-        self.assertTrue(any(JUDGES_ONLY in line for line in self.err), self.err)
-        self.assertFalse(gs.read_goal(self.root, goal)["approved"])
+        self.assertEqual(self.g_approve(goal, tester="oc-test"), 0, self.err)
+        self.assertEqual(gs.read_goal(self.root, goal)["tester"], "oc-test")
+        goal = self.g_start()
+        self.assertEqual(self.g_approve(goal, tester="oc-test", tester_model="ollama/t"), 2, self.err)
 
-    def test_a_plan_of_an_opencode_guide_is_not_approved(self):
+    def test_an_opencode_guide_plans_a_goal(self):
         code = self.call("start", cs.GOAL_TEXT, "oc-guide", 20, scripts=[{"steps": [cs.plan_line()], "spend": 4}])
+        self.assertEqual(code, 0, self.err)
         goal = gs.list_goals(self.root)[-1]
-        if code == 0:  # the plan may be made; the approval is where a goal role is checked
-            self.err.clear()
-            self.assertEqual(self.g_approve(goal), 2, self.err)
-            self.assertTrue(any(JUDGES_ONLY in line for line in self.err), self.err)
-        self.assertFalse(gs.read_goal(self.root, goal)["approved"])
+        self.assertEqual(gs.read_goal(self.root, goal)["guide"], "oc-guide")
+        self.assertEqual(self.g_approve(goal, tester="oc-test"), 0, self.err)
 
-    def test_show_makes_no_proposal_for_an_opencode_builder(self):
+    def test_show_makes_a_proposal_for_an_opencode_builder_with_no_model_and_effort(self):
         goal = self.g_start()
-        self.assertEqual(self.call("show", goal, builder="oc-build", tester="kiro-test"), 2, self.err)
-        self.assertTrue(any(JUDGES_ONLY in line for line in self.err), self.err)
+        self.out.clear()
+        self.assertEqual(self.call("show", goal, builder="oc-build", tester="oc-test"), 0, self.err)
+        text = "\n".join(self.out)
+        self.assertIn("Proposed", text)
+        self.assertIn("enforcement for builder oc-build", text)
 
 
 if __name__ == "__main__":

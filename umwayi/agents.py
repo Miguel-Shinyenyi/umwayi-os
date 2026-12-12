@@ -3467,6 +3467,78 @@ def mark_used_up(root, agent: Agent, model: str, today: str) -> bool:
         return False
 
 
+NOTES_FILE = ".umwayi-notes.md"  # in a task's working folder: the working model's own notes for the model that takes over
+HANDOVER_DIR = "handover"  # in the root's state folder: what umwayi saw when a model was stopped by its usage limit
+MAX_NOTES = 4000
+NOTES_ASK = ("\n\nKeep notes as you work, so that another model can take over if you are stopped: after each finished "
+             f"step, write in the file {NOTES_FILE} of the working folder what is done and what is next, in a few short "
+             "lines. Never commit that file.")
+
+
+def _changed_in(workdir: str) -> str:
+    """`git status --short` of the working folder, at most 60 lines, or an empty text when it is not a git tree."""
+    try:
+        p = subprocess.run(["git", "-C", workdir, "status", "--short"], stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, errors="replace", timeout=60, check=False,
+                           env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LC_ALL": "C", "GIT_OPTIONAL_LOCKS": "0"})
+        return "\n".join(p.stdout.splitlines()[:60]) if p.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _notes_of(workdir: str) -> str:
+    try:
+        path = Path(workdir) / NOTES_FILE
+        if path.is_symlink() or not path.is_file():
+            return ""
+        return path.read_text(encoding="utf-8", errors="replace")[:MAX_NOTES].strip()
+    except OSError:
+        return ""
+
+
+def handover_note(agent: Agent, model: str, when: str) -> str:
+    """The note for the model that takes over (the owner, 2026-12-12: "ensure notes are taken so when another model takes
+    over it knows where to start from or continue from"). It says which model was stopped, what the working folder
+    holds that is not committed, and the stopped model's own notes when it kept some. Reads only."""
+    changed, notes = _changed_in(agent.workdir), _notes_of(agent.workdir)
+    lines = [f"Handover note from umwayi, {when}.",
+             f"Another model ({model}) began this very task and was stopped when its usage limit was reached. You take over.",
+             "Do not start again. First look at what is already there, then go on from where it stopped."]
+    lines.append("Files in the working folder that are changed or new and not committed (git status --short):\n" + changed
+                 if changed else "The working folder shows no change that is not committed (or it is not a git tree).")
+    lines.append(f"The notes the stopped model kept in {NOTES_FILE}:\n{notes}" if notes else
+                 f"The stopped model kept no notes in {NOTES_FILE}.")
+    return "\n".join(lines)
+
+
+def keep_handover(root, agent: Agent, note: str) -> bool:
+    """The note also goes to the root's state folder, one file an agent, so the owner can read what was handed over."""
+    try:
+        folder = Path(root) / kill.STATE_DIR / HANDOVER_DIR
+        if folder.is_symlink() or (Path(root) / kill.STATE_DIR).is_symlink() or not (Path(root) / kill.STATE_DIR).is_dir():
+            return False
+        folder.mkdir(exist_ok=True)
+        (folder / f"{agent.name}.md").write_text(note + "\n", encoding="utf-8")
+        return True
+    except OSError:
+        return False
+
+
+def _exclude_notes(workdir: str) -> None:
+    """The notes file never shows in `git status` of a task's worktree: one line in the repository's info/exclude."""
+    try:
+        path = muse.exclude_file(workdir)
+        if path is None or path.is_symlink():
+            return
+        line = "/" + NOTES_FILE
+        text = path.read_text(encoding="utf-8") if path.is_file() else ""
+        if line not in text.splitlines():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text + ("" if text.endswith("\n") or not text else "\n") + line + "\n", encoding="utf-8")
+    except OSError:
+        return
+
+
 def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap_uu: str | None = None,
               model: str | None = None, effort: str | None = None, workdir: str | None = None,
               scope_file: str | None = None) -> Result:
@@ -3498,8 +3570,8 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
             problem = None  # an invalid units.yaml is refused (64, one entry) by the run itself
         if problem is not None:
             raise UsageError(f"agent: {problem}. Nothing was started.")
-    def once(a):
-        run = _Run(root, a, prompt, clock, options=options,
+    def once(a, text=None):
+        run = _Run(root, a, prompt if text is None else text, clock, options=options,
                    worktree=None if workdir is None else os.path.basename(a.workdir), scope_file=scope_file)
         return run, run.go()
 
@@ -3508,12 +3580,24 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
     # The owner, 2026-12-12: "have it change across the free multiple models when one is used up". A model that answers
     # that its usage limit is reached is written down for the day, and the run is done again with the next model of the
     # agent's list. Each model is tried at most once in a run. Every gate of a run holds in every one of them.
-    today, lines = str(clock())[:10], []
+    # Notes for the model that takes over (the owner, 2026-12-12). In a task's worktree the working model is asked to keep
+    # its own notes; when a model is stopped, umwayi writes what the folder holds and hands it, with those notes, to the next.
+    today, lines, note = str(clock())[:10], [], ""
+    ask = NOTES_ASK if workdir is not None else ""
+    if ask:
+        _exclude_notes(agent.workdir)
     for _ in range(1 + len(agent.models)):
         using = replace(agent, model=model_now(root, agent, today))
-        run, result = once(using)
+        text = (note + "\n\nThe task:\n\n" if note else "") + prompt + ask
+        if len(text.encode("utf-8")) > MAX_PROMPT_BYTES:
+            text = prompt  # the task itself always fits: it was checked above
+        run, result = once(using, text)
         if not getattr(run, "model_used_up", False):
             return Result(result.code, lines + list(result.lines))
+        note = handover_note(using, using.model, today)
+        if keep_handover(root, agent, note):
+            lines.append(f"Agent {agent.name}: a handover note for the next model is in "
+                         f"{kill.STATE_DIR}/{HANDOVER_DIR}/{agent.name}.md.")
         kept = mark_used_up(root, agent, using.model, today)
         after = model_now(root, agent, today)
         if not kept or after == using.model or _used_up(root).get(agent.name, {}).get(after) == today:

@@ -79,6 +79,8 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import os
+import re
 import shutil
 import signal
 import sys
@@ -710,6 +712,48 @@ def _recorded_planner(ctx, goal):
     return None
 
 
+GUIDES_ENV = "UMWAYI_GUIDES"  # agent names with commas between them, from the project's `guides` (deploy/driver.py)
+
+
+def guides_named(environ=None) -> tuple:
+    """The names of GUIDES_ENV: one to six different agent names, else none."""
+    text = (os.environ if environ is None else environ).get(GUIDES_ENV) or ""
+    names = [n for n in text.split(",") if n]
+    ok = 1 <= len(names) <= 6 and len(set(names)) == len(names) and all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", n) for n in names)
+    return tuple(names) if ok else ()
+
+
+def _guide_turn(ctx, g, environ=None) -> tuple:
+    """(guide, model, effort) for the next goal the loop plans. The owner, 2026-12-12: every helper holds every role, so
+    with a list of guides the name after the last goal's guide plans next. A helper that picks its own model takes none;
+    any other takes the model and effort recorded for a goal that this guide, or a guide of the same helper, planned.
+    With nothing to go by, an agent that is not in agents.yaml, or no list, the last guide stays: nothing is invented."""
+    same = (g["guide"], g["guide_model"], g["guide_effort"])
+    try:
+        names = guides_named(environ)
+        if not names:
+            return same
+        from umwayi import agents, goal as gl
+        listed = {a.name: a for a in agents.load(ctx.root)}
+        start = (names.index(g["guide"]) + 1) % len(names) if g["guide"] in names else 0
+        for name in names[start:] + names[:start]:
+            if name == g["guide"]:
+                return same
+            mine = listed.get(name)
+            if mine is None:
+                continue
+            if mine.platform in gl.OWN_MODEL:
+                return name, "", ""
+            for other in reversed(gs.list_goals(ctx.root)):
+                d = gs.read_goal(ctx.root, other)
+                theirs = listed.get(d.get("guide"))
+                if theirs is not None and theirs.platform == mine.platform:  # also with no model word: the helper's default
+                    return name, d.get("guide_model") or "", d.get("guide_effort") or ""
+        return same
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+        return same
+
+
 def _wants_plan(ctx, goal):
     """The goal record to plan with, or None when no planning run may start now."""
     if _halt(ctx, goal):
@@ -773,7 +817,10 @@ def _keep_ready(ctx, goal, st):
                 code = gl.start(held, again["text"], again["guide"], again["plan_budget_uu"], again.get("guide_model") or "",
                                 again.get("guide_effort") or "")
             else:
-                code = gl.next_goal(held, g["guide"], g["plan_budget_uu"], g["guide_model"], g["guide_effort"])
+                guide, guide_model, guide_effort = _guide_turn(ctx, g)
+                if guide != g["guide"]:
+                    ctx.say(f"Loop: the guide of the next goal is {guide}: the guides of this project take turns.")
+                code = gl.next_goal(held, guide, g["plan_budget_uu"], guide_model, guide_effort)
         except gs.RecordFailed:
             raise
         except UmwayiError as e:

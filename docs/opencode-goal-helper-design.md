@@ -2,8 +2,6 @@
 
 ## Purpose
 
-**Withdrawn for goal roles on 2026-12-12 (the owner): OpenCode takes no heavy task. An OpenCode agent judges on the panel and holds no goal role; `goal approve` refuses it as builder, tester or guide. The run described here (`umwayi agent run` over ACP) stays, and the panel uses it.**
-
 This is the design note of task W9.13: OpenCode as a builder, tester or guide of a goal, through a non-interactive ACP run. Today a goal uses Claude Code and Kiro only (W9-Q8, W9.R23), because `umwayi agent run` refuses an OpenCode agent and only the chat start of task 10.48 exists. **Built 2026-11-22** (the pull request of W9.13), on the owner's accepted recommendations below; the owner's stops 6 and 7 stay open. When this note was written it was docs only. The owner decides the stops at the end before any code is written.
 
 umwayi-os runs by itself with its own supervisor. Nothing in this design needs an outside guide, a person watching the run or a network service of umwayi. The only person is the owner at a real terminal, and only for the stops listed at the end.

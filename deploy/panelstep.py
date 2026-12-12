@@ -349,7 +349,31 @@ def _builder_words(root, name, approved):
     return same_helper
 
 
-def _approve_as_before(root, goal: str, out, builders=()) -> bool:
+def _tester_words(root, name, approved):
+    """(model, effort) to approve `name` as tester with, or None when `name` is not an agent. A helper that picks its
+    own model takes none. Any other takes what the owner last chose for this very tester, else for a tester of the same
+    helper, else no words at all (the helper's own default): the panel never invents a model or an effort."""
+    from umwayi import agents, goal as gl
+    try:
+        mine = agents.find(agents.load(Path(root)), name)
+    except UmwayiError:
+        return None
+    if mine.platform in gl.OWN_MODEL:
+        return ("", "")
+    same_helper = None
+    for _goal, g in reversed(approved):
+        words = (g.get("tester_model") or "", g.get("tester_effort") or "")
+        if g.get("tester") == name:
+            return words
+        try:
+            if same_helper is None and agents.find(agents.load(Path(root)), g.get("tester")).platform == mine.platform:
+                same_helper = words
+        except UmwayiError:
+            continue
+    return same_helper if same_helper is not None else ("", "")
+
+
+def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
     """Approve the plan with the builder, tester, models and task budget of the newest approved goal of the root: what the
     owner chose last. The command asks the rules itself (`panel_approve`) and refuses without their Yes. True when the
     goal is approved afterwards.
@@ -357,7 +381,11 @@ def _approve_as_before(root, goal: str, out, builders=()) -> bool:
     With `builders` (the project's list, the owner's) the builder takes turns: the name after the last approved goal's
     builder is tried first, then the next, until one approval goes through. `goal approve` itself still decides: a
     builder whose checks do not pass, whose timeout is too short or who is the goal's guide or tester is refused there
-    and the next name is tried. The tester and the budget stay those of the newest approved goal."""
+    and the next name is tried. The tester and the budget stay those of the newest approved goal.
+
+    With `testers` (the owner, 2026-12-12: every helper holds every role) the tester takes turns in the same way: for
+    each builder the name after the last approved goal's tester is tried first, without the builder and the goal's
+    guide, and the last tester is the fall back."""
     from umwayi import goal as gl
     from umwayi import goalstate as gs
     try:
@@ -378,18 +406,28 @@ def _approve_as_before(root, goal: str, out, builders=()) -> bool:
             tries = [(b, w) for b, w in tries if w is not None]
         else:
             tries = [(g["builder"], (tasks[0]["packet"].get("model") or None, tasks[0]["packet"].get("effort") or None))]
+        last = (g["tester"], (g.get("tester_model") or "", g.get("tester_effort") or ""))
         for builder, (builder_model, builder_effort) in tries:
-            ctx = _panel_ctx(root, (lambda *a: None) if builders else out, "panel_approve")
-            code = gl.dispatch(ctx, _Args(goal_command="approve", goal=goal, builder=builder, tester=g["tester"],
-                                          model=builder_model, effort=builder_effort, task_budget_uu=task_uu,
-                                          goal_budget_uu=task_uu * count + int(mine["plan_budget_uu"]),
-                                          budget=(), keep=None, tester_model=g.get("tester_model") or "",
-                                          tester_effort=g.get("tester_effort") or "", plan_hours=None, wait_hours=None,
-                                          accept_proposed=None))
-            if code == 0 and bool(gs.read_goal(Path(root), goal).get("approved")):
-                if builders:
-                    out(f"Panel: the builder of goal {goal} is {builder}: the builders of this project take turns.")
-                return True
+            turn = [(t, _tester_words(root, t, approved)) for t in next_builders(testers, g["tester"], (builder, mine.get("guide")))]
+            turn = [(t, w) for t, w in turn if w is not None][:1]  # the next tester, then the last one as the fall back
+            for tester, (tester_model, tester_effort) in turn + ([last] if last[0] != builder and last not in turn else []):
+                quiet = bool(builders) or bool(testers)
+                ctx = _panel_ctx(root, (lambda *a: None) if quiet else out, "panel_approve")
+                code = gl.dispatch(ctx, _Args(goal_command="approve", goal=goal, builder=builder, tester=tester,
+                                              model=builder_model, effort=builder_effort, task_budget_uu=task_uu,
+                                              goal_budget_uu=task_uu * count + int(mine["plan_budget_uu"]),
+                                              budget=(), keep=None, tester_model=tester_model,
+                                              tester_effort=tester_effort, plan_hours=None, wait_hours=None,
+                                              accept_proposed=None))
+                if code == 0 and bool(gs.read_goal(Path(root), goal).get("approved")):
+                    if builders:
+                        out(f"Panel: the builder of goal {goal} is {builder}: the builders of this project take turns.")
+                    if testers:
+                        out(f"Panel: the tester of goal {goal} is {tester}: the testers of this project take turns.")
+                    return True
+                if testers:
+                    out(f"Panel: {tester} could not be the tester of goal {goal} with the builder {builder} (the approval "
+                        "was refused). The next one is tried.")
             if builders:
                 out(f"Panel: {builder} could not be the builder of goal {goal} (the approval was refused). The next builder is tried.")
         return False
@@ -404,7 +442,7 @@ class _Args:
 
 def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None, post=None,
          seed=None, shadow_file=None, auto=False, approve=_approve_as_before, needed=panel.SHADOW_NEEDED,
-         builders=()) -> str:
+         builders=(), testers=()) -> str:
     """The judges' vote on a goal's plan: `approve`, `refuse`, or `owner`. With `shadow_file` the vote is one pending
     shadow row. It approves nothing itself unless `auto`: then two accepts approve the plan with no terminal when the
     plan names no file of the never list, shadow mode has 20 matching plan rows, and the owner's rules answer Yes to
@@ -435,7 +473,8 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
             out(f"Panel: both judges accept the plan of goal {goal}. Shadow mode has too few matching plan rows, so it "
                 "waits for the owner.")
             return "approve"
-        elif (approve(root, goal, out, builders=tuple(builders)) if builders else approve(root, goal, out)):
+        elif (approve(root, goal, out, **({"builders": tuple(builders)} if builders else {}),
+                      **({"testers": tuple(testers)} if testers else {}))):
             out(f"Panel: both judges accept the plan of goal {goal}, and it is approved with the roles and budget of the "
                 "last approved goal.")
             return "approved"

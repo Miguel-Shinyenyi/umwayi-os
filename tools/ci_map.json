@@ -297,6 +297,7 @@
   "tests/test_logbook_crash.py": [],
   "tests/test_logbook_integration.py": [],
   "tests/test_logo.py": [".github", "ui", "ui/dist"],
+  "tests/test_loop_guide_turn.py": ["umwayi.json"],
   "tests/test_loop_ready_draft.py": ["umwayi.json"],
   "tests/test_loop_repair_first.py": ["umwayi.json"],
   "tests/test_memory.py": [],

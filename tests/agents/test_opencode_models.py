@@ -16,6 +16,11 @@ from tests.agents.test_agents_opencode_run import RunCase
 A, B, C = "ollama/m", "ollama/second", "ollama/third"
 
 
+def replace_workdir(agent, folder):
+    import dataclasses
+    return dataclasses.replace(agent, workdir=str(folder))
+
+
 class TheErrorTests(unittest.TestCase):
     def test_only_a_usage_limit_error_counts_as_used_up(self):
         yes = ({"error": {"code": -32603, "message": "Free usage limit reached. Connect a provider."}},
@@ -67,10 +72,43 @@ class TheFileAndTheTurnTests(RunCase):
         self.assertIn("UMWAYI-VERDICT n {}", r.stdout)
         self.assertEqual(list(self.used_up()["o"]), [A])
         self.assertEqual(len(self.prompts()), 2)               # one refused by the limit, one answered
+        first, second = (q["params"]["prompt"][0]["text"] for q in self.prompts())
+        self.assertEqual(first, "Vote.")
+        # the owner, 2026-12-12: the model that takes over is told where to continue from
+        self.assertIn("Handover note from umwayi", second)
+        self.assertIn(f"Another model ({A}) began this very task", second)
+        self.assertTrue(second.endswith("The task:\n\nVote."))
+        kept = (self.root / kill.STATE_DIR / agents.HANDOVER_DIR / "o.md").read_text(encoding="utf-8")
+        self.assertIn(f"Another model ({A})", kept)
+        self.assertIn("a handover note for the next model is in", r.stdout)
         r = self.run_run("Vote.", acp_spec={"limit_models": [A], "turns": [[{"chunk": "second run"}]]})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("is used up", r.stdout)                # the next run starts on the second model at once
         self.assert_agent_gone()
+
+    def test_the_handover_note_names_what_is_changed_and_the_notes_the_stopped_model_kept(self):
+        import subprocess
+        work = self.tmp / "tree"
+        work.mkdir()
+        for args in (["init", "-q"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"]):
+            subprocess.run(["git", "-C", str(work), *args], check=True, capture_output=True)
+        (work / "a.py").write_text("x = 1\n", encoding="utf-8")
+        agent = agents.Agent("o", "opencode", "opencode", "acp", str(work), provider="ollama", model=A, models=(B,))
+        note = agents.handover_note(agent, A, "2026-12-12")
+        self.assertIn("?? a.py", note)
+        self.assertIn("kept no notes", note)
+        (work / agents.NOTES_FILE).write_text("Done: the parser. Next: its test.\n", encoding="utf-8")
+        agents._exclude_notes(str(work))
+        note = agents.handover_note(agent, A, "2026-12-12")
+        self.assertIn("Done: the parser. Next: its test.", note)
+        self.assertNotIn(agents.NOTES_FILE + "\n??", note)
+        self.assertNotIn("?? " + agents.NOTES_FILE, note)   # the notes file is kept out of git
+        agents._exclude_notes(str(work))                     # a second call adds no second line
+        exclude = (work / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+        self.assertEqual(exclude.count("/" + agents.NOTES_FILE), 1)
+        plain = self.tmp / "plain"
+        plain.mkdir()
+        self.assertIn("no change that is not committed", agents.handover_note(replace_workdir(agent, plain), A, "2026-12-12"))
 
     def test_when_every_model_is_used_up_the_run_fails_once_for_each_and_says_so(self):
         self.models(B)

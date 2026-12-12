@@ -203,11 +203,9 @@ class BuilderTurnTests(Case):
     def test_each_approval_takes_the_next_builder_and_the_words_the_owner_chose_for_that_helper(self):
         self.g_approved()  # the owner's own approval: claude-build, sonnet, high
         turns = ("claude-build", "oc-build", "claude-build2")
-        # the owner, 2026-12-12: OpenCode only judges, so its turn as builder is refused by `goal approve` and passed on
+        self.assertEqual(self.approve(turns), (True, "oc-build", "ollama/m", ""))  # OpenCode runs its own model, no effort
         self.assertEqual(self.approve(turns), (True, "claude-build2", "sonnet", "high"))  # what the owner chose for that helper
-        self.assertTrue(any("oc-build could not be the builder" in line for line in self.said))
         self.assertEqual(self.approve(turns), (True, "claude-build", "sonnet", "high"))
-        self.assertEqual(self.approve(turns), (True, "claude-build2", "sonnet", "high"))
         self.assertEqual(sum("take turns" in line for line in self.said), 3)
 
     def test_a_builder_goal_approve_refuses_is_passed_and_the_next_one_builds(self):
@@ -221,12 +219,33 @@ class BuilderTurnTests(Case):
         self.assertEqual(self.approve(("claude-guide", "kiro-test"))[0], False)  # the goal's guide and the tester: nobody is left
         self.assertEqual(self.approve(())[:2], (True, "claude-build"))  # no list: as before
 
+    def approve_with(self, builders, testers):
+        goal = self.g_start()
+        ok = panelstep._approve_as_before(str(self.root), goal, self.said.append, builders=builders, testers=testers)
+        g = gs.read_goal(self.root, goal)
+        return ok, g.get("builder"), g.get("tester")
+
+    def test_the_testers_take_turns_too_and_never_test_their_own_build(self):
+        # the owner, 2026-12-12: all three helpers hold every role; before this the tester of the last goal tested every task
+        self.g_approved()  # the owner's own approval: claude-build builds, kiro-test tests
+        testers = ("kiro-test", "oc-build", "claude-build2")
+        self.assertEqual(self.approve_with((), testers), (True, "claude-build", "oc-build"))  # OpenCode tests, with no model
+        self.assertEqual(self.approve_with((), testers), (True, "claude-build", "claude-build2"))
+        self.assertTrue(any("the testers of this project take turns" in line for line in self.said))
+        # both lists: the builder's turn is taken first, and the tester is never the builder
+        ok, builder, tester = self.approve_with(("claude-build", "oc-build"), ("oc-build", "kiro-test"))
+        self.assertEqual((ok, builder), (True, "oc-build"))
+        self.assertNotEqual(tester, builder)
+        # a tester that is not an agent is passed over and the last tester stays
+        ok, _builder, tester = self.approve_with((), ("no-such-agent",))
+        self.assertEqual((ok, tester is not None and tester != "no-such-agent"), (True, True))
+
     def test_the_panel_step_passes_the_projects_builders_on(self):
         self.g_approved()
         goal = self.g_start()
         what = panelstep.plan(str(self.root), goal, "claude-guide", NAMES, run=self.judge, seed=SEED, shadow_file=self.shadow,
-                              auto=True, out=self.said.append, needed=0, builders=("claude-build", "claude-build2"))
-        self.assertEqual((what, gs.read_goal(self.root, goal)["builder"]), ("approved", "claude-build2"))
+                              auto=True, out=self.said.append, needed=0, builders=("claude-build", "oc-build"))
+        self.assertEqual((what, gs.read_goal(self.root, goal)["builder"]), ("approved", "oc-build"))
 
 
 class AnswerStepTests(Case):
