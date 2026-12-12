@@ -165,6 +165,8 @@ def _owner(ctx, panel=None):
 def _panel_yes(ctx, action) -> bool:
     """True only for an exact Yes of the rules to the panel's action, no autonomy on it, and its logbook entry written."""
     import json
+    if kill.stopped(kill.state(ctx.root)):  # the rules gate only records the switch; here it stops the panel
+        return False
     try:
         decision, logged = rules.check_and_log(json.dumps(action), ctx.root / "rules.yaml", ctx.root, ctx.when,
                                                kill_state=kill.state(ctx.root))

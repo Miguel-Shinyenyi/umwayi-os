@@ -809,9 +809,31 @@ QUEUE_ANSWER_REFUSED = ("refused: not the owner's terminal (standard input and o
                         "Allowed next: run umwayi queue answer again at your terminal.")
 
 
+QUEUE_ANSWER_RULE = ("Or, to let a caller with no terminal answer: add a Yes rule for action type queue_answer to rules.yaml "
+                     "(the owner's file). A helper is still refused by the No rules of its own gate.")
+
+
 def _owner_terminal() -> bool:
     from umwayi import goal  # late: the queue commands load nothing of the goal code unless they need it
     return goal._is_terminal()
+
+
+def _queue_answer_rule(root: Path, row_id: str, when: str) -> bool:
+    """Owner, 2026-12-12: a caller with no terminal (the outside builder the owner works with) may answer a queue row
+    when, and only when, the owner's rules say Yes to the action type `queue_answer`. True only for an exact Yes with no
+    autonomy on it (the type is in rules.NEVER_AUTONOMY) and its logbook entry written; the kill switch, a missing or
+    malformed rules file, an Ask and a No all leave the refusal as it was. The action holds the row id, never the answer
+    text. A helper that umwayi starts never gets here: the W78 No rules of its gate refuse the command itself."""
+    if not isinstance(row_id, str) or not re.fullmatch(r"Q-\d{4,}", row_id):
+        return False
+    if kill.state(root) != kill.OFF:  # on, or unreadable: nothing is answered without the owner's terminal
+        return False
+    try:
+        decision, logged = rules.check_and_log(json.dumps({"type": "queue_answer", "row": row_id}), root / "rules.yaml", root,
+                                               when, kill_state=kill.state(root))
+    except (UmwayiError, OSError):
+        return False
+    return decision.answer == rules.YES and decision.autonomy is None and logged is True
 
 
 def _cmd_stories(args, out) -> int:
@@ -859,8 +881,9 @@ def _cmd_queue(args, out) -> int:
         out.write(f"{'Added' if added else 'Already open, nothing added:'} {row.id} ({row.kind}): {row.title}\n")
     elif cmd == "answer":
         if not _owner_terminal():
-            out.write(f"{QUEUE_ANSWER_ASK}\n{QUEUE_ANSWER_REFUSED}\nNothing was changed.\n")
-            return 3
+            if not _queue_answer_rule(root, args.id, when):
+                out.write(f"{QUEUE_ANSWER_ASK}\n{QUEUE_ANSWER_REFUSED}\n{QUEUE_ANSWER_RULE}\nNothing was changed.\n")
+                return 3
         row = taskqueue.answer(root, args.id, args.answer, when, revisit_if=args.revisit_if)
         out.write(f"Answered {row.id} on {row.answered}\n")
     elif cmd == "close":
