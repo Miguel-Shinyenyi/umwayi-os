@@ -71,7 +71,13 @@ umwayi goal fix G-0007 T-02 --run
 `goal loop` asks for the next plan before the approved work runs out (step 9, `_keep_ready` in `umwayi/goalloop.py`). It runs [`goal next`](#the-commands-built-w98) and never approves the plan.
 
 - **When:** fewer than two approved tasks are `queued` and no plan waits for approval. The count covers every approved goal that is not stopped. A goal with a failed or stopped task counts none. The loop looks after a task run, while it waits for a merge, and in the pass that finds every task merged, before it ends.
-- **Once:** one run of the loop calls `goal next` at most once, whatever the result. A restarted loop may call it again.
+- **Once:** one run of the loop calls `goal next` at most once, whatever the result. A restarted loop may call it again. The one exception is a row the guide finds already done (below): the next row is then planned in the same run, at most three planning runs in all.
+- **Which row** (`_next_row` in `umwayi/goal.py`, the owner 2026-12-12: no duplicate work). The open task rows are looked at oldest first, and for each one the goals already planned from it:
+  - A goal of the row is merged, or its guide answered that the work is already done: the row is closed through the queue writer with the goal as the reason, and the next row is looked at.
+  - A goal of the row waits for approval, is approved or runs: the row is in work and is passed over.
+  - Two goals of the row were refused or stopped: the row is passed over, one line says so, and it stays open for you. It is never planned a third time by itself.
+- **Already done.** The planning prompt tells the guide to first find out whether the repository already does what the text asks. When it does, the guide prints `UMWAYI-PLAN <nonce> {"covered": true}` and plans nothing. The goal is recorded as refused with the word `covered`, nothing is built, and the row is closed at the next look. Only exactly `{"covered": true}` counts.
+- **What the guide is given:** the row's id, its title and what the row says in its recommendation column, not only the title.
 - **Not at all:** with the kill switch on, the goal stopped, a task that needs you, a failed or stopped task that ends the loop, or a held run lock.
 - **Guide and budget:** the guide, its model and effort and the plan budget recorded for the goal of the loop. `loop all` takes them from the newest approved goal that is not stopped, and calls nothing when there is none.
 - **A plan:** the lines of `goal next` are printed when the planning run ends, then `Loop: the plan of goal G-0008 waits for your approval. The loop does not approve it.`

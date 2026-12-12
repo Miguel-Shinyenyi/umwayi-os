@@ -111,6 +111,7 @@ def _drain_signal():
     finally:
         signal.signal(sig, old)
 MIN_QUEUED = 2  # G-0134: with fewer approved tasks waiting to be built, the loop asks for one plan
+MAX_COVERED = 3  # planning runs in one loop run when the guide keeps finding its queue task already done
 _NO_ROW = "queue.md has no open task row"  # how `goal next` starts its refusal when there is nothing to plan
 MAX_WAITING = 1  # G-0132: the most finished, unpublished tasks beside which a new task still starts
 RESTART = 75  # G-0135: main moved, so the loop must be run again to use the new code
@@ -759,31 +760,44 @@ def _keep_ready(ctx, goal, st):
         st.note(ctx, "Loop: no plan was made, a record could not be read.")
         return
     st.planned = True
-    said, warned = [], []
-    held = dataclasses.replace(ctx, now=ctx.env().now(), out=said.append, err=warned.append)
-    again = _refused_to_retry(ctx)
+    for _try in range(MAX_COVERED):  # a row the guide finds already done is closed, and the next row is planned at once
+        said, warned = [], []
+        held = dataclasses.replace(ctx, now=ctx.env().now(), out=said.append, err=warned.append)
+        again = _refused_to_retry(ctx)
+        try:
+            if again is not None:  # Q-0104: the same text once more, now that a rule answers Yes to what was asked
+                ctx.say("Loop: a plan was refused on an Ask me first that a rule now answers with Yes. The same goal is "
+                        "planned once more.")
+                code = gl.start(held, again["text"], again["guide"], again["plan_budget_uu"], again.get("guide_model") or "",
+                                again.get("guide_effort") or "")
+            else:
+                code = gl.next_goal(held, g["guide"], g["plan_budget_uu"], g["guide_model"], g["guide_effort"])
+        except gs.RecordFailed:
+            raise
+        except UmwayiError as e:
+            if not str(e).startswith(_NO_ROW):
+                ctx.warn(f"Loop: no plan was made. {e}")
+            return
+        new = [name for name in gs.list_goals(ctx.root) if name not in before]
+        if code != OK:
+            if new and _is_covered(ctx, new[-1]):
+                ctx.say(f"Loop: the guide of goal {new[-1]} found its queue task already done. Nothing is built for it.")
+                before = set(gs.list_goals(ctx.root))
+                continue
+            ctx.warn(f"Loop: no plan was made. {(warned or said or ['goal next refused.'])[-1]}")
+            return
+        ctx.say(*said)
+        ctx.warn(*warned)
+        what = f"the plan of goal {new[-1]}" if new else "a new plan"
+        ctx.say(f"Loop: {what} waits for your approval. The loop does not approve it.")
+        return
+
+
+def _is_covered(ctx, goal):
     try:
-        if again is not None:  # Q-0104: the same text once more, now that a rule answers Yes to what was asked
-            ctx.say("Loop: a plan was refused on an Ask me first that a rule now answers with Yes. The same goal is "
-                    "planned once more.")
-            code = gl.start(held, again["text"], again["guide"], again["plan_budget_uu"], again.get("guide_model") or "",
-                            again.get("guide_effort") or "")
-        else:
-            code = gl.next_goal(held, g["guide"], g["plan_budget_uu"], g["guide_model"], g["guide_effort"])
-    except gs.RecordFailed:
-        raise
-    except UmwayiError as e:
-        if not str(e).startswith(_NO_ROW):
-            ctx.warn(f"Loop: no plan was made. {e}")
-        return
-    if code != OK:
-        ctx.warn(f"Loop: no plan was made. {(warned or said or ['goal next refused.'])[-1]}")
-        return
-    ctx.say(*said)
-    ctx.warn(*warned)
-    new = [name for name in gs.list_goals(ctx.root) if name not in before]
-    what = f"the plan of goal {new[-1]}" if new else "a new plan"
-    ctx.say(f"Loop: {what} waits for your approval. The loop does not approve it.")
+        return gs.read_goal(ctx.root, goal)["refused"] == gp.COVERED
+    except UmwayiError:
+        return False
 
 
 def _may_start(ctx, goal, st):

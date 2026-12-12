@@ -379,6 +379,74 @@ GIT_ENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com"
                GIT_COMMITTER_EMAIL="t@example.com", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
 
 
+class GoesOnTests(Case):
+    """The owner, 2026-12-12: the work goes on by itself while the queue has tasks, and a refused plan never ends it."""
+
+    def setUp(self):
+        super().setUp()
+        from deploy import shadow as sh
+        table = {"a": "claude-code", "b": "muse", "c": "opencode"}
+        ok = mock.patch.object(sh, "platforms_of", lambda root, names: [table.get(n) for n in names])
+        ok.start()
+        self.addCleanup(ok.stop)
+
+    def test_a_plan_the_acting_panel_refuses_is_stopped_so_the_loop_can_plan_again(self):
+        stops = []
+
+        def go(project, verdict):
+            d = self.driver(project, goal_stop=lambda root, goal: stops.append(goal) or True)
+            self.home.mkdir(parents=True, exist_ok=True)
+            (self.home / driver.SHADOW_FILE).unlink(missing_ok=True)  # each call votes anew
+            state = rootstate.RootState(False, 0, (), {}, ("G-0007",), {})
+            from umwayi import goalstate as gs
+            with mock.patch.object(rootstate, "read", return_value=state), \
+                    mock.patch.object(gs, "read_goal", return_value={"guide": "a", "builder": "b"}):
+                return d.vote_waiting(plan=lambda *a, **kw: verdict, answer=lambda *a, **kw: None)
+
+        acts = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_approves=True)
+        self.assertEqual(go(dataclasses.replace(acts, panel_approves=False), "refuse"), 1)
+        self.assertEqual(stops, [])  # a panel that only votes stops nothing
+        for verdict in ("approve", "approved", "owner"):
+            go(acts, verdict)
+        self.assertEqual(stops, [])  # only a refusal stops the goal; a plan for the owner still waits for the owner
+        go(acts, "refuse")
+        self.assertEqual(stops, ["G-0007"])
+        self.assertTrue(any("the panel refused the plan of goal G-0007, so the goal was stopped" in line for line in self.out))
+
+    def many(self, results, marks, slices=5, stop=False, cap=False):
+        d = self.driver()
+        results, marks = list(results), list(marks)
+        ran = []
+        d.run = lambda: ran.append(1) or results.pop(0)
+        d.mark = lambda: marks.pop(0)
+        d.stop_asked = lambda: stop
+        d.over_cap = lambda: cap
+        return d.run_many(slices), len(ran)
+
+    def test_slices_follow_each_other_while_each_one_moves_something(self):
+        ended = driver.Result(0, "loop_ended", 0, 0)
+        asked = driver.Result(3, "loop_asked", 3, 0)
+        result, ran = self.many([asked, ended, ended], ["m0", "m1", "m2", "m2"])
+        self.assertEqual((result, ran), (ended, 3))  # the third slice moved nothing: no fourth
+        self.assertTrue(any("the last slice moved nothing" in line for line in self.out))
+        self.assertTrue(any("slice 2 of at most 5 starts" in line for line in self.out))
+
+    def test_no_further_slice_at_the_limit_on_a_gate_on_the_stop_flag_on_the_cap_or_with_an_unreadable_root(self):
+        ended = driver.Result(0, "loop_ended", 0, 0)
+        self.assertEqual(self.many([ended, ended, ended], ["a", "b", "c", "d"], slices=2)[1], 2)
+        for word in ("not_enabled", "stop_flag", "deadline_passed", "daily_cap", "repo_not_public", "kill"):
+            self.assertEqual(self.many([driver.Result(3, word), ended], ["a", "b"])[1], 1, word)
+        self.assertEqual(self.many([ended, ended], ["a", "b"], stop=True)[1], 1)
+        self.assertEqual(self.many([ended, ended], ["a", "b"], cap=True)[1], 1)
+        self.assertEqual(self.many([ended, ended], ["a", None])[1], 1)
+
+    def test_the_command_line_takes_slices_and_one_slice_is_the_run_as_before(self):
+        said = []
+        self.assertEqual(driver.main(["run", "self", "--slices", "0"], out=said.append), 64)
+        self.assertEqual(driver.main(["run", "self", "--slices", str(driver.MAX_SLICES + 1)], out=said.append), 64)
+        self.assertIn(f"usage: --slices is a whole number from 1 to {driver.MAX_SLICES}", said)
+
+
 class MergedRecordTests(Case):
     """Q-0238: at slice start a task in review whose pull request is merged on GitHub is recorded as merged."""
 
@@ -455,6 +523,22 @@ class RootCareTests(Case):
         self.assertEqual((self.root / "a.txt").read_text(encoding="utf-8"), "changed")
         self.assertEqual(len(self.lines()), 1, self.out)
         self.assertIn("not committed", self.lines()[0])
+
+    def test_a_new_credit_reading_alone_does_not_hold_the_root_on_an_old_main(self):
+        (self.origin / "credits.yaml").write_text("reading: 1000\n", encoding="utf-8")
+        self.git(self.origin, "add", "credits.yaml")
+        self.git(self.origin, "commit", "--quiet", "-m", "reading")
+        self.assertTrue(self.d.care_root())  # clean: the root now has main's reading
+        third = self.commit(self.origin, "c.txt")
+        (self.root / "credits.yaml").write_text("reading: 2000\n", encoding="utf-8")  # the owner's new reading
+        self.assertTrue(self.d.care_root())
+        self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), third)
+        self.assertEqual((self.root / "credits.yaml").read_text(encoding="utf-8"), "reading: 2000\n")
+        self.assertEqual(self.lines(), [])
+        (self.root / "a.txt").write_text("changed", encoding="utf-8")  # any other change still holds it
+        self.commit(self.origin, "d.txt")
+        self.assertFalse(self.d.care_root())
+        self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), third)
 
     def test_a_root_whose_history_diverged_is_left_as_it_was_and_one_line_says_why(self):
         mine = self.commit(self.root, "mine.txt")
@@ -556,6 +640,26 @@ class StaleGoalTests(Case):
         self.event("2026-11-27", "G-0002")  # exactly 14 days ago
         self.assertEqual(self.stale().stop_stale(), ["G-0001", "G-0002"])
         self.assertEqual(self.stops, ["G-0001", "G-0002"])
+
+    def test_an_old_plan_that_was_never_approved_is_stopped_once_a_later_goal_was_approved(self):
+        """Seen 2026-12-12: about thirty plans from G-0004 on still waited, and the panel votes on each plan that waits."""
+        from umwayi import goalstate as gs
+        approved = {"G-0001": False, "G-0002": False, "G-0003": True, "G-0004": False}
+        state = rootstate.RootState(False, 0, (), {}, ("G-0001", "G-0002", "G-0004"), {})
+        with mock.patch.object(rootstate, "read", lambda root, day: state), \
+                mock.patch.object(gs, "list_goals", lambda root: sorted(approved)), \
+                mock.patch.object(gs, "read_goal", lambda root, name: {"approved": approved[name]}):
+            d = self.stale()
+            self.assertEqual(d.old_plans(), ["G-0001", "G-0002"])  # G-0004 is newer than the newest approved goal
+            self.assertEqual(d.stop_old_plans(), ["G-0001", "G-0002"])
+        self.assertEqual(self.stops, ["G-0001", "G-0002"])
+        self.assertEqual(sum("Old plan stop of project" in e.added for e in self.entries()), 2)
+        self.assertTrue(any("2 old plan(s) that were never approved were stopped" in line for line in self.out))
+        approved["G-0003"] = False
+        with mock.patch.object(rootstate, "read", lambda root, day: state), \
+                mock.patch.object(gs, "list_goals", lambda root: sorted(approved)), \
+                mock.patch.object(gs, "read_goal", lambda root, name: {"approved": approved[name]}):
+            self.assertEqual(self.stale().stop_old_plans(), [])  # no goal was approved: every plan may still be the one
 
     def test_the_default_stop_is_umwayis_own_goal_stop_and_nothing_else(self):
         with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"", b"")) as run:

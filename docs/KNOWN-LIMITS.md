@@ -2656,10 +2656,11 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 
 ### 398. The plan the loop asks for can repeat a queue row and can leave an empty goal
 
-- `goal next` leaves its queue row open. After you approve the plan, a restarted loop can plan the same oldest row again.
-  Close the row when you approve its plan.
-- A daily budget refusal comes after `goal next` made the goal. An empty goal and its queue row stay, one for each run of
-  the loop that is refused this way.
+- Since 2026-12-12 `goal next` passes over a row whose goal waits, is approved or runs, and closes a row whose goal is
+  merged. What stays: the already done answer is the guide's judgment. A guide that is wrong closes a row whose work is
+  not done; the closed row and the goal that closed it are in the logbook.
+- A daily budget refusal comes after `goal next` made the goal. An empty goal and its queue row stay. After two goals
+  of one row that were refused or stopped, the row is passed over and waits for you.
 - The lines of the planning run are printed when it ends, so the loop says nothing while the guide plans.
 - `loop all` takes the guide and plan budget of the newest approved goal that is not stopped.
 

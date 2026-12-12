@@ -58,6 +58,10 @@ RESTART_MARK = "Start it with: umwayi goal loop"  # the line `goal loop` prints 
 KEPT_LINES = 200
 STALE_DAYS = 14  # a goal with a stopped or failed task and no logbook event for this long is stale
 MAX_STOPS = 20  # goals stopped in one slice
+READING_FILE = "credits.yaml"  # the one tracked file the owner changes in the root between slices
+MAX_SLICES = 24  # `run --slices N`: slices one after another in one call
+ENDED = ("loop_ended", "loop_asked", "loop_failed", "cut")  # how a slice ends when a further one may follow
+MAX_OLD_PLANS = 40  # old plans that were never approved, stopped in one slice
 _GOAL_ID = re.compile(r"(?<![\w-])(G-\d{4,})(?!\d)")
 
 
@@ -157,9 +161,12 @@ class Driver:
             if status.returncode != 0:
                 self.out(f"Project {self.p.id}: the root was not fast forwarded: its state could not be read.")
                 return False
-            if status.stdout.strip():
+            changed = [line for line in status.stdout.splitlines() if line.strip()]
+            if any(line != f" M {READING_FILE}" for line in changed):
                 self.out(f"Project {self.p.id}: the root was not fast forwarded: it has changes that are not committed.")
                 return False
+            # a new credit reading alone (the owner writes it every two days) no longer holds the root on an old main:
+            # a fast-forward-only merge keeps the changed file, and git refuses by itself when main changed it too.
             if git("fetch", "--quiet", "origin", "main").returncode != 0:
                 self.out(f"Project {self.p.id}: the root was not fast forwarded: main could not be fetched.")
                 return False
@@ -170,6 +177,53 @@ class Driver:
         except Exception:  # noqa: BLE001  caring for the root never stops a slice
             self.out(f"Project {self.p.id}: the root was not fast forwarded: a git call failed.")
             return False
+
+    # ---- old plans (they only ever stop a goal, with the same `goal stop` as the stale goals below)
+
+    def old_plans(self) -> list:
+        """Goals whose plan still waits for approval although a goal with a higher number was approved since, in id
+        order. The owner, or the panel, chose later work; such a plan is rarely the one to build, and the panel would
+        still vote on it, and a plan that waits keeps the loop from planning anything else."""
+        from umwayi import goalstate as gs
+        plans = rootstate.read(self.root, self.today()).plans
+        if not plans:
+            return []
+        number = lambda name: int(name.split("-", 1)[1])  # noqa: E731
+        newest = -1
+        for name in gs.list_goals(self.root):
+            try:
+                if gs.read_goal(self.root, name).get("approved"):
+                    newest = max(newest, number(name))
+            except Exception:  # noqa: BLE001
+                continue
+        return sorted((g for g in plans if number(g) < newest), key=number)
+
+    def stop_old_plans(self) -> list:
+        """Before the loop: stop at most MAX_OLD_PLANS old plans (`old_plans`) with umwayi's own `goal stop`, one logbook entry
+        each. A stop only makes things safer; the goal text stays, and the owner can start it again. An error is one
+        printed line and never keeps the slice from starting. Returns the ids that were stopped."""
+        stopped = []
+        try:
+            for goal in self.old_plans()[:MAX_OLD_PLANS]:
+                try:
+                    if not self.goal_stop(str(self.root), goal):
+                        continue
+                except Exception:  # noqa: BLE001
+                    continue
+                stopped.append(goal)
+                try:
+                    logbook.append(self.root, logbook.Entry(
+                        self.today(), "umwayi deploy", f"Old plan stop of project {self.p.id}: goal {goal} was stopped",
+                        "its plan still waited for approval and a goal with a higher number was approved since; "
+                        "it was stopped with umwayi goal stop",
+                        "Nothing else was changed by this entry."))
+                except Exception:  # noqa: BLE001
+                    pass
+        except Exception:  # noqa: BLE001
+            self.out(f"Project {self.p.id}: old plans could not be looked for.")
+        if stopped:
+            self.out(f"Project {self.p.id}: {len(stopped)} old plan(s) that were never approved were stopped: {', '.join(stopped)}.")
+        return stopped
 
     # ---- stale goals
 
@@ -347,6 +401,7 @@ class Driver:
         self.care_root()
         self.record_merged()
         self.care_goals()
+        self.stop_old_plans()
         self.log_helpers()
         before = rootstate.read(self.root, self.today())
         result = self.slice()
@@ -354,6 +409,38 @@ class Driver:
         self.judge_new()
         self.merge_judged()
         self.vote_waiting()
+        return result
+
+    def mark(self):
+        """What a slice can change, as one value: the goals, each task's state, the plans that wait and the open task
+        rows. Two equal marks mean the slice between them moved nothing. None when it cannot be read."""
+        try:
+            from umwayi import goalstate as gs, taskqueue
+            state = rootstate.read(self.root, self.today())
+            return (tuple(gs.list_goals(self.root)), tuple(sorted((state.tasks or {}).items())), tuple(state.plans or ()),
+                    tuple(r.id for r in taskqueue.list_rows(self.root, status="open", kind="task")))
+        except Exception:  # noqa: BLE001
+            return None
+
+    def run_many(self, slices: int) -> Result:
+        """`run --slices N`: up to N slices one after another, so the work goes on while the queue has tasks (the owner,
+        2026-12-12). Each slice is a whole `run`, with every gate of one. The next one starts only when the last one
+        moved something (`mark`), the stop flag is not set and the day's cap is not reached; so a root where nothing
+        can move ends after one slice, and never spins."""
+        before = self.mark()
+        result = self.run()
+        for n in range(2, slices + 1):
+            if result.reason not in ENDED:
+                break
+            after = self.mark()
+            if after is None or after == before:
+                self.out(f"Project {self.p.id}: the last slice moved nothing. No further slice is started.")
+                break
+            if self.stop_asked() or self.over_cap():
+                self.out(f"Project {self.p.id}: the stop flag is set or the day's cap is reached. No further slice is started.")
+                break
+            self.out(f"Project {self.p.id}: slice {n} of at most {slices} starts.")
+            before, result = after, self.run()
         return result
 
     def log_helpers(self) -> bool:
@@ -400,8 +487,10 @@ class Driver:
                 guide = gs.read_goal(self.root, goal).get("guide")
                 if done >= MAX_JUDGED or f"plan:{goal}" in voted or not self.seated(guide):
                     continue
-                (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw)
+                what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw)
                 done += 1
+                if auto and what == "refuse":
+                    self.stop_refused_plan(goal)
             for (goal, task), st in sorted((state.tasks or {}).items()):
                 builder = gs.read_goal(self.root, goal).get("builder") if st == "needs owner" else None
                 if st != "needs owner" or done >= MAX_JUDGED or f"answer:{goal}:{task}" in voted or not self.seated(builder):
@@ -411,6 +500,25 @@ class Driver:
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel could not vote on what waits.")
         return done
+
+    def stop_refused_plan(self, goal) -> bool:
+        """A plan both judges refuse, when the panel acts: the goal is stopped with umwayi's own `goal stop`. A plan that
+        waits keeps the loop from planning anything else, so a refused one would end all new work. Its queue row stays
+        open and is planned again, at most `goal.MAX_ROW_PLANS` times. A stop only makes things safer."""
+        try:
+            if not self.goal_stop(str(self.root), goal):
+                return False
+        except Exception:  # noqa: BLE001
+            return False
+        self.out(f"Project {self.p.id}: the panel refused the plan of goal {goal}, so the goal was stopped. Its queue row stays open.")
+        try:
+            logbook.append(self.root, logbook.Entry(
+                self.today(), "umwayi deploy", f"Refused plan stop of project {self.p.id}: goal {goal} was stopped",
+                "both judges of the panel refused its plan; it was stopped with umwayi goal stop",
+                "Nothing else was changed by this entry."))
+        except Exception:  # noqa: BLE001
+            pass
+        return True
 
     def seated(self, author) -> bool:
         """True when the author is one of the panel, or of the same helper as one of the panel (the guide and the builder
@@ -530,6 +638,9 @@ class Driver:
         try:
             after = rootstate.read(self.root, self.today())
             kw = {} if self.post is None else {"post": self.post}
+            if not notify.has_topic(self.environ):
+                self.out(f"Project {self.p.id}: no topic is set ({notify.TOPIC_ENV}), so each message is printed here and none is sent.")
+                kw["show"] = lambda line: self.out(f"Project {self.p.id}: message: {line}")
             sent, failed = notify.tell(self.p.id, self.today(), before, after, self.p.daily_cap_uu,
                                        self.home / STATE_FILE, self.environ, **kw)
             self.out(f"Project {self.p.id}: {sent} message(s) sent, {failed} not sent.")
@@ -549,10 +660,14 @@ def main(argv=None, out=print, **kw) -> int:
     ap.add_argument("--home")
     ap.add_argument("--slice-seconds", type=int, default=SLICE_S)
     ap.add_argument("--projects", default=str(pj.FILE))
+    ap.add_argument("--slices", type=int, default=1)
     try:
         a = ap.parse_args(sys.argv[1:] if argv is None else list(argv))
     except SystemExit:
-        out("usage: python3 -m deploy.driver run|stop|go PROJECT [--home DIR] [--slice-seconds N] [--projects FILE]")
+        out("usage: python3 -m deploy.driver run|stop|go PROJECT [--home DIR] [--slice-seconds N] [--projects FILE] [--slices N]")
+        return 64
+    if not 1 <= a.slices <= MAX_SLICES:
+        out(f"usage: --slices is a whole number from 1 to {MAX_SLICES}")
         return 64
     if not MIN_SLICE_S <= a.slice_seconds <= MAX_SLICE_S:
         out(f"usage: --slice-seconds is a whole number from {MIN_SLICE_S} to {MAX_SLICE_S}")
@@ -577,7 +692,8 @@ def main(argv=None, out=print, **kw) -> int:
             out(f"No: the stop flag of project {project.id} could not be changed.")
             return 2
         return 0
-    return Driver(project, home, a.slice_seconds, out, **kw).run().exit
+    driver = Driver(project, home, a.slice_seconds, out, **kw)
+    return (driver.run() if a.slices == 1 else driver.run_many(a.slices)).exit
 
 
 if __name__ == "__main__":
