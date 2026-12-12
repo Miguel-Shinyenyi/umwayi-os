@@ -173,6 +173,59 @@ class QueueAnswerTerminalTests(unittest.TestCase):
         self.assertIn("Allowed next:", r.stdout)
         self.assertNotIn("Answered", r.stdout)
 
+    # ---- owner, 2026-12-12: with no terminal, only the owner's Yes rule for `queue_answer` lets an answer through
+
+    YES_RULE = ("\n  - id: owner-lets-queue-answer\n    title: A caller with no terminal may answer a queue row\n"
+                "    text: Allowed by the owner.\n    cause: The owner works with an outside builder.\n    verdict: yes\n"
+                "    matchers:\n      type: [queue_answer]\n")
+
+    def _allow(self, more=""):
+        with open(self.root / "rules.yaml", "a", encoding="utf-8") as f:
+            f.write(self.YES_RULE + more)
+
+    def test_from_a_pipe_the_refusal_names_the_rule_that_would_allow_it(self):
+        self._add_q()
+        r = self._answer(["queue", "answer", "Q-0001", "--answer", "y"])
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("queue_answer", r.stdout)
+        self.assertIn("Nothing was changed.", r.stdout)
+
+    def test_from_a_pipe_with_the_owners_yes_rule_the_row_is_answered_and_the_rule_is_logged(self):
+        self._add_q()
+        self._allow()
+        r = self._answer(["queue", "answer", "Q-0001", "--answer", "the-answer-text"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Answered Q-0001", r.stdout)
+        book = (self.root / "LOGBOOK.md").read_text(encoding="utf-8")
+        self.assertIn("Rule owner-lets-queue-answer gave Yes; action type: queue_answer", book)
+        check = book[book.index("Rule owner-lets-queue-answer gave Yes"):].split("\n## ")[0]
+        self.assertNotIn("the-answer-text", check)  # the gate sees the row id, never the answer
+
+    def test_the_kill_switch_keeps_the_refusal_even_with_the_yes_rule(self):
+        self._add_q()
+        self._allow()
+        k = self._answer(["kill", "on", "--reason", "test"])
+        self.assertEqual(k.returncode, 0, k.stdout + k.stderr)
+        r = self._answer(["queue", "answer", "Q-0001", "--answer", "y"])
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertNotIn("Answered", r.stdout)
+
+    def test_a_rules_file_that_cannot_be_read_keeps_the_refusal(self):
+        self._add_q()
+        (self.root / "rules.yaml").write_text("rules: [broken\n", encoding="utf-8")
+        r = self._answer(["queue", "answer", "Q-0001", "--answer", "y"])
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+
+    def test_autonomy_is_never_allowed_on_queue_answer(self):
+        from umwayi import rules as rules_mod
+        self.assertIn("queue_answer", rules_mod.NEVER_AUTONOMY)
+
+    def test_the_helper_gates_still_refuse_the_command_itself(self):
+        """The Yes rule is for a caller outside umwayi. A helper's shell command goes through its own gate first, and the
+        W78 No rules there name `queue answer`."""
+        text = (REPO / "rules.yaml").read_text(encoding="utf-8")
+        self.assertGreaterEqual(text.count('"umwayi queue answer", "queue answer"'), 3)
+
     def test_at_a_real_terminal_exits_0_and_answers(self):
         self._add_q()
         r = self._run([sys.executable, "-m", "umwayi", "--root", str(self.root),
@@ -199,8 +252,8 @@ class QueueAnswerTerminalTests(unittest.TestCase):
     def test_planted_fault_wording_cut_has_no_allowed_next(self):
         self._add_q()
         src = (REPO / "umwayi" / "cli.py").read_text(encoding="utf-8")
-        mutated = src.replace('        out.write(f"{QUEUE_ANSWER_ASK}\\n{QUEUE_ANSWER_REFUSED}\\nNothing was changed.\\n")',
-                              '        out.write(f"{QUEUE_ANSWER_ASK}\\nNothing was changed.\\n")', 1)
+        mutated = src.replace('out.write(f"{QUEUE_ANSWER_ASK}\\n{QUEUE_ANSWER_REFUSED}\\n{QUEUE_ANSWER_RULE}\\nNothing was changed.\\n")',
+                              'out.write(f"{QUEUE_ANSWER_ASK}\\nNothing was changed.\\n")', 1)
         self.assertNotEqual(mutated, src)
         umwayi_pkg = Path(self._tmp.name) / "umwayi"
         shutil.copytree(REPO / "umwayi", umwayi_pkg)

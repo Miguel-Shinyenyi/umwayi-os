@@ -101,7 +101,7 @@ A whole system scenario in `GoalWholeSystemTests` runs one task in `enforced` mo
 - **Not that a confined process cannot reach the logbook some other way.** That is the confinement's job (Landlock, Seatbelt), built in steps 6 and 7. The broker only gives the confined side a way to ask.
 - **Not that the platforms pass what the channel needs.** Way 1 depends on a descriptor reaching the hook. Way 2 depends on the profile letting the hook connect. Neither is checked on Claude Code, Kiro or OpenCode.
 - **Not that the rules are right.** The broker serves the owner's rules as they are. A wrong Yes is still a wrong Yes.
-- **Not the owner's commands.** `umwayi enforce set`, `queue answer`, `goal approve` and the rules change stay at the owner's terminal. A helper that fakes a pseudo-terminal is open question 1 of the W78 note and is not closed here.
+- **Not the owner's commands.** `umwayi enforce set`, `queue answer`, `goal approve` and the rules change stay at the owner's terminal. A helper that fakes a pseudo-terminal is open question 1 of the W78 note and is not closed here. Since 2026-12-12 `queue answer` has one more path: with no terminal, the owner's own Yes rule for the action type `queue_answer` lets a caller outside umwayi answer; the default stays the refusal, and a helper is still refused by the No rules of its gate.
 - **Not a broker that is hard to crash.** It fails closed: a crash stops the task. It does not recover.
 - **Not Kiro web, or a session the owner opens outside umwayi.** Those have no run id in the table.
 - **Not macOS.** Seatbelt is deprecated and CI has no macOS. Nothing about the broker on a Mac is shown until the owner's check.
