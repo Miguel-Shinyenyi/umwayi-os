@@ -463,11 +463,18 @@ def show(ctx, goal, builder=None, tester=None, model=None, effort=None, tester_m
 # ----------------------------------------------------------------------------------------------- approve
 
 
+JUDGES_ONLY = ("opencode",)  # the owner, 2026-12-12: OpenCode takes no heavy task. It judges on the panel and nothing else.
+
+
 def _agent(ctx, name, what):
     try:
-        return agents.find(agents.load(ctx.root), name)
+        found = agents.find(agents.load(ctx.root), name)
     except UsageError:
         raise Refused(f"The {what} {name} is not an agent of agents.yaml. Nothing changed.") from None
+    if found.platform in JUDGES_ONLY:
+        raise Refused(f"The {what} {name} is an OpenCode agent. OpenCode only judges on the panel: it is not the builder, "
+                      "the tester or the guide of a goal. Name another agent. Nothing changed.")
+    return found
 
 
 OWN_MODEL = ("opencode", "muse")  # platforms whose model is not chosen through umwayi, and that take no effort

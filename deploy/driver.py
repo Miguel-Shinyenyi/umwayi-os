@@ -969,6 +969,16 @@ class Driver:
             return Result(0, "loop_ended", code, restarts)
         return Result(3 if code == 3 else 2, "loop_asked" if code == 3 else "loop_failed", code, restarts)
 
+    def credit_notes(self) -> list:
+        """The weekly notice of an old Muse credit reading, and the notice that the credits ended. They inform only."""
+        try:
+            from umwayi import credits, muse
+            reading = credits.read(self.root).get(muse.PROVIDER)
+            age = None if reading is None else credits.age_days(reading, self.today())
+            return notify.credit_notes(self.p.id, self.today(), muse.PROVIDER, age, muse.no_credits_day(self.root))
+        except Exception:  # noqa: BLE001  a notice never changes a slice
+            return []
+
     def tell(self, before) -> None:
         try:
             after = rootstate.read(self.root, self.today())
@@ -976,6 +986,7 @@ class Driver:
             if not notify.has_topic(self.environ):
                 self.out(f"Project {self.p.id}: no topic is set ({notify.TOPIC_ENV}), so each message is printed here and none is sent.")
                 kw["show"] = lambda line: self.out(f"Project {self.p.id}: message: {line}")
+            kw["extra"] = self.credit_notes()
             sent, failed = notify.tell(self.p.id, self.today(), before, after, self.p.daily_cap_uu,
                                        self.home / STATE_FILE, self.environ, **kw)
             self.out(f"Project {self.p.id}: {sent} message(s) sent, {failed} not sent.")

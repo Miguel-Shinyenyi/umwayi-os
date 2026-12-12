@@ -2430,7 +2430,7 @@ class _Run:
                 readings = credits.read(root)
             except ConfigError:
                 readings = {}  # a broken credits.yaml is no reading: the stop line then asks
-            blocked = muse.gates(u, readings, self.clock())
+            blocked = muse.gates(u, readings, self.clock(), none_day=muse.no_credits_day(root))
             if blocked is not None:
                 code, reason, text = blocked
                 why = self.log(f"Refused agent {a.name}: {reason}", "the gate checks passed, then the public mark, the acceptance and the stop "

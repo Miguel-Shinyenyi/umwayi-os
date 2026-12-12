@@ -203,9 +203,11 @@ class BuilderTurnTests(Case):
     def test_each_approval_takes_the_next_builder_and_the_words_the_owner_chose_for_that_helper(self):
         self.g_approved()  # the owner's own approval: claude-build, sonnet, high
         turns = ("claude-build", "oc-build", "claude-build2")
-        self.assertEqual(self.approve(turns), (True, "oc-build", "ollama/m", ""))  # OpenCode runs its own model, no effort
+        # the owner, 2026-12-12: OpenCode only judges, so its turn as builder is refused by `goal approve` and passed on
         self.assertEqual(self.approve(turns), (True, "claude-build2", "sonnet", "high"))  # what the owner chose for that helper
+        self.assertTrue(any("oc-build could not be the builder" in line for line in self.said))
         self.assertEqual(self.approve(turns), (True, "claude-build", "sonnet", "high"))
+        self.assertEqual(self.approve(turns), (True, "claude-build2", "sonnet", "high"))
         self.assertEqual(sum("take turns" in line for line in self.said), 3)
 
     def test_a_builder_goal_approve_refuses_is_passed_and_the_next_one_builds(self):
@@ -223,8 +225,8 @@ class BuilderTurnTests(Case):
         self.g_approved()
         goal = self.g_start()
         what = panelstep.plan(str(self.root), goal, "claude-guide", NAMES, run=self.judge, seed=SEED, shadow_file=self.shadow,
-                              auto=True, out=self.said.append, needed=0, builders=("claude-build", "oc-build"))
-        self.assertEqual((what, gs.read_goal(self.root, goal)["builder"]), ("approved", "oc-build"))
+                              auto=True, out=self.said.append, needed=0, builders=("claude-build", "claude-build2"))
+        self.assertEqual((what, gs.read_goal(self.root, goal)["builder"]), ("approved", "claude-build2"))
 
 
 class AnswerStepTests(Case):

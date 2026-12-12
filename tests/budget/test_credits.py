@@ -62,17 +62,23 @@ class ReadTests(unittest.TestCase):
 class StaleTests(unittest.TestCase):
     def test_a_fresh_reading_is_current_and_an_old_or_future_one_is_not(self):
         r = credits.Reading(14000, "2026-11-25")
+        # the owner, 2026-12-12: a new reading is due weekly (it was every two days), and its age stops nothing
         self.assertFalse(credits.is_stale(r, "2026-11-25"))
-        self.assertFalse(credits.is_stale(r, "2026-11-27"))  # exactly STALE_DAYS old
-        self.assertTrue(credits.is_stale(r, "2026-11-28"))
+        self.assertFalse(credits.is_stale(r, "2026-12-01"))  # six days old
+        self.assertTrue(credits.is_stale(r, "2026-12-02"))  # a week old: a new reading is due
         self.assertTrue(credits.is_stale(r, "2026-11-24"))  # dated in the future: not trusted
+        self.assertTrue(credits.usable(r, "2027-03-01"))  # however old, the figure is still used
+        self.assertFalse(credits.usable(r, "2026-11-24"))  # but never one dated in the future
+        self.assertFalse(credits.usable(None, "2026-11-25"))
 
     def test_the_lines_say_stale_and_never_show_an_old_figure_as_current(self):
         (line,) = credits.lines(UNITS, {"muse": credits.Reading(14000, "2026-11-01")}, "2026-11-25")
-        self.assertIn("STALE, not current", line)
+        self.assertIn("24 day(s) old: a new reading is due (weekly); it is still used and nothing stops", line)
+        (ahead,) = credits.lines(UNITS, {"muse": credits.Reading(14000, "2026-12-01")}, "2026-11-25")
+        self.assertIn("dated in the future, not used", ahead)
         (fresh,) = credits.lines(UNITS, {"muse": credits.Reading(14000, "2026-11-25")}, "2026-11-25")
         self.assertIn("0 day(s) old", fresh)
-        self.assertNotIn("STALE", fresh)
+        self.assertNotIn("is due", fresh)
 
     def test_the_line_says_billing_lags_and_the_spend_since_is_not_counted(self):
         (line,) = credits.lines(UNITS, {"muse": credits.Reading(14000, "2026-11-25")}, "2026-11-25")
