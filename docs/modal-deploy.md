@@ -113,6 +113,15 @@ The owner, 2026-12-12: a slice is not started or restarted by hand. `python3 -m 
 - **What it does not change.** Every gate of a slice holds in every round: the day's cap, the rules, the panel, the never list.
 - **Known limit.** It runs while its terminal and the laptop run. It is not started at sign-in and does not come back after a restart of the laptop; away from the laptop the Modal schedule does this, and that waits for the owner's go.
 
+### CI is waited for in the background
+
+The owner, 2026-12-12: a CI run takes many minutes, and the work does not stand still for it.
+
+- **The loop goes on.** A task whose pull request is open is in review. The loop plans and builds the next task meanwhile.
+- **No helper run is spent early.** After a slice the driver asks GitHub, read only, whether a pull request's checks still run (`shadow.ci_running`). While they do, the pull request is not judged and the merge step is not asked: one line says so, and the next pull request is looked at.
+- **It is looked at again.** After the next slice, and under `keep` every pause with nothing else to do. When the checks have ended the judges vote, and the merge step decides as before: red checks never merge.
+- **Before this.** A pull request was judged while its checks ran, the merge step voted again and refused it for the checks, and the pull requests behind it were not looked at.
+
 ### The main goal of a project
 
 The owner, 2026-12-12: the owner's job is to say where a project is headed; umwayi builds. So each project root may hold one file of the owner, `main-goal.md`:

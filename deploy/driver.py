@@ -645,7 +645,22 @@ class Driver:
             self.out(f"Project {self.p.id}: the panel does nothing ({word}). {shadow.PANEL_TEXT}")
         return word is None
 
-    def merge_judged(self, merge=None) -> int:
+    def checks_still_run(self, number, running=None) -> bool:
+        """The owner, 2026-12-12: CI takes long, and it is watched in the background while other tasks are built. True
+        while a check of the pull request still runs: the caller then passes the pull request over, spends no helper
+        run on it and goes on to the next one. One line says so. It is looked at again after the next slice, and under
+        `keep` every few minutes with nothing else to do. A pull request GitHub cannot be asked about is not held back
+        here: the step after it reads it again and says what is wrong."""
+        try:
+            if (running or shadow.ci_running)(str(self.root), number) is True:
+                self.out(f"Project {self.p.id}: the checks of pull request #{number} still run. It is passed over for now "
+                         "and looked at again after the next slice; other work goes on.")
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
+    def merge_judged(self, merge=None, running=None) -> int:
         """For a project whose file says `panel_merges`: ask the panel's merge step for each open pull request that has a
         shadow row. The step itself decides, and merges only with 20 matching rows of the class, the owner's Yes rule for
         `goal_merge` and no veto; two rejects start one fix try. One pull request after a slice, because the veto window
@@ -660,7 +675,7 @@ class Driver:
             pulls = rootstate.read(self.root, self.today()).pulls
             for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
                 builder = gs.read_goal(self.root, goal).get("builder")
-                if number not in seen or not self.seated(builder):
+                if number not in seen or not self.seated(builder) or self.checks_still_run(number, running):
                     continue
                 kw = {} if self.post is None else {"post": self.post}
                 (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel), goal, task,
@@ -698,7 +713,7 @@ class Driver:
             self.out(f"Project {self.p.id}: merged pull requests could not be looked for.")
         return done
 
-    def judge_new(self, judge=None) -> int:
+    def judge_new(self, judge=None, running=None) -> int:
         """Shadow mode by itself: when the project names a panel, each pull request that umwayi opened and that has no row
         yet is judged by the two agents that did not build it, at most MAX_JUDGED after a slice. Nothing is merged, and a
         failure here never changes how the slice ended. Returns how many were judged."""
@@ -711,7 +726,7 @@ class Driver:
             seen = {r.get("pr") for r in shadow.read_rows(file)}
             pulls = rootstate.read(self.root, self.today()).pulls
             for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
-                if number in seen or done >= MAX_JUDGED:
+                if number in seen or done >= MAX_JUDGED or self.checks_still_run(number, running):
                     continue
                 builder = gs.read_goal(self.root, goal).get("builder")
                 if not self.seated(builder):

@@ -31,6 +31,11 @@ class Case(unittest.TestCase):
         self.procs = []
         self.addCleanup(self.reap)
         self.on_tick = None
+        self.ci_runs = set()  # pull request numbers whose checks still run; no test asks GitHub
+        from deploy import shadow as _sh
+        asked = mock.patch.object(_sh, "ci_running", lambda root, number: number in self.ci_runs)
+        asked.start()
+        self.addCleanup(asked.stop)
 
     def reap(self):
         for p in self.procs:
@@ -299,6 +304,31 @@ class ShadowTests(Case):
         self.spend(50)
         self.assertEqual(self.run_shadow(project), 0)
         self.assertEqual(self.judged, [])
+
+    def test_a_pull_request_whose_checks_still_run_is_passed_over_and_the_next_one_is_looked_at(self):
+        # the owner, 2026-12-12: CI takes long; it is waited for in the background and no helper run is spent early
+        from deploy import shadow as sh
+        self.assertTrue(sh.checks_running([{"status": "COMPLETED", "conclusion": "SUCCESS"}, {"status": "IN_PROGRESS", "conclusion": ""}]))
+        self.assertTrue(sh.checks_running([{"state": "PENDING"}]))
+        self.assertTrue(sh.checks_running([{"status": "QUEUED"}]))
+        self.assertFalse(sh.checks_running([{"status": "COMPLETED", "conclusion": "FAILURE"}, {"state": "SUCCESS"}]))
+        self.assertFalse(sh.checks_running([]))
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True)
+        self.ci_runs = {7}
+        self.assertEqual(self.run_shadow(project), 1)
+        self.assertEqual([n for n, _b, _names in self.judged], [9])  # 7 still runs: only 9 was judged
+        self.assertTrue(any("the checks of pull request #7 still run" in line for line in self.out))
+        self.ci_runs = set()
+        self.assertEqual(self.run_shadow(project), 1)  # its checks ended: now it is judged
+        self.assertEqual([n for n, _b, _names in self.judged], [9, 7])
+        asked = []
+        self.ci_runs = {7}
+        d = self.driver(project)
+        state = rootstate.RootState(False, 0, (), {}, (), dict(self.pulls))
+        from umwayi import goalstate as gs
+        with mock.patch.object(rootstate, "read", return_value=state), mock.patch.object(gs, "read_goal", return_value={"builder": "b"}):
+            self.assertEqual(d.merge_judged(merge=lambda root, number, *a, **kw: asked.append(number)), 1)
+        self.assertEqual(asked, [9])  # the merge step went on to the next pull request and did not vote on 7
 
     def test_the_merge_step_is_asked_only_for_a_project_that_says_so_and_only_for_a_judged_pull_request(self):
         asked = []
