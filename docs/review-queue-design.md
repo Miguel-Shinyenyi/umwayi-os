@@ -108,6 +108,7 @@ Planted fault: the queue orders tasks across two roots, so a merge in one projec
 
 - 2026-12-11 (owner, relayed by the guide as G-0241): design note first, docs only, one pull request, no build.
 - 2026-12-11 (this note): task 2 builds from main, not on a stack; the window is an owner setting that defaults to 1; the order is strict only.
+- 2026-12-12 (G-0149 T-02): the repair lock is per root and follows rule 10. One repair lane per root covers every goal of that root. Test: `tests/test_repair_lock_scope.py`.
 
 ## Open questions
 

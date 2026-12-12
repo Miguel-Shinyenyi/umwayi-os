@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-12 | 383 | The repair lock is one repair lane per root that covers every goal of that root, now tested and documented | tests.test_repair_lock_scope, 3 passed |
 | 2026-12-12 | 381 | The goal loop starts no new task while its open pull request conflicts with main or has failed checks | tests.test_loop_repair_first and tests.goal.test_goal_loop_repair, 20 passed |
 | 2026-12-12 | 380 | The switch of the story video is the owner's `video` line in units.yaml (mode, per_video, per_day; off without it), read through `units.video_gate`. The projects file key `story_video` of pull request 379 is gone. A story video is a local render, so its estimate is 0 UU and it is within the caps while they are above 0. | `tests/test_deploy_storyclip.py`; no real run with the line turned on yet. |
 | 2026-12-12 | 380 | The panel's veto window before a merge no longer holds the driver. The head and the end of the window are written to `merge-wait.json` in the home; slices go on; after the time the merge is finished with no new vote (`panelstep.finish`), after reading the stop file, the checks and the head again. | `tests/test_panelstep.py`, `tests/test_deploy_driver.py`; not yet seen on a real merge. |
