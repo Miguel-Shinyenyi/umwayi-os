@@ -27,8 +27,8 @@ KINDS = ("self", "hackathon")
 USER_PREFIX = "umwayi-"
 HOME_BASE = "/home"
 KEYS = {"id", "kind", "repo", "branch_prefix", "volume", "queue_file", "daily_cap_uu", "schedule", "enabled", "licence",
-        "deadline", "loops", "panel", "panel_merges", "panel_approves", "panel_after"}
-REQUIRED = KEYS - {"licence", "deadline", "loops", "panel", "panel_merges", "panel_approves", "panel_after"}
+        "deadline", "loops", "panel", "panel_merges", "panel_approves", "panel_after", "builders"}
+REQUIRED = KEYS - {"licence", "deadline", "loops", "panel", "panel_merges", "panel_approves", "panel_after", "builders"}
 _AGENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 MAX_LOOPS = 4
 MAX_CAP_UU = 100_000
@@ -68,6 +68,7 @@ class Project:
     panel_merges: bool = False  # the driver also asks the merge step; it still needs the rows and the owner's Yes rule
     panel_approves: bool = False  # the panel may approve a plan and answer a retry; same rows, and its own Yes rules
     panel_after: int = 20  # how many matching shadow rows of a class the panel needs before it acts: 0 to 20, the owner's number
+    builders: tuple = ()  # agent names that take turns as builder when the panel approves a plan; none: the last builder stays
 
     def past_deadline(self, day: str) -> bool:
         """True when `day` (YYYY-MM-DD) is after the deadline. No deadline is never past."""
@@ -138,7 +139,22 @@ def _one(n: int, raw) -> Project:
     return Project(raw["id"], raw["kind"], raw["repo"], raw["branch_prefix"], raw["volume"], raw["queue_file"],
                    raw["daily_cap_uu"], raw["schedule"], raw["enabled"], licence, deadline, loops, tuple(names),
                    _panel_merges(raw, names, where), _panel_flag(raw, "panel_approves", names, where),
-                   _panel_after(raw, names, where))
+                   _panel_after(raw, names, where), _builders(raw, names, where))
+
+
+MAX_BUILDERS = 6
+
+
+def _builders(raw, names, where) -> tuple:
+    """`builders`: one to six different agent names that take turns as builder when the panel approves a plan. Only a
+    project with a panel may name them. Not given: the builder of the last approved goal stays, as before."""
+    if "builders" not in raw or raw["builders"] == []:
+        return ()
+    value = raw["builders"]
+    if not (isinstance(value, list) and 1 <= len(value) <= MAX_BUILDERS and len(set(map(str, value))) == len(value)
+            and all(isinstance(n, str) and _AGENT.fullmatch(n) for n in value)) or not names:
+        raise ProjectsError(f"{where} has a builders that is not one to six different agent names of a project with a panel")
+    return tuple(value)
 
 
 def _panel_after(raw, names, where) -> int:

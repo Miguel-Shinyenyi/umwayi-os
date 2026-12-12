@@ -241,6 +241,7 @@
   "tests/test_confine.py": [],
   "tests/test_deploy_container.py": [],
   "tests/test_deploy_driver.py": [],
+  "tests/test_deploy_maingoal.py": [],
   "tests/test_deploy_notify.py": [],
   "tests/test_deploy_projects.py": [],
   "tests/test_deploy_proof.py": [],

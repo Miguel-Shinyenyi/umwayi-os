@@ -73,6 +73,19 @@ class FileTests(unittest.TestCase):
             pj.parse(text(SELF, dict(GOOD, panel_after=0)))
         self.assertTrue(all(p.panel_after == 20 for p in pj.load()))
 
+    def test_builders_are_one_to_six_different_agent_names_of_a_project_with_a_panel(self):
+        # the owner, 2026-12-12: the builders take turns when the panel approves a plan
+        with_panel = dict(GOOD, panel=["a", "b", "c"])
+        self.assertEqual(pj.find(pj.parse(text(SELF, with_panel)), "toy").builders, ())
+        self.assertEqual(pj.find(pj.parse(text(SELF, dict(with_panel, builders=[]))), "toy").builders, ())
+        self.assertEqual(pj.find(pj.parse(text(SELF, dict(with_panel, builders=["x", "y"]))), "toy").builders, ("x", "y"))
+        for bad in (["x", "x"], ["x y"], "x", [1], ["a", "b", "c", "d", "e", "f", "g"], True):
+            with self.assertRaises(pj.ProjectsError, msg=bad):
+                pj.parse(text(SELF, dict(with_panel, builders=bad)))
+        with self.assertRaises(pj.ProjectsError):
+            pj.parse(text(SELF, dict(GOOD, builders=["x"])))  # no panel: nobody approves, so nobody takes turns
+        self.assertTrue(all(p.builders == () for p in pj.load()))
+
     def test_loops_is_one_by_default_and_at_most_four(self):
         self.assertEqual(pj.find(pj.parse(text(SELF, GOOD)), "toy").loops, 1)
         self.assertEqual(pj.find(pj.parse(text(SELF, dict(GOOD, loops=3))), "toy").loops, 3)
