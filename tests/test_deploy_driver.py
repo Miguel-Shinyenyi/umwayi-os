@@ -33,9 +33,12 @@ class Case(unittest.TestCase):
         self.on_tick = None
         self.ci_runs = set()  # pull request numbers whose checks still run; no test asks GitHub
         from deploy import shadow as _sh
-        asked = mock.patch.object(_sh, "ci_running", lambda root, number: number in self.ci_runs)
-        asked.start()
-        self.addCleanup(asked.stop)
+        self.heads = {}  # pull request number -> its head; "h1" when not given
+        from deploy import panelstep as _ps
+        for asked in (mock.patch.object(_sh, "ci_running", lambda root, number: number in self.ci_runs),
+                      mock.patch.object(_ps, "_gh_head", lambda root, number: self.heads.get(number, "h1"))):
+            asked.start()
+            self.addCleanup(asked.stop)
 
     def reap(self):
         for p in self.procs:
@@ -329,6 +332,64 @@ class ShadowTests(Case):
         with mock.patch.object(rootstate, "read", return_value=state), mock.patch.object(gs, "read_goal", return_value={"builder": "b"}):
             self.assertEqual(d.merge_judged(merge=lambda root, number, *a, **kw: asked.append(number)), 1)
         self.assertEqual(asked, [9])  # the merge step went on to the next pull request and did not vote on 7
+
+    def panel_state(self, tasks=None, plans=(), pulls=None):
+        return rootstate.RootState(False, 0, (), dict(tasks or {}), tuple(plans), dict(self.pulls if pulls is None else pulls))
+
+    def test_a_refused_merge_is_not_asked_again_at_the_same_head_and_is_asked_again_when_the_head_moves(self):
+        # each ask costs two helper runs; under `keep` the same refused pull request would be voted on every few minutes
+        from deploy import panelstep
+        from umwayi import goalstate as gs
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True)
+        self.run_shadow(project)  # both pull requests have a shadow row now
+        asked, answer = [], [(panelstep.REFUSED, "guard_list")]
+        d = self.driver(project)
+
+        def go():
+            with mock.patch.object(rootstate, "read", return_value=self.panel_state()), \
+                    mock.patch.object(gs, "read_goal", return_value={"builder": "b", "guide": "a"}):
+                return d.merge_judged(merge=lambda root, number, *a, **kw: asked.append(number) or answer[0])
+
+        self.assertEqual((go(), asked), (1, [7]))
+        self.assertEqual((go(), asked), (1, [7, 9]))     # 7 was refused at this head: the next one is asked
+        self.assertEqual((go(), asked), (0, [7, 9]))     # both refused at their heads: nobody is asked, nothing is spent
+        self.heads[7] = "h2"                              # a fix was pushed
+        self.assertEqual((go(), asked), (1, [7, 9, 7]))
+        answer[0] = (panelstep.MERGED, "agree")
+        self.heads[9] = "h3"
+        self.assertEqual((go(), asked), (1, [7, 9, 7, 9]))
+        self.assertNotIn("9", d._merge_asked())           # a merged pull request is not remembered as refused
+
+    def test_the_panel_has_work_only_for_what_it_has_not_done_yet(self):
+        # the owner, 2026-12-12: the loop does not sit out a slice while a green pull request waits for the panel
+        from umwayi import goalstate as gs
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True)
+        d = self.driver(project)
+        self.home.mkdir(parents=True, exist_ok=True)
+        review = {("G-0001", "T-01"): "in review", ("G-0001", "T-02"): "in review"}
+
+        def work(state, p=None):
+            dd = d if p is None else self.driver(p)
+            with mock.patch.object(rootstate, "read", return_value=state), \
+                    mock.patch.object(gs, "read_goal", return_value={"builder": "b", "guide": "a"}):
+                return dd.panel_work()
+
+        self.assertFalse(work(self.panel_state(pulls={})))                      # nothing waits
+        self.assertTrue(work(self.panel_state(review)))                         # two pull requests nobody judged
+        self.ci_runs = {7, 9}
+        self.assertFalse(work(self.panel_state(review)))                        # their checks still run: wait in the background
+        self.ci_runs = set()
+        self.run_shadow(project)                                                # judged
+        self.assertTrue(work(self.panel_state(review)))                         # the merge step was not asked yet
+        self.assertFalse(work(self.panel_state(review), dataclasses.replace(project, panel_merges=False)))  # a panel that only votes is done
+        (self.home / driver.MERGE_ASKED).write_text('{"7": "h1", "9": "h1"}', encoding="utf-8")
+        self.assertFalse(work(self.panel_state(review)))                        # refused at these heads: nothing new to do
+        self.heads[9] = "h2"
+        self.assertTrue(work(self.panel_state(review)))                         # a head moved
+        self.assertFalse(work(self.panel_state({k: "merged" for k in review}))) # merged tasks are not work
+        self.assertTrue(work(self.panel_state(plans=("G-0005",), pulls={})))    # a plan with no vote
+        self.assertTrue(work(self.panel_state({("G-0002", "T-01"): "needs owner"}, pulls={})))  # a question with no vote
+        self.assertFalse(work(self.panel_state(plans=("G-0005",), pulls={}), PROJECT))  # no panel: no panel work
 
     def test_the_merge_step_is_asked_only_for_a_project_that_says_so_and_only_for_a_judged_pull_request(self):
         asked = []

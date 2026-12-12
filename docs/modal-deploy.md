@@ -122,6 +122,14 @@ The owner, 2026-12-12: a CI run takes many minutes, and the work does not stand 
 - **It is looked at again.** After the next slice, and under `keep` every pause with nothing else to do. When the checks have ended the judges vote, and the merge step decides as before: red checks never merge.
 - **Before this.** A pull request was judged while its checks ran, the merge step voted again and refused it for the checks, and the pull requests behind it were not looked at.
 
+### The panel acts during a slice, not only after it
+
+The owner, 2026-12-12, from the first run of `keep`: a task was in review with green checks, the loop had nothing else to do, and it sat out the whole slice because the panel only acts after a slice.
+
+- **The driver looks every two minutes** (`Driver.panel_work`, read only): is there a pull request in review whose checks have ended and that is not judged, or that the merge step has not been asked about at this head? A plan that waits with no vote? A task that needs the owner with no vote?
+- **If so, the loop ends after the work in hand**, the steps after the slice run (judge, merge, vote), and the next slice starts at once.
+- **Each thing counts once.** A vote is a shadow row. A pull request the merge step refused is remembered with its head in `merge-asked.json` of the home and is not asked about again until the head moves. Before this the same refused pull request was voted on again after every slice, two helper runs each time.
+
 ### The main goal of a project
 
 The owner, 2026-12-12: the owner's job is to say where a project is headed; umwayi builds. So each project root may hold one file of the owner, `main-goal.md`:
