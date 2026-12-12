@@ -50,6 +50,8 @@ STOP_FLAG = "STOP"
 STATE_FILE = "driver-state.json"
 SHADOW_FILE = "panel-shadow.jsonl"
 MAIN_GOAL_STATE = "main-goal-state.json"
+MERGE_ASKED = "merge-asked.json"  # pull request number -> the head the merge step refused it at (see `merge_judged`)
+PANEL_LOOK_S = 120     # how often, during a slice, the driver looks whether the panel has something to do
 MAIN_GOAL_FILE = "main-goal.md"  # the owner's file in the root (deploy/maingoal.py); like a credit reading, it may wait uncommitted
 MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
 SLICE_S = 6 * 3600
@@ -67,7 +69,7 @@ KEEP_PAUSE_S, MIN_KEEP_PAUSE_S, MAX_KEEP_PAUSE_S = 600, 60, 3600  # `keep`: the 
 KEEP_STEP_S = 15       # how often the stop flag is looked at during that wait
 MAX_KEEP_FAILS = 6     # rounds in a row that ended on a failed loop before `keep` gives up and says so
 GIVES_UP = ("not_enabled", "deadline_passed")  # only a person changes these: `keep` ends
-ENDED = ("loop_ended", "loop_asked", "loop_failed", "cut")  # how a slice ends when a further one may follow
+ENDED = ("loop_ended", "loop_asked", "loop_failed", "cut", "panel_work")  # how a slice ends when a further one may follow
 MAX_OLD_PLANS = 40  # old plans that were never approved, stopped in one slice
 _GOAL_ID = re.compile(r"(?<![\w-])(G-\d{4,})(?!\d)")
 
@@ -365,6 +367,11 @@ class Driver:
                         why = "slice_end"
                     elif tick % 60 == 0 and self.over_cap():
                         why = "daily_cap"
+                    elif tick % PANEL_LOOK_S == 0 and self.panel_work():
+                        why = "panel_work"
+                        self.out(f"Project {self.p.id}: the panel has something to do (a pull request whose checks ended, "
+                                 "or a plan or a question that waits). The loop ends after the work in hand, the panel "
+                                 "acts, and the next slice starts.")
                     if why is not None:
                         for proc, _tail, _reader in kids:
                             try:
@@ -442,7 +449,7 @@ class Driver:
             if result.reason not in ENDED:
                 break
             after = self.mark()
-            if after is None or after == before:
+            if result.reason != "panel_work" and (after is None or after == before):  # the panel just acted: its merge shows at the next start
                 self.out(f"Project {self.p.id}: the last slice moved nothing. No further slice is started.")
                 break
             if self.stop_asked() or self.over_cap():
@@ -645,6 +652,50 @@ class Driver:
             self.out(f"Project {self.p.id}: the panel does nothing ({word}). {shadow.PANEL_TEXT}")
         return word is None
 
+    def _merge_asked(self) -> dict:
+        try:
+            d = json.loads((self.home / MERGE_ASKED).read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def panel_work(self) -> bool:
+        """The owner, 2026-12-12: the loop does not sit out a slice waiting for something only the panel does. True when
+        the panel has something to do right now that it has not done yet: a pull request in review whose checks have
+        ended and that is not judged, or (with `panel_merges`) that the merge step has not been asked about at this
+        head; a plan that waits and has no vote; a task that needs the owner and has no vote. `once` then ends the loop
+        after the work in hand, the steps after the slice run, and the next slice starts. Each thing counts once: a
+        vote is a shadow row, and a refused merge is remembered with its head (`merge_judged`), so this never spins.
+        Read only. A failure here is False: the slice goes on as before."""
+        try:
+            if len(getattr(self.p, "panel", ())) < 3 or not self.panel_ok():
+                return False
+            from deploy import panelstep
+            from umwayi import goalstate as gs
+            rows = shadow.read_rows(self.home / SHADOW_FILE)
+            seen, voted = {r.get("pr") for r in rows}, {r.get("id") for r in rows}
+            state = rootstate.read(self.root, self.today())
+            asked = self._merge_asked()
+            for (goal, task), number in sorted((state.pulls or {}).items(), key=lambda kv: kv[1]):
+                if (state.tasks or {}).get((goal, task)) != "in review" or not self.seated(gs.read_goal(self.root, goal).get("builder")):
+                    continue
+                if shadow.ci_running(str(self.root), number) is not False:
+                    continue
+                if number not in seen:
+                    return True
+                if getattr(self.p, "panel_merges", False) and asked.get(str(number)) != panelstep._gh_head(str(self.root), number):
+                    return True
+            for goal in state.plans or ():
+                if f"plan:{goal}" not in voted and self.seated(gs.read_goal(self.root, goal).get("guide")):
+                    return True
+            for (goal, task), st in (state.tasks or {}).items():
+                if st == "needs owner" and f"answer:{goal}:{task}" not in voted \
+                        and self.seated(gs.read_goal(self.root, goal).get("builder")):
+                    return True
+        except Exception:  # noqa: BLE001
+            return False
+        return False
+
     def checks_still_run(self, number, running=None) -> bool:
         """The owner, 2026-12-12: CI takes long, and it is watched in the background while other tasks are built. True
         while a check of the pull request still runs: the caller then passes the pull request over, spends no helper
@@ -664,7 +715,11 @@ class Driver:
         """For a project whose file says `panel_merges`: ask the panel's merge step for each open pull request that has a
         shadow row. The step itself decides, and merges only with 20 matching rows of the class, the owner's Yes rule for
         `goal_merge` and no veto; two rejects start one fix try. One pull request after a slice, because the veto window
-        is waited for. A failure here never changes how the slice ended. Returns how many were asked."""
+        is waited for. A failure here never changes how the slice ended. Returns how many were asked.
+
+        A pull request the step refused is remembered with the head it had (a small file of the home). It is not asked
+        about again at that head: the same change would get the same answer, and each ask costs two helper runs, which
+        under `keep` would be spent every few minutes. A new head (a fix, a merge of main) is asked about again."""
         if not getattr(self.p, "panel_merges", False) or len(self.p.panel) < 3 or self.stop_asked() or not self.panel_ok():
             return 0
         try:
@@ -672,15 +727,32 @@ class Driver:
             from umwayi import goalstate as gs
             file = self.home / SHADOW_FILE
             seen = {r.get("pr") for r in shadow.read_rows(file)}
-            pulls = rootstate.read(self.root, self.today()).pulls
+            state = rootstate.read(self.root, self.today())
+            pulls = state.pulls
             for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
                 builder = gs.read_goal(self.root, goal).get("builder")
+                if (state.tasks or {}).get((goal, task), "in review") != "in review":
+                    continue  # merged or stopped already: nothing to ask
                 if number not in seen or not self.seated(builder) or self.checks_still_run(number, running):
                     continue
+                head = panelstep._gh_head(str(self.root), number)
+                asked = self._merge_asked()
+                if head is not None and asked.get(str(number)) == head:
+                    continue  # refused at this very head before: not asked again until the head moves
                 kw = {} if self.post is None else {"post": self.post}
-                (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel), goal, task,
-                                           shadow_file=file, out=self.out, environ=self.environ, start_fix=True,
-                                           needed=self.p.panel_after, **kw)
+                result = (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel), goal, task,
+                                                    shadow_file=file, out=self.out, environ=self.environ, start_fix=True,
+                                                    needed=self.p.panel_after, **kw)
+                merged = isinstance(result, tuple) and bool(result) and result[0] == panelstep.MERGED
+                if merged:
+                    asked.pop(str(number), None)
+                elif head is not None:
+                    asked[str(number)] = head
+                if merged or head is not None:
+                    try:
+                        (self.home / MERGE_ASKED).write_text(json.dumps(asked), encoding="utf-8")
+                    except OSError:
+                        pass
                 return 1
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel's merge step could not be asked.")
