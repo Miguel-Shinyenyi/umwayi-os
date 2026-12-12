@@ -1,6 +1,6 @@
 """The story of a pull request as a short vertical video (the owner, 2026-12-12). Free and local: no helper runs.
 
-A pull request that umwayi opened with the owner's switch on (`"story_video": true` in the projects file) carries a
+A pull request that umwayi opened with videos on (a `video` line with `mode: on` in the root's units.yaml) carries a
 `## Video script` part: a title and up to five scenes made from the builder's own story (`umwayi/goalpr.py`,
 `video_script`). This module turns that script into a clip that follows the owner's video parameters for a short
 video (VP-1 to VP-9 of 2026-12-12), and measures the clip before it is handed over:

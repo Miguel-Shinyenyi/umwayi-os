@@ -155,17 +155,35 @@ Anything that helps: the rules of a hackathon, its dates, what a judge looks at.
 - **What it cannot do.** The answer is a helper's text. It only adds task rows through the queue's writer. It closes, approves and builds nothing. A plan or pull request that changes `main-goal.md` goes to the owner (the never list, word `main_goal`). The file may wait uncommitted in the root, like a credit reading. Cooperative: the question itself stops nothing.
 - **Not shown yet.** Tests use a made up guide. No real guide has answered the question.
 
+## The driver runs the newest code by itself
+
+The owner, 2026-12-12. The driver fast forwards the root to the main of origin at every slice start, but Python loaded the driver's own modules once, when the command started. So after a merged pull request the files were new and the running driver was still the old one, until someone stopped it and started it again.
+
+- **`keep` starts itself again.** Before every round the root is fast forwarded. When that moved the root to another commit than the one the process started on, the same command is started again in the same process, and one line says so. Between two slices of a round the same check ends the round early, with no pause.
+- **Only for the self build.** It applies when the driver's code is the root's own. A hackathon project's root is another repository, and a new commit there changes nothing in the driver.
+- **What carries over.** The stop flag, the veto window (`merge-wait.json`), the refused merges and the main goal state are files of the home, so nothing is lost.
+- **Limits.** A plain `run` does not start itself again. If starting again fails, one line says so and the driver goes on with the code it has. The run script does not pull before the first start; `keep` does it in its first seconds.
+
 ## The story as a video
 
-The owner's switch (2026-12-12). It is off unless the projects file says `"story_video": true` for the project. Turn it on and off as you see fit; the next slice reads it. The video follows the owner's video parameters for a short video (VP-1 to VP-9 of 2026-12-12).
+The owner's switch (2026-12-12) is the `video` line of the root's `units.yaml`, with a cap per video and a cap per day, in UU:
 
-- **What it costs.** 0 units. The script is made by fixed code from the story the builder already wrote, and the clip is rendered on this computer. No helper runs for it. Each render says its estimate first ("estimate 0 units (local render, free)") and writes one logbook entry with counts only.
-- **The script.** With the switch on, a pull request umwayi opens carries a `## Video script` part under its story: a title and up to five scenes, each the first two sentences of one paragraph of the builder's story (`umwayi/goalpr.py`, `video_script`). The first scene is what was missing and the last what the change does not do. The pull request also carries one line: `Video: on`, or `Video: none` with the reason (the switch is off, no usable story, a word that may not be on screen).
+```
+video:
+  mode: on        # on or off; off, or no video line, means no video
+  per_video: 50   # the most one video may cost (its estimate, said before it is made)
+  per_day: 100    # the most the videos of one day may cost together
+```
+
+Turn it on and off as you see fit; the next pull request and the next slice read it (`units.video_gate`, `goalpr.video_word`). A cap of 0 is off. `units.yaml` is your file: no helper and no panel changes it. The video follows the owner's video parameters for a short video (VP-1 to VP-9 of 2026-12-12).
+
+- **What it costs.** 0 units, so a story video is always within the caps while they are above 0. The caps bind a render that costs something; none is built. The script is made by fixed code from the story the builder already wrote, and the clip is rendered on this computer. No helper runs for it. Each render says its estimate first ("estimate 0 units (local render, free)") and writes one logbook entry with counts only.
+- **The script.** With the switch on, a pull request umwayi opens carries a `## Video script` part under its story: a title and up to five scenes, each the first two sentences of one paragraph of the builder's story (`umwayi/goalpr.py`, `video_script`). The first scene is what was missing and the last what the change does not do. The pull request also carries one line: `Video: on`, or `Video: none` with the reason (videos are off in units.yaml, no usable story, a word that may not be on screen).
 - **The clip.** After a slice, the driver makes the clip of one pull request in review that has none yet (`deploy/driver.py`, `make_clip`; `deploy/storyclip.py`). A pull request never waits for it. The clip is `story-videos/pr-NUMBER.mp4` in the project's home folder: vertical, 1080 by 1920, 30 frames a second, about 25 to 55 seconds. The words are cut into cards of at most seven words, large, one card about every 1.5 seconds with its own colour and a moving bar, then the pull request and its link. A generated tone track plays under it; there is no voice. By hand: `python3 -m deploy.storyclip NUMBER --root ROOT --out DIR`.
 - **The gate.** Every clip is measured before it is handed over, with the limits of the owner's `tools/video_audit.py`: length, frame rate, changes a minute, still share, motion in the first 3 seconds, mean volume, size and bitrate. A clip that fails stays in the work folder as `refused.mp4`, and one line names the failed checks. To measure any file: `python3 -m deploy.storyclip --audit FILE.mp4`.
 - **The scans.** Before a render the words on screen are scanned. The words enforced, sandboxed and confined, a home path, an email address, the name of this computer's user, and a name on the blocklist each refuse the clip. "Made with AI" and the pull request number are on every frame. The builder's words are written to text files that the show script only prints; they are never part of a command, and control characters are taken out.
 - **What it needs.** `vhs` (with `ttyd`), `ffmpeg` and `ffprobe`: the tools of the video pack. They are your tools, not dependencies of this repository. Without them the cards, the show script and the tape are still written, and one line says how to render later.
-- **Limits.** The recorder captures about 25 pictures a second at this size; the file is 30 a second because frames are repeated. The bitrate floor is met by making every frame a key frame; text on a flat colour needs far less. The clip is text cards: it does not show the real command output of the change, a fix running, or a friction point (VP-5), and it has no voice. Only the short vertical kind is made, not the wide one. The switch is in the projects file, not in `units.yaml`, and there is no cap per video or per day beyond one clip a slice, because a local render costs nothing; a paid render would need that cap first. The audit proves the numbers, not that the video is good: look at the first frame and listen before you post. The words are an AI helper's and are not checked against the code.
+- **Limits.** The recorder captures about 25 pictures a second at this size; the file is 30 a second because frames are repeated. The bitrate floor is met by making every frame a key frame; text on a flat colour needs far less. The clip is text cards: it does not show the real command output of the change, a fix running, or a friction point (VP-5), and it has no voice. Only the short vertical kind is made, not the wide one. The video line has no kind and no line for one pull request: only the short kind is made, and one pull request cannot be turned off by itself. The audit proves the numbers, not that the video is good: look at the first frame and listen before you post. The words are an AI helper's and are not checked against the code.
 - **What it does not do.** It posts nothing and attaches nothing to the pull request. Posting a video is your act.
 
 ## Decisions log

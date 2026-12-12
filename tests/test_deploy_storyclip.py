@@ -35,7 +35,7 @@ class ScriptTests(unittest.TestCase):
     def test_the_switch_adds_a_script_made_from_the_builders_story_and_off_adds_nothing(self):
         off = body(video=False)
         self.assertNotIn(goalpr.VIDEO_HEAD, off)
-        self.assertIn("Video: none, the owner's switch is off.", off)
+        self.assertIn("Video: none, videos are off in units.yaml.", off)
         self.assertNotIn(goalpr.VIDEO_HEAD, goalpr.pr_text("G-0012", "T-01", TASKFILE, GOALFILE, (), 5, story=STORY)[1])  # off by default
         on = body()
         title, captions = storyclip.scenes_of(on)
@@ -222,39 +222,44 @@ class ClipTests(unittest.TestCase):
         self.assertTrue(self.said[-1].startswith("PASS") or any(line.startswith("FAIL  VP-2 frame rate") for line in self.said))
 
 
+UNITS = "version: 1\nvideo:\n  mode: {mode}\n  per_video: {per_video}\n  per_day: 100\n"
+
+
 class SwitchTests(unittest.TestCase):
+    """The switch is the owner's video line in units.yaml: mode on or off, a cap per video and a cap per day."""
     GOOD = {"id": "toy", "kind": "hackathon", "repo": "https://github.com/someone/toy", "branch_prefix": "umwayi/",
             "volume": "umwayi-project-toy", "queue_file": "queue.md", "daily_cap_uu": 100, "schedule": "0 */6 * * *",
             "enabled": False, "licence": "MIT"}
 
-    def parse(self, **more):
+    def parse(self):
         import json
         own = dict(self.GOOD, id="self", kind="self", repo="https://github.com/someone/tool", volume="umwayi-project-self")
         own.pop("licence")
-        return pj.find(pj.parse(json.dumps({"version": 1, "projects": [own, dict(self.GOOD, **more)]})), "toy")
+        return pj.find(pj.parse(json.dumps({"version": 1, "projects": [own, self.GOOD]})), "toy")
 
-    def test_the_switch_is_off_until_the_owner_turns_it_on(self):
-        self.assertFalse(self.parse().story_video)
-        self.assertTrue(self.parse(story_video=True).story_video)
-        for bad in ("yes", 1, None):
-            with self.assertRaises(pj.ProjectsError, msg=bad):
-                self.parse(story_video=bad)
-        self.assertTrue(all(p.story_video is False for p in pj.load()))
-
-    def driver(self, on):
+    def root(self, text=None):
         tmp = tempfile.TemporaryDirectory(prefix="umwayi-storyclip-")
         self.addCleanup(tmp.cleanup)
-        self.said = []
-        return driver.Driver(self.parse(story_video=on), Path(tmp.name), out=self.said.append, today=lambda: "2026-12-12",
-                             environ={"UMWAYI_STORY_VIDEO": "1"}, sleep=lambda s: None)  # a stray variable does not turn it on
+        root = Path(tmp.name) / "root"
+        root.mkdir()
+        if text is not None:
+            (root / "units.yaml").write_text(text, encoding="utf-8")
+        return root
 
-    def test_the_loop_is_told_only_when_the_switch_is_on(self):
-        for on, want in ((True, "1"), (False, None)):
-            d = self.driver(on)
-            seen = []
-            d._start = lambda env: seen.append(env.get("UMWAYI_STORY_VIDEO")) or [types.SimpleNamespace(poll=lambda: 0, returncode=0), [], types.SimpleNamespace(join=lambda t: None)]
-            d.once(10 ** 9, 10 ** 9)
-            self.assertEqual(seen, [want])
+    def test_videos_are_off_until_the_video_line_of_units_yaml_says_on_within_its_caps(self):
+        word = lambda text: goalpr.video_word(self.root(text), "2026-12-12")  # noqa: E731
+        self.assertEqual(word(None), "video_off")                                  # no units file
+        self.assertEqual(word("version: 1\n"), "video_off")                        # no video line
+        self.assertEqual(word(UNITS.format(mode="off", per_video=50)), "video_off")
+        self.assertEqual(word(UNITS.format(mode="on", per_video=0)), "video_off")   # a cap of 0 is off
+        self.assertEqual(word(UNITS.format(mode="on", per_video=50)), "within_cap")
+        self.assertEqual(word("version: 1\nvideo: yes\n"), "video_off")           # a file with a problem: no video on a guess
+        self.assertEqual(goalpr.VIDEO_COST_UU, 0)                                  # a local render; a paid one would need its figure here
+
+    def driver(self, on):
+        root = self.root(UNITS.format(mode="on" if on else "off", per_video=50))
+        self.said = []
+        return driver.Driver(self.parse(), root.parent, out=self.said.append, today=lambda: "2026-12-12", sleep=lambda s: None)
 
     def test_after_a_slice_one_clip_is_made_for_a_pull_request_in_review_and_never_twice(self):
         state = rootstate.RootState(False, 0, (), {("G-0001", "T-01"): "in review", ("G-0001", "T-02"): "merged"}, (),

@@ -39,7 +39,7 @@ from umwayi import kill, logbook, panel, rules
 from umwayi.errors import UmwayiError
 
 VETO_FILE = "STOP-MERGE"
-MERGED, REFUSED = "merged", "not_merged"
+MERGED, REFUSED, WAITING = "merged", "not_merged", "waiting"
 
 
 def _gh_head(root: str, number: int) -> str | None:
@@ -102,9 +102,13 @@ def _tell(kind_word: str, text: str, environ, post) -> None:
 def merge(root, number: int, builder: str, names, goal: str, task: str, *, shadow_file=shadow.RESULTS, run=shadow._agent_run,
           gh=shadow._gh, head_of=_gh_head, do_merge=_gh_merge, sleep=time.sleep, veto_s=panel.VETO_MINUTES * 60,
           when=None, out=print, environ=None, post=None, seed=None, start_fix=False, run_fix=None,
-          needed=panel.SHADOW_NEEDED) -> tuple:
+          needed=panel.SHADOW_NEEDED, defer=False) -> tuple:
     """(MERGED or REFUSED, the fixed word of why). See the module text for the order. With `start_fix`, two rejects start
-    one fix try of the task (`fix_after_reject`)."""
+    one fix try of the task (`fix_after_reject`).
+
+    With `defer` (the owner, 2026-12-12: "why do we have to wait until 30 minutes end") the veto window is not slept
+    through here. Once the owner's rule said Yes and the owner was told, it returns (WAITING, the head that was
+    judged). The caller keeps the time, goes on with other work, and calls `finish` when the window has passed."""
     root = str(root)
     when = when or time.strftime("%Y-%m-%d", time.gmtime())
 
@@ -159,6 +163,10 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         return stop("gate_asks")
     _tell(f"{number}:veto", f"Panel: both judges accept pull request #{number} ({cls}). It merges in {veto_s // 60} "
           "minutes unless you say stop.", environ, post)
+    if defer:
+        out(f"Panel: both judges accept pull request #{number} ({cls}). It merges after the veto window of "
+            f"{veto_s // 60} minutes unless a file {VETO_FILE} is in the root. Other work goes on meanwhile.")
+        return WAITING, head
     veto = Path(root) / VETO_FILE
     for _ in range(int(veto_s)):
         if veto.exists() or kill.stopped(kill.state(Path(root))):
@@ -172,6 +180,39 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         return stop("merge_failed", tell=True)
     out(f"Panel: pull request #{number} ({cls}) was merged at the head that was judged. Judges: {roles.judges[0]}, "
         f"{roles.judges[1]}. Builder: {roles.builder}.")
+    return MERGED, "agree"
+
+
+def finish(root, number: int, head: str, *, gh=shadow._gh, head_of=_gh_head, do_merge=_gh_merge, out=print, environ=None,
+           post=None) -> tuple:
+    """The end of a deferred merge, after the veto window: (MERGED or REFUSED, the fixed word). No helper runs and no
+    vote is taken again: the vote and the owner's Yes are in the logbook from `merge`. Everything that could have
+    changed during the window is read again: the owner's stop file and the kill switch, the pull request (merged by
+    hand, checks no longer green, no longer mergeable) and its head. The merge command names the judged head."""
+    root = str(root)
+
+    def stop(word, tell=False):
+        out(f"Panel: pull request #{number} was not merged ({word}).")
+        if tell:
+            _tell(f"{number}:{word}", f"Panel: pull request #{number} goes to you ({word}). Nothing was merged.", environ, post)
+        return REFUSED, word
+
+    if (Path(root) / VETO_FILE).exists() or kill.stopped(kill.state(Path(root))):
+        return stop("owner_said_stop")
+    facts = gh(root, number)
+    if facts is None:
+        return stop("unreadable", tell=True)
+    if facts.get("merged"):
+        return stop("already_merged")
+    if facts.get("ci_green") is not True or facts.get("mergeable") is not True:
+        return stop("not_green_now", tell=True)
+    if panel.never_delegated(facts.get("paths") or ()):
+        return stop("never_list", tell=True)
+    if head_of(root, number) != head:
+        return stop("head_moved", tell=True)
+    if not do_merge(root, number, head):
+        return stop("merge_failed", tell=True)
+    out(f"Panel: pull request #{number} was merged at the head that was judged, after the veto window.")
     return MERGED, "agree"
 
 

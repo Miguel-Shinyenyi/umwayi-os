@@ -87,7 +87,7 @@ def story_of(text) -> list | None:
     return lines[:-1]
 
 
-VIDEO_ENV = "UMWAYI_STORY_VIDEO"   # "1": the story of a pull request also becomes a video script (the owner's switch)
+VIDEO_COST_UU = 0   # a story video is rendered locally by fixed code: no helper runs, so its estimate is 0 UU
 VIDEO_HEAD = "## Video script"
 VIDEO_SCENES, VIDEO_CAPTION = 5, 240
 _ON_SCREEN_BANNED = re.compile(r"(?i)\b(enforced|sandboxed|confined)\b")  # the owner's rule for every video (tools/story_video.py)
@@ -118,6 +118,18 @@ def video_script(title: str, told) -> list | None:
              f"Title: {title}"]
     lines += [f"Scene {n}: {c}" for n, c in enumerate(captions, 1)]
     return lines
+
+
+def video_word(root, when: str) -> str:
+    """The fixed word of the owner's video line in units.yaml for a story video (`units.video_gate`, estimate
+    VIDEO_COST_UU): within_cap when videos are on, else video_off, over_per_video or over_per_day. A units file that
+    cannot be read is video_off: no video is made on a guess."""
+    try:
+        from pathlib import Path
+        from umwayi import units
+        return units.video_gate(units.load(Path(root), str(when)[:10]), VIDEO_COST_UU)[1]
+    except Exception:  # noqa: BLE001
+        return "video_off"
 
 
 def builder_story(root, goal: str, task: str) -> str | None:
@@ -174,7 +186,7 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
                  f"build it, passed {passed} of the {len(checks)} acceptance checks, and the guide accepted the result against the plan."]
     script = video_script(sentence, told) if video else None
     video_line = ("Video: on. The script is under the story; the clip is made after a slice and is not posted by umwayi." if script
-                  else "Video: none, the owner's switch is off." if not video
+                  else "Video: none, videos are off in units.yaml." if not video
                   else "Video: none, the builder wrote no usable story to make it from." if told is None
                   else "Video: none, a word on screen is not allowed in a video.")
     body = [HEADER, "", "Owner stop: yes. umwayi-os opened this pull request itself. The owner merges it, or the panel under the "
@@ -622,7 +634,7 @@ def open_draft(root, goal: str, task: str, repo: str, *, when: str, verdicts=(),
         return "gh", None
     try:
         title, body = pr_text(goal, task, gs.read_task(root, goal, task), gs.read_goal(root, goal), tuple(verdicts), int(files),
-                              story=builder_story(root, goal, task), video=os.environ.get(VIDEO_ENV) == "1")
+                              story=builder_story(root, goal, task), video=video_word(root, when) == "within_cap")
     except (UmwayiError, KeyError, TypeError, ValueError):
         return "state", None
     if not _log(root, when, goal, task, "draft pull request attempt starts", "Pull requests to open: 1.", "None was opened yet."):

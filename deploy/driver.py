@@ -51,7 +51,8 @@ STATE_FILE = "driver-state.json"
 SHADOW_FILE = "panel-shadow.jsonl"
 MAIN_GOAL_STATE = "main-goal-state.json"
 CLIPS_DIR = "story-videos"  # clips of the stories of pull requests, when the owner's switch is on (deploy/storyclip.py)
-MERGE_ASKED = "merge-asked.json"  # pull request number -> the head the merge step refused it at (see `merge_judged`)
+MERGE_ASKED = "merge-asked.json"
+MERGE_WAITS = "merge-wait.json"  # pull request -> the head the panel accepted and the time its veto window ends  # pull request number -> the head the merge step refused it at (see `merge_judged`)
 PANEL_LOOK_S = 120     # how often, during a slice, the driver looks whether the panel has something to do
 MAIN_GOAL_FILE = "main-goal.md"  # the owner's file in the root (deploy/maingoal.py); like a credit reading, it may wait uncommitted
 MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
@@ -103,6 +104,11 @@ def _clone(repo: str, root: str) -> bool:
     return p.returncode == 0
 
 
+def _restart() -> None:
+    """Start this very command again in this process, so the code that was just pulled is the code that runs."""
+    os.execv(sys.executable, [sys.executable, "-m", "deploy.driver", *sys.argv[1:]])
+
+
 def _git(root: str, *args):
     return subprocess.run(["git", "-C", root, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
                           errors="replace", timeout=300, check=False)
@@ -133,6 +139,9 @@ class Driver:
         self.environ = dict(os.environ if environ is None else environ)
         self.post, self.fetch = post, fetch
         self.tail = collections.deque(maxlen=KEPT_LINES)
+        self.now = time.time  # the wall clock of a veto window; it is kept in a file, so it outlives a restart
+        self.code_root = Path(__file__).resolve().parent.parent  # where this driver's own code was loaded from
+        self.restart, self.started_head = _restart, None
 
     # ---- the gates
 
@@ -188,6 +197,27 @@ class Driver:
         except Exception:  # noqa: BLE001  caring for the root never stops a slice
             self.out(f"Project {self.p.id}: the root was not fast forwarded: a git call failed.")
             return False
+
+    # ---- the driver's own code (the owner, 2026-12-12: "does the command pull umwayi-os latest main before starting?")
+
+    def code_head(self) -> str | None:
+        """The commit the root is at, when this driver's own code was loaded from the root (the self build); else None.
+        The driver fast forwards the root at every slice start, but Python loaded the driver's modules once, at the
+        start: after a pull the files are new and the running driver is still the old one."""
+        try:
+            if self.code_root != self.root.resolve():
+                return None
+            p = self.git(str(self.root), "rev-parse", "HEAD")
+            head = p.stdout.strip() if p.returncode == 0 else ""
+            return head if re.fullmatch(r"[0-9a-f]{40}", head) else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def new_code(self) -> bool:
+        """True when the root moved to another commit since `keep` started: this process runs older code than the
+        root holds."""
+        head = self.code_head()
+        return self.started_head is not None and head is not None and head != self.started_head
 
     # ---- old plans (they only ever stop a goal, with the same `goal stop` as the stale goals below)
 
@@ -354,10 +384,6 @@ class Driver:
         supervisor, so two loops never build the same task). A child that asks to be started again is, while nothing
         asked for a drain. (the worst exit code, the fixed word of why it was drained or cut or None, restarts)."""
         env = dict(self.environ, PYTHONPATH=TOOL, PYTHONDONTWRITEBYTECODE="1")
-        if getattr(self.p, "story_video", False):
-            env["UMWAYI_STORY_VIDEO"] = "1"  # umwayi/goalpr.py: the pull request's story also becomes a video script
-        else:
-            env.pop("UMWAYI_STORY_VIDEO", None)  # the switch is the projects file, never a stray variable of the shell
         env["UMWAYI_PROJECT_KIND"] = self.p.kind  # umwayi/blocklist.py: a hackathon project with no blocklist pushes nothing
         kids = [self._start(env) for _ in range(getattr(self.p, "loops", 1))]
         codes, why, tick = [], None, 0
@@ -461,6 +487,8 @@ class Driver:
             if self.stop_asked() or self.over_cap():
                 self.out(f"Project {self.p.id}: the stop flag is set or the day's cap is reached. No further slice is started.")
                 break
+            if self.new_code():
+                break  # the root took new code of the driver itself: `keep` starts again on it before the next slice
             self.out(f"Project {self.p.id}: slice {n} of at most {slices} starts.")
             before, result = after, self.run()
         return result
@@ -512,9 +540,27 @@ class Driver:
         `pause_s` and starts the next round, so new task rows, an owner's answer, a merged pull request, a grown main goal
         or a new day are picked up by themselves. It ends only on the stop flag (also during the wait), on a project
         that is not enabled or past its deadline, or after MAX_KEEP_FAILS rounds in a row that ended on a failed loop:
-        then a person has to look. `rounds` bounds it for a test. Every gate of a slice holds in every round."""
+        then a person has to look. `rounds` bounds it for a test. Every gate of a slice holds in every round.
+
+        It runs the newest code by itself. Before every round the root is fast forwarded, and when that moved the root
+        to another commit than the one this process started on, and the driver's code is the root's (the self build),
+        the same command is started again in this process. So a merged pull request that changes the driver, the panel
+        step or the loop is in use at the next round, with no restart by hand. Between two slices of a round the same
+        check ends the round early."""
         fails, n = 0, 0
+        self.started_head = self.code_head()
         while True:
+            if self.started_head is not None and not self.stop_asked():
+                self.care_root()
+                if self.new_code():
+                    self.out(f"Project {self.p.id}: the root took new code from main. The driver starts again on it now.")
+                    try:
+                        self.restart()
+                    except OSError:
+                        self.out(f"Project {self.p.id}: the driver could not start again. It goes on with the code it has.")
+                        self.started_head = self.code_head()
+                    else:
+                        return Result(0, "new_code")
             n += 1
             result = self.run_many(MAX_SLICES)
             if result.reason == "stop_flag" or self.stop_asked():
@@ -529,6 +575,8 @@ class Driver:
                 return result
             if rounds is not None and n >= rounds:
                 return result
+            if self.new_code():
+                continue  # no pause: the driver starts again on the new code first
             self.out(f"Project {self.p.id}: round {n} ended ({result.reason}). The next one starts in {pause_s} seconds; "
                      "stop it with: python3 -m deploy.driver stop " + self.p.id)
             waited = 0
@@ -541,16 +589,20 @@ class Driver:
                 return result
 
     def make_clip(self, pull_of=None, make=None) -> int:
-        """The owner's switch `story_video` (2026-12-12): after a slice, the story of one pull request in review that has
+        """The owner's video line in the root's units.yaml (2026-12-12): after a slice, the story of one pull request in review that has
         no clip yet is made into a short video in the home's `story-videos` folder (`deploy/storyclip.py`: free, local,
         no helper run, measured against the owner's video parameters before it is handed over). One clip a slice, and a
         pull request never waits for it. A pull request with no video script, or one that was tried before, is passed
-        over. Off when the projects file does not say true. One logbook entry, counts only. A failure here never
+        over. Off unless units.yaml has a video line with mode on and caps above 0 (`units.video_gate`, estimate 0 UU:
+        a local render). One logbook entry, counts only. A failure here never
         changes how the slice ended. Returns how many clips were handed over."""
-        if not getattr(self.p, "story_video", False) or self.stop_asked():
+        if self.stop_asked():
             return 0
         try:
             from deploy import storyclip
+            from umwayi import goalpr
+            if goalpr.video_word(self.root, self.today()) != "within_cap":
+                return 0
             out = self.home / CLIPS_DIR
             state = rootstate.read(self.root, self.today())
             for (goal, task), number in sorted((state.pulls or {}).items(), key=lambda kv: kv[1]):
@@ -576,7 +628,7 @@ class Driver:
                         self.today(), "umwayi deploy",
                         f"Story video of project {self.p.id}: pull request {number}, 0 units (local render, free), "
                         + ("handed over" if clip else "not handed over"),
-                        "the owner's switch story_video is on; the words on screen were scanned and the file was measured "
+                        "the video line of units.yaml is on and the estimate of 0 UU is within its caps; the words on screen were scanned and the file was measured "
                         "against the video parameters before it was handed over",
                         "Nothing was posted. Posting a video is the owner's act."))
                 except Exception:  # noqa: BLE001
@@ -711,6 +763,20 @@ class Driver:
         except (OSError, ValueError):
             return {}
 
+    def _merge_waits(self) -> dict:
+        try:
+            d = json.loads((self.home / MERGE_WAITS).read_text(encoding="utf-8"))
+            return {k: v for k, v in d.items() if isinstance(v, dict) and isinstance(v.get("head"), str)
+                    and isinstance(v.get("at"), (int, float))} if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _write_json(self, name: str, data: dict) -> None:
+        try:
+            (self.home / name).write_text(json.dumps(data), encoding="utf-8")
+        except OSError:
+            pass
+
     def panel_work(self) -> bool:
         """The owner, 2026-12-12: the loop does not sit out a slice waiting for something only the panel does. True when
         the panel has something to do right now that it has not done yet: a pull request in review whose checks have
@@ -735,8 +801,15 @@ class Driver:
                     continue
                 if number not in seen:
                     return True
-                if getattr(self.p, "panel_merges", False) and asked.get(str(number)) != panelstep._gh_head(str(self.root), number):
-                    return True
+                if getattr(self.p, "panel_merges", False):
+                    head = panelstep._gh_head(str(self.root), number)
+                    wait = self._merge_waits().get(str(number))
+                    if wait is not None and wait["head"] == head:
+                        if self.now() >= wait["at"]:
+                            return True  # the veto window has passed: the merge is to be finished
+                        continue         # inside the window: nothing to do yet, the slice goes on
+                    if asked.get(str(number)) != head:
+                        return True
             for goal in state.plans or ():
                 if f"plan:{goal}" not in voted and self.seated(gs.read_goal(self.root, goal).get("guide")):
                     return True
@@ -763,7 +836,7 @@ class Driver:
             pass
         return False
 
-    def merge_judged(self, merge=None, running=None) -> int:
+    def merge_judged(self, merge=None, running=None, finish=None) -> int:
         """For a project whose file says `panel_merges`: ask the panel's merge step for each open pull request that has a
         shadow row. The step itself decides, and merges only with 20 matching rows of the class, the owner's Yes rule for
         `goal_merge` and no veto; two rejects start one fix try. One pull request after a slice, because the veto window
@@ -771,12 +844,17 @@ class Driver:
 
         A pull request the step refused is remembered with the head it had (a small file of the home). It is not asked
         about again at that head: the same change would get the same answer, and each ask costs two helper runs, which
-        under `keep` would be spent every few minutes. A new head (a fix, a merge of main) is asked about again."""
+        under `keep` would be spent every few minutes. A new head (a fix, a merge of main) is asked about again.
+
+        The veto window is not slept through (the owner, 2026-12-12). When both judges accept and the owner's rule says
+        Yes, the head and the time the window ends are written to a small file of the home, and slices go on. A later
+        call, after that time, finishes the merge with no new vote (`panelstep.finish`): it reads the stop file, the
+        checks and the head again. A pull request merged by hand meanwhile is seen at the next slice start."""
         if not getattr(self.p, "panel_merges", False) or len(self.p.panel) < 3 or self.stop_asked() or not self.panel_ok():
             return 0
         try:
             from deploy import panelstep
-            from umwayi import goalstate as gs
+            from umwayi import goalstate as gs, panel
             file = self.home / SHADOW_FILE
             seen = {r.get("pr") for r in shadow.read_rows(file)}
             state = rootstate.read(self.root, self.today())
@@ -788,23 +866,29 @@ class Driver:
                 if number not in seen or not self.seated(builder) or self.checks_still_run(number, running):
                     continue
                 head = panelstep._gh_head(str(self.root), number)
-                asked = self._merge_asked()
+                asked, waits = self._merge_asked(), self._merge_waits()
                 if head is not None and asked.get(str(number)) == head:
                     continue  # refused at this very head before: not asked again until the head moves
                 kw = {} if self.post is None else {"post": self.post}
-                result = (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel), goal, task,
-                                                    shadow_file=file, out=self.out, environ=self.environ, start_fix=True,
-                                                    needed=self.p.panel_after, **kw)
-                merged = isinstance(result, tuple) and bool(result) and result[0] == panelstep.MERGED
-                if merged:
+                wait = waits.pop(str(number), None)
+                if wait is not None and head is not None and wait["head"] == head:
+                    if self.now() < wait["at"]:
+                        continue  # inside the veto window: no vote, no merge, other work goes on
+                    result = (finish or panelstep.finish)(str(self.root), number, head, out=self.out, environ=self.environ, **kw)
+                else:  # no window open at this head (a window at an older head is dropped: the change is judged again)
+                    result = (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel), goal, task,
+                                                        shadow_file=file, out=self.out, environ=self.environ, start_fix=True,
+                                                        needed=self.p.panel_after, defer=True, **kw)
+                word = result[0] if isinstance(result, tuple) and result else None
+                if word == panelstep.WAITING and isinstance(result[1], str):
+                    waits[str(number)] = {"head": result[1], "at": self.now() + panel.VETO_MINUTES * 60}
+                elif word == panelstep.MERGED:
                     asked.pop(str(number), None)
                 elif head is not None:
                     asked[str(number)] = head
-                if merged or head is not None:
-                    try:
-                        (self.home / MERGE_ASKED).write_text(json.dumps(asked), encoding="utf-8")
-                    except OSError:
-                        pass
+                self._write_json(MERGE_WAITS, waits)
+                if word != panelstep.WAITING and (word == panelstep.MERGED or head is not None):
+                    self._write_json(MERGE_ASKED, asked)
                 return 1
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel's merge step could not be asked.")

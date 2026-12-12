@@ -346,6 +346,56 @@ class ShadowTests(Case):
     def panel_state(self, tasks=None, plans=(), pulls=None):
         return rootstate.RootState(False, 0, (), dict(tasks or {}), tuple(plans), dict(self.pulls if pulls is None else pulls))
 
+    def test_the_veto_window_is_a_recorded_time_and_the_merge_is_finished_after_it_with_no_new_vote(self):
+        # the owner, 2026-12-12: the driver slept 30 minutes inside the merge step and did nothing else
+        import json
+        from deploy import panelstep
+        from umwayi import goalstate as gs, panel
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True)
+        self.run_shadow(project)
+        d = self.driver(project)
+        clock = [1000.0]
+        d.now = lambda: clock[0]
+        votes, finished = [], []
+        pulls = {("G-0001", "T-01"): 7}
+
+        def merge(root, number, *a, defer=False, **kw):
+            votes.append((number, defer))
+            return panelstep.WAITING, self.heads.get(number, "h1")
+
+        def finish(root, number, head, **kw):
+            finished.append((number, head))
+            return panelstep.MERGED, "agree"
+
+        def go():
+            with mock.patch.object(rootstate, "read", return_value=self.panel_state(tasks={k: "in review" for k in pulls}, pulls=pulls)), \
+                    mock.patch.object(gs, "read_goal", return_value={"builder": "b", "guide": "a"}):
+                return d.merge_judged(merge=merge, finish=finish), d.panel_work()
+
+        self.assertEqual(go(), (1, False))                       # voted once; the window is open: no panel work, slices go on
+        self.assertEqual(votes, [(7, True)])                     # asked not to sleep
+        wait = json.loads((self.home / driver.MERGE_WAITS).read_text())["7"]
+        self.assertEqual(wait, {"head": "h1", "at": 1000.0 + panel.VETO_MINUTES * 60})
+        clock[0] += 60
+        self.assertEqual((go(), votes, finished), ((0, False), [(7, True)], []))   # inside the window: no vote, no merge
+        clock[0] += panel.VETO_MINUTES * 60
+        with mock.patch.object(rootstate, "read", return_value=self.panel_state(tasks={k: "in review" for k in pulls}, pulls=pulls)), \
+                mock.patch.object(gs, "read_goal", return_value={"builder": "b", "guide": "a"}):
+            self.assertTrue(d.panel_work())                      # the window has passed: the loop is told to hand over
+        self.assertEqual(go()[0], 1)
+        self.assertEqual((votes, finished), ([(7, True)], [(7, "h1")]))            # finished with no new vote
+        self.assertEqual(json.loads((self.home / driver.MERGE_WAITS).read_text()), {})
+        # a head that moved inside the window is judged again, never merged on the old vote
+        self.assertEqual(go()[0], 1)
+        self.heads[7] = "h2"
+        clock[0] += panel.VETO_MINUTES * 60 + 1
+        self.assertEqual(go()[0], 1)
+        self.assertEqual((len(votes), finished), (3, [(7, "h1")]))
+        # a restart keeps the window: a new driver reads the same file
+        again = self.driver(project)
+        again.now = lambda: clock[0]
+        self.assertEqual(again._merge_waits()["7"]["head"], "h2")
+
     def test_a_refused_merge_is_not_asked_again_at_the_same_head_and_is_asked_again_when_the_head_moves(self):
         # each ask costs two helper runs; under `keep` the same refused pull request would be voted on every few minutes
         from deploy import panelstep
@@ -545,6 +595,66 @@ class GoesOnTests(Case):
         result, ran, _ = self.keeping(reasons, pause_s=60)
         self.assertEqual((result.reason, len(ran)), ("loop_failed", 6 + driver.MAX_KEEP_FAILS))
         self.assertTrue(any("failed in 6 rounds in a row" in line for line in self.out))
+
+    def new_code_driver(self, heads, own=True):
+        """A driver whose root answers rev-parse with the next of `heads` (the last one stays)."""
+        heads = list(heads)
+
+        def git(root, *args):
+            if args[:2] == ("rev-parse", "HEAD"):
+                return subprocess.CompletedProcess(args, 0, (heads.pop(0) if len(heads) > 1 else heads[0]) + "\n", "")
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        d = self.driver(git=git)
+        (self.home / "root").mkdir(parents=True, exist_ok=True)
+        d.code_root = d.root.resolve() if own else Path(self.tmp.name) / "elsewhere"
+        self.restarts, self.rounds = [], []
+        d.restart = lambda: self.restarts.append(1)
+        d.run_many = lambda n: self.rounds.append(1) or driver.Result(0, "loop_ended", 0, 0)
+        d.sleep = lambda s: None
+        return d
+
+    def test_keep_starts_itself_again_when_the_root_took_new_code_of_the_driver(self):
+        # the owner, 2026-12-12: a driver started before a merge ran the old merge step for hours; only a restart by hand helped
+        old, new = "a" * 40, "b" * 40
+        d = self.new_code_driver([old, new])           # the pull before the first round moves the root
+        self.assertEqual(d.keep(pause_s=60, rounds=3).reason, "new_code")
+        self.assertEqual((self.restarts, self.rounds), ([1], []))   # started again before any round ran on old code
+        self.assertTrue(any("starts again on it now" in line for line in self.out))
+        d = self.new_code_driver([old, old, new])   # the root moves during the first round
+        self.assertEqual(d.keep(pause_s=60, rounds=3).reason, "new_code")
+        self.assertEqual((self.restarts, len(self.rounds)), ([1], 1))
+        self.assertFalse(any("The next one starts in 60 seconds" in line for line in self.out[-2:]))  # no pause first
+        d = self.new_code_driver([old])                 # nothing new: rounds go on, nothing starts again
+        self.assertEqual(d.keep(pause_s=60, rounds=2).reason, "loop_ended")
+        self.assertEqual((self.restarts, len(self.rounds)), ([], 2))
+        d = self.new_code_driver([old, new], own=False)  # the driver's code is not the root's (a hackathon project)
+        self.assertEqual(d.keep(pause_s=60, rounds=2).reason, "loop_ended")
+        self.assertEqual(self.restarts, [])
+
+    def test_a_restart_that_cannot_be_done_goes_on_with_the_code_it_has(self):
+        d = self.new_code_driver(["a" * 40, "b" * 40])
+
+        def fail():
+            raise OSError("no")
+
+        d.restart = fail
+        self.assertEqual(d.keep(pause_s=60, rounds=2).reason, "loop_ended")
+        self.assertEqual(len(self.rounds), 2)
+        self.assertTrue(any("could not start again" in line for line in self.out))
+
+    def test_a_round_ends_before_its_next_slice_when_new_code_came(self):
+        d = self.driver()
+        results = [driver.Result(0, "loop_ended", 0, 0)] * 3
+        marks = ["m0", "m1", "m2", "m3"]
+        ran = []
+        d.run = lambda: ran.append(1) or results.pop(0)
+        d.mark = lambda: marks.pop(0)
+        d.stop_asked = lambda: False
+        d.over_cap = lambda: False
+        d.new_code = lambda: len(ran) >= 2
+        d.run_many(5)
+        self.assertEqual(len(ran), 2)
 
     def test_the_keep_command_takes_a_pause_inside_its_bounds(self):
         for bad in ("59", "3601", "x"):
