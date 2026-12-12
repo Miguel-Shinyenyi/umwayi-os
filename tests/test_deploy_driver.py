@@ -2,6 +2,7 @@
 import dataclasses
 import os
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -539,6 +540,36 @@ class RootCareTests(Case):
         self.commit(self.origin, "d.txt")
         self.assertFalse(self.d.care_root())
         self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), third)
+
+    def test_what_a_retried_task_left_is_cleared_when_it_holds_no_work_and_kept_when_it_does(self):
+        """Seen with a real helper, 2026-12-12: after a retry answer the next start stopped as leftover."""
+        from umwayi import goalgit as gg
+        base = gg.real_root(self.root)
+
+        def tree(goal, task):
+            path = gg.worktree_path(base, goal, task)
+            self.git(self.root, "worktree", "add", "--quiet", "-b", gg.task_branch(goal, task), path, "HEAD")
+            return Path(path)
+
+        def branches():
+            return self.git(self.root, "branch", "--list", "umwayi/*").split()
+
+        empty = tree("G-0001", "T-01")  # a try that wrote nothing: both go
+        self.assertTrue(self.d.clear_task("G-0001", "T-01"))
+        self.assertFalse(empty.exists())
+        self.assertNotIn("umwayi/g-0001-t-01", branches())
+        dirty = tree("G-0002", "T-01")  # a try that left a change that is not committed: all is kept
+        (dirty / "a.txt").write_text("half done", encoding="utf-8")
+        self.assertFalse(self.d.clear_task("G-0002", "T-01"))
+        self.assertEqual((dirty / "a.txt").read_text(encoding="utf-8"), "half done")
+        self.assertIn("umwayi/g-0002-t-01", branches())
+        work = tree("G-0003", "T-01")  # a try that committed: the worktree goes, the branch and its commit stay
+        tip = self.commit(work, "work.txt")
+        self.assertFalse(self.d.clear_task("G-0003", "T-01"))
+        self.assertEqual(self.git(self.root, "rev-parse", "umwayi/g-0003-t-01"), tip)
+        self.assertTrue(self.d.clear_task("G-0009", "T-01"))  # nothing was left: nothing to do
+        self.assertEqual(sum("waits for the owner" in line for line in self.out), 2)
+        shutil.rmtree(str(base) + "-worktrees", ignore_errors=True)
 
     def test_a_root_whose_history_diverged_is_left_as_it_was_and_one_line_says_why(self):
         mine = self.commit(self.root, "mine.txt")

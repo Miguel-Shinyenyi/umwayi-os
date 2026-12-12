@@ -72,3 +72,17 @@ Built in pull request 371, tests in `tests/goal/test_muse_roles.py` and `tests/g
 - **Approval.** `umwayi goal approve G --builder NAME ...` takes a Muse agent as the builder when it has `writes: true`. No `--model` and no `--effort` are given: Muse Code picks its own model, and the word `muse` is recorded. A Muse agent that is started read only is refused as a builder, and the line says why.
 - **The answer.** `muse exec --json` prints an event stream and no line of its own starts with a tag. The goal run now reads the tagged line (`UMWAYI-PLAN`, `UMWAYI-RESULT`, `UMWAYI-CHECK`) out of the last `run.terminal.completed` event, with a bound of 1 MiB for that line. Before this a Muse guide or tester ended as missing (queue row Q-0217).
 - **The timeout.** The builder's `timeout_minutes` in `agents.yaml` must be at least 1.5 times the size of the largest task, as for every builder.
+
+### Real goals in a scratch root (2026-12-12)
+
+Two goals were run with real helpers in a scratch root with made up content (a toy module and its test), with this change's code. Muse Code 1.4.28 and OpenCode 2.3.0 on its free model.
+
+| Goal | Guide | Builder | Tester | Result |
+|---|---|---|---|---|
+| Add `whisper` and a test | OpenCode | Muse Code | OpenCode | Built in 2 minutes: 3 files, one commit. The tester passed all 4 checks and the guide accepted. The task is in review. |
+| Add `count_words` and a test | Muse Code | OpenCode | OpenCode | The Muse guide's plan was read. The builder's first try used a shell redirect and the rule said No. Its second try built 3 files and one commit, and the tester passed all 3 checks. The task then ended as failed for its budget, before the guide's check. |
+
+What the runs showed:
+
+- A run of Muse Code or OpenCode is recorded as 100 UU, because umwayi cannot read its spend yet (queue row Q-0223). A task with three such runs and one retry passes a task budget of 400 UU. Give such a task a larger budget until the spend is read.
+- A second mistake was mine and not the product's: a scratch rule named the wrong folder, so one builder run was asked and stopped.

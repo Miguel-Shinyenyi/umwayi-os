@@ -495,11 +495,38 @@ class Driver:
                 builder = gs.read_goal(self.root, goal).get("builder") if st == "needs owner" else None
                 if st != "needs owner" or done >= MAX_JUDGED or f"answer:{goal}:{task}" in voted or not self.seated(builder):
                     continue
-                (answer or panelstep.answer)(str(self.root), goal, task, builder, list(self.p.panel), **kw)
+                what = (answer or panelstep.answer)(str(self.root), goal, task, builder, list(self.p.panel), **kw)
                 done += 1
+                if auto and what == "answered_yes":
+                    self.clear_task(goal, task)
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel could not vote on what waits.")
         return done
+
+    def clear_task(self, goal, task) -> bool:
+        """After the acting panel answers a task with a retry: clear what the last try left, so the next start does not
+        stop as leftover (seen with a real helper, 2026-12-12). The worktree is removed only when it is clean, with
+        `git worktree remove` and no force flag. The task branch is deleted only with `git branch -d`, which git refuses
+        for a branch that holds a commit of its own. So no work is ever lost: what cannot be cleared stays, one line
+        says so, and the task then waits for the owner as before. True when nothing is left."""
+        try:
+            from umwayi import goalgit as gg
+            path = gg.worktree_path(gg.real_root(self.root), goal, task)
+            branch = gg.task_branch(goal, task)
+            if os.path.lexists(path):
+                status = self.git(str(path), "status", "--porcelain")
+                if status.returncode != 0 or status.stdout.strip() or \
+                        self.git(str(self.root), "worktree", "remove", str(path)).returncode != 0:
+                    self.out(f"Project {self.p.id}: the worktree of goal {goal} task {task} has changes and was kept. The retry waits for the owner.")
+                    return False
+            if self.git(str(self.root), "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0 and \
+                    self.git(str(self.root), "branch", "-d", branch).returncode != 0:
+                self.out(f"Project {self.p.id}: the branch of goal {goal} task {task} holds a commit and was kept. The retry waits for the owner.")
+                return False
+            return True
+        except Exception:  # noqa: BLE001
+            self.out(f"Project {self.p.id}: what goal {goal} task {task} left could not be cleared.")
+            return False
 
     def stop_refused_plan(self, goal) -> bool:
         """A plan both judges refuse, when the panel acts: the goal is stopped with umwayi's own `goal stop`. A plan that
