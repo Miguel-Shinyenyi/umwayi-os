@@ -132,9 +132,9 @@ def _one(n: int, raw) -> Project:
     if not (_whole(loops) and 1 <= loops <= MAX_LOOPS):
         raise ProjectsError(f"{where} has a loops that is not allowed")
     names = raw.get("panel", [])
-    if not (isinstance(names, list) and len(names) in (0, 3) and len(set(map(str, names))) == len(names)
+    if not (isinstance(names, list) and (len(names) == 0 or 3 <= len(names) <= 6) and len(set(map(str, names))) == len(names)
             and all(isinstance(n, str) and _AGENT.fullmatch(n) for n in names)):
-        raise ProjectsError(f"{where} has a panel that is not three different agent names")
+        raise ProjectsError(f"{where} has a panel that is not three to six different agent names")
     return Project(raw["id"], raw["kind"], raw["repo"], raw["branch_prefix"], raw["volume"], raw["queue_file"],
                    raw["daily_cap_uu"], raw["schedule"], raw["enabled"], licence, deadline, loops, tuple(names),
                    _panel_merges(raw, names, where), _panel_flag(raw, "panel_approves", names, where),
@@ -154,14 +154,14 @@ def _panel_after(raw, names, where) -> int:
 
 def _panel_flag(raw, key, names, where) -> bool:
     flag = raw.get(key, False)
-    if not isinstance(flag, bool) or (flag and len(names) != 3):
+    if not isinstance(flag, bool) or (flag and len(names) < 3):
         raise ProjectsError(f"{where} has a {key} that is not allowed (it needs a panel)")
     return flag
 
 
 def _panel_merges(raw, names, where) -> bool:
     flag = raw.get("panel_merges", False)
-    if not isinstance(flag, bool) or (flag and len(names) != 3):
+    if not isinstance(flag, bool) or (flag and len(names) < 3):
         raise ProjectsError(f"{where} has a panel_merges that is not allowed (it needs a panel)")
     return flag
 

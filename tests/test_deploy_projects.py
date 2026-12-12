@@ -57,6 +57,11 @@ class FileTests(unittest.TestCase):
         with self.assertRaises(pj.ProjectsError):
             pj.parse(text(SELF, dict(GOOD, panel_approves=True)))
         self.assertFalse(any(p.panel_merges or p.panel_approves or p.panel for p in pj.load()))  # the real file turns none of it on
+        five = pj.find(pj.parse(text(SELF, dict(GOOD, panel=["a", "b", "c", "d", "e"]))), "toy")  # more than one agent of a helper
+        self.assertEqual(len(five.panel), 5)
+        for bad in (["a", "b"], ["a", "b", "c", "d", "e", "f", "g"], ["a", "b", "c", "a"]):
+            with self.assertRaises(pj.ProjectsError, msg=bad):
+                pj.parse(text(SELF, dict(GOOD, panel=bad)))
         # the owner's number of matching shadow rows before the panel acts: 0 to 20, 20 when not given, only with a panel
         with_panel = dict(GOOD, panel=["a", "b", "c"])
         self.assertEqual(pj.find(pj.parse(text(SELF, with_panel)), "toy").panel_after, 20)

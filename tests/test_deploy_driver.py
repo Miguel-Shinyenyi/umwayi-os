@@ -360,7 +360,7 @@ class ShadowTests(Case):
             d = self.driver(project)
             self.assertEqual((d.merge_judged(merge=lambda *a, **k: self.judged.append(a)), d.vote_waiting()), (0, 0))
         self.assertEqual(self.judged, [])
-        self.assertTrue(any("the panel does nothing (not_three_platforms)" in line and "one each of Claude Code, Muse Code and OpenCode" in line
+        self.assertTrue(any("the panel does nothing (not_three_platforms)" in line and "of Claude Code, Muse Code and OpenCode, at least one of each" in line
                             for line in self.out), self.out)
 
     def test_at_most_three_are_judged_after_one_slice_and_an_error_changes_nothing(self):

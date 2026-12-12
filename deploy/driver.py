@@ -283,7 +283,7 @@ class Driver:
         it approves a plan or answers a retry, and only with 20 matching rows of that kind and the owner's Yes rule
         (`panel_approve`, `panel_answer`). Without them it only votes. A failure here never changes how the slice
         ended. Returns how many votes were taken."""
-        if len(getattr(self.p, "panel", ())) != 3 or self.stop_asked() or self.over_cap() or not self.panel_ok():
+        if len(getattr(self.p, "panel", ())) < 3 or self.stop_asked() or self.over_cap() or not self.panel_ok():
             return 0
         done = 0
         try:
@@ -331,7 +331,7 @@ class Driver:
         shadow row. The step itself decides, and merges only with 20 matching rows of the class, the owner's Yes rule for
         `goal_merge` and no veto; two rejects start one fix try. One pull request after a slice, because the veto window
         is waited for. A failure here never changes how the slice ended. Returns how many were asked."""
-        if not getattr(self.p, "panel_merges", False) or len(self.p.panel) != 3 or self.stop_asked() or not self.panel_ok():
+        if not getattr(self.p, "panel_merges", False) or len(self.p.panel) < 3 or self.stop_asked() or not self.panel_ok():
             return 0
         try:
             from deploy import panelstep
@@ -356,7 +356,7 @@ class Driver:
         """Shadow mode by itself: when the project names a panel, each pull request that umwayi opened and that has no row
         yet is judged by the two agents that did not build it, at most MAX_JUDGED after a slice. Nothing is merged, and a
         failure here never changes how the slice ended. Returns how many were judged."""
-        if len(getattr(self.p, "panel", ())) != 3 or self.stop_asked() or self.over_cap() or not self.panel_ok():
+        if len(getattr(self.p, "panel", ())) < 3 or self.stop_asked() or self.over_cap() or not self.panel_ok():
             return 0
         done = 0
         try:

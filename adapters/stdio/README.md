@@ -32,6 +32,9 @@ The action sent to `umwayi check` is `{"type": "tool_deploy", "platform": "mytoo
 | `--root DIR` | required. The umwayi root with `rules.yaml`. Never taken from the input |
 | `--platform NAME` | the platform name in the action (default `stdio`), lowercase letters, digits and `-`. Set by you, never by the input, so a caller cannot claim to be another platform |
 | `--no-ask` | for a platform that cannot ask the user: Ask me first becomes a deny plus a queue item |
+| `--mark FILE` | one byte is added to FILE at every call, before anything else; umwayi reads it after a Muse run that writes, to see that the helper asked. FILE must exist |
+
+With `--platform muse` the action also carries `cwd`, `path` (absolute, links followed) and `command`, and a call that names the `.muse` folder is denied before any rule is asked (`docs/muse-trust-and-hook.md`).
 | `--umwayi-src DIR` | the folder that holds the `umwayi` package. Default: the umwayi-os checkout this script is in |
 | `--timeout SECONDS` | how long to wait for `umwayi check` (default 10). After that, deny |
 

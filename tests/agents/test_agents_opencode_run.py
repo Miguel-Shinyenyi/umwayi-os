@@ -59,6 +59,13 @@ class WhatARunDoesTests(RunCase):
         self.assert_agent_gone()
         self.assert_nothing_left()
 
+    def test_the_hook_of_a_run_cannot_ask(self):
+        """Q-0243: a run has nobody to ask, so the first gate answers No where a chat would ask."""
+        import json
+        self.run_run()
+        hook = json.loads(self.start_record()["config_content"])["plugins"][0]["options"]["hook"]
+        self.assertEqual(hook[-1], "--no-ask")
+
     def test_the_program_is_opencode_acp_and_never_opencode_run_or_a_shell(self):
         """R1."""
         self.run_run()
@@ -176,12 +183,16 @@ class PermissionsTests(RunCase):
         return [c["outcome"] for c in self.calls() if c.get("event") == "permission_answer"]
 
     def test_an_ask_me_first_is_rejected_and_the_run_goes_on(self):
-        """R6: the edit request is Ask me first in these rules, and nobody is there to answer."""
+        """R6: the write is Ask me first in these rules, and nobody is there to answer. Since Q-0243 (2026-12-12) the first
+        gate itself says No in a run, so the call never becomes a permission request, which would not know its path; one
+        queue row of kind decision waits for the owner."""
         r = self.run_run(acp_spec={"turns": [[tool("write", path="x.py", content="x = 1"), {"chunk": "done"}]]})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("done", r.stdout)
-        self.assertEqual(self.answers(), ["reject"])
+        self.assertEqual(self.answers(), [])
         self.assertNotIn("The agent asks to use a tool", r.stdout)
+        self.assertFalse((self.work / "x.py").exists())
+        self.assertIn("The opencode platform asks first: may it do tool_write?", (self.root / "queue.md").read_text(encoding="utf-8"))
 
     def test_a_yes_is_allowed_once_and_always_is_never_chosen(self):
         r = self.run_run(acp_spec={"turns": [[tool("read", path="README.md"), {"chunk": "read it"}]]})
@@ -203,7 +214,7 @@ class PermissionsTests(RunCase):
     def test_every_permission_request_is_one_logbook_check(self):
         self.run_run(acp_spec={"turns": [[tool("read", path="a.md"), tool("write", path="b.py", content="x")]]})
         perms = [e for e in self.entries() if e.source == "umwayi check" and "action type: acp_permission" in e.added]
-        self.assertEqual(len(perms), 2)
+        self.assertEqual(len(perms), 1)  # the read; the write was stopped at the first gate (Q-0243) and asked for nothing
 
 
 class StopTests(RunCase):

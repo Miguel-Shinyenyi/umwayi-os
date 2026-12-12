@@ -46,12 +46,18 @@ canary seen on a trusted scratch folder. Until then: no Muse goal run, no agents
 
 - 2026-12-12 (the owner: "change the muse rule so it builds too"): the first part of options 1 and 3. Three recorded runs on Muse Code 1.4.28 in a scratch folder with made up content answer Q-t1: with `--trust-workspace` Muse loads `.muse/hooks.json`. The PreToolUse command ran before `read_file`, `write_file` and `bash`. Its input is one JSON object with `tool_name`, `tool_input` (`path` and `content` for a write, relative to the folder; `command` and `workdir` for a shell command) and `cwd`. A hook that exits 2 stopped the write (the file was not made) and stopped the shell command. In the third run the canary script had a fault of its own and let the second try of the shell command through; the first try was stopped. `muse.command(..., write=True)` now gives `--trust-workspace --disable-web-tools` in place of the read only flags. Nothing in umwayi asks for it yet, so every Muse run is still read only.
 
-### Still to build before a Muse builder runs
+- 2026-12-12 (the owner: "complete the muse code work as a builder"): the rest is built.
 
-1. The hook adapter for Muse: the action carries the folder and the path made absolute, so a rule can hold a write inside the goal worktree.
-2. The hook file in the goal worktree, kept out of the commit, and `agent check` asking for it again for an agent that writes.
-3. The check after the run that the gate was asked (`hook_not_confirmed` when it was not).
-4. The owner's rules for platform muse, and one recorded run of a small task.
+### A Muse agent that builds (built 2026-12-12)
+
+- **The switch is the owner's.** `writes: true` on a `platform: muse` agent in `agents.yaml`. Without it every Muse run is read only, as before. An agent that writes never judges.
+- **The start.** `--trust-workspace --disable-web-tools`. Before the start umwayi writes `.muse/hooks.json` into the run folder. Its one PreToolUse command is `adapters/stdio/hook.py --root ROOT --platform muse --no-ask --mark FILE`. A hook file that is already there is never replaced: the run is refused (`hook_file_present`). In a git folder `/.muse/` is first added to `info/exclude`, so the file cannot be part of a commit.
+- **The action.** The hook input of Muse has `tool_name`, `tool_input` and `cwd`. The action carries `cwd` (the `workdir` of a shell command when it has one), `path` (made absolute against `cwd`, links followed) and `command`, under the names the Claude Code builder rules use, plus the generic `input_<key>` fields. Types seen: `tool_read_file`, `tool_write_file`, `tool_edit_file`, `tool_bash`, `tool_submit_reminder_decision`.
+- **No ask.** A run has nobody to ask, so Ask me first is a No, with one queue row of kind decision.
+- **The hook folder is closed.** A call that names `.muse` in a path, a command or any other text field is refused before any rule is asked.
+- **After the run.** The hook file is taken away. The run counts only when the mark file shows the gate was asked at least once (`hook_not_confirmed` otherwise) and the hook file is still the one umwayi wrote (`hook_file_changed` otherwise). Either is exit 2 with one logbook entry. Nothing is undone.
+- **Shown** on Muse Code 1.4.28 through `umwayi agent run` in a scratch root with made up content (2026-12-12): a small task was built in 41 s (two edits, the tests, `git add`, `git commit`), each call a logbook check; a write outside the folder, a write with `..`, a chained command and a write of `.muse/hooks.json` were all refused.
+- **Not built, not proven.** The owner's rules for platform muse in a real root. A Muse builder in a goal of the goal loop has not been run. Trusting the folder also loads that folder's own skills and rules into Muse (Q-t3). The check after the run finds a run that never asked; it cannot undo what such a run wrote.
 
 ## Open questions
 

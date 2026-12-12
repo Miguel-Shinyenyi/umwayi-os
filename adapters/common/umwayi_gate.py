@@ -323,6 +323,68 @@ def generic_action(platform: str, tool_name, tool_input) -> dict:
     return action
 
 
+MUSE_FOLDER = ".muse"  # the folder of the hook file that umwayi writes for a Muse run that writes
+
+
+def muse_action(data: dict) -> dict:
+    """The action of a Muse Code tool call (the hook input seen on Muse Code 1.4.28, 2026-12-12: `tool_name`, `tool_input`
+    and `cwd`; a write has `path` and `content`, a shell command has `command` and `workdir`).
+
+    The generic fields (`input_<key>`) plus the three a rule of a goal worktree needs, under the names the Claude Code
+    builder rules use: `cwd` (the folder of the call: the `workdir` of a shell command when it has one, else the hook's
+    `cwd`), `path` (the `path` of the input made absolute against `cwd`, links followed, so `..` or a link cannot leave
+    the folder unseen) and `command`. A field that is not a plain value is left out, so a rule that needs it does not match."""
+    import os
+    action = generic_action("muse", data.get("tool_name"), data.get("tool_input"))
+    tool_input = data["tool_input"]
+    cwd = clean_cwd(data.get("cwd"))
+    if cwd is not None:
+        folder, workdir = cwd, tool_input.get("workdir")
+        if "workdir" in tool_input:
+            folder = (clean_cwd(posixpath.normpath(posixpath.join(cwd, workdir)))
+                      if isinstance(workdir, str) and workdir and "\x00" not in workdir else None)
+        if folder is not None:
+            action["cwd"] = folder
+        path = tool_input.get("path")
+        if isinstance(path, str) and path and "\x00" not in path and path.isprintable() and len(path) <= MAX_CWD:
+            action["path"] = os.path.realpath(posixpath.join(cwd, path))
+    command = tool_input.get("command")
+    if isinstance(command, str):
+        action["command"] = command
+    return action
+
+
+def muse_guard(action: dict) -> str | None:
+    """Why a Muse tool call is refused before any rule is asked, or None. The hook file is what makes Muse ask the gate, so
+    no call may name its folder: not a path in it, and not a shell command or any other text field that holds its name."""
+    cwd, path = action.get("cwd"), action.get("path")
+    for key, value in action.items():
+        if key != "platform" and isinstance(value, str) and MUSE_FOLDER in value:
+            return "the call names the .muse folder, which holds the hook file of this run"
+    if isinstance(path, str) and isinstance(cwd, str):
+        import os
+        hook_folder = os.path.realpath(posixpath.join(cwd, MUSE_FOLDER))
+        if path == hook_folder or path.startswith(hook_folder + "/"):
+            return "the call names the .muse folder, which holds the hook file of this run"
+    return None
+
+
+def touch_mark(path) -> None:
+    """Add one byte to the mark file of a run: the proof, read by umwayi after the run, that the helper asked the gate.
+    The file must exist already (umwayi made it, in a private folder); anything else is an AdapterError, so the call is denied."""
+    import os
+    if not isinstance(path, str) or not path.startswith("/"):
+        raise AdapterError("--mark must be an absolute path")
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            os.write(fd, b"1")
+        finally:
+            os.close(fd)
+    except OSError:
+        raise AdapterError("the mark file of this run could not be written") from None
+
+
 def check_platform_name(name: str) -> str:
     if not isinstance(name, str) or not _NAME.match(name):
         raise AdapterError("--platform must be lowercase letters, digits and '-' (up to 20)")

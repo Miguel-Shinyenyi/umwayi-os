@@ -118,36 +118,59 @@ def platforms_of(root, names) -> list:
 
 
 def panel_problem(root, names) -> str | None:
-    """The fixed word of why these three names are no panel, or None: three different agents of the root's agents.yaml,
-    one each of Claude Code, Muse Code and OpenCode."""
+    """The fixed word of why these names are no panel, or None: three to six different agents of the root's agents.yaml,
+    of Claude Code, Muse Code and OpenCode only, with at least one of each."""
     names = list(names or ())
-    if len(names) != 3 or len(set(names)) != 3:
+    if not 3 <= len(names) <= panel.MAX_PANEL or len(set(names)) != len(names):
         return "not_three_agents"
     return panel.platforms_problem(platforms_of(root, names))
 
 
-PANEL_TEXT = "The panel is three agents of agents.yaml, one each of Claude Code, Muse Code and OpenCode."
+PANEL_TEXT = "The panel is three to six agents of agents.yaml, of Claude Code, Muse Code and OpenCode, at least one of each."
+
+
+def writers_of(root, names) -> set:
+    """The names that are agents which write (a Muse agent with `writes: true`). Such an agent builds; it never judges."""
+    from umwayi import agents
+    try:
+        loaded = agents.load(Path(root))
+    except Exception:  # noqa: BLE001
+        return set()
+    out = set()
+    for name in names:
+        try:
+            if getattr(agents.find(loaded, name), "writes", False) is True:
+                out.add(name)
+        except Exception:  # noqa: BLE001
+            pass
+    return out
 
 
 def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Roles:
-    """The roles when the builder is already known (a pull request that exists): the two other names, in drawn order.
-    With `root`, the three names must be a real panel (`panel_problem`), or nobody judges."""
+    """The roles when the author is already known (a pull request, a plan, a task that waits). With `root` the judges are
+    found by helper (`panel.pick`): the author's helper gives none, each other helper gives one of its agents on the
+    panel, and an agent that writes is never a judge. The author need not be one of the names: its helper is read from
+    agents.yaml. The names must be a real panel (`panel_problem`), or nobody judges. Without `root` (three names, the
+    author one of them) the two other names judge, in drawn order."""
     names = list(names)
-    if root is not None and panel_problem(root, names):
+    if root is None:
+        if builder not in names:
+            raise panel.PanelError("the builder is one of the three names")
+        drawn = panel.draw(seed, names, key)
+        order = [n for n in (drawn.builder, *drawn.judges) if n != builder]
+        return panel.Roles(builder, (order[0], order[1]))
+    if panel_problem(root, names):
         raise panel.PanelError(PANEL_TEXT)
-    seat = seat_of(root, builder, names)
-    if seat is None:
-        raise panel.PanelError("the author's helper has no seat in the panel")
-    drawn = panel.draw(seed, names, key)
-    order = [n for n in (drawn.builder, *drawn.judges) if n != seat]
-    return panel.Roles(builder, (order[0], order[1]))
+    platforms = platforms_of(root, names)
+    mine = platforms[names.index(builder)] if builder in names else platforms_of(root, [builder])[0]
+    writers = writers_of(root, names)
+    return panel.pick(seed, key, builder, mine, [(n, p) for n, p in zip(names, platforms) if n not in writers])
 
 
 def seat_of(root, author: str, names) -> str | None:
-    """The panel member that sits out for this author: the author itself when it is one of the three, else the member of
-    the same helper (the owner, 2026-12-12: the Claude Code seat is held by the guide for a plan and by the builder for
-    a pull request, so one list of three names must cover both). None when the author's helper has no seat. The two
-    judges are then always of the two other helpers."""
+    """A panel member of the author's helper, or None when that helper has no seat: the author itself when it is one of
+    the names, else the first name of the same helper in agents.yaml (the owner, 2026-12-12: the guide and the builder are
+    both Claude Code, so a list of names must cover both). No agent of that helper judges the author's work."""
     names = list(names)
     if author in names:
         return author
@@ -155,7 +178,7 @@ def seat_of(root, author: str, names) -> str | None:
         return None
     mine = platforms_of(root, [author])[0]
     seats = platforms_of(root, names)
-    return names[seats.index(mine)] if mine is not None and seats.count(mine) == 1 else None
+    return names[seats.index(mine)] if mine is not None and mine in seats else None
 
 
 def log_vote(root, subject: str, roles, first, second, round_n: int, result: str, when=None) -> bool:

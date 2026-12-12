@@ -26,6 +26,9 @@ PRIVATE_REPO_NAMED = "private_repo_named"
 YOLO_REFUSED = "yolo_refused"
 SANDBOX_UNCONFIRMED = "sandbox_unconfirmed"  # new word: --disable-approval is refused until M3 can confirm the sandbox
 STEP_CAP_MISSING = "step_cap_missing"  # new word: a run without a step cap is not built
+HOOK_FILE_PRESENT = "hook_file_present"  # a writing run: the run folder already has a .muse/hooks.json that umwayi did not write
+HOOK_NOT_CONFIRMED = "hook_not_confirmed"  # a writing run ended and the gate was never asked
+HOOK_FILE_CHANGED = "hook_file_changed"  # a writing run ended and the hook file is not the one umwayi wrote
 
 NEXT_STEP = {
     MUSE_MISSING: "Install Muse Code and put `muse` on the PATH, then try again.",
@@ -35,6 +38,9 @@ NEXT_STEP = {
     YOLO_REFUSED: "umwayi never removes Muse's sandbox or approvals. Remove the flag.",
     SANDBOX_UNCONFIRMED: "No read-only command confirms Muse's sandbox yet (M3). Run with Muse's default approvals.",
     STEP_CAP_MISSING: "Give the goal a step cap, a whole number from 1 to 1000.",
+    HOOK_FILE_PRESENT: "Remove .muse/hooks.json from the run folder: umwayi writes its own for a Muse run that writes.",
+    HOOK_NOT_CONFIRMED: "Muse did not ask umwayi's gate in this run. Do not use what it wrote; look at the run folder by hand.",
+    HOOK_FILE_CHANGED: "The hook file was changed during the run. Do not use what it wrote; look at the run folder by hand.",
 }
 FORBIDDEN_FLAGS = ("--yolo", "--disable-sandbox")
 # G-0256 (owner, 2026-12-12): every Muse run that umwayi starts is read only. Muse does not load a project hook in a folder
@@ -47,8 +53,8 @@ READ_ONLY_FLAGS = ("--disable-shell", "--disable-write", "--disable-web-tools")
 # load the run folder's `.muse/hooks.json`, so umwayi's gate is asked before each tool call. Shown on Muse Code 1.4.28 in a
 # scratch folder (three runs, 2026-12-12): the PreToolUse command ran before `read_file`, `write_file` and `bash`; its input
 # is one JSON object with `tool_name`, `tool_input` and `cwd`; an exit 2 stopped a write and a shell command. The web stays
-# off. A caller asks for these flags with `write=True`; nothing in umwayi does yet (the hook file in the goal worktree, the
-# check that the gate ran, and the owner's rules for platform muse come first: docs/muse-trust-and-hook.md).
+# off. A caller asks for these flags with `write=True`: agents.py does for an agent with `writes: true`, after it wrote the
+# hook file (`write_hook_file`), and it checks after the run that the gate was asked (docs/muse-trust-and-hook.md).
 WRITE_FLAGS = ("--trust-workspace", "--disable-web-tools")
 APPROVAL_FLAG = "--disable-approval"
 MAX_STEPS = 1000
@@ -164,6 +170,82 @@ def check_hook_file(run_folder, gate_command: str) -> None:
         ok = False
     if not ok:
         raise MuseRefused(HOOK_FILE_MISSING)
+
+
+def exclude_file(run_folder) -> Path | None:
+    """The `info/exclude` of the git repository that `run_folder` is the top of, or None when it is not one. A worktree's
+    `.git` is a file that names its git folder, and that folder's `commondir` names the shared one. Reads two small files."""
+    git = Path(run_folder) / ".git"
+    try:
+        if git.is_dir():
+            return git / "info" / "exclude"
+        first = fsutil.read_regular(git, HOOK_BYTES).decode("utf-8").splitlines()[0]
+        if not first.startswith("gitdir: "):
+            return None
+        folder = (Path(run_folder) / first[len("gitdir: "):].strip()).resolve()
+        common = folder / "commondir"
+        if common.is_file():
+            folder = (folder / fsutil.read_regular(common, HOOK_BYTES).decode("utf-8").strip()).resolve()
+        return folder / "info" / "exclude"
+    except (OSError, fsutil.TooBig, ValueError, IndexError):
+        return None
+
+
+EXCLUDE_LINE = "/.muse/"
+
+
+def write_hook_file(run_folder, gate_command: str) -> str:
+    """Write `.muse/hooks.json` for a Muse run that writes, and return its text. Refuses with HOOK_FILE_PRESENT when the
+    file, or a link in its place, is already there: umwayi never replaces a hook file it did not write. When the run folder
+    is a git repository, `/.muse/` is added to its `info/exclude` first, so the file can never be part of a commit; when
+    that line cannot be written the run is refused the same way."""
+    text = muse_hooks_text(gate_command)
+    folder = Path(run_folder) / ".muse"
+    path = folder / "hooks.json"
+    if folder.is_symlink() or path.is_symlink() or path.exists():
+        raise MuseRefused(HOOK_FILE_PRESENT)
+    try:
+        exclude = exclude_file(run_folder)
+        if exclude is not None:
+            have = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+            if EXCLUDE_LINE not in have.splitlines():
+                exclude.parent.mkdir(parents=True, exist_ok=True)
+                with open(exclude, "a", encoding="utf-8") as f:
+                    f.write(("" if not have or have.endswith("\n") else "\n") + EXCLUDE_LINE + "\n")
+        folder.mkdir(exist_ok=True)
+        with open(path, "x", encoding="utf-8") as f:
+            f.write(text)
+    except OSError:
+        raise MuseRefused(HOOK_FILE_PRESENT) from None
+    return text
+
+
+def remove_hook_file(run_folder, text: str) -> bool:
+    """Take the hook file away after the run. True when it still held exactly `text` (what umwayi wrote). The `.muse`
+    folder goes too when it is empty. Never raises."""
+    folder = Path(run_folder) / ".muse"
+    path = folder / "hooks.json"
+    try:
+        same = not path.is_symlink() and fsutil.read_regular(path, HOOK_BYTES).decode("utf-8") == text
+    except (OSError, fsutil.TooBig, ValueError):
+        same = False
+    try:
+        path.unlink()
+    except OSError:
+        pass
+    try:
+        folder.rmdir()
+    except OSError:
+        pass
+    return same
+
+
+def gate_was_asked(mark_file) -> bool:
+    """True when the mark file of the run holds at least one byte: the hook adds one at every call (`--mark`)."""
+    try:
+        return Path(mark_file).stat().st_size > 0
+    except OSError:
+        return False
 
 
 def check_public(public_mark) -> None:

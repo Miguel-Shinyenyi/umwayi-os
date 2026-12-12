@@ -328,7 +328,7 @@ def token_pass(environ, agent, seat: bool) -> dict:
 
 
 KEYS = ("name", "platform", "command", "transport", "workdir", "kiro_agent", "trust_tools",
-        "max_turns", "timeout_minutes", "provider", "model", "env_keep", "confine", "token_env")
+        "max_turns", "timeout_minutes", "provider", "model", "env_keep", "confine", "token_env", "writes")
 REQUIRED = ("name", "platform", "command", "workdir")
 RUN, CHAT, LOGIN = "run", "chat", "login"  # LOGIN: `umwayi agent login NAME` (10.R12.9, part 7c-2)
 CLI, ACP = "cli", "acp"
@@ -357,6 +357,7 @@ class Agent:
     env_keep: tuple = ()  # W78 step 2: names (never values) an enforced start passes on besides the allow list
     confine: bool = False  # W78 step 6: an enforced `claude -p` run of this agent starts through Landlock (off by default)
     token_env: str | None = None  # G-0059 build 2: the NAME of the owner's token variable (docs/seatbelt-signin-design.md); build 4: token_pass
+    writes: bool = False  # platform muse only (the owner, 2026-12-12): the run may write and run commands, behind the gate (a builder)
 
 
 @dataclass(frozen=True)
@@ -600,6 +601,12 @@ def check_text(text: str, root: Path) -> tuple:
         confine = item.get("confine", False)
         if "confine" in item and not isinstance(confine, bool):
             problem(f"{label}: confine must be true or false", "agents", i, "confine")
+        writes = item.get("writes", False)
+        if "writes" in item:
+            if pname != "muse":
+                problem(f"{label}: writes is only for platform muse", "agents", i, "writes")
+            elif not isinstance(writes, bool):
+                problem(f"{label}: writes must be true or false", "agents", i, "writes")
         env_keep = item.get("env_keep", [])
         if "env_keep" in item:
             if not isinstance(env_keep, list):
@@ -647,7 +654,8 @@ def check_text(text: str, root: Path) -> tuple:
                                 tuple(tools) if isinstance(tools, list) else (), max_turns, timeout, line("agents", i),
                                 provider if pname == "opencode" else None, model if pname == "opencode" else None,
                                 tuple(env_keep) if isinstance(env_keep, list) else (), confine is True,
-                                token_env if isinstance(token_env, str) and pname == "claude-code" else None))
+                                token_env if isinstance(token_env, str) and pname == "claude-code" else None,
+                                writes is True and pname == "muse"))
     if problems:
         return None, sorted(problems, key=lambda p: p.line)
     return parsed, []
@@ -877,7 +885,7 @@ def _opencode_path(label: str, value) -> str:
     return text
 
 
-def opencode_inline_config(agent: Agent, root, token, folder, python, src=None) -> str:
+def opencode_inline_config(agent: Agent, root, token, folder, python, src=None, no_ask: bool = False) -> str:
     """The one JSON document umwayi passes in OPENCODE_CONFIG_CONTENT (10.R13.5, design.md "The inline config").
 
     Pure: the same agent, token and paths give the same bytes (sorted keys, compact, ASCII only), and nothing is
@@ -913,7 +921,10 @@ def opencode_inline_config(agent: Agent, root, token, folder, python, src=None) 
         ],
         "model": model,
         "plugins": [{"package": plugin, "options": {
-            "hook": [python_text, hook, "--root", root_text, "--platform", "opencode"],
+            # `--no-ask` for a run (Q-0243, 2026-12-12): a run has nobody to ask, so the first gate's Ask me first is a
+            # No there. Without it the call went on to the permission request, which knows only the kind of the call and
+            # never its path: a rule that says Yes to the kind `edit` then let a write outside the folder through.
+            "hook": [python_text, hook, "--root", root_text, "--platform", "opencode"] + (["--no-ask"] if no_ask is True else []),
             "canary": os.path.join(folder_text, "canary"),
             "token": token,
         }}],
@@ -1143,7 +1154,7 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
         if mode != RUN or model is not None or effort is not None:
             raise UsageError(MUSE_NO_CHAT if mode == CHAT else "agent: Muse takes no login, model or effort option here. Nothing was started.")
         try:
-            argv = muse.exec_argv(agent.max_turns, prompt if prompt is not None else "", command_path)
+            argv = muse.exec_argv(agent.max_turns, prompt if prompt is not None else "", command_path, write=getattr(agent, "writes", False) is True)
         except muse.MuseRefused as e:
             raise UsageError(f"agent: {e}. Nothing was started.") from None
         except ValueError as e:
@@ -1670,8 +1681,14 @@ def _muse_checks(agent: Agent, plat: Platform, gate: Gate, root: Path, src: Path
         return gate
     # G-0256: no hook file is asked for. Muse loads no project hook in a folder it does not trust, so the file proved
     # nothing; every Muse run is started read only instead (muse.READ_ONLY_FLAGS), with no tool that needs the gate.
-    done("hook file", True, "not needed: Muse is started read only (" + " ".join(muse.READ_ONLY_FLAGS)
-         + "), so it has no tool the gate would have to see")
+    if getattr(agent, "writes", False) is True:  # the owner, 2026-12-12: a Muse agent that builds. The hook file is written by umwayi at each start.
+        hook = hook_path("muse", src)
+        if not done("hook file", _regular_file(hook), f"umwayi writes .muse/hooks.json into the run folder at each start; it calls {hook}"
+                    if _regular_file(hook) else f"the gate hook {hook} is missing, a link or not a regular file"):
+            return gate
+    else:
+        done("hook file", True, "not needed: Muse is started read only (" + " ".join(muse.READ_ONLY_FLAGS)
+             + "), so it has no tool the gate would have to see")
     done("key variables", True, ("removed from the child, names only: " + ", ".join(removed)) if removed else "none set")
     return gate
 
@@ -2233,6 +2250,15 @@ class _Run:
                                "Nothing was started.")
                 return self.result(2, [f"Refused: {problem}, so agent {a.name} was not started (exit 2)."], why)
 
+        # 5b2. a Muse run that writes (the owner, 2026-12-12): the hook file in the run folder and the mark file of this run
+        if a.platform == "muse" and a.writes:
+            problem = self._prepare_muse_hook(stack)
+            if problem is not None:
+                why = self.log(f"Refused agent {a.name}: not gated ({problem})",
+                               "the kill switch, the rules (Yes), the run lock, the gate checks, then the hook file of a Muse run that writes",
+                               "Nothing was started.")
+                return self.result(2, [f"Refused: {problem}, so agent {a.name} was not started (exit 2)."], why)
+
         # 5c. the budget governor (B.R3.1): the logbook, units.yaml and its change entry, the limits, budget_check,
         # the telemetry receiver of a Claude Code start, then the reserve entry. The start entry comes after it.
         refused = self._reserve()
@@ -2282,7 +2308,57 @@ class _Run:
 
         # 8. watch, 9. the end; 10. the watched files, read before the start and again after the end (W78 step 3, W41 C1)
         guard_before = watched.snapshot(root)
-        return self._guard_check(guard_before, self._watch())
+        return self._guard_check(guard_before, self._muse_gate_seen(self._watch()))
+
+    def _prepare_muse_hook(self, stack: ExitStack) -> str | None:
+        """For a Muse run that writes: a private folder with the empty mark file of this run, and `.muse/hooks.json` in the
+        run folder, which makes Muse ask umwayi's gate before each tool call (`--trust-workspace` loads it; shown on Muse
+        Code 1.4.28, 2026-12-12). None, or why it cannot be prepared (then nothing starts). The hook file and the folder go
+        on every way out."""
+        import shlex
+        a, python = self.agent, python_path()
+        if python is None:
+            return "the path of the Python running umwayi is not known"
+        try:
+            folder = _real(_canary_folder())
+        except OSError:
+            return "the private folder of the run could not be made"
+        stack.callback(_remove_canary_folder, folder)
+        mark = os.path.join(folder, "mark")
+        try:
+            with open(mark, "xb"):
+                pass
+        except OSError:
+            return "the mark file of the run could not be made"
+        command = shlex.join([python, str(hook_path("muse")), "--root", os.path.realpath(str(self.root)),
+                              "--platform", "muse", "--no-ask", "--mark", mark])
+        try:
+            text = muse.write_hook_file(a.workdir, command)
+        except muse.MuseRefused as e:
+            return str(e)
+        self.muse_hook = (text, mark)
+        stack.callback(muse.remove_hook_file, a.workdir, text)
+        return None
+
+    def _muse_gate_seen(self, result: Result) -> Result:
+        """After a Muse run that writes: the hook file is taken away, and the run counts only when the gate was asked at
+        least once and the hook file is still the one umwayi wrote. Otherwise one logbook entry and exit 2, whatever the
+        run itself said: what it wrote was not seen by the gate. Nothing is undone."""
+        hook = getattr(self, "muse_hook", None)
+        if hook is None:
+            return result
+        text, mark = hook
+        same = muse.remove_hook_file(self.agent.workdir, text)
+        word = None if same and muse.gate_was_asked(mark) else (muse.HOOK_FILE_CHANGED if not same else muse.HOOK_NOT_CONFIRMED)
+        if word is None:
+            return result
+        a = self.agent
+        why = self.log(f"The run of agent {a.name} is not confirmed: {word}",
+                       "after the run the mark file of the gate and the hook file in the run folder were read; nothing was undone", NOT_LOGGED)
+        lines = list(result.lines) + [f"refused: {word}. {muse.NEXT_STEP[word]} (exit 2)"]
+        if why is not None:
+            lines.append(f"The logbook could not record it: {why}")
+        return Result(2, lines)
 
     def _guard_check(self, before: dict, result: Result) -> Result:
         """A watched file (umwayi/watched.py) that changed during the run is a finding: one logbook entry, one queue row, and
@@ -2698,7 +2774,8 @@ class _Run:
         self.canary = (folder, token)
         if self._opencode():
             try:
-                self.opencode_config = opencode_inline_config(self.agent, self.root, token, folder, python)
+                self.opencode_config = opencode_inline_config(self.agent, self.root, token, folder, python,
+                                                              no_ask=self.mode == RUN)
             except OpenCodeRefused as e:
                 return str(e).rstrip(". ")
             return None

@@ -250,6 +250,34 @@ class ShadowTests(unittest.TestCase):
         self.assertIn("3 pull request(s) and vote(s) judged", text)
         self.assertIn("docs: 3 of 3 match the owner, 0 waiting; needs 20, all matching. Not yet.", text)
 
+    def test_the_judges_are_found_by_helper_and_one_helper_never_gives_two(self):
+        """The owner, 2026-12-12: a judge is recognised by its helper. A panel may hold more than one agent of a helper
+        (the guide and the builder of Claude Code, two agents of Muse Code); whoever of a helper wrote the change, that
+        helper gives no judge, and each other helper gives exactly one."""
+        names = ["claude-guide", "claude-build", "muse-a", "muse-b", "opencode"]
+        self.assertIsNone(shadow.panel_problem(self.tmp.name, names))
+        for seed in ("ab" * 16, "cd" * 16, "ef" * 16, "01" * 16):
+            for author in ("claude-guide", "claude-build", "claude-other"):  # the last is not on the panel: still Claude Code
+                roles = shadow.judges_for(author, names, seed, "pr 7", root=self.tmp.name)
+                self.assertEqual(sorted(fake_platforms(None, roles.judges)), ["muse", "opencode"], (seed, author))
+            roles = shadow.judges_for("muse-a", names, seed, "pr 7", root=self.tmp.name)
+            self.assertEqual(sorted(fake_platforms(None, roles.judges)), ["claude-code", "opencode"])
+            roles = shadow.judges_for("opencode", names, seed, "pr 7", root=self.tmp.name)
+            self.assertEqual(sorted(fake_platforms(None, roles.judges)), ["claude-code", "muse"])
+        picked = {shadow.judges_for("opencode", names, f"{n:02x}" * 16, "pr 7", root=self.tmp.name).judges for n in range(40)}
+        self.assertGreater(len({j for pair in picked for j in pair}), 2)  # the seed chooses among a helper's agents
+        with self.assertRaises(panel.PanelError):  # an author of a helper with no seat
+            shadow.judges_for("kiro-x", names, SEED, "pr 7", root=self.tmp.name)
+        for bad in (["claude-guide", "claude-build", "muse-a"], ["claude-guide", "muse-a", "opencode", "kiro-x"],
+                    names + ["opencode-2", "opencode-3"], ["claude-guide", "claude-guide", "muse-a", "opencode"]):
+            self.assertIsNotNone(shadow.panel_problem(self.tmp.name, bad), bad)
+        with self.assertRaises(panel.PanelError):  # the only agent of a helper is the author: nobody of it may judge, and nobody is needed
+            panel.pick(SEED, "k", "opencode", "opencode", [("claude-guide", "claude-code")])
+        from unittest import mock
+        with mock.patch.object(shadow, "writers_of", lambda root, names: {"muse-a"}):  # an agent that writes never judges
+            for n in range(20):
+                self.assertNotIn("muse-a", shadow.judges_for("opencode", names, f"{n:02x}" * 16, "k", root=self.tmp.name).judges)
+
     def test_the_owners_own_number_decides_how_many_rows_a_class_needs_and_0_means_none(self):
         """The owner, 2026-12-12: the 20 is a number of the project (`panel_after`). With 0 the panel acts from its first
         vote; an earlier row that did not match is not counted against it. A number that is not allowed counts as 20."""

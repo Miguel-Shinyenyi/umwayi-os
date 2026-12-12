@@ -93,14 +93,42 @@ def draw(seed: str, names, key: str = "") -> Roles:
     return Roles(order[0], (order[1], order[2]))
 
 
+MAX_PANEL = 6
+
+
 def platforms_problem(platforms) -> str | None:
-    """`not_three_platforms` unless the three agents are one each of Claude Code, Muse Code and OpenCode. Three agents of
-    one helper share that helper's blind spots, so two of them agreeing says little: such a panel is no panel."""
+    """`not_three_platforms` unless the agents (three to MAX_PANEL) are of Claude Code, Muse Code and OpenCode only, with at
+    least one of each. Agents of one helper share that helper's blind spots, so two of them agreeing says little: a panel
+    without all three helpers is no panel. A helper may have more than one agent on the panel (the guide and the builder
+    of Claude Code, a reading and a writing agent of Muse Code); `pick` never takes two judges from one helper."""
     try:
-        got = sorted(platforms)
+        got = list(platforms)
+        ok = 3 <= len(got) <= MAX_PANEL and set(got) == set(PANEL_PLATFORMS)
     except TypeError:
         return "not_three_platforms"
-    return None if got == sorted(PANEL_PLATFORMS) else "not_three_platforms"
+    return None if ok else "not_three_platforms"
+
+
+def pick(seed: str, key: str, author: str, author_platform, members) -> Roles:
+    """The two judges of one vote, by helper (the owner, 2026-12-12). `members` are the panel's (name, platform) pairs
+    that may judge. The author's helper gives no judge, whoever of that helper wrote the change; each of the two other
+    helpers gives exactly one, drawn by the seed among its agents. So one helper can never give two judges, and the
+    author is never a judge."""
+    if not isinstance(seed, str) or not _SEED.fullmatch(seed):
+        raise PanelError("the seed is 16 to 64 hex digits")
+    if not isinstance(author, str) or not _NAME.fullmatch(author) or author_platform not in PANEL_PLATFORMS:
+        raise PanelError("the author's helper has no seat in the panel")
+    rank = lambda n: hashlib.sha256(f"{seed}|{key}|{n}".encode()).hexdigest()  # noqa: E731
+    judges = []
+    for platform in PANEL_PLATFORMS:
+        if platform == author_platform:
+            continue
+        names = sorted({n for n, p in members if p == platform and n != author and isinstance(n, str) and _NAME.fullmatch(n)}, key=rank)
+        if not names:
+            raise PanelError("a helper of the panel has no agent that may judge")
+        judges.append(names[0])
+    judges.sort(key=rank)
+    return Roles(author, (judges[0], judges[1]))
 
 
 def roles_problem(roles: Roles) -> str | None:
