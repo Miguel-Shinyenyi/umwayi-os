@@ -68,6 +68,7 @@ A pull request that goes to the owner for a reason outside the vote (the never l
 
 ### The owner's number, the seat by helper, and what each judge said
 
+- **Three CI lists are not on the never list** (the owner, 2026-12-12, on pull request 375). `tools/ci_map.json`, `tools/ci_map_table.md` and `tools/ci_shards.json` are lists a tool writes, and every pull request that adds a test file changes them. With all of `tools/` on the never list, such a pull request always went to the owner, even green and with two accepts. CI proves the three files: a shard fails when a test file is in no shard or a test did not start, the final job fails when not every test ran, and `tests/test_ci_map.py` fails when the map is not true. The panel merges only on green CI. Every other file under `tools/` stays the owner's.
 - **`builders`** (the owner, 2026-12-12). A list of one to six agent names in the projects file. When the panel approves a plan, the builder is the name after the last approved goal's builder, so the helpers take turns: Claude Code, then Muse Code, then OpenCode, and round again. Not given, the last builder stays, as before.
   - `goal approve` still decides. A builder whose checks do not pass, whose `timeout_minutes` is too short for the task, or a Muse agent without `writes: true`, is refused there; one line says so and the next name is tried.
   - The goal's guide and the tester never take a turn.

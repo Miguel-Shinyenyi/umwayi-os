@@ -71,6 +71,13 @@ class FileTests(Case):
         self.assertEqual(panel.never_delegated(["docs/main-goal.md"]), "main_goal")
         self.assertIsNone(panel.never_delegated(["docs/main-goals.md"]))
 
+    def test_the_three_ci_lists_a_new_test_file_changes_do_not_send_a_pull_request_to_the_owner(self):
+        # pull request 375: green, both judges accept, and it went to the owner only for these files
+        paths = ["umwayi/goalrun.py", "tests/test_x.py", "tools/ci_map.json", "tools/ci_map_table.md", "tools/ci_shards.json"]
+        self.assertIsNone(panel.never_delegated(paths))
+        for still in ("tools/ci_map.py", "tools/ci_shards.py", "tools/pr_story.py", "tools/ci_map.json.bak"):
+            self.assertEqual(panel.never_delegated(paths + [still]), "guard_list", still)  # every other file of tools/ stays the owner's
+
 
 class AnswerTests(Case):
     def test_only_the_tagged_line_with_the_nonce_is_an_answer(self):

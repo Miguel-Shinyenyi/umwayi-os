@@ -63,6 +63,13 @@ NEVER = (
     ("spec", re.compile(r"^\.kiro/specs/")),
     ("main_goal", re.compile(r"(^|/)main-goal\.md$")),  # the owner's own file: where the project is headed (deploy/maingoal.py)
 )
+# Three files under tools/ that are not guards but lists a tool writes: which tests cover which file, and which shard runs
+# which test file. Every pull request that adds a test file changes them, so with all of tools/ on the never list no such
+# pull request could ever be merged by the panel (the owner, 2026-12-12, on pull request 375). CI itself proves them:
+# a shard fails when a test file is in no shard or a test did not start, the final job fails when not every test ran,
+# and tests/test_ci_map.py fails when the map is not true. The panel merges only on green CI. Exactly these paths; every
+# other file under tools/ stays the owner's.
+CI_LISTS = ("tools/ci_map.json", "tools/ci_map_table.md", "tools/ci_shards.json")
 NEVER_ACTIONS = ("budget_raise", "spend_cap_raise", "secret_change", "enforced_flag", "publish_outside", "submit_outside")
 
 
@@ -202,6 +209,8 @@ def never_delegated(paths, actions=()) -> str | None:
     for p in paths or ():
         if not isinstance(p, str) or not p or p.startswith("/") or ".." in p.split("/") or len(p) > 400:
             return "path_unclear"
+        if p in CI_LISTS:
+            continue
         if p in watched.FILES or any(p == t or p.startswith(t + "/") for t in watched.TREES):
             return "guard_list"
         for word, rx in NEVER:
