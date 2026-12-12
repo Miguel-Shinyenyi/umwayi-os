@@ -171,8 +171,12 @@ class BoundaryTests(unittest.TestCase):
         import re
         root = Path(__file__).resolve().parents[1]
         pat = re.compile(r"from umwayi import[^\n]*\bmuse\b|umwayi\.muse\b|import muse\b")
-        callers = [p.name for p in (root / "umwayi").glob("*.py") if p.name != "muse.py" and pat.search(p.read_text(encoding="utf-8"))]
-        self.assertEqual(callers, ["agents.py"])  # step 1 of M2 part 2: agents.py checks a Muse agent; no start calls it (a later step)
+        callers = sorted(p.name for p in (root / "umwayi").glob("*.py") if p.name != "muse.py" and pat.search(p.read_text(encoding="utf-8")))
+        # agents.py checks and starts a Muse agent. goalrun.py only reads the answer of a Muse helper out of its event
+        # stream (queue row Q-0217): `final_text`, a pure function, and nothing else of this module.
+        self.assertEqual(callers, ["agents.py", "goalrun.py"])
+        goalrun = (root / "umwayi" / "goalrun.py").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"\bmuse\.([A-Za-z_]+)", goalrun), ["final_text"])
 
     def test_a_built_command_never_carries_a_forbidden_flag(self):
         argv = muse.command(10, "p.txt")

@@ -194,6 +194,17 @@ def exclude_file(run_folder) -> Path | None:
 EXCLUDE_LINE = "/.muse/"
 
 
+def make_mark(path) -> bool:
+    """Make the new, empty mark file of a writing run (the gate touches it when it is asked). False when it is already
+    there or cannot be made: the run then does not start. Never raises."""
+    try:
+        with open(path, "xb"):
+            pass
+        return True
+    except OSError:
+        return False
+
+
 def write_hook_file(run_folder, gate_command: str) -> str:
     """Write `.muse/hooks.json` for a Muse run that writes, and return its text. Refuses with HOOK_FILE_PRESENT when the
     file, or a link in its place, is already there: umwayi never replaces a hook file it did not write. When the run folder
@@ -222,7 +233,7 @@ def write_hook_file(run_folder, gate_command: str) -> str:
 
 def remove_hook_file(run_folder, text: str) -> bool:
     """Take the hook file away after the run. True when it still held exactly `text` (what umwayi wrote). The `.muse`
-    folder goes too when it is empty. Never raises."""
+    folder goes too when nothing is left in it. Never raises."""
     folder = Path(run_folder) / ".muse"
     path = folder / "hooks.json"
     try:

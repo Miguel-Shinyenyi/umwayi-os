@@ -2325,10 +2325,7 @@ class _Run:
             return "the private folder of the run could not be made"
         stack.callback(_remove_canary_folder, folder)
         mark = os.path.join(folder, "mark")
-        try:
-            with open(mark, "xb"):
-                pass
-        except OSError:
+        if not muse.make_mark(mark):
             return "the mark file of the run could not be made"
         command = shlex.join([python, str(hook_path("muse")), "--root", os.path.realpath(str(self.root)),
                               "--platform", "muse", "--no-ask", "--mark", mark])
