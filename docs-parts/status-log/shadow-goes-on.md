@@ -1,4 +1,4 @@
 date: 2026-12-12
 pr: 371
 what: A hands-off run goes on by itself and builds nothing twice. `goal next` passes over a row that is in work, closes a row whose goal is merged, gives the guide what the row says, and never plans one row a third time. The guide can answer that the work is already done (`{"covered": true}`); nothing is built and the row is closed. The driver takes `--slices N`, stops a plan the acting panel refuses and a plan that was left behind, fast forwards a root whose only change is a credit reading, and prints its messages when no topic is set. A writing Muse agent can be approved as a goal's builder, and the goal run reads a Muse helper's tagged answer out of its event stream.
-tests: `tests/goal/test_goal_next.py`, `tests/goal/test_loop_keeps_ready.py`, `tests/test_deploy_driver.py`, `tests/test_deploy_notify.py`, `tests/goal/test_muse_roles.py`, `tests/goal/test_goalrun.py`; fakes only.
+tests: `tests/goal/test_goal_next.py`, `test_loop_keeps_ready.py`, `test_muse_roles.py`, `test_goalrun.py`, `tests/test_deploy_driver.py`, `tests/test_deploy_notify.py`; fakes only.
