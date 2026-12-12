@@ -89,29 +89,32 @@ def story_of(text) -> list | None:
 
 VIDEO_ENV = "UMWAYI_STORY_VIDEO"   # "1": the story of a pull request also becomes a video script (the owner's switch)
 VIDEO_HEAD = "## Video script"
-VIDEO_SCENES, VIDEO_SCENE_S, VIDEO_CAPTION = 5, 4, 150
+VIDEO_SCENES, VIDEO_CAPTION = 5, 240
 _ON_SCREEN_BANNED = re.compile(r"(?i)\b(enforced|sandboxed|confined)\b")  # the owner's rule for every video (tools/story_video.py)
 
 
 def video_script(title: str, told) -> list | None:
-    """The builder's story as the script of a short video: a title card and up to VIDEO_SCENES scenes of VIDEO_SCENE_S
-    seconds, each the first sentence of one paragraph of the story, cut to VIDEO_CAPTION characters. `told` is what
-    `story_of` gave. None when there is no usable story, or when a word on screen would be enforced, sandboxed or
-    confined: the owner's rule is that no video says them. Pure; it renders nothing and costs nothing."""
+    """The builder's story as the script of a short video: a title and up to VIDEO_SCENES scenes, each the first two
+    sentences of one paragraph of the story, cut to VIDEO_CAPTION characters. `told` is what `story_of` gave. The
+    first scene is what was missing (the hook) and the last what the change does not do, because that is the order
+    the builder is asked to write in. None when there is no usable story, or when a word on screen would be
+    enforced, sandboxed or confined: the owner's rule is that no video says them. Pure; it renders nothing and
+    costs nothing. `deploy/storyclip.py` makes the clip from it."""
     if not told:
         return None
     captions = []
     for p in (line for line in told if line):
-        first = re.split(r"(?<=[.!?])\s", p, maxsplit=1)[0].strip()
+        first = " ".join(re.split(r"(?<=[.!?])\s", p, maxsplit=2)[:2]).strip()
         captions.append(first if len(first) <= VIDEO_CAPTION else first[:VIDEO_CAPTION - 3].rstrip() + "...")
     captions = captions[:VIDEO_SCENES]
     title = _clean(title, 100)
     if not captions or any(_ON_SCREEN_BANNED.search(t) for t in [title, *captions]):
         return None
     lines = [VIDEO_HEAD, "",
-             f"A script for a short video of this story: {len(captions)} scenes of {VIDEO_SCENE_S} seconds. Made from the builder's "
-             "story above, so it is an AI helper's text. \"Made with AI\" is shown on every frame. Rendering it is free and local "
-             "(`python3 -m deploy.storyclip`); posting it is the owner's act.", "",
+             f"The script of a short vertical video of this story, {len(captions)} scenes, made from the builder's story above, "
+             "so it is an AI helper's text. \"Made with AI\" is shown on every frame. The clip is rendered free and locally "
+             "and measured against the owner's video parameters before it is handed over (`python3 -m deploy.storyclip`); "
+             "posting it is the owner's act.", "",
              f"Title: {title}"]
     lines += [f"Scene {n}: {c}" for n, c in enumerate(captions, 1)]
     return lines
@@ -170,9 +173,13 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
                  f"How it was made: task {task} of goal {goal}, planned by the guide {guide}. The tester {tester}, which did not "
                  f"build it, passed {passed} of the {len(checks)} acceptance checks, and the guide accepted the result against the plan."]
     script = video_script(sentence, told) if video else None
+    video_line = ("Video: on. The script is under the story; the clip is made after a slice and is not posted by umwayi." if script
+                  else "Video: none, the owner's switch is off." if not video
+                  else "Video: none, the builder wrote no usable story to make it from." if told is None
+                  else "Video: none, a word on screen is not allowed in a video.")
     body = [HEADER, "", "Owner stop: yes. umwayi-os opened this pull request itself. The owner merges it, or the panel under the "
             "owner's rule for merges; the goal loop never does.",
-            "Video: none from umwayi. The goal run may have been recorded by the owner.",
+            video_line,
             "Limits and honesty: the tester and the guide are AI helpers; their pass is not a proof. Cooperative today.", "",
             "## Story", "", *story, "",
             *([*script, ""] if script else []),

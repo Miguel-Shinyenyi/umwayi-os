@@ -540,12 +540,13 @@ class Driver:
                 self.out(f"Project {self.p.id}: the stop flag is set. Keeping on ends here.")
                 return result
 
-    def make_clip(self, body_of=None, make=None) -> int:
+    def make_clip(self, pull_of=None, make=None) -> int:
         """The owner's switch `story_video` (2026-12-12): after a slice, the story of one pull request in review that has
-        no clip yet is made into a short clip in the home's `story-videos` folder (`deploy/storyclip.py`: free, local, no
-        helper run). One clip a slice. A pull request with no video script, or one whose clip or tape is already
-        there, is passed over. Off when the projects file does not say true. A failure here never changes how the
-        slice ended. Returns how many were made."""
+        no clip yet is made into a short video in the home's `story-videos` folder (`deploy/storyclip.py`: free, local,
+        no helper run, measured against the owner's video parameters before it is handed over). One clip a slice, and a
+        pull request never waits for it. A pull request with no video script, or one that was tried before, is passed
+        over. Off when the projects file does not say true. One logbook entry, counts only. A failure here never
+        changes how the slice ended. Returns how many clips were handed over."""
         if not getattr(self.p, "story_video", False) or self.stop_asked():
             return 0
         try:
@@ -557,14 +558,32 @@ class Driver:
                     continue
                 if (out / f"pr-{number}.mp4").exists() or (out / f"pr-{number}").exists():
                     continue
-                body = (body_of or storyclip._body)(str(self.root), number)
-                if body is None or storyclip.scenes_of(body) is None:
-                    (out / f"pr-{number}").mkdir(parents=True, exist_ok=True)  # looked at once; not asked about again
+                (out / f"pr-{number}").mkdir(parents=True, exist_ok=True)  # tried once; not tried again by itself
+                got = (pull_of or storyclip.read_pull)(str(self.root), number)
+                if got is None or storyclip.scenes_of(got[0]) is None:
                     continue
-                (make or storyclip.make)(number, body, out, say=lambda line: self.out(f"Project {self.p.id}: {line}"))
-                return 1
+                said = []
+                try:
+                    from umwayi import blocklist
+                    blocked = tuple(blocklist.words(self.environ) or ())
+                except Exception:  # noqa: BLE001
+                    blocked = ()
+                clip = (make or storyclip.make)(number, got[0], out, link=got[1], say=said.append, blocked=blocked)
+                for line in said:
+                    self.out(f"Project {self.p.id}: {line}")
+                try:
+                    logbook.append(self.root, logbook.Entry(
+                        self.today(), "umwayi deploy",
+                        f"Story video of project {self.p.id}: pull request {number}, 0 units (local render, free), "
+                        + ("handed over" if clip else "not handed over"),
+                        "the owner's switch story_video is on; the words on screen were scanned and the file was measured "
+                        "against the video parameters before it was handed over",
+                        "Nothing was posted. Posting a video is the owner's act."))
+                except Exception:  # noqa: BLE001
+                    pass
+                return 1 if clip else 0
         except Exception:  # noqa: BLE001
-            self.out(f"Project {self.p.id}: the clip of a story could not be made.")
+            self.out(f"Project {self.p.id}: the video of a story could not be made.")
         return 0
 
     def log_helpers(self) -> bool:
