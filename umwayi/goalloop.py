@@ -18,7 +18,7 @@ The loop repeats passes until it is stopped. Each pass does these steps, in this
      (G-0127) when `merge_open` ends with `conflict`, one fix try (`goalrun.run_merge_try`) has a builder merge main by
      hand. The owner is asked only when that try fails. It needs the run lock, so it waits while a run holds it;
      (G-0114) that merge, and the CI fix try of step 7, is one repair try of at most `REPAIR_S` seconds for a head of
-     the pull request. Whatever its result, the pass goes on to start the next task;
+     the pull request. Whether a new task then starts is asked in step 8;
      Then (G-0131), when that one open published pull request is still a draft and no check of it is queued or running,
      `goalpr.mark_ready` marks it ready once (the command is named there, not here), so that CI starts. It needs a Yes of the `goal_publish` rule and
      the kill switch off;
@@ -28,7 +28,9 @@ The loop repeats passes until it is stopped. Each pass does these steps, in this
      note a flake, or start a fix try on that task's branch. (G-0090) When a fix try passed and the pull request does
      not have its tip yet, `goal.publish` pushes it there first, once for that tip. After either, steps 1, 5 and 6 are
      looked at again and the pass goes on;
-  8. run the next runnable task: the same pick, budget check and run as the refill of `goal run`, when at most one
+  8. (G-0149) start no new task while the one open published pull request conflicts with main or has a failed CI run
+     on its head (`goalci.start_block`, asked after the repair tries of the pass). One line for each head says so.
+     Else run the next runnable task: the same pick, budget check and run as the refill of `goal run`, when at most one
      finished task (in review, with no draft pull request) waits to be published, counted over every goal that is not
      stopped. So two waiting tasks stop new starts, and one line says so. A logbook view that cannot be read stops new
      starts too. Before the task starts (G-0084, `umwayi/goalsync.py`) the root's clean `main` is fast-forwarded to a
@@ -817,6 +819,23 @@ def _may_start(ctx, goal, st):
     return True, None, halted
 
 
+def _held_back(ctx, st):
+    """G-0149: True when the one open published pull request conflicts with main or has a failed CI run on its head, so no
+    new task starts. One line for each head says why. Not in goal pull request mode, where the loop repairs nothing."""
+    if goalbranch.mode(ctx.root) == goalbranch.GOAL:
+        return False
+    try:
+        found = goalci.start_block(ctx)
+    except (UmwayiError, OSError):
+        return False  # as with an answer of GitHub that cannot be read
+    if found is None:
+        return False
+    number, head, cause = found
+    goalci.once(ctx.say, st.said, "start_held", number, head,
+                f"Loop: pull request #{number} {cause}, so no new task starts until that is repaired.")
+    return True
+
+
 def _pass(ctx, goal, st):
     """One pass. None to go on (st.idle says whether to wait first), or the exit code that ends the loop."""
     st.begin()
@@ -855,6 +874,10 @@ def _pass(ctx, goal, st):
         go_on, code, halted = _may_start(ctx, goal, st)
         if not go_on:
             return code
+    if _held_back(ctx, st):  # G-0149: asked after the repair tries of this pass, so the repair comes first
+        st.idle = not worked
+        _keep_ready(ctx, goal, st)
+        return None
     waiting = _unpublished(ctx)  # not gl._ready_count: that is the stricter gate of `goal run`
     if waiting is None or len(waiting) > MAX_WAITING:
         st.idle = not worked
