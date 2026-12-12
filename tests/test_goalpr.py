@@ -90,6 +90,17 @@ class TextTests(unittest.TestCase):
                     f.write("not a status part")
                 self.assertIsNone(goalpr.builder_story(tmp, GOAL, TASK))  # unreadable: the fixed story stands
 
+    def test_the_pull_request_of_a_whole_goal_tells_each_builders_story_too(self):
+        from umwayi import goalbranch, goalstate as gs
+        with mock.patch.object(gs, "read_goal", return_value=GOALFILE), mock.patch.object(gs, "read_task", return_value=TASKFILE), \
+                mock.patch.object(goalpr, "builder_story", side_effect=lambda root, goal, task: self.STORY if task == "T-01" else None):
+            _title, body = goalbranch.pr_text("root", GOAL, ["T-01", "T-02"])
+        first, second = body.split("# G-0012 T-02")
+        self.assertIn("Think of a train that halts between two stations", first)
+        self.assertNotIn("carpenter", first)
+        self.assertIn("carpenter", second)                    # no story of the builder: the fixed one stands
+        self.assertNotIn(goalpr.VIDEO_HEAD, body)
+
     def test_the_builder_is_asked_for_the_story(self):
         from umwayi import goalrun
         self.assertIn("The free text is the story of this change", goalrun._STATUS_FORMAT)
