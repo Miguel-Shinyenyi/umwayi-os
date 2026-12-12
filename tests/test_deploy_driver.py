@@ -316,6 +316,16 @@ class ShadowTests(Case):
         self.assertTrue(sh.checks_running([{"status": "QUEUED"}]))
         self.assertFalse(sh.checks_running([{"status": "COMPLETED", "conclusion": "FAILURE"}, {"state": "SUCCESS"}]))
         self.assertFalse(sh.checks_running([]))
+        # green: a check run has a conclusion, a commit status (a deploy preview) has only a state. Pull request 375 had
+        # every check passed and was not green, because the commit status has no conclusion.
+        run_ok = {"name": "plan", "status": "COMPLETED", "conclusion": "SUCCESS", "state": None}
+        status_ok = {"context": "preview", "status": None, "conclusion": None, "state": "SUCCESS"}
+        self.assertTrue(sh.checks_green([run_ok, status_ok, {"status": "COMPLETED", "conclusion": "SKIPPED"}]))
+        for bad in ({"status": "COMPLETED", "conclusion": "FAILURE"}, {"status": "IN_PROGRESS", "conclusion": ""},
+                    {"status": None, "conclusion": None, "state": "PENDING"}, {"state": "FAILURE"}, {"state": "ERROR"},
+                    {"status": "COMPLETED", "conclusion": "CANCELLED"}, {}, "x"):
+            self.assertFalse(sh.checks_green([run_ok, bad]), bad)
+        self.assertFalse(sh.checks_green([]))
         project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True)
         self.ci_runs = {7}
         self.assertEqual(self.run_shadow(project), 1)
