@@ -8,17 +8,13 @@ tests start `python -m umwayi agent run o` as a real child process with the fake
 import json
 import unittest
 
-from umwayi import acp, agents, kill
+from umwayi import acp, agents, kill, modelturn
 
 from tests.agents.test_agents_opencode_file import oc
 from tests.agents.test_agents_opencode_run import RunCase
 
 A, B, C = "ollama/m", "ollama/second", "ollama/third"
 
-
-def replace_workdir(agent, folder):
-    import dataclasses
-    return dataclasses.replace(agent, workdir=str(folder))
 
 
 class TheErrorTests(unittest.TestCase):
@@ -38,7 +34,7 @@ class TheFileAndTheTurnTests(RunCase):
                              extra="    models:\n" + "".join(f"      - {m}\n" for m in more)))
 
     def used_up(self):
-        path = self.root / kill.STATE_DIR / agents.MODELS_USED_UP
+        path = self.root / kill.STATE_DIR / modelturn.MODELS_USED_UP
         return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
     def test_the_models_key_is_checked(self):
@@ -54,15 +50,15 @@ class TheFileAndTheTurnTests(RunCase):
         self.models(B, C)
         [agent] = agents.load(self.root)
         (self.root / kill.STATE_DIR).mkdir(exist_ok=True)
-        self.assertEqual(agents.model_now(self.root, agent, "2026-12-12"), A)
-        self.assertTrue(agents.mark_used_up(self.root, agent, A, "2026-12-12"))
-        self.assertEqual(agents.model_now(self.root, agent, "2026-12-12"), B)
-        self.assertEqual(agents.model_now(self.root, agent, "2026-12-13"), A)  # a new day: the first one again
-        agents.mark_used_up(self.root, agent, B, "2026-12-12")
-        agents.mark_used_up(self.root, agent, C, "2026-12-12")
-        self.assertEqual(agents.model_now(self.root, agent, "2026-12-12"), A)  # every one used up: the first again
-        (self.root / kill.STATE_DIR / agents.MODELS_USED_UP).write_text("not json", encoding="utf-8")
-        self.assertEqual(agents.model_now(self.root, agent, "2026-12-12"), A)  # an unreadable file changes nothing
+        self.assertEqual(modelturn.model_now(self.root, agent, "2026-12-12"), A)
+        self.assertTrue(modelturn.mark_used_up(self.root, agent, A, "2026-12-12"))
+        self.assertEqual(modelturn.model_now(self.root, agent, "2026-12-12"), B)
+        self.assertEqual(modelturn.model_now(self.root, agent, "2026-12-13"), A)  # a new day: the first one again
+        modelturn.mark_used_up(self.root, agent, B, "2026-12-12")
+        modelturn.mark_used_up(self.root, agent, C, "2026-12-12")
+        self.assertEqual(modelturn.model_now(self.root, agent, "2026-12-12"), A)  # every one used up: the first again
+        (self.root / kill.STATE_DIR / modelturn.MODELS_USED_UP).write_text("not json", encoding="utf-8")
+        self.assertEqual(modelturn.model_now(self.root, agent, "2026-12-12"), A)  # an unreadable file changes nothing
 
     def test_a_used_up_model_is_written_down_and_the_run_is_done_again_with_the_next_one(self):
         self.models(B, C)
@@ -78,7 +74,7 @@ class TheFileAndTheTurnTests(RunCase):
         self.assertIn("Handover note from umwayi", second)
         self.assertIn(f"Another model ({A}) began this very task", second)
         self.assertTrue(second.endswith("The task:\n\nVote."))
-        kept = (self.root / kill.STATE_DIR / agents.HANDOVER_DIR / "o.md").read_text(encoding="utf-8")
+        kept = (self.root / kill.STATE_DIR / modelturn.HANDOVER_DIR / "o.md").read_text(encoding="utf-8")
         self.assertIn(f"Another model ({A})", kept)
         self.assertIn("a handover note for the next model is in", r.stdout)
         r = self.run_run("Vote.", acp_spec={"limit_models": [A], "turns": [[{"chunk": "second run"}]]})
@@ -88,27 +84,28 @@ class TheFileAndTheTurnTests(RunCase):
 
     def test_the_handover_note_names_what_is_changed_and_the_notes_the_stopped_model_kept(self):
         import subprocess
+        from unittest import mock
         work = self.tmp / "tree"
         work.mkdir()
-        for args in (["init", "-q"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"]):
-            subprocess.run(["git", "-C", str(work), *args], check=True, capture_output=True)
-        (work / "a.py").write_text("x = 1\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(work), "init", "-q"], check=True, capture_output=True)
         agent = agents.Agent("o", "opencode", "opencode", "acp", str(work), provider="ollama", model=A, models=(B,))
-        note = agents.handover_note(agent, A, "2026-12-12")
-        self.assertIn("?? a.py", note)
+        # a folder that is not a task's worktree of the root is not listed: only the fixed git command of goalgit is used
+        note = modelturn.handover_note(self.root, agent, A, "2026-12-12")
+        self.assertIn("no change that is not committed", note)
         self.assertIn("kept no notes", note)
-        (work / agents.NOTES_FILE).write_text("Done: the parser. Next: its test.\n", encoding="utf-8")
-        agents._exclude_notes(str(work))
-        note = agents.handover_note(agent, A, "2026-12-12")
+        (work / modelturn.NOTES_FILE).write_text("Done: the parser. Next: its test.\n", encoding="utf-8")
+        with mock.patch.object(modelturn, "_changed_in", lambda root, folder: "?? a.py\n M b.py"):
+            note = modelturn.handover_note(self.root, agent, A, "2026-12-12")
+        self.assertIn("?? a.py\n M b.py", note)
         self.assertIn("Done: the parser. Next: its test.", note)
-        self.assertNotIn(agents.NOTES_FILE + "\n??", note)
-        self.assertNotIn("?? " + agents.NOTES_FILE, note)   # the notes file is kept out of git
-        agents._exclude_notes(str(work))                     # a second call adds no second line
+        self.assertIn(f"Another model ({A}) began this very task", note)
+        modelturn._exclude_notes(str(work))
+        modelturn._exclude_notes(str(work))                  # a second call adds no second line
         exclude = (work / ".git" / "info" / "exclude").read_text(encoding="utf-8")
-        self.assertEqual(exclude.count("/" + agents.NOTES_FILE), 1)
-        plain = self.tmp / "plain"
-        plain.mkdir()
-        self.assertIn("no change that is not committed", agents.handover_note(replace_workdir(agent, plain), A, "2026-12-12"))
+        self.assertEqual(exclude.count("/" + modelturn.NOTES_FILE), 1)
+        shown = subprocess.run(["git", "-C", str(work), "status", "--porcelain"], capture_output=True, text=True).stdout
+        self.assertNotIn(modelturn.NOTES_FILE, shown)        # the notes file is kept out of git
+        modelturn._exclude_notes(str(self.tmp))              # not a git tree: nothing happens
 
     def test_when_every_model_is_used_up_the_run_fails_once_for_each_and_says_so(self):
         self.models(B)
