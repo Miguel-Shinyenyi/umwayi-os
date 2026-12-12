@@ -621,7 +621,9 @@ def add_conflict(root: Path, goal: str, task: str, number: int, why: str, when: 
                     "publish it. Answering this queue item starts nothing.", when)
 
 
-_START_ROW = re.compile(r"Goal G-(\d{4,}) could not start its planning run \([a-z0-9_]+\)")
+_START_ROW = re.compile(r"Goal G-(\d{4,}) could not start its planning run \(([a-z0-9_]+)\)")
+PASSING_CAUSES = ("worktree_cap", "main_behind_origin")  # G-0146: a later guide start shows that these no longer hold
+_NEEDS_ROW = re.compile(r"Goal (G-\d{4,}) task (T-\d{2}) needs you \([a-z0-9_]+\)")
 
 
 def own_start_rows(root: Path, goal: str) -> list[Row]:
@@ -638,6 +640,33 @@ def own_start_rows(root: Path, goal: str) -> list[Row]:
         if m and r.status == "open" and r.kind == "decision" and f"G-{m.group(1)}" == goal:
             found.append(r)
     return found
+
+
+def earlier_start_rows(root: Path, goal: str) -> list[tuple[Row, str, str]]:
+    """G-0146: the open `could not start` decision rows of goals with a lower number than `goal` whose cause word is in
+    PASSING_CAUSES, each as (row, its goal, its word). A missing queue.md has none. Reads only."""
+    if not (isinstance(goal, str) and _GAP_GOAL.match(goal)):
+        raise UsageError("a goal id looks like G-0007")
+    found = []
+    for r, m in _open_decisions(root, _START_ROW):
+        if int(m.group(1)) < int(goal[2:]) and m.group(2) in PASSING_CAUSES:
+            found.append((r, f"G-{m.group(1)}", m.group(2)))
+    return found
+
+
+def needs_you_rows(root: Path) -> list[tuple[Row, str, str]]:
+    """G-0146: the open decision rows `Goal G-NNNN task T-NN needs you (WORD)`, each as (row, goal, task). Whether the
+    task still needs the owner is for the caller to read. A missing queue.md has none. Reads only."""
+    return [(r, m.group(1), m.group(2)) for r, m in _open_decisions(root, _NEEDS_ROW)]
+
+
+def _open_decisions(root: Path, shape: re.Pattern) -> list:
+    """The open decision rows whose whole title has `shape`, each with its match."""
+    path = _queue_path(root)
+    if not path.exists() and not path.is_symlink():
+        return []
+    matched = ((r, shape.fullmatch(r.title)) for r in parse(_read(path)).rows if r.status == "open" and r.kind == "decision")
+    return [(r, m) for r, m in matched if m]
 
 
 def add_row(root: Path, kind: str, title: str, recommendation: str, when: str,

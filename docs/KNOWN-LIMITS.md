@@ -2883,3 +2883,13 @@ touch nothing on GitHub then.
   drop a line of main inside a conflicted file and those checks may not see it.
 - A conflict in a test, generated, protected or other guarded file, or in a deleted or binary file, starts no helper.
 - A kill switch turned on while the helper runs stops the task, as for every running task.
+
+## Stale queue rows (G-0146)
+
+### 409. Some stale rows stay open, and the G-0130 entry is now partly out of date
+
+The rows are closed only by a planning run whose guide starts. Until then they stay open.
+
+A `needs you` row is judged by the state of its task alone. A task that moved on and then needs the owner again for another cause keeps the old row beside the new one. A task whose file cannot be read keeps its row, and nothing is said about it. Both come from reading the code, not from a test.
+
+The entry `Own could not start rows (G-0130)` says that the close step closes nothing through the commands and that old rows stay open until the owner answers or closes them. That no longer holds for the `worktree_cap` and `main_behind_origin` rows of earlier goals. Rows of earlier goals with any other cause still stay open.

@@ -84,8 +84,10 @@ MAX_PART_FILE = 64 * 1024  # a status or limits part is read up to this size
 CHILD_PREFIX = [sys.executable, "-m", "umwayi", "agent", "run"]
 RECORD_FAILED = gs.RECORD_FAILED
 GAP_NOT_QUEUED = "umwayi could not add the queue row that names the gap of this task. Nothing else changed."
-STALE_NOT_CLOSED = "umwayi could not close the could not start rows of this goal in the queue. The planning run goes on."
+STALE_NOT_CLOSED = "umwayi could not close the stale rows in the queue. The planning run goes on."
 STARTED_REASON = "the guide of goal {goal} started, so its could not start row no longer holds"  # G-0130
+EARLIER_REASON = "the guide of goal {goal} started, so the {word} row of earlier goal {earlier} no longer holds"  # G-0146
+MOVED_REASON = "task {task} of goal {goal} is {state}, not needs owner, so its needs you row no longer holds"  # G-0146
 PLATFORM_OPTIONS = ("claude-code", "kiro")  # the platform table of W9.R15.6: these take a model and an effort
 
 TAGS = {"guide": "UMWAYI-PLAN", "tester": "UMWAYI-RESULT", "check": "UMWAYI-CHECK"}
@@ -3019,20 +3021,36 @@ class _PlanRun(_Run):
         raise _Done(Outcome(3 if cause == "kill_switch" else 2, "plan", "", cause))
 
     def after_started(self, code, reader):
-        """G-0096, G-0130: the guide started, so the open `could not start` rows of this goal, and of no other, are closed
-        through the queue writer, each with its reason. The budget reservation that `helper_started` reads is made before
-        the helper starts, so it is not enough: the run must also exit 0 or print the plan line with this run's nonce. The
-        kill switch is read before each row. A queue that cannot be read or written is said in one line and changes nothing
-        about the planning run."""
+        """G-0096, G-0130: the guide started, so the open `could not start` rows of this goal are closed through the queue
+        writer, each with its reason. G-0146: so are the `worktree_cap` and `main_behind_origin` start rows of earlier
+        goals, and the `needs you` rows of tasks that no longer need the owner. The budget reservation that `helper_started`
+        reads is made before the helper starts, so it is not enough: the run must also exit 0 or print the plan line with
+        this run's nonce. The kill switch is read before each row. A queue that cannot be read or written is said in one
+        line and changes nothing about the planning run."""
         answer = f"{TAGS['guide']} {self.nonce} "
         if code != 0 and not any(line.startswith(answer) for line in reader.tagged_text().split("\n")):
             return
         try:
-            for row in taskqueue.own_start_rows(self.root, self.goal):
+            stale = [(row, STARTED_REASON.format(goal=self.goal))
+                     for row in taskqueue.own_start_rows(self.root, self.goal)]
+            stale += [(row, EARLIER_REASON.format(goal=self.goal, word=word, earlier=earlier))
+                      for row, earlier, word in taskqueue.earlier_start_rows(self.root, self.goal)]
+            for row, reason in stale:
                 if kill.stopped(kill.state(self.root)):
                     return
                 with self.locked():
-                    taskqueue.close(self.root, row.id, self.env.when(), reason=STARTED_REASON.format(goal=self.goal))
+                    taskqueue.close(self.root, row.id, self.env.when(), reason=reason)
+            for row, goal, task in taskqueue.needs_you_rows(self.root):
+                if kill.stopped(kill.state(self.root)):
+                    return
+                with self.locked():  # the state is read and the row closed under one lock, so the task cannot move between
+                    try:
+                        state = gs.read_task(self.root, goal, task)["state"]
+                    except (UmwayiError, OSError):
+                        continue  # a task that cannot be read keeps its row
+                    if state != "needs owner":
+                        taskqueue.close(self.root, row.id, self.env.when(),
+                                        reason=MOVED_REASON.format(goal=goal, task=task, state=state))
         except (UmwayiError, OSError):
             self.say(STALE_NOT_CLOSED)
 
