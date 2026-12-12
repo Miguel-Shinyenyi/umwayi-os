@@ -101,6 +101,35 @@ def _gh(root: str, number: int) -> dict | None:
             "diff": diff.stdout if diff.returncode == 0 and diff.stdout.strip() else None}
 
 
+_RUNNING = ("QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED", "EXPECTED")
+
+
+def ci_running(root: str, number: int) -> bool | None:
+    """True while a check of the pull request still runs or waits, False when every check has ended (or there is none),
+    None when GitHub could not be asked. Read only, one call. CI takes many minutes: the driver asks this before it
+    spends helper runs on a pull request, so a run in progress is waited for in the background and never judged early."""
+    p = subprocess.run(["gh", "pr", "view", str(number), "--json", "statusCheckRollup"], cwd=root, capture_output=True,
+                       text=True, timeout=120, check=False)
+    if p.returncode != 0:
+        return None
+    try:
+        checks = json.loads(p.stdout).get("statusCheckRollup") or []
+    except (ValueError, AttributeError):
+        return None
+    return checks_running(checks)
+
+
+def checks_running(checks) -> bool:
+    """Pure: whether any check of GitHub's list still runs or waits. A check run has a `status` and, once ended, a
+    `conclusion`; a commit status has a `state`."""
+    for c in checks or ():
+        if not isinstance(c, dict):
+            continue
+        if c.get("status") in _RUNNING or c.get("state") in _RUNNING or ("status" in c and not c.get("conclusion")):
+            return True
+    return False
+
+
 def platforms_of(root, names) -> list:
     """The platform of each agent name, read from the root's agents.yaml. A name that is not there is None."""
     from umwayi import agents
