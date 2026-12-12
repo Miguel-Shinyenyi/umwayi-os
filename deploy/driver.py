@@ -354,10 +354,6 @@ class Driver:
         supervisor, so two loops never build the same task). A child that asks to be started again is, while nothing
         asked for a drain. (the worst exit code, the fixed word of why it was drained or cut or None, restarts)."""
         env = dict(self.environ, PYTHONPATH=TOOL, PYTHONDONTWRITEBYTECODE="1")
-        if getattr(self.p, "story_video", False):
-            env["UMWAYI_STORY_VIDEO"] = "1"  # umwayi/goalpr.py: the pull request's story also becomes a video script
-        else:
-            env.pop("UMWAYI_STORY_VIDEO", None)  # the switch is the projects file, never a stray variable of the shell
         env["UMWAYI_PROJECT_KIND"] = self.p.kind  # umwayi/blocklist.py: a hackathon project with no blocklist pushes nothing
         kids = [self._start(env) for _ in range(getattr(self.p, "loops", 1))]
         codes, why, tick = [], None, 0
@@ -541,16 +537,20 @@ class Driver:
                 return result
 
     def make_clip(self, pull_of=None, make=None) -> int:
-        """The owner's switch `story_video` (2026-12-12): after a slice, the story of one pull request in review that has
+        """The owner's video line in the root's units.yaml (2026-12-12): after a slice, the story of one pull request in review that has
         no clip yet is made into a short video in the home's `story-videos` folder (`deploy/storyclip.py`: free, local,
         no helper run, measured against the owner's video parameters before it is handed over). One clip a slice, and a
         pull request never waits for it. A pull request with no video script, or one that was tried before, is passed
-        over. Off when the projects file does not say true. One logbook entry, counts only. A failure here never
+        over. Off unless units.yaml has a video line with mode on and caps above 0 (`units.video_gate`, estimate 0 UU:
+        a local render). One logbook entry, counts only. A failure here never
         changes how the slice ended. Returns how many clips were handed over."""
-        if not getattr(self.p, "story_video", False) or self.stop_asked():
+        if self.stop_asked():
             return 0
         try:
             from deploy import storyclip
+            from umwayi import goalpr
+            if goalpr.video_word(self.root, self.today()) != "within_cap":
+                return 0
             out = self.home / CLIPS_DIR
             state = rootstate.read(self.root, self.today())
             for (goal, task), number in sorted((state.pulls or {}).items(), key=lambda kv: kv[1]):
@@ -576,7 +576,7 @@ class Driver:
                         self.today(), "umwayi deploy",
                         f"Story video of project {self.p.id}: pull request {number}, 0 units (local render, free), "
                         + ("handed over" if clip else "not handed over"),
-                        "the owner's switch story_video is on; the words on screen were scanned and the file was measured "
+                        "the video line of units.yaml is on and the estimate of 0 UU is within its caps; the words on screen were scanned and the file was measured "
                         "against the video parameters before it was handed over",
                         "Nothing was posted. Posting a video is the owner's act."))
                 except Exception:  # noqa: BLE001
