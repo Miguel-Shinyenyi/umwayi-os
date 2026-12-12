@@ -528,6 +528,10 @@
    "seconds": 19.5,
    "shard": 1
   },
+  "tests/goal/test_muse_roles.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/goal/test_opencode_roles.py": {
    "seconds": 0.9,
    "shard": 2
