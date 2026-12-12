@@ -216,6 +216,13 @@ Test: `tests/test_goalpublish_after_number.py`.
 
 ### A draft marked ready (G-0131)
 
+**The story of the pull request is the builder's own** (the owner, 2026-12-12; `goalpr.story_of`, `goalpr.builder_story`). The builder is asked to write, as the free text of its status file, the story of its change for a reader who is not an engineer: what was missing, one everyday picture that fits this change, where the picture stops, and what the change does not do. When the pull request is opened that text becomes its `## Story`, with one line that says an AI helper told it and one line on how it was made.
+
+- **Cleaned first.** Each paragraph is one line; a pipe, a backquote, an angle bracket, an at sign and a heading mark are taken out, so the text cannot make a table, a tag, a heading or a mention.
+- **Fallback.** A story that is missing, under 100 words, over 3000 characters or unreadable is not used: the fixed story stands, as before.
+- **Before this** every pull request umwayi opened told the same fixed story with the same picture.
+- **What it is not.** The story is a helper's text about its own work. It is not checked against the code; the diff and the checks are.
+
 CI runs nothing on a draft, so each pass of `goal loop`, after the main merge step, may mark one pull request ready (`umwayi/goalloop.py`, `goalpr.mark_ready`, `gh pr ready`). The loop never merges it: the merge stays with you. `publish`, `run` and `sync` mark nothing ready.
 
 - **When, all of these:** exactly one open pull request that umwayi opened for a task in review, of a goal that is not stopped; GitHub says it is an open draft whose head is the task branch; every check of it is finished (a skipped check is finished) or it has none; the kill switch is off; the `goal_publish` rule says Yes for the repo.
