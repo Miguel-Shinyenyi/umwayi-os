@@ -94,6 +94,32 @@ def exec_argv(max_steps, prompt: str, command_path: str = "muse") -> list:
     return [command_path, *argv[1:], prompt]
 
 
+def final_text(output) -> str | None:
+    """The answer of a `muse exec --json` run, out of its event stream. Muse prints one JSON object per line and its
+    answer is the `text` of the last `run.terminal.completed` event whose `terminal` is `completed` (seen on Muse Code
+    1.4.28, 2026-12-12). None when the output holds no Muse event at all (it is not such a stream, so the caller reads it
+    as it is). An empty text when there are events and no completed end: a run that did not end well has no answer.
+    The prompt is echoed in other events and is never taken. Total: any text gives an answer, never an exception."""
+    if not isinstance(output, str):
+        return None
+    events, text = 0, ""
+    for line in output.split("\n"):
+        if not line.startswith("{"):
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(d, dict) or not isinstance(d.get("payload_type"), str):
+            continue
+        events += 1
+        p = d.get("payload")
+        if d["payload_type"] == "run.terminal.completed" and isinstance(p, dict) and p.get("terminal") == "completed" \
+                and isinstance(p.get("text"), str):
+            text = p["text"]
+    return text if events else None
+
+
 def is_key_variable(name: str) -> bool:
     """A MUSE or META variable whose name says it holds a key, a token or a secret."""
     up = name.upper()

@@ -74,7 +74,11 @@ def _agent_run(root: str, agent: str, prompt: str) -> str:
     p = subprocess.run([sys.executable, "-m", "umwayi", "--root", root, "agent", "run", agent, "-"], input=prompt, text=True,
                        capture_output=True, cwd=TOOL, timeout=JUDGE_TIMEOUT_S, check=False,
                        env={**os.environ, "PYTHONPATH": TOOL})
-    return p.stdout if p.returncode == 0 else ""
+    if p.returncode != 0:
+        return ""
+    from umwayi import muse  # a Muse run prints an event stream: its answer is inside the last event, not on a line
+    answer = muse.final_text(p.stdout)
+    return p.stdout if answer is None else answer
 
 
 def _gh(root: str, number: int) -> dict | None:
