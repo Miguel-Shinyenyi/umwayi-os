@@ -133,17 +133,30 @@ def video_word(root, when: str) -> str:
 
 
 def builder_story(root, goal: str, task: str) -> str | None:
-    """The free text of the task's status file in its worktree: the story the builder was asked to write there
-    (`goalrun.builder_prompt`). None when the file is not there or cannot be read as a status part. Reads only."""
+    """The free text of the task's status file: the story the builder was asked to write there
+    (`goalrun.builder_prompt`). None when the file is not there or cannot be read as a status part. Reads only.
+
+    A task in review usually has no worktree any more (G-0061 T-02), and that is when its pull request is opened: the
+    first real pull request after the story change (#381, 2026-12-12) told the fixed story although the builder had
+    written its own. So a missing worktree is made again with `goalworktree.ensure`, as `goalpush.number_pr` does,
+    and the one made here is removed again; a worktree that was already there stays."""
     try:
-        from umwayi import goaldocs, goalgit as gg
+        from umwayi import goaldocs, goalgit as gg, goalworktree
         status, _limits = gp.own_files(goal, task)
-        path = os.path.join(gg.worktree_path(gg.real_root(root), goal, task), status)
-        if os.path.islink(path) or not os.path.isfile(path) or os.path.getsize(path) > 64 * 1024:
+        tree = gg.worktree_path(gg.real_root(root), goal, task)
+        made = not os.path.lexists(tree)
+        if made and goalworktree.ensure(root, goal, task) is not None:
             return None
-        with open(path, "rb") as f:
-            part = goaldocs.read_status_part(os.path.basename(path), f.read())
-        return part.text or None
+        try:
+            path = os.path.join(tree, status)
+            if os.path.islink(path) or not os.path.isfile(path) or os.path.getsize(path) > 64 * 1024:
+                return None
+            with open(path, "rb") as f:
+                part = goaldocs.read_status_part(os.path.basename(path), f.read())
+            return part.text or None
+        finally:
+            if made:
+                goalworktree.remove(root, goal, task)
     except Exception:  # noqa: BLE001  no story of the builder: the fixed one is used
         return None
 
