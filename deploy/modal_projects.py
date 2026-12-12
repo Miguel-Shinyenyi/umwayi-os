@@ -39,7 +39,7 @@ SECRET_NAMES = ("umwayi-github", "umwayi-ntfy", "umwayi-blocklist", "umwayi-help
 # T-04: the AI helper in the image, at one exact version. Empty means none is installed, and every slice then says
 # `helper_missing` and starts nothing. The owner sets the version (three numbers, no range, never `latest`).
 HELPER_PACKAGE = "@anthropic-ai/claude-code"
-HELPER_VERSION = ""
+HELPER_VERSION = "2.1.346"  # G-0263: what `claude --version` said on the owner's Mac on 2026-12-12, where the gate was tested
 REPO = pathlib.Path(__file__).resolve().parent.parent
 PROJECTS = pj.load()
 
@@ -61,7 +61,8 @@ def _slice(project_id: str, slice_s: int) -> dict:
 
     project = pj.find(PROJECTS, project_id)
     volume = volumes[project.id]
-    return container.run_slice(project, slice_s, f"{VOLUMES}/{project.id}", commit=volume.commit, reload=volume.reload)
+    return container.run_slice(project, slice_s, f"{VOLUMES}/{project.id}", commit=volume.commit, reload=volume.reload,
+                               pin=HELPER_VERSION)
 
 
 def _make(project):

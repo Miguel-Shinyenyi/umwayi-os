@@ -14,7 +14,7 @@ import unittest
 from datetime import date, timedelta
 from pathlib import Path
 
-from tests.serve import gen, oracle
+from tests.serve import gen, oracle, support
 from tests.serve.support import (REPO, SENTINEL, TOKEN, TOKEN2, Server, envelope, logbook_entries, make_root,
                                  parse_response, record)
 from umwayi import logbook
@@ -164,6 +164,7 @@ class StartTests(WireBase):
         except OSError:
             self.skipTest("port 8765 is in use on this machine")
         s.close()
+        support.real_clock_record(self.root)  # the real server reads the real date
         p = subprocess.Popen([sys.executable, "-m", "umwayi", "--root", str(self.root), "serve"], stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, env=dict(os.environ, PYTHONPATH=str(REPO), HOME=str(self.tmp)),
                              cwd=str(REPO))

@@ -127,7 +127,12 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"pr {number}", root=root)
     except panel.PanelError:
         return stop(shadow.panel_problem(root, names) or "not_three_agents", tell=True)
-    first, second, round_n = shadow.vote(root, number, roles, run)
+    diff = facts.get("diff")
+    if not isinstance(diff, str) or not diff.strip():
+        return stop("unreadable", tell=True)
+    if len(diff) > shadow.MAX_DIFF_CHARS:
+        return stop("too_large", tell=True)
+    first, second, round_n = shadow.vote(root, number, roles, run, diff=diff)
     conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
                   "chain_whole": review.chain(root)[0]}
     result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles)
@@ -179,11 +184,34 @@ def _ask(root, action_type: str, goal: str, task: str | None, when: str) -> bool
     return decision.answer == rules.YES and logged is True
 
 
-def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secrets.token_hex(8)) -> tuple:
+def _plan_text(root, goal: str) -> str:
+    """The plan of a goal as text for a judge: the goal's own sentence, then each task's sentence, checks and files.
+    These are the guide's words and the owner's; no helper output of a run is in them."""
+    from umwayi import goal as gl
+    from umwayi import goalstate as gs
+    lines = [f"Goal {goal}: {str(gs.read_goal(Path(root), goal).get('text') or '')[:2000]}"]
+    for p, _t in gl._packets(gl.make_ctx(root), goal):
+        lines.append(f"Task {p.id} ({p.size} min): {p.goal}")
+        lines += [f"  check: {c}" for c in p.checks]
+        lines.append("  files: " + ", ".join(p.files))
+    return "\n".join(lines)[:shadow.MAX_DIFF_CHARS]
+
+
+def _task_text(root, goal: str, task: str) -> str:
+    from umwayi import goalstate as gs
+    t = gs.read_task(Path(root), goal, task)
+    p = t.get("packet") or {}
+    return (f"Goal {goal} task {task} needs an answer. Its reason word is: {t.get('reason')}.\n"
+            f"The task: {str(p.get('goal') or '')[:1000]}\nfiles: {', '.join(p.get('files') or [])}")
+
+
+def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secrets.token_hex(8), data=None) -> tuple:
     def ask(agent, others=None):
         n = nonce()
-        lines = [f"You are a judge. You only read: change no file, run nothing that writes. Subject: {subject}.", question,
-                 f"Codes you may use: {', '.join(panel.CODES)}. An accept has exactly the code ok."]
+        lines = [f"You are a judge. You only read: change no file, run nothing that writes. Use no tool. Subject: {subject}.",
+                 question, f"Codes you may use: {', '.join(panel.CODES)}. An accept has exactly the code ok."]
+        if data:
+            lines += shadow.data_block(n, "What you judge", data)
         if others:
             lines.append(f"Another judge gave these codes: {', '.join(others)}. You may keep or change your verdict.")
         lines += [f'End with exactly one line: {panel.TAG} {n} {{"verdict": "accept" or "reject", "codes": [...], "line": "one short sentence"}}',
@@ -252,10 +280,13 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
     `panel_approve` (asked by `goal approve` itself). `builder` is the agent that is not to judge: the plan's guide."""
     when = when or time.strftime("%Y-%m-%d", time.gmtime())
     roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"plan {goal}", root=root)
+    try:
+        data = _plan_text(root, goal)
+    except (UmwayiError, OSError, KeyError, TypeError, AttributeError):
+        data = None
     first, second, round_n = _vote_text(root, f"the plan of goal {goal}",
-                                        f"Read the plan with: umwayi goal show {goal}. Accept only when each task is small, has "
-                                        "a check that can fail, names its files, and no task touches a file only the owner "
-                                        "decides.", roles, run)
+                                        "Accept only when each task is small, has a check that can fail, names its files, and "
+                                        "no task touches a file only the owner decides.", roles, run, data=data)
     what = panel.decide_plan(first, second, round_n)
     if shadow_file is not None:
         shadow.append_row(shadow_file, panel.vote_row("plan", goal, None, {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER), None))
@@ -311,10 +342,14 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     cap) always goes to the owner."""
     when = when or time.strftime("%Y-%m-%d", time.gmtime())
     roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}", root=root)
+    try:
+        data = _task_text(root, goal, task)
+    except (UmwayiError, OSError, KeyError, TypeError, AttributeError):
+        data = None
     first, second, round_n = _vote_text(root, f"goal {goal} task {task}, which waits for an answer",
-                                        f"Read it with: umwayi goal report {goal}. Accept means the answer yes is safe and "
-                                        "inside the task; reject means no. Reject anything about rules, budgets, secrets, "
-                                        "workflows or publishing outside the repo.", roles, run)
+                                        "Accept means the answer yes is safe and inside the task; reject means no. Reject "
+                                        "anything about rules, budgets, secrets, workflows or publishing outside the repo.",
+                                        roles, run, data=data)
     what = panel.decide_plan(first, second, round_n)
     if shadow_file is not None:
         shadow.append_row(shadow_file, panel.vote_row("answer", goal, task, {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER), None))

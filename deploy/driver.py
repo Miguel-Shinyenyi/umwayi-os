@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import collections
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -81,6 +82,9 @@ def _clone(repo: str, root: str) -> bool:
     p = subprocess.run(["git", "clone", "--quiet", "--origin", "origin", repo, root], stdin=subprocess.DEVNULL,
                        capture_output=True, timeout=1800, check=False)
     return p.returncode == 0
+
+
+_PLAIN = re.compile(r"[a-z0-9., -]{1,200}")
 
 
 def _today() -> str:
@@ -211,6 +215,7 @@ class Driver:
         if problem:
             self.out(f"No: project {self.p.id} could not be prepared ({problem}). Nothing was started.")
             return Result(2, problem)
+        self.log_helpers()
         before = rootstate.read(self.root, self.today())
         result = self.slice()
         self.tell(before)
@@ -218,6 +223,25 @@ class Driver:
         self.merge_judged()
         self.vote_waiting()
         return result
+
+    def log_helpers(self) -> bool:
+        """G-0263: one logbook entry at every slice start with the installed helper versions and the pin, as the
+        container read them. So a later break can be traced to a version change. With nothing read (a run on a laptop,
+        outside the container) nothing is written. A failure here never stops the slice."""
+        versions = self.environ.get("UMWAYI_HELPER_VERSIONS")
+        if not versions or not _PLAIN.fullmatch(versions):
+            return False
+        pin = self.environ.get("UMWAYI_HELPER_PIN") or "none"
+        pin = pin if _PLAIN.fullmatch(pin) else "unreadable"
+        try:
+            from umwayi import logbook
+            logbook.append(self.root, logbook.Entry(self.today(), "umwayi deploy",
+                                                    f"Slice start of project {self.p.id}: helper versions: {versions}; pin: {pin}",
+                                                    "the container read each helper's version flag before the slice",
+                                                    "Nothing was started by this entry."))
+            return True
+        except Exception:  # noqa: BLE001
+            return False
 
     def vote_waiting(self, plan=None, answer=None) -> int:
         """For a project that names a panel: the two judges vote on each plan that waits for approval and on each task

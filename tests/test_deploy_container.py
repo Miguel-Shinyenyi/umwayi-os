@@ -38,10 +38,52 @@ class Case(unittest.TestCase):
         return container.run_slice(self.p, 300, self.store, run=self.fake_run, exists=lambda u: u in self.users,
                                    environ=environ or {"ANTHROPIC_API_KEY": "k" * 20}, commit=lambda: self.commits.append(1),
                                    now=lambda: now, out=self.out.append, which=kw.pop("which", lambda name: "/usr/bin/" + name),
+                                   version_of=kw.pop("version_of", lambda path: "2.1.346" if path.endswith("claude") else "1.0.0"),
                                    **kw)
 
     def argv_of(self, word):
         return [a for a, _kw in self.calls if word in a]
+
+
+class HelperVersionTests(Case):
+    """G-0263: the installed helper versions are read at every slice start, and a pin that is empty or does not match is
+    named at the start, never silent."""
+
+    def env_of_driver(self):
+        return [kw["env"] for a, kw in self.calls if "deploy.driver" in a][0]
+
+    def test_the_pinned_version_is_said_and_passed_to_the_driver_and_nothing_else_is_named(self):
+        r = self.slice(pin="2.1.346")
+        self.assertEqual((r["exit"], r["helper_note"]), (0, None), self.out)
+        self.assertIn("claude 2.1.346", r["helpers"])
+        self.assertTrue(any("helper versions: " in ln and "pin: 2.1.346" in ln for ln in self.out))
+        self.assertFalse(any("Heads up" in ln for ln in self.out))
+        env = self.env_of_driver()
+        self.assertEqual((env[container.PIN_ENV], env[container.VERSIONS_ENV]), ("2.1.346", r["helpers"]))
+
+    def test_an_empty_pin_is_named_at_the_start_and_the_slice_goes_on(self):
+        r = self.slice()
+        self.assertEqual((r["exit"], r["helper_note"]), (0, container.UNPINNED), self.out)
+        self.assertTrue(any("helper_unpinned" in ln and "Heads up" in ln for ln in self.out))
+        self.assertEqual(self.env_of_driver()[container.PIN_ENV], "none")
+
+    def test_a_changed_or_unreadable_version_is_named_at_the_start(self):
+        for version in ("2.1.347", "unknown"):
+            self.out.clear()
+            r = self.slice(pin="2.1.346", version_of=lambda path, v=version: v)
+            self.assertEqual(r["helper_note"], container.CHANGED, version)
+            self.assertTrue(any("helper_version_changed" in ln for ln in self.out), version)
+
+    def test_a_pinned_helper_that_is_not_installed_is_a_changed_pin(self):
+        self.assertEqual(container.pin_note("2.1.346", {"muse": "1.4.28"}), container.CHANGED)
+        self.assertEqual(container.pin_note("", {"claude": "2.1.346"}), container.UNPINNED)
+        self.assertIsNone(container.pin_note("2.1.346", {"claude": "2.1.346", "muse": "1.4.28"}))
+
+    def test_only_helpers_on_the_path_are_read_and_a_version_flag_that_fails_is_unknown(self):
+        got = container.helper_versions(lambda name: "/bin/" + name if name in ("claude", "muse") else None,
+                                        lambda path: "9.9.9")
+        self.assertEqual(got, {"claude": "9.9.9", "muse": "9.9.9"})
+        self.assertEqual(container._version_of("/nonexistent/helper"), "unknown")
 
 
 class SliceTests(Case):
@@ -83,7 +125,7 @@ class SliceTests(Case):
                             "HOME": "/root", "UMWAYI_BLOCKLIST": "", "MUSE_API_KEY": secret})
         env = [kw for a, kw in self.calls if "deploy.driver" in a][0]["env"]
         self.assertEqual(sorted(env), ["GH_TOKEN", "HOME", "LANG", "LOGNAME", "MUSE_API_KEY", "NTFY_TOPIC", "PATH", "PYTHONPATH",
-                                       "USER"])
+                                       "UMWAYI_HELPER_PIN", "UMWAYI_HELPER_VERSIONS", "USER"])  # G-0263: versions, no secret
         self.assertEqual((env["HOME"], env["USER"], env["PYTHONPATH"]), (self.p.home, "umwayi-toy", container.TOOL))
         self.assertNotIn(secret, "\n".join(self.out))
 

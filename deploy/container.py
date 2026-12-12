@@ -12,6 +12,7 @@ Their names are fixed here and their values are never printed.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import threading
 import time
@@ -77,6 +78,48 @@ def helper_problem(environ, which=None) -> str | None:
     return None
 
 
+UNPINNED, CHANGED = "helper_unpinned", "helper_version_changed"
+PIN_ENV, VERSIONS_ENV = "UMWAYI_HELPER_PIN", "UMWAYI_HELPER_VERSIONS"
+_VERSION = re.compile(r"\b(\d{1,6}\.\d{1,6}\.\d{1,6})\b")
+
+
+def _version_of(path: str) -> str:
+    """What `PATH --version` prints as three numbers, or `unknown`. No model is started by a version flag."""
+    try:
+        r = subprocess.run([path, "--version"], capture_output=True, text=True, errors="replace", timeout=30, check=False,
+                           env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/nonexistent", "LANG": "C.UTF-8"})
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    m = _VERSION.search(r.stdout or "")
+    return m.group(1) if r.returncode == 0 and m else "unknown"
+
+
+def helper_versions(which=None, version_of=_version_of) -> dict:
+    """The installed version of each AI helper that is on the path, by command name (G-0263). Read at every slice start
+    and written to the logbook, so a later break can be traced to a version change."""
+    import shutil
+    which = which or shutil.which
+    return {name: version_of(found) for name in HELPER_COMMANDS for found in [which(name)] if found}
+
+
+def pin_note(pin, versions: dict) -> str | None:
+    """None when the pinned helper is installed at the pinned version. `helper_unpinned` when no version is pinned,
+    `helper_version_changed` when the installed one is another version or cannot be read. Named at the start, never
+    silent; it does not stop the slice (the owner's word: with no pin, deploy reads the registry)."""
+    if not pin:
+        return UNPINNED
+    return None if versions.get(PINNED_COMMAND) == pin else CHANGED
+
+
+def versions_text(versions: dict) -> str:
+    return ", ".join(f"{name} {versions[name]}" for name in sorted(versions)) or "none"
+
+
+PINNED_COMMAND = "claude"
+PIN_TEXT = {
+    UNPINNED: "no helper version is pinned (HELPER_VERSION in deploy/modal_projects.py is empty)",
+    CHANGED: "the installed Claude Code is not the pinned version",
+}
 HELPER_TEXT = {
     HELPER_MISSING: "no AI helper is installed in this container (none of: " + ", ".join(HELPER_COMMANDS) + ")",
     NO_SIGN_IN: "no sign-in variable of an AI helper is set (the Secret umwayi-helper sets one of: " + ", ".join(HELPER_VARS) + ")",
@@ -100,7 +143,7 @@ def mirror_flag(project, store) -> None:
 
 
 def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, environ=None, commit=lambda: None,
-              reload=None, now=time.time, out=print, which=None) -> dict:
+              reload=None, now=time.time, out=print, which=None, pin="", version_of=_version_of) -> dict:
     environ = os.environ if environ is None else environ
     result = {"project": project.id, "label": LABEL, "exit": None, "restored": None, "saved": None, "why": None}
     if not project.enabled:
@@ -109,6 +152,12 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     if problem:  # said plainly, before anything is restored or started
         out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[problem]}. Nothing was started.")
         return dict(result, exit=3, why=problem)
+    versions = helper_versions(which, version_of)
+    note = pin_note(pin, versions)
+    result["helpers"], result["helper_note"] = versions_text(versions), note
+    out(f"project {project.id}: helper versions: {result['helpers']}; pin: {pin or 'none'}.")
+    if note:
+        out(f"Heads up: project {project.id}: {PIN_TEXT[note]} ({note}). The slice goes on.")
     if not snapshot.take_lease(store, int(now()), slice_s + 2 * MARGIN_S):
         out(f"project {project.id}: another container holds the lease. Nothing was done.")
         return dict(result, exit=0, why="lease_held")
@@ -121,6 +170,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             return dict(result, exit=2, why="user_not_made")
         mirror_flag(project, store)
         env = child_environ(project, environ)
+        env[VERSIONS_ENV], env[PIN_ENV] = result["helpers"], pin or "none"  # the driver writes them into the logbook
         for key, value in GIT_IDENTITY:
             run(as_user(project, ["git", "config", "--global", key, value]), env=env)
 

@@ -51,6 +51,7 @@ class ModalProjectsTests(unittest.TestCase):
     def test_the_helper_is_pinned_to_one_exact_version_or_not_installed(self):
         version = constant("HELPER_VERSION")
         self.assertTrue(version == "" or re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version), version)
+        self.assertIn("pin=HELPER_VERSION", TEXT)  # G-0263: the slice start check gets the pin, so an empty one is named
         self.assertIn("{HELPER_PACKAGE}@{HELPER_VERSION}", TEXT)
         self.assertNotIn("@latest", TEXT)
 

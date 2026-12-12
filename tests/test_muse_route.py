@@ -55,6 +55,26 @@ class CommandTests(unittest.TestCase):
             self.assertIn("Remove the flag", str(e))
 
 
+class FinalTextTests(unittest.TestCase):
+    """The answer of a real `muse exec --json` run is inside its last event (Muse Code 1.4.28, 2026-12-12): a judge's
+    verdict line was never at the start of a line, so the judge counted as no verdict."""
+
+    def event(self, kind, **payload):
+        return json.dumps({"payload_type": kind, "record_type": "event", "payload": payload})
+
+    def test_the_text_of_the_completed_end_is_the_answer_and_the_echoed_prompt_is_not(self):
+        out = "\n".join([self.event("turn.input.user", prompt="End with: UMWAYI-VERDICT abc {...}"),
+                          self.event("run.terminal.completed", terminal="completed", text='UMWAYI-VERDICT abc {"verdict": "accept"}'),
+                          "Agent m finished (exit 0) after 3 s."])
+        self.assertEqual(muse.final_text(out), 'UMWAYI-VERDICT abc {"verdict": "accept"}')
+
+    def test_a_stream_with_no_completed_end_has_no_answer_and_plain_text_is_not_a_stream(self):
+        self.assertEqual(muse.final_text(self.event("run.terminal.completed", terminal="failed", text="UMWAYI-VERDICT x")), "")
+        self.assertEqual(muse.final_text(self.event("turn.input.user", prompt="p")), "")
+        for plain in ("UMWAYI-VERDICT abc {}\nAgent o finished", '{"not": "a muse event"}', "{broken", "", None, 7):
+            self.assertIsNone(muse.final_text(plain), plain)
+
+
 class EnvTests(unittest.TestCase):
     def test_key_variables_are_removed_and_only_names_are_returned(self):
         env = {"PATH": "/usr/bin", "HOME": "/h", "META_API_KEY": "SECRET-VALUE-1", "MUSE_API_KEY": "SECRET-VALUE-2",

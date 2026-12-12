@@ -37,6 +37,12 @@ NEXT_STEP = {
     STEP_CAP_MISSING: "Give the goal a step cap, a whole number from 1 to 1000.",
 }
 FORBIDDEN_FLAGS = ("--yolo", "--disable-sandbox")
+# G-0256 (owner, 2026-12-12): every Muse run that umwayi starts is read only. Muse does not load a project hook in a folder
+# it does not trust, so umwayi's gate cannot see its tool calls (docs/muse-trust-and-hook.md). With these flags Muse has no
+# tool that needs the gate: it cannot write a file, run a command or reach the web. Shown to hold on Muse Code 1.4.28
+# (2026-12-12, a scratch folder: a write and a shell command were both skipped, a read worked). So a Muse agent can be a
+# judge, a tester or a guide, and cannot be a builder.
+READ_ONLY_FLAGS = ("--disable-shell", "--disable-write", "--disable-web-tools")
 APPROVAL_FLAG = "--disable-approval"
 MAX_STEPS = 1000
 KEY_WORDS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
@@ -71,10 +77,10 @@ def command(max_steps, prompt_file: str, extra=()) -> list:
     for arg in extra:
         if not isinstance(arg, str) or not _SAFE_ARG.match(arg):
             raise ValueError("an extra argument is a plain word")
-        if arg.lower().split("=", 1)[0] in ("--max-model-steps", "--contributor-mode"):
-            raise ValueError("the step cap and the contributor flag are set by umwayi, not by the caller")
-    return ["muse", "exec", "--max-model-steps", str(max_steps), "--contributor-mode", "off", "--json", "--prompt-file", prompt_file,
-            *extra]
+        if arg.lower().split("=", 1)[0] in ("--max-model-steps", "--contributor-mode", "--trust-workspace", "--enable-shell-tool"):
+            raise ValueError("the step cap, the contributor flag and what Muse may do are set by umwayi, not by the caller")
+    return ["muse", "exec", "--max-model-steps", str(max_steps), "--contributor-mode", "off", "--json", *READ_ONLY_FLAGS,
+            "--prompt-file", prompt_file, *extra]
 
 
 def exec_argv(max_steps, prompt: str, command_path: str = "muse") -> list:
@@ -86,6 +92,32 @@ def exec_argv(max_steps, prompt: str, command_path: str = "muse") -> list:
         raise ValueError("the prompt must be text that does not start with '-', has no NUL and is at most 100000 characters")
     argv = command(max_steps, "prompt.txt")[:-2]  # drop `--prompt-file prompt.txt`: the flags, validated once, in one place
     return [command_path, *argv[1:], prompt]
+
+
+def final_text(output) -> str | None:
+    """The answer of a `muse exec --json` run, out of its event stream. Muse prints one JSON object per line and its
+    answer is the `text` of the last `run.terminal.completed` event whose `terminal` is `completed` (seen on Muse Code
+    1.4.28, 2026-12-12). None when the output holds no Muse event at all (it is not such a stream, so the caller reads it
+    as it is). An empty text when there are events and no completed end: a run that did not end well has no answer.
+    The prompt is echoed in other events and is never taken. Total: any text gives an answer, never an exception."""
+    if not isinstance(output, str):
+        return None
+    events, text = 0, ""
+    for line in output.split("\n"):
+        if not line.startswith("{"):
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(d, dict) or not isinstance(d.get("payload_type"), str):
+            continue
+        events += 1
+        p = d.get("payload")
+        if d["payload_type"] == "run.terminal.completed" and isinstance(p, dict) and p.get("terminal") == "completed" \
+                and isinstance(p.get("text"), str):
+            text = p["text"]
+    return text if events else None
 
 
 def is_key_variable(name: str) -> bool:

@@ -80,7 +80,8 @@ class TableTests(unittest.TestCase):
     def test_a_run_builds_the_exec_line_with_the_prompt_last(self):
         agent = type("A", (), {"platform": "muse", "max_turns": 7})()
         argv, stdin = agents.build_argv(agent, agents.RUN, "/usr/bin/muse", REPO, sys.executable, prompt="hello there")
-        self.assertEqual(argv, ["/usr/bin/muse", "exec", "--max-model-steps", "7", "--contributor-mode", "off", "--json", "hello there"])
+        self.assertEqual(argv, ["/usr/bin/muse", "exec", "--max-model-steps", "7", "--contributor-mode", "off", "--json",
+                                "--disable-shell", "--disable-write", "--disable-web-tools", "hello there"])  # G-0256: read only
         self.assertIsNone(stdin)
 
     def test_a_chat_a_login_and_a_missing_step_cap_build_nothing(self):
@@ -104,6 +105,9 @@ class CheckTests(MuseCase):
 
     def test_a_missing_command_ends_the_checks_at_the_first_line(self):
         (self.bin / "muse").unlink()
+        import shutil
+        if shutil.which("muse"):
+            self.skipTest("a real muse is installed on this computer, so the command cannot be made missing here")
         r = self.umwayi("check", "m")
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         lines = self.lines_of(r)
@@ -117,19 +121,18 @@ class CheckTests(MuseCase):
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertEqual(self.lines_of(r)["version"][0], "no")
 
-    def test_without_a_hook_file_the_check_names_the_file_and_the_command_it_must_call(self):
+    def test_no_hook_file_is_asked_for_because_every_muse_run_is_read_only(self):
+        """G-0256: Muse loads no project hook in a folder it does not trust, so the file proved nothing. The check says
+        what stands in its place: the flags that leave Muse no tool the gate would have to see."""
         r = self.umwayi("check", "m")
-        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         lines = self.lines_of(r)
-        self.assertEqual((lines["command"][0], lines["version"][0], lines["hook file"][0]), ("ok", "ok", "no"))
-        self.assertIn("hook_file_missing", lines["hook file"][1])
+        self.assertEqual((lines["command"][0], lines["version"][0], lines["hook file"][0]), ("ok", "ok", "ok"))
+        for flag in ("--disable-shell", "--disable-write", "--disable-web-tools"):
+            self.assertIn(flag, lines["hook file"][1])
         self.assertIn("the sign-in is not checked", lines["version"][1])
-        self.assertEqual(lines["key variables"], ("not run", "an earlier check failed"))
 
-    def test_with_the_hook_file_the_agent_is_gated_and_nothing_is_started(self):
-        r = self.umwayi("check", "m")
-        command = re.search(r"PreToolUse command `([^`]+)`", r.stdout).group(1)
-        self.write_hook_file(command)
+    def test_the_agent_is_checked_and_nothing_is_started(self):
         r = self.umwayi("check", "m", extra={"META_API_KEY": "SECRET-VALUE-1", "MUSE_TOKEN": "SECRET-VALUE-2"})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         lines = self.lines_of(r)
@@ -140,11 +143,11 @@ class CheckTests(MuseCase):
         self.assertIn("run would start:", r.stdout)
         self.assertIn("a Muse chat is not built", r.stdout)
 
-    def test_a_hook_file_that_calls_something_else_is_refused(self):
+    def test_a_hook_file_in_the_folder_changes_nothing(self):
         self.write_hook_file("echo not-the-gate")
         r = self.umwayi("check", "m")
-        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertEqual(self.lines_of(r)["hook file"][0], "no")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.lines_of(r)["hook file"][0], "ok")
 
 
 class RunBase(MuseCase):
@@ -154,8 +157,6 @@ class RunBase(MuseCase):
         self.muse_units()
         self.muse_credits()
         self.log = self.tmp / "muse-calls.jsonl"
-        r = self.umwayi("check", "m")
-        self.write_hook_file(re.search(r"PreToolUse command `([^`]+)`", r.stdout).group(1))
 
     def run_muse(self, prompt, name="m", extra=None):
         return self.umwayi("run", name, "--prompt", prompt, extra=dict({"FAKE_MUSE_LOG": str(self.log)}, **(extra or {})))

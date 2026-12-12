@@ -53,6 +53,9 @@ class WhatARunDoesTests(RunCase):
         [prompt] = self.prompts()
         self.assertEqual(prompt["params"]["prompt"], [{"type": "text", "text": "Reply with a tag."}])
         self.assertIn("Agent o finished (exit 0)", r.stdout)
+        # G-0256: the agent's last line ends before umwayi's own line, so a reader of a tagged last line sees it whole
+        # (a real OpenCode run printed `...bravoAgent p-opencode finished`, 2026-12-12)
+        self.assertIn("UMWAYI-RESULT n {}\nAgent o finished (exit 0)", r.stdout)
         self.assert_agent_gone()
         self.assert_nothing_left()
 
