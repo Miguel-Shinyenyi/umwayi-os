@@ -44,6 +44,8 @@ ALLOW, REJECT, ASK = "allow", "reject", "ask"
 SIGN_IN = "Sign in with kiro-cli login, then try again."
 GATE_WAIT = 30.0  # seconds after session/new for gate_ready (part 7: the Claude Code canary)
 GATE_NOT_CONFIRMED = "the first gate could not be confirmed in the ACP session"
+MODEL_USED_UP = "the agent's model is used up for now"  # a fixed text; the agent's own error text is never logged
+_LIMIT_WORDS = ("usage limit", "limit reached", "rate limit", "quota")
 MODE_REFUSED = "the agent did not accept the default permission mode"
 MODEL_OPTION = "model"  # part 8 (10.R13.11): the config option of the session/new answer that names the model
 MODEL_MISMATCH = "the agent reported another model than the one of the agent"
@@ -124,6 +126,19 @@ class _Stop(Exception):
     def __init__(self, token):
         super().__init__("stop")
         self.token = token
+
+
+def _is_limit_error(msg: dict) -> bool:
+    """True when the error of an answer says that the model's usage limit is reached (seen with OpenCode's free
+    models, 2026-12-12: `Free usage limit reached`). Only these words are looked for, in the message and the data."""
+    err = msg.get("error")
+    if not isinstance(err, dict):
+        return False
+    try:
+        text = json.dumps([err.get("message"), err.get("data")])[:4000].lower()
+    except (TypeError, ValueError):
+        return False
+    return any(word in text for word in _LIMIT_WORDS)
 
 
 class _Failed(Exception):
@@ -558,6 +573,9 @@ class Run(Chat):
         if "error" in msg:
             if self.sign_in is not None and self._is_auth_error(msg):
                 raise _Failed("the agent needs a sign in", [self.sign_in])
+            if _is_limit_error(msg):
+                raise _Failed(MODEL_USED_UP, ["The agent's model answered that its usage limit is reached. The run "
+                                              "ended (exit 2)."])
             raise _Failed("the agent answered the prompt with an error",
                           ["The agent answered the prompt with an error. The run ended (exit 2)."])
         result = msg.get("result") if isinstance(msg.get("result"), dict) else {}

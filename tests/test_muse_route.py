@@ -217,10 +217,45 @@ class GatesTests(unittest.TestCase):
         self.assertEqual(self.gate(self.units(provider=False), self.reading()), (3, "provider_unknown"))
         self.assertEqual(self.gate(self.units(accepted=False), self.reading()), (3, "no_acceptance"))
 
-    def test_no_reading_or_a_stale_one_asks_and_a_future_one_is_not_trusted(self):
+    def test_no_reading_asks_a_future_one_is_not_trusted_and_an_old_one_stops_nothing(self):
         self.assertEqual(self.gate(self.units(), {}), (3, "use_unknown"))
-        self.assertEqual(self.gate(self.units(), self.reading(date="2026-11-01")), (3, "use_unknown"))
         self.assertEqual(self.gate(self.units(), self.reading(date="2026-12-31")), (3, "use_unknown"))
+        # the owner, 2026-12-12: the age of a reading only informs; before this a reading older than two days asked
+        self.assertIsNone(self.gate(self.units(), self.reading(date="2026-11-01")))
+        self.assertEqual(self.gate(self.units(), self.reading(date="2026-11-01", left=500)), (2, "credits_low"))  # the stop line still holds
+
+    def test_credits_that_ended_today_refuse_the_run_until_a_new_reading_or_a_new_day(self):
+        old = self.reading(date="2026-11-01")
+        r = muse.gates(self.units(), old, self.TODAY, none_day=self.TODAY)
+        self.assertEqual(r[:2], (2, "no_credits"))
+        self.assertIn("no usage credits are left", r[2])
+        self.assertIsNone(muse.gates(self.units(), old, self.TODAY, none_day="2026-01-01"))  # another day: tried again
+        self.assertIsNone(muse.gates(self.units(), self.reading(date=self.TODAY), self.TODAY, none_day=self.TODAY))  # a new reading
+
+    def test_only_a_run_that_did_not_end_well_and_names_the_credits_counts_as_no_credits(self):
+        import json as j
+        ev = lambda kind, payload: j.dumps({"payload_type": kind, "payload": payload})  # noqa: E731
+        ended = ev("run.error", {"message": "You have no usage credits left."})
+        self.assertTrue(muse.no_credits(ended))
+        self.assertTrue(muse.no_credits(ev("run.terminal.completed", {"terminal": "failed", "error": "Insufficient credits"})))
+        self.assertFalse(muse.no_credits(ev("run.error", {"message": "network down"})))
+        self.assertFalse(muse.no_credits(ev("run.started", {"prompt": "what if there are no usage credits"})))  # the prompt is not read
+        good = ev("run.terminal.completed", {"terminal": "completed", "text": "we have no credits left to give"})
+        self.assertFalse(muse.no_credits(ended + "\n" + good))  # the run ended well
+        self.assertFalse(muse.no_credits("plain text: no usage credits"))
+        self.assertFalse(muse.no_credits(None))
+
+    def test_the_day_the_credits_ended_is_kept_in_the_state_folder(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(muse.no_credits_day(d))
+            self.assertFalse(muse.mark_no_credits(d, "2026-12-12"))  # no state folder: nothing is made up
+            (Path(d) / ".umwayi").mkdir()
+            self.assertTrue(muse.mark_no_credits(d, "2026-12-12"))
+            self.assertEqual(muse.no_credits_day(d), "2026-12-12")
+            (Path(d) / muse.NO_CREDITS_FILE).write_text("not a day", encoding="utf-8")
+            self.assertIsNone(muse.no_credits_day(d))
 
     def test_the_stop_line_is_5_percent_of_the_amount_at_acceptance(self):
         self.assertEqual(self.gate(self.units(), self.reading(left=500)), (2, "credits_low"))

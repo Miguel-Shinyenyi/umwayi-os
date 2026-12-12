@@ -385,6 +385,9 @@ class Driver:
         asked for a drain. (the worst exit code, the fixed word of why it was drained or cut or None, restarts)."""
         env = dict(self.environ, PYTHONPATH=TOOL, PYTHONDONTWRITEBYTECODE="1")
         env["UMWAYI_PROJECT_KIND"] = self.p.kind  # umwayi/blocklist.py: a hackathon project with no blocklist pushes nothing
+        env.pop("UMWAYI_GUIDES", None)  # only the project's own list reaches the loop
+        if getattr(self.p, "guides", ()):
+            env["UMWAYI_GUIDES"] = ",".join(self.p.guides)  # umwayi/goalloop.py: the guides take turns
         kids = [self._start(env) for _ in range(getattr(self.p, "loops", 1))]
         codes, why, tick = [], None, 0
         try:
@@ -683,6 +686,8 @@ class Driver:
                 if done >= MAX_JUDGED or f"plan:{goal}" in voted or not self.seated(guide):
                     continue
                 more = {"builders": tuple(self.p.builders)} if getattr(self.p, "builders", ()) else {}
+                if getattr(self.p, "testers", ()):
+                    more["testers"] = tuple(self.p.testers)
                 what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw, **more)
                 done += 1
                 if auto and what == "refuse":
@@ -969,6 +974,16 @@ class Driver:
             return Result(0, "loop_ended", code, restarts)
         return Result(3 if code == 3 else 2, "loop_asked" if code == 3 else "loop_failed", code, restarts)
 
+    def credit_notes(self) -> list:
+        """The weekly notice of an old Muse credit reading, and the notice that the credits ended. They inform only."""
+        try:
+            from umwayi import credits, muse
+            reading = credits.read(self.root).get(muse.PROVIDER)
+            age = None if reading is None else credits.age_days(reading, self.today())
+            return notify.credit_notes(self.p.id, self.today(), muse.PROVIDER, age, muse.no_credits_day(self.root))
+        except Exception:  # noqa: BLE001  a notice never changes a slice
+            return []
+
     def tell(self, before) -> None:
         try:
             after = rootstate.read(self.root, self.today())
@@ -976,6 +991,7 @@ class Driver:
             if not notify.has_topic(self.environ):
                 self.out(f"Project {self.p.id}: no topic is set ({notify.TOPIC_ENV}), so each message is printed here and none is sent.")
                 kw["show"] = lambda line: self.out(f"Project {self.p.id}: message: {line}")
+            kw["extra"] = self.credit_notes()
             sent, failed = notify.tell(self.p.id, self.today(), before, after, self.p.daily_cap_uu,
                                        self.home / STATE_FILE, self.environ, **kw)
             self.out(f"Project {self.p.id}: {sent} message(s) sent, {failed} not sent.")

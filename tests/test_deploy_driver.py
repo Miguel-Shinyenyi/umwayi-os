@@ -614,6 +614,22 @@ class GoesOnTests(Case):
         d.sleep = lambda s: None
         return d
 
+    def test_the_driver_reads_the_credit_reading_and_the_day_the_credits_ended_for_its_notices(self):
+        d = self.driver()
+        root = d.root
+        root.mkdir(parents=True, exist_ok=True)
+        self.assertEqual(d.credit_notes(), [])  # no reading: nothing to say
+        d.today = lambda: "2026-12-12"
+        (root / "credits.yaml").write_text("version: 1\ncredits:\n  muse:\n    left_uu: 9000\n    read: 2026-12-01\n", encoding="utf-8")
+        (note,) = d.credit_notes()
+        self.assertIn("11 days old", note.text)
+        (root / ".umwayi").mkdir(exist_ok=True)
+        (root / ".umwayi" / "muse-no-credits").write_text("2026-12-12\n", encoding="utf-8")
+        (note,) = d.credit_notes()
+        self.assertIn("no usage credits left", note.text)
+        (root / "credits.yaml").write_text("not yaml: [", encoding="utf-8")
+        self.assertEqual(d.credit_notes(), [])  # a broken file never stops a slice
+
     def test_keep_starts_itself_again_when_the_root_took_new_code_of_the_driver(self):
         # the owner, 2026-12-12: a driver started before a merge ran the old merge step for hours; only a restart by hand helped
         old, new = "a" * 40, "b" * 40

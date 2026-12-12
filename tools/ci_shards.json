@@ -152,6 +152,10 @@
    "seconds": 19.5,
    "shard": 1
   },
+  "tests/agents/test_opencode_models.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/agents/test_opencode_mutants.py": {
    "seconds": 11.2,
    "shard": 2
@@ -1058,6 +1062,10 @@
   },
   "tests/test_logo.py": {
    "seconds": 20.8,
+   "shard": 3
+  },
+  "tests/test_loop_guide_turn.py": {
+   "seconds": 19.5,
    "shard": 3
   },
   "tests/test_loop_ready_draft.py": {

@@ -86,6 +86,18 @@ class FileTests(unittest.TestCase):
             pj.parse(text(SELF, dict(GOOD, builders=["x"])))  # no panel: nobody approves, so nobody takes turns
         self.assertTrue(all(p.builders == () for p in pj.load()))
 
+    def test_testers_and_guides_are_lists_of_the_same_kind(self):
+        # the owner, 2026-12-12: all three helpers hold every role, so the tester and the guide take turns too
+        with_panel = dict(GOOD, panel=["a", "b", "c"])
+        for key in ("testers", "guides"):
+            self.assertEqual(getattr(pj.find(pj.parse(text(SELF, with_panel)), "toy"), key), ())
+            self.assertEqual(getattr(pj.find(pj.parse(text(SELF, dict(with_panel, **{key: ["x", "y"]}))), "toy"), key), ("x", "y"))
+            for bad in ("x", ["x", "x"], [1], ["a b"], list("abcdefg")):
+                with self.assertRaises(pj.ProjectsError):
+                    pj.parse(text(SELF, dict(with_panel, **{key: bad})))
+            with self.assertRaises(pj.ProjectsError):
+                pj.parse(text(SELF, dict(GOOD, **{key: ["x"]})))
+
     def test_loops_is_one_by_default_and_at_most_four(self):
         self.assertEqual(pj.find(pj.parse(text(SELF, GOOD)), "toy").loops, 1)
         self.assertEqual(pj.find(pj.parse(text(SELF, dict(GOOD, loops=3))), "toy").loops, 3)

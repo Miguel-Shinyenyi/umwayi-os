@@ -235,11 +235,18 @@ class GateRunTests(RunBase):
         self.muse_units(accepted=False)
         self.refused(3, "no_acceptance")
 
-    def test_without_a_reading_or_with_a_stale_one_the_run_asks(self):
+    def test_without_a_reading_the_run_asks(self):
         (self.root / "credits.yaml").unlink()
         self.refused(3, "use_unknown")
-        self.muse_credits(days_old=5)
-        self.refused(3, "use_unknown")
+
+    def test_credits_that_ended_today_refuse_the_run(self):
+        # the owner, 2026-12-12: an old reading stops nothing; credits that ended do
+        self.muse_credits(days_old=30)
+        (self.root / ".umwayi").mkdir(exist_ok=True)
+        from umwayi import muse as m
+        import datetime
+        self.assertTrue(m.mark_no_credits(self.root, datetime.date.today().isoformat()))
+        self.refused(2, "no_credits")
 
     def test_at_the_stop_line_the_run_is_refused_and_one_above_it_goes(self):
         self.muse_credits(left=500)  # 5 percent of the 10000 UU of the acceptance

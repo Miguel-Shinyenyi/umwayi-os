@@ -277,18 +277,75 @@ GATE_NEXT_STEP = {
     "provider_unknown": "Write a `muse` provider in units.yaml (docs/budget-governor.md); only the owner decides the numbers.",
     "no_acceptance": "Only the owner writes the acceptance of the free credits in units.yaml; nothing is sent to Muse until then.",
     "paid_asks_every_goal": "A paid provider asks on every goal; the owner says Yes for this one.",
-    "use_unknown": "The credit reading is missing or stale: read the billing page (with the owner's yes) and write credits.yaml, then try again.",
+    "use_unknown": "There is no credit reading, or it is dated in the future: read the billing page (with the owner's yes) and write credits.yaml, then try again.",
+    "no_credits": "Muse answered today that no usage credits are left. Add credits, then write a new reading in credits.yaml; a new day also tries again.",
     "credits_low": "The free credits are at or under the stop line (5 percent of the amount at acceptance by default): the owner decides.",
 }
 
 
-def gates(u, readings: dict, today: str):
+NO_CREDITS = "no_credits"
+NO_CREDITS_FILE = ".umwayi/muse-no-credits"  # holds the day on which a Muse run answered that no usage credits are left
+_NO_CREDIT_WORDS = ("no usage credits", "out of credits", "insufficient credit", "credits exhausted", "credit balance",
+                    "no credits", "usage limit", "quota exceeded", "payment required")
+
+
+def no_credits(output) -> bool:
+    """True when the event stream of a Muse run that did not end well says that the usage credits are used up. Only an
+    event that is not a completed end is read, and only for a few fixed phrases; the prompt's own text is never read
+    (it is in `run.started` events, which are skipped). The exact words of Muse Code for this are not yet seen for real."""
+    if not isinstance(output, str) or final_text(output):
+        return False
+    for line in output.split("\n"):
+        if not line.startswith("{"):
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        kind = d.get("payload_type") if isinstance(d, dict) else None
+        if not isinstance(kind, str) or not ("error" in kind or "failed" in kind or kind == "run.terminal.completed"):
+            continue
+        try:
+            text = json.dumps(d.get("payload"))[:8000].lower()
+        except (TypeError, ValueError):
+            continue
+        if any(word in text for word in _NO_CREDIT_WORDS):
+            return True
+    return False
+
+
+def mark_no_credits(root, today: str) -> bool:
+    """Write down that Muse had no usage credits today. False when it could not be written."""
+    try:
+        path = Path(root) / NO_CREDITS_FILE
+        if path.is_symlink() or path.parent.is_symlink() or not path.parent.is_dir():
+            return False
+        path.write_text(str(today)[:10] + "\n", encoding="utf-8")
+        return True
+    except OSError:
+        return False
+
+
+def no_credits_day(root) -> str | None:
+    """The day written by `mark_no_credits`, or None."""
+    try:
+        path = Path(root) / NO_CREDITS_FILE
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 64:
+            return None
+        day = path.read_text(encoding="utf-8").strip()
+        return day if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) else None
+    except OSError:
+        return None
+
+
+def gates(u, readings: dict, today: str, none_day: str | None = None):
     """None when a Muse run may go on, else `(exit code, reason, text)`: the three gates before a run (M2 part 2, step 3), in order.
 
     1. the owner's `public: true` mark (`private_repo_named`, exit 2: the free credits may be used by the provider, so a free route takes public work only);
     2. the acceptance of the provider (`units.provider_gate`: `provider_unknown`, `no_acceptance`, `paid_asks_every_goal`, exit 3 Ask me first);
-    3. the stop line (`units.stop_gate`: `credits_low` exit 2, `use_unknown` exit 3), with the reading of `credits.yaml` and NEVER a stale one: a reading older
-       than `credits.STALE_DAYS` counts as unknown, so the run asks.
+    3. the stop line (`units.stop_gate`: `credits_low` exit 2, `use_unknown` exit 3), with the reading of `credits.yaml`. The owner, 2026-12-12: the age
+       of a reading stops nothing (a weekly notice says when a new one is due); only a missing reading or one dated in the future counts as unknown;
+    4. `no_credits` (exit 2) when a Muse run answered today (`none_day`) that no usage credits are left and no reading was written since.
     Pure: it starts nothing, writes nothing and reads no file (the caller gives the readings)."""
     if not u.public:
         return 2, PRIVATE_REPO_NAMED, f"{PRIVATE_REPO_NAMED}: {NEXT_STEP[PRIVATE_REPO_NAMED]} (units.yaml: public: true)"
@@ -296,10 +353,12 @@ def gates(u, readings: dict, today: str):
     if decision != "yes":
         return 3, reason, f"{reason}: {GATE_NEXT_STEP[reason]}"
     reading = readings.get(PROVIDER)
-    left = None if reading is None or credits.is_stale(reading, today) else reading.left_uu
+    left = reading.left_uu if credits.usable(reading, today) else None
     decision, reason = units.stop_gate(u.providers[PROVIDER], left_uu=left)
     if decision == "no":
         return 2, reason, f"{reason}: {GATE_NEXT_STEP[reason]}"
     if decision == "ask":
         return 3, reason, f"{reason}: {GATE_NEXT_STEP[reason]}"
+    if none_day == today and reading.read < today:
+        return 2, NO_CREDITS, f"{NO_CREDITS}: {GATE_NEXT_STEP[NO_CREDITS]}"
     return None
