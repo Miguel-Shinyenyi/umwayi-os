@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import datetime
 import os
 import re
 import signal
@@ -41,6 +42,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from deploy import notify, projects as pj, rootstate, safety, shadow
+from umwayi import logbook
 
 TOOL = str(Path(__file__).resolve().parent.parent)
 STOP_FLAG = "STOP"
@@ -54,6 +56,9 @@ TERM_GRACE_S = 30
 WAIT_SECONDS = "60"
 RESTART_MARK = "Start it with: umwayi goal loop"  # the line `goal loop` prints when main moved (umwayi/goal.py)
 KEPT_LINES = 200
+STALE_DAYS = 14  # a goal with a stopped or failed task and no logbook event for this long is stale
+MAX_STOPS = 20  # goals stopped in one slice
+_GOAL_ID = re.compile(r"(?<![\w-])(G-\d{4,})(?!\d)")
 
 
 @dataclass(frozen=True)
@@ -92,14 +97,21 @@ def _git(root: str, *args):
 _PLAIN = re.compile(r"[a-z0-9., -]{1,200}")
 
 
+def _goal_stop(root: str, goal: str) -> bool:
+    """umwayi's own `goal stop`, as a child process with the tool this file belongs to. True when it exited 0."""
+    p = subprocess.run([sys.executable, "-m", "umwayi", "--root", root, "goal", "stop", goal], stdin=subprocess.DEVNULL,
+                       capture_output=True, timeout=300, check=False, cwd=TOOL, env=dict(os.environ, PYTHONPATH=TOOL))
+    return p.returncode == 0
+
+
 def _today() -> str:
     return time.strftime("%Y-%m-%d", time.gmtime())
 
 
 class Driver:
     def __init__(self, project, home=None, slice_s=SLICE_S, out=print, spawn=_spawn, clone=_clone, mono=time.monotonic,
-                 sleep=time.sleep, today=_today, environ=None, post=None, fetch=None, git=_git):
-        self.git = git
+                 sleep=time.sleep, today=_today, environ=None, post=None, fetch=None, git=_git, goal_stop=_goal_stop):
+        self.git, self.goal_stop = git, goal_stop
         self.p, self.home = project, Path(home or project.home)
         self.root = self.home / "root"
         self.slice_s, self.out = slice_s, out
@@ -158,6 +170,91 @@ class Driver:
         except Exception:  # noqa: BLE001  caring for the root never stops a slice
             self.out(f"Project {self.p.id}: the root was not fast forwarded: a git call failed.")
             return False
+
+    # ---- stale goals
+
+    def stale_goals(self) -> list:
+        """Goals that are not stopped, have a stopped or failed task and no logbook event for STALE_DAYS days, in id order.
+        Raises when the root or the logbook cannot be read."""
+        tasks = rootstate.read(self.root, self.today()).tasks
+        if tasks is None:
+            raise ValueError("goals not readable")
+        bad = {g for (g, _t), s in tasks.items() if s in ("stopped", "failed")}
+        if not bad:
+            return []
+        last = {}
+        for e in logbook.read_checked(self.root):
+            for g in _GOAL_ID.findall(f"{e.added} {e.checked}"):
+                if g in bad and e.date > last.get(g, ""):
+                    last[g] = e.date
+        today = datetime.date.fromisoformat(self.today())
+        return sorted(g for g in bad
+                      if g not in last or (today - datetime.date.fromisoformat(last[g])).days >= STALE_DAYS)
+
+    def stop_stale(self) -> list:
+        """Stop at most MAX_STOPS stale goals with umwayi's own `goal stop`, and no other goal command. Returns the
+        ids that were stopped. A goal that cannot be stopped is left and the next one is tried."""
+        stopped = []
+        for goal in self.stale_goals()[:MAX_STOPS]:
+            try:
+                if not self.goal_stop(str(self.root), goal):
+                    continue
+            except Exception:  # noqa: BLE001
+                continue
+            stopped.append(goal)
+            try:
+                logbook.append(self.root, logbook.Entry(
+                    self.today(), "umwayi deploy", f"Stale goal stop of project {self.p.id}: goal {goal} was stopped",
+                    f"the goal had a stopped or failed task and no logbook event for {STALE_DAYS} days; "
+                    "it was stopped with umwayi goal stop",
+                    "Nothing else was changed by this entry."))
+            except Exception:  # noqa: BLE001  the stop itself is already recorded by umwayi
+                pass
+        return stopped
+
+    def clear_worktrees(self, goals) -> tuple:
+        """Remove the worktree of each task of the stopped goals when it is clean: `git worktree remove`, never a force
+        flag. One with uncommitted changes, or one git refuses, is kept. (removed, kept)."""
+        from umwayi import goalgit as gg, goalstate as gs
+        removed = kept = 0
+        for goal in goals:
+            for task in gs.list_tasks(self.root, goal):
+                try:
+                    path = gg.worktree_path(gg.real_root(self.root), goal, task)
+                except ValueError:
+                    continue
+                if not os.path.lexists(path):
+                    continue
+                status = self.git(str(path), "status", "--porcelain")
+                if status.returncode != 0 or status.stdout.strip():
+                    kept += 1
+                elif self.git(str(self.root), "worktree", "remove", str(path)).returncode == 0:
+                    removed += 1
+                else:
+                    kept += 1
+        return removed, kept
+
+    def care_goals(self) -> None:
+        """Before the loop: stop the stale goals, tell the owner in one line, remove the clean worktrees of the stopped goals.
+        An error in either step is one printed line and never keeps the slice from starting."""
+        stopped, removed = [], 0
+        try:
+            stopped = self.stop_stale()
+        except Exception:  # noqa: BLE001
+            self.out(f"Project {self.p.id}: stale goals could not be stopped.")
+        try:
+            removed = self.clear_worktrees(stopped)[0] if stopped else 0
+        except Exception:  # noqa: BLE001
+            self.out(f"Project {self.p.id}: worktrees of stopped goals could not be removed.")
+        if not stopped:
+            return
+        self.out(f"Project {self.p.id}: {len(stopped)} stale goal(s) stopped, {removed} worktree(s) removed.")
+        try:
+            message = notify.stale(self.p.id, self.today(), stopped, removed)
+            if message is not None:
+                notify.send(message, self.environ, **({} if self.post is None else {"post": self.post}))
+        except Exception:  # noqa: BLE001
+            self.out(f"Project {self.p.id}: the owner could not be told.")
 
     # ---- the loop child
 
@@ -249,6 +346,7 @@ class Driver:
             return Result(2, problem)
         self.care_root()
         self.record_merged()
+        self.care_goals()
         self.log_helpers()
         before = rootstate.read(self.root, self.today())
         result = self.slice()

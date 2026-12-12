@@ -66,6 +66,20 @@ class EventTests(unittest.TestCase):
             self.assertFalse(notify.safe(text), text)
 
 
+class StaleMessageTests(unittest.TestCase):
+    def test_one_message_with_ids_and_counts_only_and_none_when_nothing_was_stopped(self):
+        self.assertIsNone(notify.stale("toy", DAY, [], 0))
+        m = notify.stale("toy", DAY, ["G-0002", "G-0001"], 1)
+        self.assertEqual((m.kind, m.text), ("owner", "Project toy: 2 stale goal(s) stopped (G-0001, G-0002), 1 worktree(s) removed."))
+        self.assertTrue(notify.safe(m.text))
+
+    def test_a_long_list_is_cut_and_still_safe(self):
+        m = notify.stale("toy", DAY, [f"G-{n:04d}" for n in range(1, 21)], 7)
+        self.assertIn("and 15 more", m.text)
+        self.assertTrue(notify.safe(m.text))
+        self.assertLessEqual(len(m.text), notify.MAX_TEXT)
+
+
 class SendTests(unittest.TestCase):
     def setUp(self):
         self.posts = []
