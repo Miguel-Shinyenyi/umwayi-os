@@ -1224,6 +1224,10 @@
    "seconds": 1.9,
    "shard": 1
   },
+  "tests/test_stale_rows_of_earlier_goals.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/test_stale_statements.py": {
    "seconds": 19.5,
    "shard": 1
