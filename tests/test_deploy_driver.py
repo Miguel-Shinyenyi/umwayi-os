@@ -504,7 +504,7 @@ class ShadowTests(Case):
         self.assertEqual(go(dataclasses.replace(with_panel, panel_approves=True)), 1)  # the plan has its row; the answer again
         self.assertEqual(votes, [("answer", "G-0001", "T-01", True)])
 
-    def test_a_panel_that_is_not_one_agent_of_each_helper_does_nothing_and_says_why(self):
+    def test_a_panel_of_one_helper_does_nothing_and_says_why(self):
         from deploy import shadow as sh
         project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True, panel_approves=True)
         with mock.patch.object(sh, "platforms_of", lambda root, names: ["claude-code"] * 3):
@@ -512,7 +512,7 @@ class ShadowTests(Case):
             d = self.driver(project)
             self.assertEqual((d.merge_judged(merge=lambda *a, **k: self.judged.append(a)), d.vote_waiting()), (0, 0))
         self.assertEqual(self.judged, [])
-        self.assertTrue(any("the panel does nothing (not_three_platforms)" in line and "of Claude Code, Muse Code and OpenCode, at least one of each" in line
+        self.assertTrue(any("the panel does nothing (not_three_platforms)" in line and "of at least two of the helpers Claude Code, Muse Code and OpenCode" in line
                             for line in self.out), self.out)
 
     def test_at_most_three_are_judged_after_one_slice_and_an_error_changes_nothing(self):

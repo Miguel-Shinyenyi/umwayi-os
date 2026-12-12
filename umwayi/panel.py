@@ -41,7 +41,12 @@ CODES = ("tests_missing", "tests_fail", "scope", "wrong_behaviour", "unsafe", "d
 CLASSES = ("docs", "tests", "code")
 VOTE_CLASSES = CLASSES + ("plan", "answer")  # shadow rows are also kept for the votes on a plan and on an answer
 ANSWER_REASONS = ("busy", "stale")  # the reasons of a task that needs the owner which the panel may answer: a retry
-PANEL_PLATFORMS = ("claude-code", "muse", "opencode")  # the owner, 2026-12-12: one agent of each, never two of one
+# The helpers that may sit on a panel. A panel is the agents the owner names: of two or more of these helpers (the owner,
+# 2026-12-12: "switch the panel number dynamically, in case later on I add other helpers, it is easy to add and remove
+# helpers from the panel list"). To let a new helper sit, add its platform word here; to seat or unseat one, change the
+# project's panel list only.
+PANEL_PLATFORMS = ("claude-code", "muse", "opencode")
+MIN_PANEL = 2
 SHADOW_NEEDED = 20
 VETO_MINUTES = 3  # the owner, 2026-12-12: "the veto window is too long for now make 3 minutes" (it was 30)
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
@@ -81,6 +86,7 @@ class PanelError(Exception):
 class Roles:
     builder: str
     judges: tuple  # two names, in the order they are asked
+    same_helper: bool = False  # one judge is of the author's helper (a panel of two helpers)
 
 
 @dataclass(frozen=True)
@@ -105,38 +111,42 @@ MAX_PANEL = 6
 
 
 def platforms_problem(platforms) -> str | None:
-    """`not_three_platforms` unless the agents (three to MAX_PANEL) are of Claude Code, Muse Code and OpenCode only, with at
-    least one of each. Agents of one helper share that helper's blind spots, so two of them agreeing says little: a panel
-    without all three helpers is no panel. A helper may have more than one agent on the panel (the guide and the builder
-    of Claude Code, a reading and a writing agent of Muse Code); `pick` never takes two judges from one helper."""
+    """`not_three_platforms` (the word is kept from when a panel was three helpers) unless the agents (MIN_PANEL to
+    MAX_PANEL) are of the helpers of PANEL_PLATFORMS only, and of at least two of them. Agents of one helper share that
+    helper's blind spots, so a panel of one helper is no panel. A helper may have more than one agent on the panel."""
     try:
         got = list(platforms)
-        ok = 3 <= len(got) <= MAX_PANEL and set(got) == set(PANEL_PLATFORMS)
+        ok = MIN_PANEL <= len(got) <= MAX_PANEL and set(got) <= set(PANEL_PLATFORMS) and len(set(got)) >= 2
     except TypeError:
         return "not_three_platforms"
     return None if ok else "not_three_platforms"
 
 
 def pick(seed: str, key: str, author: str, author_platform, members) -> Roles:
-    """The two judges of one vote, by helper (the owner, 2026-12-12). `members` are the panel's (name, platform) pairs
-    that may judge. The author's helper gives no judge, whoever of that helper wrote the change; each of the two other
-    helpers gives exactly one, drawn by the seed among its agents. So one helper can never give two judges, and the
-    author is never a judge."""
+    """The two judges of one vote, by helper. `members` are the panel's (name, platform) pairs that may judge. The author
+    is never a judge. Each helper other than the author's gives at most one judge, drawn by the seed among its agents.
+
+    Two or more other helpers on the panel: the two judges are of two of them (with exactly two, one of each, as it was
+    with three helpers). One other helper only (a panel of two helpers; the owner, 2026-12-12): that helper gives one
+    judge and the second is another agent of the author's helper, never the author; `same_helper` is then true, because
+    that judge shares the author's blind spots, and the caller writes it down."""
     if not isinstance(seed, str) or not _SEED.fullmatch(seed):
         raise PanelError("the seed is 16 to 64 hex digits")
     if not isinstance(author, str) or not _NAME.fullmatch(author) or author_platform not in PANEL_PLATFORMS:
         raise PanelError("the author's helper has no seat in the panel")
     rank = lambda n: hashlib.sha256(f"{seed}|{key}|{n}".encode()).hexdigest()  # noqa: E731
-    judges = []
-    for platform in PANEL_PLATFORMS:
-        if platform == author_platform:
-            continue
-        names = sorted({n for n, p in members if p == platform and n != author and isinstance(n, str) and _NAME.fullmatch(n)}, key=rank)
-        if not names:
-            raise PanelError("a helper of the panel has no agent that may judge")
-        judges.append(names[0])
-    judges.sort(key=rank)
-    return Roles(author, (judges[0], judges[1]))
+    by_helper = {}
+    for n, p in members:
+        if p in PANEL_PLATFORMS and n != author and isinstance(n, str) and _NAME.fullmatch(n):
+            by_helper.setdefault(p, set()).add(n)
+    others = sorted((min(names, key=rank) for p, names in by_helper.items() if p != author_platform), key=rank)
+    if len(others) >= 2:
+        return Roles(author, (others[0], others[1]))
+    own = sorted(by_helper.get(author_platform, ()), key=rank)
+    if not others or not own:
+        raise PanelError("a helper of the panel has no agent that may judge")
+    judges = sorted((others[0], own[0]), key=rank)
+    return Roles(author, (judges[0], judges[1]), True)
 
 
 def roles_problem(roles: Roles) -> str | None:
@@ -339,5 +349,6 @@ def vote_entry(when: str, subject: str, roles: Roles, first, second, round_n: in
     said = "; ".join(f"{v['agent']} {v['verdict']}" + (f" ({', '.join(v['codes'])})" if v["codes"] else "")
                      for v in votes_of(roles, first, second))
     return logbook.Entry(when, SOURCE, f"Panel vote on {subject}: {said}; round {round_n}; result {result}",
-                         f"the author {roles.builder} did not judge; each verdict line carried the nonce of its own prompt",
+                         f"the author {roles.builder} did not judge; each verdict line carried the nonce of its own prompt"
+                         + ("; one judge is of the author's helper (a panel of two helpers)" if roles.same_helper else ""),
                          "Nothing was merged, approved or answered by this entry.")

@@ -40,10 +40,11 @@ class FileTests(unittest.TestCase):
             with self.assertRaises(pj.ProjectsError, msg=bad):
                 pj.parse(text(SELF, dict(GOOD, deadline=bad)))
 
-    def test_a_panel_is_three_different_agent_names_or_none(self):
+    def test_a_panel_is_two_to_six_different_agent_names_or_none(self):
         self.assertEqual(pj.find(pj.parse(text(SELF, GOOD)), "toy").panel, ())
         self.assertEqual(pj.find(pj.parse(text(SELF, dict(GOOD, panel=["a", "b", "c"]))), "toy").panel, ("a", "b", "c"))
-        for bad in (["a", "b"], ["a", "a", "b"], ["a", "b", "c d"], "abc", ["a", "b", 3], None):
+        self.assertEqual(pj.find(pj.parse(text(SELF, dict(GOOD, panel=["a", "b"]))), "toy").panel, ("a", "b"))
+        for bad in (["a"], ["a", "a", "b"], ["a", "b", "c d"], "abc", ["a", "b", 3], None):
             with self.assertRaises(pj.ProjectsError, msg=bad):
                 pj.parse(text(SELF, dict(GOOD, panel=bad)))
 
@@ -59,7 +60,8 @@ class FileTests(unittest.TestCase):
         self.assertFalse(any(p.panel_merges or p.panel_approves or p.panel for p in pj.load()))  # the real file turns none of it on
         five = pj.find(pj.parse(text(SELF, dict(GOOD, panel=["a", "b", "c", "d", "e"]))), "toy")  # more than one agent of a helper
         self.assertEqual(len(five.panel), 5)
-        for bad in (["a", "b"], ["a", "b", "c", "d", "e", "f", "g"], ["a", "b", "c", "a"]):
+        self.assertTrue(pj.find(pj.parse(text(SELF, dict(GOOD, panel=["a", "b"], panel_merges=True))), "toy").panel_merges)
+        for bad in (["a"], ["a", "b", "c", "d", "e", "f", "g"], ["a", "b", "c", "a"]):
             with self.assertRaises(pj.ProjectsError, msg=bad):
                 pj.parse(text(SELF, dict(GOOD, panel=bad)))
         # the owner's number of matching shadow rows before the panel acts: 0 to 20, 20 when not given, only with a panel
