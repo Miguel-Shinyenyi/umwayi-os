@@ -31,7 +31,7 @@ class SaysPr(Cmd):
                         mock.patch.object(goalpr, "_gh", self._gh),
                         mock.patch.object(goalpr, "_origin_on_github", lambda root, repo: True),
                         mock.patch.object(goalpr, "gs", records),
-                        mock.patch.object(goalpr, "pr_text", lambda *a: ("title", "body\n"))):
+                        mock.patch.object(goalpr, "pr_text", lambda *a, **kw: ("title", "body\n"))):
             patcher.start()
             self.addCleanup(patcher.stop)
 

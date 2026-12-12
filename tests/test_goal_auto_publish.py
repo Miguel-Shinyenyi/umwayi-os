@@ -54,7 +54,7 @@ class AutoPublishTests(Base):
                 mock.patch.object(goalpr, "_gh", gh), \
                 mock.patch.object(goalpr.gs, "read_goal", lambda root, goal: {}), \
                 mock.patch.object(goalpr.gs, "read_task", lambda root, goal, task: {"tip": None, "base": None, "state": "in review"}), \
-                mock.patch.object(goalpr, "pr_text", lambda *a: ("title", "body")):
+                mock.patch.object(goalpr, "pr_text", lambda *a, **kw: ("title", "body")):
             gl.auto_publish(self.ctx(), GOAL)
         return [(c[c.index("--head") + 1], c[c.index("--repo") + 1]) for c in calls]
 
