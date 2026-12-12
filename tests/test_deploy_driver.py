@@ -363,6 +363,92 @@ class ShadowTests(Case):
         self.assertEqual(d.judge_new(judge=boom), 0)
 
 
+GIT_ENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t",
+               GIT_COMMITTER_EMAIL="t@example.com", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+
+
+class RootCareTests(Case):
+    """The root care step: a clean root is fast forwarded to main; anything else is left as it was, with one line."""
+
+    def git(self, where, *args):
+        p = subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True, env=GIT_ENV, check=True)
+        return p.stdout.strip()
+
+    def commit(self, where, name, text="x"):
+        (Path(where) / name).write_text(text, encoding="utf-8")
+        self.git(where, "add", name)
+        self.git(where, "commit", "--quiet", "-m", name)
+        return self.git(where, "rev-parse", "HEAD")
+
+    def setUp(self):
+        super().setUp()
+        self.origin = Path(self.tmp.name) / "origin"
+        self.origin.mkdir()
+        self.git(self.origin, "init", "--quiet", "-b", "main")
+        self.first = self.commit(self.origin, "a.txt")
+        self.home.mkdir()
+        self.root = self.home / "root"
+        subprocess.run(["git", "clone", "--quiet", str(self.origin), str(self.root)], check=True, env=GIT_ENV)
+        self.second = self.commit(self.origin, "b.txt")  # main moves on after the clone
+        self.d = self.driver(git=lambda root, *a: subprocess.run(["git", "-C", root, *a], capture_output=True, text=True,
+                                                                  env=GIT_ENV, timeout=60, check=False))
+
+    def lines(self):
+        return [line for line in self.out if "fast forwarded" in line]
+
+    def test_a_clean_root_behind_main_is_at_main_after_the_step(self):
+        self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), self.first)
+        self.assertTrue(self.d.care_root())
+        self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), self.second)
+        self.assertEqual(self.lines(), [])
+
+    def test_a_root_with_an_uncommitted_change_keeps_its_commit_and_its_change_and_one_line_says_why(self):
+        (self.root / "a.txt").write_text("changed", encoding="utf-8")
+        self.assertFalse(self.d.care_root())
+        self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), self.first)
+        self.assertEqual((self.root / "a.txt").read_text(encoding="utf-8"), "changed")
+        self.assertEqual(len(self.lines()), 1, self.out)
+        self.assertIn("not committed", self.lines()[0])
+
+    def test_a_root_whose_history_diverged_is_left_as_it_was_and_one_line_says_why(self):
+        mine = self.commit(self.root, "mine.txt")
+        self.assertFalse(self.d.care_root())
+        self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), mine)
+        self.assertFalse((self.root / "b.txt").exists())
+        self.assertEqual(len(self.lines()), 1, self.out)
+        self.assertIn("history differs", self.lines()[0])
+
+    def test_a_git_call_that_fails_or_raises_does_not_keep_run_from_reaching_the_slice(self):
+        def failing(root, *args):
+            return subprocess.CompletedProcess(args, 128, "", "fatal")
+
+        def raising(root, *args):
+            raise subprocess.TimeoutExpired("git", 1)
+
+        for fake in (failing, raising):
+            self.spawned.clear()
+            self.out.clear()
+            self.modes("exit 0")
+            r = self.driver(git=fake).run()
+            self.assertEqual((r.exit, r.reason, len(self.spawned)), (0, "loop_ended", 1), self.out)
+            self.assertEqual(len(self.lines()), 1, self.out)
+
+    def test_the_step_runs_after_prepare_and_before_the_slice_and_only_fetches_and_fast_forwards(self):
+        calls = []
+        d = self.driver(git=lambda root, *a: calls.append(a) or subprocess.CompletedProcess(a, 0, "", ""))
+        order = []
+        for name in ("prepare", "care_root", "slice"):
+            real = getattr(d, name)
+            setattr(d, name, lambda real=real, name=name: order.append(name) or real())
+        self.modes("exit 0")
+        d.run()
+        self.assertEqual(order, ["prepare", "care_root", "slice"])
+        self.assertIn(("fetch", "--quiet", "origin", "main"), calls)
+        self.assertIn(("merge", "--ff-only", "--quiet", "FETCH_HEAD"), calls)
+        words = {w for a in calls for w in a}
+        self.assertFalse(words & {"--force", "-f", "reset", "rebase", "--hard"})
+
+
 class TellTests(Case):
     def test_after_a_slice_the_owner_gets_ids_and_counts_and_the_topic_is_never_printed(self):
         self.modes("exit 0")
