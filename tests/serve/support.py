@@ -79,6 +79,24 @@ def rules_text(read="yes", write="yes", run="yes") -> str:
     return "".join(parts)
 
 
+def real_clock_record(root) -> None:
+    """A child process that is the real server reads the real date, so the fixed record of `make_root` (made on DATE,
+    last day 2026-12-12) is expired from that day on and every such test failed. Before a real start, a record that still
+    holds exactly those two fixed days is given today and today plus 30 days. Any other record, such as one a test wrote
+    to be expired, is left as it is."""
+    import datetime
+    p = Path(root) / ".umwayi" / "serve.token"
+    try:
+        rec = json.loads(p.read_text())
+    except (OSError, ValueError):
+        return
+    if not isinstance(rec, dict) or (rec.get("created"), rec.get("expires")) != (DATE, "2026-12-12"):
+        return
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    rec["created"], rec["expires"] = today.isoformat(), (today + datetime.timedelta(days=30)).isoformat()
+    p.write_text(json.dumps(rec, indent=2) + "\n")
+
+
 def make_root(tmp: Path, rules: str | None = None, queue: bool = True, token: str | None = TOKEN,
               expires: str = "2026-12-12") -> Path:
     """A fresh root: umwayi.json, rules.yaml, queue.md and the token record (the digest only)."""
@@ -163,6 +181,7 @@ class Server:
         self.first_lines = []
 
     def __enter__(self):
+        real_clock_record(self.root)
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "umwayi", "--root", str(self.root), "serve", "--port", "0", *self.extra],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env, cwd=str(REPO))
