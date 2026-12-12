@@ -95,11 +95,14 @@ def _open_numbers(gh: str, repo: str, name: str):
 
 def pr_text(root, goal: str, tasks) -> tuple:
     """(title, body) of the goal's pull request: every task with its own text, the story first, in task order. Built from
-    the same fixed words, ids, counts and packet sentences as a task's pull request (`goalpr.pr_text`)."""
+    the same fixed words, ids, counts and packet sentences as a task's pull request (`goalpr.pr_text`), and, like it,
+    with the builder's own story of each task when the builder wrote a usable one (`goalpr.builder_story`). No video
+    script here: one clip is the story of one task's pull request."""
     g = gs.read_goal(root, goal)
     parts, first = [], None
     for task in tasks:
-        title, body = goalpr.pr_text(goal, task, gs.read_task(root, goal, task), g, (), 0)
+        title, body = goalpr.pr_text(goal, task, gs.read_task(root, goal, task), g, (), 0,
+                                     story=goalpr.builder_story(root, goal, task))
         first = first or title
         parts.append(f"# {goal} {task}\n\n{body}")
     title = f"Goal {goal}: {len(tasks)} task(s), each one commit" if len(tasks) != 1 else (first or f"Goal {goal}")

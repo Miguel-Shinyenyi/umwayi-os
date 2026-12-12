@@ -61,9 +61,87 @@ def _clean(text, limit):
     return t[:limit]
 
 
-def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int) -> tuple:
+STORY_MIN_WORDS = 100    # the plan job of CI asks for a story of at least this many words
+STORY_MAX_CHARS = 3000
+STORY_MAX_PARAGRAPHS = 8
+
+
+def story_of(text) -> list | None:
+    """The builder's own story as lines of a pull request body, or None when it is not usable. The text is a helper's:
+    each paragraph is put on one line, a pipe, a backquote, an angle bracket and an at sign are taken out (no table, no
+    code, no tag, nobody is notified), a heading mark at the start is dropped (a heading would end the story section),
+    and an em dash becomes a comma. Too short (under STORY_MIN_WORDS words) or too long is not usable. Pure."""
+    if not isinstance(text, str) or len(text) > STORY_MAX_CHARS:
+        return None
+    paragraphs = []
+    for block in re.split(r"\n\s*\n", text.strip()):
+        line = " ".join(block.split()).replace("|", "/").replace("`", "'").replace("@", "(at) ")
+        line = line.replace("<", "").replace(">", "").replace("\u2014", ", ").lstrip("#").strip()
+        if line:
+            paragraphs.append(line)
+    if not paragraphs or len(paragraphs) > STORY_MAX_PARAGRAPHS or sum(len(p.split()) for p in paragraphs) < STORY_MIN_WORDS:
+        return None
+    lines = []
+    for p in paragraphs:
+        lines += [p, ""]
+    return lines[:-1]
+
+
+VIDEO_ENV = "UMWAYI_STORY_VIDEO"   # "1": the story of a pull request also becomes a video script (the owner's switch)
+VIDEO_HEAD = "## Video script"
+VIDEO_SCENES, VIDEO_CAPTION = 5, 240
+_ON_SCREEN_BANNED = re.compile(r"(?i)\b(enforced|sandboxed|confined)\b")  # the owner's rule for every video (tools/story_video.py)
+
+
+def video_script(title: str, told) -> list | None:
+    """The builder's story as the script of a short video: a title and up to VIDEO_SCENES scenes, each the first two
+    sentences of one paragraph of the story, cut to VIDEO_CAPTION characters. `told` is what `story_of` gave. The
+    first scene is what was missing (the hook) and the last what the change does not do, because that is the order
+    the builder is asked to write in. None when there is no usable story, or when a word on screen would be
+    enforced, sandboxed or confined: the owner's rule is that no video says them. Pure; it renders nothing and
+    costs nothing. `deploy/storyclip.py` makes the clip from it."""
+    if not told:
+        return None
+    captions = []
+    for p in (line for line in told if line):
+        first = " ".join(re.split(r"(?<=[.!?])\s", p, maxsplit=2)[:2]).strip()
+        captions.append(first if len(first) <= VIDEO_CAPTION else first[:VIDEO_CAPTION - 3].rstrip() + "...")
+    captions = captions[:VIDEO_SCENES]
+    title = _clean(title, 100)
+    if not captions or any(_ON_SCREEN_BANNED.search(t) for t in [title, *captions]):
+        return None
+    lines = [VIDEO_HEAD, "",
+             f"The script of a short vertical video of this story, {len(captions)} scenes, made from the builder's story above, "
+             "so it is an AI helper's text. \"Made with AI\" is shown on every frame. The clip is rendered free and locally "
+             "and measured against the owner's video parameters before it is handed over (`python3 -m deploy.storyclip`); "
+             "posting it is the owner's act.", "",
+             f"Title: {title}"]
+    lines += [f"Scene {n}: {c}" for n, c in enumerate(captions, 1)]
+    return lines
+
+
+def builder_story(root, goal: str, task: str) -> str | None:
+    """The free text of the task's status file in its worktree: the story the builder was asked to write there
+    (`goalrun.builder_prompt`). None when the file is not there or cannot be read as a status part. Reads only."""
+    try:
+        from umwayi import goaldocs, goalgit as gg
+        status, _limits = gp.own_files(goal, task)
+        path = os.path.join(gg.worktree_path(gg.real_root(root), goal, task), status)
+        if os.path.islink(path) or not os.path.isfile(path) or os.path.getsize(path) > 64 * 1024:
+            return None
+        with open(path, "rb") as f:
+            part = goaldocs.read_status_part(os.path.basename(path), f.read())
+        return part.text or None
+    except Exception:  # noqa: BLE001  no story of the builder: the fixed one is used
+        return None
+
+
+def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int, story=None, video=False) -> tuple:
     """(title, body) of the draft pull request of one task. Pure. `t` is the task file, `g` the goal file, `verdicts` the tester's
-    (number, word) pairs and `files` the number of files changed. Only fixed words, ids, counts and the packet's own sentences."""
+    (number, word) pairs and `files` the number of files changed. Fixed words, ids, counts and the packet's own sentences;
+    and, the owner, 2026-12-12, the builder's own story of the change when it wrote a usable one (`story`, the free
+    text of its status file, cleaned by `story_of`). Before that every pull request told the same fixed story with the
+    same picture. With no usable story the fixed one stands, as before."""
     p = t["packet"]
     sentence = _clean(p.get("goal", ""), 200)
     checks = [_clean(c, 300) for c in p.get("checks", ())]
@@ -72,24 +150,39 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int)
     tip = (t.get("tip") or "")[:12]
     spent, budget = int(t.get("spent_uu") or 0), p.get("budget_uu")
     title = _clean(f"{goal} {task}: {sentence}", 120)
-    story = [
-        f"umwayi-os built this change itself, as task {task} of goal {goal}. The goal was planned by the guide {guide} and approved by "
-        "the owner, who also chose the budget. The task in one sentence: " + sentence,
+    told = story_of(story)
+    fixed = [
+        f"umwayi-os built this change itself, as task {task} of goal {goal}. The goal was planned by the guide {guide} and approved "
+        "by the owner, or by the panel under the owner's rule, with the budget the owner last chose. The task in one sentence: "
+        + sentence,
         "",
         f"The builder {builder} wrote the change in its own git worktree and committed it on the branch of the task. The tester {tester}, "
         f"which did not build it, checked it against the {len(checks)} acceptance checks of the plan and passed {passed} of them. Then "
         f"the guide checked the result against the plan and accepted it. umwayi pushed the branch and opened this pull request as a "
-        "draft. It does not merge. A running goal loop may mark the pull request ready once, so that CI starts.",
+        "draft. The goal loop does not merge it. A running goal loop may mark the pull request ready once, so that CI starts.",
         "",
         "Like a carpenter's piece that a second carpenter has measured before it leaves the shop. That picture stops being true in "
         "one place: the second carpenter only measured what the checks name, so a fault outside the checks can still be here.",
         "",
         "What the owner checks by hand: the diff, the checks below, and whether the change is what the goal asked for.",
     ]
-    body = [HEADER, "", "Owner stop: yes. umwayi-os opened this pull request itself; only the owner merges it.",
-            "Video: none from umwayi. The goal run may have been recorded by the owner.",
+    if told is None:
+        story = fixed
+    else:
+        story = [f"Told by the builder {builder}, an AI helper, about its own change:", "", *told, "",
+                 f"How it was made: task {task} of goal {goal}, planned by the guide {guide}. The tester {tester}, which did not "
+                 f"build it, passed {passed} of the {len(checks)} acceptance checks, and the guide accepted the result against the plan."]
+    script = video_script(sentence, told) if video else None
+    video_line = ("Video: on. The script is under the story; the clip is made after a slice and is not posted by umwayi." if script
+                  else "Video: none, the owner's switch is off." if not video
+                  else "Video: none, the builder wrote no usable story to make it from." if told is None
+                  else "Video: none, a word on screen is not allowed in a video.")
+    body = [HEADER, "", "Owner stop: yes. umwayi-os opened this pull request itself. The owner merges it, or the panel under the "
+            "owner's rule for merges; the goal loop never does.",
+            video_line,
             "Limits and honesty: the tester and the guide are AI helpers; their pass is not a proof. Cooperative today.", "",
             "## Story", "", *story, "",
+            *([*script, ""] if script else []),
             "## How it was built (said plainly)", "",
             f"By an umwayi-os goal: {goal} {task}, builder {builder}, tester {tester}, guide {guide}. No person edited the code of this "
             "branch. The derived files a goal cannot make (generated maps, the pull request number) may still need a person.", "",
@@ -528,7 +621,8 @@ def open_draft(root, goal: str, task: str, repo: str, *, when: str, verdicts=(),
     if not gh or not os.path.isabs(gh):
         return "gh", None
     try:
-        title, body = pr_text(goal, task, gs.read_task(root, goal, task), gs.read_goal(root, goal), tuple(verdicts), int(files))
+        title, body = pr_text(goal, task, gs.read_task(root, goal, task), gs.read_goal(root, goal), tuple(verdicts), int(files),
+                              story=builder_story(root, goal, task), video=os.environ.get(VIDEO_ENV) == "1")
     except (UmwayiError, KeyError, TypeError, ValueError):
         return "state", None
     if not _log(root, when, goal, task, "draft pull request attempt starts", "Pull requests to open: 1.", "None was opened yet."):

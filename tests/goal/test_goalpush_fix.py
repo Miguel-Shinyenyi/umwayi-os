@@ -51,7 +51,7 @@ class FixedTaskBase(Base):
                 mock.patch.object(goalpr, "_gh", self.gh), \
                 mock.patch.object(goalpr.gs, "read_goal", lambda root, goal: {}), \
                 mock.patch.object(goalpr.gs, "read_task", lambda root, goal, task: {"tip": None, "base": None, "state": "in review"}), \
-                mock.patch.object(goalpr, "pr_text", lambda *a: ("title", "body")):
+                mock.patch.object(goalpr, "pr_text", lambda *a, **kw: ("title", "body")):
             return gl.publish(self.ctx(), GOAL, TASK, REPO)
 
     def kinds(self):

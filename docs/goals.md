@@ -71,6 +71,7 @@ umwayi goal fix G-0007 T-02 --run
 `goal loop` asks for the next plan before the approved work runs out (step 9, `_keep_ready` in `umwayi/goalloop.py`). It runs [`goal next`](#the-commands-built-w98) and never approves the plan.
 
 - **When:** fewer than two approved tasks are `queued` and no plan waits for approval. The count covers every approved goal that is not stopped. A goal with a failed or stopped task counts none. The loop looks after a task run, while it waits for a merge, and in the pass that finds every task merged, before it ends.
+- **Which row:** the rows the owner put first, in the order of `umwayi queue first Q-NNNN` (the newest choice first), then the rest oldest first. `umwayi queue first Q-NNNN --undo` puts a row back in its place by age. The order is kept in `.umwayi/queue-first.json`; `queue.md` is not changed, and one logbook entry says what was done. Only an open task row can be put first. A row put first is still passed over for the same reasons as any other (it asks the owner to decide, it is in work, its plan was stopped).
 - **Once:** one run of the loop calls `goal next` at most once, whatever the result. A restarted loop may call it again. The one exception is a row the guide finds already done (below): the next row is then planned in the same run, at most three planning runs in all.
 - **Which row** (`_next_row` in `umwayi/goal.py`, the owner 2026-12-12: no duplicate work). The open task rows are looked at oldest first, and for each one the goals already planned from it:
   - A gap row that asks you to decide is passed over and stays open: a known limit, a fix cap and a failed task. Its words are a question (`decide whether to plan a task for the gap`, or `run goal fix on its branch, not a new goal`), so a plan made from it is refused as not the goal. One line says how many were passed over. A lost task row is still planned.
@@ -214,6 +215,13 @@ The pull request number step commits on top of the reviewed tip. `publish` (by c
 Test: `tests/test_goalpublish_after_number.py`.
 
 ### A draft marked ready (G-0131)
+
+**The story of the pull request is the builder's own** (the owner, 2026-12-12; `goalpr.story_of`, `goalpr.builder_story`). The builder is asked to write, as the free text of its status file, the story of its change for a reader who is not an engineer: what was missing, one everyday picture that fits this change, where the picture stops, and what the change does not do. When the pull request is opened that text becomes its `## Story`, with one line that says an AI helper told it and one line on how it was made.
+
+- **Cleaned first.** Each paragraph is one line; a pipe, a backquote, an angle bracket, an at sign and a heading mark are taken out, so the text cannot make a table, a tag, a heading or a mention.
+- **Fallback.** A story that is missing, under 100 words, over 3000 characters or unreadable is not used: the fixed story stands, as before.
+- **Before this** every pull request umwayi opened told the same fixed story with the same picture.
+- **What it is not.** The story is a helper's text about its own work. It is not checked against the code; the diff and the checks are.
 
 CI runs nothing on a draft, so each pass of `goal loop`, after the main merge step, may mark one pull request ready (`umwayi/goalloop.py`, `goalpr.mark_ready`, `gh pr ready`). The loop never merges it: the merge stays with you. `publish`, `run` and `sync` mark nothing ready.
 

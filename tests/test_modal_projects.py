@@ -83,10 +83,11 @@ class DeployFolderTests(unittest.TestCase):
                 continue
             self.assertIsNone(re.search(r"(?i)devpost|linkedin|twitter|x\.com|pypi\.org/legacy|npm publish|gh release", code), name)
 
-    def test_processes_are_started_by_eight_files_with_fixed_argument_lists(self):
+    def test_processes_are_started_by_nine_files_with_fixed_argument_lists(self):
+        # storyclip.py (the owner, 2026-12-12) starts vhs, ffmpeg, ffprobe and gh, each with a fixed argument list
         starters = sorted(name for name, code in self.sources().items() if "subprocess" in code)
         self.assertEqual(starters, ["container.py", "driver.py", "first_goal.py", "modal_app.py", "panelstep.py", "proof.py",
-                                    "safety.py", "shadow.py"])
+                                    "safety.py", "shadow.py", "storyclip.py"])
         for name, code in self.sources().items():
             self.assertNotIn("shell=True", code, name)
             self.assertNotIn("os.system", code, name)

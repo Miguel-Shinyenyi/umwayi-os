@@ -577,6 +577,10 @@ GIT = _Git()
 _STATUS_FORMAT = (
     "Your status file {status} has these lines, then a blank line and free text:\n"
     "date: {date}\npr: none\nwhat: one line, no pipe character\ntests: one line, or none\n"
+    "The free text is the story of this change, and it becomes the story of its pull request. Write it for a reader who is "
+    "not an engineer, in 120 to 250 words, as plain paragraphs with no heading, list or code: what was missing or went "
+    "wrong before; one everyday picture that fits this change and no other (your own, not one you have seen in this "
+    "repository); one sentence on where that picture stops being true; and what the change does not do.\n"
 )
 _LIMITS_FORMAT = (
     "If you found a limit, write {limits} with these lines, then a blank line and the body in Markdown:\n"

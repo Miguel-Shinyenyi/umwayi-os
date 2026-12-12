@@ -868,6 +868,10 @@
    "seconds": 19.5,
    "shard": 1
   },
+  "tests/test_deploy_storyclip.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/test_docs.py": {
    "seconds": 1.6,
    "shard": 1
@@ -1155,6 +1159,10 @@
   "tests/test_queue.py": {
    "seconds": 3.6,
    "shard": 1
+  },
+  "tests/test_queue_first.py": {
+   "seconds": 19.5,
+   "shard": 2
   },
   "tests/test_quickstart.py": {
    "seconds": 0.5,

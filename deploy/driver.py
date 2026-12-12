@@ -50,6 +50,7 @@ STOP_FLAG = "STOP"
 STATE_FILE = "driver-state.json"
 SHADOW_FILE = "panel-shadow.jsonl"
 MAIN_GOAL_STATE = "main-goal-state.json"
+CLIPS_DIR = "story-videos"  # clips of the stories of pull requests, when the owner's switch is on (deploy/storyclip.py)
 MERGE_ASKED = "merge-asked.json"  # pull request number -> the head the merge step refused it at (see `merge_judged`)
 PANEL_LOOK_S = 120     # how often, during a slice, the driver looks whether the panel has something to do
 MAIN_GOAL_FILE = "main-goal.md"  # the owner's file in the root (deploy/maingoal.py); like a credit reading, it may wait uncommitted
@@ -353,6 +354,10 @@ class Driver:
         supervisor, so two loops never build the same task). A child that asks to be started again is, while nothing
         asked for a drain. (the worst exit code, the fixed word of why it was drained or cut or None, restarts)."""
         env = dict(self.environ, PYTHONPATH=TOOL, PYTHONDONTWRITEBYTECODE="1")
+        if getattr(self.p, "story_video", False):
+            env["UMWAYI_STORY_VIDEO"] = "1"  # umwayi/goalpr.py: the pull request's story also becomes a video script
+        else:
+            env.pop("UMWAYI_STORY_VIDEO", None)  # the switch is the projects file, never a stray variable of the shell
         env["UMWAYI_PROJECT_KIND"] = self.p.kind  # umwayi/blocklist.py: a hackathon project with no blocklist pushes nothing
         kids = [self._start(env) for _ in range(getattr(self.p, "loops", 1))]
         codes, why, tick = [], None, 0
@@ -422,6 +427,7 @@ class Driver:
         before = rootstate.read(self.root, self.today())
         result = self.slice()
         self.tell(before)
+        self.make_clip()
         self.judge_new()
         self.merge_judged()
         self.vote_waiting()
@@ -533,6 +539,52 @@ class Driver:
             if self.stop_asked():
                 self.out(f"Project {self.p.id}: the stop flag is set. Keeping on ends here.")
                 return result
+
+    def make_clip(self, pull_of=None, make=None) -> int:
+        """The owner's switch `story_video` (2026-12-12): after a slice, the story of one pull request in review that has
+        no clip yet is made into a short video in the home's `story-videos` folder (`deploy/storyclip.py`: free, local,
+        no helper run, measured against the owner's video parameters before it is handed over). One clip a slice, and a
+        pull request never waits for it. A pull request with no video script, or one that was tried before, is passed
+        over. Off when the projects file does not say true. One logbook entry, counts only. A failure here never
+        changes how the slice ended. Returns how many clips were handed over."""
+        if not getattr(self.p, "story_video", False) or self.stop_asked():
+            return 0
+        try:
+            from deploy import storyclip
+            out = self.home / CLIPS_DIR
+            state = rootstate.read(self.root, self.today())
+            for (goal, task), number in sorted((state.pulls or {}).items(), key=lambda kv: kv[1]):
+                if (state.tasks or {}).get((goal, task)) != "in review":
+                    continue
+                if (out / f"pr-{number}.mp4").exists() or (out / f"pr-{number}").exists():
+                    continue
+                (out / f"pr-{number}").mkdir(parents=True, exist_ok=True)  # tried once; not tried again by itself
+                got = (pull_of or storyclip.read_pull)(str(self.root), number)
+                if got is None or storyclip.scenes_of(got[0]) is None:
+                    continue
+                said = []
+                try:
+                    from umwayi import blocklist
+                    blocked = tuple(blocklist.words(self.environ) or ())
+                except Exception:  # noqa: BLE001
+                    blocked = ()
+                clip = (make or storyclip.make)(number, got[0], out, link=got[1], say=said.append, blocked=blocked)
+                for line in said:
+                    self.out(f"Project {self.p.id}: {line}")
+                try:
+                    logbook.append(self.root, logbook.Entry(
+                        self.today(), "umwayi deploy",
+                        f"Story video of project {self.p.id}: pull request {number}, 0 units (local render, free), "
+                        + ("handed over" if clip else "not handed over"),
+                        "the owner's switch story_video is on; the words on screen were scanned and the file was measured "
+                        "against the video parameters before it was handed over",
+                        "Nothing was posted. Posting a video is the owner's act."))
+                except Exception:  # noqa: BLE001
+                    pass
+                return 1 if clip else 0
+        except Exception:  # noqa: BLE001
+            self.out(f"Project {self.p.id}: the video of a story could not be made.")
+        return 0
 
     def log_helpers(self) -> bool:
         """G-0263: one logbook entry at every slice start with the installed helper versions and the pin, as the

@@ -35,6 +35,77 @@ class TextTests(unittest.TestCase):
         self.assertNotIn("|", body)
         self.assertNotIn("`marks`", body)
 
+    STORY = ("Before this change a stopped task gave no reason, so the owner had to open three files to learn why work had "
+             "ended. That cost a morning each time it happened, and it happened most weeks.\n\n"
+             "Think of a train that halts between two stations and the driver says nothing. The riders do not know whether to wait "
+             "or to walk. Now the driver reads out the reason over the speaker as soon as the train stops, in one plain sentence "
+             "that every rider can follow.\n\n"
+             "The picture stops being true in one place: a driver can see the track ahead, and umwayi only reports the reason it "
+             "wrote down at the time, which may be less than the whole cause.\n\n"
+             "It does not start the task again, and it does not change which tasks stop. It only says why, where the owner looks first.")
+
+    def test_the_builders_own_story_is_the_story_of_the_pull_request(self):
+        # the owner, 2026-12-12: every pull request umwayi opened told the same fixed story with the same carpenter picture
+        _title, body = goalpr.pr_text(GOAL, TASK, TASKFILE, GOALFILE, VERDICTS, 5, story=self.STORY)
+        story = body[body.index("## Story"):body.index("## How it was built")]
+        self.assertIn("Think of a train that halts between two stations", story)
+        self.assertIn("Told by the builder u-builder, an AI helper", story)
+        self.assertNotIn("carpenter", body)
+        self.assertIn("passed 2 of the 2 acceptance checks", story)
+        failures, _warnings = pr_story.check("pull_request", body)  # the real check of CI passes it
+        self.assertEqual(failures, [])
+
+    def test_a_story_that_is_missing_too_short_or_too_long_falls_back_to_the_fixed_one(self):
+        fixed = self.text()[1]
+        for bad in (None, "", "Too short to be a story.", "word " * 2000, 7, "\n\n".join(["a paragraph of some words"] * 30)):
+            self.assertEqual(goalpr.pr_text(GOAL, TASK, TASKFILE, GOALFILE, VERDICTS, 5, story=bad)[1], fixed, str(bad)[:30])
+        self.assertIn("carpenter", fixed)
+        self.assertIn("or by the panel under the owner's rule", fixed)   # true also when the panel approved the plan
+        self.assertNotIn("only the owner merges it", fixed)              # the panel may merge under the owner's rule
+
+    def test_the_builders_text_is_cleaned_before_it_is_used(self):
+        dirty = self.STORY.replace("Think of a train", "## Record\n| a | `b` | <img src=x> @someone \u2014 think of a train")
+        lines = goalpr.story_of(dirty)
+        text = "\n".join(lines)
+        for mark in ("|", "`", "<", ">", "@", "\u2014", "#"):
+            self.assertNotIn(mark, text, mark)
+        self.assertTrue(all("\n" not in line for line in lines))
+        _title, body = goalpr.pr_text(GOAL, TASK, TASKFILE, GOALFILE, VERDICTS, 5, story=dirty)
+        self.assertEqual(body.count("## Record"), 1)  # a heading in the story cannot end or copy a section
+
+    def test_the_story_is_read_from_the_free_text_of_the_status_file_in_the_worktree(self):
+        import os
+        import tempfile
+        from umwayi import goalgit as gg, goalpacket as gp
+        with tempfile.TemporaryDirectory(prefix="umwayi-story-") as tmp:
+            tree = os.path.join(tmp, "tree")
+            status = os.path.join(tree, gp.own_files(GOAL, TASK)[0])
+            os.makedirs(os.path.dirname(status))
+            with mock.patch.object(gg, "worktree_path", return_value=tree), mock.patch.object(gg, "real_root", return_value=tmp):
+                self.assertIsNone(goalpr.builder_story(tmp, GOAL, TASK))  # no file: no story
+                with open(status, "w", encoding="utf-8") as f:
+                    f.write("date: 2026-12-12\npr: none\nwhat: one line\ntests: none\n\n" + self.STORY + "\n")
+                self.assertEqual(goalpr.builder_story(tmp, GOAL, TASK).strip(), self.STORY)
+                with open(status, "w", encoding="utf-8") as f:
+                    f.write("not a status part")
+                self.assertIsNone(goalpr.builder_story(tmp, GOAL, TASK))  # unreadable: the fixed story stands
+
+    def test_the_pull_request_of_a_whole_goal_tells_each_builders_story_too(self):
+        from umwayi import goalbranch, goalstate as gs
+        with mock.patch.object(gs, "read_goal", return_value=GOALFILE), mock.patch.object(gs, "read_task", return_value=TASKFILE), \
+                mock.patch.object(goalpr, "builder_story", side_effect=lambda root, goal, task: self.STORY if task == "T-01" else None):
+            _title, body = goalbranch.pr_text("root", GOAL, ["T-01", "T-02"])
+        first, second = body.split("# G-0012 T-02")
+        self.assertIn("Think of a train that halts between two stations", first)
+        self.assertNotIn("carpenter", first)
+        self.assertIn("carpenter", second)                    # no story of the builder: the fixed one stands
+        self.assertNotIn(goalpr.VIDEO_HEAD, body)
+
+    def test_the_builder_is_asked_for_the_story(self):
+        from umwayi import goalrun
+        self.assertIn("The free text is the story of this change", goalrun._STATUS_FORMAT)
+        self.assertIn("one everyday picture that fits this change and no other", goalrun._STATUS_FORMAT)
+
     def test_the_real_pr_story_check_passes_it(self):
         title, body = self.text()
         failures, _warnings = pr_story.check("pull_request", body)
