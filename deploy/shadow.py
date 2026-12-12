@@ -97,7 +97,7 @@ def _gh(root: str, number: int) -> dict | None:
                           timeout=120, check=False)
     return {"paths": [f.get("path") for f in d.get("files") or []], "merged": bool(d.get("mergedAt")),
             "mergeable": d.get("mergeable") == "MERGEABLE" or bool(d.get("mergedAt")),
-            "ci_green": bool(checks) and all(c.get("conclusion") in ("SUCCESS", "SKIPPED", "NEUTRAL") for c in checks),
+            "ci_green": checks_green(checks),
             "diff": diff.stdout if diff.returncode == 0 and diff.stdout.strip() else None}
 
 
@@ -117,6 +117,26 @@ def ci_running(root: str, number: int) -> bool | None:
     except (ValueError, AttributeError):
         return None
     return checks_running(checks)
+
+
+_GOOD = ("SUCCESS", "SKIPPED", "NEUTRAL")
+
+
+def checks_green(checks) -> bool:
+    """Pure: whether every check of GitHub's list ended well, and there is at least one. GitHub lists two kinds: a check
+    run has a `conclusion`; a commit status (a deploy preview, for one) has no conclusion at all and a `state`. Before
+    2026-12-12 only the conclusion was read, so a pull request with one commit status was never green and the panel
+    could never merge it (pull request 375: every check passed, `ci_green` was False). Anything else is not green:
+    a check that failed, was cancelled, still runs, or has neither word."""
+    if not checks:
+        return False
+    for c in checks:
+        if not isinstance(c, dict):
+            return False
+        word = c.get("conclusion") if c.get("conclusion") or "status" in c and c.get("status") is not None else c.get("state")
+        if word not in _GOOD:
+            return False
+    return True
 
 
 def checks_running(checks) -> bool:
