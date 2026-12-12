@@ -618,6 +618,12 @@ def planning_prompt(goal_text, nonce):
         + PLAN_TEST_SCOPE +
         "Every context file must already exist in the repo and must not be rules.yaml, agents.yaml, units.yaml or "
         "another private file; use [] if there is none.\n"
+        f"The context of one task is at most {gp.MAX_CONTEXT_FILES} files and {gp.MAX_CONTEXT_BYTES // 1024} KB in all: name only "
+        "the few small files the builder must read, never a large file as a whole, or the plan is refused.\n"
+        "Look with your own read and search tools; a shell command is allowed only when your rules name it.\n"
+        "First find out whether the repository already does everything the owner's text asks for. When it does, plan "
+        "nothing: say in one line which file and which test show it, then print as the last line UMWAYI-PLAN <nonce> "
+        '{"covered": true} and nothing else. Do this only after you have read the code or the test that shows it, never on a guess.\n'
         "Print exactly one last line: UMWAYI-PLAN <nonce> <json>, where <json> is one object "
         '{"tasks": [{"goal": ..., "context": [...], "checks": [...], "size": N, "files": [...]}]} on that one line.\n'
         "The goal is the owner's text, between the marks:\n"

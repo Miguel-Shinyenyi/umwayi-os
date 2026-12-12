@@ -457,6 +457,15 @@ def oldest_open_task(root: Path) -> Row | None:
     return min(rows, key=lambda r: _id_number(r.id), default=None)
 
 
+def open_tasks(root: Path) -> list:
+    """The open task rows, oldest first (the lowest Q id first). A missing queue.md has none."""
+    path = _queue_path(root)
+    if not path.exists() and not path.is_symlink():
+        return []
+    rows = [r for r in parse(_read(path)).rows if r.status == "open" and r.kind == "task"]
+    return sorted(rows, key=lambda r: _id_number(r.id))
+
+
 @_one_writer
 def add_once(root: Path, kind: str, title: str, recommendation: str, when: str) -> tuple[Row, bool]:
     """Add the row unless an open row of the same kind and title exists. Returns (row, added)."""

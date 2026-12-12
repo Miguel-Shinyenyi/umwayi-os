@@ -269,13 +269,71 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
     return o.exit
 
 
+_ROW_OF = re.compile(r"Plan the queue task (Q-\d{4,}):")
+MAX_ROW_PLANS = 2  # how many goals may be planned from one queue row before the row is passed over
+
+
+def _row_goals(ctx) -> dict:
+    """Queue row id -> the goals that `goal next` planned from it, oldest first (read from each goal's text)."""
+    found = {}
+    for name in gs.list_goals(ctx.root):
+        try:
+            g = gs.read_goal(ctx.root, name)
+        except UmwayiError:
+            continue
+        m = _ROW_OF.match(g["text"] if isinstance(g.get("text"), str) else "")
+        if m:
+            found.setdefault(m.group(1), []).append((name, g))
+    return found
+
+
+def _next_row(ctx):
+    """The open task row `goal next` plans from, or None (the owner, 2026-12-12: no duplicate work, and no row planned
+    over and over). Oldest first, and for each row the goals already planned from it are looked at:
+
+    * a goal of it is merged, or its guide answered `covered` (the repository already does it): the row is closed
+      through the queue writer, with the goal named as the reason, and the next row is looked at;
+    * a goal of it still waits, is approved or runs: the row is in work and is passed over;
+    * MAX_ROW_PLANS goals of it were refused or stopped: the row is passed over and one line says so. It stays open
+      for the owner; it is never planned a third time by itself."""
+    planned = _row_goals(ctx)
+    for row in taskqueue.open_tasks(ctx.root):
+        goals = planned.get(row.id, [])
+        done = next((name for name, g in goals if g["refused"] == gp.COVERED or _goal_word(ctx, name) == "merged"), None)
+        if done is not None:
+            covered = any(g["refused"] == gp.COVERED for name, g in goals if name == done)
+            try:
+                taskqueue.close(ctx.root, row.id, ctx.when, reason=(f"the guide of goal {done} found that the repository already does it"
+                                                                    if covered else f"goal {done}, planned from this row, is merged"))
+                ctx.say(f"Queue row {row.id} is closed: " + (f"goal {done} found it already done." if covered else f"goal {done} is merged."))
+            except (UmwayiError, OSError):
+                ctx.say(f"Queue row {row.id} is done (goal {done}) but could not be closed. It is passed over.")
+            continue
+        words = [("refused" if g["refused"] else _goal_word(ctx, name)) for name, g in goals]
+        if any(w not in ("refused", "stopped") for w in words):
+            continue  # a goal of this row waits for approval, is approved or runs
+        if len(goals) >= MAX_ROW_PLANS:
+            ctx.say(f"Queue row {row.id} was planned {len(goals)} times with no plan that could be built ({', '.join(n for n, _g in goals)}). "
+                    "It is passed over and waits for the owner.")
+            continue
+        return row
+    return None
+
+
 def _next_text(ctx):
-    """The goal text of `goal next`: the oldest open task row of queue.md (the lowest Q id), by its id and title."""
-    row = taskqueue.oldest_open_task(ctx.root)
+    """The goal text of `goal next`: the row `_next_row` chooses, by its id, its title and its recommendation (the
+    guide needs what the row says, not only its title)."""
+    row = _next_row(ctx)
     if row is None:
         raise Refused("queue.md has no open task row. Nothing was made.")
     ctx.say(f"Planning from queue row {row.id}.")
-    return f"Plan the queue task {row.id}: {row.title}"
+    text = f"Plan the queue task {row.id}: {row.title}"
+    more = " ".join((row.recommendation or "").split())
+    if more:
+        text = (text + ". What the row says: " + more)[:gs.MAX_TEXT]
+    if not text.isprintable():
+        text = "".join(c if c.isprintable() else " " for c in text)
+    return text
 
 
 def next_goal(ctx, guide, plan_budget_uu, guide_model="", guide_effort=""):
