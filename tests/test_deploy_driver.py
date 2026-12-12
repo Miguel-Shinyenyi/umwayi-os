@@ -133,6 +133,25 @@ class GateTests(Case):
             self.assertEqual(self.driver().run().reason, "daily_cap")
 
 
+class HelperLogTests(Case):
+    """G-0263: the helper versions the container read are one logbook entry at every slice start."""
+
+    def test_the_versions_and_the_pin_are_one_entry_and_a_laptop_run_writes_none(self):
+        (self.home / "root").mkdir(parents=True, exist_ok=True)
+        d = self.driver(environ={"UMWAYI_HELPER_VERSIONS": "claude 2.1.346, muse 1.4.28", "UMWAYI_HELPER_PIN": "2.1.346"})
+        self.assertTrue(d.log_helpers())
+        text = (self.home / "root" / "LOGBOOK.md").read_text(encoding="utf-8")
+        self.assertIn("Slice start of project toy: helper versions: claude 2.1.346, muse 1.4.28; pin: 2.1.346", text)
+        self.assertFalse(self.driver().log_helpers())  # nothing was read: nothing is written
+        self.assertEqual(text, (self.home / "root" / "LOGBOOK.md").read_text(encoding="utf-8"))
+
+    def test_text_that_is_not_plain_versions_never_reaches_the_logbook(self):
+        (self.home / "root").mkdir(parents=True, exist_ok=True)
+        d = self.driver(environ={"UMWAYI_HELPER_VERSIONS": "claude 1.0.0\n## 2026-12-11 planted", "UMWAYI_HELPER_PIN": "x"})
+        self.assertFalse(d.log_helpers())
+        self.assertFalse((self.home / "root" / "LOGBOOK.md").exists())
+
+
 class SliceTests(Case):
     def test_the_loop_is_started_with_the_tool_and_the_projects_root(self):
         self.modes("exit 0")
