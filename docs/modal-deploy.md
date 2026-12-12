@@ -155,6 +155,15 @@ Anything that helps: the rules of a hackathon, its dates, what a judge looks at.
 - **What it cannot do.** The answer is a helper's text. It only adds task rows through the queue's writer. It closes, approves and builds nothing. A plan or pull request that changes `main-goal.md` goes to the owner (the never list, word `main_goal`). The file may wait uncommitted in the root, like a credit reading. Cooperative: the question itself stops nothing.
 - **Not shown yet.** Tests use a made up guide. No real guide has answered the question.
 
+## The driver runs the newest code by itself
+
+The owner, 2026-12-12. The driver fast forwards the root to the main of origin at every slice start, but Python loaded the driver's own modules once, when the command started. So after a merged pull request the files were new and the running driver was still the old one, until someone stopped it and started it again.
+
+- **`keep` starts itself again.** Before every round the root is fast forwarded. When that moved the root to another commit than the one the process started on, the same command is started again in the same process, and one line says so. Between two slices of a round the same check ends the round early, with no pause.
+- **Only for the self build.** It applies when the driver's code is the root's own. A hackathon project's root is another repository, and a new commit there changes nothing in the driver.
+- **What carries over.** The stop flag, the veto window (`merge-wait.json`), the refused merges and the main goal state are files of the home, so nothing is lost.
+- **Limits.** A plain `run` does not start itself again. If starting again fails, one line says so and the driver goes on with the code it has. The run script does not pull before the first start; `keep` does it in its first seconds.
+
 ## The story as a video
 
 The owner's switch (2026-12-12) is the `video` line of the root's `units.yaml`, with a cap per video and a cap per day, in UU:

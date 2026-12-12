@@ -104,6 +104,11 @@ def _clone(repo: str, root: str) -> bool:
     return p.returncode == 0
 
 
+def _restart() -> None:
+    """Start this very command again in this process, so the code that was just pulled is the code that runs."""
+    os.execv(sys.executable, [sys.executable, "-m", "deploy.driver", *sys.argv[1:]])
+
+
 def _git(root: str, *args):
     return subprocess.run(["git", "-C", root, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
                           errors="replace", timeout=300, check=False)
@@ -135,6 +140,8 @@ class Driver:
         self.post, self.fetch = post, fetch
         self.tail = collections.deque(maxlen=KEPT_LINES)
         self.now = time.time  # the wall clock of a veto window; it is kept in a file, so it outlives a restart
+        self.code_root = Path(__file__).resolve().parent.parent  # where this driver's own code was loaded from
+        self.restart, self.started_head = _restart, None
 
     # ---- the gates
 
@@ -190,6 +197,27 @@ class Driver:
         except Exception:  # noqa: BLE001  caring for the root never stops a slice
             self.out(f"Project {self.p.id}: the root was not fast forwarded: a git call failed.")
             return False
+
+    # ---- the driver's own code (the owner, 2026-12-12: "does the command pull umwayi-os latest main before starting?")
+
+    def code_head(self) -> str | None:
+        """The commit the root is at, when this driver's own code was loaded from the root (the self build); else None.
+        The driver fast forwards the root at every slice start, but Python loaded the driver's modules once, at the
+        start: after a pull the files are new and the running driver is still the old one."""
+        try:
+            if self.code_root != self.root.resolve():
+                return None
+            p = self.git(str(self.root), "rev-parse", "HEAD")
+            head = p.stdout.strip() if p.returncode == 0 else ""
+            return head if re.fullmatch(r"[0-9a-f]{40}", head) else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def new_code(self) -> bool:
+        """True when the root moved to another commit since `keep` started: this process runs older code than the
+        root holds."""
+        head = self.code_head()
+        return self.started_head is not None and head is not None and head != self.started_head
 
     # ---- old plans (they only ever stop a goal, with the same `goal stop` as the stale goals below)
 
@@ -459,6 +487,8 @@ class Driver:
             if self.stop_asked() or self.over_cap():
                 self.out(f"Project {self.p.id}: the stop flag is set or the day's cap is reached. No further slice is started.")
                 break
+            if self.new_code():
+                break  # the root took new code of the driver itself: `keep` starts again on it before the next slice
             self.out(f"Project {self.p.id}: slice {n} of at most {slices} starts.")
             before, result = after, self.run()
         return result
@@ -510,9 +540,27 @@ class Driver:
         `pause_s` and starts the next round, so new task rows, an owner's answer, a merged pull request, a grown main goal
         or a new day are picked up by themselves. It ends only on the stop flag (also during the wait), on a project
         that is not enabled or past its deadline, or after MAX_KEEP_FAILS rounds in a row that ended on a failed loop:
-        then a person has to look. `rounds` bounds it for a test. Every gate of a slice holds in every round."""
+        then a person has to look. `rounds` bounds it for a test. Every gate of a slice holds in every round.
+
+        It runs the newest code by itself. Before every round the root is fast forwarded, and when that moved the root
+        to another commit than the one this process started on, and the driver's code is the root's (the self build),
+        the same command is started again in this process. So a merged pull request that changes the driver, the panel
+        step or the loop is in use at the next round, with no restart by hand. Between two slices of a round the same
+        check ends the round early."""
         fails, n = 0, 0
+        self.started_head = self.code_head()
         while True:
+            if self.started_head is not None and not self.stop_asked():
+                self.care_root()
+                if self.new_code():
+                    self.out(f"Project {self.p.id}: the root took new code from main. The driver starts again on it now.")
+                    try:
+                        self.restart()
+                    except OSError:
+                        self.out(f"Project {self.p.id}: the driver could not start again. It goes on with the code it has.")
+                        self.started_head = self.code_head()
+                    else:
+                        return Result(0, "new_code")
             n += 1
             result = self.run_many(MAX_SLICES)
             if result.reason == "stop_flag" or self.stop_asked():
@@ -527,6 +575,8 @@ class Driver:
                 return result
             if rounds is not None and n >= rounds:
                 return result
+            if self.new_code():
+                continue  # no pause: the driver starts again on the new code first
             self.out(f"Project {self.p.id}: round {n} ended ({result.reason}). The next one starts in {pause_s} seconds; "
                      "stop it with: python3 -m deploy.driver stop " + self.p.id)
             waited = 0

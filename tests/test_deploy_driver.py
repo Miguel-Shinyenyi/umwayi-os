@@ -596,6 +596,66 @@ class GoesOnTests(Case):
         self.assertEqual((result.reason, len(ran)), ("loop_failed", 6 + driver.MAX_KEEP_FAILS))
         self.assertTrue(any("failed in 6 rounds in a row" in line for line in self.out))
 
+    def new_code_driver(self, heads, own=True):
+        """A driver whose root answers rev-parse with the next of `heads` (the last one stays)."""
+        heads = list(heads)
+
+        def git(root, *args):
+            if args[:2] == ("rev-parse", "HEAD"):
+                return subprocess.CompletedProcess(args, 0, (heads.pop(0) if len(heads) > 1 else heads[0]) + "\n", "")
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        d = self.driver(git=git)
+        (self.home / "root").mkdir(parents=True, exist_ok=True)
+        d.code_root = d.root.resolve() if own else Path(self.tmp.name) / "elsewhere"
+        self.restarts, self.rounds = [], []
+        d.restart = lambda: self.restarts.append(1)
+        d.run_many = lambda n: self.rounds.append(1) or driver.Result(0, "loop_ended", 0, 0)
+        d.sleep = lambda s: None
+        return d
+
+    def test_keep_starts_itself_again_when_the_root_took_new_code_of_the_driver(self):
+        # the owner, 2026-12-12: a driver started before a merge ran the old merge step for hours; only a restart by hand helped
+        old, new = "a" * 40, "b" * 40
+        d = self.new_code_driver([old, new])           # the pull before the first round moves the root
+        self.assertEqual(d.keep(pause_s=60, rounds=3).reason, "new_code")
+        self.assertEqual((self.restarts, self.rounds), ([1], []))   # started again before any round ran on old code
+        self.assertTrue(any("starts again on it now" in line for line in self.out))
+        d = self.new_code_driver([old, old, new])   # the root moves during the first round
+        self.assertEqual(d.keep(pause_s=60, rounds=3).reason, "new_code")
+        self.assertEqual((self.restarts, len(self.rounds)), ([1], 1))
+        self.assertFalse(any("The next one starts in 60 seconds" in line for line in self.out[-2:]))  # no pause first
+        d = self.new_code_driver([old])                 # nothing new: rounds go on, nothing starts again
+        self.assertEqual(d.keep(pause_s=60, rounds=2).reason, "loop_ended")
+        self.assertEqual((self.restarts, len(self.rounds)), ([], 2))
+        d = self.new_code_driver([old, new], own=False)  # the driver's code is not the root's (a hackathon project)
+        self.assertEqual(d.keep(pause_s=60, rounds=2).reason, "loop_ended")
+        self.assertEqual(self.restarts, [])
+
+    def test_a_restart_that_cannot_be_done_goes_on_with_the_code_it_has(self):
+        d = self.new_code_driver(["a" * 40, "b" * 40])
+
+        def fail():
+            raise OSError("no")
+
+        d.restart = fail
+        self.assertEqual(d.keep(pause_s=60, rounds=2).reason, "loop_ended")
+        self.assertEqual(len(self.rounds), 2)
+        self.assertTrue(any("could not start again" in line for line in self.out))
+
+    def test_a_round_ends_before_its_next_slice_when_new_code_came(self):
+        d = self.driver()
+        results = [driver.Result(0, "loop_ended", 0, 0)] * 3
+        marks = ["m0", "m1", "m2", "m3"]
+        ran = []
+        d.run = lambda: ran.append(1) or results.pop(0)
+        d.mark = lambda: marks.pop(0)
+        d.stop_asked = lambda: False
+        d.over_cap = lambda: False
+        d.new_code = lambda: len(ran) >= 2
+        d.run_many(5)
+        self.assertEqual(len(ran), 2)
+
     def test_the_keep_command_takes_a_pause_inside_its_bounds(self):
         for bad in ("59", "3601", "x"):
             self.assertEqual(driver.main(["keep", "self", "--pause-seconds", bad], out=self.out.append), 64)
