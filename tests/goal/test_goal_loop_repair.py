@@ -1,5 +1,5 @@
-"""G-0114: the goal loop gives a conflicting or CI failed pull request one repair try of at most 120 seconds, then starts
-the next task whatever the result.
+"""G-0114: the goal loop gives a conflicting or CI failed pull request one repair try of at most 120 seconds. (G-0149) The
+next task starts only when the pull request then neither conflicts with main nor has a failed CI run on its head.
 
 The set up is that of test_goal_loop_conflict.py and test_goal_ci.py: GitHub is faked, git and the supervisor are real and
 the helpers are fake child processes. The goals here have a second task. Time is faked at `goalrun._clock`: it jumps past
@@ -85,7 +85,15 @@ class TwoTaskConflict(Repair, conflict.Case):
 
 class MergeRepairTests(TwoTaskConflict):
     def test_one_merge_try_and_the_next_task_starts_in_the_same_pass(self):
-        self.assertEqual(self.loop(passes=1), 0, self.err)
+        real = conflict.goalpush.merge_open
+
+        def merge(*a, **kw):
+            word = real(*a, **kw)
+            self.github.mergeable = "MERGEABLE"  # what GitHub says of the pushed head
+            return word
+
+        with mock.patch.object(conflict.goalpush, "merge_open", merge):
+            self.assertEqual(self.loop(passes=1), 0, self.err)
         self.assert_merged_and_pushed()
         self.assertEqual(self.order, ["tool", "check passed", "push"])
         self.assertEqual(self.starts, [self.goal])
@@ -95,14 +103,15 @@ class FailedMergeRepairTests(TwoTaskConflict):
     ours = "first, changed by the task\nfrom the task\nlast\n"
     theirs = {"lines.txt": "first, changed by main\nlast\n"}
 
-    def test_a_failed_try_says_one_line_is_not_tried_again_and_the_next_task_starts(self):
+    def test_a_failed_try_says_one_line_is_not_tried_again_and_no_task_starts(self):
         # G-0127: a changed line starts one fix try before the owner is asked. The stand-in helper resolves nothing, so the
         # try fails, the owner is asked once, and nothing is tried again.
         self.assertEqual(self.loop(passes=3, helpers=1), 0, self.err)
         self.assert_unmoved()
         self.assertEqual(self.order, ["tool"])
-        self.assertEqual(len(self.lines("conflicts with main")), 1, self.out + self.err)
-        self.assertEqual(self.starts, [self.goal] * 3)
+        self.assertEqual(len(self.lines("Ask me first: pull request #7 conflicts with main")), 1, self.out + self.err)
+        self.assertEqual(len(self.lines("so no new task starts")), 1, self.out + self.err)
+        self.assertEqual(self.starts, [])
 
 
 class SlowMergeRepairTests(TwoTaskConflict):
@@ -128,7 +137,7 @@ class SlowMergeRepairTests(TwoTaskConflict):
         self.assertEqual(len(self.lines("cut off after 120 seconds")), 1, self.out + self.err)
         self.assertEqual(self.lines("Main merge"), self.lines("cut off after 120 seconds"))
         self.assertEqual(self.rows(), [])
-        self.assertEqual(self.starts, [self.goal] * 2)
+        self.assertEqual(self.starts, [])  # G-0149: the pull request still conflicts
         self.assertEqual(gs.read_task(self.root, self.goal, T1)["state"], "in review")
 
 
@@ -153,19 +162,19 @@ class TwoTaskCi(Repair, ci.CiCase):
 
 
 class CiRepairTests(TwoTaskCi):
-    def test_a_failed_shard_gets_one_try_and_the_next_task_starts_in_the_same_pass(self):
+    def test_a_failed_shard_gets_one_try_and_no_task_starts_before_the_fix_is_published(self):
         self.assertEqual(self.loop(self.fix_scripts()), 0, self.err)
         self.assertEqual(self.tries(), ["passed"])
         self.assertEqual(self.ci_steps(), ["rerun", "fix"])
-        self.assertEqual(self.starts, [self.goal])
+        self.assertEqual(self.starts, [])  # G-0149: the head of the pull request is still the failed one
 
-    def test_a_failed_try_says_one_line_is_not_tried_again_and_the_next_task_starts(self):
+    def test_a_failed_try_says_one_line_is_not_tried_again_and_no_task_starts(self):
         self.assertEqual(self.loop(self.fix_scripts(("fail",)), passes=3), 0, self.err)
         self.assertEqual(self.children.started(), 2)  # the builder and the tester, once
         self.assertEqual(self.tries(), ["failed"])
-        self.assertEqual(self.lines("CI"), self.lines("failed (check_failed)"), self.out + self.err)
-        self.assertEqual(len(self.lines("CI")), 1)
-        self.assertEqual(self.starts, [self.goal] * 3)
+        self.assertEqual(self.lines("CI:"), self.lines("failed (check_failed)"), self.out + self.err)
+        self.assertEqual(len(self.lines("CI:")), 1)
+        self.assertEqual(self.starts, [])
         self.assert_still_in_review()
 
     def test_the_next_task_is_not_stacked_on_what_a_failed_try_left(self):
@@ -198,9 +207,9 @@ class CiRepairTests(TwoTaskCi):
         self.assertFalse(alive(spawned[0].pid))
         self.assertEqual(self.tries(), [])
         self.assert_still_in_review()
-        self.assertEqual(len(self.lines("CI")), 1, self.out + self.err)
+        self.assertEqual(len(self.lines("CI:")), 1, self.out + self.err)
         self.assertEqual(len(self.lines("cut off after 120 seconds")), 1)
-        self.assertEqual(self.starts, [self.goal] * 2)
+        self.assertEqual(self.starts, [])
 
     def test_the_kill_switch_stops_the_try_and_every_start(self):
         kill.turn_on(self.root, self.when)

@@ -17,6 +17,9 @@
 
 A head of the pull request on which the loop tried a main merge gets nothing here: one repair try per head.
 
+(G-0149) `start_block(ctx)` only reads. It tells the goal loop that the pull request conflicts with main or has a failed CI
+run on its head, so no new task may start.
+
 (G-0133) Every early return that stops work on a pull request says one line with its cause, once for each cause and head
 (`once`, with the memory `said` that the loop keeps beside `held`). With no published pull request in review nothing is said.
 
@@ -44,6 +47,7 @@ from umwayi.errors import UmwayiError
 
 SOURCE = "umwayi goal ci"  # not "umwayi goal": those entries have the strict shapes of goalstate
 MAX_LOG_BYTES = 8 * 1024 * 1024
+_FAILED = ("failure", "timed_out", "startup_failure")  # G-0149: the conclusions of a run that hold back new tasks
 _REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
 _SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 _SHARD = re.compile(r"test \([0-9]+\.[0-9]+, shard [0-9]+/[0-9]+\)")
@@ -225,6 +229,33 @@ def _log(ctx, goal, task, what, counts, not_done="Nothing was merged or pushed."
     except (UmwayiError, OSError):
         return False
     return True
+
+
+# ----------------------------------------------------------------------------------------------- the start gate
+
+
+def start_block(ctx):
+    """G-0149: (number, head, cause) when the one open published pull request holds back every new task, else None. It holds
+    them back when it conflicts with main or a CI run of its head failed. Reads only. With no such pull request, or more
+    than one, or an answer of GitHub that cannot be read, nothing is held back."""
+    mine = _published(ctx)  # the logbook only: with none, GitHub is asked nothing
+    repo = goalpush.origin_repo(ctx.root) if mine else None
+    gh = shutil.which("gh")
+    if not repo or not gh or not gh.startswith("/"):
+        return None
+    open_now = goalpr.open_numbers(repo) or ()
+    mine = [m for m in mine if m[2] in open_now]
+    if len(mine) != 1:
+        return None
+    _goal, _task, number, branch = mine[0]
+    answer, head = goalpr.merge_answer(repo, number, branch)
+    if head is None:
+        return None
+    if answer == "conflicting":
+        return number, head, "conflicts with main"
+    if any(r.get("conclusion") in _FAILED for r in read_runs(gh, repo, head) or ()):
+        return number, head, "has a failed CI run on its head"
+    return None
 
 
 # ----------------------------------------------------------------------------------------------- the step
