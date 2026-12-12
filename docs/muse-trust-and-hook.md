@@ -44,8 +44,17 @@ canary seen on a trusted scratch folder. Until then: no Muse goal run, no agents
 - 2026-11-26 (this note): three options and a recommendation; nothing built.
 - 2026-12-12 (the owner: "on the gated run issue, this is the time to tackle it"): option 2 is built for every Muse run. `muse.READ_ONLY_FLAGS` (`--disable-shell --disable-write --disable-web-tools`) are always in the argument list, a caller cannot pass `--trust-workspace` or `--enable-shell-tool`, and `agent check` no longer asks for `.muse/hooks.json`. Shown on Muse Code 1.4.28 in a scratch folder: a write and a shell command were skipped, a read worked. A Muse agent can judge, test and guide; it cannot build. Options 1 and 3 stay unbuilt, so a writing Muse role stays refused.
 
+- 2026-12-12 (the owner: "change the muse rule so it builds too"): the first part of options 1 and 3. Three recorded runs on Muse Code 1.4.28 in a scratch folder with made up content answer Q-t1: with `--trust-workspace` Muse loads `.muse/hooks.json`. The PreToolUse command ran before `read_file`, `write_file` and `bash`. Its input is one JSON object with `tool_name`, `tool_input` (`path` and `content` for a write, relative to the folder; `command` and `workdir` for a shell command) and `cwd`. A hook that exits 2 stopped the write (the file was not made) and stopped the shell command. In the third run the canary script had a fault of its own and let the second try of the shell command through; the first try was stopped. `muse.command(..., write=True)` now gives `--trust-workspace --disable-web-tools` in place of the read only flags. Nothing in umwayi asks for it yet, so every Muse run is still read only.
+
+### Still to build before a Muse builder runs
+
+1. The hook adapter for Muse: the action carries the folder and the path made absolute, so a rule can hold a write inside the goal worktree.
+2. The hook file in the goal worktree, kept out of the commit, and `agent check` asking for it again for an agent that writes.
+3. The check after the run that the gate was asked (`hook_not_confirmed` when it was not).
+4. The owner's rules for platform muse, and one recorded run of a small task.
+
 ## Open questions
 
-- **Q-t1.** Does `--trust-workspace` load `.muse/hooks.json`? Recommendation: find out in ONE more recorded run on a scratch folder with a canary hook, with the owner's yes (it spends free credits).
+- **Q-t1.** Answered 2026-12-12: yes, see the decisions log.
 - **Q-t2.** May a Muse role be read only (option 2) for tester and guide? Recommendation: yes, and say in every PR that the flags were not shown to hold until a run shows it.
 - **Q-t3.** Is a workspace's skills and rules loading (option 1) acceptable for a folder the owner controls? Recommendation: only for a scratch folder with made-up content, never for the repository.

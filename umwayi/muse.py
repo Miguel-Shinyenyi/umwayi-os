@@ -41,8 +41,15 @@ FORBIDDEN_FLAGS = ("--yolo", "--disable-sandbox")
 # it does not trust, so umwayi's gate cannot see its tool calls (docs/muse-trust-and-hook.md). With these flags Muse has no
 # tool that needs the gate: it cannot write a file, run a command or reach the web. Shown to hold on Muse Code 1.4.28
 # (2026-12-12, a scratch folder: a write and a shell command were both skipped, a read worked). So a Muse agent can be a
-# judge, a tester or a guide, and cannot be a builder.
+# judge, a tester or a guide with these flags.
 READ_ONLY_FLAGS = ("--disable-shell", "--disable-write", "--disable-web-tools")
+# The owner, 2026-12-12 ("change the muse rule so it builds too"): a Muse run that writes. `--trust-workspace` makes Muse
+# load the run folder's `.muse/hooks.json`, so umwayi's gate is asked before each tool call. Shown on Muse Code 1.4.28 in a
+# scratch folder (three runs, 2026-12-12): the PreToolUse command ran before `read_file`, `write_file` and `bash`; its input
+# is one JSON object with `tool_name`, `tool_input` and `cwd`; an exit 2 stopped a write and a shell command. The web stays
+# off. A caller asks for these flags with `write=True`; nothing in umwayi does yet (the hook file in the goal worktree, the
+# check that the gate ran, and the owner's rules for platform muse come first: docs/muse-trust-and-hook.md).
+WRITE_FLAGS = ("--trust-workspace", "--disable-web-tools")
 APPROVAL_FLAG = "--disable-approval"
 MAX_STEPS = 1000
 KEY_WORDS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
@@ -58,7 +65,7 @@ class MuseRefused(Exception):
         super().__init__(f"{reason}: {NEXT_STEP[reason]}")
 
 
-def command(max_steps, prompt_file: str, extra=()) -> list:
+def command(max_steps, prompt_file: str, extra=(), write: bool = False) -> list:
     """The `muse exec` argument list. Always `--max-model-steps N` and `--contributor-mode off`; `--json` so a reader can parse the run.
 
     `extra` is a list of further arguments. `--yolo` and `--disable-sandbox` are refused (YOLO_REFUSED), also when written as
@@ -79,18 +86,20 @@ def command(max_steps, prompt_file: str, extra=()) -> list:
             raise ValueError("an extra argument is a plain word")
         if arg.lower().split("=", 1)[0] in ("--max-model-steps", "--contributor-mode", "--trust-workspace", "--enable-shell-tool"):
             raise ValueError("the step cap, the contributor flag and what Muse may do are set by umwayi, not by the caller")
-    return ["muse", "exec", "--max-model-steps", str(max_steps), "--contributor-mode", "off", "--json", *READ_ONLY_FLAGS,
-            "--prompt-file", prompt_file, *extra]
+    if write is not True and write is not False:
+        raise ValueError("write is True or False")
+    return ["muse", "exec", "--max-model-steps", str(max_steps), "--contributor-mode", "off", "--json",
+            *(WRITE_FLAGS if write else READ_ONLY_FLAGS), "--prompt-file", prompt_file, *extra]
 
 
-def exec_argv(max_steps, prompt: str, command_path: str = "muse") -> list:
+def exec_argv(max_steps, prompt: str, command_path: str = "muse", write: bool = False) -> list:
     """The `muse exec` argument list of a run, with the prompt as the LAST argument (design note, Q-m1: as for Claude Code; a file would need a temporary
     folder). The same flags as `command`: always `--max-model-steps N` and `--contributor-mode off`, `--json`, never `--yolo` or `--disable-sandbox` or
     `--disable-approval`. `command_path` replaces the word `muse` (the caller gives the absolute path it found). A prompt that is empty, holds a NUL or
     starts with `-` is a ValueError: it could be read as a flag."""
     if not isinstance(prompt, str) or not prompt.strip() or "\x00" in prompt or prompt.lstrip().startswith("-") or len(prompt) > 100_000:
         raise ValueError("the prompt must be text that does not start with '-', has no NUL and is at most 100000 characters")
-    argv = command(max_steps, "prompt.txt")[:-2]  # drop `--prompt-file prompt.txt`: the flags, validated once, in one place
+    argv = command(max_steps, "prompt.txt", write=write)[:-2]  # drop `--prompt-file prompt.txt`: the flags, validated once, in one place
     return [command_path, *argv[1:], prompt]
 
 
