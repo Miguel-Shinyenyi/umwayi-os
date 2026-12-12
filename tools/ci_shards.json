@@ -1184,6 +1184,10 @@
    "seconds": 18.8,
    "shard": 2
   },
+  "tests/test_repair_lock_scope.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/test_routing.py": {
    "seconds": 0.4,
    "shard": 1
