@@ -414,6 +414,41 @@ class GoesOnTests(Case):
         self.assertEqual(stops, ["G-0007"])
         self.assertTrue(any("the panel refused the plan of goal G-0007, so the goal was stopped" in line for line in self.out))
 
+    def keeping(self, reasons, stop_after=None, **kw):
+        """`keep` over made up rounds: each round ends with the next reason. Returns (result, rounds run, seconds waited)."""
+        d = self.driver()
+        reasons, ran, waited = list(reasons), [], []
+        d.run_many = lambda slices: ran.append(slices) or driver.Result(0, reasons.pop(0))
+        d.sleep = waited.append
+        d.stop_asked = lambda: stop_after is not None and sum(waited) >= stop_after
+        return d.keep(**kw), ran, sum(waited)
+
+    def test_keep_starts_the_next_round_by_itself_whatever_ended_the_last_one(self):
+        # the owner, 2026-12-12: no slice is started or restarted by hand
+        result, ran, waited = self.keeping(["loop_ended", "daily_cap", "loop_asked", "repo_not_public", "loop_ended"],
+                                           pause_s=600, rounds=5)
+        self.assertEqual((ran, waited), ([driver.MAX_SLICES] * 5, 4 * 600))
+        self.assertTrue(any("The next one starts in 600 seconds" in line for line in self.out))
+
+    def test_keep_ends_on_the_stop_flag_also_during_the_wait_and_on_what_only_a_person_changes(self):
+        result, ran, waited = self.keeping(["loop_ended", "loop_ended"], stop_after=30, pause_s=600)
+        self.assertEqual((len(ran), waited), (1, 30))  # the flag was seen during the wait: no second round
+        result, ran, _ = self.keeping(["stop_flag"], pause_s=600)
+        self.assertEqual((result.reason, len(ran)), ("stop_flag", 1))
+        for reason in driver.GIVES_UP:
+            result, ran, waited = self.keeping([reason, "loop_ended"], pause_s=600)
+            self.assertEqual((result.reason, len(ran), waited), (reason, 1, 0))
+
+    def test_keep_gives_up_after_six_failed_rounds_in_a_row_and_one_good_round_starts_the_count_again(self):
+        reasons = ["loop_failed"] * 5 + ["loop_ended"] + ["loop_failed"] * driver.MAX_KEEP_FAILS + ["loop_ended"]
+        result, ran, _ = self.keeping(reasons, pause_s=60)
+        self.assertEqual((result.reason, len(ran)), ("loop_failed", 6 + driver.MAX_KEEP_FAILS))
+        self.assertTrue(any("failed in 6 rounds in a row" in line for line in self.out))
+
+    def test_the_keep_command_takes_a_pause_inside_its_bounds(self):
+        for bad in ("59", "3601", "x"):
+            self.assertEqual(driver.main(["keep", "self", "--pause-seconds", bad], out=self.out.append), 64)
+
     def many(self, results, marks, slices=5, stop=False, cap=False):
         d = self.driver()
         results, marks = list(results), list(marks)

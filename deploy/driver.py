@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import collections
 import datetime
+import json
 import os
 import re
 import signal
@@ -48,6 +49,8 @@ TOOL = str(Path(__file__).resolve().parent.parent)
 STOP_FLAG = "STOP"
 STATE_FILE = "driver-state.json"
 SHADOW_FILE = "panel-shadow.jsonl"
+MAIN_GOAL_STATE = "main-goal-state.json"
+MAIN_GOAL_FILE = "main-goal.md"  # the owner's file in the root (deploy/maingoal.py); like a credit reading, it may wait uncommitted
 MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
 SLICE_S = 6 * 3600
 MIN_SLICE_S, MAX_SLICE_S = 60, 23 * 3600
@@ -60,6 +63,10 @@ STALE_DAYS = 14  # a goal with a stopped or failed task and no logbook event for
 MAX_STOPS = 20  # goals stopped in one slice
 READING_FILE = "credits.yaml"  # the one tracked file the owner changes in the root between slices
 MAX_SLICES = 24  # `run --slices N`: slices one after another in one call
+KEEP_PAUSE_S, MIN_KEEP_PAUSE_S, MAX_KEEP_PAUSE_S = 600, 60, 3600  # `keep`: the wait between two rounds of slices
+KEEP_STEP_S = 15       # how often the stop flag is looked at during that wait
+MAX_KEEP_FAILS = 6     # rounds in a row that ended on a failed loop before `keep` gives up and says so
+GIVES_UP = ("not_enabled", "deadline_passed")  # only a person changes these: `keep` ends
 ENDED = ("loop_ended", "loop_asked", "loop_failed", "cut")  # how a slice ends when a further one may follow
 MAX_OLD_PLANS = 40  # old plans that were never approved, stopped in one slice
 _GOAL_ID = re.compile(r"(?<![\w-])(G-\d{4,})(?!\d)")
@@ -162,10 +169,11 @@ class Driver:
                 self.out(f"Project {self.p.id}: the root was not fast forwarded: its state could not be read.")
                 return False
             changed = [line for line in status.stdout.splitlines() if line.strip()]
-            if any(line != f" M {READING_FILE}" for line in changed):
+            if any(line not in (f" M {READING_FILE}", f" M {MAIN_GOAL_FILE}", f"?? {MAIN_GOAL_FILE}") for line in changed):
                 self.out(f"Project {self.p.id}: the root was not fast forwarded: it has changes that are not committed.")
                 return False
-            # a new credit reading alone (the owner writes it every two days) no longer holds the root on an old main:
+            # a new credit reading alone (the owner writes it every two days) no longer holds the root on an old main,
+            # and neither does the owner's main goal file, new or added to:
             # a fast-forward-only merge keeps the changed file, and git refuses by itself when main changed it too.
             if git("fetch", "--quiet", "origin", "main").returncode != 0:
                 self.out(f"Project {self.p.id}: the root was not fast forwarded: main could not be fetched.")
@@ -402,6 +410,7 @@ class Driver:
         self.record_merged()
         self.care_goals()
         self.stop_old_plans()
+        self.ask_main_goal()
         self.log_helpers()
         before = rootstate.read(self.root, self.today())
         result = self.slice()
@@ -442,6 +451,81 @@ class Driver:
             self.out(f"Project {self.p.id}: slice {n} of at most {slices} starts.")
             before, result = after, self.run()
         return result
+
+    def ask_main_goal(self, run=None) -> bool:
+        """The owner, 2026-12-12: a project has a main goal, and the queue is fed from it. Before a slice, when the root
+        has a `main-goal.md` in shape and fewer than `maingoal.LOW_ROWS` open task rows can be planned, the guide of the
+        newest goal is asked once: are we there, and what is left? What it names becomes task rows (`deploy/maingoal.py`),
+        which the slice then plans and builds. The same question (the same file and the same rows) is never asked twice,
+        and at most `maingoal.MAX_ASKS_A_DAY` questions are asked a day; both are kept in a small file of the home. So
+        the queue grows when the owner adds to the main goal, and a project that is there stays quiet. True when the
+        guide was asked. A failure here never stops the slice."""
+        try:
+            from deploy import maingoal
+            from umwayi import goalstate as gs
+            if not (self.root / maingoal.FILE).is_file() or maingoal.plannable(self.root) >= maingoal.LOW_ROWS:
+                return False
+            key = maingoal.key(self.root)
+            if key is None:
+                self.out(f"Project {self.p.id}: {maingoal.FILE} is not in shape (python3 -m deploy.maingoal ROOT says why). "
+                         "The main goal was not asked about.")
+                return False
+            path, today = self.home / MAIN_GOAL_STATE, self.today()
+            try:
+                state = json.loads(path.read_text(encoding="utf-8"))
+                state = state if isinstance(state, dict) else {}
+            except (OSError, ValueError):
+                state = {}
+            asks = state.get("asks", 0) if state.get("day") == today and isinstance(state.get("asks"), int) else 0
+            if state.get("key") == key or asks >= maingoal.MAX_ASKS_A_DAY:
+                return False
+            guides = [g for g in (gs.read_goal(self.root, n).get("guide") for n in reversed(gs.list_goals(self.root))) if g]
+            if not guides:
+                self.out(f"Project {self.p.id}: no goal names a guide yet, so the main goal was not asked about.")
+                return False
+            kw = {} if run is None else {"run": run}
+            maingoal.ask(self.root, guides[0], today, out=lambda line: self.out(f"Project {self.p.id}: {line}"), **kw)
+            after = maingoal.key(self.root)  # the rows just added are part of the question that was asked
+            path.write_text(json.dumps({"key": after, "day": today, "asks": asks + 1}), encoding="utf-8")
+            return True
+        except Exception:  # noqa: BLE001
+            self.out(f"Project {self.p.id}: the main goal could not be asked about.")
+            return False
+
+    def keep(self, pause_s: int = KEEP_PAUSE_S, rounds=None) -> Result:
+        """`keep`: the owner starts this once and no slice is started or restarted by hand after it (the owner,
+        2026-12-12). A round is `run_many(MAX_SLICES)`: slices one after another while they move something. When a round
+        ends (nothing moved, the day's cap is reached, the loop asked or failed, the root could not be prepared) it waits
+        `pause_s` and starts the next round, so new task rows, an owner's answer, a merged pull request, a grown main goal
+        or a new day are picked up by themselves. It ends only on the stop flag (also during the wait), on a project
+        that is not enabled or past its deadline, or after MAX_KEEP_FAILS rounds in a row that ended on a failed loop:
+        then a person has to look. `rounds` bounds it for a test. Every gate of a slice holds in every round."""
+        fails, n = 0, 0
+        while True:
+            n += 1
+            result = self.run_many(MAX_SLICES)
+            if result.reason == "stop_flag" or self.stop_asked():
+                self.out(f"Project {self.p.id}: the stop flag is set. Keeping on ends here.")
+                return result
+            if result.reason in GIVES_UP:
+                return result
+            fails = fails + 1 if result.reason == "loop_failed" else 0
+            if fails >= MAX_KEEP_FAILS:
+                self.out(f"Ask me first: project {self.p.id}: the loop failed in {fails} rounds in a row. Keeping on ends "
+                         "here; read the lines above, then start it again.")
+                return result
+            if rounds is not None and n >= rounds:
+                return result
+            self.out(f"Project {self.p.id}: round {n} ended ({result.reason}). The next one starts in {pause_s} seconds; "
+                     "stop it with: python3 -m deploy.driver stop " + self.p.id)
+            waited = 0
+            while waited < pause_s and not self.stop_asked():
+                step = min(KEEP_STEP_S, pause_s - waited)
+                self.sleep(step)
+                waited += step
+            if self.stop_asked():
+                self.out(f"Project {self.p.id}: the stop flag is set. Keeping on ends here.")
+                return result
 
     def log_helpers(self) -> bool:
         """G-0263: one logbook entry at every slice start with the installed helper versions and the pin, as the
@@ -683,16 +767,21 @@ class _Args(argparse.ArgumentParser):
 
 def main(argv=None, out=print, **kw) -> int:
     ap = _Args(prog="python3 -m deploy.driver", add_help=False)
-    ap.add_argument("command", choices=("run", "stop", "go"))
+    ap.add_argument("command", choices=("run", "keep", "stop", "go"))
     ap.add_argument("project")
     ap.add_argument("--home")
     ap.add_argument("--slice-seconds", type=int, default=SLICE_S)
     ap.add_argument("--projects", default=str(pj.FILE))
     ap.add_argument("--slices", type=int, default=1)
+    ap.add_argument("--pause-seconds", type=int, default=KEEP_PAUSE_S)
     try:
         a = ap.parse_args(sys.argv[1:] if argv is None else list(argv))
     except SystemExit:
-        out("usage: python3 -m deploy.driver run|stop|go PROJECT [--home DIR] [--slice-seconds N] [--projects FILE] [--slices N]")
+        out("usage: python3 -m deploy.driver run|keep|stop|go PROJECT [--home DIR] [--slice-seconds N] [--projects FILE] "
+            "[--slices N] [--pause-seconds N]")
+        return 64
+    if not MIN_KEEP_PAUSE_S <= a.pause_seconds <= MAX_KEEP_PAUSE_S:
+        out(f"usage: --pause-seconds is a whole number from {MIN_KEEP_PAUSE_S} to {MAX_KEEP_PAUSE_S}")
         return 64
     if not 1 <= a.slices <= MAX_SLICES:
         out(f"usage: --slices is a whole number from 1 to {MAX_SLICES}")
@@ -721,6 +810,8 @@ def main(argv=None, out=print, **kw) -> int:
             return 2
         return 0
     driver = Driver(project, home, a.slice_seconds, out, **kw)
+    if a.command == "keep":
+        return driver.keep(a.pause_seconds).exit
     return (driver.run() if a.slices == 1 else driver.run_many(a.slices)).exit
 
 

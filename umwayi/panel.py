@@ -61,6 +61,7 @@ NEVER = (
     ("safety_file", re.compile(r"^deploy/(safety|container|modal_projects|modal_app|projects)\.(py|json)$")),
     ("secret", re.compile(r"(?i)(^|/)(\.env(\..*)?|.*\.pem|.*secret.*|.*token.*|.*credential.*)$")),
     ("spec", re.compile(r"^\.kiro/specs/")),
+    ("main_goal", re.compile(r"(^|/)main-goal\.md$")),  # the owner's own file: where the project is headed (deploy/maingoal.py)
 )
 NEVER_ACTIONS = ("budget_raise", "spend_cap_raise", "secret_change", "enforced_flag", "publish_outside", "submit_outside")
 

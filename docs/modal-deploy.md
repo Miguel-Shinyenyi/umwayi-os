@@ -104,6 +104,39 @@ The aim: umwayi-os runs away from the laptop, several independent projects side 
 - **Weeks of unattended running** are not shown by any test here.
 - **A hackathon project.** The lane is the same code with kind `hackathon` (the licence, the public check, the blocklist that must be there, the deadline). The real projects file holds none: `deploy/projects.example.json` shows three with place holder repos, because the real repos are the owner's to name.
 
+### Keeping on: no slice started by hand
+
+The owner, 2026-12-12: a slice is not started or restarted by hand. `python3 -m deploy.driver keep PROJECT` is started once. It runs rounds of slices (`run --slices 24`), and when a round ends it waits (`--pause-seconds`, 600 when not given, 60 to 3600) and starts the next.
+
+- **What it picks up by itself.** New task rows, an answer of the owner, a merged pull request, a main goal that grew, a new day after the cap was reached.
+- **What ends it.** The stop flag (`python3 -m deploy.driver stop PROJECT`, also seen during the wait), a project that is not enabled or past its deadline, or six rounds in a row that ended on a failed loop. Then one line says a person has to look.
+- **What it does not change.** Every gate of a slice holds in every round: the day's cap, the rules, the panel, the never list.
+- **Known limit.** It runs while its terminal and the laptop run. It is not started at sign-in and does not come back after a restart of the laptop; away from the laptop the Modal schedule does this, and that waits for the owner's go.
+
+### The main goal of a project
+
+The owner, 2026-12-12: the owner's job is to say where a project is headed; umwayi builds. So each project root may hold one file of the owner, `main-goal.md`:
+
+```
+# Main goal
+What this project is for.
+
+## Where this ends
+What is true when we are there (the eventuality). Needed: without it "are we there" has no answer.
+
+## Context
+Anything that helps: the rules of a hackathon, its dates, what a judge looks at. This part may grow.
+```
+
+- **The question.** Before a slice, when fewer than 2 open task rows can be planned, the driver asks the guide of the newest goal once: are we there, and if not, what is left? (`Driver.ask_main_goal`, `deploy/maingoal.py`.)
+- **The answer feeds the queue.** Each thing the guide names as left becomes a task row titled `Main goal: ...`, at most 5 an answer. `goal next` plans them and the loop builds them, with every gate of a task. A gap or an error the guide sees is a task too.
+- **It grows with the file.** The same question (the same file and the same rows) is never asked twice. When the owner adds to the file, or the rows are built and closed, it is asked again. At most 6 questions a day.
+- **When we are there.** One line says so and nothing is added. The work ends there until the owner adds what comes next.
+- **By hand.** `python3 -m deploy.maingoal ROOT` prints the file and says whether its shape is right. `python3 -m deploy.maingoal ROOT --ask GUIDE` asks once.
+- **The same for every kind.** A hackathon project and the self build read the file the same way.
+- **What it cannot do.** The answer is a helper's text. It only adds task rows through the queue's writer. It closes, approves and builds nothing. A plan or pull request that changes `main-goal.md` goes to the owner (the never list, word `main_goal`). The file may wait uncommitted in the root, like a credit reading. Cooperative: the question itself stops nothing.
+- **Not shown yet.** Tests use a made up guide. No real guide has answered the question.
+
 ## Decisions log
 
 - 2026-12-08 (owner, G-0170): deploy umwayi-os on Modal, test it and record it; `modal run` only, no standing deploy; the owner signs in once and the builder never handles a token.
