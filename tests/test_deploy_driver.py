@@ -820,6 +820,54 @@ class GoesOnTests(Case):
         self.assertEqual((ran, waited), ([driver.MAX_SLICES] * 5, 4 * 600))
         self.assertTrue(any("The next one starts in 600 seconds" in line for line in self.out))
 
+    def pausing(self, marks=None, work=None):
+        """Two rounds of `keep` with a wait of 600 seconds between them. `marks(seconds waited)` is the root's state
+        and `work(seconds waited)` whether the panel has something to do. Returns the seconds waited."""
+        d = self.driver()
+        ran, waited = [], []
+        d.run_many = lambda slices: ran.append(slices) or driver.Result(0, "loop_ended")
+        d.sleep = waited.append
+        d.stop_asked = lambda: False
+        d.pause_mark = lambda: (marks or (lambda t: "same"))(sum(waited))
+        d.panel_work = lambda: (work or (lambda t: False))(sum(waited))
+        d.keep(pause_s=600, rounds=2)
+        self.assertEqual(len(ran), 2)
+        return sum(waited)
+
+    def test_the_wait_between_two_rounds_ends_as_soon_as_the_root_changed_and_says_why(self):
+        # the owner, 2026-12-13: a goal was approved seconds after a round ended, and its task waited ten minutes
+        waited = self.pausing(marks=lambda t: "one task queued" if t >= 30 else "none")
+        self.assertEqual(waited, 30)
+        self.assertTrue(any("the root's tasks, plans or open questions changed, so the wait ends after 30 seconds and the "
+                            "next round starts now." in line for line in self.out))
+
+    def test_the_wait_ends_when_the_panel_got_something_to_do_that_it_did_not_have_before(self):
+        waited = self.pausing(work=lambda t: t >= 100)  # the checks of a pull request ended during the wait
+        self.assertEqual(waited, driver.PANEL_LOOK_S)
+        self.assertTrue(any("the panel has something to do, so the wait ends after 120 seconds" in line for line in self.out))
+
+    def test_work_the_last_round_saw_and_left_does_not_end_the_wait_so_the_rounds_never_spin(self):
+        self.assertEqual(self.pausing(work=lambda t: True), 600)
+        self.assertEqual(self.pausing(), 600)  # nothing changed: the whole wait
+
+    def test_a_root_that_cannot_be_read_waits_the_whole_time(self):
+        self.assertEqual(self.pausing(marks=lambda t: None if t < 30 else "now readable"), 600)
+        d = self.driver()
+        with mock.patch.object(rootstate, "read", side_effect=OSError("no")):
+            self.assertIsNone(d.pause_mark())
+
+    def test_the_mark_of_the_wait_holds_the_tasks_the_plans_the_open_questions_and_the_kill_switch(self):
+        d = self.driver()
+        state = rootstate.RootState(kill=False, spent_uu=1, owner_rows=("Q-0001",), tasks={("G-0002", "T-01"): "queued"},
+                                    plans=("G-0003",))
+        with mock.patch.object(rootstate, "read", return_value=state):
+            first = d.pause_mark()
+        self.assertEqual(first, (((("G-0002", "T-01"), "queued"),), ("G-0003",), ("Q-0001",), False))
+        import dataclasses
+        more = dataclasses.replace(state, spent_uu=99)  # spend alone is no change: it would end every wait during a run
+        with mock.patch.object(rootstate, "read", return_value=more):
+            self.assertEqual(d.pause_mark(), first)
+
     def test_keep_ends_on_the_stop_flag_also_during_the_wait_and_on_what_only_a_person_changes(self):
         result, ran, waited = self.keeping(["loop_ended", "loop_ended"], stop_after=30, pause_s=600)
         self.assertEqual((len(ran), waited), (1, 30))  # the flag was seen during the wait: no second round

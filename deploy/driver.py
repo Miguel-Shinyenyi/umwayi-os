@@ -673,14 +673,43 @@ class Driver:
                 continue  # no pause: the driver starts again on the new code first
             self.out(f"Project {self.p.id}: round {n} ended ({result.reason}). The next one starts in {pause_s} seconds; "
                      "stop it with: python3 -m deploy.driver stop " + self.p.id)
-            waited = 0
+            waited, mark, had_work = 0, self.pause_mark(), self.panel_work()
             while waited < pause_s and not self.stop_asked():
                 step = min(KEEP_STEP_S, pause_s - waited)
                 self.sleep(step)
                 waited += step
+                why = self.pause_over(mark, had_work, waited)
+                if why:
+                    self.out(f"Project {self.p.id}: {why}, so the wait ends after {waited} seconds and the next round "
+                             "starts now.")
+                    break
             if self.stop_asked():
                 self.out(f"Project {self.p.id}: the stop flag is set. Keeping on ends here.")
                 return result
+
+    def pause_mark(self):
+        """What the wait between two rounds watches: the state of every task, the plans that wait, the open decision
+        rows and the kill switch, as one value. None when the root cannot be read: then the wait runs its whole time."""
+        try:
+            state = rootstate.read(self.root, self.today())
+            return (tuple(sorted((state.tasks or {}).items())), tuple(state.plans or ()), tuple(state.owner_rows or ()),
+                    state.kill)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def pause_over(self, mark, had_work: bool, waited: int) -> str | None:
+        """The owner, 2026-12-13: "the 10 minute pause is a huge waste of time unless it is for good reason". The good
+        reason is a root in which nothing can move: then a round every few seconds would only spin. So the wait ends
+        early, with its reason as words, as soon as something did move: the root's tasks, plans or open questions are
+        not what they were when the wait began (a goal was approved, an answer was given, a task was merged or planned),
+        or the panel has something to do that it did not have then (the checks of a pull request ended). Work the last
+        round already saw and left is no reason: that would spin. Read only; None while nothing changed."""
+        now = self.pause_mark()
+        if mark is not None and now is not None and now != mark:
+            return "the root's tasks, plans or open questions changed"
+        if not had_work and waited % PANEL_LOOK_S == 0 and self.panel_work():
+            return "the panel has something to do"
+        return None
 
     def make_clip(self, pull_of=None, make=None) -> int:
         """The owner's video line in the root's units.yaml (2026-12-12): after a slice, the story of one pull request in review that has
