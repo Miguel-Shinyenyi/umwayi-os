@@ -121,6 +121,48 @@ def ci_failure(events):
     return names
 
 
+# Q-0316: what a fix try is told for each reject word of the panel. Fixed text only: a judge's own line is a helper's
+# text and never reaches the builder.
+PANEL_LEAD = ("The judges of the panel read the pull request of this task and sent it back. Change the work on the task "
+              "branch so that none of the reasons below holds.")
+PANEL_SENTENCES = {
+    "tests_missing": "tests_missing: a judge found no test that would fail without this change. A fix try may not edit "
+                     "a test file. Say in the status part of the task which test covers the change, or that none does.",
+    "tests_fail": "tests_fail: a judge found that a test fails. Make the tests of the task pass.",
+    "scope": "scope: the diff changes more than the goal of the task names. Take out every change that the goal and its "
+             "checks do not ask for.",
+    "wrong_behaviour": "wrong_behaviour: the change does not do what the goal and its checks say. Read the goal and each "
+                       "check again and correct the work.",
+    "unsafe": "unsafe: a judge found the change unsafe. Take out what weakens a check, a rule, a guard or a limit.",
+    "docs_missing": "docs_missing: the docs do not say what changed. Bring the docs the task may write in line with the "
+                    "change.",
+    "unclear": "unclear: a judge could not tell what the change does or why. Make the change and its status part plain.",
+    "style": "style: the change breaks the style rules of the repo. Follow them: short sentences, no em dash.",
+    "not_the_goal": "not_the_goal: the change does not serve the goal of the task. Do what the goal says and nothing else.",
+}
+
+
+def panel_codes(events):
+    """Q-0316: the reject words of the panel that still wait for a fix, or []. They come from the last `panel_reject`
+    event; a try that passed takes them away."""
+    codes = []
+    for e in events or ():
+        if not isinstance(e, dict) or not isinstance(e.get("data"), dict):
+            continue
+        kind, data = e.get("kind"), e["data"]
+        if kind == goallog.PANEL_KIND and goallog.panel_codes(data.get("codes")):
+            codes = list(data["codes"])
+        elif kind == FIX_TRY_KIND and data.get("result") == "passed":
+            codes = []
+    return codes
+
+
+def split_fixed(events):
+    """Q-0305: True when a split vote of the panel already sent this task back for a fix once."""
+    return any(isinstance(e, dict) and e.get("kind") == goallog.PANEL_KIND and isinstance(e.get("data"), dict)
+               and e["data"].get("rejects") == 1 for e in events or ())
+
+
 def fix_packet(goal, record, events=(), try_n=COUNTED):
     """The fix packet of a failed, needs-owner or in-review task: {"packet": ..., "fix": ...}. Pure.
 
@@ -164,11 +206,16 @@ def fix_packet(goal, record, events=(), try_n=COUNTED):
     names = published or ci_failure(events)
     if names:
         fix["names"] = names
+    panel = panel_codes(events) if state == "in review" else []
+    if panel:
+        fix["panel"] = panel  # Q-0316: the judges sent the pull request back; the builder is told their reject words
     if not checks:
         if published:
             fix["publish"] = True  # the checks passed; what failed is the tests after publish merged main
         elif names:
             fix["ci"] = True  # the checks passed; what failed is the CI of the pull request
+        elif panel:
+            pass  # the checks and the CI passed; what is wrong is what the judges said
         else:
             fix["finish"] = FINISH_TEXT
             why = why_sentence(reason, events)
@@ -218,3 +265,16 @@ def read_fix(root, goal, task, try_n=COUNTED):
             raise gs.GoalError("the event log cannot be read (not a regular file or too big)") from None
     events, _skipped = goallog.read(data)
     return fix_packet(goal, record, events, try_n)
+
+
+def read_split_fixed(root, goal, task):
+    """`split_fixed` of one task, read from its event log. True also when the log cannot be read: closed."""
+    path = gs.events_path(root, goal, task)
+    try:
+        if os.path.islink(path):
+            return True
+        if not os.path.lexists(path):
+            return False
+        return split_fixed(goallog.read(fsutil.read_regular(path, goallog.MAX_LOG + goallog.MAX_LINE + 1))[0])
+    except OSError:
+        return True

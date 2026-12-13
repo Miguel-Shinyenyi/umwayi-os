@@ -201,6 +201,7 @@ def run_free(root):
 
 # ----------------------------------------------------------------------------------------------- the repair time limit
 
+BLOCKED_CAUSE = "tool_blocked_by_rule"  # Q-0320: in a fix try of a task in review this is a failed try, not an ask
 REPAIR_CUT = "repair_timeout"  # the word of the Outcome of a fix try that its time limit cut off
 _LIMIT_END = None  # G-0114: when the repair try that is going must be over, or None (no limit). One try at a time.
 
@@ -1606,6 +1607,8 @@ class _Run:
 
     def stop_running(self, cause, **kw):
         """End the running task as `stopped` (kill, signal, log). The kill switch also marks every other goal (W9.R16.2)."""
+        if cause == "signal_received":
+            self.signal_goes_on()
         new, reason = gp.reason_for(cause)
         self.discard_unused_worktree()
         self.keep_work(kw)
@@ -1615,6 +1618,25 @@ class _Run:
             with self.locked():
                 kill_all(self.env)
         raise _Done(Outcome(EXIT_OF_STATE[new], new, reason, cause))
+
+    def signal_goes_on(self):
+        """Q-0308: a signal that cut a run is not the end of the task. The first run with lanes (2026-12-13) was stopped
+        while a builder worked, and the task was `stopped (signal)` for good. Now the task goes back to `queued (resumed)`
+        as a task whose supervisor ended does (`goalstate.mark_lost`), counted in the same MAX_RESUMES, and its next
+        start goes on from the worktree that is kept (`lost_point`). Past the count, or with a history that cannot be
+        read, it returns and the task is stopped as before. The kill switch, the owner's stop and a failed log write
+        still stop for good."""
+        try:
+            with self.locked():
+                fix, resumes, _origin = gs._last_start(self.root, self.goal, self.task)
+        except UmwayiError:
+            return
+        if fix or resumes >= gs.MAX_RESUMES:
+            return
+        self.discard_unused_worktree()
+        self.move("queued", "resumed")
+        self.t = gs.read_task(self.root, self.goal, self.task)
+        raise _Done(Outcome(2, "queued", "resumed", "signal_received"))
 
     def step_kill(self):  # 1
         """`on` or `unknown` refuses before anything else is read (W9.R7.1). A running task is stopped with `kill`
@@ -2553,8 +2575,10 @@ def fix_data(fix):
     names = [s for s in (fix.get("names") or [])
              if isinstance(s, str) and _FIX_NAME.fullmatch(s) and "--" not in s][:FIX_MAX_NAMES]
     try_n = fix.get("try_n") if isinstance(fix.get("try_n"), int) else 0
-    return json.dumps({"try_n": try_n, "failing_checks": checks, "failing_names": names}, ensure_ascii=True,
-                      sort_keys=True, separators=(", ", ": "))
+    data = {"try_n": try_n, "failing_checks": checks, "failing_names": names}
+    if goallog.panel_codes(fix.get("panel")):  # Q-0316: the key is there only after a reject of the panel
+        data["panel_codes"] = list(fix["panel"])
+    return json.dumps(data, ensure_ascii=True, sort_keys=True, separators=(", ", ": "))
 
 
 def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", rules=(), supervisor_commits=False):
@@ -2568,8 +2592,12 @@ def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", ru
         lead = "The CI of the pull request failed twice: make the tests named below pass."
     if fix.get("publish") is True:
         lead = "The tests of the task failed after main was merged into the branch: make the tests named below pass."
+    panel = fix["panel"] if goallog.panel_codes(fix.get("panel")) else []
+    if panel and fix.get("ci") is not True and fix.get("publish") is not True and not fix.get("checks"):
+        lead = gf.PANEL_LEAD
     lines = [f"This is fix try {fix.get('try_n')} of {gf.MAX_TRIES} on the task branch {branch}. " + lead,
              *([fix["why"]] if fix.get("why") else []),
+             *[gf.PANEL_SENTENCES[c] for c in panel],
              "Do not edit or delete a test, a workflow, a rules file, a budget file or a guard file: a diff that does fails "
              "this try.",
              *([f"Failure: {fix['failure']}"] if goallog.failure_line(fix.get("failure")) else []),
@@ -2591,7 +2619,8 @@ class _FixRun(_Run):
         self.made_here = False
         self.repair = time_left() is not None  # G-0114: a try with a time limit is a repair try of the goal loop
         self.reviewed = self.t.get("tip")
-        self.reverted = False  # the repair try did not pass and the task went back to `in review`
+        self.origin = (self.t.get("state"), self.t.get("reason"))  # where the task was before this try
+        self.reverted = False  # the try did not pass and the task went back to `in review`
         try:
             fp = gf.read_fix(self.root, goal, task)
         except ValueError as err:
@@ -2631,6 +2660,26 @@ class _FixRun(_Run):
         self.move("in review", "checked", branch=self.branch, tip=self.reviewed, not_done="nodiff",
                   facts=[("cause", {"word": "agent_timeout"})])
         raise _Done(Outcome(2, "in review", "checked", REPAIR_CUT))
+
+    def signal_goes_on(self):
+        """Q-0308: a signal that cut a fix try. No `fix_try` event, so no try is counted, and the task goes back to
+        where it was before the try, as a lost fix try does (`goalstate.mark_lost`): `in review` at its reviewed tip, or
+        `failed` with its reason. A try that had not started changes nothing. Any other origin is stopped as before."""
+        if not self.fix_started:
+            self.drop_made_tree()
+            raise _Done(Outcome(2, self.t["state"], self.t["reason"], "signal_received"))
+        state, reason = self.origin
+        fact = [("cause", {"word": "signal_received"})]
+        if state == "in review" and self.branch and self.reviewed:
+            self.try_done = True
+            self.discard_unused_worktree()
+            self.move("in review", "checked", branch=self.branch, tip=self.reviewed, not_done="nodiff", facts=fact)
+            raise _Done(Outcome(2, "in review", "checked", "signal_received"))
+        if state == "failed" and reason in gp.REASONS["failed"]:
+            self.try_done = True
+            self.discard_unused_worktree()
+            _Run.move(self, "failed", reason, facts=fact)
+            raise _Done(Outcome(2, "failed", reason, "signal_received"))
 
     def step_kill(self):
         if _time_up() and not kill.stopped(kill.state(self.root)):
@@ -2677,6 +2726,24 @@ class _FixRun(_Run):
                 kw["recommendation"] = (f"Goal {self.goal} task {self.task}: {gf.MAX_TRIES} fix tries failed, so umwayi tries "
                                         "no more. Read the task and its branch, then decide. Answering this queue item "
                                         "starts nothing.")
+        cause = next((d.get("word") for name, d in kw.get("facts") or () if name == "cause"), None)
+        if (self.fix_started and new == "needs owner" and cause == BLOCKED_CAUSE and self.origin[0] == "in review"
+                and self.reviewed and not self.try_done):
+            # Q-0320: a rule said No to a command of the fix builder. As `needs owner (ask)` the task could not go on:
+            # the owner's yes made it `queued`, a build from the start, and its branch holds the published pull
+            # request. It is a failed try: counted, and the task stays in review at its reviewed tip, so the next try
+            # can start. The third one is `needs owner (fix_cap)` as for any failed try.
+            self.try_done = True
+            self.record_event(gf.FIX_TRY_KIND, {"try_n": self.try_n, "result": "failed"})
+            if self.try_n >= gf.MAX_TRIES:
+                cap = True
+                new, reason = gp.reason_for(gf.CAP_CAUSE)
+                kw["facts"] = [("cause", {"word": gf.CAP_CAUSE})] + [f for f in (kw.get("facts") or []) if f[0] != "cause"]
+            else:
+                new, reason = "in review", "checked"
+                kw = {"branch": self.branch, "tip": self.reviewed, "facts": [("cause", {"word": BLOCKED_CAUSE})],
+                      "not_done": "nodiff"}
+                self.reverted = True
         if self.repair and self.fix_started and new == "failed":
             # G-0114: a repair try never blocks the next task, so the pull request's task stays in review
             facts = [f for f in (kw.get("facts") or []) if f[0] == "cause"] or [("cause", {"word": "check_failed"})]

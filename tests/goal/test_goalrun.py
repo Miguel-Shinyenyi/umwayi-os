@@ -1445,12 +1445,13 @@ class KillTests(StartCase):
             with mock.patch.object(gr, "kill_all", lambda env: []):
                 self.scenario_kill_during_a_run("on")
 
-    def test_a_signal_stops_the_child_the_same_way_with_the_reason_signal(self):
+    def test_a_signal_ends_the_child_the_same_way_and_the_task_goes_back_to_queued(self):
+        # Q-0308: the run ends as before (exit 2, the helper ended), but the task is not stopped for good
         goal = self.approved(1)
         self.make_env([{"steps": [{"silent": 7}], "spend": 1}], policy=gw.Policy(stall_s=10_000))
         self.at_tick(3, lambda: self.env.stop.set("signal"))
         out = gr.run_task(self.env, goal, "T-01")
-        self.assertEqual((out.exit, out.state, out.reason), (2, "stopped", "signal"))
+        self.assertEqual((out.exit, out.state, out.reason, out.word), (2, "queued", "resumed", "signal_received"))
         self.assertIsNotNone(self.children.procs[0].poll())
 
     def test_a_real_sigterm_to_the_supervisor_process_is_caught(self):
@@ -1461,7 +1462,7 @@ class KillTests(StartCase):
         before = signal.getsignal(signal.SIGTERM)
         self.at_tick(3, lambda: os.kill(os.getpid(), signal.SIGTERM))
         out = gr.run_task(self.env, goal, "T-01")
-        self.assertEqual((out.state, out.reason), ("stopped", "signal"))
+        self.assertEqual((out.exit, out.state, out.reason), (2, "queued", "resumed"))  # Q-0308: not stopped for good
         self.assertIs(signal.getsignal(signal.SIGTERM), before)  # the old handler is back
 
     def test_a_stopped_goal_stays_stopped_and_stopping_twice_changes_nothing(self):

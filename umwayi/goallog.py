@@ -93,6 +93,18 @@ def _big(v):
     return isinstance(v, int) and not isinstance(v, bool) and 0 < v < 2 ** 53  # a GitHub run id passes 2**31
 
 
+PANEL_KIND = "panel_reject"  # Q-0316: the panel sent the task's pull request back for a fix; fixed words and numbers only
+# The reject words of umwayi/panel.py CODES (all but `ok`). A judge's own line is never kept here: it is a helper's text.
+PANEL_CODES = ("tests_missing", "tests_fail", "scope", "wrong_behaviour", "unsafe", "docs_missing", "unclear", "style",
+               "not_the_goal")
+
+
+def panel_codes(v):
+    """True for the codes of a `panel_reject` event: a list of one or more different words of PANEL_CODES."""
+    return (isinstance(v, list) and 1 <= len(v) <= len(PANEL_CODES) and all(isinstance(c, str) and c in PANEL_CODES for c in v)
+            and len(set(v)) == len(v))
+
+
 MAIN_MERGE_KIND = "main_merge"  # G-0081: how the goal loop ended the merge of main into a conflicting pull request
 MAIN_MERGE_RESULTS = ("pushed", "asked", "try")  # `try` (G-0127): written before the one fix try of a conflict
 FIX_PUBLISH_KIND = "fix_publish"  # G-0090: the goal loop ran `goal publish` for this tip of a passed fix try
@@ -128,6 +140,9 @@ ADDED_KINDS = {
     # G-0081: one result about one head commit of a conflicting pull request, so a later pass does not do it again
     MAIN_MERGE_KIND: ({"result": lambda v: v in MAIN_MERGE_RESULTS, "pr": _big,
                        "head": lambda v: isinstance(v, str) and bool(_HEX40.fullmatch(v))}, True),
+    # Q-0316, Q-0305: the head the judges read, their reject words, and how many of the two rejected (1 is a split vote)
+    PANEL_KIND: ({"pr": _big, "head": lambda v: isinstance(v, str) and bool(_HEX40.fullmatch(v)), "codes": panel_codes,
+                  "rejects": lambda v: _int(v) and v in (1, 2)}, True),
     # G-0090: written before the publish, so a later pass or a restarted loop never publishes the same tip again
     FIX_PUBLISH_KIND: ({"pr": _big, "tip": lambda v: isinstance(v, str) and bool(_HEX40.fullmatch(v))}, True),
 }

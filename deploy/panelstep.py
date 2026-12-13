@@ -73,16 +73,38 @@ def draw(root, goal: str, task: str, names, seed=None, when=None, out=print) -> 
 FIX_WAITS = "fix_waits:"  # the word of a merge step whose fix try after two rejects could not start yet
 
 
-def fix_after_reject(root, goal: str, task: str, head: str, out=print, run_fix=None) -> str:
-    """Two rejects: one fix try of the task on its own branch, started as the goal loop starts a CI fix try (the run
-    lock, the repair lock looked at, the tamper check, the task still in review). Returns the state the try left, or
-    `not_started`. The cap of three failed tries holds. The builder is given the task's own fix packet: the judges' codes
-    are in the line this prints and in the logbook entry of the vote, not in the prompt."""
+BLOCKED = "blocked"  # a fix try that started, did not pass and left the task in review at the head that was rejected
+
+
+def reject_codes(first, second) -> tuple:
+    """(the reject words of the judges who rejected, how many of the two rejected). Fixed words only, never a judge's line."""
+    rejected = [v for v in (first, second) if v is not None and v.verdict == panel.REJECT]
+    return sorted({c for v in rejected for c in v.codes if c != "ok"}), len(rejected)
+
+
+def fix_after_reject(root, goal: str, task: str, head: str, out=print, run_fix=None, *, number=None, codes=(), rejects=2) -> str:
+    """A reject of the panel: one fix try of the task on its own branch, started as the goal loop starts a CI fix try
+    (the run lock, the repair lock looked at, the tamper check, the task still in review). Returns the state the try
+    left, `not_started`, or `blocked` for a try that did not pass and left the task in review. The cap of three failed
+    tries holds.
+
+    With `number` and `codes` (Q-0316) the reject is first written to the task's event log as one `panel_reject` event:
+    the pull request, the head, the judges' reject words and how many rejected. The fix packet reads the words from
+    there, so the builder is told why in fixed sentences. A judge's own line never reaches the builder. A later call
+    with no codes (a try that could not start before) uses the event that is already there."""
     from umwayi import goal as gl
+    from umwayi import goallog
     from umwayi import goalrun as gr
     from umwayi import goalstate as gs
     ctx = gl.make_ctx(root, out=out, err=out)
+    codes = list(codes)
     try:
+        if isinstance(number, int) and goallog.panel_codes(codes):
+            # before the run lock: a try that must wait for a build still leaves the judges' words for its later start
+            with gs.lock(ctx.root):
+                if gs.read_task(ctx.root, goal, task)["state"] == "in review":
+                    goallog.Writer(gs.events_path(ctx.root, goal, task), lambda: ctx.now).open().append(
+                        goallog.PANEL_KIND, {"pr": number, "head": head, "codes": codes, "rejects": 1 if rejects == 1 else 2})
         with gr.run_lock(ctx.root):
             with gr.repair_lock(ctx.root):
                 pass
@@ -93,9 +115,22 @@ def fix_after_reject(root, goal: str, task: str, head: str, out=print, run_fix=N
             if t["state"] != "in review" or gs.read_goal(ctx.root, goal)["stopped"] or kill.stopped(kill.state(ctx.root)):
                 return "not_started"
             o = (run_fix or gr.run_fix_try)(ctx.env(), goal, task, ci_head=head)
+            if o.state == "in review" and o.exit != 0:
+                return BLOCKED
             return o.state or "not_started"
     except (UmwayiError, OSError):
         return "not_started"
+
+
+def split_may_fix(root, goal: str, task: str) -> bool:
+    """Q-0305: a split vote sends a pull request back for a fix once in the life of its task. False after that, and
+    when the task's event log cannot be read: the split then goes to the owner as before."""
+    from umwayi import goalfix
+    from umwayi import goalstate as gs
+    try:
+        return not goalfix.read_split_fixed(Path(root), goal, task)
+    except (UmwayiError, OSError, ValueError):
+        return False
 
 
 def _tell(kind_word: str, text: str, environ, post) -> None:
@@ -147,12 +182,15 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
                   "chain_whole": review.chain(root)[0]}
     result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles)
     shadow.log_vote(root, f"pull request #{number} (merge step)", roles, first, second, round_n, result, when)
-    if result == panel.FIX:
+    codes, rejects = reject_codes(first, second)
+    split = result == panel.OWNER and rejects == 1 and round_n == 2 and first is not None and second is not None
+    if result == panel.FIX or (split and start_fix and split_may_fix(root, goal, task)):
+        said = "both judges reject" if result == panel.FIX else "the judges split on"
         if start_fix:  # back to the builder as a fix try; not the owner's problem yet
-            left = fix_after_reject(root, goal, task, head, out, run_fix)
-            out(f"Panel: both judges reject pull request #{number} ({word}). A fix try of goal {goal} task {task} "
+            left = fix_after_reject(root, goal, task, head, out, run_fix, number=number, codes=codes, rejects=rejects)
+            out(f"Panel: {said} pull request #{number} ({word}). A fix try of goal {goal} task {task} "
                 f"{'ended as ' + left if left != 'not_started' else 'did not start'}.")
-            if fix_waits and left == "not_started":
+            if fix_waits and left in ("not_started", BLOCKED):
                 return stop(f"{FIX_WAITS}{word}")
         return stop(f"fix:{word}")
     if result != panel.MERGE:
