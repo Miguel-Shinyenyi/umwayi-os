@@ -145,6 +145,25 @@ class PlanStepTests(Case):
         g = gs.read_goal(self.root, goal)
         self.assertEqual((bool(g["approved"]), g["builder"], g["tester"]), (True, "claude-build", "kiro-test"))
 
+    def test_a_plan_both_judges_accepted_and_that_was_not_approved_then_is_approved_later_with_no_new_vote(self):
+        # 2026-12-13: two judges accepted the plan of G-0173 and the approval could not be written; the vote has its
+        # row, so the plan was never looked at again and waited for the owner
+        self.g_approved()
+        goal = self.g_start()
+        self.terminal = False
+        self.allow("panel_approve")
+        self.assertEqual(self.vote(goal, needed=0, approve=lambda *a, **kw: False), "approve")  # the approval failed
+        self.assertFalse(gs.read_goal(self.root, goal)["approved"])
+        runs = []
+        self.judge = lambda *a: runs.append(a)  # a judge that is asked again would be seen here
+        self.assertEqual(panelstep.approve_voted(self.root, goal, shadow_file=self.shadow, out=self.out.append, needed=20),
+                         "approve")  # the gates hold as in the vote: too few matching rows
+        self.assertEqual(panelstep.approve_voted(self.root, goal, shadow_file=self.shadow, out=self.out.append, needed=0),
+                         "approved", self.out + self.err)
+        self.assertTrue(gs.read_goal(self.root, goal)["approved"])
+        self.assertEqual(runs, [])
+        self.assertTrue(any("No new vote was taken." in line for line in self.out))
+
     def test_with_the_projects_number_0_a_plan_is_approved_with_no_rows_but_never_without_the_rule(self):
         """The owner, 2026-12-12: `panel_after: 0`. The rows are not asked for; two accepts, the never list and the
         owner's Yes rule still are."""
