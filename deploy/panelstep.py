@@ -459,8 +459,8 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
                                         "no task touches a file only the owner decides.", roles, run, data=data)
     what = panel.decide_plan(first, second, round_n)
     if shadow_file is not None:
-        shadow.append_row(shadow_file, dict(panel.vote_row("plan", goal, None, {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER), None),
-                                            round=round_n, votes=panel.votes_of(roles, first, second)))
+        shadow.append_row(shadow_file, panel.vote_row("plan", goal, None, {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER), None,
+                                                      roles=roles, first=first, second=second, round_n=round_n))
     shadow.log_vote(root, f"the plan of goal {goal}", roles, first, second, round_n, what, when)
     if what == "approve" and auto:
         try:
@@ -525,8 +525,8 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
                                         roles, run, data=data)
     what = panel.decide_plan(first, second, round_n)
     if shadow_file is not None:
-        shadow.append_row(shadow_file, dict(panel.vote_row("answer", goal, task, {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER), None),
-                                            round=round_n, votes=panel.votes_of(roles, first, second)))
+        shadow.append_row(shadow_file, panel.vote_row("answer", goal, task, {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER), None,
+                                                      roles=roles, first=first, second=second, round_n=round_n))
     shadow.log_vote(root, f"the answer for goal {goal} task {task}", roles, first, second, round_n, what, when)
     if auto and what in ("approve", "refuse"):
         from umwayi import goalstate as gs
