@@ -372,6 +372,10 @@
    "seconds": 0.3,
    "shard": 6
   },
+  "tests/goal/test_fix_published_after_main_merge.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/goal/test_fix_transitions.py": {
    "seconds": 19.5,
    "shard": 1
@@ -608,6 +612,10 @@
    "seconds": 1.7,
    "shard": 4
   },
+  "tests/goal/test_resume_dirty_statement.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/goal/test_resume_lost.py": {
    "seconds": 19.5,
    "shard": 5
@@ -622,6 +630,10 @@
   },
   "tests/goal/test_roles.py": {
    "seconds": 0.1,
+   "shard": 5
+  },
+  "tests/goal/test_rules_refuse.py": {
+   "seconds": 19.5,
    "shard": 5
   },
   "tests/goal/test_run_lock_scope.py": {
@@ -934,6 +946,10 @@
   },
   "tests/test_feedback_send.py": {
    "seconds": 20.8,
+   "shard": 6
+  },
+  "tests/test_fixed_date_tests.py": {
+   "seconds": 19.5,
    "shard": 6
   },
   "tests/test_frontier_practices.py": {
