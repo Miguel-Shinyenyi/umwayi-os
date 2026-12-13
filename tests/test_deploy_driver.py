@@ -187,6 +187,23 @@ class SliceTests(Case):
         r = self.driver().run()
         self.assertEqual((r.exit, r.reason, len(self.spawned)), (3, "loop_asked", 1))
 
+    def test_the_restart_cap_is_a_rate_over_an_hour_and_not_a_count_for_the_slice(self):
+        # scan 16 (Q-0382): restarts spread over the day never used up the slice's count; a burst still is bounded
+        self.modes(*["restart"] * 5, "exit 0")
+        with mock.patch.object(driver, "MAX_RESTARTS", 2), mock.patch.object(driver, "RESTART_WINDOW_S", 0):
+            r = self.driver().run()  # with no window nothing is recent, so every restart is taken
+        self.assertEqual((r.exit, r.reason, r.restarts, len(self.spawned)), (0, "loop_ended", 5, 6), self.out)
+
+    def test_a_state_file_is_written_whole_or_not_at_all(self):
+        # scan 14 (Q-0380): a rename, so a kill in the middle leaves the old file and no temporary file is left behind
+        d = self.driver()
+        self.home.mkdir(parents=True, exist_ok=True)
+        d._write_json(driver.MERGE_ASKED, {"7": "h1"})
+        with mock.patch.object(driver.fsutil.os, "replace", side_effect=OSError("cut")):
+            d._write_json(driver.MERGE_ASKED, {"7": "h2", "9": "h1"})
+        self.assertEqual(json.loads((self.home / driver.MERGE_ASKED).read_text(encoding="utf-8")), {"7": "h1"})
+        self.assertEqual(sorted(p.name for p in self.home.iterdir() if p.name.endswith(".tmp")), [])
+
     def test_a_failed_loop_is_exit_2(self):
         self.modes("exit 2")
         r = self.driver().run()

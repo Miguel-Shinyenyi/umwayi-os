@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from deploy import notify, projects as pj, rootstate, safety, shadow
-from umwayi import logbook
+from umwayi import fsutil, logbook
 
 TOOL = str(Path(__file__).resolve().parent.parent)
 STOP_FLAG = "STOP"
@@ -65,6 +65,7 @@ MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper ru
 SLICE_S = 6 * 3600
 MIN_SLICE_S, MAX_SLICE_S = 60, 23 * 3600
 MAX_RESTARTS = 20
+RESTART_WINDOW_S = 3600  # scan 16 (Q-0382): the cap is a rate, as systemd's StartLimitBurst in StartLimitIntervalSec
 TERM_GRACE_S = 30
 WAIT_SECONDS = "60"
 RESTART_MARK = "Start it with: umwayi goal loop"  # the line `goal loop` prints when main moved (umwayi/goal.py)
@@ -403,6 +404,7 @@ class Driver:
             envs.append(dict(env, **{LANE_ENV: "plan"}))
         kids = [self._start(e) for e in envs]
         codes, why, tick, plan_asked = [], None, 0, False
+        recent = []  # when the loops were started again in this slice (RESTART_WINDOW_S)
         try:
             while any(k[0].poll() is None for k in kids):
                 self.sleep(1)
@@ -454,11 +456,16 @@ class Driver:
                         self._end(proc)
                     break
                 for i, (proc, tail, reader) in enumerate(kids):  # a loop that asked to be started again
-                    if (why is None and proc.poll() == 3 and any(RESTART_MARK in line for line in tail)
-                            and restarts < MAX_RESTARTS):
+                    if why is None and proc.poll() == 3 and any(RESTART_MARK in line for line in tail):
+                        now = self.mono()
+                        recent[:] = [t for t in recent if now - t < RESTART_WINDOW_S]
+                        if len(recent) >= MAX_RESTARTS:
+                            continue  # too many in the last hour: a later look, after the window moved on, starts it
                         reader.join(5)
                         restarts += 1
-                        self.out(f"Project {self.p.id}: main moved. The loop is started again ({restarts} of {MAX_RESTARTS}).")
+                        recent.append(now)
+                        self.out(f"Project {self.p.id}: main moved. The loop is started again ({len(recent)} of "
+                                 f"{MAX_RESTARTS} in the last hour).")
                         kids[i] = self._start(envs[i])
         finally:
             for proc, _tail, reader in kids:
@@ -622,7 +629,7 @@ class Driver:
             kw = {} if run is None else {"run": run}
             maingoal.ask(self.root, guides[0], today, out=lambda line: self.out(f"Project {self.p.id}: {line}"), **kw)
             after = maingoal.key(self.root)  # the rows just added are part of the question that was asked
-            path.write_text(json.dumps({"key": after, "day": today, "asks": asks + 1}), encoding="utf-8")
+            fsutil.atomic_write(path, json.dumps({"key": after, "day": today, "asks": asks + 1}).encode("utf-8"))
             return True
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the main goal could not be asked about.")
@@ -947,8 +954,10 @@ class Driver:
         return done
 
     def _write_json(self, name: str, data: dict) -> None:
+        """Scan 14 (Q-0380): through a temporary file and a rename, so a kill in the middle leaves the old file whole.
+        Written in place, a cut file read as empty: an open veto window was lost and a refused head was voted on again."""
         try:
-            (self.home / name).write_text(json.dumps(data), encoding="utf-8")
+            fsutil.atomic_write(self.home / name, json.dumps(data).encode("utf-8"))
         except OSError:
             pass
 
