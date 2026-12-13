@@ -1,6 +1,6 @@
 name: tests
 
-# W20: faster CI without losing coverage. Four jobs.
+# W20: faster CI without losing coverage. Five jobs (`quick` is the fast subset, described at its job).
 #   plan   always runs. It first checks that a pull request's base is main (F4b: one PR at a time, tools/pr_base.py), and that an owner-stop pull request has a story and no overclaim (L7, tools/pr_story.py). It reads the diff and decides which test jobs run (python -m tools.ci_plan). A push to main, an
 #          unreadable or empty diff, a changed workflow, filter, map or shard file, and any path it does not know run
 #          everything.
@@ -46,6 +46,9 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       python: ${{ steps.plan.outputs.python }}
       node: ${{ steps.plan.outputs.node }}
+      quick: ${{ steps.plan.outputs.quick }}
+      quick_modules: ${{ steps.plan.outputs.quick_modules }}
+      quick_python: ${{ steps.plan.outputs.quick_python }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -95,6 +98,26 @@ jobs:
           name: report-${{ matrix.python-version }}-${{ matrix.shard }}
           path: reports/
           if-no-files-found: error
+
+  # The fast subset (owner, 2026-12-13): when the shards run everything, this one job runs the test files the change
+  # touches most directly (tools/ci_plan.py, quick_files: at most 180 counted seconds) and stops at the first failure,
+  # so a broken change is known in a few minutes and not after the slowest shard. It replaces nothing: `result` does
+  # not read it and still needs every shard. The names are file names from the map, made by the plan, never free text.
+  quick:
+    name: quick
+    needs: plan
+    if: needs.plan.outputs.quick == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ needs.plan.outputs.quick_python }}
+      - name: Run the tests nearest to the change
+        env:
+          QUICK_MODULES: ${{ needs.plan.outputs.quick_modules }}
+        run: python -m unittest -f $QUICK_MODULES
 
   node:
     name: node

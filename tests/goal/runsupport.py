@@ -105,15 +105,27 @@ class ChildDouble:
     def __init__(self, case, scripts):
         self.case = case
         self.scripts = list(scripts)
+        self.final_scripts = []  # the answers of a final look, in order; empty: the guide's first answer again
+        self.last = {}  # agent -> its last script
         self.calls = []  # (argv, cwd)
         self.procs = []
 
     def spawn(self, argv, cwd, environ):
         self.calls.append((list(argv), str(cwd)))
-        spec = self.scripts.pop(0) if self.scripts else {"steps": []}
+        agent = argv[5]
+        final = environ.get("UMWAYI_FINAL_LOOK") == "1"
+        if final and self.final_scripts:
+            spec = self.final_scripts.pop(0)
+        elif final:
+            # 2026-12-13: the guide's final look at the tester's evidence, after an accept beside the tester. A test
+            # that scripts no answer for it gets the guide's first answer again, so its three scripts mean what they did.
+            spec = self.last.get(agent, {"steps": []})
+        else:
+            spec = self.scripts.pop(0) if self.scripts else {"steps": []}
         if isinstance(spec, list):
             spec = {"steps": spec}
-        agent = argv[5]
+        if not final:
+            self.last[agent] = spec
         run = secrets.token_hex(8)
         if spec.get("ledger", True):
             platform = agents.find(agents.load(self.case.root), agent).platform

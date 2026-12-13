@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from deploy import notify, projects as pj, rootstate, safety, shadow
-from umwayi import logbook
+from umwayi import fsutil, logbook
 
 TOOL = str(Path(__file__).resolve().parent.parent)
 STOP_FLAG = "STOP"
@@ -59,12 +59,15 @@ LANE_ENV = "UMWAYI_LANE"  # umwayi/goalloop.py: "plan" or "build"; the driver of
 MAX_PLAN_TRIES = 3  # how often one driver tries again to approve a plan both judges accepted and that still waits
 REVIEW_WAIT_S = 3600  # the longest the steps after a slice wait for the review lane of that slice
 PLAN_END_AFTER_S = 30  # the plan lane is not asked to end in its first seconds: it must have started up to be asked
-PANEL_LOOK_S = 120     # how often, during a slice, the driver looks whether the panel has something to do
+PANEL_LOOK_S = 60      # how often, during a slice, the driver looks whether the panel has something to do (120 until 2026-12-13)
 MAIN_GOAL_FILE = "main-goal.md"  # the owner's file in the root (deploy/maingoal.py); like a credit reading, it may wait uncommitted
 MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
 SLICE_S = 6 * 3600
 MIN_SLICE_S, MAX_SLICE_S = 60, 23 * 3600
 MAX_RESTARTS = 20
+WATCHDOG_S = 1800      # scan 12 (Q-0378): a loop that moved nothing for this long, with no task running, is started again
+WATCHDOG_LOOK_S = 300  # how often the watchdog looks
+RESTART_WINDOW_S = 3600  # scan 16 (Q-0382): the cap is a rate, as systemd's StartLimitBurst in StartLimitIntervalSec
 TERM_GRACE_S = 30
 WAIT_SECONDS = "60"
 RESTART_MARK = "Start it with: umwayi goal loop"  # the line `goal loop` prints when main moved (umwayi/goal.py)
@@ -77,7 +80,7 @@ KEEP_PAUSE_S, MIN_KEEP_PAUSE_S, MAX_KEEP_PAUSE_S = 600, 60, 3600  # `keep`: the 
 KEEP_STEP_S = 15       # how often the stop flag is looked at during that wait
 MAX_KEEP_FAILS = 6     # rounds in a row that ended on a failed loop before `keep` gives up and says so
 GIVES_UP = ("not_enabled", "deadline_passed")  # only a person changes these: `keep` ends
-ENDED = ("loop_ended", "loop_asked", "loop_failed", "cut", "panel_work")  # how a slice ends when a further one may follow
+ENDED = ("loop_ended", "loop_asked", "loop_failed", "cut", "panel_work", "watchdog")  # how a slice ends when a further one may follow
 MAX_OLD_PLANS = 40  # old plans that were never approved, stopped in one slice
 _GOAL_ID = re.compile(r"(?<![\w-])(G-\d{4,})(?!\d)")
 
@@ -403,6 +406,8 @@ class Driver:
             envs.append(dict(env, **{LANE_ENV: "plan"}))
         kids = [self._start(e) for e in envs]
         codes, why, tick, plan_asked = [], None, 0, False
+        recent = []  # when the loops were started again in this slice (RESTART_WINDOW_S)
+        watch = {}  # the watchdog's memory: the last mark and when it was first seen (`stuck`)
         try:
             while any(k[0].poll() is None for k in kids):
                 self.sleep(1)
@@ -426,6 +431,10 @@ class Driver:
                         why = "slice_end"
                     elif tick % 60 == 0 and self.over_cap():
                         why = "daily_cap"
+                    elif tick % WATCHDOG_LOOK_S == 0 and self.stuck(watch):
+                        why = "watchdog"
+                        self.out(f"Project {self.p.id}: nothing moved for {WATCHDOG_S // 60} minutes and no task is being "
+                                 "built. The loop ends after the work in hand and is started again.")
                     elif lanes and tick % PANEL_LOOK_S == 0 and self.fix_wanted():
                         why = "panel_work"  # a fix try needs the root to itself: the loops end after the work in hand
                         self.out(f"Project {self.p.id}: a fix try after two rejects waits for a free root. The loops end "
@@ -454,11 +463,16 @@ class Driver:
                         self._end(proc)
                     break
                 for i, (proc, tail, reader) in enumerate(kids):  # a loop that asked to be started again
-                    if (why is None and proc.poll() == 3 and any(RESTART_MARK in line for line in tail)
-                            and restarts < MAX_RESTARTS):
+                    if why is None and proc.poll() == 3 and any(RESTART_MARK in line for line in tail):
+                        now = self.mono()
+                        recent[:] = [t for t in recent if now - t < RESTART_WINDOW_S]
+                        if len(recent) >= MAX_RESTARTS:
+                            continue  # too many in the last hour: a later look, after the window moved on, starts it
                         reader.join(5)
                         restarts += 1
-                        self.out(f"Project {self.p.id}: main moved. The loop is started again ({restarts} of {MAX_RESTARTS}).")
+                        recent.append(now)
+                        self.out(f"Project {self.p.id}: main moved. The loop is started again ({len(recent)} of "
+                                 f"{MAX_RESTARTS} in the last hour).")
                         kids[i] = self._start(envs[i])
         finally:
             for proc, _tail, reader in kids:
@@ -522,6 +536,7 @@ class Driver:
     def review_steps(self) -> None:
         """What the panel does, in the order of the steps after a slice. An error changes nothing: it is said."""
         try:
+            self.vote_early()
             self.judge_new()
             self.merge_judged()
             self.vote_waiting()
@@ -552,6 +567,24 @@ class Driver:
                 self._end(proc)
             reader.join(5)
             self._review = None
+
+    def stuck(self, watch: dict) -> bool:
+        """Scan 12 (Q-0378): the driver only reacted to an exit, the stop flag, the cap, the slice end or panel work, so
+        a loop that could move nothing held its slice to the end, up to six hours. As a watchdog (systemd WatchdogSec):
+        True when what a slice can change (`mark`) has not changed for WATCHDOG_S and no task is running. A task that
+        is being built is progress the mark does not show, so it is never cut. A mark that cannot be read is not
+        stuck. The next loop starts fresh: what the old one had given up on in its memory is tried again."""
+        try:
+            now, mark = self.mono(), self.mark()
+            if mark is None or any(state == "running" for _key, state in mark[1]):
+                watch.clear()
+                return False
+            if watch.get("mark") != mark:
+                watch.update(mark=mark, since=now)
+                return False
+            return now - watch["since"] >= WATCHDOG_S
+        except Exception:  # noqa: BLE001
+            return False
 
     def mark(self):
         """What a slice can change, as one value: the goals, each task's state, the plans that wait and the open task
@@ -621,7 +654,7 @@ class Driver:
             kw = {} if run is None else {"run": run}
             maingoal.ask(self.root, guides[0], today, out=lambda line: self.out(f"Project {self.p.id}: {line}"), **kw)
             after = maingoal.key(self.root)  # the rows just added are part of the question that was asked
-            path.write_text(json.dumps({"key": after, "day": today, "asks": asks + 1}), encoding="utf-8")
+            fsutil.atomic_write(path, json.dumps({"key": after, "day": today, "asks": asks + 1}).encode("utf-8"))
             return True
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the main goal could not be asked about.")
@@ -946,8 +979,10 @@ class Driver:
         return done
 
     def _write_json(self, name: str, data: dict) -> None:
+        """Scan 14 (Q-0380): through a temporary file and a rename, so a kill in the middle leaves the old file whole.
+        Written in place, a cut file read as empty: an open veto window was lost and a refused head was voted on again."""
         try:
-            (self.home / name).write_text(json.dumps(data), encoding="utf-8")
+            fsutil.atomic_write(self.home / name, json.dumps(data).encode("utf-8"))
         except OSError:
             pass
 
@@ -971,7 +1006,11 @@ class Driver:
             for (goal, task), number in sorted((state.pulls or {}).items(), key=lambda kv: kv[1]):
                 if (state.tasks or {}).get((goal, task)) != "in review" or not self.seated(gs.builder_of(self.root, goal, task)):
                     continue
-                if shadow.ci_running(str(self.root), number) is not False:
+                running = shadow.ci_running(str(self.root), number)
+                if running is True and shadow.kept_says(self.home / shadow.VOTES, number,
+                                                        panelstep._gh_head(str(self.root), number)) is None:
+                    return True  # to be read while its checks run
+                if running is not False:
                     continue
                 if number not in seen:
                     return True
@@ -1038,7 +1077,10 @@ class Driver:
                 builder = gs.builder_of(self.root, goal, task)
                 if (state.tasks or {}).get((goal, task), "in review") != "in review":
                     continue  # merged or stopped already: nothing to ask
-                if number not in seen or not self.seated(builder) or self.checks_still_run(number, running):
+                if not self.seated(builder):
+                    continue
+                sent_back = self.kept_not_accepted(number)  # read while the checks ran, and not two accepts
+                if not sent_back and (number not in seen or self.checks_still_run(number, running)):
                     continue
                 head = panelstep._gh_head(str(self.root), number)
                 asked, waits = self._merge_asked(), self._merge_waits()
@@ -1053,7 +1095,8 @@ class Driver:
                 else:  # no window open at this head (a window at an older head is dropped: the change is judged again)
                     result = (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel), goal, task,
                                                         shadow_file=file, out=self.out, environ=self.environ, start_fix=True,
-                                                        needed=self.p.panel_after, defer=True, fix_waits=True, **kw)
+                                                        needed=self.p.panel_after, defer=True, fix_waits=True,
+                                                        votes_file=self.home / shadow.VOTES, **kw)
                 word = result[0] if isinstance(result, tuple) and result else None
                 why = result[1] if isinstance(result, tuple) and len(result) > 1 else None
                 if isinstance(why, str) and why.startswith(panelstep.FIX_WAITS) and head is not None:
@@ -1101,6 +1144,46 @@ class Driver:
             self.out(f"Project {self.p.id}: merged pull requests could not be looked for.")
         return done
 
+    def kept_not_accepted(self, number, head_of=None) -> bool:
+        """True when a vote is kept for this pull request at the head it has now and it is not two accepts. Such a pull
+        request does not wait for its checks: green or red, it goes back. No call to GitHub with no kept vote at all."""
+        try:
+            file = self.home / shadow.VOTES
+            if not any(r["pr"] == number for r in shadow._vote_rows(file)):
+                return False
+            from deploy import panelstep
+            head = (head_of or panelstep._gh_head)(str(self.root), number)
+            return shadow.kept_says(file, number, head) in (shadow.panel.FIX, shadow.panel.OWNER)
+        except Exception:  # noqa: BLE001
+            return False
+
+    def vote_early(self, early=None, running=None) -> int:
+        """The owner, 2026-12-13 ("a lot of unneeded waiting"): the judges read the diff, not CI, so they need not wait
+        for it. Each pull request in review whose checks still run, and that has no vote kept at its head, is read now
+        (`shadow.judge_early`), at most MAX_JUDGED in one call. The vote is kept: when the checks have ended the shadow
+        step and the merge step read it and ask no judge again. Two accepts change nothing here, since a merge still
+        needs the checks green at the same head. A vote that is not two accepts is acted on by the merge step in this
+        same pass (`kept_not_accepted`), so a fix try starts some twenty minutes sooner and CI is not waited for on a
+        head that is about to be replaced. Returns how many were read."""
+        if len(getattr(self.p, "panel", ())) < shadow.panel.MIN_PANEL or self.stop_asked() or self.over_cap() or not self.panel_ok():
+            return 0
+        done = 0
+        try:
+            from umwayi import goalstate as gs
+            pulls = rootstate.read(self.root, self.today()).pulls  # the pull requests of the tasks in review
+            for (goal, task), number in sorted((pulls or {}).items(), key=lambda kv: kv[1]):
+                if done >= MAX_JUDGED:
+                    continue
+                builder = gs.builder_of(self.root, goal, task)
+                if not self.seated(builder) or (running or shadow.ci_running)(str(self.root), number) is not True:
+                    continue  # the checks have ended (or cannot be read): the usual steps take it
+                if (early or shadow.judge_early)(str(self.root), number, builder, list(self.p.panel),
+                                                 self.home / shadow.VOTES, out=self.out) is not None:
+                    done += 1
+        except Exception:  # noqa: BLE001  an early read is a saving of time: it never ends a slice badly
+            self.out(f"Project {self.p.id}: a pull request could not be read while its checks run.")
+        return done
+
     def judge_new(self, judge=None, running=None) -> int:
         """Shadow mode by itself: when the project names a panel, each pull request that umwayi opened and that has no row
         yet is judged by the two agents that did not build it, at most MAX_JUDGED after a slice. Nothing is merged, and a
@@ -1123,7 +1206,7 @@ class Driver:
                     continue
                 kw = {} if self.post is None else {"post": self.post}
                 (judge or shadow.judge)(str(self.root), number, builder, list(self.p.panel), file, out=self.out,
-                                        environ=self.environ, **kw)
+                                        environ=self.environ, votes_file=self.home / shadow.VOTES, **kw)
                 done += 1
         except Exception:  # noqa: BLE001  shadow mode is a measurement: it never ends a slice badly
             self.out(f"Project {self.p.id}: shadow mode could not judge a pull request.")

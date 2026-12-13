@@ -139,10 +139,56 @@ class BlockedFixTests(RejectCase):
         self.assertEqual((out.state, out.reason), ("needs owner", gf.CAP_CAUSE))
         self.assertEqual(self.tries(goal), [(1, "failed"), (2, "failed"), (3, "failed")])
 
-    def test_a_blocked_fix_builder_of_a_failed_task_still_asks_the_owner(self):
+    def test_a_blocked_fix_builder_of_a_failed_task_is_a_failed_try_and_the_owner_is_not_asked(self):
+        # Q-0366: it was `needs owner (ask)`, which stopped a hands-off run until the owner answered
         goal = self.failed_task()
         out = self.blocked_try(goal)
-        self.assertEqual((out.state, out.reason, out.word), ("needs owner", "ask", "tool_blocked_by_rule"))
+        self.assertEqual((out.state, out.word), ("failed", "tool_blocked_by_rule"))
+        self.assertEqual(self.record(goal)["state"], "failed")
+        self.assertEqual(self.tries(goal)[-1][1], "failed")
+
+    def test_the_third_blocked_try_of_a_failed_task_needs_the_owner_with_the_fix_cap(self):
+        goal = self.failed_task()
+        outs = [self.blocked_try(goal) for _ in range(gf.MAX_TRIES)]
+        self.assertEqual([o.state for o in outs[:-1]], ["failed"] * (gf.MAX_TRIES - 1))
+        self.assertEqual((outs[-1].state, outs[-1].reason), ("needs owner", gf.CAP_CAUSE))
+
+
+class AnsweredHolderTests(RejectCase):
+    """The owner, 2026-12-13 (G-0179 T-02): a task the owner answered with yes is `queued`. With work on its branch it
+    is worked on by a fix try there; a build from the start would find its own branch in the way."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "rules.yaml").write_text(RULES, encoding="utf-8")
+
+    def answered(self):
+        goal = self.failed_task()
+        with mock.patch.object(gr, "BLOCKED_CAUSE", "not this one"):  # as it was before Q-0366: the try asks the owner
+            out = self.fix(goal, [{"steps": [{"hook": DELETE, "exit_if_blocked": 2}], "spend": 1}], ci_head=None)
+        self.assertEqual((out.state, out.reason), ("needs owner", "ask"))
+        gs.change_state(self.root, goal, T1, "queued", "answered", when=self.when, now=self.clock())
+        return goal
+
+    def test_a_fix_try_starts_on_an_answered_task_that_has_work_on_its_branch_and_can_pass(self):
+        goal = self.answered()
+        self.assertTrue(gf.holds_work(self.record(goal)))
+        out = self.passing_try(goal, 2)
+        self.assertEqual(out.state, "in review")
+        self.assertEqual(self.tries(goal)[-1][1], "passed")
+
+    def test_a_blocked_try_of_an_answered_task_is_a_failed_try_and_does_not_ask_again(self):
+        goal = self.answered()
+        out = self.fix(goal, [{"steps": [{"hook": DELETE, "exit_if_blocked": 2}], "spend": 1}], ci_head=None)
+        self.assertEqual((out.state, out.word), ("failed", "tool_blocked_by_rule"))
+
+    def test_a_queued_task_with_no_work_gets_no_fix_try(self):
+        goal = self.approved(n=1)
+        self.assertFalse(gf.holds_work(self.record(goal)))
+        with self.assertRaises(ValueError):
+            gf.read_fix(self.root, goal, T1)
+        self.assertFalse(gf.holds_work({"state": "queued", "reason": "approved", "branch": "umwayi/g-0001-t-01", "tip": "a" * 40}))
+        self.assertFalse(gf.holds_work({"state": "queued", "reason": "answered", "branch": "", "tip": ""}))
 
 
 NEW_TEST = "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_it(self):\n        self.assertTrue(True)\n"

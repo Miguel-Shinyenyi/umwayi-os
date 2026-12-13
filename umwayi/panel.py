@@ -41,6 +41,28 @@ CODES = ("tests_missing", "tests_fail", "scope", "wrong_behaviour", "unsafe", "d
 CLASSES = ("docs", "tests", "code")
 VOTE_CLASSES = CLASSES + ("plan", "answer")  # shadow rows are also kept for the votes on a plan and on an answer
 ANSWER_REASONS = ("busy", "stale")  # the reasons of a task that needs the owner which the panel may answer: a retry
+# Q-0317 (the owner's yes, 2026-12-13): the panel may also answer a task that waits with the reason `ask` because a rule
+# said No to a command that only reads. The answer starts the task again and nothing else: the rule still says No, and
+# rules.yaml stays the owner's. It is given once for a task; a second such wait goes to the owner. Only the fixed words
+# of the block are read (`goalstate.block_words`): the action type, and for a shell call the first word of its command.
+READ_TYPES = ("tool_read_file", "tool_grep_search", "tool_read", "tool_glob", "tool_grep")
+SHELL_TYPES = ("tool_bash", "tool_powershell", "tool_execute_bash", "tool_execute_pwsh", "tool_shell")
+READ_COMMANDS = ("ls", "cat", "head", "tail", "grep", "rg", "wc", "pwd", "stat", "file", "which", "tree", "diff", "cmp")
+
+
+def read_only_block(blocked) -> bool:
+    """True for the fixed words of a block where a rule said No to a read: a read tool, or a shell call whose command
+    word is one of READ_COMMANDS. Anything else, and anything that is not those words, is False."""
+    if not isinstance(blocked, dict) or blocked.get("answer") != "No":
+        return False
+    kind = blocked.get("type")
+    return kind in READ_TYPES or (kind in SHELL_TYPES and blocked.get("command") in READ_COMMANDS)
+
+
+def may_answer(reason, blocked=None, earlier=0) -> bool:
+    """May the panel answer a task that needs the owner? A retry (busy, stale) as before; and, once for a task, an
+    `ask` whose block is `read_only_block`. `earlier`: how many votes on an answer this task already had."""
+    return reason in ANSWER_REASONS or (reason == "ask" and earlier == 0 and read_only_block(blocked))
 # The helpers that may sit on a panel. A panel is the agents the owner names: of two or more of these helpers (the owner,
 # 2026-12-12: "switch the panel number dynamically, in case later on I add other helpers, it is easy to add and remove
 # helpers from the panel list"). To let a new helper sit, add its platform word here; to seat or unseat one, change the

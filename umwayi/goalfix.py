@@ -29,6 +29,17 @@ from umwayi import fsutil, goallog, goalpacket as gp, goalstate as gs
 
 MAX_TRIES = 3
 FIX_STATES = ("failed", "needs owner", "in review")
+HELD_STATE = ("queued", "answered")
+
+
+def holds_work(record) -> bool:
+    """The owner, 2026-12-13 (G-0179 T-02): a task the owner answered with yes is `queued`, and when it already has a
+    branch with work on it, it is worked on there by a fix try. A build from the start would find its own branch in the
+    way. True for such a task: queued by an answer, with a branch and a tip in its record."""
+    if not isinstance(record, dict) or (record.get("state"), record.get("reason")) != HELD_STATE:
+        return False
+    branch, tip = record.get("branch"), record.get("tip")
+    return bool(isinstance(branch, str) and _BRANCH.fullmatch(branch) and isinstance(tip, str) and _TIP.fullmatch(tip))
 FIX_VERDICTS = ("fail", "unclear")
 FIX_TRY_KIND = "fix_try"
 FIX_TRY_RESULTS = ("failed", "passed")
@@ -177,7 +188,7 @@ def fix_packet(goal, record, events=(), try_n=COUNTED):
     if not isinstance(record, dict):
         raise ValueError("record")
     state, reason = record.get("state"), record.get("reason")
-    if state not in FIX_STATES:
+    if state not in FIX_STATES and not holds_work(record):
         raise ValueError("state")
     if reason not in gp.REASONS[state]:
         raise ValueError("reason")
