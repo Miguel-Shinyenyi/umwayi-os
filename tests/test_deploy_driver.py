@@ -326,6 +326,21 @@ class ShadowTests(Case):
                     {"status": "COMPLETED", "conclusion": "CANCELLED"}, {}, "x"):
             self.assertFalse(sh.checks_green([run_ok, bad]), bad)
         self.assertFalse(sh.checks_green([]))
+        # Pull request 385, 2026-12-13: a draft's test jobs are skipped, which read as green and as not running, so the
+        # panel voted before one test had run. Skipped jobs alone are CI that is still to come.
+        skipped = {"workflowName": "tests", "name": "result", "status": "COMPLETED", "conclusion": "SKIPPED"}
+        ran = {"workflowName": "tests", "name": "plan", "status": "COMPLETED", "conclusion": "SUCCESS"}
+        preview = {"workflowName": "", "name": "Preview Comments", "status": "COMPLETED", "conclusion": "SUCCESS"}
+        deploy_ok = {"context": "preview", "state": "SUCCESS"}  # a commit status as GitHub lists it: no status, no conclusion
+        draft_list = [skipped, dict(skipped, name="plan"), deploy_ok, preview]
+        self.assertTrue(sh.checks_not_started(draft_list))
+        self.assertFalse(sh.checks_green(draft_list))
+        self.assertFalse(sh.checks_running(draft_list))  # nothing runs, and still it is not judged: ci_running says so
+        after = draft_list + [ran, dict(ran, name="result")]  # the real run ended; the draft's skipped jobs stay in the list
+        self.assertFalse(sh.checks_not_started(after))
+        self.assertTrue(sh.checks_green(after))
+        self.assertFalse(sh.checks_not_started([deploy_ok, preview]))  # no workflow job at all: not held back here
+        self.assertFalse(sh.checks_not_started([]))
         project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True)
         self.ci_runs = {7}
         self.assertEqual(self.run_shadow(project), 1)

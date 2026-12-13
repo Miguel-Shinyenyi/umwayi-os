@@ -278,6 +278,30 @@ class ShadowTests(unittest.TestCase):
             for n in range(20):
                 self.assertNotIn("muse-a", shadow.judges_for("opencode", names, f"{n:02x}" * 16, "k", root=self.tmp.name).judges)
 
+    def test_ci_that_is_still_to_come_counts_as_running_so_a_draft_is_never_judged(self):
+        """Pull request 385, 2026-12-13: the panel voted on a draft before one test had run, because the skipped jobs
+        of a draft read as ended and as green."""
+        from unittest import mock
+        skipped = {"workflowName": "tests", "name": "result", "status": "COMPLETED", "conclusion": "SKIPPED"}
+        ran = {"workflowName": "tests", "name": "result", "status": "COMPLETED", "conclusion": "SUCCESS"}
+        deploy_ok = {"context": "preview", "state": "SUCCESS"}
+        draft_list, after = [skipped, deploy_ok], [skipped, deploy_ok, ran]
+        for answer, want in (({"isDraft": True, "statusCheckRollup": after}, True),
+                             ({"isDraft": False, "statusCheckRollup": draft_list}, True),
+                             ({"isDraft": False, "statusCheckRollup": after}, False),
+                             ({"isDraft": False, "statusCheckRollup": after + [{"workflowName": "tests", "status": "IN_PROGRESS"}]}, True)):
+            done = mock.Mock(returncode=0, stdout=json.dumps(answer))
+            with mock.patch.object(shadow.subprocess, "run", return_value=done):
+                self.assertIs(shadow.ci_running(".", 7), want, answer)
+        with mock.patch.object(shadow.subprocess, "run", return_value=mock.Mock(returncode=1, stdout="")):
+            self.assertIsNone(shadow.ci_running(".", 7))
+        # the facts of a draft are never green, whatever its list says
+        facts = {"files": [{"path": "docs/a.md"}], "mergeable": "MERGEABLE", "statusCheckRollup": after, "isDraft": True}
+        for draft, green in ((True, False), (False, True)):
+            out = mock.Mock(returncode=0, stdout=json.dumps(dict(facts, isDraft=draft)))
+            with mock.patch.object(shadow.subprocess, "run", return_value=out):
+                self.assertIs(shadow._gh(".", 7)["ci_green"], green)
+
     def test_the_command_line_takes_two_to_six_names_after_panel(self):
         self.assertEqual(shadow.names_after(["--builder", "x", "--panel", "a", "b", "c", "d", "--file", "f"]), ["a", "b", "c", "d"])
         self.assertEqual(shadow.names_after(["--panel", "a", "b", "c"]), ["a", "b", "c"])
