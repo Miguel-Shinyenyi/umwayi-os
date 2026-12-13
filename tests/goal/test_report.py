@@ -36,8 +36,9 @@ class ReportTests(cs.CmdCase):
         path, text = self.report(goal)
         self.assertEqual(text, "\n".join(self.out) + "\n")  # what is printed is what is written
         self.assertEqual(stat.S_IMODE(os.lstat(path).st_mode), 0o600)
+        # 2026-12-13: 13, it was 12. The guide's final look at the tester's evidence is one more run of 1 UU.
         for want in ("## T-01: in review (checked)", "- Runs: builder claude-build (cap 30 UU), tester kiro-test",
-                     "check claude-guide", "- Spent: 12 of 30 UU", "- Files changed: 2",  # G-0099: counted from the branch, with no worktree
+                     "check claude-guide", "- Spent: 13 of 30 UU", "- Files changed: 2",  # G-0099: counted from the branch, with no worktree
 "- The tester's verdicts: 1 pass", "- The guide's word: accept",
                      "- Waiting for your merge: T-01 (branch umwayi/g-0001-t-01", "- Needs you: nothing",
                      cs.GOAL_TEXT, "Check 1: Check number 1 of the piece can be answered pass or fail."):

@@ -158,7 +158,8 @@ class SupervisorTests(cs.CmdCase):
 
         with mock.patch.object(rs.ChildDouble, "spawn", record):
             self.assertEqual(self.call("run", goal, scripts=scripts), 0, self.err)
-        self.assertEqual((len(seen), len(set(seen)), None in seen), (3, 3, False))
+        # 2026-12-13: one more run than before, the guide's final look at the tester's evidence (the owner's word).
+        self.assertEqual((len(seen), len(set(seen)), None in seen), (4, 4, False))
 
 
 if __name__ == "__main__":
