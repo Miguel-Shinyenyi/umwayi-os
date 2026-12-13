@@ -640,6 +640,7 @@ def _retry_failed(ctx, goal, st):
                     # again after a wait that doubles (2, 4, 8 ... passes), at most RETRY_BUSY_MAX times.
                     n = (busy[1] if busy else 0) + 1
                     if n <= RETRY_BUSY_MAX:
+                        gr.want_run(ctx.root)  # scan 5: the running tasks end and no new one starts before this try
                         st.held.discard(key)
                         st.busy[key] = (st.passes + 2 ** n, n)
                         st.idle = True
@@ -1160,6 +1161,7 @@ def _pass(ctx, goal, st):
         # (only that: a root with a changed file does not clear by itself, and is said as before), and it is behind origin. A start now is refused as stale, and that was `needs owner`: a wait for the owner for
         # something that clears by itself. The task stays queued and the next pass looks again.
         st.idle = True
+        gr.want_run(ctx.root)  # no new task run starts beside the running ones, so the update gets its turn
         st.note(ctx, f"Loop: main is behind origin/main and could not be updated now, so goal {picked_goal} task {task} "
                      "does not start in this pass. It stays queued.")
         return None

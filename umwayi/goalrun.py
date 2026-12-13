@@ -120,8 +120,55 @@ def run_lock(root, shared=False):
     G-0256 (L-03), readers and writers: `supervise` takes it `shared`, and the lock of its one task alone (`goalstate.task_lock`),
     so two task runs of different tasks go at once. Whoever needs the root to itself takes it alone, as before: a fix try, a
     repair, the update of `main`, and every probe that asks whether any run is going (`run_free`)."""
-    with _file_lock(root, RUN_LOCK_REL, "run lock", "another umwayi goal run holds the run lock", shared):
+    if shared and run_wanted(root):
+        raise gs.GoalLockBusy("a step that needs the root to itself (the update of main, a fix try or a repair) waits for "
+                              f"the running tasks to end, so no new task run starts ({RUN_WANT_REL}). Nothing was done.")
+    cm = _file_lock(root, RUN_LOCK_REL, "run lock", "another umwayi goal run holds the run lock", shared)
+    cm.__enter__()
+    try:
+        if not shared:
+            _unwant_run(root)
         yield
+    finally:
+        cm.__exit__(None, None, None)
+
+
+# Scan 5 (Q-0371): the task runs take the run lock shared, and the steps that need the root to itself (the update of
+# `main`, a fix try, a repair) try once and lose while any task runs. With two or more loops a task was always running,
+# so those steps could wait for ever: main was not updated and a failed task got no fix try. As a readers and writers
+# lock that prefers the writer: a step that lost and has real work says so in a small file (`want_run`: the loop, when
+# main is behind origin, and when a fix retry met the busy lock), and while that file is fresh no NEW task run
+# takes the lock. The running ones end, and the step gets its turn at its next try. The file names the process that
+# wants, which is not held back by its own wish, and it is too old to count after RUN_WANT_S, so a wish nobody comes
+# back for holds nothing.
+RUN_WANT_REL = ".umwayi/goal.run.want"
+RUN_WANT_S = 90
+
+
+def want_run(root):
+    try:
+        fsutil.atomic_write(Path(root) / RUN_WANT_REL, str(os.getpid()).encode("ascii"), mode=0o600)
+    except OSError:
+        pass
+
+
+def _unwant_run(root):
+    try:
+        os.unlink(Path(root) / RUN_WANT_REL)
+    except OSError:
+        pass
+
+
+def run_wanted(root, now=None) -> bool:
+    """True while another process waits for the run lock alone (`RUN_WANT_REL` is fresh and names another process)."""
+    path = Path(root) / RUN_WANT_REL
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode) or (time.time() if now is None else now) - st.st_mtime > RUN_WANT_S:
+            return False
+        return path.read_text(encoding="ascii").strip() != str(os.getpid())
+    except (OSError, ValueError):
+        return False
 
 
 @contextmanager
