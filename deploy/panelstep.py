@@ -539,6 +539,25 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
     return "owner"
 
 
+def approve_voted(root, goal: str, *, shadow_file, out=print, approve=_approve_as_before, needed=panel.SHADOW_NEEDED,
+                  builders=(), testers=()) -> str:
+    """A plan both judges accepted and that was not approved then (a write that failed, a lock that was held): the
+    approval is tried again with no new vote. The same gates as in `plan`: the never list, the matching shadow rows and
+    the owner's Yes rule, which `goal approve` asks itself. `approved`, or `approve` when it still waits."""
+    try:
+        never = panel.never_delegated(_plan_files(root, goal))
+    except (UmwayiError, OSError, KeyError, TypeError):
+        never = "path_unclear"
+    if never or not panel.may_turn_on(panel.settled(shadow.read_rows(shadow_file)), "plan", needed)[0]:
+        return "approve"
+    if approve(root, goal, out, **({"builders": tuple(builders)} if builders else {}),
+               **({"testers": tuple(testers)} if testers else {})):
+        out(f"Panel: the plan of goal {goal}, which both judges accepted before, is approved now with the roles and "
+            "budget of the last approved goal. No new vote was taken.")
+        return "approved"
+    return "approve"
+
+
 def _answer_for(root, goal: str, task: str, word: str, out) -> bool:
     """`goal answer` with no terminal, as the panel. The command asks the rules itself (`panel_answer`)."""
     from umwayi import goal as gl
