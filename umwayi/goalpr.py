@@ -298,28 +298,9 @@ def memo_end():
 _GOAL_HEAD = re.compile(r"umwayi/(g-[0-9]{4})(?:-t-[0-9]{2})?")
 
 
-OPEN_LIMIT_FILE = (".umwayi", "open_pull_requests")  # the owner's own number for this root; it is not in git
-
-
-def local_open_limit(root):
-    """The number in the root's own file `.umwayi/open_pull_requests` (1 to 4), or None. The owner, 2026-12-13: the
-    number must be easy to change. The file is read at every ask, so a change needs no pull request and no restart.
-    A file that is missing, cannot be read or holds anything else is None, and `umwayi.json` decides."""
-    try:
-        with open(os.path.join(root, *OPEN_LIMIT_FILE), encoding="utf-8") as f:
-            text = f.read(16).strip()
-    except (OSError, UnicodeDecodeError, TypeError, ValueError):
-        return None
-    return int(text) if text in ("1", "2", "3", "4") else None
-
-
 def open_limit(root) -> int:
-    """How many pull requests of umwayi may be open at once: the root's own file first, then `umwayi.json`. A config
-    that cannot be read is 1: the old rule."""
+    """How many pull requests of umwayi may be open at once. A config that cannot be read is 1: the old rule."""
     from umwayi import config
-    local = local_open_limit(root)
-    if local is not None:
-        return local
     try:
         n = config.load_config(root).open_pull_requests
     except UmwayiError:

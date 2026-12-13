@@ -213,7 +213,7 @@ The owner decided this on 2026-12-13. Before, the guide's check started after th
 
 The rule of 2026-12-08 was one pull request of umwayi at a time. A pull request the panel would not merge then held every goal. The owner asked for more on 2026-12-13. A merge queue holds several entries, each against main, and an entry that fails holds back only itself.
 
-- **The setting.** `"open_pull_requests": N` in `umwayi.json`, 1 to 4. Without it the number is 1 and nothing changes. This repo says 1 again (the owner, 2026-12-13). A root's own file `.umwayi/open_pull_requests` holding one number, 1 to 4, wins over `umwayi.json` for that root (`goalpr.local_open_limit`): `echo 2 > .umwayi/open_pull_requests`. It is not in git and is read at every ask, so a change needs no pull request and no restart. Delete the file to go back to `umwayi.json`. Anything else in it is not taken.
+- **The setting.** `"open_pull_requests": N` in `umwayi.json`, 1 to 4. Without it the number is 1 and nothing changes.
 - **One for a goal.** A goal with an open pull request publishes no second one: its tasks are stacked, the first goes first. A pull request whose head names no goal counts for every goal (`goalpr.slot`, `goalpr.goal_of_head`).
 - **Publishing.** `goal publish`, `goal sync` and the loop's publish step open a pull request for another goal while fewer than N are open.
 - **The repair steps take turns.** The conflict step, the CI step and the ready step look at one pull request in a pass. With several open, each pass takes the next one by number (`goalci.one_of`). A start is held back by the first pull request that conflicts or has a failed run, and under `loop all` only for its goal.

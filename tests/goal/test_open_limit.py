@@ -214,67 +214,13 @@ class MemoTests(RootCase):
         self.assertIsNone(goalpr._MEMO)
 
 
-class LocalFileTests(RootCase):
-    """The owner, 2026-12-13: the number must be easy to change. The root's own file `.umwayi/open_pull_requests`
-    wins over umwayi.json and is read at every ask."""
-
-    def local(self, text):
-        (self.root / ".umwayi").mkdir(exist_ok=True)
-        (self.root / ".umwayi" / "open_pull_requests").write_text(text, encoding="utf-8")
-
-    def test_without_the_file_umwayi_json_decides(self):
-        self.limit(3)
-        self.assertEqual((goalpr.local_open_limit(self.root), goalpr.open_limit(self.root)), (None, 3))
-
-    def test_the_file_wins_over_umwayi_json_in_both_directions(self):
-        self.limit(3)
-        self.local("1\n")
-        self.assertEqual(goalpr.open_limit(self.root), 1)
-        self.limit(None)
-        self.local("2")
-        self.assertEqual(goalpr.open_limit(self.root), 2)
-
-    def test_a_change_of_the_file_is_read_at_the_next_ask(self):
-        self.limit(1)
-        seen = []
-        for text in ("2", "4", "1"):
-            self.local(text)
-            seen.append(goalpr.open_limit(self.root))
-        (self.root / ".umwayi" / "open_pull_requests").unlink()
-        self.assertEqual((seen, goalpr.open_limit(self.root)), ([2, 4, 1], 1))
-
-    def test_anything_but_one_to_four_is_not_taken_and_umwayi_json_decides(self):
-        self.limit(2)
-        for text in ("0", "5", "-1", "2.0", "two", "", "22", "1 2", "0x2", "9" * 40):
-            self.local(text)
-            self.assertEqual((goalpr.local_open_limit(self.root), goalpr.open_limit(self.root)), (None, 2), text)
-
-    def test_a_file_that_cannot_be_read_as_text_or_is_a_folder_is_not_taken(self):
-        self.limit(2)
-        (self.root / ".umwayi").mkdir()
-        (self.root / ".umwayi" / "open_pull_requests").write_bytes(b"\xff\xfe2")
-        self.assertEqual(goalpr.open_limit(self.root), 2)
-        (self.root / ".umwayi" / "open_pull_requests").unlink()
-        (self.root / ".umwayi" / "open_pull_requests").mkdir()
-        self.assertEqual(goalpr.open_limit(self.root), 2)
-
-    def test_the_file_reaches_the_slot_of_a_publish(self):
-        self.limit(1)
-        other = rows((7, "umwayi/g-0002-t-01"))
-        self.assertEqual(self.slot(other, "G-0001"), (False, 7, "limit"))
-        self.local("2")
-        self.assertEqual(self.slot(other, "G-0001"), (True, None, None))
-        self.local("1")
-        self.assertEqual((self.slot(other, "G-0001"), goalpr.slot_words(self.root)),
-                         ((False, 7, "limit"), "umwayi-os opens one pull request at a time"))
-
-
 class RepoSettingTests(unittest.TestCase):
-    def test_this_repos_own_setting_is_one(self):
-        """The owner, 2026-12-13, later that day: back to one pull request at a time. This reads umwayi.json alone;
-        a root's own file `.umwayi/open_pull_requests` changes the number for that root without a pull request."""
+    def test_this_repos_own_setting_is_two(self):
+        """The owner, 2026-12-13: umwayi builds itself with two pull requests open at once. To change the number,
+        change `umwayi.json` and this line together."""
         from pathlib import Path
-        self.assertEqual(config.load_config(Path(__file__).resolve().parents[2]).open_pull_requests, 1)
+        from umwayi import goalpr
+        self.assertEqual(goalpr.open_limit(Path(__file__).resolve().parents[2]), 2)
 
 
 if __name__ == "__main__":
