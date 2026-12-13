@@ -74,7 +74,8 @@ task halts only its own goal: nothing more of that goal starts and the others go
 only its own goal too (the owner, 2026-12-13: one task that waited for an answer kept three approved tasks of another
 goal idle for hours); the line says which goal waits and that the others go on. Records that cannot be read still hold
 every start. The loop ends with 2 when only halted goals remain and with 0 when every task is merged (also when
-there is no approved goal that is not stopped).
+there is no approved goal that is not stopped). In the build lane, only halted goals is exit 0: the plan lane plans the next
+work (Q-0322).
 """
 
 from __future__ import annotations
@@ -784,8 +785,11 @@ def _wants_plan(ctx, goal):
     if _halt(ctx, goal):
         return None
     quiet = dataclasses.replace(ctx, out=lambda line: None)  # the pass says its own lines about halted goals
-    end = _end_all(quiet, _State())[0] if goal == ALL else _end(ctx, goal)
-    if end and end[0] != OK:
+    end, halted = _end_all(quiet, _State()) if goal == ALL else (_end(ctx, goal), set())
+    # Q-0322 (the third run with lanes, 2026-12-13): one goal with a stopped task was the only approved goal left, so
+    # no plan was wanted, nothing was built, and the driver's rounds ended as failed. A halted goal needs a person; it
+    # does not keep the next piece of work from being planned. Records that cannot be read still hold (no goal named).
+    if end and end[0] != OK and not (goal == ALL and halted):
         return None
     if _gate(ctx):
         _own, waiting, unreadable = _gate_all(ctx) if goal == ALL else ([], set(), False)
@@ -882,6 +886,10 @@ def _is_covered(ctx, goal):
 def _may_start(ctx, goal, st):
     """Steps 5 and 6: (True, None, halted goals), or (False, what the pass returns, None) when nothing may start."""
     end, halted = _end_all(ctx, st) if goal == ALL else (_end(ctx, goal), set())
+    if end and end[0] != OK and halted and goal == ALL and lane() == BUILD_LANE:
+        # Q-0322: for the build lane this is "nothing to build now", not a failed loop: the plan lane plans the next work
+        end = (OK, f"Only halted goals remain ({', '.join(sorted(halted))}). The build lane has nothing to build and "
+                   "ends. The plan lane plans the next work.")
     if end:
         if end[0] == OK:
             _keep_ready(ctx, goal, st)  # every task is merged: the last chance of this run to have a plan waiting
