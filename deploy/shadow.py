@@ -412,7 +412,8 @@ def report(file=RESULTS, needed: int = panel.SHADOW_NEEDED) -> list:
         lines.append("Newest votes:")
     for key, r in last:
         said = said_line(r)
-        lines.append(f"  {key} ({r.get('class')}): {r.get('panel')}" + (f" [{said}]" if said else " [what each judge said was not kept]"))
+        turn = f" round {r.get('round')}" if r.get("round") in (1, 2) else ""
+        lines.append(f"  {key} ({r.get('class')}): {r.get('panel')}{turn}" + (f" [{said}]" if said else " [what each judge said was not kept]"))
     return lines
 
 
