@@ -71,8 +71,23 @@ def judge_prompt(number: int, nonce: str, others=None, diff: str | None = None) 
     return "\n".join(lines)
 
 
+# The review lane (the owner, 2026-12-13): the driver of a project with `lanes` sets this, and a judge is then started
+# with a run id of its own. A helper with a run id takes the run lock shared and the lock of its own folder alone
+# (umwayi/agents.py, step 4), so a judge, who only reads, runs while a task is being built. Without it a judge needs the
+# run lock alone and is refused for as long as a build goes.
+BESIDE = False
+
+
+def judge_argv(root: str, agent: str, beside=None) -> list:
+    """The command of one judge run. Pure but for the fresh run id of a judge that runs beside a build."""
+    argv = [sys.executable, "-m", "umwayi", "--root", root, "agent", "run", agent, "-"]
+    if BESIDE if beside is None else beside:
+        argv += ["--run-id", secrets.token_hex(8)]
+    return argv
+
+
 def _agent_run(root: str, agent: str, prompt: str) -> str:
-    p = subprocess.run([sys.executable, "-m", "umwayi", "--root", root, "agent", "run", agent, "-"], input=prompt, text=True,
+    p = subprocess.run(judge_argv(root, agent), input=prompt, text=True,
                        capture_output=True, cwd=TOOL, timeout=JUDGE_TIMEOUT_S, check=False,
                        env={**os.environ, "PYTHONPATH": TOOL})
     from umwayi import muse  # a Muse run prints an event stream: its answer is inside the last event, not on a line
@@ -86,7 +101,7 @@ def _agent_run(root: str, agent: str, prompt: str) -> str:
 
 def _gh(root: str, number: int) -> dict | None:
     """The pull request's facts, read only: changed files, merged or not, mergeable, checks."""
-    p = subprocess.run(["gh", "pr", "view", str(number), "--json", "files,state,mergedAt,mergeable,statusCheckRollup"],
+    p = subprocess.run(["gh", "pr", "view", str(number), "--json", "files,state,mergedAt,mergeable,statusCheckRollup,isDraft"],
                        cwd=root, capture_output=True, text=True, timeout=120, check=False)
     if p.returncode != 0:
         return None
@@ -99,7 +114,7 @@ def _gh(root: str, number: int) -> dict | None:
                           timeout=120, check=False)
     return {"paths": [f.get("path") for f in d.get("files") or []], "merged": bool(d.get("mergedAt")),
             "mergeable": d.get("mergeable") == "MERGEABLE" or bool(d.get("mergedAt")),
-            "ci_green": checks_green(checks),
+            "ci_green": checks_green(checks) and d.get("isDraft") is not True,  # the tests of a draft have not run
             "diff": diff.stdout if diff.returncode == 0 and diff.stdout.strip() else None}
 
 
@@ -109,16 +124,22 @@ _RUNNING = ("QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED", "EXPECTE
 def ci_running(root: str, number: int) -> bool | None:
     """True while a check of the pull request still runs or waits, False when every check has ended (or there is none),
     None when GitHub could not be asked. Read only, one call. CI takes many minutes: the driver asks this before it
-    spends helper runs on a pull request, so a run in progress is waited for in the background and never judged early."""
-    p = subprocess.run(["gh", "pr", "view", str(number), "--json", "statusCheckRollup"], cwd=root, capture_output=True,
+    spends helper runs on a pull request, so a run in progress is waited for in the background and never judged early.
+
+    CI that is still to come counts as running too (pull request 385, 2026-12-13: the panel voted on a draft, five
+    minutes after it was opened and before one test had run). A draft starts no test job, and for a moment after it is
+    marked ready the list still holds only the skipped jobs of the draft: both are waited for, like a run in progress."""
+    p = subprocess.run(["gh", "pr", "view", str(number), "--json", "statusCheckRollup,isDraft"], cwd=root, capture_output=True,
                        text=True, timeout=120, check=False)
     if p.returncode != 0:
         return None
     try:
-        checks = json.loads(p.stdout).get("statusCheckRollup") or []
+        d = json.loads(p.stdout)
+        checks = d.get("statusCheckRollup") or []
+        draft = d.get("isDraft") is True
     except (ValueError, AttributeError):
         return None
-    return checks_running(checks)
+    return draft or checks_running(checks) or checks_not_started(checks)
 
 
 _GOOD = ("SUCCESS", "SKIPPED", "NEUTRAL")
@@ -128,9 +149,10 @@ def checks_green(checks) -> bool:
     """Pure: whether every check of GitHub's list ended well, and there is at least one. GitHub lists two kinds: a check
     run has a `conclusion`; a commit status (a deploy preview, for one) has no conclusion at all and a `state`. Before
     2026-12-12 only the conclusion was read, so a pull request with one commit status was never green and the panel
-    could never merge it (pull request 375: every check passed, `ci_green` was False). Anything else is not green:
+    could never merge it (pull request 375: every check passed, `ci_green` was False). A list whose workflow jobs were
+    all skipped is not green: no test ran (`checks_not_started`). Anything else is not green:
     a check that failed, was cancelled, still runs, or has neither word."""
-    if not checks:
+    if not checks or checks_not_started(checks):
         return False
     for c in checks:
         if not isinstance(c, dict):
@@ -139,6 +161,16 @@ def checks_green(checks) -> bool:
         if word not in _GOOD:
             return False
     return True
+
+
+def checks_not_started(checks) -> bool:
+    """Pure: True when the list holds jobs of a workflow and every one of them was skipped, so no test has run yet. That
+    is a draft (its jobs are skipped by the workflow's own condition) or the moment after it was marked ready. A skipped
+    job next to one of the same workflow that ran is fine: the plan step of CI skips what a change does not need, and
+    the skipped jobs of the draft stay in the list beside the real ones. A list with no workflow job (commit statuses,
+    a check of another app) is not held back here."""
+    jobs = [c for c in checks or () if isinstance(c, dict) and c.get("workflowName")]
+    return bool(jobs) and all(c.get("conclusion") == "SKIPPED" for c in jobs)
 
 
 def checks_running(checks) -> bool:

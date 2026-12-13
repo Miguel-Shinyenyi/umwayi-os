@@ -101,17 +101,21 @@ class UnreadableViewTests(WaitingCase):
 
 
 class OwnerGateTests(WaitingCase):
-    def test_with_one_waiting_task_a_task_that_needs_the_owner_still_stops_every_start(self):
+    def test_with_one_waiting_task_a_task_that_needs_the_owner_halts_only_its_own_goal_under_all(self):
+        # the owner, 2026-12-13: under `loop all` the other goals go on; a loop of one goal still waits, as before
         first, second, third = self.g_ready(2), self.g_ready(1), self.g_ready(1)
         self.to_review(first, "T-01")
         self.move(second, "T-01", "needs owner", "unclear")
-        for goal in (first, goalloop.ALL):
-            with self.subTest(goal=goal):
-                self.assertEqual(self.loop(goal, passes=2), 0, self.err)
-                self.assertEqual(self.started, [])
+        self.assertEqual(self.loop(first, passes=2), 0, self.err)
+        self.assertEqual(self.started, [])
         self.assertEqual(self.states(first), ["in review", "queued"])
-        self.assertEqual(self.states(third), ["queued"])
-        self.assertIn(f"Waiting for you: goal {second} task T-01 needs you (unclear).", self.text())
+        self.assertIn(f"Waiting for you: goal {second} task T-01 needs you (unclear). Nothing more starts until you answer.",
+                      self.text())
+        self.assertEqual(self.loop(goalloop.ALL, passes=1), 0, self.err)
+        self.assertEqual(self.started, [(first, "T-02")])  # one task waits to be published, so one more may start
+        self.assertEqual(self.states(second), ["needs owner"])
+        self.assertIn(f"Nothing more of goal {second} starts until you answer; the other goals go on.", self.text())
+
 
 
 if __name__ == "__main__":

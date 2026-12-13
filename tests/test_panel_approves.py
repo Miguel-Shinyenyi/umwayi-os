@@ -109,6 +109,29 @@ class PlanStepTests(Case):
         self.assertEqual((len(got), got[0]["match"]), (1, True))
         self.assertEqual(shadow.settle(self.root, self.shadow), 0)  # once
 
+    def test_the_settled_row_in_the_file_still_names_both_judges_their_votes_and_the_round(self):
+        """Pull request 385 made `shadow.settle` copy the round, the votes, the judges and the builder onto the settled
+        row, and no test ran `settle` and read that row: with the copy taken out, every test still passed (a judge said
+        so, and it was checked by hand, 2026-12-13). This one runs the real `settle` and reads the file."""
+        goal = self.g_start()
+        self.answers = {"muse-code": "reject"}  # a split vote: the plan waits for the owner, and both votes are kept
+        self.assertNotEqual(self.vote(goal, auto=False), "approved")
+        pending = shadow.read_rows(self.shadow)[-1]
+        self.assertEqual((pending["id"], pending["match"]), (f"plan:{goal}", None))
+        self.assertEqual(len(pending["votes"]), 2)
+        self.assertEqual(self.g_approve(goal), 0, self.err)  # the owner approves
+        self.assertEqual(shadow.settle(self.root, self.shadow), 1)
+        settled = shadow.read_rows(self.shadow)[-1]
+        self.assertEqual((settled["id"], settled["owner_merged"]), (f"plan:{goal}", True))
+        self.assertIsNotNone(settled["match"])
+        self.assertEqual(settled["votes"], pending["votes"])
+        self.assertEqual({v["verdict"] for v in settled["votes"]}, {"accept", "reject"})
+        self.assertEqual(settled["round"], pending["round"])
+        for name in ("judges", "builder", "same_helper", "seed"):
+            if name in pending:
+                self.assertEqual(settled[name], pending[name], name)
+        self.assertEqual(sorted(v["agent"] for v in settled["votes"]), ["muse-code", "opencode"])  # who said what
+
     def test_the_panel_approves_only_with_two_accepts_twenty_matching_rows_and_the_rule(self):
         self.g_approved()  # what the owner chose last: its roles and budget are used again
         goal = self.g_start()
@@ -163,6 +186,17 @@ MORE_AGENTS = """  - name: claude-build2
     timeout_minutes: 90
     provider: ollama
     model: ollama/m
+  - name: muse-reads
+    platform: muse
+    command: muse
+    workdir: {work}
+    timeout_minutes: 90
+  - name: muse-writes
+    platform: muse
+    command: muse
+    workdir: {work}
+    timeout_minutes: 90
+    writes: true
   - name: oc-short
     platform: opencode
     command: opencode
@@ -240,12 +274,118 @@ class BuilderTurnTests(Case):
         ok, _builder, tester = self.approve_with((), ("no-such-agent",))
         self.assertEqual((ok, tester is not None and tester != "no-such-agent"), (True, True))
 
+    def test_a_muse_agent_with_its_shell_off_is_never_the_builder_or_the_tester(self):
+        """G-0171 T-01, 2026-12-13: the panel took a Muse agent without `writes: true` as tester. Its shell is off, so it
+        could run no test, every check ended unclear and the task waited for the owner. The approval now refuses such a
+        builder or tester, for the owner and for the panel, and the panel takes the next one."""
+        self.g_approved()  # claude-build builds, kiro-test tests
+        ok, builder, tester = self.approve_with((), ("muse-reads", "muse-writes"))
+        self.assertEqual((ok, builder), (True, "claude-build"))
+        self.assertNotEqual(tester, "muse-reads")  # passed over: the last tester stays
+        self.assertTrue(any("muse-reads could not be the tester" in line for line in self.said), self.said)
+        ok, builder, tester = self.approve_with(("muse-reads", "muse-writes"), ("kiro-test",))
+        self.assertEqual((ok, builder, tester), (True, "muse-writes", "kiro-test"), self.said)  # and builds; the other is passed over
+        self.assertEqual(self.approve_with(("claude-build",), ("muse-writes",)), (True, "claude-build", "muse-writes"))  # a Muse agent that writes tests
+        goal = self.g_start()  # the owner's own approval is refused too, and says why
+        for roles in (dict(builder="muse-reads", tester="kiro-test", model=None, effort=None),
+                      dict(builder="claude-build", tester="muse-reads")):
+            self.err.clear()
+            self.assertEqual(self.g_approve(goal, **roles), 2)
+            self.assertTrue(any("is a Muse agent that is started read only" in line for line in self.err), self.err)
+        self.assertFalse(gs.read_goal(self.root, goal)["approved"])
+
     def test_the_panel_step_passes_the_projects_builders_on(self):
         self.g_approved()
         goal = self.g_start()
         what = panelstep.plan(str(self.root), goal, "claude-guide", NAMES, run=self.judge, seed=SEED, shadow_file=self.shadow,
                               auto=True, out=self.said.append, needed=0, builders=("claude-build", "oc-build"))
         self.assertEqual((what, gs.read_goal(self.root, goal)["builder"]), ("approved", "oc-build"))
+
+
+class TaskTurnTests(Case):
+    """The owner, 2026-12-13: the helpers take turns for each task. Before this the builder was fixed for a whole goal at
+    its approval, so one helper built every task of it: both pull requests of G-0169 (385 and 387) were built by Muse."""
+
+    def setUp(self):
+        super().setUp()
+        path = self.root / "agents.yaml"
+        path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + MORE_AGENTS.replace("{work}", str(self.work)),
+                        encoding="utf-8")
+        self.allow("panel_approve")
+        self.said = []
+
+    def approve(self, builders, testers=(), tasks=3):
+        goal = self.g_start(tasks=tasks)
+        self.assertTrue(panelstep._approve_as_before(str(self.root), goal, self.said.append, builders=builders, testers=testers),
+                        self.err)
+        g = gs.read_goal(self.root, goal)
+        return goal, [gs.task_roles(g, gs.read_task(self.root, goal, t)) for t in gs.list_tasks(self.root, goal)]
+
+    def test_the_tasks_of_one_goal_are_built_by_the_builders_in_turn_each_with_its_own_words(self):
+        self.g_approved()  # the owner's own approval: claude-build, sonnet, high
+        builders = ("claude-build", "oc-build", "claude-build2")
+        goal, roles = self.approve(builders)
+        self.assertEqual([r["builder"] for r in roles], ["oc-build", "claude-build2", "claude-build"])
+        self.assertEqual(gs.read_goal(self.root, goal)["builder"], "oc-build")  # the goal names the builder of its first task
+        self.assertNotIn(gs.ROLES_KEY, gs.read_task(self.root, goal, "T-01"))  # which keeps no roles of its own
+        packets = [gs.read_task(self.root, goal, t)["packet"] for t in ("T-01", "T-02", "T-03")]
+        self.assertEqual([(p["model"], p["effort"]) for p in packets], [("ollama/m", ""), ("sonnet", "high"), ("sonnet", "high")])
+        self.assertTrue(any("task T-02 of goal" in line and "built by claude-build2" in line for line in self.said))
+        for r in roles:
+            self.assertNotEqual(r["builder"], r["tester"])
+        # the next goal goes on from the builder of the last task, not from the goal's first builder
+        _goal, roles = self.approve(builders, tasks=1)
+        self.assertEqual([r["builder"] for r in roles], ["oc-build"])
+
+    def test_the_testers_take_turns_for_each_task_and_never_test_their_own_build(self):
+        self.g_approved()
+        _goal, roles = self.approve(("claude-build", "claude-build2"), ("kiro-test", "oc-build"), tasks=2)
+        self.assertEqual([r["builder"] for r in roles], ["claude-build2", "claude-build"])
+        self.assertEqual(len({r["tester"] for r in roles}), 2)
+        for r in roles:
+            self.assertNotEqual(r["builder"], r["tester"])
+            self.assertNotEqual(r["tester"], "claude-guide")
+
+    def test_a_goal_of_one_task_one_builder_or_no_list_is_approved_as_before(self):
+        self.g_approved()
+        for builders, tasks in ((("claude-build", "oc-build"), 1), (("claude-build2",), 3), ((), 3)):
+            goal, roles = self.approve(builders, tasks=tasks)
+            self.assertEqual(len({r["builder"] for r in roles}), 1, builders)
+            self.assertFalse(any(gs.ROLES_KEY in gs.read_task(self.root, goal, t) for t in gs.list_tasks(self.root, goal)))
+
+    def test_a_further_builder_the_approval_refuses_leaves_the_goal_with_one_builder(self):
+        self.g_approved()
+        goal, roles = self.approve(("claude-build", "claude-build2", "oc-short"))  # oc-short: its timeout is too short
+        self.assertEqual({r["builder"] for r in roles}, {"claude-build2"})
+        self.assertTrue(gs.read_goal(self.root, goal)["approved"])
+
+    def test_a_run_reads_the_builder_and_the_tester_of_its_own_task(self):
+        from umwayi import goalrun as gr
+        self.g_approved()
+        goal, roles = self.approve(("claude-build", "oc-build", "claude-build2"), ("kiro-test", "oc-build"))
+        env = self.make_env([])
+        for task, want in zip(("T-01", "T-02", "T-03"), roles):
+            run = gr._Run(env, goal, task)
+            self.assertEqual((run.agent_of("builder"), run.agent_of("tester")), (want["builder"], want["tester"]), task)
+            self.assertEqual(run.agent_of("guide"), "claude-guide")
+            self.assertEqual(gs.builder_of(self.root, goal, task), want["builder"])
+        self.assertEqual(gs.read_goal(self.root, goal)["builder"], roles[0]["builder"])  # the goal record is not changed by a run
+
+    def test_the_roles_of_a_task_file_are_checked_and_an_older_file_reads_as_its_goals(self):
+        goal = self.g_approved(tasks=2)
+        g, t = gs.read_goal(self.root, goal), gs.read_task(self.root, goal, "T-02")
+        self.assertEqual(gs.task_roles(g, t)["builder"], g["builder"])  # no key: the goal's
+        self.assertEqual(gs.task_roles(g, None)["tester"], g["tester"])
+        good = {"builder": "oc-build", "tester": "kiro-test", "tester_model": "", "tester_effort": ""}
+        gs.write_task(self.root, goal, "T-02", dict(t, **{gs.ROLES_KEY: good}))
+        self.assertEqual(gs.builder_of(self.root, goal, "T-02"), "oc-build")
+        self.assertEqual(gs.goal_for_task(g, gs.read_task(self.root, goal, "T-02"))["builder"], "oc-build")
+        self.assertEqual(g["builder"], "claude-build")  # a copy: the goal record itself is untouched
+        for bad in (dict(good, builder="kiro-test"), dict(good, builder="Bad Name"), {"builder": "oc-build"},
+                    dict(good, extra="x"), dict(good, tester_model=3), "oc-build"):
+            with self.assertRaises(gs.GoalError, msg=bad):
+                gs.write_task(self.root, goal, "T-02", dict(t, **{gs.ROLES_KEY: bad}))
+        self.assertIsNone(gs.builder_of(self.root, "G-9999", "T-01"))
 
 
 class AnswerStepTests(Case):

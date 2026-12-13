@@ -286,8 +286,49 @@ def _check_measured(m):
     return m
 
 
+# The owner, 2026-12-13: the helpers take turns for each task, not for each goal (G-0169 gave Muse two pull requests in a
+# row). Optional, so older task files read: a task with no such key has the builder and the tester of its goal.
+ROLES_KEY = "roles"
+ROLE_FIELDS = ("builder", "tester", "tester_model", "tester_effort")
+
+
+def _check_roles(r):
+    if not (isinstance(r, dict) and set(r) == set(ROLE_FIELDS) and all(isinstance(v, str) for v in r.values())
+            and _NAME.fullmatch(r["builder"]) and _NAME.fullmatch(r["tester"]) and r["builder"] != r["tester"]
+            and len(r["tester_model"]) <= 64 and len(r["tester_effort"]) <= 16):
+        raise GoalError("the task file has the wrong shape")
+    return r
+
+
+def task_roles(g, t) -> dict:
+    """The builder, the tester and the tester's model and effort of one task: its own (`ROLES_KEY`), else its goal's."""
+    own = (t or {}).get(ROLES_KEY)
+    if own:
+        return dict(own)
+    return {k: g.get(k) for k in ROLE_FIELDS}
+
+
+def goal_for_task(g, t) -> dict:
+    """A copy of the goal record in which the builder and the tester are those of this task. Never written back."""
+    return dict(g, **task_roles(g, t))
+
+
+def builder_of(root, goal, task):
+    """The builder of one task, read from the records: its own, else its goal's (also when the task file cannot be
+    read). None when the goal cannot be read."""
+    try:
+        g = read_goal(root, goal)
+    except (GoalError, OSError, KeyError, TypeError, ValueError):
+        return None
+    try:
+        t = read_task(root, goal, task)
+    except (GoalError, OSError, KeyError, TypeError, ValueError):
+        t = None
+    return task_roles(g, t).get("builder")
+
+
 def _check_task(obj, task):
-    keys = set(obj) - {BLOCKED_KEY, MEASURED_KEY}
+    keys = set(obj) - {BLOCKED_KEY, MEASURED_KEY, ROLES_KEY}
     if keys != set(TASK_KEYS) or obj["id"] != task or obj["version"] != 1 or obj["state"] not in TASK_STATES:
         raise GoalError("the task file has the wrong shape")
     if BLOCKED_KEY in obj:
@@ -296,6 +337,8 @@ def _check_task(obj, task):
         raise GoalError("the task file has the wrong shape")
     if MEASURED_KEY in obj:
         _check_measured(obj[MEASURED_KEY])
+    if ROLES_KEY in obj:
+        _check_roles(obj[ROLES_KEY])
     try:
         gp.packet_from_dict(obj["packet"])
     except ValueError:
@@ -1052,11 +1095,14 @@ def _row_recommendation(task):
     return (f"Use {what}. Answering this queue item starts nothing. Silence past the deadline means No.")
 
 
-def _task_obj(packet, goal, state, reason, seq, dropped=False, approval=None):
+def _task_obj(packet, goal, state, reason, seq, dropped=False, approval=None, roles=None):
     p = packet.to_dict()
-    return {"version": 1, "id": packet.id, "state": state, "reason": reason, "seq": seq, "dropped": dropped, "packet": p,
-            "sha256": packet.sha256(), "approval": approval, "base": "", "branch": "", "tip": "", "commit": "",
-            "spent_uu": 0}
+    obj = {"version": 1, "id": packet.id, "state": state, "reason": reason, "seq": seq, "dropped": dropped, "packet": p,
+           "sha256": packet.sha256(), "approval": approval, "base": "", "branch": "", "tip": "", "commit": "",
+           "spent_uu": 0}
+    if roles:
+        obj[ROLES_KEY] = _check_roles({k: roles[k] for k in ROLE_FIELDS})
+    return obj
 
 
 # ------------------------------------------------------------------------------------------------ goal lifecycle
@@ -1167,8 +1213,12 @@ def _deny_plan(root, goal, g, when, now):
 
 
 def approve_plan(root, goal, *, builder, tester, guide, model, effort, task_budget_uu, goal_budget_uu, budgets=None,
-                 keep=None, tester_model="", tester_effort="", per_day=500, when, now, accepted=None):
-    """The owner's approval of the plan (the caller checked the terminal). Fills the packets, queues the kept tasks."""
+                 keep=None, tester_model="", tester_effort="", per_day=500, when, now, accepted=None, turns=None):
+    """The owner's approval of the plan (the caller checked the terminal). Fills the packets, queues the kept tasks.
+
+    `turns` (the helpers take turns for each task): {task id: {builder, tester, model, effort, tester_model,
+    tester_effort}} for the kept tasks whose builder and tester are not the goal's. Such a task keeps them in its own
+    file (`ROLES_KEY`) and its packet takes that builder's model and effort."""
     g = read_goal(root, goal)
     plan = g["plan"]
     if plan is None or g["approved"] or g["stopped"]:
@@ -1192,12 +1242,17 @@ def approve_plan(root, goal, *, builder, tester, guide, model, effort, task_budg
     per_task = {i: (budgets or {}).get(i, task_budget_uu) for i in kept_ids}
     if goalbudget.approval_problem(per_task, goal_budget_uu, per_day):
         raise GoalError("every task needs a budget from 1 UU to the day limit, and the goal budget must cover them")
+    turns = dict(turns or {})
+    for i, turn in turns.items():
+        if i not in kept_ids or not gp.roles_ok(guide, turn.get("builder"), turn.get("tester")):
+            raise GoalError("a turn must name a kept task, and its tester and the guide must differ from its builder")
     filled = {}
     for p in proposed:
         if p.id in kept_ids:
+            words = turns.get(p.id) or {"model": model, "effort": effort}
             try:
-                filled[p.id] = gp.fill_packet(p, goal, model, effort, per_task[p.id], per_day)
-            except ValueError:
+                filled[p.id] = gp.fill_packet(p, goal, words["model"], words["effort"], per_task[p.id], per_day)
+            except (ValueError, KeyError):
                 raise GoalError("the model, the effort or a budget is not allowed") from None
         else:
             filled[p.id] = p
@@ -1207,15 +1262,16 @@ def approve_plan(root, goal, *, builder, tester, guide, model, effort, task_budg
     def prefile():
         for i in ids:
             drop = i in dropped_ids
-            _write_file(base / f"{i}.json", _dump(_task_obj(filled[i], goal, "dropped" if drop else "plan", "", 0, drop),
-                                                   MAX_TASK_FILE))
+            _write_file(base / f"{i}.json", _dump(_task_obj(filled[i], goal, "dropped" if drop else "plan", "", 0, drop,
+                                                            roles=None if drop else turns.get(i)), MAX_TASK_FILE))
 
     _run_step("file", prefile)
     entries = [approval_answered_entry(when, goal, "", "yes"),
                plan_approved_entry(when, goal, kept_ids, dropped_ids, builder, tester, guide, goal_budget_uu, accepted)]
 
     def files(ctx):
-        out = [(base / f"{i}.json", _dump(_task_obj(filled[i], goal, "queued", "approved", 0), MAX_TASK_FILE)) for i in kept_ids]
+        out = [(base / f"{i}.json", _dump(_task_obj(filled[i], goal, "queued", "approved", 0, roles=turns.get(i)), MAX_TASK_FILE))
+               for i in kept_ids]
         new = dict(g, plan=dict(plan, answer="yes"), approved=True, builder=builder, tester=tester, goal_budget_uu=goal_budget_uu,
                    tester_model=tester_model, tester_effort=tester_effort)
         return out + [(base / "goal.json", _dump(new, MAX_GOAL_FILE))]

@@ -70,6 +70,9 @@ def draw(root, goal: str, task: str, names, seed=None, when=None, out=print) -> 
     return roles
 
 
+FIX_WAITS = "fix_waits:"  # the word of a merge step whose fix try after two rejects could not start yet
+
+
 def fix_after_reject(root, goal: str, task: str, head: str, out=print, run_fix=None) -> str:
     """Two rejects: one fix try of the task on its own branch, started as the goal loop starts a CI fix try (the run
     lock, the repair lock looked at, the tamper check, the task still in review). Returns the state the try left, or
@@ -102,9 +105,10 @@ def _tell(kind_word: str, text: str, environ, post) -> None:
 def merge(root, number: int, builder: str, names, goal: str, task: str, *, shadow_file=shadow.RESULTS, run=shadow._agent_run,
           gh=shadow._gh, head_of=_gh_head, do_merge=_gh_merge, sleep=time.sleep, veto_s=panel.VETO_MINUTES * 60,
           when=None, out=print, environ=None, post=None, seed=None, start_fix=False, run_fix=None,
-          needed=panel.SHADOW_NEEDED, defer=False) -> tuple:
+          needed=panel.SHADOW_NEEDED, defer=False, fix_waits=False) -> tuple:
     """(MERGED or REFUSED, the fixed word of why). See the module text for the order. With `start_fix`, two rejects start
-    one fix try of the task (`fix_after_reject`).
+    one fix try of the task (`fix_after_reject`). With `fix_waits` too, a fix try that could not start (a task is being
+    built, so the root is not free) gives the word `fix_waits:` and not `fix:`, so the caller can start it later.
 
     With `defer` (the owner, 2026-12-12: "why do we have to wait until 30 minutes end") the veto window is not slept
     through here. Once the owner's rule said Yes and the owner was told, it returns (WAITING, the head that was
@@ -148,6 +152,8 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
             left = fix_after_reject(root, goal, task, head, out, run_fix)
             out(f"Panel: both judges reject pull request #{number} ({word}). A fix try of goal {goal} task {task} "
                 f"{'ended as ' + left if left != 'not_started' else 'did not start'}.")
+            if fix_waits and left == "not_started":
+                return stop(f"{FIX_WAITS}{word}")
         return stop(f"fix:{word}")
     if result != panel.MERGE:
         return stop(word if result == panel.OWNER else "split", tell=True)
@@ -320,6 +326,30 @@ def next_builders(builders, last, avoid=()) -> list:
     return [n for n in names[start:] + names[:start] if n not in avoid]
 
 
+def task_turns(root, builders, testers, builder, tester, guide, approved) -> list:
+    """The further builders and testers of a goal whose first task goes to `builder` and `tester`: the other builders of
+    the project's list in their turn, each with the next tester that is neither that builder nor the guide. A builder
+    with no known model words, or with no tester left, is left out. An empty list means the goal has one builder."""
+    out, last_tester = [], tester
+    for b in next_builders(builders, builder, (guide, builder)):
+        words = _builder_words(root, b, approved)
+        if words is None:
+            continue
+        pool = list(testers) if testers else [tester]
+        picked = None
+        for t in next_builders(pool, last_tester, (b, guide)) or [x for x in (tester,) if x not in (b, guide)]:
+            tw = _tester_words(root, t, approved)
+            if tw is not None:
+                picked = (t, tw)
+                break
+        if picked is None:
+            continue
+        out.append({"builder": b, "tester": picked[0], "model": words[0], "effort": words[1],
+                    "tester_model": picked[1][0], "tester_effort": picked[1][1]})
+        last_tester = picked[0]
+    return out
+
+
 def _builder_words(root, name, approved):
     """(model, effort) to approve `name` as builder with, or None when there is nothing to go by. A helper that picks its
     own model (Muse Code, OpenCode) takes none. Any other takes what the owner last chose for this very builder, else
@@ -402,29 +432,44 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         task_uu = max(int(t["packet"]["budget_uu"]) for t in tasks)
         count = len(gl._packets(gl.make_ctx(root), goal))
         mine = gs.read_goal(Path(root), goal)
+        # the turn goes on from the helpers of the last task of the newest goal (its own, when its tasks took turns)
+        kept = [t for t in tasks if not t.get("dropped")] or tasks
+        last_roles = gs.task_roles(g, kept[-1])
         if builders:
-            tries = [(b, _builder_words(root, b, approved)) for b in next_builders(builders, g["builder"], (mine.get("guide"), g["tester"]))]
+            tries = [(b, _builder_words(root, b, approved)) for b in next_builders(builders, last_roles["builder"], (mine.get("guide"), last_roles["tester"]))]
             tries = [(b, w) for b, w in tries if w is not None]
         else:
             tries = [(g["builder"], (tasks[0]["packet"].get("model") or None, tasks[0]["packet"].get("effort") or None))]
         last = (g["tester"], (g.get("tester_model") or "", g.get("tester_effort") or ""))
         for builder, (builder_model, builder_effort) in tries:
-            turn = [(t, _tester_words(root, t, approved)) for t in next_builders(testers, g["tester"], (builder, mine.get("guide")))]
+            turn = [(t, _tester_words(root, t, approved)) for t in next_builders(testers, last_roles["tester"], (builder, mine.get("guide")))]
             turn = [(t, w) for t, w in turn if w is not None][:1]  # the next tester, then the last one as the fall back
             for tester, (tester_model, tester_effort) in turn + ([last] if last[0] != builder and last not in turn else []):
                 quiet = bool(builders) or bool(testers)
-                ctx = _panel_ctx(root, (lambda *a: None) if quiet else out, "panel_approve")
-                code = gl.dispatch(ctx, _Args(goal_command="approve", goal=goal, builder=builder, tester=tester,
-                                              model=builder_model, effort=builder_effort, task_budget_uu=task_uu,
-                                              goal_budget_uu=task_uu * count + int(mine["plan_budget_uu"]),
-                                              budget=(), keep=None, tester_model=tester_model,
-                                              tester_effort=tester_effort, plan_hours=None, wait_hours=None,
-                                              accept_proposed=None))
+                # The owner, 2026-12-13: the helpers take turns for each task too, so one helper does not build every
+                # task of a goal. Tried first with the further pairs; refused, the approval is tried as before.
+                further = task_turns(root, builders, testers, builder, tester, mine.get("guide"), approved) if count > 1 else []
+                code = 2
+                for turns in ([further, []] if further else [[]]):
+                    ctx = _panel_ctx(root, (lambda *a: None) if quiet else out, "panel_approve")
+                    code = gl.dispatch(ctx, _Args(goal_command="approve", goal=goal, builder=builder, tester=tester,
+                                                  model=builder_model, effort=builder_effort, task_budget_uu=task_uu,
+                                                  goal_budget_uu=task_uu * count + int(mine["plan_budget_uu"]),
+                                                  budget=(), keep=None, tester_model=tester_model,
+                                                  tester_effort=tester_effort, plan_hours=None, wait_hours=None,
+                                                  accept_proposed=None, turns=turns))
+                    if code == 0:
+                        break
                 if code == 0 and bool(gs.read_goal(Path(root), goal).get("approved")):
                     if builders:
                         out(f"Panel: the builder of goal {goal} is {builder}: the builders of this project take turns.")
                     if testers:
                         out(f"Panel: the tester of goal {goal} is {tester}: the testers of this project take turns.")
+                    for name in gs.list_tasks(Path(root), goal):
+                        own = gs.read_task(Path(root), goal, name).get(gs.ROLES_KEY)
+                        if own:
+                            out(f"Panel: task {name} of goal {goal} is built by {own['builder']} and tested by "
+                                f"{own['tester']}: the helpers take turns for each task.")
                     return True
                 if testers:
                     out(f"Panel: {tester} could not be the tester of goal {goal} with the builder {builder} (the approval "

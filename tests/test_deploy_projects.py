@@ -107,6 +107,13 @@ class FileTests(unittest.TestCase):
             with self.assertRaises(pj.ProjectsError, msg=bad):
                 pj.parse(text(SELF, dict(GOOD, loops=bad)))
 
+    def test_lanes_is_off_by_default_and_is_true_or_false(self):
+        self.assertIs(pj.find(pj.parse(text(SELF, GOOD)), "toy").lanes, False)
+        self.assertIs(pj.find(pj.parse(text(SELF, dict(GOOD, lanes=True))), "toy").lanes, True)
+        for bad in (1, "true", None, ["plan"]):
+            with self.assertRaises(pj.ProjectsError, msg=bad):
+                pj.parse(text(SELF, dict(GOOD, lanes=bad)))
+
     def test_a_project_is_a_user_with_its_own_home_and_its_root_inside_it(self):
         p = pj.find(pj.parse(text(SELF, GOOD)), "toy")
         self.assertEqual((p.user, p.home, p.root), ("umwayi-toy", "/home/umwayi-toy", "/home/umwayi-toy/root"))

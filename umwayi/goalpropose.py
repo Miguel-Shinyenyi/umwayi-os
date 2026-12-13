@@ -242,7 +242,8 @@ def _history(root, found):
                 continue
             p = gp.packet_from_dict(t["packet"])
             try:
-                rs = roles_of(found, g, g["builder"], g["tester"], p.model, p.effort, g["tester_model"], g["tester_effort"])
+                own = gs.task_roles(g, t)  # the helpers take turns for each task: the history is this task's own helpers
+                rs = roles_of(found, g, own["builder"], own["tester"], p.model, p.effort, own["tester_model"], own["tester_effort"])
             except (UsageError, ConfigError):
                 continue  # an agent no longer in agents.yaml: its platform is not known, so it is not history
             for r in rs:

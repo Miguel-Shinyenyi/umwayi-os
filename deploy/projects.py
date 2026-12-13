@@ -27,8 +27,9 @@ KINDS = ("self", "hackathon")
 USER_PREFIX = "umwayi-"
 HOME_BASE = "/home"
 KEYS = {"id", "kind", "repo", "branch_prefix", "volume", "queue_file", "daily_cap_uu", "schedule", "enabled", "licence",
-        "deadline", "loops", "panel", "panel_merges", "panel_approves", "panel_after", "builders", "testers", "guides"}
-REQUIRED = KEYS - {"licence", "deadline", "loops", "panel", "panel_merges", "panel_approves", "panel_after", "builders", "testers", "guides"}
+        "deadline", "loops", "panel", "panel_merges", "panel_approves", "panel_after", "builders", "testers", "guides", "lanes"}
+REQUIRED = KEYS - {"licence", "deadline", "loops", "panel", "panel_merges", "panel_approves", "panel_after", "builders", "testers", "guides",
+                   "lanes"}
 _AGENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 MAX_LOOPS = 4
 MAX_CAP_UU = 100_000
@@ -71,6 +72,9 @@ class Project:
     builders: tuple = ()  # agent names that take turns as builder when the panel approves a plan; none: the last builder stays
     testers: tuple = ()  # the same for the tester (the owner, 2026-12-12: all three helpers hold every role)
     guides: tuple = ()  # agent names that take turns as guide when the loop plans the next goal; none: the last guide stays
+    # The owner, 2026-12-13: planning, building and review go side by side. One more loop only plans, the `loops` loops
+    # only build, and the panel acts during the slice, not after it. False: one loop does both in turn, as before.
+    lanes: bool = False
 
     def past_deadline(self, day: str) -> bool:
         """True when `day` (YYYY-MM-DD) is after the deadline. No deadline is never past."""
@@ -142,7 +146,7 @@ def _one(n: int, raw) -> Project:
                    raw["daily_cap_uu"], raw["schedule"], raw["enabled"], licence, deadline, loops, tuple(names),
                    _panel_merges(raw, names, where), _panel_flag(raw, "panel_approves", names, where),
                    _panel_after(raw, names, where), _builders(raw, names, where),
-                   _builders(raw, names, where, "testers"), _builders(raw, names, where, "guides"))
+                   _builders(raw, names, where, "testers"), _builders(raw, names, where, "guides"), _lanes(raw, where))
 
 
 MAX_BUILDERS = 6
@@ -177,6 +181,13 @@ def _panel_flag(raw, key, names, where) -> bool:
     flag = raw.get(key, False)
     if not isinstance(flag, bool) or (flag and len(names) < 2):
         raise ProjectsError(f"{where} has a {key} that is not allowed (it needs a panel)")
+    return flag
+
+
+def _lanes(raw, where) -> bool:
+    flag = raw.get("lanes", False)
+    if not isinstance(flag, bool):
+        raise ProjectsError(f"{where} has a lanes that is not allowed (true or false)")
     return flag
 
 

@@ -516,9 +516,41 @@ def _parse_budgets(items):
     return out
 
 
+def _pair_checked(ctx, guide, builder, tester, model, effort, tester_model, tester_effort):
+    """One builder and tester of an approval, checked: (the builder's agent, the tester's agent, the model and the effort
+    as they are recorded). Refused, with nothing changed, when a check does not pass."""
+    if not gp.roles_ok(guide, builder, tester):
+        raise Refused("The tester and the guide must not be the builder. Nothing changed.")
+    b, t = _agent(ctx, builder, "builder"), _agent(ctx, tester, "tester")
+    _agent(ctx, guide, "guide")
+    # A Muse agent without `writes: true` runs with its shell off (umwayi/muse.py READ_ONLY_FLAGS): as a tester it can
+    # run no test, so every check ends unclear and the task waits for the owner (G-0171 T-01, 2026-12-13). Refused
+    # here, as a read only Muse builder already is, so the owner and the panel both take another tester.
+    if t.platform == "muse" and getattr(t, "writes", False) is not True:
+        raise Refused(f"The tester {t.name} is a Muse agent that is started read only, so it cannot run a test. Set "
+                      "writes: true for it in agents.yaml, or name another tester. Nothing changed.")
+    if b.platform in OWN_MODEL:  # W9.13: the model is the agent's, and there is no effort
+        model, effort = _opencode_words(b, model, effort, "builder")
+    else:
+        if model is None or effort is None:
+            raise UsageError("goal approve: --model and --effort are needed for this builder")
+        _model_ok(b.platform, model, effort, "builder")
+        if not model or not effort:
+            raise Refused("The builder needs --model and --effort. Nothing changed.")
+    _model_ok(t.platform, tester_model, tester_effort, "tester")
+    for name in (builder, tester):
+        r = (ctx.gate or gr._gate)(ctx.root, name, None)
+        if getattr(r, "code", 2) != 0:
+            raise Refused(f"agent check {name} did not pass, so it cannot be gated. Nothing changed.")
+    return b, t, model, effort
+
+
 def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budget_uu, budgets=(), keep=None,
-            tester_model="", tester_effort="", plan_hours=None, wait_hours=None, accept_proposed=None):
+            tester_model="", tester_effort="", plan_hours=None, wait_hours=None, accept_proposed=None, turns=None):
     """The owner's approval of a plan (W9.R5.5, W9.R5.6). Refused (2, nothing changed) unless every check passes.
+    `turns` (the panel's approval only, never a word of the command line): the next builders and testers, each a dict
+    of builder, tester, model, effort, tester_model, tester_effort. The kept tasks take the pairs in turn, the first
+    task the named builder and tester, so one helper does not build every task of a goal.
     With `accept_proposed` (W54) the proposal is made again and must have that id; its numbers fill what the owner did
     not give."""
     _need_goal(goal)
@@ -546,22 +578,19 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
         if ctx.now >= g["plan"]["deadline"]:
             raise Refused("This approval timed out and was denied. Nothing changed.")
         guide = g["guide"]
-        if not gp.roles_ok(guide, builder, tester):
-            raise Refused("The tester and the guide must not be the builder. Nothing changed.")
-        b, t, gd = _agent(ctx, builder, "builder"), _agent(ctx, tester, "tester"), _agent(ctx, guide, "guide")
-        if b.platform in OWN_MODEL:  # W9.13: the model is the agent's, and there is no effort
-            model, effort = _opencode_words(b, model, effort, "builder")
-        else:
-            if model is None or effort is None:
-                raise UsageError("goal approve: --model and --effort are needed for this builder")
-            _model_ok(b.platform, model, effort, "builder")
-            if not model or not effort:
-                raise Refused("The builder needs --model and --effort. Nothing changed.")
-        _model_ok(t.platform, tester_model, tester_effort, "tester")
-        for name in (builder, tester, guide):
-            r = (ctx.gate or gr._gate)(ctx.root, name, None)
-            if getattr(r, "code", 2) != 0:
-                raise Refused(f"agent check {name} did not pass, so it cannot be gated. Nothing changed.")
+        b, t, model, effort = _pair_checked(ctx, guide, builder, tester, model, effort, tester_model, tester_effort)
+        r = (ctx.gate or gr._gate)(ctx.root, guide, None)
+        if getattr(r, "code", 2) != 0:
+            raise Refused(f"agent check {guide} did not pass, so it cannot be gated. Nothing changed.")
+        # The helpers take turns for each task (the owner, 2026-12-13): each further pair is checked as the first one is.
+        pairs = [{"builder": builder, "tester": tester, "model": model, "effort": effort, "tester_model": tester_model,
+                  "tester_effort": tester_effort, "agent": b}]
+        for turn in turns or ():
+            tb, _tt, tm, te = _pair_checked(ctx, guide, turn["builder"], turn["tester"], turn.get("model"), turn.get("effort"),
+                                            turn.get("tester_model") or "", turn.get("tester_effort") or "")
+            pairs.append({"builder": turn["builder"], "tester": turn["tester"], "model": tm, "effort": te,
+                          "tester_model": turn.get("tester_model") or "", "tester_effort": turn.get("tester_effort") or "",
+                          "agent": tb})
         if not gr.GIT.root_ok(ctx.root):
             raise Refused("The root is not a git work tree with a local main branch. Nothing changed.")
         packets = [p for p, _t in _packets(ctx, goal)]
@@ -574,6 +603,16 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
         if b.timeout_minutes < need:
             raise Refused(f"The builder's timeout_minutes in agents.yaml is {b.timeout_minutes}; the largest task "
                           f"needs at least {need} (1.5 times its size). Nothing changed.")
+        task_turns = {}
+        for i, p in enumerate(kept):
+            pair = pairs[i % len(pairs)]
+            if pair is pairs[0]:
+                continue
+            if pair["agent"].timeout_minutes < -(-p.size * 3 // 2):
+                raise Refused(f"The builder {pair['builder']} has a timeout_minutes in agents.yaml of "
+                              f"{pair['agent'].timeout_minutes}; task {p.id} needs at least {-(-p.size * 3 // 2)} "
+                              "(1.5 times its size). Nothing changed.")
+            task_turns[p.id] = {k: v for k, v in pair.items() if k != "agent"}
         if any(k not in [p.id for p in kept] for k in per_task_override):
             raise Refused("--budget names a task that is not kept. Nothing changed.")
         accepted, accepted_goal, proposal = [], None, None
@@ -615,6 +654,8 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
                 f"{builder}, tester {tester}. Model {model}, effort {effort}.",
                 "  Task budgets: " + ", ".join(f"{p.id} {per_task[p.id]} UU" for p in kept)
                 + f". Goal budget {goal_budget_uu} UU (the planning run's {g['plan_budget_uu']} UU is inside it).",
+                *(f"  Task {i}: builder {w['builder']}, tester {w['tester']} (the helpers take turns)."
+                  for i, w in task_turns.items()),
                 *_mode_lines(ctx, goal, [("guide", guide), ("builder", builder), ("tester", tester)]))
         if wait_hours is not None or plan_hours is not None:
             g2 = dict(g)
@@ -628,7 +669,7 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
                             task_budget_uu=next(iter(per_task.values())), goal_budget_uu=goal_budget_uu, budgets=per_task,
                             keep=None if keep is None else [p.id for p in kept], tester_model=tester_model,
                             tester_effort=tester_effort, per_day=_per_day(ctx), when=ctx.when, now=ctx.now,
-                            accepted=gs.accepted_items(accepted, accepted_goal))
+                            accepted=gs.accepted_items(accepted, accepted_goal), turns=task_turns)
         except gs.RecordFailed:
             raise
         except gs.GoalError as e:
@@ -1216,7 +1257,7 @@ def _task_lines(ctx, goal, g, t, supervisor_alive):
     events, skipped = _events(ctx, goal, t["id"])
     started = [e for e in events if e["kind"] == "started"]
     role = started[-1]["data"]["role"] if started else "builder"
-    agent = started[-1]["data"]["agent"] if started else g["builder"]
+    agent = started[-1]["data"]["agent"] if started else gs.task_roles(g, t)["builder"]
     head = f"  Task {t['id']}  {t['state']}"
     if t["state"] == "running":
         age = _age(ctx, _at(started[-1])) if started else None
@@ -2094,7 +2135,7 @@ def dispatch(ctx, args):
             return approve(ctx, args.goal, args.builder, args.tester, args.model, args.effort, args.task_budget_uu,
                            args.goal_budget_uu, args.budget, args.keep, args.tester_model or "",
                            args.tester_effort or "", args.plan_hours, args.wait_hours,
-                           getattr(args, "accept_proposed", None))
+                           getattr(args, "accept_proposed", None), getattr(args, "turns", None))
         if c == "run":
             return run(ctx, args.goal)
         if c == "loop":

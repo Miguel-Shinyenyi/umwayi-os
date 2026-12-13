@@ -70,8 +70,10 @@ also returns `RESTART` (75); the command never exits with it: `goal.loop` names 
 
 `goal loop all` (G-0076) runs the same passes over every approved goal that is not stopped, with these differences. A goal's
 stop does not end the loop: the goal is left out from the next pass. Step 4 publishes at most one task. A failed or stopped
-task halts only its own goal: nothing more of that goal starts and the others go on. A task of any goal that needs the owner
-still holds every start. The loop ends with 2 when only halted goals remain and with 0 when every task is merged (also when
+task halts only its own goal: nothing more of that goal starts and the others go on. A task that needs the owner halts
+only its own goal too (the owner, 2026-12-13: one task that waited for an answer kept three approved tasks of another
+goal idle for hours); the line says which goal waits and that the others go on. Records that cannot be read still hold
+every start. The loop ends with 2 when only halted goals remain and with 0 when every task is merged (also when
 there is no approved goal that is not stopped).
 """
 
@@ -639,9 +641,15 @@ def _end_all(ctx, st):
     return (OK, "Every task of every approved goal that is not stopped is merged. The goal loop ends."), set()
 
 
-def _gate(ctx):
-    """Step 6: one line pair for each task, of any approved goal that is not stopped, that needs the owner."""
-    lines = []
+def _gate(ctx, own_goal_only=False):
+    """Step 6: one line pair for each task, of any approved goal that is not stopped, that needs the owner.
+    With `own_goal_only` (`loop all`) the line says that only the task's own goal waits."""
+    return _gate_all(ctx, own_goal_only)[0]
+
+
+def _gate_all(ctx, own_goal_only=False):
+    """(lines, goals that wait for the owner, whether a record could not be read). See `_gate`."""
+    lines, goals, unreadable = [], set(), False
     for goal in gs.list_goals(ctx.root):
         try:
             g = gs.read_goal(ctx.root, goal)
@@ -650,11 +658,15 @@ def _gate(ctx):
             for task in gs.list_tasks(ctx.root, goal):
                 t = gs.read_task(ctx.root, goal, task)
                 if t["state"] == "needs owner":
-                    lines.append(f"Waiting for you: goal {goal} task {task} needs you ({t['reason']}). Nothing more starts until you "
-                                 f"answer. Answer with: umwayi goal answer {goal} {task} yes   (or no)")
+                    goals.add(goal)
+                    what = (f"Nothing more of goal {goal} starts until you answer; the other goals go on."
+                            if own_goal_only else "Nothing more starts until you answer.")
+                    lines.append(f"Waiting for you: goal {goal} task {task} needs you ({t['reason']}). {what} "
+                                 f"Answer with: umwayi goal answer {goal} {task} yes   (or no)")
         except UmwayiError:
+            unreadable = True
             lines.append(f"Waiting for you: the records of goal {goal} cannot be read. Nothing more starts.")
-    return lines
+    return lines, goals, unreadable
 
 
 def _only_this_goal_halted(ctx, goal):
@@ -696,7 +708,7 @@ def _queued_count(ctx):
     n = 0
     for goal in gs.list_goals(ctx.root):
         kept = _tasks_of_open_goal(ctx, goal)
-        if kept is None or any(t["state"] in ("failed", "stopped") for t in kept):
+        if kept is None or any(t["state"] in ("failed", "stopped", "needs owner") for t in kept):
             continue
         n += sum(1 for t in kept if t["state"] == "queued")
     return n
@@ -710,6 +722,19 @@ def _recorded_planner(ctx, goal):
         if g["approved"] and not g["stopped"]:
             return g
     return None
+
+
+# The owner, 2026-12-13: planning, building and review are separate lanes that go side by side. The driver of a project
+# with `lanes` starts one loop that only plans and its other loops that only build, and names the lane here. With no lane
+# named (a loop started by hand, a project without `lanes`) one loop does both in turn, as before.
+LANE_ENV = "UMWAYI_LANE"
+PLAN_LANE, BUILD_LANE = "plan", "build"
+
+
+def lane(environ=None):
+    """The lane of this loop: PLAN_LANE, BUILD_LANE or None (any other value is None)."""
+    word = (os.environ if environ is None else environ).get(LANE_ENV) or ""
+    return word if word in (PLAN_LANE, BUILD_LANE) else None
 
 
 GUIDES_ENV = "UMWAYI_GUIDES"  # agent names with commas between them, from the project's `guides` (deploy/driver.py)
@@ -760,9 +785,14 @@ def _wants_plan(ctx, goal):
         return None
     quiet = dataclasses.replace(ctx, out=lambda line: None)  # the pass says its own lines about halted goals
     end = _end_all(quiet, _State())[0] if goal == ALL else _end(ctx, goal)
-    if (end and end[0] != OK) or _gate(ctx):
+    if end and end[0] != OK:
         return None
-    if _plan_waits(ctx) or _queued_count(ctx) >= MIN_QUEUED or not gr.run_free(ctx.root):
+    if _gate(ctx):
+        _own, waiting, unreadable = _gate_all(ctx) if goal == ALL else ([], set(), False)
+        if goal != ALL or unreadable or not waiting:
+            return None
+    # The plan lane plans while a task is being built: a planning run holds the plan lock, not the run lock (G-0120).
+    if _plan_waits(ctx) or _queued_count(ctx) >= MIN_QUEUED or (lane() != PLAN_LANE and not gr.run_free(ctx.root)):
         return None
     return _recorded_planner(ctx, goal)
 
@@ -795,7 +825,7 @@ def _refused_to_retry(ctx):
 def _keep_ready(ctx, goal, st):
     """Step 9 (G-0134): call `goal next` once in a loop run, and never approve its plan. The lines of that command are
     held until it ends: a plan shows them all, a refusal shows one line only. No open task row says nothing."""
-    if st.planned:
+    if st.planned or lane() == BUILD_LANE:  # a build lane never plans: the plan lane of its project does
         return
     try:
         g = _wants_plan(ctx, goal)
@@ -858,12 +888,17 @@ def _may_start(ctx, goal, st):
         (ctx.say if end[0] == OK else ctx.warn)(end[1])
         return False, end[0], None
     gate = _gate(ctx)
-    if gate:
+    if not gate:
+        return True, None, halted
+    own, waiting, unreadable = _gate_all(ctx, own_goal_only=True) if goal == ALL else ([], set(), False)
+    if goal != ALL or unreadable or not waiting:  # one goal's loop, records that cannot be read, or a gate with no goal named
         st.idle = True
         for line in gate:
             st.note(ctx, line)
         return False, None, None
-    return True, None, halted
+    for line in own:
+        st.note(ctx, line)
+    return True, None, set(halted) | waiting  # `loop all`: a goal that waits for the owner starts nothing; the others go on
 
 
 def _held_back(ctx, st):
@@ -883,6 +918,20 @@ def _held_back(ctx, st):
     return True
 
 
+def _plan_pass(ctx, goal, st):
+    """One pass of the plan lane: it keeps a plan ready and does nothing else. It starts no task, publishes nothing,
+    repairs nothing and records no merge: those are the build lane's. It asks for a plan in every pass in which the
+    queue is low and no plan waits (`_wants_plan`), also while a task is being built, then waits."""
+    st.note(ctx, "Loop: this is the plan lane. It keeps a plan ready and builds nothing.")
+    st.planned = False  # each pass may plan: `_wants_plan` says no while a plan waits or enough tasks are queued
+    try:
+        _keep_ready(ctx, goal, st)
+    except gs.GoalLockBusy:
+        st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
+    st.idle = True
+    return None
+
+
 def _pass(ctx, goal, st):
     """One pass. None to go on (st.idle says whether to wait first), or the exit code that ends the loop."""
     st.begin()
@@ -891,6 +940,8 @@ def _pass(ctx, goal, st):
         (ctx.say if halt[0] == OK else ctx.warn)(halt[1])
         return halt[0]
     gl._guard(ctx)
+    if lane() == PLAN_LANE:
+        return _plan_pass(ctx, goal, st)
     try:
         _observe(ctx)
     except gs.GoalLockBusy:
@@ -1051,7 +1102,8 @@ def _run_loop(ctx, goal, wait_s, max_passes, sleep):
             passes += 1
             pctx = dataclasses.replace(ctx, now=ctx.env().now())  # a fresh time for each pass
             code = _pass(pctx, goal, st)
-            if code is None and st.idle and _restart_due(pctx, st):
+            planning = lane() == PLAN_LANE  # the build lane takes a moved main and says what waits for the owner
+            if code is None and st.idle and not planning and _restart_due(pctx, st):
                 code = RESTART
             _flush()
             if code is not None:
@@ -1059,7 +1111,8 @@ def _run_loop(ctx, goal, wait_s, max_passes, sleep):
             if max_passes is not None and passes >= max_passes:
                 return OK
             if st.idle:
-                _say_waiting(pctx, st)
+                if not planning:
+                    _say_waiting(pctx, st)
                 code = _wait(pctx, goal, wait_s, sleep)
                 if code is not None:
                     return code

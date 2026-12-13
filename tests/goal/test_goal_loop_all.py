@@ -133,21 +133,39 @@ class PublishTests(AllCase):
 
 
 class OwnerGateTests(AllCase):
-    def test_a_task_of_any_goal_that_needs_the_owner_holds_the_loop_and_is_named(self):
+    """The owner, 2026-12-13: a task that needs the owner halts only its own goal. Before this it held every start: one
+    task that waited for an answer (G-0171 T-01) kept three approved tasks of another goal idle for hours."""
+
+    def test_a_task_that_needs_the_owner_halts_only_its_own_goal_and_is_named(self):
         first, second = self.g_ready(1), self.g_ready(2)
         self.move(second, "T-01", "needs owner", "unclear")
         self.assertEqual(self.loop_all(passes=3), 0, self.err)
-        self.assertEqual(self.started, [])
-        self.assertEqual(self.states(first), ["queued"])
-        self.assertIn(f"Waiting for you: goal {second} task T-01 needs you (unclear).", self.text())
-        self.assertEqual(self.naps, 2)
+        self.assertEqual(self.started, [(first, "T-01")])  # the other goal goes on
+        self.assertEqual(self.states(second), ["needs owner", "queued"])  # nothing more of the goal that waits starts
+        self.assertIn(f"Waiting for you: goal {second} task T-01 needs you (unclear). Nothing more of goal {second} starts "
+                      "until you answer; the other goals go on.", self.text())
 
-    def test_a_task_that_ends_needing_the_owner_holds_every_goal(self):
-        first, _second = self.g_ready(1), self.g_ready(1)
+    def test_a_task_that_ends_needing_the_owner_lets_the_next_goal_start(self):
+        first, second = self.g_ready(2), self.g_ready(1)
         self.endings[first] = "needs owner"
         self.assertEqual(self.loop_all(passes=3), 0, self.err)
-        self.assertEqual(self.started, [(first, "T-01")])
+        self.assertEqual(self.started, [(first, "T-01"), (second, "T-01")])
+        self.assertEqual(self.states(first)[1], "queued")  # the second task of the goal that waits is not started
         self.assertIn(f"Waiting for you: goal {first} task T-01", self.text())
+
+    def test_records_that_cannot_be_read_still_hold_every_start(self):
+        first, second = self.g_ready(1), self.g_ready(1)
+        real = gs.read_goal
+
+        def read(root, goal):
+            if goal == second:
+                raise gs.GoalError("the goal file cannot be read")
+            return real(root, goal)
+
+        with mock.patch.object(goalloop.gs, "read_goal", read):
+            lines, goals, unreadable = goalloop._gate_all(self.ctx(), own_goal_only=True)
+        self.assertTrue(unreadable)
+        self.assertTrue(any(f"the records of goal {second} cannot be read. Nothing more starts." in line for line in lines))
 
 
 class FailedTaskTests(AllCase):
