@@ -338,6 +338,7 @@
   "tests/test_prqueue.py": [],
   "tests/test_ptysupport.py": [],
   "tests/test_publish_repair_lock.py": ["umwayi.json"],
+  "tests/test_q0232_stop_cleanup.py": ["umwayi.json"],
   "tests/test_queue.py": [],
   "tests/test_queue_first.py": [],
   "tests/test_queue_intent.py": [],

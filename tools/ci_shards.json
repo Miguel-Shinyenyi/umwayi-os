@@ -1228,6 +1228,10 @@
    "seconds": 19.5,
    "shard": 3
   },
+  "tests/test_q0232_stop_cleanup.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/test_queue.py": {
    "seconds": 3.6,
    "shard": 5
