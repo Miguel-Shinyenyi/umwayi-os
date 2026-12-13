@@ -1008,7 +1008,11 @@ def unparsed_facts(role, word):
     return [("unparsed", {"role": role, "word": word})]
 
 
-def check_prompt(packet, branch, tip, nfiles, verdicts, nonce, own=(), mode="", rules=(), diff=None):
+FINAL_LOOK = ("You already judged this result by yourself, beside the tester, and accepted it. Now read the tester's "
+              "verdicts and evidence below and give your final answer. It replaces your first one.")
+
+
+def check_prompt(packet, branch, tip, nfiles, verdicts, nonce, own=(), mode="", rules=(), diff=None, final=False):
     lines = ["You are the guide, checking a result against its packet. Change no file. The branch is " + branch +
              " at the commit " + tip[:12] + ". " + f"{nfiles} files changed, all inside the packet.",
              *task_card("check", own, mode, rules),
@@ -1019,6 +1023,8 @@ def check_prompt(packet, branch, tip, nfiles, verdicts, nonce, own=(), mode="", 
                      "each one yourself against the result):")
         lines += [f"{n}. {check}" for n, check in enumerate(packet.checks, 1)]
     else:
+        if final:
+            lines.append(FINAL_LOOK)
         lines.append("Acceptance checks and the tester's verdicts:")
         for (n, verdict, evidence), check in zip(verdicts, packet.checks):
             lines.append(f"{n}. {check} -> {verdict}: {evidence}")
@@ -2036,6 +2042,9 @@ class _Run:
         per_run = u.limits["per_run"]
         day_left = goalbudget.day_left_uu(ledger, u, agent, platform, today)
         cap, why = self.account().next_cap(self.task, per_run, day_left)
+        share = getattr(self, "_side_caps", {}).get(role)
+        if share is not None and cap >= 1:
+            cap = max(1, min(cap, share))  # side by side: this run's share of what the task has left
         if cap < 1:
             if why == "goal":
                 self.stop_goal_for_budget()
@@ -2267,6 +2276,8 @@ class _Run:
         run = argv[argv.index("--run-id") + 1]  # this child's run id: its reservation and its entries name it
         if getattr(self, "_side_by_side", False):  # the tester and the check read one worktree together
             environ["UMWAYI_WORK_READER"] = "1"
+        if getattr(self, "_final_look", False):
+            environ["UMWAYI_FINAL_LOOK"] = "1"  # read by nothing in umwayi: a mark for a log and for a test double
         self.my_runs = getattr(self, "my_runs", frozenset()) | {run}
         mark = run_mark(logbook_mark(self.root), {run}) if role == "builder" else None  # W56: the entries before the builder
         c2_mark = run_mark(logbook_mark(self.root), {run})  # W41 C2: the entries of this run start here
@@ -2711,11 +2722,26 @@ class _Run:
         """The tester and the guide's check. Side by side when the environment says so and they are two different
         helpers (one helper's spend is read from one window, so its two runs are never at once); else one after the
         other, as before. A fix try keeps the old order."""
-        if type(self) is _Run and getattr(self.env, "review_beside", False) and self.g["tester"] != self.g["guide"]:
+        if (type(self) is _Run and getattr(self.env, "review_beside", False) and self.g["tester"] != self.g["guide"]
+                and self.side_room()):
             self.review_side_by_side()
         else:
             self.tester_run()
             self.check_run()
+
+    SIDE_SHARES = {"tester": 2, "check": 4}  # side by side: the tester may spend a half of what is left, the check a quarter
+
+    def side_room(self):
+        """What the task and the goal have left, when it can be split for a review side by side (4 or more), else 0.
+        Two runs at once must not each be capped at all that is left, or the two together could pass the task budget.
+        So the tester's cap is a half of it and the check's a quarter (`SIDE_SHARES`), and a quarter or more stays for
+        the guide's final look. With less than 4 left the old order runs. Anything that cannot be read is 0."""
+        try:
+            account = self.account()
+            left = min(account.task_left(self.task), account.goal_left())
+            return left if isinstance(left, int) and left >= 4 else 0
+        except (UmwayiError, KeyError, TypeError, ValueError):
+            return 0
 
     def sibling_ended(self):
         stop = getattr(self, "_side_stop", None)
@@ -2725,6 +2751,7 @@ class _Run:
         """The owner, 2026-12-13: the guide's check runs beside the tester and no longer waits for it. A commit queue
         runs its checks beside the review for the same reason. What changed for the check: it does not see the tester's
         verdicts or evidence (`check_prompt` with no verdicts) and judges the result against the packet by itself.
+        When it accepts, it is asked once more at the end, with the tester's verdicts and evidence (the final look).
         What did not change: the task is in review only when the tester passed every check AND the guide accepted; a
         tester result that ends the task comes first, and then the check is stopped and its answer is not used; the
         record moves once; the events of a verdict are written in the old order (the tester's, then the guide's).
@@ -2760,6 +2787,8 @@ class _Run:
             self._side_thread = threading.Thread(target=side, name="guide-check", daemon=True)
             self._side_thread.start()
 
+        room = self.side_room()
+        self._side_caps = {role: room // part for role, part in self.SIDE_SHARES.items()}
         self._after_tester_spawn = start_check
         self._side_by_side = True
         self.say(f"Goal {self.goal} task {self.task}: the guide's check runs beside the tester.")
@@ -2784,6 +2813,7 @@ class _Run:
                     res = self.collect_child("check", box["started"], box.get("why"), *box["args"])
         finally:
             self._side_by_side = False
+            self._side_caps = {}  # the final look, or a check that is run again, takes what is really left
             self._side_thread = None
             self.release_run_lock("check")
         for end in (first, None if first is not None else box.get("end")):
@@ -2796,7 +2826,14 @@ class _Run:
         if res is None or self.check_again(res):
             self.say(f"Goal {self.goal} task {self.task}: the guide's check is run again, after the tester.")
             return self.check_run()
-        self.check_apply(self.check_read(res, box["nonce"], box["before"]))
+        value = self.check_read(res, box["nonce"], box["before"])
+        if value[0] == "accept":
+            # The owner, 2026-12-13: the guide sees the tester's evidence at the end. Its accept was given without it,
+            # so it reads the verdicts and the evidence now and gives its final answer, which replaces the first. A
+            # reject or an unclear answer that it gave by itself stands: the task does not go to review either way.
+            self.say(f"Goal {self.goal} task {self.task}: the guide reads the tester's evidence for its final answer.")
+            value = self.check_ask(self.verdicts, final=True)
+        self.check_apply(value)
 
     def check_again(self, res):
         """True when the check beside the tester did not really run: `run_child` would have started it again (a
@@ -2840,14 +2877,19 @@ class _Run:
     def check_run(self):
         self.check_apply(self.check_ask(self.verdicts))
 
-    def check_ask(self, verdicts):
-        """The guide's check run and its parsed answer. `verdicts` None: beside the tester, whose verdicts it does not see."""
+    def check_ask(self, verdicts, final=False):
+        """The guide's check run and its parsed answer. `verdicts` None: beside the tester, whose verdicts it does not
+        see. `final`: the look at the tester's evidence after an accept that was given beside the tester."""
         nonce = self.env.nonce()
-        prompt = check_prompt(self.packet, self.branch, self.tip, self.nfiles, verdicts, nonce, own=self.own,
+        self._final_look = final
+        prompt = check_prompt(self.packet, self.branch, self.tip, self.nfiles, verdicts, nonce, own=self.own, final=final,
                               mode=enforce.mode_text(self.env.root, goal=self.goal, today=self.env.when()),
                               rules=self.card_rules("check"), diff=getattr(self, "own_diff", None))
         before = self.tree_mark()
-        return self.check_read(self.start_role("check", prompt), nonce, before)
+        try:
+            return self.check_read(self.start_role("check", prompt), nonce, before)
+        finally:
+            self._final_look = False
 
     def check_read(self, res, nonce, before):
         """What a check run that ended gave: its parsed answer, or the end of the task."""

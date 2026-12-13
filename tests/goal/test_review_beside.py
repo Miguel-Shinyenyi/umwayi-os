@@ -4,6 +4,7 @@ first and the check's answer is then not used; the record moves once; the check 
 import json
 import time
 import unittest
+from unittest import mock
 
 from umwayi import goalpacket as gp
 from umwayi import goalrun as gr
@@ -36,16 +37,18 @@ class BesideTests(BesideCase):
         goal = self.approved(1)
         out = self.beside(goal, self.scripts())
         self.assertEqual((out.exit, self.task_state(goal)), (0, ("in review", "checked")), self.out)
-        self.assertEqual(self.children.started(), 3)
+        self.assertEqual(self.children.started(), 4)  # the builder, the tester, the check beside it, the final look
         self.assertTrue(any(LINE in line for line in self.out))
-        self.assertEqual(self.kinds(goal, "check_result", "guide_check"), ["check_result", "guide_check"])
+        self.assertTrue(any("reads the tester's evidence for its final answer" in line for line in self.out))
+        self.assertEqual(self.kinds(goal, "check_result", "guide_check"), ["check_result", "guide_check"])  # one answer
         roles = [e["data"]["role"] for e in self.events(goal) if e.get("kind") == "started"]
-        self.assertEqual(roles, ["builder", "tester", "check"])
+        self.assertEqual(roles, ["builder", "tester", "check", "check"])
 
     def test_the_two_helpers_really_run_at_the_same_time(self):
         goal = self.approved(1)
         wait = [{"sleep": 1.5}]
         self.make_env(self.scripts(tester_extra=wait, check_extra=wait), review_beside=True)
+        self.children.final_scripts = [{"steps": rs.check_steps(), "spend": 1}]  # the final look does not sleep
         run = gr._Run(self.env, goal, "T-01")
         seen = {}
         real = run.tester_run
@@ -101,6 +104,52 @@ class BesideTests(BesideCase):
         self.assertEqual(out.word, "result_unparsed", self.out)
         self.assertEqual(self.kinds(goal, "check_result", "guide_check"), ["check_result"])
 
+    def test_an_accept_that_turns_into_a_reject_at_the_final_look_fails_the_task(self):
+        goal = self.approved(1)
+        self.make_env(self.scripts(), review_beside=True)
+        self.children.final_scripts = [{"steps": rs.check_steps("reject"), "spend": 2}]
+        out = gr.run_task(self.env, goal, "T-01")
+        self.assertEqual((out.exit, out.word), (2, "guide_rejected"), self.out)
+        self.assertEqual(self.children.started(), 4)
+        checks = [e["data"]["verdict"] for e in self.events(goal) if e.get("kind") == "guide_check"]
+        self.assertEqual(checks, ["reject"])  # the final answer only
+
+    def test_a_reject_given_beside_the_tester_stands_and_has_no_final_look(self):
+        goal = self.approved(1)
+        out = self.beside(goal, self.scripts(check="reject"))
+        self.assertEqual((out.word, self.children.started()), ("guide_rejected", 3), self.out)
+
+    def test_a_final_look_with_no_readable_answer_does_not_reach_review(self):
+        goal = self.approved(1)
+        self.make_env(self.scripts(), review_beside=True)
+        self.children.final_scripts = [{"steps": [{"print": "nothing"}], "spend": 1}]
+        out = gr.run_task(self.env, goal, "T-01")
+        self.assertEqual(out.word, "result_unparsed", self.out)
+        self.assertNotEqual(self.task_state(goal)[0], "in review")
+
+    def caps(self, goal):
+        return {e["data"]["role"]: e["data"]["cap_uu"] for e in self.events(goal) if e.get("kind") == "started"}
+
+    def test_the_two_runs_at_once_share_what_the_task_has_left_and_the_final_look_has_room(self):
+        goal = self.approved(1)
+        self.make_env(self.scripts(), review_beside=True)
+        run = gr._Run(self.env, goal, "T-01")
+        self.assertEqual(run.side_room(), 30)  # the fixture: 30 UU for the task
+        out = gr.run_task(self.env, goal, "T-01")
+        self.assertEqual(out.exit, 0, self.out)
+        starts = [(e["data"]["role"], e["data"]["cap_uu"]) for e in self.events(goal) if e.get("kind") == "started"]
+        left = 30 - 10  # the builder of the fixture spends 10
+        self.assertEqual(starts[1:3], [("tester", left // 2), ("check", left // 4)])
+        self.assertGreaterEqual(starts[3][1], left // 4)  # the final look takes what is really left
+
+    def test_with_less_than_four_left_the_old_order_runs(self):
+        goal = self.approved(1)
+        self.make_env(self.scripts(), review_beside=True)
+        with mock.patch.object(gr._Run, "side_room", lambda self: 0):
+            out = gr.run_task(self.env, goal, "T-01")
+        self.assertEqual((out.exit, self.children.started()), (0, 3), self.out)
+        self.assertFalse(any(LINE in line for line in self.out))
+
     def test_the_record_moves_once(self):
         goal = self.approved(1)
         self.beside(goal, self.scripts(tester=("fail",), check="reject"))
@@ -147,6 +196,13 @@ class PromptTests(unittest.TestCase):
         self.assertNotIn("->", text)
         after = gr.check_prompt(packet, "b", "a" * 40, 2, [(1, "pass", "Seen it."), (2, "pass", "Seen that.")], "n1")
         self.assertIn("1. First check. -> pass: Seen it.", after)
+        self.assertNotIn(gr.FINAL_LOOK, after)
+
+    def test_the_final_look_holds_the_testers_evidence_and_says_it_replaces_the_first_answer(self):
+        text = gr.check_prompt(self.packet(), "b", "a" * 40, 2, [(1, "pass", "Seen it."), (2, "pass", "Seen that.")], "n1",
+                               final=True)
+        self.assertIn(gr.FINAL_LOOK, text)
+        self.assertIn("2. Second check. -> pass: Seen that.", text)
 
 
 if __name__ == "__main__":

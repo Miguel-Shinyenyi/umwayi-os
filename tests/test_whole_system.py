@@ -1070,7 +1070,11 @@ class GoalWholeSystemTests(unittest.TestCase):
         self.assertEqual(w.state(goal), ("failed", "tests"))
         # Changed on 2026-12-13 (the owner: the guide's check runs beside the tester). It was "the guide's check never
         # ran". The check now starts beside the tester; the tester's fail ends the task and the check's answer is not used.
-        self.assertEqual(self.roles(), ["guide", "builder", "tester", "check"])
+        # It is read from the supervisor's own record: a check that is stopped at once may not reach its own log.
+        self.assertEqual(self.roles()[:3], ["guide", "builder", "tester"])
+        started = [json.loads(line)["data"]["role"] for f in sorted((w.root / ".umwayi" / "goals" / goal).glob("*events*"))
+                   for line in f.read_text(encoding="utf-8").splitlines() if json.loads(line).get("kind") == "started"]
+        self.assertIn("check", started)
         w2 = self.approved()  # a second goal in the same root, its own worktree
         self.good(w2, "T-01", 1, tester=("unclear",))
         self.goal_cmd("run", w2, code=3)

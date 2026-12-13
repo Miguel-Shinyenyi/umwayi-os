@@ -634,8 +634,9 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     """The judges' vote on a task that needs an answer: `yes`, `no`, or `owner`. With `shadow_file` the vote is one
     pending shadow row. It answers nothing itself unless `auto`: then it answers with no terminal only for a task whose
     reason is one of `panel.ANSWER_REASONS` (a retry: busy, stale), with 20 matching answer rows in shadow mode and a
-    Yes of the owner's rules to `panel_answer`. Any other reason (a rule, a budget, a guard file, a config, the fix
-    cap) always goes to the owner."""
+    Yes of the owner's rules to `panel_answer`. Q-0317: also, once for a task, for the reason `ask` when a rule said No
+    to a command that only reads (`panel.may_answer`); the answer starts the task again and the rule still says No.
+    Any other reason (another rule, a budget, a guard file, a config, the fix cap) always goes to the owner."""
     when = when or time.strftime("%Y-%m-%d", time.gmtime())
     roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}", root=root)
     try:
@@ -654,12 +655,17 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     if auto and what in ("approve", "refuse"):
         from umwayi import goalstate as gs
         try:
-            reason = gs.read_task(Path(root), goal, task)["reason"]
-        except (UmwayiError, OSError, KeyError):
-            reason = None
-        rows = panel.settled(shadow.read_rows(shadow_file)) if shadow_file is not None else []
+            record = gs.read_task(Path(root), goal, task)
+            reason, blocked = record["reason"], record.get("blocked")
+        except (UmwayiError, OSError, KeyError, AttributeError):
+            reason, blocked = None, None
+        every = shadow.read_rows(shadow_file) if shadow_file is not None else []
+        rows = panel.settled(every)
+        # Q-0317: the votes this task had before this one (its own row was written above)
+        earlier = max(0, sum(1 for r in every if isinstance(r, dict) and r.get("id") == f"answer:{goal}:{task}") - 1)
         word = "yes" if what == "approve" else "no"
-        if reason in panel.ANSWER_REASONS and panel.may_turn_on(rows, "answer", needed)[0] and give(root, goal, task, word, out):
+        if (panel.may_answer(reason, blocked, earlier) and panel.may_turn_on(rows, "answer", needed)[0]
+                and give(root, goal, task, word, out)):
             out(f"Panel: both judges say {word} for goal {goal} task {task} ({reason}), and it is answered.")
             return "answered_" + word
         out(f"Panel: both judges say {word} for goal {goal} task {task}. It waits for the owner ({reason or 'unknown'}: not a "
