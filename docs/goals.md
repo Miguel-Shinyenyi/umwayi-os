@@ -206,6 +206,15 @@ The owner decided this on 2026-12-13. Before, the guide's check started after th
 - **How.** The check's start steps run in the main thread, right after the tester has started, because a logbook write runs in the main thread only. A second thread only watches the check's process. Both helpers are readers of the worktree's lock (`UMWAYI_WORK_READER=1`, set by the supervisor); a builder still takes that lock alone.
 - **When it is not used.** The tester and the guide are one helper. A fix try. A check that would have to be started again (a budget race, a lost run lock, a usage pause): it runs after the tester, the old way. `UMWAYI_REVIEW_BESIDE=0` turns it off.
 
+### More than one open pull request (Q-0355, 2026-12-13)
+
+The rule of 2026-12-08 was one pull request of umwayi at a time. A pull request the panel would not merge then held every goal. The owner asked for more on 2026-12-13. A merge queue holds several entries, each against main, and an entry that fails holds back only itself.
+
+- **The setting.** `"open_pull_requests": N` in `umwayi.json`, 1 to 4. Without it the number is 1 and nothing changes.
+- **One for a goal.** A goal with an open pull request publishes no second one: its tasks are stacked, the first goes first. A pull request whose head names no goal counts for every goal (`goalpr.slot`, `goalpr.goal_of_head`).
+- **Publishing.** `goal publish`, `goal sync` and the loop's publish step open a pull request for another goal while fewer than N are open.
+- **The repair steps take turns.** The conflict step, the CI step and the ready step look at one pull request in a pass. With several open, each pass takes the next one by number (`goalci.one_of`). A start is held back by the first pull request that conflicts or has a failed run, and under `loop all` only for its goal.
+
 ### A pull request with no publish record (G-0136)
 
 The loop records an open pull request of a task branch that has no publish record (`umwayi/goalloop.py`, `goalpr.record_found`). This covers a pull request that you opened by hand, and one that `gh` opened without reporting it. In each pass, before the publish step, the loop looks at every task in review, of a goal that is not stopped, that has no publish record. For its branch `umwayi/g-0007-t-02` it asks GitHub for the open pull requests (`gh pr list` only).

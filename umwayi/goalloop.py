@@ -298,9 +298,17 @@ def _publish(ctx, st, every=False):
     if goalbranch.mode(ctx.root) == goalbranch.GOAL:  # G-0256 (T-00): one pull request for the whole goal
         _publish_goal(ctx, st, repo, pending[0][0], busy)
         return
-    if busy:
+    limit = goalpr.open_limit(ctx.root)
+    if len(busy) >= limit:
         st.note(ctx, f"Publish waits: pull request #{busy[0]} is open on {repo}. A ready task is published after it is merged or closed.")
         return
+    if busy:  # Q-0355: below the limit a goal with no open pull request of its own may publish; one for a goal
+        taken = {goalpr.goal_of_head(h) for _n, h in goalpr.open_heads(repo) or ()}
+        pending = [p for p in pending if p[0] not in taken] if None not in taken else []
+        if not pending:
+            st.note(ctx, f"Publish waits: pull request #{busy[0]} is open on {repo}, and each ready task is of a goal "
+                         "that already has an open pull request.")
+            return
     # the push still asks the goal_publish rule; it never merges or marks ready
     if not every:
         gl.auto_publish(ctx, pending[0][0])
@@ -358,7 +366,7 @@ def _publish_goal(ctx, st, repo, goal, busy):
     except UmwayiError:
         own = set()
     other = [n for n in busy if n not in own]
-    if other:
+    if len(other) >= goalpr.open_limit(ctx.root):  # Q-0355: a goal's one pull request, and up to the limit of them
         st.note(ctx, f"Publish waits: pull request #{other[0]} is open on {repo}. Goal {goal} is published after it is merged "
                      "or closed.")
         return
@@ -483,6 +491,7 @@ def _bring_up(ctx, st, at, ran):
     if not mine:
         why("main_not_open", f"Main merge waits: pull request {published} of a task in review is not open on {repo}.", published)
         return
+    mine = goalci.one_of(ctx.root, "main", mine)
     if len(mine) != 1:
         why("main_two", f"Main merge waits: more than one published pull request is open ({goalci.numbers(mine)}), so main is "
                         "merged into none.", goalci.numbers(mine))
@@ -676,7 +685,8 @@ def _mark_ready(ctx, st):
     if all(goalpr.ready_tried(ctx.root, goal, task, number) for goal, task, number, _branch in mine):
         return
     open_now = goalpr.open_numbers(repo)
-    mine = [m for m in mine if m[2] in (open_now or ())]
+    mine = [m for m in mine if m[2] in (open_now or ()) and not goalpr.ready_tried(ctx.root, m[0], m[1], m[2])]
+    mine = goalci.one_of(ctx.root, "ready", mine)
     if len(mine) != 1:
         return
     goal, task, number, _branch = mine[0]

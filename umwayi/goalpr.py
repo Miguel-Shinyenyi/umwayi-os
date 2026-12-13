@@ -269,6 +269,75 @@ def open_numbers(repo: str):
     return sorted(d["number"] for d in data if not _outside(d.get("headRefName")))
 
 
+# Q-0355 (the owner, 2026-12-13): more than one pull request of umwayi may be open, one for a goal. A merge queue holds
+# several entries, each against main, and an entry that fails holds back only itself. `open_pull_requests` in
+# umwayi.json says how many (1 to 4). Without it the number is 1, the rule of 2026-12-08, and nothing here changes.
+_GOAL_HEAD = re.compile(r"umwayi/(g-[0-9]{4})(?:-t-[0-9]{2})?")
+
+
+def open_limit(root) -> int:
+    """How many pull requests of umwayi may be open at once. A config that cannot be read is 1: the old rule."""
+    from umwayi import config
+    try:
+        n = config.load_config(root).open_pull_requests
+    except UmwayiError:
+        return 1
+    return n if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 4 else 1
+
+
+def open_heads(repo: str):
+    """As `open_numbers`, with the head branch of each: a sorted list of (number, head or None), or None."""
+    gh = shutil.which("gh")
+    if not gh or not os.path.isabs(gh):
+        return None
+    try:
+        code, out = _gh(list_argv(gh, repo))
+        data = json.loads(out.decode("utf-8")) if code == 0 else None
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(data, list) or not all(isinstance(d, dict) and isinstance(d.get("number"), int) for d in data):
+        return None
+    return sorted((d["number"], d.get("headRefName") if isinstance(d.get("headRefName"), str) else None)
+                  for d in data if not _outside(d.get("headRefName")))
+
+
+def goal_of_head(head):
+    """`G-0179` for the head branch `umwayi/g-0179-t-02` or `umwayi/g-0179`, else None."""
+    m = _GOAL_HEAD.fullmatch(head) if isinstance(head, str) else None
+    return m.group(1).upper() if m else None
+
+
+def slot(root, repo: str, goal: str, own=(), busy=None):
+    """May `goal` open a pull request now? (True, None, None), or (False, the number that holds it back, `goal` or
+    `limit`), or (None, None, None) when the open pull requests cannot be read. `own`: numbers that do not count (the
+    task's own pull request). With a limit of 1 any other open pull request holds it back, as before. With more, a pull
+    request of the same goal does (its tasks are stacked, the first goes first), one whose head names no goal counts
+    for every goal, and so does a full count."""
+    limit = open_limit(root)
+    if limit <= 1:  # `busy`: the list the caller has read already, so GitHub is not asked twice
+        busy = open_numbers(repo) if busy is None else busy
+        if busy is None:
+            return None, None, None
+        others = [n for n in busy if n not in own]
+        return (False, others[0], "limit") if others else (True, None, None)
+    heads = open_heads(repo)
+    if heads is None:
+        return None, None, None
+    others = [(n, h) for n, h in heads if n not in own]
+    same = [n for n, h in others if goal_of_head(h) in (goal, None)]
+    if same:
+        return False, same[0], "goal"
+    if len(others) >= limit:
+        return False, others[0][0], "limit"
+    return True, None, None
+
+
+def slot_words(root) -> str:
+    n = open_limit(root)
+    return "umwayi-os opens one pull request at a time" if n <= 1 else \
+        f"umwayi-os keeps at most {n} pull requests open, one for a goal"
+
+
 def _outside(head) -> bool:
     return isinstance(head, str) and bool(head) and not head.startswith("umwayi/")
 

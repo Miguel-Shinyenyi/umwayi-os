@@ -2728,6 +2728,7 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 - Q-0381: the lock is still probed and let go. The child is started again; the lock is not handed to it.
 - The guide's check beside the tester: the guide no longer sees the tester's evidence, so it cannot catch a tester that passed a check on weak evidence by reading that evidence. It must find the fault in the result itself. When the tester fails, the check's spend up to that moment is lost. A fix try still runs the two one after the other. The check's watch reads no logbook state itself; the tester's watch does, once a second.
 - The quick CI job is an early answer only. `result` does not read it, so a pull request can still only merge on the full shards.
+- Q-0355: more than one open pull request needs `open_pull_requests` in `umwayi.json`; the default is still 1. With several open, a repair step reaches each pull request only every Nth pass. When one merges, the others are behind main until the conflict step merges main into them, one in a pass. The driver's panel steps (`deploy/driver.py`) were not run with two pull requests open. `umwayi/prqueue.py` still allows one open row.
 - None of this ran with a real helper.
 
 ## Goal loop fix publish (G-0090)

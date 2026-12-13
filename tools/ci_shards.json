@@ -540,6 +540,10 @@
    "seconds": 19.5,
    "shard": 2
   },
+  "tests/goal/test_open_limit.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/goal/test_opencode_roles.py": {
    "seconds": 0.9,
    "shard": 4

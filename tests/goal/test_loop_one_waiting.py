@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 from tests.goal import test_goal_loop_all as ta
-from umwayi import goalci, goalloop
+from umwayi import goalci, goalloop, goalpr
 from umwayi import goalstate as gs
 from umwayi.errors import UmwayiError
 
@@ -427,6 +427,52 @@ class OwnerGateTests(WaitingCase):
         self.assertEqual(self.states(second), ["needs owner"])
         self.assertIn(f"Nothing more of goal {second} starts until you answer; the other goals go on.", self.text())
 
+
+
+class OpenLimitTests(ta.AllCase):
+    """Q-0355 (the owner, 2026-12-13): with `open_pull_requests` above 1 a ready task of another goal is published
+    while a pull request is open; one pull request for a goal."""
+
+    def publish_with(self, limit, heads, passes=1):
+        seen = []
+
+        def publish(ctx, goal, only=None):
+            seen.append((goal, only))
+
+        self.fake_publish = publish
+        self.open_prs = [n for n, _h in heads]
+        with mock.patch.object(goalpr, "open_limit", lambda root: limit), \
+                mock.patch.object(goalpr, "open_heads", lambda repo: list(heads)):
+            self.assertEqual(self.loop_all(passes=passes), 0, self.err)
+        return seen
+
+    def test_with_the_limit_of_one_an_open_pull_request_holds_every_ready_task_as_before(self):
+        first = self.g_ready(1)
+        self.to_review(first, "T-01")
+        self.assertEqual(self.publish_with(1, [(7, "umwayi/g-0099-t-01")]), [])
+
+    def test_with_two_a_ready_task_of_another_goal_is_published_beside_the_open_one(self):
+        first = self.g_ready(1)
+        self.to_review(first, "T-01")
+        self.assertEqual(self.publish_with(2, [(7, "umwayi/g-0099-t-01")]), [(first, "T-01")])
+
+    def test_a_ready_task_of_the_goal_that_has_the_open_pull_request_waits_and_another_goal_goes(self):
+        first, second = self.g_ready(1), self.g_ready(1)
+        self.to_review(first, "T-01")
+        self.to_review(second, "T-01")
+        head = f"umwayi/{first.lower()}-t-09"
+        self.assertEqual(self.publish_with(2, [(7, head)]), [(second, "T-01")])
+        self.assertEqual(self.publish_with(2, [(7, head), (9, f"umwayi/{second.lower()}-t-09")]), [])
+
+    def test_a_full_count_holds_every_ready_task(self):
+        first = self.g_ready(1)
+        self.to_review(first, "T-01")
+        self.assertEqual(self.publish_with(2, [(7, "umwayi/g-0098-t-01"), (9, "umwayi/g-0099-t-01")]), [])
+
+    def test_an_open_pull_request_whose_head_names_no_goal_holds_every_ready_task(self):
+        first = self.g_ready(1)
+        self.to_review(first, "T-01")
+        self.assertEqual(self.publish_with(2, [(7, None)]), [])
 
 
 if __name__ == "__main__":

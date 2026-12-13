@@ -1702,10 +1702,12 @@ def _publish_checked(ctx, goal, task, repo, own_only):
             ctx.warn(f"{rules.ASK}: goal {goal} task {task}: the open pull requests of {repo} could not be read, so nothing was "
                      f"pushed: umwayi-os opens one pull request at a time. {PUBLISH_NO_PR}")
             return ASK
-        others = [n for n in busy if n != own]  # the task's own open pull request does not make it wait
-        if others:
-            ctx.warn(f"{rules.ASK}: goal {goal} task {task} waits: pull request #{others[0]} is open on {repo}, and umwayi-os opens one "
-                     f"pull request at a time. Nothing was pushed. Publish again after it is merged or closed. {PUBLISH_NO_PR}")
+        # the task's own open pull request does not make it wait. Q-0355: with `open_pull_requests` above 1 in
+        # umwayi.json, a pull request of another goal does not either, up to that number (`goalpr.slot`)
+        free, holder, _why = goalpr.slot(ctx.root, repo, goal, own=() if own is None else (own,), busy=busy)
+        if not free:
+            ctx.warn(f"{rules.ASK}: goal {goal} task {task} waits: pull request #{holder} is open on {repo}, and "
+                     f"{goalpr.slot_words(ctx.root)}. Nothing was pushed. Publish again after it is merged or closed. {PUBLISH_NO_PR}")
             return ASK
         if own is not None:
             own_state = "OPEN" if own in busy else goalpr.pr_state(repo, own)
@@ -1872,8 +1874,8 @@ def sync(ctx, repo):
     if busy is None:
         ctx.warn(f"{rules.ASK}: the open pull requests of {repo} could not be read, so nothing was published. {SYNC_NEVER}")
         return ASK
-    if busy:
-        ctx.say(f"Goal sync waits: pull request #{busy[0]} is open on {repo}, and umwayi-os opens one pull request at a time. "
+    if len(busy) >= goalpr.open_limit(ctx.root):  # Q-0355: below the limit the publish itself looks at the goal
+        ctx.say(f"Goal sync waits: pull request #{busy[0]} is open on {repo}, and {goalpr.slot_words(ctx.root)}. "
                 f"Nothing was published. {SYNC_NEVER}")
         return OK
     pick = _oldest_unpublished(ctx)
