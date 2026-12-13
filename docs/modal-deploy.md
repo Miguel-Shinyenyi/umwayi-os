@@ -113,6 +113,8 @@ The owner, 2026-12-12: a slice is not started or restarted by hand. `python3 -m 
 - **What it does not change.** Every gate of a slice holds in every round: the day's cap, the rules, the panel, the never list.
 - **Known limit.** It runs while its terminal and the laptop run. It is not started at sign-in and does not come back after a restart of the laptop; away from the laptop the Modal schedule does this, and that waits for the owner's go.
 
+**The wait ends when something moved** (the owner, 2026-12-13: "the 10 minute pause is a huge waste of time unless it is for good reason"). The good reason is a root in which nothing can move: rounds would only spin. So during the wait the driver looks every 15 seconds at the root's tasks, the plans that wait, the open decision rows and the kill switch (`pause_mark`), and every 120 seconds at whether the panel has something to do. It ends the wait and says why as soon as that state is not what it was when the wait began (a goal was approved, an answer was given, a task was planned or merged), or the panel got work it did not have then (the checks of a pull request ended). Work the last round already saw and left ends no wait. Spend alone ends no wait. A root that cannot be read waits the whole time.
+
 ### CI is waited for in the background
 
 The owner, 2026-12-12: a CI run takes many minutes, and the work does not stand still for it.

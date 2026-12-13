@@ -41,7 +41,8 @@ class DocsRoot(cs.CmdCase):
 
     def setUp(self):
         super().setUp()
-        shutil.copytree(SOURCE_REPO / "umwayi", self.root / "umwayi", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(SOURCE_REPO / "umwayi", self.root / "umwayi", ignore=shutil.ignore_patterns("__pycache__"),
+                        dirs_exist_ok=True)  # the shared set up already made the folder
         for name, text in DOCS.items():
             self.write(self.root, name, text)
         self.assertEqual(goaldocs.build(self.root).code, 0)

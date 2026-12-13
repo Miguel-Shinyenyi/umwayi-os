@@ -2900,6 +2900,27 @@ touch nothing on GitHub then.
 - Ctrl-C on a `goal run` by hand also puts the task back to `queued`. To end a task for good use `goal stop`.
 - None of this ran with real helpers.
 
+### 415. What the plan check of where work goes cannot tell
+
+- `unused` is a rule of thumb: any existing file in the task outside `tests/`, `docs/` and `docs-parts/` counts as a caller, also one that does not call the new file. Whether the new code is really used is left to the judges.
+- A plan that needs a new top folder is refused as `place`. The owner makes the folder first, or the plan puts the work in an existing one.
+- A task that adds a module in one task and wires it in a later task is refused as `unused`. The guide is told to do both in one task.
+- `testonly` reads the first words of the goal (`Add` or `Write`, then `test` within three words). A test task worded another way is not seen.
+- The map names folders, not files. A guide that cannot search still has to open files to find what to read.
+- The feedback is for the newest earlier goal with exactly the same text. A queue row that was reworded starts with none.
+- The panel's words reach the guide only when the vote's logbook entry was written.
+- None of this ran with a real guide.
+
+### 416. What the add only rule for test files in a fix try does not check
+
+- An added test is not proven to fail without the change. That check (the tester undoes the change and reruns) is queue task Q-0341.
+- A new test that asserts nothing passes the rule.
+- The skip check reads added lines for fixed words (`skip`, `expectedFailure`, `xfail`, `pytest.mark`, `__test__`). A harmless line that holds one of them fails the try; a skip written another way is not seen.
+- A line of a test file may not be changed, also not to correct it: a change is a removed line and an added one.
+- A test file whose name git quotes (odd characters) fails the try as unread.
+- Only the word `tests_missing` of a panel reject opens test files. A fix try for a failing check or a failed CI run stays closed.
+- None of this ran with a real helper.
+
 ## Goal loop conflict fix try (G-0127)
 
 ### 407. The fix try of a conflict has little time and no tester

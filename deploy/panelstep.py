@@ -482,14 +482,16 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         for builder, (builder_model, builder_effort) in tries:
             turn = [(t, _tester_words(root, t, approved)) for t in next_builders(testers, last_roles["tester"], (builder, mine.get("guide")))]
             turn = [(t, w) for t, w in turn if w is not None][:1]  # the next tester, then the last one as the fall back
+            why = ""
             for tester, (tester_model, tester_effort) in turn + ([last] if last[0] != builder and last not in turn else []):
                 quiet = bool(builders) or bool(testers)
+                said = []  # Q-0324: what `goal approve` printed for this pair, kept so that a refusal can be named
                 # The owner, 2026-12-13: the helpers take turns for each task too, so one helper does not build every
                 # task of a goal. Tried first with the further pairs; refused, the approval is tried as before.
                 further = task_turns(root, builders, testers, builder, tester, mine.get("guide"), approved) if count > 1 else []
                 code = 2
                 for turns in ([further, []] if further else [[]]):
-                    ctx = _panel_ctx(root, (lambda *a: None) if quiet else out, "panel_approve")
+                    ctx = _panel_ctx(root, (lambda *a: said.extend(str(x) for x in a)) if quiet else out, "panel_approve")
                     code = gl.dispatch(ctx, _Args(goal_command="approve", goal=goal, builder=builder, tester=tester,
                                                   model=builder_model, effort=builder_effort, task_budget_uu=task_uu,
                                                   goal_budget_uu=task_uu * count + int(mine["plan_budget_uu"]),
@@ -509,14 +511,27 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                             out(f"Panel: task {name} of goal {goal} is built by {own['builder']} and tested by "
                                 f"{own['tester']}: the helpers take turns for each task.")
                     return True
+                why = _refusal(said)
                 if testers:
                     out(f"Panel: {tester} could not be the tester of goal {goal} with the builder {builder} (the approval "
-                        "was refused). The next one is tried.")
+                        f"was refused{why}). The next one is tried.")
+                elif quiet and why:
+                    out(f"Panel: the approval of goal {goal} with the builder {builder} was refused{why}.")
             if builders:
-                out(f"Panel: {builder} could not be the builder of goal {goal} (the approval was refused). The next builder is tried.")
+                out(f"Panel: {builder} could not be the builder of goal {goal} (the approval was refused{why}). The next "
+                    "builder is tried.")
         return False
     except (UmwayiError, OSError, KeyError, TypeError, ValueError):
         return False
+
+
+def _refusal(said) -> str:
+    """Q-0324: the last line `goal approve` printed for a pair that was refused, as `: LINE`, or the empty string. On
+    2026-12-13 two judges accepted the plan of G-0175, every pair was refused, and no line said why: the command ran
+    with its output dropped. The line is the command's own text (a refusal names the rule, the agent or the number),
+    cut to 300 characters and one line."""
+    lines = [ln.strip() for text in said for ln in str(text).split("\n") if ln.strip()]
+    return ": " + lines[-1][:300] if lines else ""
 
 
 class _Args:

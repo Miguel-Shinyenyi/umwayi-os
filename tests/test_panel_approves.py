@@ -23,7 +23,7 @@ class Case(cs.CmdCase):
         self.shadow = self.root.parent / "panel-shadow.jsonl"
         self.answers = {}
         from unittest import mock
-        for p in (mock.patch.object(panelstep, "_panel_ctx", lambda root, out, action: self.as_panel(action)),  # the test's clock and gate
+        for p in (mock.patch.object(panelstep, "_panel_ctx", lambda root, out, action: self.as_panel(action, out)),  # the test's clock and gate
                   mock.patch.object(shadow, "platforms_of", fake_platforms)):
             p.start()
             self.addCleanup(p.stop)
@@ -32,9 +32,14 @@ class Case(cs.CmdCase):
         with open(self.root / "rules.yaml", "a", encoding="utf-8") as f:
             f.write(YES.format(id=action.replace("_", "-"), type=action))
 
-    def as_panel(self, action):
+    def as_panel(self, action, out=None):
+        """The panel's command context with the test's clock and gate. What the command says also goes to `out`, the
+        writer the panel step gave, as in the real `_panel_ctx`."""
         self.make_env([])
-        return gl.Ctx(self.root, int(self.clock()), self.out.append, self.err.append, tty=lambda: False, gate=self.gate,
+
+        def to(keep):
+            return (lambda line: (keep.append(line), out(line))[0]) if out else keep.append
+        return gl.Ctx(self.root, int(self.clock()), to(self.out), to(self.err), tty=lambda: False, gate=self.gate,
                       panel=action)
 
     def approve_args(self, goal):
@@ -293,6 +298,13 @@ class BuilderTurnTests(Case):
         ok, _builder, tester = self.approve_with((), ("no-such-agent",))
         self.assertEqual((ok, tester is not None and tester != "no-such-agent"), (True, True))
 
+    def test_the_refusal_line_is_the_last_line_said_cut_to_one_line_of_300_characters(self):
+        from deploy import panelstep
+        self.assertEqual(panelstep._refusal([]), "")
+        self.assertEqual(panelstep._refusal(["", "  \n"]), "")
+        self.assertEqual(panelstep._refusal(["first line", "No: the builder cannot be gated.\n"]), ": No: the builder cannot be gated.")
+        self.assertEqual(len(panelstep._refusal(["x" * 900])), 302)
+
     def test_a_muse_agent_with_its_shell_off_is_never_the_builder_or_the_tester(self):
         """G-0171 T-01, 2026-12-13: the panel took a Muse agent without `writes: true` as tester. Its shell is off, so it
         could run no test, every check ended unclear and the task waited for the owner. The approval now refuses such a
@@ -302,6 +314,9 @@ class BuilderTurnTests(Case):
         self.assertEqual((ok, builder), (True, "claude-build"))
         self.assertNotEqual(tester, "muse-reads")  # passed over: the last tester stays
         self.assertTrue(any("muse-reads could not be the tester" in line for line in self.said), self.said)
+        # Q-0324: the refusal is said with the command's own line, not dropped (G-0175 was refused and nothing said why)
+        named = [line for line in self.said if "muse-reads could not be the tester" in line]
+        self.assertRegex(named[0], r"\(the approval was refused: .*muse-reads.*\)\. The next one is tried\.$")
         ok, builder, tester = self.approve_with(("muse-reads", "muse-writes"), ("kiro-test",))
         self.assertEqual((ok, builder, tester), (True, "muse-writes", "kiro-test"), self.said)  # and builds; the other is passed over
         self.assertEqual(self.approve_with(("claude-build",), ("muse-writes",)), (True, "claude-build", "muse-writes"))  # a Muse agent that writes tests
