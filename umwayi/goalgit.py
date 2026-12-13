@@ -912,6 +912,16 @@ def remove_after_ended(root, goal: str, task: str) -> Removal:
     return _remove_clean(root, goal, task, tip)
 
 
+def reclaim(root, goal: str, task: str, tip: str) -> Removal:
+    """Scan 4 (Q-0370): give back the worktree of a task that is not being worked on, when it holds nothing the branch
+    does not: the tree is clean and its head is the tip of the task's own branch. `worktree remove` without force. The
+    branch stays, so a fix try makes the tree again from it. The caller says which tasks (`goalrun.reclaim_worktrees`)."""
+    _ids(goal, task)
+    if not (isinstance(tip, str) and _SHA.fullmatch(tip)):
+        raise ValueError("bad tip")
+    return _remove_clean(root, goal, task, tip)
+
+
 def remove_plan(root, goal: str, base: str | None = None) -> Removal:
     """Remove the plan's worktree when the plan is approved, denied or discarded (W9.R8.15). Only if it is clean (and at
     BASE, when given): a plan whose tree changed stays as evidence."""

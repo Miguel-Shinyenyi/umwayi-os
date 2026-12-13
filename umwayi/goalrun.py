@@ -1880,13 +1880,20 @@ class _Run:
                 self.finish("worktree_not_made")
             self.base = tip
 
-    def check_start(self):
+    def check_start(self, reclaimed=False):
         try:
             return _again_if_unlisted(lambda: gg.start_check(self.root, self.goal, self.task_or_none()))
         except gg.Refused as r:
-            self.say(str(r))
             if r.reason == "leftover" and r.found and all(kind == "cap" for kind, _t in r.found):
+                if not reclaimed:  # scan 4: under pressure, give back the trees nobody needs, then look once more
+                    freed = reclaim_worktrees(self.root)
+                    if freed:
+                        self.say(f"Worktrees: the cap was met, so {len(freed)} clean worktree(s) of tasks that are not "
+                                 "being worked on were given back. Their branches stay.")
+                        return self.check_start(reclaimed=True)
+                self.say(str(r))
                 self.finish("worktree_cap")
+            self.say(str(r))
             self.finish(REFUSED_CAUSE[r.reason])
         except gg.GitError:
             self.finish("worktree_not_made")
@@ -3630,6 +3637,35 @@ def cleanup_ended(env, goal, task):
     if done.why == "gone":
         return "none"
     return "removed" if done.removed else "kept"
+
+
+RECLAIM_STATES = ("failed", "stopped", "needs owner")
+
+
+def reclaim_worktrees(root):
+    """Scan 4 (Q-0370): the worktrees of failed, stopped and needs owner tasks were never given back, and with the plan
+    trees of stopped goals they filled the cap of eight, so the next task ended as `worktree_cap` and waited for the
+    owner. As a kubelet that collects unused images when the disk is under pressure: called when the cap is met, it
+    removes the trees that hold nothing their branch does not (clean, at the branch tip) of tasks nobody works on, and
+    the clean plan trees of goals that are stopped or refused. Nothing is forced and no branch is deleted. Returns the
+    (goal, task or None) removed."""
+    out = []
+    for goal in gs.list_goals(root):
+        try:
+            g = gs.read_goal(root, goal)
+            if g["stopped"] or g.get("refused"):
+                if gg.remove_plan(root, goal).removed:
+                    out.append((goal, None))
+            for task in gs.list_tasks(root, goal):
+                t = gs.read_task(root, goal, task)
+                if t["dropped"] or t["state"] not in RECLAIM_STATES or not gs.task_free(root, goal, task):
+                    continue
+                tip = GIT.branch_tip(root, gp.branch_name(goal, task))
+                if tip and gg.reclaim(root, goal, task, tip).removed:
+                    out.append((goal, task))
+        except (UmwayiError, ValueError, OSError, KeyError):
+            continue
+    return out
 
 
 def sweep_unused(env):
