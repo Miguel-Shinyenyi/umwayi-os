@@ -120,7 +120,17 @@ def _drain_signal():
 MIN_QUEUED = 2  # G-0134: with fewer approved tasks waiting to be built, the loop asks for one plan
 MAX_COVERED = 3  # planning runs in one loop run when the guide keeps finding its queue task already done
 _NO_ROW = "queue.md has no open task row"  # how `goal next` starts its refusal when there is nothing to plan
-MAX_WAITING = 1  # G-0132: the most finished, unpublished tasks beside which a new task still starts
+MAX_WAITING = 1  # G-0132: the most finished, unpublished tasks of one goal beside which a new task of it still starts
+# The owner, 2026-12-13 (pull request 393 held G-0179 and G-0180): the limit above is for one goal, whose tasks are
+# stacked on each other. Another goal starts from main and is not held by it. This is the most finished, unpublished
+# tasks of all goals together beside which any task still starts: pull requests are opened one at a time, so more
+# branches than this would only grow old against main.
+MAX_WAITING_ALL = 4
+SOON_S, SOON_SPREAD = 2, 7  # scan 9: the short wait after a busy lock is 2 to 8 seconds, by the process id
+PUBLISH_WAIT_MAX = 32   # scan 8: the longest wait, in passes, before a task that could not be published is tried again
+RETRY_BUSY_MAX = 6      # scan 7: how often a fix retry that met a busy lock is asked for again (2, 4 ... 64 passes apart)
+PLAN_AGAIN_PASSES = 10  # scan 11: passes after a call of `goal next` before the need for a plan is looked at again
+PLAN_AGAIN_MAX = 120    # the longest such wait, in passes
 RESTART = 75  # G-0135: main moved, so the loop must be run again to use the new code
 RESTART_LINE = "Loop: main was fast-forwarded to origin/main. Start the loop again to run the new code."
 
@@ -144,10 +154,17 @@ class _State:
         self.now = []
         self.idle = False
         self.planned = False  # G-0134: `goal next` was called in this run of the loop
+        self.unpushed = {}  # scan 8: a ready task that could not be published -> (the pass it is tried again, how often)
+        self.busy = {}  # scan 7: a fix retry that met a busy lock -> (the pass it is asked for again, how often so far)
+        self.passes = 0
+        self.plan_passes = 0  # passes since that call
+        self.plan_misses = 0  # calls in a row that left no plan
         self.moved = False  # G-0135: main moved since this loop began
 
     def begin(self):
         self.prev, self.now, self.idle = self.now, [], False
+        self.soon = False  # scan 9: this pass met a busy lock, so the wait after it is short
+        self.passes += 1
 
     def note(self, ctx, line):
         self.now.append(line)
@@ -189,8 +206,9 @@ def _halt(ctx, goal):
 
 
 def _observe(ctx):
-    """Step 3: housekeeping, then `observe_merges` for every approved goal that is not stopped, under the goal lock."""
-    with gs.lock(ctx.root):
+    """Step 3: housekeeping, then `observe_merges` for every approved goal that is not stopped, under the goal lock. The
+    lock is waited for a moment (`waited_goal_lock`, scan 9): another loop holds it for one record write at a time."""
+    with gr.waited_goal_lock(ctx.root, ctx.env().sleep):
         gl._tamper_check(ctx)
         gl._housekeeping(ctx, holding=True)
         env = ctx.env()
@@ -207,13 +225,16 @@ def _unpublished(ctx):
         views = gs.view(ctx.root)
     except UmwayiError:
         return None
+    known = gl._published_set(ctx)  # scan 10: one checked read of the logbook for all of them, not one for each task
+    if known is None:
+        known = set()  # as `_published`, which is False when the logbook cannot be read
     found = []
     for goal in sorted(views):
         view = views[goal]
         if view.stopped:
             continue
         found += [(goal, task) for task, tv in sorted(view.tasks.items())
-                  if tv.state == "in review" and not gl._published(ctx, goal, task)]
+                  if tv.state == "in review" and (goal, task) not in known]
     return found
 
 
@@ -277,15 +298,51 @@ def _publish(ctx, st, every=False):
     if goalbranch.mode(ctx.root) == goalbranch.GOAL:  # G-0256 (T-00): one pull request for the whole goal
         _publish_goal(ctx, st, repo, pending[0][0], busy)
         return
-    if busy:
+    limit = goalpr.open_limit(ctx.root)
+    if len(busy) >= limit:
         st.note(ctx, f"Publish waits: pull request #{busy[0]} is open on {repo}. A ready task is published after it is merged or closed.")
         return
-    goal, task = pending[0]
+    if busy:  # Q-0355: below the limit a goal with no open pull request of its own may publish; one for a goal
+        taken = {goalpr.goal_of_head(h) for _n, h in goalpr.open_heads(repo) or ()}
+        pending = [p for p in pending if p[0] not in taken] if None not in taken else []
+        if not pending:
+            st.note(ctx, f"Publish waits: pull request #{busy[0]} is open on {repo}, and each ready task is of a goal "
+                         "that already has an open pull request.")
+            return
     # the push still asks the goal_publish rule; it never merges or marks ready
-    if every:
-        gl.auto_publish(ctx, goal, only=task)
+    if not every:
+        gl.auto_publish(ctx, pending[0][0])
+        return
+    pick = _publish_pick(ctx, st, pending)
+    if pick is None:
+        return  # each ready task was tried a short while ago and is waited for
+    goal, task = pick
+    gl.auto_publish(ctx, goal, only=task)
+    if gl._published(ctx, goal, task):
+        st.unpushed.pop((goal, task), None)
     else:
-        gl.auto_publish(ctx, goal)
+        n = st.unpushed.get((goal, task), (0, 0))[1] + 1
+        st.unpushed[(goal, task)] = (st.passes + min(2 ** n, PUBLISH_WAIT_MAX), n)
+
+
+def _publish_pick(ctx, st, pending):
+    """Scan 8 (Q-0374): which ready task `loop all` publishes next. It was the first by goal and task id, tried again in
+    every pass, so a push that kept failing was run and logged each minute and every other ready task waited behind
+    it. As a merge queue: the goals are taken in the order their first ready task entered review (the oldest first),
+    a task that could not be published waits a number of passes that doubles before it is tried again, and meanwhile
+    the next goal has its turn. Within a goal the order stays: its tasks are stacked, so the first goes first."""
+    first = {}
+    for goal, task in pending:
+        first.setdefault(goal, task)
+    try:
+        age = gl._review_order(ctx)
+    except UmwayiError:
+        age = {}
+    for goal in sorted(first, key=lambda g: (age.get((g, first[g]), 1 << 60), g)):
+        wait = st.unpushed.get((goal, first[goal]))
+        if wait is None or st.passes >= wait[0]:
+            return goal, first[goal]
+    return None
 
 
 def _goal_mode_waits(ctx, st):
@@ -309,7 +366,7 @@ def _publish_goal(ctx, st, repo, goal, busy):
     except UmwayiError:
         own = set()
     other = [n for n in busy if n not in own]
-    if other:
+    if len(other) >= goalpr.open_limit(ctx.root):  # Q-0355: a goal's one pull request, and up to the limit of them
         st.note(ctx, f"Publish waits: pull request #{other[0]} is open on {repo}. Goal {goal} is published after it is merged "
                      "or closed.")
         return
@@ -434,6 +491,7 @@ def _bring_up(ctx, st, at, ran):
     if not mine:
         why("main_not_open", f"Main merge waits: pull request {published} of a task in review is not open on {repo}.", published)
         return
+    mine = goalci.one_of(ctx.root, "main", mine)
     if len(mine) != 1:
         why("main_two", f"Main merge waits: more than one published pull request is open ({goalci.numbers(mine)}), so main is "
                         "merged into none.", goalci.numbers(mine))
@@ -519,6 +577,53 @@ def _bring_up(ctx, st, at, ran):
             ctx.say(f"Main merge: pull request #{number} conflicts with main, but nothing was published ({word}).")
 
 
+def _holds_pull_request(ctx, goal, t) -> bool:
+    """The owner, 2026-12-13 (G-0179 T-02 held its own goal and two others): True for a task that was answered, has work
+    on its branch and whose pull request was opened. Such a task holds the one pull request slot, and every finished
+    task waits for that slot. So it is never made to wait behind them (no start gate is asked), and it is worked on
+    where its work is: by a fix try on its branch, not by a build from the start. What an operating system does for
+    the holder of a lock that others wait for: it runs first."""
+    from umwayi import goalfix
+    try:
+        return goalfix.holds_work(t) and gl._published(ctx, goal, t["id"])
+    except (UmwayiError, KeyError, TypeError):
+        return False
+
+
+def _holder_goals(ctx) -> set:
+    """The goals with a task that holds an open pull request (`_holds_pull_request`). No task of such a goal is built
+    from the start: the fix try of the holder comes first."""
+    found = set()
+    try:
+        for g in gs.list_goals(ctx.root):
+            if any(_holds_pull_request(ctx, g, t) for t in _tasks_of_open_goal(ctx, g) or ()):
+                found.add(g)
+    except UmwayiError:
+        pass
+    return found
+
+
+def _main_is_behind(ctx) -> bool:
+    try:
+        return gr.gg.stale(ctx.root)  # read only, through goalgit's own allowlist; this module starts no git itself
+    except (UmwayiError, gr.gg.Refused, OSError):
+        return False
+
+
+def _rules_refuse(ctx, goal, task):
+    """Q-0401: the id of a rule that refuses the goal's builder a file of the task, or None. Anything that cannot be
+    read is None: the try then starts as before."""
+    from umwayi import agents, goalgit, goalpacket, goalrefuse
+    try:
+        packet = goalpacket.packet_from_dict(gs.read_task(ctx.root, goal, task)["packet"])
+        platform = agents.find(agents.load(ctx.root), gs.read_goal(ctx.root, goal)["builder"]).platform
+        folder = goalgit.worktree_path(goalgit.real_root(ctx.root), goal, task)
+        found = goalrefuse.refused(ctx.root, folder, packet.files, platform, ctx.when)
+        return found[0][1] if found else None
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
 def _retry_failed(ctx, goal, st):
     """G-0256 (queue rows Q-0187 and Q-0202): a failed task gets a fix try by itself, on its own branch, while it has
     tries left (`goalfix.MAX_TRIES`). One try in a pass, and one for each count of failed tries in a run of the loop, so
@@ -530,18 +635,49 @@ def _retry_failed(ctx, goal, st):
         for g in goals:
             kept = _tasks_of_open_goal(ctx, g)
             for t in kept or ():
-                if t["state"] != "failed":
+                holder = _holds_pull_request(ctx, g, t)
+                if t["state"] != "failed" and not holder:
                     continue
                 failed = goalfix.failed_tries(gl._events(ctx, g, t["id"])[0])
                 key = ("retry", g, t["id"], failed)
                 if failed >= goalfix.MAX_TRIES or key in st.held:
                     continue
+                busy = st.busy.get(key)
+                if busy is not None and st.passes < busy[0]:
+                    if goal == ALL:
+                        continue  # scan 7: the lock was busy; this goal waits for its next ask and the other goals go on
+                    st.idle = True  # a loop of one goal waits and does not end on the failed task
+                    return True
+                rule = _rules_refuse(ctx, g, t["id"])
+                if rule:
+                    # Q-0401 (G-0180 T-01): a fix try cannot write a file that the rules refuse the builder. Three
+                    # tries repeated the same refusal there. No try starts; the owner is told once.
+                    st.held.add(key)
+                    st.note(ctx, f"Loop: no fix try starts for goal {g} task {t['id']}: rule {rule} refuses the builder a "
+                                 "file of the task, so a try would end the same way. It is for you.")
+                    continue
                 st.held.add(key)
-                ctx.say(f"Loop: goal {g} task {t['id']} failed. Fix try {failed + 1} of {goalfix.MAX_TRIES} starts by itself, "
-                        "on the task's own branch.")
+                if holder:
+                    ctx.say(f"Loop: goal {g} task {t['id']} was answered and its pull request is open. Fix try {failed + 1} of "
+                            f"{goalfix.MAX_TRIES} starts by itself, on the task's own branch, before anything that waits for it.")
+                else:
+                    ctx.say(f"Loop: goal {g} task {t['id']} failed. Fix try {failed + 1} of {goalfix.MAX_TRIES} starts by itself, "
+                            "on the task's own branch.")
                 try:
                     gl.fix_run(ctx, g, t["id"])
-                except (gl.AskFirst, gl.Refused, UsageError) as e:
+                except gl.AskFirst as e:
+                    # Scan 7 (Q-0373): a busy lock clears by itself (another loop's build ends). It was final for the
+                    # whole loop run, and the next pass ended the loop on the failed task. Now the try is asked for
+                    # again after a wait that doubles (2, 4, 8 ... passes), at most RETRY_BUSY_MAX times.
+                    n = (busy[1] if busy else 0) + 1
+                    if n <= RETRY_BUSY_MAX:
+                        gr.want_run(ctx.root)  # scan 5: the running tasks end and no new one starts before this try
+                        st.held.discard(key)
+                        st.busy[key] = (st.passes + 2 ** n, n)
+                        st.idle = True
+                    st.note(ctx, f"Loop: the fix try of goal {g} task {t['id']} did not start. {e}"
+                                 + (" It is asked for again after a wait." if n <= RETRY_BUSY_MAX else ""))
+                except (gl.Refused, UsageError) as e:
                     st.note(ctx, f"Loop: the fix try of goal {g} task {t['id']} did not start. {e}")
                 return True
     except gs.RecordFailed:
@@ -571,7 +707,8 @@ def _mark_ready(ctx, st):
     if all(goalpr.ready_tried(ctx.root, goal, task, number) for goal, task, number, _branch in mine):
         return
     open_now = goalpr.open_numbers(repo)
-    mine = [m for m in mine if m[2] in (open_now or ())]
+    mine = [m for m in mine if m[2] in (open_now or ()) and not goalpr.ready_tried(ctx.root, m[0], m[1], m[2])]
+    mine = goalci.one_of(ctx.root, "ready", mine)
     if len(mine) != 1:
         return
     goal, task, number, _branch = mine[0]
@@ -711,8 +848,23 @@ def _queued_count(ctx):
         kept = _tasks_of_open_goal(ctx, goal)
         if kept is None or any(t["state"] in ("failed", "stopped", "needs owner") for t in kept):
             continue
+        if _over_budget(ctx, goal) is not None:
+            continue  # scan 2 (Q-0368): its next task cannot start, so the goal builds nothing and counts none
         n += sum(1 for t in kept if t["state"] == "queued")
     return n
+
+
+def _over_budget(ctx, goal):
+    """Scan 2 (Q-0368): (task, `task` | `goal`) when the next queued task of `goal` would pass that budget, else None. Such
+    a task was skipped with one line said once: it blocked the tasks behind it, it still counted as work that waits, so
+    no new plan was made, and the owner's list did not name it. As a job a scheduler cannot place: it keeps a visible
+    reason and is left out of the counts."""
+    try:
+        task = gr.next_queued(ctx.root, goal)
+        which = gr.budget_block(ctx.root, goal, task) if task else None
+    except UmwayiError:
+        return None
+    return (task, which) if which else None
 
 
 def _recorded_planner(ctx, goal):
@@ -829,8 +981,15 @@ def _refused_to_retry(ctx):
 def _keep_ready(ctx, goal, st):
     """Step 9 (G-0134): call `goal next` once in a loop run, and never approve its plan. The lines of that command are
     held until it ends: a plan shows them all, a refusal shows one line only. No open task row says nothing."""
-    if st.planned or lane() == BUILD_LANE:  # a build lane never plans: the plan lane of its project does
+    if lane() == BUILD_LANE:  # a build lane never plans: the plan lane of its project does
         return
+    if st.planned:
+        # Scan 11 (Q-0377): it was once in a loop run, so a busy plan lock or one refusal ended planning until the loop
+        # was started again. The need is looked at again (level triggered, as a reconcile loop), after a wait that
+        # doubles with each try that left no plan, so a guide that keeps failing is not run every pass.
+        st.plan_passes += 1
+        if st.plan_passes < min(PLAN_AGAIN_PASSES * 2 ** min(st.plan_misses, 4), PLAN_AGAIN_MAX):
+            return
     try:
         g = _wants_plan(ctx, goal)
         if g is None:
@@ -839,7 +998,8 @@ def _keep_ready(ctx, goal, st):
     except UmwayiError:
         st.note(ctx, "Loop: no plan was made, a record could not be read.")
         return
-    st.planned = True
+    st.planned, st.plan_passes = True, 0
+    st.plan_misses += 1  # set back to 0 below when a plan was made
     for _try in range(MAX_COVERED):  # a row the guide finds already done is closed, and the next row is planned at once
         said, warned = [], []
         held = dataclasses.replace(ctx, now=ctx.env().now(), out=said.append, err=warned.append)
@@ -873,6 +1033,7 @@ def _keep_ready(ctx, goal, st):
         ctx.warn(*warned)
         what = f"the plan of goal {new[-1]}" if new else "a new plan"
         ctx.say(f"Loop: {what} waits for your approval. The loop does not approve it.")
+        st.plan_misses = 0
         return
 
 
@@ -909,21 +1070,31 @@ def _may_start(ctx, goal, st):
     return True, None, set(halted) | waiting  # `loop all`: a goal that waits for the owner starts nothing; the others go on
 
 
-def _held_back(ctx, st):
-    """G-0149: True when the one open published pull request conflicts with main or has a failed CI run on its head, so no
-    new task starts. One line for each head says why. Not in goal pull request mode, where the loop repairs nothing."""
+def _held_back(ctx, st, every=False):
+    """G-0149: the goal of the one open published pull request when it conflicts with main or has a failed CI run on its
+    head, else None. One line for each head says why. Not in goal pull request mode, where the loop repairs nothing.
+
+    Scan 1 (Q-0383): it held back every new task of every goal, also after the loop had given up repairing it, so one
+    broken pull request stopped the whole root until a person came. As a merge queue that takes a failing entry out and
+    lets the rest go on: under `loop all` only the goal of that pull request is held (its tasks are stacked on it);
+    the other goals start from main and go on. A loop of one goal is as before."""
     if goalbranch.mode(ctx.root) == goalbranch.GOAL:
-        return False
+        return None
     try:
-        found = goalci.start_block(ctx)
+        found = goalci.start_block_of(ctx)
     except (UmwayiError, OSError):
-        return False  # as with an answer of GitHub that cannot be read
+        return None  # as with an answer of GitHub that cannot be read
     if found is None:
-        return False
-    number, head, cause = found
-    goalci.once(ctx.say, st.said, "start_held", number, head,
-                f"Loop: pull request #{number} {cause}, so no new task starts until that is repaired.")
-    return True
+        return None
+    goal, number, head, cause = found
+    if every:
+        goalci.once(ctx.say, st.said, "start_held", number, head,
+                    f"Loop: pull request #{number} {cause}, so no new task of goal {goal} starts until that is repaired. "
+                    "The other goals go on.")
+    else:
+        goalci.once(ctx.say, st.said, "start_held", number, head,
+                    f"Loop: pull request #{number} {cause}, so no new task starts until that is repaired.")
+    return goal
 
 
 def _plan_pass(ctx, goal, st):
@@ -941,6 +1112,13 @@ def _plan_pass(ctx, goal, st):
 
 
 def _pass(ctx, goal, st):
+    try:
+        return _pass_steps(ctx, goal, st)
+    finally:
+        goalpr.memo_end()
+
+
+def _pass_steps(ctx, goal, st):
     """One pass. None to go on (st.idle says whether to wait first), or the exit code that ends the loop."""
     st.begin()
     halt = _halt(ctx, goal)
@@ -953,12 +1131,13 @@ def _pass(ctx, goal, st):
     try:
         _observe(ctx)
     except gs.GoalLockBusy:
-        st.idle = True
+        st.idle = st.soon = True
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
         return None
     every = goal == ALL
     _adopt(ctx, st)
     _publish(ctx, st, every)
+    goalpr.memo_start()  # Q-0376: the steps from here to the start of a task only read the open pull requests
     if _conflict(ctx, st):  # a helper ran: the kill switch or a stop may have come meanwhile
         halt = _halt(ctx, goal)
         if halt:
@@ -969,6 +1148,9 @@ def _pass(ctx, goal, st):
         return None  # the next pass looks again at once: another try, a publish, or the end check
     go_on, code, halted = _may_start(ctx, goal, st)
     if not go_on:
+        if any(st.passes < at for at, _n in st.busy.values()):
+            st.idle = True  # scan 7: a fix retry waits for a busy lock to clear, so the loop does not end on its task
+            return None
         return code
     worked = (False if goalbranch.mode(ctx.root) == goalbranch.GOAL  # the line of `_goal_mode_waits` was said in this pass
               else goalci.step(ctx, ctx.say, st.held, repair_s=REPAIR_S, said=st.said))  # `once` stops repeats, not `st.note`
@@ -980,30 +1162,50 @@ def _pass(ctx, goal, st):
         go_on, code, halted = _may_start(ctx, goal, st)
         if not go_on:
             return code
-    if _held_back(ctx, st):  # G-0149: asked after the repair tries of this pass, so the repair comes first
+    broken = _held_back(ctx, st, every)  # G-0149: asked after the repair tries of this pass, so the repair comes first
+    if broken and not every:
         st.idle = not worked
         _keep_ready(ctx, goal, st)
         return None
     waiting = _unpublished(ctx)  # not gl._ready_count: that is the stricter gate of `goal run`
-    if waiting is None or len(waiting) > MAX_WAITING:
+    if waiting is None:
         st.idle = not worked
-        if waiting is None:
-            st.note(ctx, "Loop: the logbook view cannot be read (LOGBOOK.md or LOGBOOK.record: check it with umwayi logbook verify), so no task starts.")
-        else:
-            names = ", ".join(f"goal {g} task {t}" for g, t in waiting)
-            st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task starts while two "
-                         "or more wait.")
+        st.note(ctx, "Loop: the logbook view cannot be read (LOGBOOK.md or LOGBOOK.record: check it with umwayi logbook verify), so no task starts.")
         _keep_ready(ctx, goal, st)
         return None
-    pick = gl._next_runnable(ctx, None if every else goal, st.skipped, halted)
+    full = {g for g in {g for g, _t in waiting} if sum(1 for w, _t in waiting if w == g) > MAX_WAITING}
+    names = ", ".join(f"goal {g} task {t}" for g, t in waiting)
+    pick = None
+    held = _holder_goals(ctx)  # their next step is the fix try of the task that holds the pull request, not a build
+    if len(waiting) <= MAX_WAITING_ALL and (every or goal not in full | held):  # a loop of one goal stays with its goal
+        pick = gl._next_runnable(ctx, None if every else goal, st.skipped, tuple(halted) + tuple(sorted(full | held | ({broken} if broken else set()))))
+    if pick is None and (full or len(waiting) > MAX_WAITING_ALL):
+        st.idle = not worked
+        st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task starts while two "
+                     "or more wait.")
+        _keep_ready(ctx, goal, st)
+        return None
     if pick is None:
         st.idle = not worked
         st.note(ctx, "Loop: no task can start now. Waiting for a merge.")
         _keep_ready(ctx, goal, st)
         return None
+    if full:
+        st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task of "
+                     f"{'that goal' if len(full) == 1 else 'those goals'} starts; another goal goes on.")
     picked_goal, task = pick
+    goalpr.memo_end()  # a task may run from here on, and it takes long
     taken = goalsync.take_main(ctx.root)
     st.note(ctx, f"Loop: before goal {picked_goal} task {task}, {taken.line}")
+    if taken.busy and _main_is_behind(ctx):
+        # Scan 3 and 5 (Q-0369, Q-0371): main could not be updated because a goal run or a planning run holds the lock
+        # (only that: a root with a changed file does not clear by itself, and is said as before), and it is behind origin. A start now is refused as stale, and that was `needs owner`: a wait for the owner for
+        # something that clears by itself. The task stays queued and the next pass looks again.
+        st.idle = True
+        gr.want_run(ctx.root)  # no new task run starts beside the running ones, so the update gets its turn
+        st.note(ctx, f"Loop: main is behind origin/main and could not be updated now, so goal {picked_goal} task {task} "
+                     "does not start in this pass. It stays queued.")
+        return None
     if taken.moved:
         st.moved = True
         gl._guard(ctx)  # the update may have changed a file the guard pins
@@ -1011,7 +1213,7 @@ def _pass(ctx, goal, st):
     try:
         o = gl._run_one(ctx, picked_goal)
     except gl.AskFirst:
-        st.idle = True
+        st.idle = st.soon = True
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
         return None
     end = _after(ctx, o, picked_goal if every else None)
@@ -1050,6 +1252,10 @@ def waiting_for_owner(ctx):
                                  else f"goal {goal} task {task} is in review and not published yet")
                 elif t["state"] in ("failed", "stopped"):
                     lines.append(f"goal {goal} task {task} is {t['state']} ({t['reason']}): umwayi goal report {goal}")
+            over = _over_budget(ctx, goal)
+            if over is not None:
+                lines.append(f"goal {goal} task {over[0]} cannot start, it would pass its {over[1]} budget, and nothing more "
+                             f"of goal {goal} starts: umwayi goal status {goal}")
     except (UmwayiError, OSError, KeyError, TypeError):
         lines.append("a goal record cannot be read: umwayi goal status")
     return lines
@@ -1078,6 +1284,15 @@ def _restart_due(ctx, st):
     if not taken.current:
         st.note(ctx, f"Loop: while idle, {taken.line}")
     return False
+
+
+def soon_wait(wait_s, pid=None):
+    """Scan 9 (Q-0375): the wait after a pass that met a busy goal lock. The loops of a project start at the same moment
+    with the same wait, so after one collision they stayed in step and met again, each time losing a whole wait. A
+    lock is held for a moment, so the wait is short, and it differs from loop to loop (by the process id), as the
+    random backoff of senders that share a line. Never longer than the usual wait."""
+    pid = os.getpid() if pid is None else pid
+    return max(1, min(wait_s, SOON_S + pid % SOON_SPREAD))
 
 
 def _wait(ctx, goal, wait_s, sleep):
@@ -1121,7 +1336,7 @@ def _run_loop(ctx, goal, wait_s, max_passes, sleep):
             if st.idle:
                 if not planning:
                     _say_waiting(pctx, st)
-                code = _wait(pctx, goal, wait_s, sleep)
+                code = _wait(pctx, goal, soon_wait(wait_s) if st.soon else wait_s, sleep)
                 if code is not None:
                     return code
     except (UsageError, ConfigError, guidance.GuidanceError):

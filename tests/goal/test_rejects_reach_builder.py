@@ -139,10 +139,162 @@ class BlockedFixTests(RejectCase):
         self.assertEqual((out.state, out.reason), ("needs owner", gf.CAP_CAUSE))
         self.assertEqual(self.tries(goal), [(1, "failed"), (2, "failed"), (3, "failed")])
 
-    def test_a_blocked_fix_builder_of_a_failed_task_still_asks_the_owner(self):
+    def test_a_blocked_fix_builder_of_a_failed_task_is_a_failed_try_and_the_owner_is_not_asked(self):
+        # Q-0366: it was `needs owner (ask)`, which stopped a hands-off run until the owner answered
         goal = self.failed_task()
         out = self.blocked_try(goal)
-        self.assertEqual((out.state, out.reason, out.word), ("needs owner", "ask", "tool_blocked_by_rule"))
+        self.assertEqual((out.state, out.word), ("failed", "tool_blocked_by_rule"))
+        self.assertEqual(self.record(goal)["state"], "failed")
+        self.assertEqual(self.tries(goal)[-1][1], "failed")
+
+    def test_the_third_blocked_try_of_a_failed_task_needs_the_owner_with_the_fix_cap(self):
+        goal = self.failed_task()
+        outs = [self.blocked_try(goal) for _ in range(gf.MAX_TRIES)]
+        self.assertEqual([o.state for o in outs[:-1]], ["failed"] * (gf.MAX_TRIES - 1))
+        self.assertEqual((outs[-1].state, outs[-1].reason), ("needs owner", gf.CAP_CAUSE))
+
+
+class AnsweredHolderTests(RejectCase):
+    """The owner, 2026-12-13 (G-0179 T-02): a task the owner answered with yes is `queued`. With work on its branch it
+    is worked on by a fix try there; a build from the start would find its own branch in the way."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "rules.yaml").write_text(RULES, encoding="utf-8")
+
+    def answered(self):
+        goal = self.failed_task()
+        with mock.patch.object(gr, "BLOCKED_CAUSE", "not this one"):  # as it was before Q-0366: the try asks the owner
+            out = self.fix(goal, [{"steps": [{"hook": DELETE, "exit_if_blocked": 2}], "spend": 1}], ci_head=None)
+        self.assertEqual((out.state, out.reason), ("needs owner", "ask"))
+        gs.change_state(self.root, goal, T1, "queued", "answered", when=self.when, now=self.clock())
+        return goal
+
+    def test_a_fix_try_starts_on_an_answered_task_that_has_work_on_its_branch_and_can_pass(self):
+        goal = self.answered()
+        self.assertTrue(gf.holds_work(self.record(goal)))
+        out = self.passing_try(goal, 2)
+        self.assertEqual(out.state, "in review")
+        self.assertEqual(self.tries(goal)[-1][1], "passed")
+
+    def test_a_blocked_try_of_an_answered_task_is_a_failed_try_and_does_not_ask_again(self):
+        goal = self.answered()
+        out = self.fix(goal, [{"steps": [{"hook": DELETE, "exit_if_blocked": 2}], "spend": 1}], ci_head=None)
+        self.assertEqual((out.state, out.word), ("failed", "tool_blocked_by_rule"))
+
+    def test_a_queued_task_with_no_work_gets_no_fix_try(self):
+        goal = self.approved(n=1)
+        self.assertFalse(gf.holds_work(self.record(goal)))
+        with self.assertRaises(ValueError):
+            gf.read_fix(self.root, goal, T1)
+        self.assertFalse(gf.holds_work({"state": "queued", "reason": "approved", "branch": "umwayi/g-0001-t-01", "tip": "a" * 40}))
+        self.assertFalse(gf.holds_work({"state": "queued", "reason": "answered", "branch": "", "tip": ""}))
+
+
+NEW_TEST = "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_it(self):\n        self.assertTrue(True)\n"
+
+
+class TestsOpenTests(RejectCase):
+    """The owner, 2026-12-13: after the reject word tests_missing, and only then, a fix try may add to test files."""
+
+    def try_with(self, goal, files, n=1, extra=()):
+        files = dict({"umwayi/piece1.py": f"x = {n + 1}\n"}, **files)
+        return self.fix(goal, [{"steps": fix_builder(n, files=files, extra=extra), "spend": 1},
+                               {"steps": rs.tester_steps(), "spend": 1}, {"steps": rs.check_steps(), "spend": 1}])
+
+    def old_test(self, goal):
+        """A test file that is on the task branch before the fix try: the first try adds it."""
+        self.reject(goal, ["tests_missing"])
+        self.assertEqual(self.try_with(goal, {"tests/test_old.py": NEW_TEST}).state, "in review")
+        self.reject(goal, ["tests_missing"])
+
+    def test_after_tests_missing_a_fix_try_may_add_a_new_test_file_the_plan_did_not_name(self):
+        goal = self.in_review_task()
+        self.reject(goal, ["tests_missing", "unclear"])
+        out = self.try_with(goal, {"tests/test_new.py": NEW_TEST})
+        self.assertEqual((out.exit, out.state, out.reason), (0, "in review", "checked"), self.out)
+        self.assertEqual(self.tries(goal), [(1, "passed")])
+
+    def test_it_may_add_lines_to_a_test_file_that_is_there(self):
+        goal = self.in_review_task()
+        self.old_test(goal)
+        more = NEW_TEST + "\n    def test_more(self):\n        self.assertEqual(1, 1)\n"
+        self.assertEqual(self.try_with(goal, {"tests/test_old.py": more}, n=2).state, "in review")
+        self.assertEqual([r for _n, r in self.tries(goal)], ["passed", "passed"])
+
+    def test_a_line_taken_out_of_a_test_file_fails_the_try(self):
+        goal = self.in_review_task()
+        self.old_test(goal)
+        weaker = NEW_TEST.replace("self.assertTrue(True)", "pass")
+        out = self.try_with(goal, {"tests/test_old.py": weaker}, n=2)
+        self.assertEqual(out.word, "fix_scope")
+        self.assertEqual([r for _n, r in self.tries(goal)], ["passed", "failed"])
+
+    def test_a_deleted_test_file_fails_the_try(self):
+        goal = self.in_review_task()
+        self.old_test(goal)
+        out = self.try_with(goal, {}, n=2, extra=[{"git": ["rm", "-q", "tests/test_old.py"]}])
+        self.assertEqual(out.word, "fix_scope")
+
+    def test_an_added_line_that_skips_a_test_fails_the_try(self):
+        goal = self.in_review_task()
+        self.reject(goal, ["tests_missing"])
+        skipping = NEW_TEST.replace("    def test_it", "    @unittest.skip(\"later\")\n    def test_it")
+        out = self.try_with(goal, {"tests/test_new.py": skipping})
+        self.assertEqual(out.word, "fix_scope")
+
+    def test_without_the_word_a_test_file_is_closed_as_before(self):
+        goal = self.in_review_task()
+        self.reject(goal, ["scope", "unclear"])
+        out = self.try_with(goal, {"tests/test_new.py": NEW_TEST})
+        self.assertEqual(out.word, "fix_scope")
+
+    def test_a_fix_try_of_a_failed_task_with_no_reject_of_the_panel_may_not_add_a_test_file(self):
+        goal = self.failed_task()
+        self.assertEqual(self.try_with(goal, {"tests/test_new.py": NEW_TEST}).word, "fix_scope")
+
+    def test_a_workflow_or_rules_file_stays_closed_after_the_word(self):
+        goal = self.in_review_task()
+        self.reject(goal, ["tests_missing"])
+        out = self.try_with(goal, {"tests/test_new.py": NEW_TEST, ".github/workflows/ci.yml": "on: push\n"})
+        self.assertEqual(out.word, "fix_scope")
+
+    def test_the_builder_is_told_what_it_may_add_only_after_the_word(self):
+        seen, real = [], gr.fix_builder_prompt
+
+        def spy(*a, **k):
+            seen.append(real(*a, **k))
+            return seen[-1]
+
+        goal = self.in_review_task()
+        with mock.patch.object(gr, "fix_builder_prompt", spy):
+            self.reject(goal, ["scope"])
+            self.try_with(goal, {})
+            self.reject(goal, ["tests_missing"])
+            self.try_with(goal, {"tests/test_new.py": NEW_TEST}, n=2)
+        self.assertIn("Do not edit or delete a test, a workflow", seen[0])
+        self.assertNotIn("You may add a new test file", seen[0])
+        self.assertIn("You may add a new test file, or add lines to a test file.", seen[1])
+        self.assertIn("Add a test that fails without the change", seen[1])
+        self.assertNotIn("Do not edit or delete a test, a workflow", seen[1])
+        self.assertEqual(gr.TESTS_OPEN_WORD, "tests_missing")
+
+    def test_the_diff_reader_tells_added_from_removed_lines_and_a_skip_from_a_test(self):
+        diff = ("diff --git a/tests/test_a.py b/tests/test_a.py\n--- a/tests/test_a.py\n+++ b/tests/test_a.py\n"
+                "@@ -3,0 +4,2 @@\n+    def test_b(self):\n+        self.assertTrue(1)\n"
+                "diff --git a/tests/test_c.py b/tests/test_c.py\n--- a/tests/test_c.py\n+++ b/tests/test_c.py\n"
+                "@@ -2 +2 @@\n-        self.assertTrue(x)\n+        pass\n")
+        edits = gr.test_edits(diff)
+        self.assertEqual(edits["tests/test_a.py"], (["    def test_b(self):", "        self.assertTrue(1)"], 0))
+        self.assertEqual(edits["tests/test_c.py"][1], 1)
+        self.assertIsNone(gr.test_edit_problem("M", "tests/test_a.py", edits))
+        self.assertIsNone(gr.test_edit_problem("A", "tests/test_a.py", edits))
+        self.assertEqual(gr.test_edit_problem("M", "tests/test_c.py", edits), "removed_line")
+        self.assertEqual(gr.test_edit_problem("D", "tests/test_a.py", edits), "deleted")
+        self.assertEqual(gr.test_edit_problem("M", "tests/test_quoted.py", edits), "unread")
+        for line in ("@unittest.skip('x')", "raise unittest.SkipTest", "@unittest.expectedFailure", "@pytest.mark.xfail",
+                     "__test__ = False", "self.skipTest('x')"):
+            self.assertEqual(gr.test_edit_problem("A", "t.py", {"t.py": ([line], 0)}), "skip", line)
 
 
 class SignalTests(RejectCase):

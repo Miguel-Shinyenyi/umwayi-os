@@ -140,7 +140,7 @@ def _tell(kind_word: str, text: str, environ, post) -> None:
 def merge(root, number: int, builder: str, names, goal: str, task: str, *, shadow_file=shadow.RESULTS, run=shadow._agent_run,
           gh=shadow._gh, head_of=_gh_head, do_merge=_gh_merge, sleep=time.sleep, veto_s=panel.VETO_MINUTES * 60,
           when=None, out=print, environ=None, post=None, seed=None, start_fix=False, run_fix=None,
-          needed=panel.SHADOW_NEEDED, defer=False, fix_waits=False) -> tuple:
+          needed=panel.SHADOW_NEEDED, defer=False, fix_waits=False, votes_file=None) -> tuple:
     """(MERGED or REFUSED, the fixed word of why). See the module text for the order. With `start_fix`, two rejects start
     one fix try of the task (`fix_after_reject`). With `fix_waits` too, a fix try that could not start (a task is being
     built, so the root is not free) gives the word `fix_waits:` and not `fix:`, so the caller can start it later.
@@ -177,7 +177,13 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         return stop("unreadable", tell=True)
     if len(diff) > shadow.MAX_DIFF_CHARS:
         return stop("too_large", tell=True)
-    first, second, round_n = shadow.vote(root, number, roles, run, diff=diff)
+    # one vote for one head: a vote kept at this very head (taken while the checks ran, or by the shadow step) is read
+    # and no judge runs again. The head of the diff must be the head this step merges at.
+    at = facts.get("head") if facts.get("head") == head else None
+    roles, first, second, round_n, _seed, kept = shadow.vote_at(root, number, builder, names, diff, at, votes_file, run,
+                                                                seed)
+    if kept:
+        out(f"Panel: the vote on pull request #{number} was kept for this head. No judge was asked again.")
     conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
                   "chain_whole": review.chain(root)[0]}
     result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles)
@@ -482,14 +488,16 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         for builder, (builder_model, builder_effort) in tries:
             turn = [(t, _tester_words(root, t, approved)) for t in next_builders(testers, last_roles["tester"], (builder, mine.get("guide")))]
             turn = [(t, w) for t, w in turn if w is not None][:1]  # the next tester, then the last one as the fall back
+            why = ""
             for tester, (tester_model, tester_effort) in turn + ([last] if last[0] != builder and last not in turn else []):
                 quiet = bool(builders) or bool(testers)
+                said = []  # Q-0324: what `goal approve` printed for this pair, kept so that a refusal can be named
                 # The owner, 2026-12-13: the helpers take turns for each task too, so one helper does not build every
                 # task of a goal. Tried first with the further pairs; refused, the approval is tried as before.
                 further = task_turns(root, builders, testers, builder, tester, mine.get("guide"), approved) if count > 1 else []
                 code = 2
                 for turns in ([further, []] if further else [[]]):
-                    ctx = _panel_ctx(root, (lambda *a: None) if quiet else out, "panel_approve")
+                    ctx = _panel_ctx(root, (lambda *a: said.extend(str(x) for x in a)) if quiet else out, "panel_approve")
                     code = gl.dispatch(ctx, _Args(goal_command="approve", goal=goal, builder=builder, tester=tester,
                                                   model=builder_model, effort=builder_effort, task_budget_uu=task_uu,
                                                   goal_budget_uu=task_uu * count + int(mine["plan_budget_uu"]),
@@ -509,14 +517,27 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                             out(f"Panel: task {name} of goal {goal} is built by {own['builder']} and tested by "
                                 f"{own['tester']}: the helpers take turns for each task.")
                     return True
+                why = _refusal(said)
                 if testers:
                     out(f"Panel: {tester} could not be the tester of goal {goal} with the builder {builder} (the approval "
-                        "was refused). The next one is tried.")
+                        f"was refused{why}). The next one is tried.")
+                elif quiet and why:
+                    out(f"Panel: the approval of goal {goal} with the builder {builder} was refused{why}.")
             if builders:
-                out(f"Panel: {builder} could not be the builder of goal {goal} (the approval was refused). The next builder is tried.")
+                out(f"Panel: {builder} could not be the builder of goal {goal} (the approval was refused{why}). The next "
+                    "builder is tried.")
         return False
     except (UmwayiError, OSError, KeyError, TypeError, ValueError):
         return False
+
+
+def _refusal(said) -> str:
+    """Q-0324: the last line `goal approve` printed for a pair that was refused, as `: LINE`, or the empty string. On
+    2026-12-13 two judges accepted the plan of G-0175, every pair was refused, and no line said why: the command ran
+    with its output dropped. The line is the command's own text (a refusal names the rule, the agent or the number),
+    cut to 300 characters and one line."""
+    lines = [ln.strip() for text in said for ln in str(text).split("\n") if ln.strip()]
+    return ": " + lines[-1][:300] if lines else ""
 
 
 class _Args:
@@ -613,8 +634,9 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     """The judges' vote on a task that needs an answer: `yes`, `no`, or `owner`. With `shadow_file` the vote is one
     pending shadow row. It answers nothing itself unless `auto`: then it answers with no terminal only for a task whose
     reason is one of `panel.ANSWER_REASONS` (a retry: busy, stale), with 20 matching answer rows in shadow mode and a
-    Yes of the owner's rules to `panel_answer`. Any other reason (a rule, a budget, a guard file, a config, the fix
-    cap) always goes to the owner."""
+    Yes of the owner's rules to `panel_answer`. Q-0317: also, once for a task, for the reason `ask` when a rule said No
+    to a command that only reads (`panel.may_answer`); the answer starts the task again and the rule still says No.
+    Any other reason (another rule, a budget, a guard file, a config, the fix cap) always goes to the owner."""
     when = when or time.strftime("%Y-%m-%d", time.gmtime())
     roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}", root=root)
     try:
@@ -633,12 +655,17 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     if auto and what in ("approve", "refuse"):
         from umwayi import goalstate as gs
         try:
-            reason = gs.read_task(Path(root), goal, task)["reason"]
-        except (UmwayiError, OSError, KeyError):
-            reason = None
-        rows = panel.settled(shadow.read_rows(shadow_file)) if shadow_file is not None else []
+            record = gs.read_task(Path(root), goal, task)
+            reason, blocked = record["reason"], record.get("blocked")
+        except (UmwayiError, OSError, KeyError, AttributeError):
+            reason, blocked = None, None
+        every = shadow.read_rows(shadow_file) if shadow_file is not None else []
+        rows = panel.settled(every)
+        # Q-0317: the votes this task had before this one (its own row was written above)
+        earlier = max(0, sum(1 for r in every if isinstance(r, dict) and r.get("id") == f"answer:{goal}:{task}") - 1)
         word = "yes" if what == "approve" else "no"
-        if reason in panel.ANSWER_REASONS and panel.may_turn_on(rows, "answer", needed)[0] and give(root, goal, task, word, out):
+        if (panel.may_answer(reason, blocked, earlier) and panel.may_turn_on(rows, "answer", needed)[0]
+                and give(root, goal, task, word, out)):
             out(f"Panel: both judges say {word} for goal {goal} task {task} ({reason}), and it is answered.")
             return "answered_" + word
         out(f"Panel: both judges say {word} for goal {goal} task {task}. It waits for the owner ({reason or 'unknown'}: not a "

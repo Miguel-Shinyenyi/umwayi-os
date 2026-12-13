@@ -40,8 +40,17 @@ class FixTryMarkCase(GoalCase):
 class RefusedUnderMarkTests(FixTryMarkCase):
     def test_a_normal_move_not_in_fix_transitions_is_refused(self):
         goal = self.approved()
-        self.refused(goal, "running", "start", fix_try=True)  # queued to running is in TRANSITIONS only
+        self.refused(goal, "stopped", "owner", fix_try=True)  # queued to stopped is in TRANSITIONS only
         self.assertEqual(self.state(goal, T1), "queued")
+
+    def test_a_queued_task_may_start_under_the_mark_and_only_start(self):
+        # 2026-12-13: an answered task with work on its branch is worked on by a fix try (`goalfix.holds_work` decides
+        # which queued task; `tests/goal/test_rejects_reach_builder.py` class AnsweredHolderTests). The table only says
+        # that the move, one of the usual table, may carry the mark.
+        self.assertEqual(gp.FIX_TRANSITIONS["queued"], ("running",))
+        goal = self.approved()
+        self.move(goal, T1, "running", "start", fix_try=True)
+        self.assertEqual(self.state(goal, T1), "running")
 
     def test_a_running_task_cannot_fail_under_the_mark(self):
         goal = self.approved()
@@ -135,14 +144,13 @@ class EntryShapeTests(unittest.TestCase):
         e = gs.state_entry("2026-12-09", "G-0001", T1, "failed", "running", "start", fix_try=True)
         self.assertEqual(e.added, "Goal G-0001 task T-01: failed to running (reason start), fix try")
         with self.assertRaises(ValueError):
-            gs.state_entry("2026-12-09", "G-0001", T1, "queued", "running", "start", fix_try=True)
+            gs.state_entry("2026-12-09", "G-0001", T1, "queued", "stopped", "owner", fix_try=True)
         with self.assertRaises(ValueError):
             gs.state_entry("2026-12-09", "G-0001", T1, "failed", "running", "start")
 
     def test_a_parsed_fix_entry_outside_fix_transitions_is_refused(self):
         for old in ("queued", "running", "needs owner"):
-            new = "stopped" if old != "queued" else "running"
-            reason = "owner" if new == "stopped" else "start"
+            new, reason = "stopped", "owner"
             added = f"Goal G-0001 task T-01: {old} to {new} (reason {reason}){gs.FIX_MARK}"
             with self.subTest(old=old), self.assertRaises(gs.EntryError):
                 gs.parse_entry(gs._entry("2026-12-09", added, [("none", {})], "text"))

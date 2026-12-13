@@ -19,6 +19,7 @@ standard library `queue` when a file inside the package is run directly.)
 from __future__ import annotations
 
 import functools
+import json
 import os
 import re
 import threading
@@ -263,8 +264,75 @@ def _atomic_write(path: Path, data: bytes) -> None:
     atomic_write(path, data)
 
 
+INTENT_REL = ".umwayi/queue.intent"
+
+
+def _intent_path(root: Path):
+    """Where the intent of a queue change is kept, or None for a root with no `.umwayi` folder (nothing is journaled)."""
+    folder = Path(root) / ".umwayi"
+    return folder / "queue.intent" if folder.is_dir() and not folder.is_symlink() else None
+
+
+def recover(root: Path, path: Path) -> str | None:
+    """Scan 13 (Q-0379): finish or undo a queue change that was cut between its two writes. `_commit` writes queue.md
+    and then the logbook; a kill between them left a row that no logbook entry knows. As a write ahead log: the intent
+    is written first (the text before, the entry to come and how many entries the logbook had), and taken away last.
+    An intent that is still there means the change was cut. If the logbook holds the entry after that count, the
+    change is whole and only the intent goes. If not, queue.md is put back to the text before. Returns `kept`,
+    `undone`, or None when there was nothing to do or the logbook cannot be read (then nothing is touched)."""
+    intent = _intent_path(root)
+    if intent is None or not intent.is_file():
+        return None
+    try:
+        data = json.loads(intent.read_text(encoding="utf-8"))
+        added, count, old = data["added"], data["count"], data["old"]
+        if not isinstance(added, str) or not isinstance(count, int) or not (old is None or isinstance(old, str)):
+            raise ValueError
+        entries = logbook.read_checked(root)
+    except (OSError, ValueError, KeyError, TypeError, UmwayiError):
+        return None
+    whole = any(e.added == added for e in entries[count:])
+    try:
+        if not whole:
+            if old is None:
+                if path.exists():
+                    os.unlink(path)
+            else:
+                _atomic_write(path, old.encode("utf-8"))
+        os.unlink(intent)
+    except OSError:
+        return None
+    return "kept" if whole else "undone"
+
+
+def _write_intent(root: Path, old_text: str | None, entry: logbook.Entry):
+    intent = _intent_path(root)
+    if intent is None or intent.exists():  # an intent that could not be settled is never written over
+        return None
+    try:
+        count = len(logbook.read_checked(root))
+        atomic_write(intent, json.dumps({"added": entry.added, "count": count, "old": old_text}).encode("utf-8"), mode=0o600)
+    except (OSError, UmwayiError):
+        return None
+    return intent
+
+
 def _commit(root: Path, path: Path, old_text: str | None, new_text: str, entry: logbook.Entry) -> None:
-    """Write queue.md, then the logbook. If the logbook fails, undo the queue change."""
+    """Write queue.md, then the logbook. If the logbook fails, undo the queue change. A change that is cut between the
+    two is settled by the next one (`recover`)."""
+    recover(root, path)
+    intent = _write_intent(root, old_text, entry)
+    try:
+        _commit_two(root, path, old_text, new_text, entry)
+    finally:
+        if intent is not None:  # whole, or undone by the lines below: either way nothing is left to settle
+            try:
+                os.unlink(intent)
+            except OSError:
+                pass
+
+
+def _commit_two(root: Path, path: Path, old_text: str | None, new_text: str, entry: logbook.Entry) -> None:
     try:
         _atomic_write(path, new_text.encode("utf-8"))
     except OSError:
@@ -340,6 +408,10 @@ def locked(root):
                 time.sleep(0.02)
         held.add(key)
         try:
+            try:  # scan 13: a change that was cut is settled before this one reads queue.md
+                recover(Path(root), Path(root) / "queue.md")
+            except Exception:  # noqa: BLE001  settling is a repair: it never keeps a change from being tried
+                pass
             yield
         finally:
             held.discard(key)

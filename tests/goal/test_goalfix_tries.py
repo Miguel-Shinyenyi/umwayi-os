@@ -102,7 +102,9 @@ class CapTests(unittest.TestCase):
             gf.fix_packet(GOAL, record("needs owner", "fix_cap"))
 
     def test_queued_running_and_merged_tasks_get_no_packet(self):
-        for state, reason in (("queued", "approved"), ("queued", "answered"), ("running", "start"),
+        # ("queued", "answered") left this list on 2026-12-13: an answered task that holds an open pull request gets
+        # a fix try (tests/goal/test_rejects_reach_builder.py, AnsweredHolderTests)
+        for state, reason in (("queued", "approved"), ("running", "start"),
                               ("merged", "observed"), ("merged", "declared")):
             with self.subTest(state=state, reason=reason):
                 with self.assertRaises(ValueError):

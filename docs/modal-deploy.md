@@ -113,22 +113,35 @@ The owner, 2026-12-12: a slice is not started or restarted by hand. `python3 -m 
 - **What it does not change.** Every gate of a slice holds in every round: the day's cap, the rules, the panel, the never list.
 - **Known limit.** It runs while its terminal and the laptop run. It is not started at sign-in and does not come back after a restart of the laptop; away from the laptop the Modal schedule does this, and that waits for the owner's go.
 
+**The wait ends when something moved** (the owner, 2026-12-13: "the 10 minute pause is a huge waste of time unless it is for good reason"). The good reason is a root in which nothing can move: rounds would only spin. So during the wait the driver looks every 15 seconds at the root's tasks, the plans that wait, the open decision rows and the kill switch (`pause_mark`), and every 120 seconds at whether the panel has something to do. It ends the wait and says why as soon as that state is not what it was when the wait began (a goal was approved, an answer was given, a task was planned or merged), or the panel got work it did not have then (the checks of a pull request ended). Work the last round already saw and left ends no wait. Spend alone ends no wait. A root that cannot be read waits the whole time.
+
 ### CI is waited for in the background
 
 The owner, 2026-12-12: a CI run takes many minutes, and the work does not stand still for it.
 
 - **The loop goes on.** A task whose pull request is open is in review. The loop plans and builds the next task meanwhile.
-- **No helper run is spent early.** After a slice the driver asks GitHub, read only, whether a pull request's checks still run (`shadow.ci_running`). While they do, the pull request is not judged and the merge step is not asked: one line says so, and the next pull request is looked at.
-- **It is looked at again.** After the next slice, and under `keep` every pause with nothing else to do. When the checks have ended the judges vote, and the merge step decides as before: red checks never merge.
-- **Before this.** A pull request was judged while its checks ran, the merge step voted again and refused it for the checks, and the pull requests behind it were not looked at.
+- **The judges read it while its checks run** (the owner, 2026-12-13, `Driver.vote_early`, `shadow.judge_early`). The judges read the diff, not CI, so both vote at once on the head the pull request has. What they said is kept with that head in `panel-votes.jsonl` in the home. No shadow row is written and nothing is merged.
+- **One vote for one head.** When the checks have ended, the shadow step and the merge step read the kept vote (`shadow.vote_at`) and ask no judge again. A kept vote is used only at the very same head, and only when its seed still draws the same judges for the same builder. A new head (a fix, a merge of main) gets a new vote.
+- **Two accepts wait for the checks.** The merge step reads the checks, the head, the 20 rows and the owner's rule again, every time. Red checks never merge, and checks that still run never merge.
+- **A vote that is not two accepts does not wait.** The merge step is asked in the same pass and sends the work back: the fix try starts while the old checks still run.
+- **Where the ideas come from.** A commit queue runs its checks beside the review and reuses a result for a tree that did not change. A merge queue still tests the exact head it merges. Both are kept here.
+- **Before this.** First (until 2026-12-12) a pull request was judged while its checks ran, the merge step voted again and refused it for the checks, and the pull requests behind it were not looked at. Then (until 2026-12-13) nobody read it until its checks had ended, and the shadow step and the merge step each took a vote of their own: pull request 393 was voted on three times.
 
 ### The panel acts during a slice, not only after it
 
 The owner, 2026-12-12, from the first run of `keep`: a task was in review with green checks, the loop had nothing else to do, and it sat out the whole slice because the panel only acts after a slice.
 
-- **The driver looks every two minutes** (`Driver.panel_work`, read only): is there a pull request in review whose checks have ended and that is not judged, or that the merge step has not been asked about at this head? A plan that waits with no vote? A task that needs the owner with no vote?
+- **The driver looks every minute** (`Driver.panel_work`, read only; two minutes until 2026-12-13): is there a pull request in review whose checks run and that has no vote kept at its head, or whose checks have ended and that is not judged, or that the merge step has not been asked about at this head? A plan that waits with no vote? A task that needs the owner with no vote?
 - **If so, the loop ends after the work in hand**, the steps after the slice run (judge, merge, vote), and the next slice starts at once.
 - **Each thing counts once.** A vote is a shadow row. A pull request the merge step refused is remembered with its head in `merge-asked.json` of the home and is not asked about again until the head moves. Before this the same refused pull request was voted on again after every slice, two helper runs each time.
+
+### A watchdog, a restart rate and whole state files (2026-12-13)
+
+From the scan of 2026-12-13 (queue rows Q-0378, Q-0382, Q-0380).
+
+- **Watchdog.** Every five minutes the driver compares what a slice can change (`Driver.mark`). When nothing changed for 30 minutes and no task is running, the loop ends after the work in hand and the next round starts (`Driver.stuck`, reason `watchdog`). A task that is being built is never cut. Before, a loop that could move nothing held its slice to the end.
+- **Restart rate.** `MAX_RESTARTS` counts the restarts of the last hour, not of the whole slice.
+- **State files.** `fix-wanted.json`, `merge-asked.json`, `merge-wait.json` and the main goal state are written to a temporary file and renamed. A kill in the middle leaves the old file.
 
 ### The main goal of a project
 

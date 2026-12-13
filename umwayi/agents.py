@@ -2233,7 +2233,11 @@ class _Run:
             beside = self.mode == RUN and logbook.supervised_run(root) is not None
             stack.enter_context(runlock.held(root, shared=beside))
             if beside:
-                stack.enter_context(runlock.held(root, runlock.work_lock_name(a.workdir)))
+                # 2026-12-13: the tester and the guide's check of one task run side by side in one worktree. Both only
+                # read, so the supervisor starts them as readers of the worktree's lock (UMWAYI_WORK_READER=1). A builder
+                # takes it alone, as before, so a reader and a builder are never in one worktree.
+                reader = os.environ.get("UMWAYI_WORK_READER") == "1"
+                stack.enter_context(runlock.held(root, runlock.work_lock_name(a.workdir), shared=reader))
         except (runlock.RunLockBusy, runlock.RunLockUnavailable) as e:
             busy = isinstance(e, runlock.RunLockBusy)
             reason = runlock.BUSY_REASON if busy else runlock.unavailable_reason(e)
@@ -3071,7 +3075,10 @@ class _Run:
         if kill.stopped(st):
             return ("kill", st)
         try:
-            logbook.check_writable(self.root, self.clock())
+            watch = getattr(self, "_log_watch", None)
+            if watch is None:
+                watch = self._log_watch = logbook.WritableWatch()
+            watch.check(self.root, self.clock())  # scan 6: a busy lock is passed over a few times; anything else stops
         except UmwayiError as e:
             return ("logbook", e)
         token = self._budget_tick()

@@ -343,8 +343,12 @@ class KernelTests(KernelCase):
         self.assertTrue((self.other / "b.txt").exists())
 
     def test_f1c_the_confined_command_inherits_no_open_file(self):
+        import fcntl
         f = os.open("/dev/null", os.O_RDONLY)
-        fd = os.dup2(f, 9, inheritable=True)
+        # a number nothing else in this test process holds: a fixed 9 took over a file another test had open there,
+        # and closing it afterwards broke that test's file (seen when the shards were split six ways)
+        fd = fcntl.fcntl(f, fcntl.F_DUPFD, 200)
+        os.set_inheritable(fd, True)
         os.close(f)
         self.addCleanup(os.close, fd)
         script = "import os, json; print(json.dumps(sorted(int(x) for x in os.listdir('/proc/self/fd'))))"
@@ -352,7 +356,7 @@ class KernelTests(KernelCase):
         p = subprocess.run(argv, capture_output=True, text=True, timeout=60, env={"PATH": os.environ.get("PATH", "")}, cwd=str(self.work),
                            pass_fds=(fd,))
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertNotIn(9, json.loads(p.stdout.strip().splitlines()[-1]))  # the descriptor the parent passed on is closed
+        self.assertNotIn(fd, json.loads(p.stdout.strip().splitlines()[-1]))  # the descriptor the parent passed on is closed
 
     def test_f1_a_refusal_at_runtime_has_the_wrappers_own_code_and_the_fixed_line(self):
         argv = confine.argv(self.reads() + [str(self.base / "nope")], [str(self.work)], [sys.executable, "-c", "print(1)"])

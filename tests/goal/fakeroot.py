@@ -31,6 +31,16 @@ GIT_ENV = {
 }
 
 
+def copy_config(dest):
+    """This repo's umwayi.json for a test root, without the repo's own choice of `open_pull_requests` (2 since
+    2026-12-13). A test root has the default, one open pull request, as every older test expects; a test of the limit
+    writes its own number."""
+    import json
+    data = json.loads((REPO / "umwayi.json").read_text(encoding="utf-8"))
+    data.pop("open_pull_requests", None)
+    Path(dest).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
 class FakeClock:
     """A clock that only moves when a test says so. `now` is seconds since the epoch (UTC)."""
 
@@ -124,7 +134,7 @@ class FakeRoot(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(os.path.realpath(self._tmp.name)) / "umwayi-os"
         self.root.mkdir()
-        shutil.copy(REPO / "umwayi.json", self.root / "umwayi.json")
+        copy_config(self.root / "umwayi.json")
         (self.root / "memory").mkdir()
         self.clock = FakeClock()
         self.when = DATE

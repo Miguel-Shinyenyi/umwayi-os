@@ -1,5 +1,6 @@
 """deploy/driver.py (G-0256 T-03, T-06): one slice of a project's goal loop, with a stand-in for the loop."""
 import dataclasses
+import json
 import os
 import signal
 import shutil
@@ -185,6 +186,46 @@ class SliceTests(Case):
         self.modes("exit 3", "exit 0")
         r = self.driver().run()
         self.assertEqual((r.exit, r.reason, len(self.spawned)), (3, "loop_asked", 1))
+
+    def test_the_restart_cap_is_a_rate_over_an_hour_and_not_a_count_for_the_slice(self):
+        # scan 16 (Q-0382): restarts spread over the day never used up the slice's count; a burst still is bounded
+        self.modes(*["restart"] * 5, "exit 0")
+        with mock.patch.object(driver, "MAX_RESTARTS", 2), mock.patch.object(driver, "RESTART_WINDOW_S", 0):
+            r = self.driver().run()  # with no window nothing is recent, so every restart is taken
+        self.assertEqual((r.exit, r.reason, r.restarts, len(self.spawned)), (0, "loop_ended", 5, 6), self.out)
+
+    def test_the_watchdog_bites_only_when_nothing_moved_for_long_and_no_task_runs(self):
+        # scan 12 (Q-0378): a loop that could move nothing held its slice to the end, up to six hours
+        d = self.driver()
+        clock, marks = [0], [((), (), (), ())]
+        d.mono = lambda: clock[0]
+        d.mark = lambda: marks[0]
+        watch = {}
+        self.assertFalse(d.stuck(watch))                      # first seen
+        clock[0] = driver.WATCHDOG_S - 1
+        self.assertFalse(d.stuck(watch))
+        clock[0] = driver.WATCHDOG_S
+        self.assertTrue(d.stuck(watch))                       # the same mark for the whole time
+        marks[0] = ((), ((("G-0001", "T-01"), "in review"),), (), ())
+        self.assertFalse(d.stuck(watch))                      # something moved: the time starts again
+        clock[0] += driver.WATCHDOG_S * 3
+        marks[0] = ((), ((("G-0001", "T-01"), "running"),), (), ())
+        self.assertFalse(d.stuck(watch))                      # a task is being built: never cut
+        clock[0] += driver.WATCHDOG_S * 3
+        self.assertFalse(d.stuck(watch))
+        marks[0] = None
+        self.assertFalse(d.stuck(watch))                      # a root that cannot be read is not stuck
+        self.assertIn("watchdog", driver.ENDED)
+
+    def test_a_state_file_is_written_whole_or_not_at_all(self):
+        # scan 14 (Q-0380): a rename, so a kill in the middle leaves the old file and no temporary file is left behind
+        d = self.driver()
+        self.home.mkdir(parents=True, exist_ok=True)
+        d._write_json(driver.MERGE_ASKED, {"7": "h1"})
+        with mock.patch.object(driver.fsutil.os, "replace", side_effect=OSError("cut")):
+            d._write_json(driver.MERGE_ASKED, {"7": "h2", "9": "h1"})
+        self.assertEqual(json.loads((self.home / driver.MERGE_ASKED).read_text(encoding="utf-8")), {"7": "h1"})
+        self.assertEqual(sorted(p.name for p in self.home.iterdir() if p.name.endswith(".tmp")), [])
 
     def test_a_failed_loop_is_exit_2(self):
         self.modes("exit 2")
@@ -651,7 +692,12 @@ class ShadowTests(Case):
         self.assertFalse(work(self.panel_state(pulls={})))                      # nothing waits
         self.assertTrue(work(self.panel_state(review)))                         # two pull requests nobody judged
         self.ci_runs = {7, 9}
-        self.assertFalse(work(self.panel_state(review)))                        # their checks still run: wait in the background
+        self.assertTrue(work(self.panel_state(review)))                         # their checks run: the judges read them meanwhile
+        from deploy import shadow as sh
+        ok = {"verdict": "accept", "codes": ["ok"], "line": ""}
+        (self.home / sh.VOTES).write_text("".join(json.dumps({"pr": n, "head": "h1", "round": 1, "votes": [ok, ok]}) + "\n"
+                                                  for n in (7, 9)), encoding="utf-8")
+        self.assertFalse(work(self.panel_state(review)))                        # a vote is kept at each head: wait in the background
         self.ci_runs = set()
         self.run_shadow(project)                                                # judged
         self.assertTrue(work(self.panel_state(review)))                         # the merge step was not asked yet
@@ -819,6 +865,55 @@ class GoesOnTests(Case):
                                            pause_s=600, rounds=5)
         self.assertEqual((ran, waited), ([driver.MAX_SLICES] * 5, 4 * 600))
         self.assertTrue(any("The next one starts in 600 seconds" in line for line in self.out))
+
+    def pausing(self, marks=None, work=None):
+        """Two rounds of `keep` with a wait of 600 seconds between them. `marks(seconds waited)` is the root's state
+        and `work(seconds waited)` whether the panel has something to do. Returns the seconds waited."""
+        d = self.driver()
+        ran, waited = [], []
+        d.run_many = lambda slices: ran.append(slices) or driver.Result(0, "loop_ended")
+        d.sleep = waited.append
+        d.stop_asked = lambda: False
+        d.pause_mark = lambda: (marks or (lambda t: "same"))(sum(waited))
+        d.panel_work = lambda: (work or (lambda t: False))(sum(waited))
+        d.keep(pause_s=600, rounds=2)
+        self.assertEqual(len(ran), 2)
+        return sum(waited)
+
+    def test_the_wait_between_two_rounds_ends_as_soon_as_the_root_changed_and_says_why(self):
+        # the owner, 2026-12-13: a goal was approved seconds after a round ended, and its task waited ten minutes
+        waited = self.pausing(marks=lambda t: "one task queued" if t >= 30 else "none")
+        self.assertEqual(waited, 30)
+        self.assertTrue(any("the root's tasks, plans or open questions changed, so the wait ends after 30 seconds and the "
+                            "next round starts now." in line for line in self.out))
+
+    def test_the_wait_ends_when_the_panel_got_something_to_do_that_it_did_not_have_before(self):
+        waited = self.pausing(work=lambda t: t >= 50)  # the checks of a pull request ended during the wait
+        self.assertEqual(waited, driver.PANEL_LOOK_S)
+        self.assertTrue(any(f"the panel has something to do, so the wait ends after {driver.PANEL_LOOK_S} seconds" in line
+                            for line in self.out))
+
+    def test_work_the_last_round_saw_and_left_does_not_end_the_wait_so_the_rounds_never_spin(self):
+        self.assertEqual(self.pausing(work=lambda t: True), 600)
+        self.assertEqual(self.pausing(), 600)  # nothing changed: the whole wait
+
+    def test_a_root_that_cannot_be_read_waits_the_whole_time(self):
+        self.assertEqual(self.pausing(marks=lambda t: None if t < 30 else "now readable"), 600)
+        d = self.driver()
+        with mock.patch.object(rootstate, "read", side_effect=OSError("no")):
+            self.assertIsNone(d.pause_mark())
+
+    def test_the_mark_of_the_wait_holds_the_tasks_the_plans_the_open_questions_and_the_kill_switch(self):
+        d = self.driver()
+        state = rootstate.RootState(kill=False, spent_uu=1, owner_rows=("Q-0001",), tasks={("G-0002", "T-01"): "queued"},
+                                    plans=("G-0003",))
+        with mock.patch.object(rootstate, "read", return_value=state):
+            first = d.pause_mark()
+        self.assertEqual(first, (((("G-0002", "T-01"), "queued"),), ("G-0003",), ("Q-0001",), False))
+        import dataclasses
+        more = dataclasses.replace(state, spent_uu=99)  # spend alone is no change: it would end every wait during a run
+        with mock.patch.object(rootstate, "read", return_value=more):
+            self.assertEqual(d.pause_mark(), first)
 
     def test_keep_ends_on_the_stop_flag_also_during_the_wait_and_on_what_only_a_person_changes(self):
         result, ran, waited = self.keeping(["loop_ended", "loop_ended"], stop_after=30, pause_s=600)

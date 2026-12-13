@@ -50,7 +50,7 @@ class PromptStatesTheLimits(unittest.TestCase):
         self.assertNotIn(f"{gp.TEXT_MIN} to {gp.TEXT_MAX}", p)
 
     def test_limits_are_not_typed_as_numbers_in_the_source(self):
-        src = inspect.getsource(gr.planning_prompt)
+        src = inspect.getsource(gr.planning_prompt) + inspect.getsource(gr._planning_text)  # the text is the second
         self.assertIn("gp.TEXT_MIN", src)
         self.assertIn("gp.TEXT_MAX", src)
         self.assertNotRegex(src, rf"\b({gp.TEXT_MIN}|{gp.TEXT_MAX})\b")

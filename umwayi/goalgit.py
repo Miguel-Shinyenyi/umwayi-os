@@ -150,6 +150,13 @@ STOPPED_COMMANDS = {
 RESUME_COMMANDS = {
     "changed_between": ("root", ("diff", "--name-status", "-z", "--no-ext-diff", "--no-renames", "{BASE}", "{TIP}"), False),
 }
+# The one read of a fix try that follows the reject word tests_missing: the whole diff of the try's branch, with no
+# context lines, so the lines it added to and took out of each test file can be told apart. Kept apart from COMMANDS for
+# the same reason as FIX_COMMANDS. Reads only.
+FIX_TEST_COMMANDS = {
+    "fix_diff": ("tree", ("diff", "--unified=0", "--no-ext-diff", "--no-renames", "--no-color", "--no-textconv",
+                          "{BASE}", "HEAD"), False),
+}
 _PREFIX = ("git", "-c","core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C")
 _PATTERNS = {"BRANCH": _BRANCH, "BASE": _SHA, "TIP": _SHA, "SHA": _SHA}
 
@@ -173,7 +180,7 @@ def spawn_env(home: bool = False, environ=None) -> dict:
 
 
 def _command(name: str) -> tuple:
-    """The entry of `COMMANDS`, `FIX_COMMANDS`, `PUBLISH_COMMANDS`, `STOPPED_COMMANDS` or `RESUME_COMMANDS` for `name`.
+    """The entry of `COMMANDS`, `FIX_COMMANDS`, `PUBLISH_COMMANDS`, `STOPPED_COMMANDS`, `RESUME_COMMANDS` or `FIX_TEST_COMMANDS` for `name`.
     ValueError for any other name."""
     if isinstance(name, str):
         if name in COMMANDS:
@@ -186,6 +193,8 @@ def _command(name: str) -> tuple:
             return STOPPED_COMMANDS[name]
         if name in RESUME_COMMANDS:
             return RESUME_COMMANDS[name]
+        if name in FIX_TEST_COMMANDS:
+            return FIX_TEST_COMMANDS[name]
     raise ValueError("unknown git command")
 
 
@@ -900,6 +909,16 @@ def remove_after_ended(root, goal: str, task: str) -> Removal:
     tip = t.get("tip") or ""
     if t["state"] != "in review" or _SHA.fullmatch(tip) is None:
         return Removal(False, "not merged")
+    return _remove_clean(root, goal, task, tip)
+
+
+def reclaim(root, goal: str, task: str, tip: str) -> Removal:
+    """Scan 4 (Q-0370): give back the worktree of a task that is not being worked on, when it holds nothing the branch
+    does not: the tree is clean and its head is the tip of the task's own branch. `worktree remove` without force. The
+    branch stays, so a fix try makes the tree again from it. The caller says which tasks (`goalrun.reclaim_worktrees`)."""
+    _ids(goal, task)
+    if not (isinstance(tip, str) and _SHA.fullmatch(tip)):
+        raise ValueError("bad tip")
     return _remove_clean(root, goal, task, tip)
 
 

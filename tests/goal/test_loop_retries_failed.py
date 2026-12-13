@@ -50,15 +50,17 @@ class RetryTests(cs.CmdCase):
         started = [line for line in self.out if "starts by itself" in line]
         self.assertEqual(len(started), 3, self.out)
 
-    def test_a_try_that_cannot_start_is_not_asked_for_again_in_the_same_loop(self):
+    def test_a_try_that_met_a_busy_lock_is_asked_for_again_only_after_a_wait_not_in_every_pass(self):
+        # Changed on 2026-12-13 (Q-0373): it was "not asked for again in the same loop", which left the task failed
+        # until the loop was started again. It is asked for again after a wait that doubles: pass 1 and pass 3 of 4.
         goal = self.failed_goal()
         from umwayi import goalrun as gr
         with gr.run_lock(self.root):  # something else has the root: the try does not start
             code = self.loop(goal, fixing(1), passes=4)
         self.assertEqual((self.children.started(), self.tries(goal)), (0, []))
         self.assertEqual(self.task_state(goal), ("failed", "tests"))
-        self.assertEqual(len([line for line in self.out if "starts by itself" in line]), 1)
-        self.assertEqual(code, 2)  # the failed task still ends the loop, as before
+        self.assertEqual(len([line for line in self.out if "starts by itself" in line]), 2, self.out)
+        self.assertEqual(code, 0)  # the loop does not end on the task while a retry still waits (it was 2)
 
     def test_a_stopped_task_and_a_goal_with_no_failed_task_get_no_try(self):
         goal = self.g_approved()

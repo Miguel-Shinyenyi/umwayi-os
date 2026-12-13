@@ -29,6 +29,17 @@ from umwayi import fsutil, goallog, goalpacket as gp, goalstate as gs
 
 MAX_TRIES = 3
 FIX_STATES = ("failed", "needs owner", "in review")
+HELD_STATE = ("queued", "answered")
+
+
+def holds_work(record) -> bool:
+    """The owner, 2026-12-13 (G-0179 T-02): a task the owner answered with yes is `queued`, and when it already has a
+    branch with work on it, it is worked on there by a fix try. A build from the start would find its own branch in the
+    way. True for such a task: queued by an answer, with a branch and a tip in its record."""
+    if not isinstance(record, dict) or (record.get("state"), record.get("reason")) != HELD_STATE:
+        return False
+    branch, tip = record.get("branch"), record.get("tip")
+    return bool(isinstance(branch, str) and _BRANCH.fullmatch(branch) and isinstance(tip, str) and _TIP.fullmatch(tip))
 FIX_VERDICTS = ("fail", "unclear")
 FIX_TRY_KIND = "fix_try"
 FIX_TRY_RESULTS = ("failed", "passed")
@@ -126,8 +137,8 @@ def ci_failure(events):
 PANEL_LEAD = ("The judges of the panel read the pull request of this task and sent it back. Change the work on the task "
               "branch so that none of the reasons below holds.")
 PANEL_SENTENCES = {
-    "tests_missing": "tests_missing: a judge found no test that would fail without this change. A fix try may not edit "
-                     "a test file. Say in the status part of the task which test covers the change, or that none does.",
+    "tests_missing": "tests_missing: a judge found no test that would fail without this change. Add a test that fails "
+                     "without the change and passes with it, and name it in the status part of the task.",
     "tests_fail": "tests_fail: a judge found that a test fails. Make the tests of the task pass.",
     "scope": "scope: the diff changes more than the goal of the task names. Take out every change that the goal and its "
              "checks do not ask for.",
@@ -177,7 +188,7 @@ def fix_packet(goal, record, events=(), try_n=COUNTED):
     if not isinstance(record, dict):
         raise ValueError("record")
     state, reason = record.get("state"), record.get("reason")
-    if state not in FIX_STATES:
+    if state not in FIX_STATES and not holds_work(record):
         raise ValueError("state")
     if reason not in gp.REASONS[state]:
         raise ValueError("reason")

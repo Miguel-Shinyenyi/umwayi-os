@@ -22,6 +22,7 @@ A judge's answer is read for one verdict line only. Its text is never run, shown
 from __future__ import annotations
 
 import json
+import re
 import os
 import secrets
 import subprocess
@@ -101,7 +102,7 @@ def _agent_run(root: str, agent: str, prompt: str) -> str:
 
 def _gh(root: str, number: int) -> dict | None:
     """The pull request's facts, read only: changed files, merged or not, mergeable, checks."""
-    p = subprocess.run(["gh", "pr", "view", str(number), "--json", "files,state,mergedAt,mergeable,statusCheckRollup,isDraft"],
+    p = subprocess.run(["gh", "pr", "view", str(number), "--json", "files,state,mergedAt,mergeable,statusCheckRollup,isDraft,headRefOid"],
                        cwd=root, capture_output=True, text=True, timeout=120, check=False)
     if p.returncode != 0:
         return None
@@ -115,7 +116,8 @@ def _gh(root: str, number: int) -> dict | None:
     return {"paths": [f.get("path") for f in d.get("files") or []], "merged": bool(d.get("mergedAt")),
             "mergeable": d.get("mergeable") == "MERGEABLE" or bool(d.get("mergedAt")),
             "ci_green": checks_green(checks) and d.get("isDraft") is not True,  # the tests of a draft have not run
-            "diff": diff.stdout if diff.returncode == 0 and diff.stdout.strip() else None}
+            "diff": diff.stdout if diff.returncode == 0 and diff.stdout.strip() else None,
+            "head": d.get("headRefOid") if isinstance(d.get("headRefOid"), str) and _HEAD.fullmatch(d["headRefOid"]) else None}
 
 
 _RUNNING = ("QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED", "EXPECTED")
@@ -287,6 +289,161 @@ def said_line(row: dict) -> str:
     return "; ".join(parts)
 
 
+# The owner, 2026-12-13 ("there is a lot of unneeded waiting"): a vote belongs to a head, and it is taken once. The file
+# of kept votes stands in the home next to the shadow rows. A row names the pull request, the head that was read, the
+# seed of the draw, the judges and what each said. It is read again only at the very same head, and only when the same
+# seed still draws the same judges for the same builder: a panel that changed since, or an author that would now judge,
+# gets a new vote. The judges read the diff; they do not read CI. So the vote can be taken while the checks still run,
+# and nothing is merged on it alone: the merge step reads the checks, the head and the owner's rule again, every time.
+VOTES = "panel-votes.jsonl"
+_HEAD = re.compile(r"[0-9a-f]{40,64}")
+MAX_VOTE_ROWS = 2000
+
+
+def votes_path(shadow_file) -> Path:
+    return Path(shadow_file).with_name(VOTES)
+
+
+def _today() -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime())
+
+
+def _stale_empty(r, today=None) -> bool:
+    """Seen live on 2026-12-13 (pull requests 394 and 397): the day's budget was spent, no judge could start, and the
+    vote "none, none" was kept for the head, so no judge was asked again, on any day. A vote in which a judge gave no
+    verdict counts only on the day it was taken (one try a day for a head, so a judge that answers badly is not asked
+    in every slice). On another day, and for a row with no day, it is no kept vote."""
+    votes = r.get("votes")
+    if isinstance(votes, list) and len(votes) == 2 and all(_kept_verdict(v) is not None for v in votes):
+        return False
+    return r.get("day") != (today or _today())
+
+
+def keep_vote(file, number: int, head: str, seed: str, roles: panel.Roles, first, second, round_n: int, today=None) -> bool:
+    """Append one kept vote. A file that cannot be written loses nothing but time: the vote is taken again."""
+    if not (isinstance(head, str) and _HEAD.fullmatch(head)) or round_n not in (1, 2):
+        return False
+    row = {"pr": number, "head": head, "seed": seed, "round": round_n, "builder": roles.builder, "day": today or _today(),
+           "judges": list(roles.judges), "same_helper": bool(roles.same_helper), "votes": panel.votes_of(roles, first, second)}
+    try:
+        with open(file, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, sort_keys=True) + "\n")
+        return True
+    except OSError:
+        return False
+
+
+def _vote_rows(file) -> list:
+    try:
+        with open(file, encoding="utf-8") as f:
+            lines = f.read().split("\n")[-MAX_VOTE_ROWS:]
+    except OSError:
+        return []
+    rows = []
+    for ln in lines:
+        try:
+            r = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(r, dict) and isinstance(r.get("pr"), int) and isinstance(r.get("head"), str):
+            rows.append(r)
+    return rows
+
+
+def _kept_verdict(v):
+    if not isinstance(v, dict) or v.get("verdict") not in (panel.ACCEPT, panel.REJECT):
+        return None
+    codes, line = v.get("codes"), v.get("line")
+    if not isinstance(codes, list) or not codes or not all(c in panel.CODES for c in codes) or not isinstance(line, str):
+        return None
+    if (v["verdict"] == panel.ACCEPT) != (codes == ["ok"]):
+        return None
+    return panel.Verdict(v["verdict"], tuple(codes), line)
+
+
+def kept_vote(file, number: int, head, builder: str, names, root=None):
+    """(roles, first, second, round, seed) of the newest vote kept for this pull request at this head, or None. The
+    judges are drawn again from the kept seed and must be the ones the row names: anything else is no kept vote."""
+    if file is None or not (isinstance(head, str) and _HEAD.fullmatch(head)):
+        return None
+    for r in reversed(_vote_rows(file)):
+        if r["pr"] != number or r["head"] != head:
+            continue
+        if _stale_empty(r):
+            return None
+        seed, votes = r.get("seed"), r.get("votes")
+        if not isinstance(seed, str) or r.get("round") not in (1, 2) or not isinstance(votes, list) or len(votes) != 2:
+            return None
+        try:
+            roles = judges_for(builder, names, seed, f"pr {number}", root=root)
+        except (panel.PanelError, ValueError):
+            return None
+        if list(roles.judges) != r.get("judges") or roles.builder != r.get("builder") \
+                or [v.get("agent") if isinstance(v, dict) else None for v in votes] != list(roles.judges):
+            return None
+        return roles, _kept_verdict(votes[0]), _kept_verdict(votes[1]), r["round"], seed
+    return None
+
+
+def kept_says(file, number: int, head) -> str | None:
+    """What the vote kept at this head decides by itself (`merge`, `fix`, `owner`), or None with no such vote. Read only,
+    and not checked against the panel of today: it only tells the driver whether there is something to do."""
+    if file is None or not isinstance(head, str):
+        return None
+    for r in reversed(_vote_rows(file)):
+        if r["pr"] == number and r["head"] == head:
+            if _stale_empty(r):
+                return None
+            votes = r.get("votes") if isinstance(r.get("votes"), list) and len(r["votes"]) == 2 else (None, None)
+            what = panel.decide(_kept_verdict(votes[0]), _kept_verdict(votes[1]), r.get("round") if r.get("round") in (1, 2) else 2)[0]
+            return panel.OWNER if what == panel.AGAIN else what
+    return None
+
+
+def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, votes_file=None, run=_agent_run, seed=None):
+    """(roles, first, second, round, seed, kept): the vote on this pull request at this head. With a votes file and a
+    head, a vote kept at that head is read and no judge runs (`kept` is True); else both judges are asked and what they
+    said is kept. PanelError as `judges_for`."""
+    got = kept_vote(votes_file, number, head, builder, names, root)
+    if got is not None:
+        return (*got, True)
+    seed = seed or secrets.token_hex(16)
+    roles = judges_for(builder, names, seed, f"pr {number}", root=root)
+    first, second, round_n = vote(root, number, roles, run, diff=diff)
+    if votes_file is not None and head:
+        keep_vote(votes_file, number, head, seed, roles, first, second, round_n)
+    return roles, first, second, round_n, seed, False
+
+
+def judge_early(root: str, number: int, builder: str, names, votes_file, run=_agent_run, gh=_gh, out=print) -> str | None:
+    """Read a pull request while its checks still run: both judges vote on the diff at the head it has now and the vote
+    is kept. Nothing is merged, no shadow row is written and the owner is not told: the usual steps do that when the
+    checks have ended, with this vote and no new one. Two rejects (or a split) do not wait for the checks: the merge
+    step is asked at once and sends the work back. Returns what the vote decides, or None when nothing was voted (a
+    vote is already kept at this head, or the pull request could not be read)."""
+    facts = gh(root, number)
+    head, diff = (facts or {}).get("head"), (facts or {}).get("diff")
+    if not head or facts.get("merged") or not isinstance(diff, str) or not diff.strip() or len(diff) > MAX_DIFF_CHARS:
+        return None
+    if kept_says(votes_file, number, head) is not None:
+        return None
+    try:
+        _roles, first, second, round_n, _seed, _kept = vote_at(root, number, builder, names, diff, head, votes_file, run)
+    except panel.PanelError:
+        return None
+    if not (isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict)):
+        out(f"Panel: pull request #{number} was read while its checks run, and a judge gave no answer (a helper that "
+            "did not start, for example when the day's budget is spent, or an answer that could not be read). This "
+            "head is not asked about again today. Nothing was merged.")
+        return None
+    what, codes = panel.decide(first, second, round_n)
+    what = panel.OWNER if what == panel.AGAIN else what
+    said = {panel.MERGE: "both judges accept", panel.FIX: "both judges reject"}.get(what, "the judges do not agree")
+    out(f"Panel: pull request #{number} was read while its checks run: {said}"
+        f"{' (' + ','.join(codes) + ')' if codes else ''}. The vote is kept for this head. Nothing was merged.")
+    return what
+
+
 def vote(root: str, number: int, roles: panel.Roles, run=_agent_run, nonce=lambda: secrets.token_hex(8), diff=None) -> tuple:
     """Both judges once, each before it could see the other's answer; on a split, one more round with the other's codes.
     (first, second, round)."""
@@ -302,7 +459,7 @@ def vote(root: str, number: int, roles: panel.Roles, run=_agent_run, nonce=lambd
 
 
 def judge(root: str, number: int, builder: str, names, file=RESULTS, seed=None, run=_agent_run, gh=_gh, out=print,
-          environ=None, post=None) -> dict | None:
+          environ=None, post=None, votes_file=None) -> dict | None:
     facts = gh(root, number)
     if facts is None:
         out(f"No: pull request #{number} could not be read. Nothing was judged.")
@@ -316,7 +473,10 @@ def judge(root: str, number: int, builder: str, names, file=RESULTS, seed=None, 
     if len(diff) > MAX_DIFF_CHARS:  # a judge that sees a cut text judges something else than the change
         first, second, round_n, result, word = None, None, 1, panel.OWNER, "too_large"
     else:
-        first, second, round_n = vote(root, number, roles, run, diff=diff)
+        roles, first, second, round_n, seed, kept = vote_at(root, number, builder, names, diff, facts.get("head"),
+                                                              votes_file, run, seed)
+        if kept:
+            out(f"Shadow: the vote on pull request #{number} was kept for this head. No judge was asked again.")
         conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
                       "chain_whole": True}
         result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles)

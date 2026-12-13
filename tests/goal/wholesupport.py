@@ -141,9 +141,9 @@ STATUS_PART = "date: 2026-11-13\npr: none\nwhat: Did the piece.\ntests: none\n"
 
 
 def plan_line(tasks=1, size=40):
-    obj = {"tasks": [{"goal": f"Do the numbered piece of work number {i} now.", "context": [],
+    obj = {"tasks": [{"goal": f"Do the numbered piece of work number {i} now.", "context": ["umwayi/notes.md"],
                       "checks": [f"Check number {i} of the piece can be answered pass or fail."], "size": size,
-                      "files": [f"umwayi/piece{i}.py"]} for i in range(1, tasks + 1)]}
+                      "files": [f"umwayi/piece{i}.py", "umwayi/notes.md"]} for i in range(1, tasks + 1)]}
     return {"result": "UMWAYI-PLAN", "body": obj}
 
 
@@ -185,7 +185,8 @@ class GoalWorld:
         shim = self.bin / "kiro-cli"
         shim.write_text(SHIM.format(python=sys.executable, repo=str(REPO), layer10=str(LAYER10_FAKE)), encoding="utf-8")
         shim.chmod(0o755)
-        shutil.copy(REPO / "umwayi.json", self.root / "umwayi.json")
+        from tests.goal.fakeroot import copy_config  # the repo's config without its own open_pull_requests
+        copy_config(self.root / "umwayi.json")
         (self.root / "memory").mkdir()
         (self.root / "rules.yaml").write_text(RULES, encoding="utf-8")
         (self.root / "agents.yaml").write_text(AGENTS.replace("{work}", str(self.work)), encoding="utf-8")
@@ -196,6 +197,8 @@ class GoalWorld:
             (self.root / rel).parent.mkdir(exist_ok=True)
             (self.root / rel).write_text("shared\n", encoding="utf-8")
         (self.root / ".gitignore").write_text(".umwayi/\nLOGBOOK.md\nLOGBOOK.record\nqueue.md\nmemory/\n", encoding="utf-8")
+        (self.root / "umwayi").mkdir(exist_ok=True)  # the code folder and the one file the made up plans name
+        (self.root / "umwayi" / "notes.md").write_text("notes\n", encoding="utf-8")
         hooks = self.home / ".kiro" / "hooks"
         hooks.mkdir(parents=True)
         command = f"{sys.executable} {REPO / 'adapters' / 'kiro' / 'hook.py'} --root {self.root}"
@@ -203,6 +206,7 @@ class GoalWorld:
             "name": "umwayi check before every tool", "trigger": "PreToolUse",
             "action": {"type": "command", "command": command}, "timeout": 60}]}), encoding="utf-8")
         self.git("init", "-q", "-b", "main")
+        self.git("add", "umwayi/notes.md")
         self.git("add", ".gitignore", "README.md", "rules.yaml", "agents.yaml", "units.yaml", "guidance.yaml", "umwayi.json",
                  "docs")
         self.git("commit", "-q", "-m", "first")

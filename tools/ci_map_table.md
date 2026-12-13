@@ -128,6 +128,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_own_diff_only.py` | `umwayi.json` |
 | `tests/goal/test_owner_commands.py` | `umwayi.json` |
 | `tests/goal/test_plan_expiry.py` | `umwayi.json` |
+| `tests/goal/test_plan_layout.py` | `umwayi.json` |
 | `tests/goal/test_plan_lock.py` | `umwayi.json` |
 | `tests/goal/test_plan_refused_ask.py` | `umwayi.json` |
 | `tests/goal/test_planted_words.py` | `umwayi.json` |
@@ -135,8 +136,11 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_queue_gap.py` | `umwayi.json` |
 | `tests/goal/test_rejects_reach_builder.py` | `umwayi.json` |
 | `tests/goal/test_report.py` | `umwayi.json` |
+| `tests/goal/test_resume_dirty_statement.py` | `docs` |
 | `tests/goal/test_resume_lost.py` | `umwayi.json` |
+| `tests/goal/test_review_beside.py` | `umwayi.json` |
 | `tests/goal/test_review_points.py` | `umwayi.json` |
+| `tests/goal/test_rules_refuse.py` | `umwayi.json` |
 | `tests/goal/test_run_lock_scope.py` | `umwayi.json` |
 | `tests/goal/test_run_refill.py` | `umwayi.json` |
 | `tests/goal/test_scope_overlay.py` | `umwayi.json` |
@@ -208,10 +212,12 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_loop_ready_draft.py` | `umwayi.json` |
 | `tests/test_loop_repair_first.py` | `umwayi.json` |
 | `tests/test_merge_main.py` | `.kiro`, `docs`, `docs-parts`, `tools`, `ui` |
+| `tests/test_merge_main_files.py` | `tools` |
 | `tests/test_owner_stop.py` | `adapters`, `rules.yaml` |
 | `tests/test_panel.py` | `umwayi.json` |
 | `tests/test_panel_approves.py` | `umwayi.json` |
 | `tests/test_panel_votes.py` | `umwayi.json` |
+| `tests/test_panel_votes_kept.py` | `umwayi.json` |
 | `tests/test_panelstep.py` | `umwayi.json` |
 | `tests/test_petition.py` | `rules.yaml` |
 | `tests/test_pr_base.py` | `.github` |
@@ -220,6 +226,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_progress_workflow.py` | `.github`, `ui` |
 | `tests/test_provenance.py` | `umwayi.json` |
 | `tests/test_publish_repair_lock.py` | `umwayi.json` |
+| `tests/test_q0232_stop_cleanup.py` | `umwayi.json` |
 | `tests/test_quickstart.py` | `README.md`, `docs`, `rules.yaml` |
 | `tests/test_reopen.py` | `adapters`, `rules.yaml` |
 | `tests/test_repair_lock_scope.py` | `umwayi.json` |
