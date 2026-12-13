@@ -235,7 +235,15 @@ def _log(ctx, goal, task, what, counts, not_done="Nothing was merged or pushed."
 
 
 def start_block(ctx):
-    """G-0149: (number, head, cause) when the one open published pull request holds back every new task, else None. It holds
+    found = start_block_of(ctx)
+    return None if found is None else found[1:]
+
+
+def start_block_of(ctx):
+    """As `start_block`, with the goal of the pull request first: (goal, number, head, cause). Scan 1 (Q-0383): the loop
+    of all goals holds back that goal only.
+
+    G-0149: (number, head, cause) when the one open published pull request holds back every new task, else None. It holds
     them back when it conflicts with main or a CI run of its head failed. Reads only. With no such pull request, or more
     than one, or an answer of GitHub that cannot be read, nothing is held back."""
     mine = _published(ctx)  # the logbook only: with none, GitHub is asked nothing
@@ -247,14 +255,14 @@ def start_block(ctx):
     mine = [m for m in mine if m[2] in open_now]
     if len(mine) != 1:
         return None
-    _goal, _task, number, branch = mine[0]
+    goal, _task, number, branch = mine[0]
     answer, head = goalpr.merge_answer(repo, number, branch)
     if head is None:
         return None
     if answer == "conflicting":
-        return number, head, "conflicts with main"
+        return goal, number, head, "conflicts with main"
     if any(r.get("conclusion") in _FAILED for r in read_runs(gh, repo, head) or ()):
-        return number, head, "has a failed CI run on its head"
+        return goal, number, head, "has a failed CI run on its head"
     return None
 
 

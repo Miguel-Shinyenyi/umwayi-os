@@ -1001,21 +1001,31 @@ def _may_start(ctx, goal, st):
     return True, None, set(halted) | waiting  # `loop all`: a goal that waits for the owner starts nothing; the others go on
 
 
-def _held_back(ctx, st):
-    """G-0149: True when the one open published pull request conflicts with main or has a failed CI run on its head, so no
-    new task starts. One line for each head says why. Not in goal pull request mode, where the loop repairs nothing."""
+def _held_back(ctx, st, every=False):
+    """G-0149: the goal of the one open published pull request when it conflicts with main or has a failed CI run on its
+    head, else None. One line for each head says why. Not in goal pull request mode, where the loop repairs nothing.
+
+    Scan 1 (Q-0383): it held back every new task of every goal, also after the loop had given up repairing it, so one
+    broken pull request stopped the whole root until a person came. As a merge queue that takes a failing entry out and
+    lets the rest go on: under `loop all` only the goal of that pull request is held (its tasks are stacked on it);
+    the other goals start from main and go on. A loop of one goal is as before."""
     if goalbranch.mode(ctx.root) == goalbranch.GOAL:
-        return False
+        return None
     try:
-        found = goalci.start_block(ctx)
+        found = goalci.start_block_of(ctx)
     except (UmwayiError, OSError):
-        return False  # as with an answer of GitHub that cannot be read
+        return None  # as with an answer of GitHub that cannot be read
     if found is None:
-        return False
-    number, head, cause = found
-    goalci.once(ctx.say, st.said, "start_held", number, head,
-                f"Loop: pull request #{number} {cause}, so no new task starts until that is repaired.")
-    return True
+        return None
+    goal, number, head, cause = found
+    if every:
+        goalci.once(ctx.say, st.said, "start_held", number, head,
+                    f"Loop: pull request #{number} {cause}, so no new task of goal {goal} starts until that is repaired. "
+                    "The other goals go on.")
+    else:
+        goalci.once(ctx.say, st.said, "start_held", number, head,
+                    f"Loop: pull request #{number} {cause}, so no new task starts until that is repaired.")
+    return goal
 
 
 def _plan_pass(ctx, goal, st):
@@ -1075,7 +1085,8 @@ def _pass(ctx, goal, st):
         go_on, code, halted = _may_start(ctx, goal, st)
         if not go_on:
             return code
-    if _held_back(ctx, st):  # G-0149: asked after the repair tries of this pass, so the repair comes first
+    broken = _held_back(ctx, st, every)  # G-0149: asked after the repair tries of this pass, so the repair comes first
+    if broken and not every:
         st.idle = not worked
         _keep_ready(ctx, goal, st)
         return None
@@ -1090,7 +1101,7 @@ def _pass(ctx, goal, st):
     pick = None
     held = _holder_goals(ctx)  # their next step is the fix try of the task that holds the pull request, not a build
     if len(waiting) <= MAX_WAITING_ALL and (every or goal not in full | held):  # a loop of one goal stays with its goal
-        pick = gl._next_runnable(ctx, None if every else goal, st.skipped, tuple(halted) + tuple(sorted(full | held)))
+        pick = gl._next_runnable(ctx, None if every else goal, st.skipped, tuple(halted) + tuple(sorted(full | held | ({broken} if broken else set()))))
     if pick is None and (full or len(waiting) > MAX_WAITING_ALL):
         st.idle = not worked
         st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task starts while two "
@@ -1108,9 +1119,9 @@ def _pass(ctx, goal, st):
     picked_goal, task = pick
     taken = goalsync.take_main(ctx.root)
     st.note(ctx, f"Loop: before goal {picked_goal} task {task}, {taken.line}")
-    if not taken.moved and not taken.current and _main_is_behind(ctx):
-        # Scan 3 and 5 (Q-0369, Q-0371): main could not be updated (a goal run or a planning run holds the lock) and it
-        # is behind origin. A start now is refused as stale, and that was `needs owner`: a wait for the owner for
+    if taken.busy and _main_is_behind(ctx):
+        # Scan 3 and 5 (Q-0369, Q-0371): main could not be updated because a goal run or a planning run holds the lock
+        # (only that: a root with a changed file does not clear by itself, and is said as before), and it is behind origin. A start now is refused as stale, and that was `needs owner`: a wait for the owner for
         # something that clears by itself. The task stays queued and the next pass looks again.
         st.idle = True
         st.note(ctx, f"Loop: main is behind origin/main and could not be updated now, so goal {picked_goal} task {task} "

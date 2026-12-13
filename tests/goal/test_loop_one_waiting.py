@@ -241,7 +241,7 @@ class StaleMainTests(WaitingCase):
         from umwayi import goalsync
         goal = self.g_ready(1)
         behind = [True]
-        busy = goalsync.Taken(False, "main was not updated: a goal run is going.")
+        busy = goalsync.Taken(False, "main was not updated: a goal run is going.", busy=True)
 
         def take(root):
             return busy if behind[0] else goalsync.Taken(False, "main was not updated: it already holds every commit.", True)
@@ -254,13 +254,52 @@ class StaleMainTests(WaitingCase):
             self.assertEqual(self.loop_all(passes=1), 0, self.err)
         self.assertEqual(self.started, [(goal, "T-01")])
 
+    def test_a_root_with_a_changed_file_is_not_waited_for_since_it_does_not_clear_by_itself(self):
+        from umwayi import goalsync
+        goal = self.g_ready(1)
+        dirty = goalsync.Taken(False, "main was not updated: the root has a changed or untracked file.")
+        with mock.patch.object(goalsync, "take_main", lambda root: dirty), mock.patch.object(goalloop, "_main_is_behind", lambda ctx: True):
+            self.assertEqual(self.loop_all(passes=1), 0, self.err)
+        self.assertEqual(self.started, [(goal, "T-01")])
+
     def test_a_main_that_could_not_be_updated_but_is_not_behind_holds_nothing_back(self):
         from umwayi import goalsync
         goal = self.g_ready(1)
-        busy = goalsync.Taken(False, "main was not updated: a goal run is going.")
+        busy = goalsync.Taken(False, "main was not updated: a goal run is going.", busy=True)
         with mock.patch.object(goalsync, "take_main", lambda root: busy), mock.patch.object(goalloop, "_main_is_behind", lambda ctx: False):
             self.assertEqual(self.loop_all(passes=1), 0, self.err)
         self.assertEqual(self.started, [(goal, "T-01")])
+
+
+class BrokenPullRequestTests(WaitingCase):
+    """Scan 1 (Q-0383): one broken pull request held back every new task of every goal, also after the loop had given
+    up repairing it. As a merge queue: the failing entry is taken out of the way and the rest goes on."""
+
+    def broken(self, goal):
+        return mock.patch.object(goalci, "start_block_of", lambda ctx: (goal, 7, "h" * 40, "has a failed CI run on its head"))
+
+    def test_under_loop_all_only_the_goal_of_the_broken_pull_request_is_held_and_another_goal_starts(self):
+        first, second = self.g_ready(2), self.g_ready(1)
+        self.to_review(first, "T-01")
+        with self.broken(first):
+            self.assertEqual(self.loop_all(passes=1), 0, self.err)
+        self.assertEqual(self.started, [(second, "T-01")])
+        self.assertEqual(self.states(first), ["in review", "queued"])
+        self.assertIn(f"so no new task of goal {first} starts until that is repaired. The other goals go on.", self.text())
+
+    def test_a_loop_of_one_goal_is_held_as_before(self):
+        first = self.g_ready(2)
+        self.to_review(first, "T-01")
+        with self.broken(first):
+            self.assertEqual(self.loop(first, passes=1), 0, self.err)
+        self.assertEqual(self.started, [])
+        self.assertIn("so no new task starts until that is repaired.", self.text())
+
+    def test_start_block_gives_the_same_answer_without_the_goal(self):
+        with self.broken("G-0001"):
+            self.assertEqual(goalci.start_block(None), (7, "h" * 40, "has a failed CI run on its head"))
+        with mock.patch.object(goalci, "start_block_of", lambda ctx: None):
+            self.assertIsNone(goalci.start_block(None))
 
 
 class UnreadableViewTests(WaitingCase):
