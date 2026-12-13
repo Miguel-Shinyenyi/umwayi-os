@@ -87,6 +87,40 @@ class EarlyTests(KeptCase):
         self.assertEqual((self.merges, self.posts), ([], []))
         self.assertIn("Nothing was merged.", self.said[-1])
 
+    def test_a_judge_that_gave_no_answer_is_said_plainly_and_is_not_a_disagreement(self):
+        """Seen live on 2026-12-13 (pull requests 394 and 397): the day's budget was spent, no judge could start, and
+        the line said "the judges do not agree"."""
+        with mock.patch.object(shadow, "vote", lambda *a, **kw: (None, None, 1)):
+            self.assertIsNone(self.early())
+        self.assertIn("a judge gave no answer", self.said[-1])
+        self.assertNotIn("do not agree", self.said[-1])
+
+    def test_a_vote_with_no_answer_is_kept_for_its_day_only_and_the_judges_are_asked_again_on_another_day(self):
+        with mock.patch.object(shadow, "vote", lambda *a, **kw: (None, OK, 1)):
+            self.early()
+        self.assertEqual(shadow.kept_says(self.votes, 7, HEAD), panel.OWNER)  # today: one try for a head
+        self.assertIsNone(self.early())
+        self.assertEqual(len(self.asked), 0)
+        with mock.patch.object(shadow, "_today", lambda: "2099-01-01"):
+            self.assertIsNone(shadow.kept_says(self.votes, 7, HEAD))
+            self.assertIsNone(shadow.kept_vote(self.votes, 7, HEAD, "claude-code", NAMES, self.root))
+            self.assertEqual(self.early(), panel.MERGE)  # the judges are asked again, and answer
+        self.assertEqual(len(self.asked), 2)
+
+    def test_a_row_with_no_answer_and_no_day_is_no_kept_vote(self):
+        """The rows that were kept before this change have no day: they are read as not kept."""
+        roles = shadow.judges_for("claude-code", NAMES, SEED, "pr 7", root=self.root)
+        row = {"pr": 7, "head": HEAD, "seed": SEED, "round": 1, "builder": roles.builder, "judges": list(roles.judges),
+               "same_helper": bool(roles.same_helper), "votes": panel.votes_of(roles, None, None)}
+        self.votes.write_text(json.dumps(row) + "\n", encoding="utf-8")
+        self.assertIsNone(shadow.kept_says(self.votes, 7, HEAD))
+        self.assertIsNone(shadow.kept_vote(self.votes, 7, HEAD, "claude-code", NAMES, self.root))
+
+    def test_a_full_vote_is_kept_on_every_day(self):
+        self.early()
+        with mock.patch.object(shadow, "_today", lambda: "2099-01-01"):
+            self.assertEqual(shadow.kept_says(self.votes, 7, HEAD), panel.MERGE)
+
     def test_a_head_with_a_kept_vote_is_not_read_again(self):
         self.early()
         self.assertIsNone(self.early())

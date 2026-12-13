@@ -144,9 +144,10 @@ A supervisor can end in the middle of a task: a container that ends, a computer 
 
 - **Back to the queue.** A lost task run goes to `queued` with the reason `resumed`, at most three times for one task. No queue row: nothing waits for you.
 - **Its next start goes on from the work that is kept** (`goalrun.lost_point`), read from the task's own event log and its worktree:
-  - the builder had ended (the tester or the check was cut): no builder runs again. The task goes on with the scope check, the merge of main, the tester and the check, as [a stale task with its commit](#a-stale-task-with-its-commit-g-0091) does;
-  - the builder was cut: the builder runs again in the worktree it left, with every file it had written, and the line `The builder goes on in the worktree it left.`;
+  - the worktree is clean and the task's commit is at the branch tip (the tester or the check was cut, or the builder was cut just after it committed): no builder runs again. The task goes on with the scope check, the merge of main, the tester and the check, as [a stale task with its commit](#a-stale-task-with-its-commit-g-0091) does;
+  - otherwise, for a worktree that can be trusted: the builder runs again in the worktree it left, with every file it had written, and the line `The builder goes on in the worktree it left.`;
   - no worktree had been made yet, or it cannot be trusted: the task starts as any other.
+- **A resumed builder inherits a dirty worktree** on restart when the cut run left work it had not committed. Nothing resets or cleans it, so changed, staged and untracked files are all still there, such as a half written file. Ignored files, such as a `__pycache__` folder in this repository, stay too but do not make the tree dirty. Commits made before the cut stay on the branch. The `dirty` and `leftover` start checks are not run for this worktree. The builder gets the same kind of prompt as on a first run, which does not tell it that the work was cut. After the builder ends, a task with no commit fails as `no_commit`, and a task with a commit and a tree that is not clean fails as `tree_not_clean`. For a confined builder with no commit, umwayi first commits what is in the tree.
 - **A lost fix try** goes back to where the task was before the try: `in review` at its reviewed tip, or `failed` with its reason. No try is counted, so the loop may start a new one.
 - **Not resumed:** a task that was resumed three times, a task whose history cannot be read. These are `stopped (supervisor)` with one open `lost` task row, as before.
 - **Spend:** the run that was cut keeps its open reservation in the day's count until `umwayi budget settle-lost`. It is not in the task's own count.
@@ -216,6 +217,14 @@ The rule of 2026-12-08 was one pull request of umwayi at a time. A pull request 
 - **One for a goal.** A goal with an open pull request publishes no second one: its tasks are stacked, the first goes first. A pull request whose head names no goal counts for every goal (`goalpr.slot`, `goalpr.goal_of_head`).
 - **Publishing.** `goal publish`, `goal sync` and the loop's publish step open a pull request for another goal while fewer than N are open.
 - **The repair steps take turns.** The conflict step, the CI step and the ready step look at one pull request in a pass. With several open, each pass takes the next one by number (`goalci.one_of`). A start is held back by the first pull request that conflicts or has a failed run, and under `loop all` only for its goal.
+
+### A file the rules refuse the builder (Q-0399 to Q-0401, 2026-12-13)
+
+- **Why.** G-0180 T-01 asked for a new file under `tools/`, where the owner's rules refuse every builder write. Four builder runs and three fix tries spent 431 units on a task that could not pass. `umwayi/goalrefuse.py` asks the rules, before any spend, what the gate would answer for a write of each file of a task. It reads only the answer and changes no rule.
+- **At the plan.** A task with a file that every platform's builder is refused makes the plan `ruled`. The guide is told why at its next plan for the same text.
+- **Before and after a builder.** If the rules refuse this goal's builder a file of the task, no builder starts and the task waits for the owner (`needs owner`, `ask`) with the rule's id. A builder that was refused a write and left a file of the task unmade waits for the owner too, though it made other commits. The loop starts no fix try for such a task.
+- **A passed fix try beside another pull request.** Its publish waits for another open pull request only past the open limit.
+- **A fixed day handed to a child (Q-0222).** `python3 -m tools.fixed_date_tests` lists each test that starts a child process of umwayi and hands it a fixed last day (`expires`, `until`). Exit 0 nothing found, 1 one line for each place, 2 a file it cannot parse. It runs nothing, its docstring says what it cannot see, and it is not a CI gate: on 2026-12-13 it lists 18 places in 6 test files.
 
 ### A pull request with no publish record (G-0136)
 
