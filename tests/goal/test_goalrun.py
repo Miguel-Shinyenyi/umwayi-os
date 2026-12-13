@@ -640,6 +640,8 @@ class StartRefusalTests(StartCase):
         waits = [line for line in self.out if line.startswith("The run lock is held")]
         self.assertEqual(len(waits), 4)  # five tries, a wait between them
         self.assertGreaterEqual(self.clock() - 1_794_000_000, 4 * 1.0)
+        # Q-0369: the wait doubles with each try, so a holder that takes a quarter of an hour is waited for
+        self.assertEqual([line.split("Waiting ")[1].split(" s")[0] for line in waits], ["1", "2", "4", "8"])
 
     def test_the_lock_is_probed_and_released_so_the_child_can_take_it(self):
         goal = self.approved(1)

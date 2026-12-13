@@ -1903,9 +1903,12 @@ class _Run:
                     return
             except runlock.RunLockBusy:
                 if i + 1 < BUSY_TRIES:
-                    self.say(f"The run lock is held. Waiting {int(self.env.busy_wait)} s (try {i + 1} of {BUSY_TRIES}).")
+                    # Q-0369: the wait doubles (60, 120, 240, 480 s), as a restart backoff. Five tries a minute apart gave
+                    # up after four minutes, less than one fix try or one update of main lasts, and the task needed the owner.
+                    wait = self.env.busy_wait * (2 ** i)
+                    self.say(f"The run lock is held. Waiting {int(wait)} s (try {i + 1} of {BUSY_TRIES}).")
                     left = time_left()
-                    self.env.sleep(self.env.busy_wait if left is None else min(self.env.busy_wait, left))
+                    self.env.sleep(wait if left is None else min(wait, left))
                     self.step_signal()
             except runlock.RunLockUnavailable:
                 self.finish("agent_cannot_be_gated")
