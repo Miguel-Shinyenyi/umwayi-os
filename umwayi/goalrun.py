@@ -99,6 +99,12 @@ _BUDGET_TEXT = re.compile(r"was stopped: it passed its budget of \d+ UU")
 # budget step had just found room: another run took the room in between. The supervisor looks again in place of asking the owner.
 _RACE_TEXT = re.compile(r"was not started\. \(exit 3\) See umwayi budget status\.")
 RACE_TRIES = 2
+# Scan 15 (Q-0381): the supervisor probes the run lock and lets it go, and the child takes it a moment later. A job or
+# a chat that took the lock in between made the child end with exit 3, and the task needed the owner. That is a race
+# like the budget one, so the child is started again after a short wait, at most LOCK_RACE_TRIES times.
+_LOCK_RACE_TEXT = re.compile(r"did not start: another umwayi run holds the run lock|Another umwayi run \(an AI helper, a job or a workflow\) holds the run lock")
+LOCK_RACE_TRIES = 3
+LOCK_RACE_WAIT_S = 20
 RACE_WAIT_S = 5
 
 
@@ -1258,7 +1264,7 @@ class OutputReader(threading.Thread):
         self._lock = threading.Lock()
         self.queue = queue.Queue(maxsize=4096)
         self.line_count = self.byte_count = self.skipped = 0
-        self.saw_timeout = self.saw_budget = self.saw_race = False
+        self.saw_timeout = self.saw_budget = self.saw_race = self.saw_lock = False
         self.usage = None  # G-0256: a usage limit line was printed: its reset time, or 0 when it named none
         self.done = threading.Event()
 
@@ -1273,6 +1279,8 @@ class OutputReader(threading.Thread):
             self.saw_budget = True
         if _RACE_TEXT.search(text):
             self.saw_race = True
+        if _LOCK_RACE_TEXT.search(text):
+            self.saw_lock = True
         limit = usagepause.seen(text)
         if limit is not None:
             self.usage = max(self.usage or 0, limit)
@@ -2034,10 +2042,24 @@ class _Run:
         """One helper run, and again after a pause each time the helper stopped at its usage limit (G-0256,
         `umwayi/usagepause.py`): at most MAX_PAUSES times. Each new start has its own budget step, cap and run id. A run
         with a finding of its own (a stop, a guard file, a lost broker, an unchecked call, over its cap) is not repeated."""
-        n = earlier = races = 0
+        n = earlier = races = lock_races = 0
         while True:
             res = self.run_child_once(role, argv, prompt, fp_fn, cap, before, agent, nonce_tag)
             usage = getattr(res.reader, "usage", None)
+            if (res.code == 3 and res.why is None and getattr(res.reader, "saw_lock", False) and res.spent_uu == 0
+                    and lock_races < LOCK_RACE_TRIES and not (res.guard or res.broker_lost or res.unchecked)):
+                lock_races += 1
+                self.say(f"Run lock: another run took the lock just before the {role} helper of goal {self.goal} started. "
+                         f"Starting it again ({lock_races} of {LOCK_RACE_TRIES}).")
+                for _ in range(LOCK_RACE_WAIT_S):
+                    if self.env.stop.is_set() or kill.stopped(kill.state(self.root)):
+                        return res
+                    self.env.sleep(1)
+                cap, before = self.step_budget(role, agent, self.platform_of(agent))
+                argv = list(argv)
+                argv[argv.index("--cap-uu") + 1] = str(cap)
+                argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
+                continue
             if (res.code == 3 and res.why is None and getattr(res.reader, "saw_race", False) and races < RACE_TRIES
                     and not (res.guard or res.broker_lost or res.unchecked)):
                 # a budget race: the budget step is asked again. With no room left it ends the task as it always did.

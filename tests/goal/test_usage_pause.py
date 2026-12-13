@@ -147,6 +147,31 @@ class BudgetRaceTests(PauseCase):
         self.assertEqual((self.task_state(goal), self.children.started()), (("needs owner", "ask"), 1))
 
 
+class LockRaceTests(PauseCase):
+    """Scan 15 (Q-0381): the supervisor probes the run lock and lets it go; the child takes it a moment later. A taker
+    in between ended the child with exit 3 and the task needed the owner. It is started again, as after a budget race."""
+
+    LOST = ("Ask me first\nRule: (none)\nReason: Another umwayi run (an AI helper, a job or a workflow) holds the run lock "
+            "(.umwayi/run.lock). Nothing was done. Try again when it has finished.")
+
+    def lost(self):
+        return {"steps": [{"print": self.LOST}, {"exit": 3}], "spend": None, "ledger": False}
+
+    def test_a_child_that_lost_the_run_lock_is_started_again_and_the_task_goes_on(self):
+        goal = self.approved(1)
+        out = self.run_task(goal, "T-01", [self.lost()] + self.good_scripts())
+        self.assertEqual((out.exit, self.task_state(goal)), (0, ("in review", "checked")), self.out)
+        self.assertEqual(self.children.started(), 4)
+        self.assertTrue(any(line.startswith("Run lock: another run took the lock") for line in self.out))
+        self.assertEqual(self.pauses(), [])
+
+    def test_after_three_lost_races_the_next_is_the_owners_as_before(self):
+        goal = self.approved(1)
+        out = self.run_task(goal, "T-01", [self.lost()] * 4 + self.good_scripts())
+        self.assertEqual((out.exit, self.task_state(goal)), (3, ("needs owner", "ask")))
+        self.assertEqual(self.children.started(), 4)
+
+
 class PlanPauseTests(cs.CmdCase):
     def test_a_guide_at_its_limit_is_started_again_and_the_plan_arrives(self):
         with mock.patch.object(usagepause, "PAUSE_S", 5):
