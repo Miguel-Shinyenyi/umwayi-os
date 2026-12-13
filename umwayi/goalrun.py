@@ -1365,7 +1365,7 @@ def lost_point(root, goal, task):
             return None
         events = goallog.read(fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
         roles = [e["data"].get("role") for e in events if e["kind"] == "started"]
-        if not roles:
+        if "builder" not in roles:
             return "builder", base, None, path
         head = GIT.head(root, path)
         if (not GIT.status(root, path) and head == GIT.branch_tip(root, branch)
