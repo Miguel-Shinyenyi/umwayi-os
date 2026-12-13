@@ -707,8 +707,13 @@ def planned_entry(when, goal, agent, packets, minutes, length, h8):
                         f"{_need(_H8_RX, h8)}", [("plan_ok", {})], "text")
 
 
-def plan_refused_entry(when, goal, agent, word, context=None, protected=None, ask=None):
+KEPT_PLAN_REL = "plan.kept.json"
+
+
+def plan_refused_entry(when, goal, agent, word, context=None, protected=None, ask=None, spent=None):
     facts = [("plan_bad", {"word": word})]
+    if spent is not None:
+        facts.append(("spent", {"a": str(spent[0]), "b": str(spent[1])}))
     if ask is not None:
         facts.append(("plan_ask", {"type": ask["type"], "cmd": _command_part(ask)}))
     if protected is not None:
@@ -1172,10 +1177,12 @@ def record_plan(root, goal, packets, agent, *, when, now, plan_spent_uu=None):
     _commit(root, when, now, _goal_events(root, goal), entries, files, queue=(_row_title(goal, "", None), _row_recommendation("")))
 
 
-def refuse_plan(root, goal, agent, word, *, when, now, plan_spent_uu=None, context=None, protected=None, ask=None):
+def refuse_plan(root, goal, agent, word, *, when, now, plan_spent_uu=None, context=None, protected=None, ask=None,
+               kept=None):
     """A plan that failed a check: the goal stays in `plan` with no packets and the word is recorded (W9.R5.2). For a
     refused context entry, `context` ({"task", "entry", "why"}, W55b) says where and why, never the path. For a plan
-    refused as builder, `ask` ({"type"} and maybe "command", G-0095) names the last Ask me first of the guide run."""
+    refused as builder, `ask` ({"type"} and maybe "command", G-0095) names the last Ask me first of the guide run. For a
+    plan refused as budget with a valid plan, `kept` holds its packets and they are kept as plan.kept.json."""
     g = read_goal(root, goal)
     if g["plan"] is not None or g["refused"] or g["stopped"]:
         raise GoalError("this goal already has a plan, or it was stopped")
@@ -1192,12 +1199,30 @@ def refuse_plan(root, goal, agent, word, *, when, now, plan_spent_uu=None, conte
         if word != "builder":
             raise GoalError("only a plan refused as builder names an Ask me first")
         new[REFUSED_ASK_KEY] = dict(_check_refused_ask(ask))
+    kept_dump = None
+    if kept is not None:
+        if word != "budget":
+            raise GoalError("only a plan refused for its spend keeps its plan")
+        try:
+            kept_dump = _dump({"tasks": [p.to_dict() for p in kept]}, MAX_TASK_FILE)
+        except (AttributeError, ValueError):
+            raise GoalError("a value of the change is outside its pattern") from None
+    spent = None
+    if word == "budget" and isinstance(plan_spent_uu, int) and not isinstance(plan_spent_uu, bool) \
+            and isinstance(g["plan_budget_uu"], int):
+        spent = (plan_spent_uu, g["plan_budget_uu"])
     try:
-        entry = plan_refused_entry(when, goal, agent, word, context, protected, ask)
+        entry = plan_refused_entry(when, goal, agent, word, context, protected, ask, spent)
     except ValueError:
         raise GoalError("a value of the change is outside its pattern") from None
-    _commit(root, when, now, _goal_events(root, goal), [entry],
-            lambda ctx: [(goal_dir(root, goal) / "goal.json", _dump(new, MAX_GOAL_FILE))])
+
+    def files(ctx):
+        out = [(goal_dir(root, goal) / "goal.json", _dump(new, MAX_GOAL_FILE))]
+        if kept_dump is not None:
+            out.append((goal_dir(root, goal) / KEPT_PLAN_REL, kept_dump))
+        return out
+
+    _commit(root, when, now, _goal_events(root, goal), [entry], files)
 
 
 def _timed_out():
