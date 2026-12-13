@@ -460,6 +460,72 @@ class AnswerStepTests(Case):
         self.assertEqual(panel.ANSWER_REASONS, ("busy", "stale"))
 
 
+class ReadOnlyAskTests(AnswerStepTests):
+    """Q-0317 (the owner's yes, 2026-12-13): the panel may answer, once for a task, a wait with the reason `ask` where a
+    rule said No to a command that only reads. The answer starts the task again; the rule still says No."""
+
+    def blocked_goal(self, blocked):
+        goal = self.g_approved()
+        gs.change_state(self.root, goal, "T-01", "needs owner", "ask", when=self.when, now=self.clock(), blocked=blocked,
+                        facts=[gs.blocked_fact(blocked)], recommendation="A rule said No to a call of the builder.")
+        return goal
+
+    def answered(self, blocked):
+        self.rows("answer")
+        self.allow("panel_answer")
+        goal = self.blocked_goal(blocked)
+        self.terminal = False
+        return goal, self.vote(goal)
+
+    def test_a_no_to_a_read_tool_is_answered(self):
+        goal, got = self.answered({"rule": "none", "answer": "No", "type": "tool_read"})
+        self.assertEqual(got, "answered_yes", self.out)
+        self.assertNotEqual(self.task_state(goal)[0], "needs owner")
+
+    def test_a_no_to_a_shell_command_that_only_reads_is_answered(self):
+        goal, got = self.answered({"rule": "none", "answer": "No", "type": "tool_bash", "command": "ls"})
+        self.assertEqual(got, "answered_yes", self.out)
+
+    def test_a_no_to_any_other_command_or_tool_goes_to_the_owner(self):
+        for blocked in ({"rule": "none", "answer": "No", "type": "tool_bash", "command": "rm"},
+                        {"rule": "none", "answer": "No", "type": "tool_bash", "command": "git"},
+                        {"rule": "none", "answer": "No", "type": "tool_bash", "command": "other"},
+                        {"rule": "none", "answer": "No", "type": "tool_bash"},
+                        {"rule": "none", "answer": "No", "type": "tool_write"},
+                        {"rule": "none", "answer": "No", "type": "tool_webfetch"},
+                        {"rule": "none", "answer": "Ask me first", "type": "tool_read"}):
+            self.tearDown()
+            self.setUp()  # a root of its own for each: the fixture makes one goal for a case
+            goal, got = self.answered(blocked)
+            self.assertNotIn("answered", got, blocked)
+            self.assertEqual(self.task_state(goal)[0], "needs owner", blocked)
+
+    def test_it_is_answered_once_for_a_task_and_the_second_wait_goes_to_the_owner(self):
+        blocked = {"rule": "none", "answer": "No", "type": "tool_read"}
+        goal, got = self.answered(blocked)
+        self.assertEqual(got, "answered_yes")
+        gs.change_state(self.root, goal, "T-01", "running", "start", when=self.when, now=self.clock())
+        gs.change_state(self.root, goal, "T-01", "needs owner", "ask", when=self.when, now=self.clock(), blocked=blocked,
+                        facts=[gs.blocked_fact(blocked)], recommendation="A rule said No to a call of the builder.")
+        self.assertNotIn("answered", self.vote(goal))
+        self.assertEqual(self.task_state(goal)[0], "needs owner")
+
+    def test_it_still_needs_the_owners_yes_rule_and_the_matching_rows(self):
+        blocked = {"rule": "none", "answer": "No", "type": "tool_read"}
+        goal = self.blocked_goal(blocked)
+        self.terminal = False
+        self.assertNotIn("answered", self.vote(goal))  # no rows, no rule
+        self.assertEqual(self.task_state(goal)[0], "needs owner")
+
+    def test_the_fixed_words_alone_decide(self):
+        self.assertTrue(panel.may_answer("ask", {"answer": "No", "type": "tool_grep"}))
+        self.assertTrue(panel.may_answer("busy"))
+        for blocked in (None, "x", {}, {"answer": "No"}, {"answer": "No", "type": "tool_bash", "command": "cat; rm"}):
+            self.assertFalse(panel.may_answer("ask", blocked), blocked)
+        self.assertFalse(panel.may_answer("ask", {"answer": "No", "type": "tool_read"}, earlier=1))
+        self.assertFalse(panel.may_answer("config", {"answer": "No", "type": "tool_read"}))
+
+
 if __name__ == "__main__":
     unittest.main()
 

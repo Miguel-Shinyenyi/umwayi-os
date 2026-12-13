@@ -95,6 +95,7 @@ class LoopCase(cs.CmdCase):
         ps = [mock.patch.object(gr, "supervise", self.fake_supervise),
               mock.patch.object(gl, "auto_publish", self.fake_publish),
               mock.patch.object(gl, "_published", lambda ctx, g, t: (g, t) in self.published),
+              mock.patch.object(gl, "_published_set", lambda ctx: set(self.published)),  # the same answer, for all at once
               mock.patch.object(goalpush, "origin_repo", lambda root: "owner/project"),
               mock.patch.object(goalpr, "open_numbers", lambda repo: list(self.open_prs))]
         if observe:
@@ -198,8 +199,10 @@ class PassTests(LoopCase):
         with mock.patch.object(gr, "budget_block", lambda root, g, t: "goal" if t == "T-02" else None):
             self.loop(goal, passes=4)
         self.assertEqual(self.started, [(goal, "T-01")])
-        self.assertEqual([l for l in self.out if "would pass its goal budget" in l],
+        self.assertEqual([l for l in self.out if "would pass its goal budget" in l and l.startswith("Refill")],
                          [f"Refill: goal {goal} task T-02 is not started, it would pass its goal budget."])
+        # scan 2 (Q-0368): and the owner's list names it, so the wait is not silent
+        self.assertTrue(any(f"goal {goal} task T-02 cannot start, it would pass its goal budget" in l for l in self.out), self.out)
 
 
 class StopTests(LoopCase):

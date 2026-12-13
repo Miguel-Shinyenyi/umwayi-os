@@ -234,8 +234,31 @@ def _log(ctx, goal, task, what, counts, not_done="Nothing was merged or pushed."
 # ----------------------------------------------------------------------------------------------- the start gate
 
 
+_TURNS = {}
+
+
+def one_of(root, kind, mine):
+    """Q-0355: the repair steps look at one pull request in a pass. With more than one open (and `open_pull_requests`
+    in umwayi.json allows that many) each pass takes the next one in turn, by number, so each is looked at; a
+    scheduler gives each ready job its turn the same way. With the limit of 1, or more open than the limit, the list
+    comes back as it is and the step says, as before, that it looks at none."""
+    if len(mine) <= 1 or len(mine) > goalpr.open_limit(root):
+        return mine
+    key = (str(root), kind)
+    _TURNS[key] = n = _TURNS.get(key, -1) + 1
+    return [sorted(mine, key=lambda m: m[2])[n % len(mine)]]
+
+
 def start_block(ctx):
-    """G-0149: (number, head, cause) when the one open published pull request holds back every new task, else None. It holds
+    found = start_block_of(ctx)
+    return None if found is None else found[1:]
+
+
+def start_block_of(ctx):
+    """As `start_block`, with the goal of the pull request first: (goal, number, head, cause). Scan 1 (Q-0383): the loop
+    of all goals holds back that goal only.
+
+    G-0149: (number, head, cause) when the one open published pull request holds back every new task, else None. It holds
     them back when it conflicts with main or a CI run of its head failed. Reads only. With no such pull request, or more
     than one, or an answer of GitHub that cannot be read, nothing is held back."""
     mine = _published(ctx)  # the logbook only: with none, GitHub is asked nothing
@@ -245,16 +268,16 @@ def start_block(ctx):
         return None
     open_now = goalpr.open_numbers(repo) or ()
     mine = [m for m in mine if m[2] in open_now]
-    if len(mine) != 1:
+    if not mine or len(mine) > max(1, goalpr.open_limit(ctx.root)):
         return None
-    _goal, _task, number, branch = mine[0]
-    answer, head = goalpr.merge_answer(repo, number, branch)
-    if head is None:
-        return None
-    if answer == "conflicting":
-        return number, head, "conflicts with main"
-    if any(r.get("conclusion") in _FAILED for r in read_runs(gh, repo, head) or ()):
-        return number, head, "has a failed CI run on its head"
+    for goal, _task, number, branch in sorted(mine, key=lambda m: m[2]):  # Q-0355: the first that holds a start back
+        answer, head = goalpr.merge_answer(repo, number, branch)
+        if head is None:
+            continue
+        if answer == "conflicting":
+            return goal, number, head, "conflicts with main"
+        if any(r.get("conclusion") in _FAILED for r in read_runs(gh, repo, head) or ()):
+            return goal, number, head, "has a failed CI run on its head"
     return None
 
 
@@ -321,6 +344,7 @@ def _step(ctx, say, held, repair_s, said, at):
         once(say, said, "ci_not_open", numbers(published), None,
              f"CI waits: pull request {numbers(published)} of a task in review is not open on {repo}, so no CI is read.")
         return False
+    mine = one_of(ctx.root, "ci", mine)
     if len(mine) != 1:
         once(say, said, "ci_two", numbers(mine), None,
              f"CI waits: more than one published pull request is open ({numbers(mine)}), so the CI of none is read.")
@@ -336,20 +360,29 @@ def _step(ctx, say, held, repair_s, said, at):
     def why(cause, line):
         once(say, said, cause, number, head, line)
 
-    if ("main", goal, task, head) in held or any(
-            e["kind"] == goallog.MAIN_MERGE_KIND and e["data"]["head"] == head for e in _events(ctx, goal, task) or ()):
+    tip = gr.GIT.branch_tip(ctx.root, branch)
+    merged_main = ("main", goal, task, head) in held or any(
+        e["kind"] == goallog.MAIN_MERGE_KIND and e["data"]["head"] == head for e in _events(ctx, goal, task) or ())
+    # Seen live on 2026-12-13 (pull request 394): a fix try passed on the task's branch after this head had its main
+    # merge try, and its tip was never pushed, because the line below ended the step first. The pull request stayed in
+    # conflict and held its goal. A passed fix try that waits to be published is a new head, not a second repair of
+    # this one, so it is looked at first.
+    unpassed = tip != head and gr.unpassed_repair(ctx.root, goal, task)
+    waits = tip != head and not unpassed and _unpublished_fix(ctx, goal, task, branch, head, tip)  # read once
+    if merged_main and not waits:
         # G-0114: this head had its one repair try, a main merge
         why("ci_after_merge", f"CI: pull request #{number} already had its one repair try for this head, a main merge, so its "
                               "CI is not read.")
         return False
-    tip = gr.GIT.branch_tip(ctx.root, branch)
     if tip != head:
-        if gr.unpassed_repair(ctx.root, goal, task):  # G-0114: what a failed try left on the branch is not published
+        if unpassed:  # G-0114: what a failed try left on the branch is not published
             why("ci_tried", f"CI: the fix try of goal {goal} task {task} did not pass, so what it left on {branch} is not "
                             f"published to pull request #{number}.")
             return False
         others = [n for n in open_now if n != number]
-        if _unpublished_fix(ctx, goal, task, branch, head, tip) and not others and ("publish", goal, task, tip) not in held:
+        # Seen live on 2026-12-13: with two pull requests allowed, #397 was open beside #394 and this line refused the
+        # publish of #394's passed fix try for ever. Another open pull request stops it only past the open limit.
+        if waits and len(others) < goalpr.open_limit(ctx.root) and ("publish", goal, task, tip) not in held:
             return _publish_fix(ctx, say, held, said, repo, goal, task, number, branch, head, tip)
         why("ci_tip", f"CI waits: pull request #{number} does not have the tip of {branch}. Publish it with: umwayi goal "
                       f"publish {goal} {task} --repo {repo}")

@@ -38,6 +38,8 @@ After the reject word `tests_missing`, and only then, a fix try may add to test 
 ## Decisions log
 
 - 2026-12-07 (owner, plan of that day): 3 failed fix tries, then consult the owner; no fixed goal budget cap.
+- 2026-12-13 (owner, from G-0179 T-02): a fix try may start from `queued (answered)` when the task has a branch and a tip (`goalfix.holds_work`); `FIX_TRANSITIONS` gains `queued` to `running`, a move of the usual table. Before, the owner's yes to a task with an open pull request left it where neither a build nor a fix try could take it, and the tasks behind it waited for its pull request.
+- 2026-12-13 (Q-0366, from G-0179 T-02): a rule that says No to a command of the fix builder is a failed try, counted, for a task that was `failed` as well as for one in review (Q-0320). The task stays where it was, the next try can start, and the third is `needs owner (fix_cap)`. It was `needs owner (ask)`, which stopped a hands-off run until the owner answered.
 - 2026-12-08 (owner, G-0149, S2): the self-build loop is next after the blockers: failure reader, then the fix loop with a try cap of 3 and a budget cap from the plan the owner approves.
 - 2026-12-08 (this note): two parts, each an owner stop pull request; the reader copies names only, never log text; the cap counts failed tries.
 

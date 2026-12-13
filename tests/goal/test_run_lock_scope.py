@@ -177,7 +177,8 @@ class LockTraceTests(RunLockScopeCase):
             code = gl.dispatch(ctx, cs.ARGS["run"](self.goal))
         self.assertEqual(code, 0, self.err)
         spawns = [t for t in trace if t[0] == "spawn"]
-        self.assertEqual(len(spawns), 3, "builder, tester and check")
+        # 2026-12-13: one more run than before, the guide's final look at the tester's evidence (the owner's word).
+        self.assertEqual(len(spawns), 4, "builder, tester, check and the check's final look")
         for kind, held, free in spawns:
             self.assertEqual(held, 0, "the goal lock must be let go before a child starts")
             self.assertTrue(free)

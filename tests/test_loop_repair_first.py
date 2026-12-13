@@ -22,13 +22,13 @@ class Gate:
         return [str(line) for line in self.lines(HELD)]
 
     def spy_gate(self, order):
-        real = goalci.start_block
+        real = goalci.start_block_of  # the loop asks with the goal first (scan 1); `start_block` is the same answer without it
 
         def gate(ctx):
             order.append("gate")
             return real(ctx)
 
-        patch = mock.patch.object(goalci, "start_block", gate)
+        patch = mock.patch.object(goalci, "start_block_of", gate)
         patch.start()
         self.addCleanup(patch.stop)
 

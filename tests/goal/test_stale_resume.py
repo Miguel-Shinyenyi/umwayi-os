@@ -77,8 +77,9 @@ class ResumeTests(StaleCase):
         self.yes(goal)
         self.assertEqual(self.run_goal(goal, self.checks_only()), 0, self.err)
         self.assertEqual(self.task_state(goal), ("in review", "checked"))
-        self.assertEqual(self.children.started(), 2)
-        self.assertEqual(self.started_roles(), ["builder", "tester", "check"])
+        # 2026-12-13: one more run than before, the guide's final look at the tester's evidence (the owner's word).
+        self.assertEqual(self.children.started(), 3)
+        self.assertEqual(self.started_roles(), ["builder", "tester", "check", "check"])
         rs.git(self.root, "merge-base", "--is-ancestor", built, BRANCH)
 
     def test_main_is_merged_before_the_tester_and_no_other_stop_is_recorded(self):
@@ -159,8 +160,9 @@ class ExistingPathTests(StaleCase):
         self.assertIn("the builder starts the task over", self.yes(goal))
         rs.git(self.root, "merge", "-q", "--ff-only", ahead)
         self.assertEqual(self.run_goal(goal, self.good_scripts()), 0, self.err)
-        self.assertEqual(self.started_roles(), ["builder", "tester", "check"])
-        self.assertEqual(self.children.started(), 3)
+        # 2026-12-13: one more run than before, the guide's final look at the tester's evidence (the owner's word).
+        self.assertEqual(self.started_roles(), ["builder", "tester", "check", "check"])
+        self.assertEqual(self.children.started(), 4)
 
     def test_a_branch_with_no_commit_of_its_own_takes_the_existing_path(self):
         goal = self.stale_task()
