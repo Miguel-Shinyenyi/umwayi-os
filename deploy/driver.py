@@ -65,6 +65,8 @@ MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper ru
 SLICE_S = 6 * 3600
 MIN_SLICE_S, MAX_SLICE_S = 60, 23 * 3600
 MAX_RESTARTS = 20
+WATCHDOG_S = 1800      # scan 12 (Q-0378): a loop that moved nothing for this long, with no task running, is started again
+WATCHDOG_LOOK_S = 300  # how often the watchdog looks
 RESTART_WINDOW_S = 3600  # scan 16 (Q-0382): the cap is a rate, as systemd's StartLimitBurst in StartLimitIntervalSec
 TERM_GRACE_S = 30
 WAIT_SECONDS = "60"
@@ -78,7 +80,7 @@ KEEP_PAUSE_S, MIN_KEEP_PAUSE_S, MAX_KEEP_PAUSE_S = 600, 60, 3600  # `keep`: the 
 KEEP_STEP_S = 15       # how often the stop flag is looked at during that wait
 MAX_KEEP_FAILS = 6     # rounds in a row that ended on a failed loop before `keep` gives up and says so
 GIVES_UP = ("not_enabled", "deadline_passed")  # only a person changes these: `keep` ends
-ENDED = ("loop_ended", "loop_asked", "loop_failed", "cut", "panel_work")  # how a slice ends when a further one may follow
+ENDED = ("loop_ended", "loop_asked", "loop_failed", "cut", "panel_work", "watchdog")  # how a slice ends when a further one may follow
 MAX_OLD_PLANS = 40  # old plans that were never approved, stopped in one slice
 _GOAL_ID = re.compile(r"(?<![\w-])(G-\d{4,})(?!\d)")
 
@@ -405,6 +407,7 @@ class Driver:
         kids = [self._start(e) for e in envs]
         codes, why, tick, plan_asked = [], None, 0, False
         recent = []  # when the loops were started again in this slice (RESTART_WINDOW_S)
+        watch = {}  # the watchdog's memory: the last mark and when it was first seen (`stuck`)
         try:
             while any(k[0].poll() is None for k in kids):
                 self.sleep(1)
@@ -428,6 +431,10 @@ class Driver:
                         why = "slice_end"
                     elif tick % 60 == 0 and self.over_cap():
                         why = "daily_cap"
+                    elif tick % WATCHDOG_LOOK_S == 0 and self.stuck(watch):
+                        why = "watchdog"
+                        self.out(f"Project {self.p.id}: nothing moved for {WATCHDOG_S // 60} minutes and no task is being "
+                                 "built. The loop ends after the work in hand and is started again.")
                     elif lanes and tick % PANEL_LOOK_S == 0 and self.fix_wanted():
                         why = "panel_work"  # a fix try needs the root to itself: the loops end after the work in hand
                         self.out(f"Project {self.p.id}: a fix try after two rejects waits for a free root. The loops end "
@@ -560,6 +567,24 @@ class Driver:
                 self._end(proc)
             reader.join(5)
             self._review = None
+
+    def stuck(self, watch: dict) -> bool:
+        """Scan 12 (Q-0378): the driver only reacted to an exit, the stop flag, the cap, the slice end or panel work, so
+        a loop that could move nothing held its slice to the end, up to six hours. As a watchdog (systemd WatchdogSec):
+        True when what a slice can change (`mark`) has not changed for WATCHDOG_S and no task is running. A task that
+        is being built is progress the mark does not show, so it is never cut. A mark that cannot be read is not
+        stuck. The next loop starts fresh: what the old one had given up on in its memory is tried again."""
+        try:
+            now, mark = self.mono(), self.mark()
+            if mark is None or any(state == "running" for _key, state in mark[1]):
+                watch.clear()
+                return False
+            if watch.get("mark") != mark:
+                watch.update(mark=mark, since=now)
+                return False
+            return now - watch["since"] >= WATCHDOG_S
+        except Exception:  # noqa: BLE001
+            return False
 
     def mark(self):
         """What a slice can change, as one value: the goals, each task's state, the plans that wait and the open task

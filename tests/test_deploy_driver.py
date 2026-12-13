@@ -194,6 +194,29 @@ class SliceTests(Case):
             r = self.driver().run()  # with no window nothing is recent, so every restart is taken
         self.assertEqual((r.exit, r.reason, r.restarts, len(self.spawned)), (0, "loop_ended", 5, 6), self.out)
 
+    def test_the_watchdog_bites_only_when_nothing_moved_for_long_and_no_task_runs(self):
+        # scan 12 (Q-0378): a loop that could move nothing held its slice to the end, up to six hours
+        d = self.driver()
+        clock, marks = [0], [((), (), (), ())]
+        d.mono = lambda: clock[0]
+        d.mark = lambda: marks[0]
+        watch = {}
+        self.assertFalse(d.stuck(watch))                      # first seen
+        clock[0] = driver.WATCHDOG_S - 1
+        self.assertFalse(d.stuck(watch))
+        clock[0] = driver.WATCHDOG_S
+        self.assertTrue(d.stuck(watch))                       # the same mark for the whole time
+        marks[0] = ((), ((("G-0001", "T-01"), "in review"),), (), ())
+        self.assertFalse(d.stuck(watch))                      # something moved: the time starts again
+        clock[0] += driver.WATCHDOG_S * 3
+        marks[0] = ((), ((("G-0001", "T-01"), "running"),), (), ())
+        self.assertFalse(d.stuck(watch))                      # a task is being built: never cut
+        clock[0] += driver.WATCHDOG_S * 3
+        self.assertFalse(d.stuck(watch))
+        marks[0] = None
+        self.assertFalse(d.stuck(watch))                      # a root that cannot be read is not stuck
+        self.assertIn("watchdog", driver.ENDED)
+
     def test_a_state_file_is_written_whole_or_not_at_all(self):
         # scan 14 (Q-0380): a rename, so a kill in the middle leaves the old file and no temporary file is left behind
         d = self.driver()
