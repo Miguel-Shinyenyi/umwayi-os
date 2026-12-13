@@ -217,6 +217,20 @@ The rule of 2026-12-08 was one pull request of umwayi at a time. A pull request 
 - **Publishing.** `goal publish`, `goal sync` and the loop's publish step open a pull request for another goal while fewer than N are open.
 - **The repair steps take turns.** The conflict step, the CI step and the ready step look at one pull request in a pass. With several open, each pass takes the next one by number (`goalci.one_of`). A start is held back by the first pull request that conflicts or has a failed run, and under `loop all` only for its goal.
 
+### A file the rules refuse the builder (Q-0399 to Q-0401, 2026-12-13)
+
+G-0180 T-01 asked for a new file under `tools/`. The owner's rules refuse every builder write there. Nobody looked before the build, so four builder runs and three fix tries spent 431 units on a task that could not pass. A compiler checks what it can before it runs anything; `umwayi/goalrefuse.py` is that check. It asks the rules the question the gate would ask for a write of each file of a task, and reads only the answer. It changes no rule.
+
+- **At the plan.** A task with a file that every platform's builder is refused makes the plan `ruled`: refused before any build spend. The guide is told why at its next plan for the same text.
+- **Before a builder starts.** If the rules refuse this goal's builder a file of the task, no builder starts. The task waits for the owner (`needs owner`, `ask`) with the rule's id. Nothing is spent.
+- **After a builder.** A builder that was refused a write, and left a file of the task unmade, no longer goes on to the tester because it made other commits. The task waits for the owner.
+- **Fix tries.** The loop starts no fix try for such a task and says so once.
+- **A passed fix try beside another pull request.** With two pull requests allowed, the publish of a passed fix try was refused whenever another pull request was open. It now waits only past the open limit.
+
+### A fixed day handed to a child (Q-0222)
+
+`python3 -m tools.fixed_date_tests` lists each test that starts a child process of umwayi and hands it a fixed last day (`expires`, `until` and the like). Such a test passes until that day and then breaks every pull request. Exit 0 with nothing found, 1 with one line for each place, 2 for a file it cannot parse. It reads the source and runs nothing; its docstring says what it cannot see. It is not a CI gate: on 2026-12-13 it lists 18 places in 6 test files, which nobody has gone through yet.
+
 ### A pull request with no publish record (G-0136)
 
 The loop records an open pull request of a task branch that has no publish record (`umwayi/goalloop.py`, `goalpr.record_found`). This covers a pull request that you opened by hand, and one that `gh` opened without reporting it. In each pass, before the publish step, the loop looks at every task in review, of a goal that is not stopped, that has no publish record. For its branch `umwayi/g-0007-t-02` it asks GitHub for the open pull requests (`gh pr list` only).

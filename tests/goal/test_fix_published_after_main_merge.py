@@ -13,7 +13,7 @@ MINE = [("G-0001", "T-01", 7, "umwayi/g-0001-t-01")]
 
 
 class OrderTests(unittest.TestCase):
-    def step(self, held=(), events=(), tip=TIP, unpassed=False, waits=True):
+    def step(self, held=(), events=(), tip=TIP, unpassed=False, waits=True, open_now=(7,), limit=1):
         self.lines, self.published = [], []
 
         def publish(ctx, say, held_, said, repo, goal, task, number, branch, head, new):
@@ -25,7 +25,8 @@ class OrderTests(unittest.TestCase):
                 mock.patch.object(goalci.goalpush, "origin_repo", lambda root: "o/r"), \
                 mock.patch.object(goalci, "_published", lambda c: list(MINE)), \
                 mock.patch.object(goalci.shutil, "which", lambda name: "/usr/bin/gh"), \
-                mock.patch.object(goalci.goalpr, "open_numbers", lambda repo: [7]), \
+                mock.patch.object(goalci.goalpr, "open_numbers", lambda repo: list(open_now)), \
+                mock.patch.object(goalci.goalpr, "open_limit", lambda root: limit), \
                 mock.patch.object(goalci, "one_of", lambda root, kind, mine: mine), \
                 mock.patch.object(goalci, "read_head", lambda gh, repo, number, branch: HEAD), \
                 mock.patch.object(goalci, "_events", lambda c, g, t: list(events)), \
@@ -51,6 +52,20 @@ class OrderTests(unittest.TestCase):
             self.assertFalse(self.step(events=self.MERGED, **kw), kw)
             self.assertEqual(self.published, [], kw)
             self.assertTrue(any("already had its one repair try for this head" in line for line in self.lines), kw)
+
+
+class BesideAnotherPullRequestTests(OrderTests):
+    """Seen live on 2026-12-13: with two pull requests allowed, #397 was open beside #394, and the publish of #394's
+    passed fix try was refused because another pull request was open."""
+
+    def test_another_open_pull_request_inside_the_limit_does_not_stop_the_publish(self):
+        self.assertTrue(self.step(open_now=(7, 8), limit=2))
+        self.assertEqual(self.published, [(7, HEAD, TIP)])
+
+    def test_past_the_limit_it_waits_as_before(self):
+        self.assertFalse(self.step(open_now=(7, 8), limit=1))
+        self.assertEqual(self.published, [])
+        self.assertTrue(any("does not have the tip" in line for line in self.lines), self.lines)
 
 
 if __name__ == "__main__":
