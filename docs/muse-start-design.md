@@ -2,45 +2,35 @@
 
 ## Purpose
 
-`umwayi/muse.py` (M2 part 1) builds the command line and the checks as pure functions and starts nothing. This note settles how a Muse run is
-started through `umwayi/agents.py`, which has about two dozen branches for the platforms it knows, so that the change is a few small pull requests and
-not one large one. Docs only: nothing here is built. A real Muse run needs the owner's yes and waits for the real check (M3).
+`umwayi/muse.py` builds the command line and the checks of a Muse run. This note says how that run is started through `umwayi/agents.py`, which has about
+two dozen branches for the platforms it knows, so the change was made as a few small pull requests and not one large one. The current hook and read
+only behavior is described in [the trust note](muse-trust-and-hook.md).
 
 ## Current state
 
-Read from `umwayi/agents.py` on 2026-11-25. Every start of an agent goes through these places, and a platform is a branch in each:
+A Muse run goes through these places of `umwayi/agents.py`:
 
-- **`PLATFORMS`** (a table of name, the one word `command` may be, transports, the hook script, a minimum version). Muse has no row. The agents.yaml
-  check refuses a platform that is not a row.
-- **`build_argv`** is "the only place an agent's command line is made", and every list passes through **`_assert_allowed`**, which refuses a word in
-  `FORBIDDEN_FLAGS` (today `--bare`, `--dangerously-skip-permissions` and others of Claude Code). `--yolo` and `--disable-sandbox` of Muse are not in it.
-- **`check_agent`** runs the checks of an agent (command, version, login, hook script, hook self-test, and for Claude Code the sandbox settings) and
-  `agent check` shows them. Muse has no checks. Part 1 of this route has `muse.check_hook_file`, `check_public` and `check_on_path`.
-- **The environment**: an enforced start uses `enforced_env` (an allow list) and the other starts remove credential names (`claude_env`, `kiro_env`).
-  `muse.child_env` removes the Muse and Meta key variables and returns only their names.
-- **The budget**: for a platform other than Claude Code, umwayi reads no cost, so the cap is only the reservation and a worst case is booked (`agent
-  run` refuses a cap under the worst case, as for Kiro).
-- **`_start`** is the one place a process is made (`subprocess.Popen`), and `tests/agents/test_agents_gate.py` lists the process starts and the
-  temporary folders of `agents.py`. A Muse run through `_start` adds no process start, which is the reason to use it.
-- **Not known**: what Muse's hook receives and answers (the format of `.muse/hooks.json` is assumed, not confirmed), whether the stored sign-in can be
-  checked with a command that makes no model call (`muse_not_signed_in` says "exit code only"), and how a run reports its cost. These are the
-  facts M3 must find, with the owner's yes, so the first parts must not depend on them.
+- **`PLATFORMS`** has a `muse` row: `command` `muse`, transport `cli`, the hook script `adapters/stdio/hook.py`, no minimum version.
+- **`build_argv`** calls `muse.exec_argv`: `muse exec` with the prompt as the last argument. Every run starts read only (`--disable-shell
+  --disable-write --disable-web-tools`) unless the agent has `writes: true`. Then it starts with `--trust-workspace --disable-web-tools`. A chat, a
+  login, `--model` and `--effort` are refused. `--yolo` and `--disable-sandbox` are never built.
+- **`agent check`** of a Muse agent checks the command and the version and shows the key variable names (names only). It asks for no
+  `.muse/hooks.json`. For an agent with `writes: true` it also checks that the gate hook script of umwayi is a regular file. It does not check the
+  sign-in.
+- **Before a run** the gates check the owner's `public: true` mark, the acceptance of the provider `muse` and the stop line. For an agent with
+  `writes: true` umwayi then writes `.muse/hooks.json` into the run folder itself.
+- **The environment** is umwayi's own, minus the Muse and Meta key variables and the other credential names that umwayi drops.
+- **The budget**: umwayi reads no cost of a Muse run, so a worst case is booked.
+- **`_start`** is the one place a process is made, so a Muse run adds no process start to the guard test `tests/agents/test_agents_gate.py`.
 
 ### The order of the pull requests
 
-1. **A row and the checks, starting nothing.** A `muse` row in `PLATFORMS` (`command` `muse`, transport `cli`), the agents.yaml check, `agent check` for
-   a Muse agent (command found, version, hook file present and calling the gate, the `public` mark, key variable names only), and `--yolo` and
-   `--disable-sandbox` added to `FORBIDDEN_FLAGS`. `agent run` for Muse stays refused with a fixed reason until step 2. Owner stop (a guard list and
-   `agents.py`).
-2. **The start, tested with a fake `muse` script.** `build_argv` calls `muse.command`; the run goes through `_start`; the child environment is
-   `muse.child_env`; the budget books the worst case; the fake prints JSONL and exits 0, 1, 2 or 130 and the run reports each. Owner stop (a start in
-   `agents.py`).
-3. **The gates before a run.** `provider_gate` (the acceptance), `stop_gate` (with the reading of `credits.yaml`), and the `public: true` key on the
-   `muse` provider in `units.yaml`, written by the owner and read, never written, by the code (G-0046). Owner stop (the `units.yaml` format).
-4. **The real check (M3)**, with the owner's yes: one tiny read-only `muse exec` in a scratch folder with `--max-model-steps 3`, the credits read
-   before and after, recorded on video. It answers the "not known" items above.
+1. **A row and the checks, starting nothing.** The `muse` row in `PLATFORMS`, the agents.yaml check and `agent check` for a Muse agent.
+2. **The start, tested with a fake `muse` script.** The run goes through `_start` with the key variables removed and the worst case booked.
+3. **The gates before a run.** The public mark, the acceptance and the stop line.
+4. **The real check**, with the owner's yes: see [the real check note](muse-real-check.md).
 
-Each step says in its pull request that the label stays cooperative, plus Muse's own sandbox, and that no real Muse was run until step 4.
+The label of a Muse run stays cooperative, plus Muse's own sandbox.
 
 ## Decisions log
 
