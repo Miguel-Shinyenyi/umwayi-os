@@ -2902,3 +2902,11 @@ The rows are closed only by a planning run whose guide starts. Until then they s
 A `needs you` row is judged by the state of its task alone. A task that moved on and then needs the owner again for another cause keeps the old row beside the new one. A task whose file cannot be read keeps its row, and nothing is said about it. Both come from reading the code, not from a test.
 
 The entry `Own could not start rows (G-0130)` says that the close step closes nothing through the commands and that old rows stay open until the owner answers or closes them. That no longer holds for the `worktree_cap` and `main_behind_origin` rows of earlier goals. Rows of earlier goals with any other cause still stay open.
+
+## Panel shadow report (G-0169)
+
+### 411. the report shows the newest ten votes and the logbook omits the judge sentence
+
+- The newest votes section lists the latest ten rows only. Older votes stay in the shadow file and need a direct read of that file.
+- A vote that changes in the second round keeps the final cards only. The earlier round is not stored in the row.
+- The logbook entry names both judges with verdict, codes and round but not the judge sentence. That sentence lives in the shadow row file, never in the logbook.
