@@ -283,7 +283,8 @@ class FaultTests(SystemBase):
                 with self.subTest(config=bad, command=args[0]):
                     self.expect(args, 64)
             self.expect(["workflow", "validate", "content-loop"], 64, "problem: line 20")
-        shutil.copy(REPO / "umwayi.json", self.root / "umwayi.json")
+        from tests.goal.fakeroot import copy_config  # the repo's config without its own open_pull_requests
+        copy_config(self.root / "umwayi.json")
         (self.root / "workflows" / "bad.yaml").write_text("name: bad\nsteps:\n  - name: a\n    command: shell\n")
         self.expect(["workflow", "validate", "bad"], 64, "problem: line 4: step 1: the command is not on the allow list")
         self.expect(["workflow", "run", "bad", "--date", D1], 64, "umwayi workflow validate bad")

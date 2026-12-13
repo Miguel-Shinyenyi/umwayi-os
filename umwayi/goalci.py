@@ -360,20 +360,27 @@ def _step(ctx, say, held, repair_s, said, at):
     def why(cause, line):
         once(say, said, cause, number, head, line)
 
-    if ("main", goal, task, head) in held or any(
-            e["kind"] == goallog.MAIN_MERGE_KIND and e["data"]["head"] == head for e in _events(ctx, goal, task) or ()):
+    tip = gr.GIT.branch_tip(ctx.root, branch)
+    merged_main = ("main", goal, task, head) in held or any(
+        e["kind"] == goallog.MAIN_MERGE_KIND and e["data"]["head"] == head for e in _events(ctx, goal, task) or ())
+    # Seen live on 2026-12-13 (pull request 394): a fix try passed on the task's branch after this head had its main
+    # merge try, and its tip was never pushed, because the line below ended the step first. The pull request stayed in
+    # conflict and held its goal. A passed fix try that waits to be published is a new head, not a second repair of
+    # this one, so it is looked at first.
+    unpassed = tip != head and gr.unpassed_repair(ctx.root, goal, task)
+    waits = tip != head and not unpassed and _unpublished_fix(ctx, goal, task, branch, head, tip)  # read once
+    if merged_main and not waits:
         # G-0114: this head had its one repair try, a main merge
         why("ci_after_merge", f"CI: pull request #{number} already had its one repair try for this head, a main merge, so its "
                               "CI is not read.")
         return False
-    tip = gr.GIT.branch_tip(ctx.root, branch)
     if tip != head:
-        if gr.unpassed_repair(ctx.root, goal, task):  # G-0114: what a failed try left on the branch is not published
+        if unpassed:  # G-0114: what a failed try left on the branch is not published
             why("ci_tried", f"CI: the fix try of goal {goal} task {task} did not pass, so what it left on {branch} is not "
                             f"published to pull request #{number}.")
             return False
         others = [n for n in open_now if n != number]
-        if _unpublished_fix(ctx, goal, task, branch, head, tip) and not others and ("publish", goal, task, tip) not in held:
+        if waits and not others and ("publish", goal, task, tip) not in held:
             return _publish_fix(ctx, say, held, said, repo, goal, task, number, branch, head, tip)
         why("ci_tip", f"CI waits: pull request #{number} does not have the tip of {branch}. Publish it with: umwayi goal "
                       f"publish {goal} {task} --repo {repo}")
