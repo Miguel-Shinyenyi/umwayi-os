@@ -1350,10 +1350,11 @@ def reviewed_base(root, goal, task, tip):
 
 def lost_point(root, goal, task):
     """G-0256: how a task goes on after its supervisor ended (`goalstate.mark_lost` put it back to `queued (resumed)`).
-    ("commit", BASE, the builder's commit, the worktree) when the builder had ended: no builder runs again. ("builder",
-    BASE, None, the worktree) when the builder was cut: it runs again in the worktree it left, with what it had
-    written. None when there is nothing to go on from (no worktree was made yet, or it cannot be trusted): the task then
-    starts as any other. Which helper was cut is read from the task's own event log. Reads only."""
+    ("commit", BASE, the builder's commit, the worktree) when the builder's commit is kept: no builder runs again.
+    ("builder", BASE, None, the worktree) when the builder was cut before it committed: it runs again in the worktree
+    it left, with what it had written. None when there is nothing to go on from (no worktree was made yet, or it cannot
+    be trusted): the task then starts as any other. A clean commit at the branch tip is kept even when the builder was
+    the last role to start, so a resumed run never recommits it. Reads only."""
     try:
         t = gs.read_task(root, goal, task)
         branch, base = gp.branch_name(goal, task), t.get("base") or ""
@@ -1364,8 +1365,10 @@ def lost_point(root, goal, task):
             return None
         events = goallog.read(fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
         roles = [e["data"].get("role") for e in events if e["kind"] == "started"]
+        if not roles:
+            return "builder", base, None, path
         head = GIT.head(root, path)
-        if (roles and roles[-1] != "builder" and not GIT.status(root, path) and head == GIT.branch_tip(root, branch)
+        if (not GIT.status(root, path) and head == GIT.branch_tip(root, branch)
                 and GIT.count_ahead(root, path, base) >= 1):
             return "commit", base, head, path
         return "builder", base, None, path
