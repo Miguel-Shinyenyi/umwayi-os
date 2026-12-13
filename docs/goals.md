@@ -197,6 +197,15 @@ The owner, 2026-12-13, after the run of that day stopped itself: copy how proven
 - **A busy logbook lock is passed over (Q-0372).** A watcher stops its helper only after five busy checks in a row (`logbook.WritableWatch`). A changed logbook stops it at once, as before.
 - **A queue change is journaled (Q-0379).** The intent is written first (`.umwayi/queue.intent`) and removed last. A change that was cut is kept when the logbook holds its entry and undone when not (`taskqueue.recover`). A write ahead log.
 
+### The guide's check runs beside the tester (2026-12-13)
+
+The owner decided this on 2026-12-13. Before, the guide's check started after the tester ended and read the tester's verdicts and evidence. Now the two run at the same time in the task's worktree (`_Run.review_side_by_side` in `umwayi/goalrun.py`). A commit queue runs its checks beside the review for the same reason.
+
+- **What changed for the check.** Its prompt lists the acceptance checks without the tester's verdicts or evidence. The guide judges the result against the packet by itself.
+- **What did not change.** The task is in review only when the tester passed every check and the guide accepted. A tester result that ends the task comes first. The check is then stopped and its answer is not used. The record moves once. The verdict events are written in the old order.
+- **How.** The check's start steps run in the main thread, right after the tester has started, because a logbook write runs in the main thread only. A second thread only watches the check's process. Both helpers are readers of the worktree's lock (`UMWAYI_WORK_READER=1`, set by the supervisor); a builder still takes that lock alone.
+- **When it is not used.** The tester and the guide are one helper. A fix try. A check that would have to be started again (a budget race, a lost run lock, a usage pause): it runs after the tester, the old way. `UMWAYI_REVIEW_BESIDE=0` turns it off.
+
 ### A pull request with no publish record (G-0136)
 
 The loop records an open pull request of a task branch that has no publish record (`umwayi/goalloop.py`, `goalpr.record_found`). This covers a pull request that you opened by hand, and one that `gh` opened without reporting it. In each pass, before the publish step, the loop looks at every task in review, of a goal that is not stopped, that has no publish record. For its branch `umwayi/g-0007-t-02` it asks GitHub for the open pull requests (`gh pr list` only).

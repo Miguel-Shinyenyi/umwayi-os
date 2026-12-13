@@ -107,7 +107,8 @@ class Ctx:
         return rules.election_clock(self.root, day)
 
     def env(self):
-        kw = dict(out=self.out)
+        # owner, 2026-12-13: the guide's check runs beside the tester. UMWAYI_REVIEW_BESIDE=0 puts it after, as before.
+        kw = dict(out=self.out, review_beside=os.environ.get("UMWAYI_REVIEW_BESIDE", "1") != "0")
         if self.gate is not None:
             kw["gate"] = self.gate
         kw.update(self.env_kw)

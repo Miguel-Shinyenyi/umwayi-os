@@ -1068,7 +1068,9 @@ class GoalWholeSystemTests(unittest.TestCase):
         self.good(goal, "T-01", 1, tester=("fail",))
         self.goal_cmd("run", goal, code=2)
         self.assertEqual(w.state(goal), ("failed", "tests"))
-        self.assertEqual(self.roles(), ["guide", "builder", "tester"])  # the guide's check never ran
+        # Changed on 2026-12-13 (the owner: the guide's check runs beside the tester). It was "the guide's check never
+        # ran". The check now starts beside the tester; the tester's fail ends the task and the check's answer is not used.
+        self.assertEqual(self.roles(), ["guide", "builder", "tester", "check"])
         w2 = self.approved()  # a second goal in the same root, its own worktree
         self.good(w2, "T-01", 1, tester=("unclear",))
         self.goal_cmd("run", w2, code=3)

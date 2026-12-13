@@ -13,4 +13,6 @@ number: 418
 - Q-0378: the watchdog ends a loop that only waits for the owner or for CI as well, every 30 minutes. The next round starts it again, which costs its start steps.
 - Q-0379: the intent is kept only for a root with a `.umwayi` folder. A cut change is settled when the next change takes the queue lock, not when the queue is read.
 - Q-0381: the lock is still probed and let go. The child is started again; the lock is not handed to it.
+- The guide's check beside the tester: the guide no longer sees the tester's evidence, so it cannot catch a tester that passed a check on weak evidence by reading that evidence. It must find the fault in the result itself. When the tester fails, the check's spend up to that moment is lost. A fix try still runs the two one after the other. The check's watch reads no logbook state itself; the tester's watch does, once a second.
+- The quick CI job is an early answer only. `result` does not read it, so a pull request can still only merge on the full shards.
 - None of this ran with a real helper.
