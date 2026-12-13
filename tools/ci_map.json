@@ -307,6 +307,7 @@
   "tests/test_loop_repair_first.py": ["umwayi.json"],
   "tests/test_memory.py": [],
   "tests/test_merge_main.py": [".kiro", "docs", "docs-parts", "tools", "ui"],
+  "tests/test_merge_main_files.py": ["tools"],
   "tests/test_miniyaml.py": [],
   "tests/test_modal_app.py": [],
   "tests/test_modal_projects.py": [],
