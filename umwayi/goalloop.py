@@ -558,6 +558,13 @@ def _holder_goals(ctx) -> set:
     return found
 
 
+def _main_is_behind(ctx) -> bool:
+    try:
+        return gr.gg.stale(ctx.root)  # read only, through goalgit's own allowlist; this module starts no git itself
+    except (UmwayiError, gr.gg.Refused, OSError):
+        return False
+
+
 def _retry_failed(ctx, goal, st):
     """G-0256 (queue rows Q-0187 and Q-0202): a failed task gets a fix try by itself, on its own branch, while it has
     tries left (`goalfix.MAX_TRIES`). One try in a pass, and one for each count of failed tries in a run of the loop, so
@@ -1101,6 +1108,14 @@ def _pass(ctx, goal, st):
     picked_goal, task = pick
     taken = goalsync.take_main(ctx.root)
     st.note(ctx, f"Loop: before goal {picked_goal} task {task}, {taken.line}")
+    if not taken.moved and not taken.current and _main_is_behind(ctx):
+        # Scan 3 and 5 (Q-0369, Q-0371): main could not be updated (a goal run or a planning run holds the lock) and it
+        # is behind origin. A start now is refused as stale, and that was `needs owner`: a wait for the owner for
+        # something that clears by itself. The task stays queued and the next pass looks again.
+        st.idle = True
+        st.note(ctx, f"Loop: main is behind origin/main and could not be updated now, so goal {picked_goal} task {task} "
+                     "does not start in this pass. It stays queued.")
+        return None
     if taken.moved:
         st.moved = True
         gl._guard(ctx)  # the update may have changed a file the guard pins

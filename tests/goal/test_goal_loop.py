@@ -198,8 +198,10 @@ class PassTests(LoopCase):
         with mock.patch.object(gr, "budget_block", lambda root, g, t: "goal" if t == "T-02" else None):
             self.loop(goal, passes=4)
         self.assertEqual(self.started, [(goal, "T-01")])
-        self.assertEqual([l for l in self.out if "would pass its goal budget" in l],
+        self.assertEqual([l for l in self.out if "would pass its goal budget" in l and l.startswith("Refill")],
                          [f"Refill: goal {goal} task T-02 is not started, it would pass its goal budget."])
+        # scan 2 (Q-0368): and the owner's list names it, so the wait is not silent
+        self.assertTrue(any(f"goal {goal} task T-02 cannot start, it would pass its goal budget" in l for l in self.out), self.out)
 
 
 class StopTests(LoopCase):

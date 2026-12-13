@@ -233,6 +233,36 @@ class OverBudgetTests(WaitingCase):
         self.assertFalse(any(other in line for line in lines))
 
 
+class StaleMainTests(WaitingCase):
+    """Scan 3 and 5 (Q-0369, Q-0371): main could not be updated because a run held the lock, and it was behind origin.
+    The start was then refused as stale and the task needed the owner. It stays queued and the next pass looks again."""
+
+    def test_no_task_starts_on_a_main_that_is_behind_and_could_not_be_updated_and_it_starts_once_it_could(self):
+        from umwayi import goalsync
+        goal = self.g_ready(1)
+        behind = [True]
+        busy = goalsync.Taken(False, "main was not updated: a goal run is going.")
+
+        def take(root):
+            return busy if behind[0] else goalsync.Taken(False, "main was not updated: it already holds every commit.", True)
+
+        with mock.patch.object(goalsync, "take_main", take), mock.patch.object(goalloop, "_main_is_behind", lambda ctx: behind[0]):
+            self.assertEqual(self.loop_all(passes=2), 0, self.err)
+            self.assertEqual((self.started, self.states(goal)), ([], ["queued"]))
+            self.assertIn("does not start in this pass. It stays queued.", self.text())
+            behind[0] = False
+            self.assertEqual(self.loop_all(passes=1), 0, self.err)
+        self.assertEqual(self.started, [(goal, "T-01")])
+
+    def test_a_main_that_could_not_be_updated_but_is_not_behind_holds_nothing_back(self):
+        from umwayi import goalsync
+        goal = self.g_ready(1)
+        busy = goalsync.Taken(False, "main was not updated: a goal run is going.")
+        with mock.patch.object(goalsync, "take_main", lambda root: busy), mock.patch.object(goalloop, "_main_is_behind", lambda ctx: False):
+            self.assertEqual(self.loop_all(passes=1), 0, self.err)
+        self.assertEqual(self.started, [(goal, "T-01")])
+
+
 class UnreadableViewTests(WaitingCase):
     def test_a_logbook_view_that_cannot_be_read_at_the_start_gate_starts_no_task(self):
         goal = self.g_ready(2)
