@@ -126,8 +126,8 @@ def ci_failure(events):
 PANEL_LEAD = ("The judges of the panel read the pull request of this task and sent it back. Change the work on the task "
               "branch so that none of the reasons below holds.")
 PANEL_SENTENCES = {
-    "tests_missing": "tests_missing: a judge found no test that would fail without this change. A fix try may not edit "
-                     "a test file. Say in the status part of the task which test covers the change, or that none does.",
+    "tests_missing": "tests_missing: a judge found no test that would fail without this change. Add a test that fails "
+                     "without the change and passes with it, and name it in the status part of the task.",
     "tests_fail": "tests_fail: a judge found that a test fails. Make the tests of the task pass.",
     "scope": "scope: the diff changes more than the goal of the task names. Take out every change that the goal and its "
              "checks do not ask for.",
