@@ -2208,6 +2208,7 @@ class _Run:
         counts, lines_seen = (0, 0, 0), 0
         why = None
         w = None
+        log_watch = logbook.WritableWatch()
         try:
             w = self.events()
             while True:
@@ -2240,8 +2241,8 @@ class _Run:
                     why = "repair_time"  # G-0114
                 else:
                     try:
-                        logbook.check_writable(self.root, e.when())
-                        w.probe()
+                        if log_watch.check(self.root, e.when()):  # scan 6: one busy lock does not stop the task
+                            w.probe()
                     except UmwayiError:
                         why = "log"
                 if why is None and fp_fn is not None and now >= next_fp:

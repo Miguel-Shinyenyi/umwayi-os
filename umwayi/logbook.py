@@ -815,7 +815,7 @@ def _lock(root: Path):
                 raise UmwayiError("logbook: the operating system refused the lock on .umwayi/logbook.lock. "
                                   "Nothing was written.") from None
             if time.monotonic() >= deadline:
-                raise UmwayiError(
+                raise LogbookBusy(
                     f"logbook: another umwayi command ({who}) holds the logbook lock (.umwayi/logbook.lock) and "
                     "is writing the logbook. Try again in a moment. Nothing was written."
                 ) from None
@@ -935,6 +935,37 @@ def _check_not_backwards(entries: list, when: str) -> None:
             f"logbook: the date {when} is before the date of the last entry ({entries[-1].entry.date}). "
             "Dates never go backwards. Nothing was written."
         )
+
+
+class LogbookBusy(UmwayiError):
+    """The logbook lock was held for the whole wait. The logbook itself is not known to be wrong: it clears by itself."""
+
+
+BUSY_CHECKS = 5  # a watcher's checks in a row that may find the lock busy before that stops the helper
+
+
+class WritableWatch:
+    """Scan 6 (Q-0372): the check a watcher makes every second while a helper runs. Each running helper has two
+    watchers, each takes the logbook lock and reads the whole logbook, and with several helpers one of them waited
+    past the lock's limit. That one wait stopped its task (`stopped (log)`), although nothing was wrong with the
+    logbook. A busy lock clears by itself, so it is passed over, up to BUSY_CHECKS checks in a row. Every other
+    finding (a changed logbook, a broken record, a date out of order) stops the helper at once, as before."""
+
+    def __init__(self, limit: int = BUSY_CHECKS):
+        self.limit, self.busy = limit, 0
+
+    def check(self, root: Path, when: str) -> bool:
+        """True when the logbook was checked and is writable; False when the lock was busy and that is passed over.
+        Raises UmwayiError for anything else, and LogbookBusy once the lock was busy `limit` checks in a row."""
+        try:
+            check_writable(root, when)
+        except LogbookBusy:
+            self.busy += 1
+            if self.busy >= self.limit:
+                raise
+            return False
+        self.busy = 0
+        return True
 
 
 def check_writable(root: Path, when: str) -> None:

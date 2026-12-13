@@ -3071,7 +3071,10 @@ class _Run:
         if kill.stopped(st):
             return ("kill", st)
         try:
-            logbook.check_writable(self.root, self.clock())
+            watch = getattr(self, "_log_watch", None)
+            if watch is None:
+                watch = self._log_watch = logbook.WritableWatch()
+            watch.check(self.root, self.clock())  # scan 6: a busy lock is passed over a few times; anything else stops
         except UmwayiError as e:
             return ("logbook", e)
         token = self._budget_tick()
