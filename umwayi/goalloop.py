@@ -120,7 +120,12 @@ def _drain_signal():
 MIN_QUEUED = 2  # G-0134: with fewer approved tasks waiting to be built, the loop asks for one plan
 MAX_COVERED = 3  # planning runs in one loop run when the guide keeps finding its queue task already done
 _NO_ROW = "queue.md has no open task row"  # how `goal next` starts its refusal when there is nothing to plan
-MAX_WAITING = 1  # G-0132: the most finished, unpublished tasks beside which a new task still starts
+MAX_WAITING = 1  # G-0132: the most finished, unpublished tasks of one goal beside which a new task of it still starts
+# The owner, 2026-12-13 (pull request 393 held G-0179 and G-0180): the limit above is for one goal, whose tasks are
+# stacked on each other. Another goal starts from main and is not held by it. This is the most finished, unpublished
+# tasks of all goals together beside which any task still starts: pull requests are opened one at a time, so more
+# branches than this would only grow old against main.
+MAX_WAITING_ALL = 4
 RESTART = 75  # G-0135: main moved, so the loop must be run again to use the new code
 RESTART_LINE = "Loop: main was fast-forwarded to origin/main. Start the loop again to run the new code."
 
@@ -519,6 +524,32 @@ def _bring_up(ctx, st, at, ran):
             ctx.say(f"Main merge: pull request #{number} conflicts with main, but nothing was published ({word}).")
 
 
+def _holds_pull_request(ctx, goal, t) -> bool:
+    """The owner, 2026-12-13 (G-0179 T-02 held its own goal and two others): True for a task that was answered, has work
+    on its branch and whose pull request was opened. Such a task holds the one pull request slot, and every finished
+    task waits for that slot. So it is never made to wait behind them (no start gate is asked), and it is worked on
+    where its work is: by a fix try on its branch, not by a build from the start. What an operating system does for
+    the holder of a lock that others wait for: it runs first."""
+    from umwayi import goalfix
+    try:
+        return goalfix.holds_work(t) and gl._published(ctx, goal, t["id"])
+    except (UmwayiError, KeyError, TypeError):
+        return False
+
+
+def _holder_goals(ctx) -> set:
+    """The goals with a task that holds an open pull request (`_holds_pull_request`). No task of such a goal is built
+    from the start: the fix try of the holder comes first."""
+    found = set()
+    try:
+        for g in gs.list_goals(ctx.root):
+            if any(_holds_pull_request(ctx, g, t) for t in _tasks_of_open_goal(ctx, g) or ()):
+                found.add(g)
+    except UmwayiError:
+        pass
+    return found
+
+
 def _retry_failed(ctx, goal, st):
     """G-0256 (queue rows Q-0187 and Q-0202): a failed task gets a fix try by itself, on its own branch, while it has
     tries left (`goalfix.MAX_TRIES`). One try in a pass, and one for each count of failed tries in a run of the loop, so
@@ -530,15 +561,20 @@ def _retry_failed(ctx, goal, st):
         for g in goals:
             kept = _tasks_of_open_goal(ctx, g)
             for t in kept or ():
-                if t["state"] != "failed":
+                holder = _holds_pull_request(ctx, g, t)
+                if t["state"] != "failed" and not holder:
                     continue
                 failed = goalfix.failed_tries(gl._events(ctx, g, t["id"])[0])
                 key = ("retry", g, t["id"], failed)
                 if failed >= goalfix.MAX_TRIES or key in st.held:
                     continue
                 st.held.add(key)
-                ctx.say(f"Loop: goal {g} task {t['id']} failed. Fix try {failed + 1} of {goalfix.MAX_TRIES} starts by itself, "
-                        "on the task's own branch.")
+                if holder:
+                    ctx.say(f"Loop: goal {g} task {t['id']} was answered and its pull request is open. Fix try {failed + 1} of "
+                            f"{goalfix.MAX_TRIES} starts by itself, on the task's own branch, before anything that waits for it.")
+                else:
+                    ctx.say(f"Loop: goal {g} task {t['id']} failed. Fix try {failed + 1} of {goalfix.MAX_TRIES} starts by itself, "
+                            "on the task's own branch.")
                 try:
                     gl.fix_run(ctx, g, t["id"])
                 except (gl.AskFirst, gl.Refused, UsageError) as e:
@@ -985,22 +1021,31 @@ def _pass(ctx, goal, st):
         _keep_ready(ctx, goal, st)
         return None
     waiting = _unpublished(ctx)  # not gl._ready_count: that is the stricter gate of `goal run`
-    if waiting is None or len(waiting) > MAX_WAITING:
+    if waiting is None:
         st.idle = not worked
-        if waiting is None:
-            st.note(ctx, "Loop: the logbook view cannot be read (LOGBOOK.md or LOGBOOK.record: check it with umwayi logbook verify), so no task starts.")
-        else:
-            names = ", ".join(f"goal {g} task {t}" for g, t in waiting)
-            st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task starts while two "
-                         "or more wait.")
+        st.note(ctx, "Loop: the logbook view cannot be read (LOGBOOK.md or LOGBOOK.record: check it with umwayi logbook verify), so no task starts.")
         _keep_ready(ctx, goal, st)
         return None
-    pick = gl._next_runnable(ctx, None if every else goal, st.skipped, halted)
+    full = {g for g in {g for g, _t in waiting} if sum(1 for w, _t in waiting if w == g) > MAX_WAITING}
+    names = ", ".join(f"goal {g} task {t}" for g, t in waiting)
+    pick = None
+    held = _holder_goals(ctx)  # their next step is the fix try of the task that holds the pull request, not a build
+    if len(waiting) <= MAX_WAITING_ALL and (every or goal not in full | held):  # a loop of one goal stays with its goal
+        pick = gl._next_runnable(ctx, None if every else goal, st.skipped, tuple(halted) + tuple(sorted(full | held)))
+    if pick is None and (full or len(waiting) > MAX_WAITING_ALL):
+        st.idle = not worked
+        st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task starts while two "
+                     "or more wait.")
+        _keep_ready(ctx, goal, st)
+        return None
     if pick is None:
         st.idle = not worked
         st.note(ctx, "Loop: no task can start now. Waiting for a merge.")
         _keep_ready(ctx, goal, st)
         return None
+    if full:
+        st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task of "
+                     f"{'that goal' if len(full) == 1 else 'those goals'} starts; another goal goes on.")
     picked_goal, task = pick
     taken = goalsync.take_main(ctx.root)
     st.note(ctx, f"Loop: before goal {picked_goal} task {task}, {taken.line}")

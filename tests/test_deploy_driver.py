@@ -1,5 +1,6 @@
 """deploy/driver.py (G-0256 T-03, T-06): one slice of a project's goal loop, with a stand-in for the loop."""
 import dataclasses
+import json
 import os
 import signal
 import shutil
@@ -651,7 +652,12 @@ class ShadowTests(Case):
         self.assertFalse(work(self.panel_state(pulls={})))                      # nothing waits
         self.assertTrue(work(self.panel_state(review)))                         # two pull requests nobody judged
         self.ci_runs = {7, 9}
-        self.assertFalse(work(self.panel_state(review)))                        # their checks still run: wait in the background
+        self.assertTrue(work(self.panel_state(review)))                         # their checks run: the judges read them meanwhile
+        from deploy import shadow as sh
+        ok = {"verdict": "accept", "codes": ["ok"], "line": ""}
+        (self.home / sh.VOTES).write_text("".join(json.dumps({"pr": n, "head": "h1", "round": 1, "votes": [ok, ok]}) + "\n"
+                                                  for n in (7, 9)), encoding="utf-8")
+        self.assertFalse(work(self.panel_state(review)))                        # a vote is kept at each head: wait in the background
         self.ci_runs = set()
         self.run_shadow(project)                                                # judged
         self.assertTrue(work(self.panel_state(review)))                         # the merge step was not asked yet
@@ -842,9 +848,10 @@ class GoesOnTests(Case):
                             "next round starts now." in line for line in self.out))
 
     def test_the_wait_ends_when_the_panel_got_something_to_do_that_it_did_not_have_before(self):
-        waited = self.pausing(work=lambda t: t >= 100)  # the checks of a pull request ended during the wait
+        waited = self.pausing(work=lambda t: t >= 50)  # the checks of a pull request ended during the wait
         self.assertEqual(waited, driver.PANEL_LOOK_S)
-        self.assertTrue(any("the panel has something to do, so the wait ends after 120 seconds" in line for line in self.out))
+        self.assertTrue(any(f"the panel has something to do, so the wait ends after {driver.PANEL_LOOK_S} seconds" in line
+                            for line in self.out))
 
     def test_work_the_last_round_saw_and_left_does_not_end_the_wait_so_the_rounds_never_spin(self):
         self.assertEqual(self.pausing(work=lambda t: True), 600)

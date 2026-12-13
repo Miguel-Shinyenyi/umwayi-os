@@ -2786,6 +2786,7 @@ class _FixRun(_Run):
         self.reviewed = self.t.get("tip")
         self.origin = (self.t.get("state"), self.t.get("reason"))  # where the task was before this try
         self.reverted = False  # the try did not pass and the task went back to `in review`
+        self.blocked_failed = False  # Q-0366: a rule blocked this try of a failed task; it is a failed try, not an ask
         try:
             fp = gf.read_fix(self.root, goal, task)
         except ValueError as err:
@@ -2874,12 +2875,25 @@ class _FixRun(_Run):
                 raise _Done(_outcome(gf.CAP_CAUSE)) from None
             if self.reverted:
                 raise _Done(Outcome(2, "in review", "checked", cause)) from None
+            if self.blocked_failed:
+                raise _Done(Outcome(2, "failed", "builder", cause)) from None
             raise
 
     def move(self, new, reason, **kw):
         """A move to `failed` after the start is a failed try: one `fix_try` event first, and the third one becomes
         `needs owner` with the cause `fix_cap`."""
         cap = False
+        said = next((d.get("word") for name, d in kw.get("facts") or () if name == "cause"), None)
+        if (self.fix_started and new == "needs owner" and said == BLOCKED_CAUSE and self.origin[0] in ("failed", "queued")
+                and not self.try_done):
+            # Q-0366 (G-0179 T-02, 2026-12-13): the task was `failed`, and a rule said No to a command of this try's
+            # builder. Asking the owner stopped a run that was to go on by itself, and the owner's yes made the task
+            # `queued`, a build from the start. It is a failed try like any other: counted, the task stays failed, the
+            # next try can start and the third one is `needs owner (fix_cap)`. The rule still said No: nothing ran.
+            new, reason = "failed", "builder"
+            self.blocked_failed = True
+            kw = {k: v for k, v in kw.items() if k not in ("blocked", "recommendation", "question")}
+            kw["facts"] = [f for f in (kw.get("facts") or []) if f[0] == "cause"] or [("cause", {"word": BLOCKED_CAUSE})]
         if self.fix_started and new == "failed" and not self.try_done:
             self.try_done = True
             self.record_event(gf.FIX_TRY_KIND, {"try_n": self.try_n, "result": "failed"})

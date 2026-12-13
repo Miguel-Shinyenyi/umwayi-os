@@ -140,6 +140,7 @@ A pull request that goes to the owner for a reason outside the vote (the never l
 - 2026-12-11 (this page): the rules are pure functions in `umwayi/panel.py`; the harness that runs judges is outside the package, in `deploy/shadow.py`.
 - 2026-12-12 (owner): the 20 becomes the project's own number (`panel_after`), set to 0 for the self build, and the judges' reasons are recorded.
 - 2026-12-12 (owner): build the rest. The one merge command is in `deploy/panelstep.py`, behind every condition above.
+- 2026-12-13 (owner, "a lot of unneeded waiting"): the judges vote while the checks run, and a vote is kept for its head and taken once (`panel-votes.jsonl`, [how the driver uses it](modal-deploy.md)). The merge conditions are unchanged.
 - 2026-12-12 (owner): approving a plan and answering a retry should not need the owner's hands at a terminal. `goal approve` and `goal answer` take the panel's way when the owner's rules say Yes to `panel_approve` or `panel_answer`; `goal merged` does not.
 
 ## Open questions

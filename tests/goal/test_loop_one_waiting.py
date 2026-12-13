@@ -67,14 +67,85 @@ class AllGoalsTests(WaitingCase):
         self.assertEqual(self.loop_all(passes=1), 0, self.err)
         self.assertEqual(self.started, [(second, "T-01")])
 
-    def test_all_starts_no_task_of_another_goal_when_two_finished_tasks_wait(self):
+    def test_all_starts_a_task_of_a_third_goal_when_two_goals_each_have_one_finished_task(self):
+        # the owner, 2026-12-13: the limit of two is for one goal (its tasks are stacked); another goal starts from main
         first, second, third = self.g_ready(1), self.g_ready(1), self.g_ready(1)
         self.to_review(first, "T-01")
         self.to_review(second, "T-01")
         self.assertEqual(self.loop_all(passes=1), 0, self.err)
+        self.assertEqual(self.started, [(third, "T-01")])
+        self.assertEqual(self.held_lines(), [])
+
+    def test_all_passes_a_goal_with_two_finished_tasks_and_starts_another_goal(self):
+        first, second = self.g_ready(3), self.g_ready(1)
+        self.to_review(first, "T-01")
+        self.to_review(first, "T-02")
+        self.assertEqual(self.loop_all(passes=1), 0, self.err)
+        self.assertEqual(self.started, [(second, "T-01")])
+        self.assertEqual(self.states(first), ["in review", "in review", "queued"])
+        self.assertEqual(self.held_lines(), [
+            f"Loop: 2 finished tasks wait to be published (goal {first} task T-01, goal {first} task T-02). "
+            "No new task of that goal starts; another goal goes on."])
+
+    def test_all_starts_nothing_when_only_the_full_goal_has_a_queued_task(self):
+        first = self.g_ready(3)
+        self.to_review(first, "T-01")
+        self.to_review(first, "T-02")
+        self.assertEqual(self.loop_all(passes=1), 0, self.err)
         self.assertEqual(self.started, [])
-        self.assertEqual(self.states(third), ["queued"])
-        self.assertIn(f"(goal {first} task T-01, goal {second} task T-01)", "\n".join(self.held_lines()))
+        self.assertIn("No new task starts while two or more wait.", "\n".join(self.held_lines()))
+
+    def test_all_starts_nothing_past_the_limit_of_all_goals_together(self):
+        goals = [self.g_ready(1) for _ in range(goalloop.MAX_WAITING_ALL + 2)]
+        for g in goals[:-1]:
+            self.to_review(g, "T-01")
+        self.assertEqual(self.loop_all(passes=1), 0, self.err)
+        self.assertEqual(self.started, [])
+        self.assertEqual(self.states(goals[-1]), ["queued"])
+        self.assertEqual(len(self.held_lines()), 1)
+
+
+class HolderTests(WaitingCase):
+    """The owner, 2026-12-13 (G-0179 T-02): the task whose pull request is open was answered and went back to `queued`.
+    Two finished tasks waited for its pull request, the start gate held it because two tasks waited, and nothing moved.
+    The holder of what others wait for runs first, and it is worked on by a fix try on its branch."""
+
+    def holder(self, n=3):
+        goal = self.g_ready(n)
+        self.move(goal, "T-01", "running", "start")
+        self.move(goal, "T-01", "needs owner", "unclear", branch=f"umwayi/{goal.lower()}-t-01", tip="b" * 40)
+        self.move(goal, "T-01", "queued", "answered")
+        self.published.append((goal, "T-01"))
+        return goal
+
+    def run_all(self, passes=1):
+        fixed = []
+        with mock.patch.object(goalloop.gl, "fix_run", lambda ctx, g, t: fixed.append((g, t))):
+            self.assertEqual(self.loop_all(passes=passes), 0, self.err)
+        return fixed
+
+    def test_the_task_that_holds_the_open_pull_request_gets_a_fix_try_although_two_finished_tasks_wait(self):
+        goal = self.holder()
+        self.to_review(goal, "T-02")
+        self.to_review(goal, "T-03")
+        self.assertEqual(self.run_all(), [(goal, "T-01")])
+        self.assertEqual(self.started, [])  # it is not built from the start: its branch holds its work
+        self.assertIn("starts by itself, on the task's own branch, before anything that waits for it.", self.text())
+
+    def test_the_holder_is_never_built_from_the_start_and_another_goal_goes_on(self):
+        goal, other = self.holder(1), self.g_ready(1)
+        self.assertEqual(self.run_all(passes=2), [(goal, "T-01")])  # the fix try is the work of the first pass
+        self.assertEqual(self.started, [(other, "T-01")])
+
+    def test_an_answered_task_with_no_pull_request_is_built_as_before(self):
+        goal = self.holder(1)
+        self.published.clear()
+        self.assertEqual(self.run_all(), [])
+        self.assertEqual(self.started, [(goal, "T-01")])
+
+    def test_the_fix_try_of_a_holder_is_asked_for_once_for_each_count_of_tries(self):
+        goal = self.holder(1)
+        self.assertEqual(self.run_all(passes=3), [(goal, "T-01")])
 
 
 class UnreadableViewTests(WaitingCase):

@@ -140,7 +140,7 @@ def _tell(kind_word: str, text: str, environ, post) -> None:
 def merge(root, number: int, builder: str, names, goal: str, task: str, *, shadow_file=shadow.RESULTS, run=shadow._agent_run,
           gh=shadow._gh, head_of=_gh_head, do_merge=_gh_merge, sleep=time.sleep, veto_s=panel.VETO_MINUTES * 60,
           when=None, out=print, environ=None, post=None, seed=None, start_fix=False, run_fix=None,
-          needed=panel.SHADOW_NEEDED, defer=False, fix_waits=False) -> tuple:
+          needed=panel.SHADOW_NEEDED, defer=False, fix_waits=False, votes_file=None) -> tuple:
     """(MERGED or REFUSED, the fixed word of why). See the module text for the order. With `start_fix`, two rejects start
     one fix try of the task (`fix_after_reject`). With `fix_waits` too, a fix try that could not start (a task is being
     built, so the root is not free) gives the word `fix_waits:` and not `fix:`, so the caller can start it later.
@@ -177,7 +177,13 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         return stop("unreadable", tell=True)
     if len(diff) > shadow.MAX_DIFF_CHARS:
         return stop("too_large", tell=True)
-    first, second, round_n = shadow.vote(root, number, roles, run, diff=diff)
+    # one vote for one head: a vote kept at this very head (taken while the checks ran, or by the shadow step) is read
+    # and no judge runs again. The head of the diff must be the head this step merges at.
+    at = facts.get("head") if facts.get("head") == head else None
+    roles, first, second, round_n, _seed, kept = shadow.vote_at(root, number, builder, names, diff, at, votes_file, run,
+                                                                seed)
+    if kept:
+        out(f"Panel: the vote on pull request #{number} was kept for this head. No judge was asked again.")
     conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
                   "chain_whole": review.chain(root)[0]}
     result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles)

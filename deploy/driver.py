@@ -59,7 +59,7 @@ LANE_ENV = "UMWAYI_LANE"  # umwayi/goalloop.py: "plan" or "build"; the driver of
 MAX_PLAN_TRIES = 3  # how often one driver tries again to approve a plan both judges accepted and that still waits
 REVIEW_WAIT_S = 3600  # the longest the steps after a slice wait for the review lane of that slice
 PLAN_END_AFTER_S = 30  # the plan lane is not asked to end in its first seconds: it must have started up to be asked
-PANEL_LOOK_S = 120     # how often, during a slice, the driver looks whether the panel has something to do
+PANEL_LOOK_S = 60      # how often, during a slice, the driver looks whether the panel has something to do (120 until 2026-12-13)
 MAIN_GOAL_FILE = "main-goal.md"  # the owner's file in the root (deploy/maingoal.py); like a credit reading, it may wait uncommitted
 MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
 SLICE_S = 6 * 3600
@@ -522,6 +522,7 @@ class Driver:
     def review_steps(self) -> None:
         """What the panel does, in the order of the steps after a slice. An error changes nothing: it is said."""
         try:
+            self.vote_early()
             self.judge_new()
             self.merge_judged()
             self.vote_waiting()
@@ -971,7 +972,11 @@ class Driver:
             for (goal, task), number in sorted((state.pulls or {}).items(), key=lambda kv: kv[1]):
                 if (state.tasks or {}).get((goal, task)) != "in review" or not self.seated(gs.builder_of(self.root, goal, task)):
                     continue
-                if shadow.ci_running(str(self.root), number) is not False:
+                running = shadow.ci_running(str(self.root), number)
+                if running is True and shadow.kept_says(self.home / shadow.VOTES, number,
+                                                        panelstep._gh_head(str(self.root), number)) is None:
+                    return True  # to be read while its checks run
+                if running is not False:
                     continue
                 if number not in seen:
                     return True
@@ -1038,7 +1043,10 @@ class Driver:
                 builder = gs.builder_of(self.root, goal, task)
                 if (state.tasks or {}).get((goal, task), "in review") != "in review":
                     continue  # merged or stopped already: nothing to ask
-                if number not in seen or not self.seated(builder) or self.checks_still_run(number, running):
+                if not self.seated(builder):
+                    continue
+                sent_back = self.kept_not_accepted(number)  # read while the checks ran, and not two accepts
+                if not sent_back and (number not in seen or self.checks_still_run(number, running)):
                     continue
                 head = panelstep._gh_head(str(self.root), number)
                 asked, waits = self._merge_asked(), self._merge_waits()
@@ -1053,7 +1061,8 @@ class Driver:
                 else:  # no window open at this head (a window at an older head is dropped: the change is judged again)
                     result = (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel), goal, task,
                                                         shadow_file=file, out=self.out, environ=self.environ, start_fix=True,
-                                                        needed=self.p.panel_after, defer=True, fix_waits=True, **kw)
+                                                        needed=self.p.panel_after, defer=True, fix_waits=True,
+                                                        votes_file=self.home / shadow.VOTES, **kw)
                 word = result[0] if isinstance(result, tuple) and result else None
                 why = result[1] if isinstance(result, tuple) and len(result) > 1 else None
                 if isinstance(why, str) and why.startswith(panelstep.FIX_WAITS) and head is not None:
@@ -1101,6 +1110,46 @@ class Driver:
             self.out(f"Project {self.p.id}: merged pull requests could not be looked for.")
         return done
 
+    def kept_not_accepted(self, number, head_of=None) -> bool:
+        """True when a vote is kept for this pull request at the head it has now and it is not two accepts. Such a pull
+        request does not wait for its checks: green or red, it goes back. No call to GitHub with no kept vote at all."""
+        try:
+            file = self.home / shadow.VOTES
+            if not any(r["pr"] == number for r in shadow._vote_rows(file)):
+                return False
+            from deploy import panelstep
+            head = (head_of or panelstep._gh_head)(str(self.root), number)
+            return shadow.kept_says(file, number, head) in (shadow.panel.FIX, shadow.panel.OWNER)
+        except Exception:  # noqa: BLE001
+            return False
+
+    def vote_early(self, early=None, running=None) -> int:
+        """The owner, 2026-12-13 ("a lot of unneeded waiting"): the judges read the diff, not CI, so they need not wait
+        for it. Each pull request in review whose checks still run, and that has no vote kept at its head, is read now
+        (`shadow.judge_early`), at most MAX_JUDGED in one call. The vote is kept: when the checks have ended the shadow
+        step and the merge step read it and ask no judge again. Two accepts change nothing here, since a merge still
+        needs the checks green at the same head. A vote that is not two accepts is acted on by the merge step in this
+        same pass (`kept_not_accepted`), so a fix try starts some twenty minutes sooner and CI is not waited for on a
+        head that is about to be replaced. Returns how many were read."""
+        if len(getattr(self.p, "panel", ())) < shadow.panel.MIN_PANEL or self.stop_asked() or self.over_cap() or not self.panel_ok():
+            return 0
+        done = 0
+        try:
+            from umwayi import goalstate as gs
+            pulls = rootstate.read(self.root, self.today()).pulls  # the pull requests of the tasks in review
+            for (goal, task), number in sorted((pulls or {}).items(), key=lambda kv: kv[1]):
+                if done >= MAX_JUDGED:
+                    continue
+                builder = gs.builder_of(self.root, goal, task)
+                if not self.seated(builder) or (running or shadow.ci_running)(str(self.root), number) is not True:
+                    continue  # the checks have ended (or cannot be read): the usual steps take it
+                if (early or shadow.judge_early)(str(self.root), number, builder, list(self.p.panel),
+                                                 self.home / shadow.VOTES, out=self.out) is not None:
+                    done += 1
+        except Exception:  # noqa: BLE001  an early read is a saving of time: it never ends a slice badly
+            self.out(f"Project {self.p.id}: a pull request could not be read while its checks run.")
+        return done
+
     def judge_new(self, judge=None, running=None) -> int:
         """Shadow mode by itself: when the project names a panel, each pull request that umwayi opened and that has no row
         yet is judged by the two agents that did not build it, at most MAX_JUDGED after a slice. Nothing is merged, and a
@@ -1123,7 +1172,7 @@ class Driver:
                     continue
                 kw = {} if self.post is None else {"post": self.post}
                 (judge or shadow.judge)(str(self.root), number, builder, list(self.p.panel), file, out=self.out,
-                                        environ=self.environ, **kw)
+                                        environ=self.environ, votes_file=self.home / shadow.VOTES, **kw)
                 done += 1
         except Exception:  # noqa: BLE001  shadow mode is a measurement: it never ends a slice badly
             self.out(f"Project {self.p.id}: shadow mode could not judge a pull request.")
