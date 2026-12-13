@@ -267,7 +267,9 @@ TEST_ONLY = "testonly"  # the goal of a task is to add a test, and the task list
 LAYOUT_WORDS = (NO_CONTEXT, PLACE, UNUSED, TEST_ONLY)
 # G-0179 T-01: the queue row asked for a planted fault test; the plan listed umwayi/goalrun.py and a check that changed
 # what the code does, and the builder changed it. A goal that starts by adding a test is a test task.
-_TEST_GOAL = re.compile(r"(?:Add|Write)\s+(?:[A-Za-z0-9-]+\s+){0,6}tests?\b", re.IGNORECASE)
+# The test must be what is added: at most three words before it, and none that joins it to something else.
+_TEST_GOAL = re.compile(r"(?:Add|Write)\s+(?:(?!(?:with|and|plus|its|for|of|to|in|on)\b)[A-Za-z0-9-]+\s+){0,3}tests?\b",
+                        re.IGNORECASE)
 CODE_SUFFIXES = (".py", ".js", ".jsx", ".ts", ".tsx", ".sh", ".go", ".rs")
 _NOT_WIRING = ("tests", "docs", "docs-parts")  # top folders whose files do not make a new code file used
 

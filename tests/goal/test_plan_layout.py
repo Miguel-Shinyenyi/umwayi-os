@@ -66,6 +66,9 @@ class LayoutTests(unittest.TestCase):
         said = "Make a resumed run keep the commit at the branch tip and add a test of it."
         self.assertIsNone(word_of(["umwayi/goal.py", "tests/test_goal.py"], goal=said))  # the goal says the code change
         self.assertIsNone(word_of(["umwayi/goal.py"], goal="Address the latest review of the test plan now."))
+        for goal in ("Add the pure packet parser with its tests.", "Add a parser and a test of it now.",
+                     "Add a command to the goal group for tests of the loop."):  # the test is not what is added
+            self.assertIsNone(word_of(["umwayi/goal.py", "tests/test_goal.py"], goal=goal), goal)
 
     def test_a_folder_entry_is_left_alone_and_the_packet_number_is_the_task_s(self):
         self.assertIsNone(word_of(["umwayi/", "umwayi/goal.py"]))
