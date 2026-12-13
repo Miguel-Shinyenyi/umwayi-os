@@ -476,6 +476,14 @@ Property based tests with seeded generators and no outside package, fake agents 
 
 `tests/test_whole_system.py` holds `GoalWholeSystemTests` (W9.10, with `tests/goal/wholesupport.py`): the owner's day through `umwayi goal` and one fault scenario for each pitfall, every step a real child process. The commands are `python -m umwayi goal ...`, the supervisor starts the real `umwayi agent run --workdir`, and that starts a fake `kiro-cli` (the version and login probes answered like the layer 10 fake, a real start playing the script of its role). Git is the system `git` in a temporary repo. `approve`, `answer` and `merged` run with a pseudo terminal. Two test-only hooks come through a sitecustomize: a time offset (an approval deadline passes without a wait) and a lowered stall time. After every scenario `logbook verify` and `budget status` are ok, nothing started is left alive, only the codes 0, 2, 3 and 64 appear for `goal`, and no planted word is in the logbook. A mutation pass (48 changes of the merged parts, each run against its named test) is kept outside the repo; its table is in the pull request.
 
+### Mac only failures
+
+These tests are Mac only failures. A Mac has no `/proc` folder, which Linux has.
+
+- `tests/serve/test_wire.py`, `BindTests.test_the_socket_listens_on_127_0_0_1_only_and_no_flag_variable_or_setting_changes_it`: a proc test, it reads `/proc/net/tcp`.
+- `tests/serve/test_wire.py`, `GateOnTheWireTests.test_a_seeded_fuzz_never_gives_a_2xx_leaves_the_server_alive_and_prints_no_traceback`: a proc test, it reads `/proc/PID/status`.
+- The agents chat tests, `tests/agents/test_agents_chat.py`. Its process tree helpers read `/proc`. Not every test in the file has been checked one by one.
+
 ### Known limits
 
 Written first as expected limits, items 213 to 232 in [KNOWN-LIMITS.md](KNOWN-LIMITS.md); the build confirms or corrects them. The main ones: a tester is an AI helper and a pass is a claim; each worktree is a full checkout and uses disk, leftover worktrees stay until removed, and `node_modules`, build folders and local config are not in a worktree; files are checked after the run, not during it; error recognition is a list of line markers; a squash merge is not seen by the supervisor and needs your `goal merged` or `goal sync`; the shared docs are stale until rebuilt.
