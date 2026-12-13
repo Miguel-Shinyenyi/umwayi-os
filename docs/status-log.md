@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-13 | 386 | Under `goal loop all` a task that needs the owner halts only its own goal; the other goals go on and the line says so. Before, it held every start (G-0171 T-01 kept three approved tasks idle). Unreadable records still hold every start. | `tests/goal/test_goal_loop_all.py` (three cases, two changed from the old rule), `tests/goal/test_loop_one_waiting.py` (one changed). |
 | 2026-12-13 | 386 | `goal approve` refuses a Muse tester without `writes: true`: its shell is off, so it could run no test and every check ended unclear (G-0171 T-01). The panel then takes the next tester of the list. | `tests/test_panel_approves.py` (new case: panel and owner approval); no real task tested by a writing Muse agent has run yet. |
 | 2026-12-13 | 386 | A draft pull request, or one whose workflow jobs were all skipped, counts as CI still running and never as green, so the panel judges and merges only after the tests ran. Pull request 385 was voted on as a draft. | `tests/test_panel.py` (the real `ci_running` and the facts of a draft), `tests/test_deploy_driver.py` (the lists); not yet seen on a real pull request. |
 | 2026-12-13 | 385 | Shadow rows now keep both judges with verdict codes line and round | python3 -m unittest tests.test_panel_votes |

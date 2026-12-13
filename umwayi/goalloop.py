@@ -70,8 +70,10 @@ also returns `RESTART` (75); the command never exits with it: `goal.loop` names 
 
 `goal loop all` (G-0076) runs the same passes over every approved goal that is not stopped, with these differences. A goal's
 stop does not end the loop: the goal is left out from the next pass. Step 4 publishes at most one task. A failed or stopped
-task halts only its own goal: nothing more of that goal starts and the others go on. A task of any goal that needs the owner
-still holds every start. The loop ends with 2 when only halted goals remain and with 0 when every task is merged (also when
+task halts only its own goal: nothing more of that goal starts and the others go on. A task that needs the owner halts
+only its own goal too (the owner, 2026-12-13: one task that waited for an answer kept three approved tasks of another
+goal idle for hours); the line says which goal waits and that the others go on. Records that cannot be read still hold
+every start. The loop ends with 2 when only halted goals remain and with 0 when every task is merged (also when
 there is no approved goal that is not stopped).
 """
 
@@ -639,9 +641,15 @@ def _end_all(ctx, st):
     return (OK, "Every task of every approved goal that is not stopped is merged. The goal loop ends."), set()
 
 
-def _gate(ctx):
-    """Step 6: one line pair for each task, of any approved goal that is not stopped, that needs the owner."""
-    lines = []
+def _gate(ctx, own_goal_only=False):
+    """Step 6: one line pair for each task, of any approved goal that is not stopped, that needs the owner.
+    With `own_goal_only` (`loop all`) the line says that only the task's own goal waits."""
+    return _gate_all(ctx, own_goal_only)[0]
+
+
+def _gate_all(ctx, own_goal_only=False):
+    """(lines, goals that wait for the owner, whether a record could not be read). See `_gate`."""
+    lines, goals, unreadable = [], set(), False
     for goal in gs.list_goals(ctx.root):
         try:
             g = gs.read_goal(ctx.root, goal)
@@ -650,11 +658,15 @@ def _gate(ctx):
             for task in gs.list_tasks(ctx.root, goal):
                 t = gs.read_task(ctx.root, goal, task)
                 if t["state"] == "needs owner":
-                    lines.append(f"Waiting for you: goal {goal} task {task} needs you ({t['reason']}). Nothing more starts until you "
-                                 f"answer. Answer with: umwayi goal answer {goal} {task} yes   (or no)")
+                    goals.add(goal)
+                    what = (f"Nothing more of goal {goal} starts until you answer; the other goals go on."
+                            if own_goal_only else "Nothing more starts until you answer.")
+                    lines.append(f"Waiting for you: goal {goal} task {task} needs you ({t['reason']}). {what} "
+                                 f"Answer with: umwayi goal answer {goal} {task} yes   (or no)")
         except UmwayiError:
+            unreadable = True
             lines.append(f"Waiting for you: the records of goal {goal} cannot be read. Nothing more starts.")
-    return lines
+    return lines, goals, unreadable
 
 
 def _only_this_goal_halted(ctx, goal):
@@ -696,7 +708,7 @@ def _queued_count(ctx):
     n = 0
     for goal in gs.list_goals(ctx.root):
         kept = _tasks_of_open_goal(ctx, goal)
-        if kept is None or any(t["state"] in ("failed", "stopped") for t in kept):
+        if kept is None or any(t["state"] in ("failed", "stopped", "needs owner") for t in kept):
             continue
         n += sum(1 for t in kept if t["state"] == "queued")
     return n
@@ -760,7 +772,8 @@ def _wants_plan(ctx, goal):
         return None
     quiet = dataclasses.replace(ctx, out=lambda line: None)  # the pass says its own lines about halted goals
     end = _end_all(quiet, _State())[0] if goal == ALL else _end(ctx, goal)
-    if (end and end[0] != OK) or _gate(ctx):
+    gate, _waiting, unreadable = _gate_all(ctx)
+    if (end and end[0] != OK) or (gate and (goal != ALL or unreadable)):
         return None
     if _plan_waits(ctx) or _queued_count(ctx) >= MIN_QUEUED or not gr.run_free(ctx.root):
         return None
@@ -857,13 +870,13 @@ def _may_start(ctx, goal, st):
             _keep_ready(ctx, goal, st)  # every task is merged: the last chance of this run to have a plan waiting
         (ctx.say if end[0] == OK else ctx.warn)(end[1])
         return False, end[0], None
-    gate = _gate(ctx)
-    if gate:
+    gate, waiting, unreadable = _gate_all(ctx, own_goal_only=goal == ALL)
+    for line in gate:
+        st.note(ctx, line)
+    if gate and (goal != ALL or unreadable):
         st.idle = True
-        for line in gate:
-            st.note(ctx, line)
         return False, None, None
-    return True, None, halted
+    return True, None, set(halted) | waiting  # `loop all`: a goal that waits for the owner starts nothing; the others go on
 
 
 def _held_back(ctx, st):
