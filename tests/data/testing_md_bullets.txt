@@ -20,6 +20,7 @@
 - The security scan's tests (S.2): `test
 - `tests/test_elections.py` (layer 13, s
 - **Four jobs.** `plan` (always runs) re
+- **A fifth job, `quick` (2026-12-13).**
 - It never pushes, never forces and neve
 - It cannot judge a conflict in a file t
 - The numbers of two limits parts that w
