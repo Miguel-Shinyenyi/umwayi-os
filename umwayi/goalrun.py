@@ -598,6 +598,10 @@ PLAN_TEST_SCOPE = ("Each check that runs tests names only the task's own new or 
                    "no bare python3 -m unittest, no discover, no whole test folder.\n")
 BUILDER_TEST_SCOPE = ("Run only the tests of the code you wrote: the new or changed test files of this task. Never run a full "
                       "suite.")
+# Q-0315 (2026-12-13): two builders stopped for the owner because a rule refused a chained read (`rg ... | head`,
+# `... && tail`). The rule stays; the builder is told before it runs into it.
+BUILDER_ONE_COMMAND = ("Run one shell command at a time: no &&, no ;, no | and no other chain or pipe. A rule may refuse a "
+                       "chained command, and the task then stops and waits for the owner.")
 TESTER_TEST_SCOPE = ("Run only the tests that a check names, and never a full suite to answer a check: no bare python3 -m "
                      "unittest, no discover, no whole test folder.")
 
@@ -741,7 +745,7 @@ def builder_prompt(packet, goal, task, branch, date, nonce, mode="", rules=(), s
     lines += ["Create every file listed above that does not exist yet, and your status file below. " + commit,
               _STATUS_FORMAT.format(status=status, date=date).rstrip("\n"),
               _LIMITS_FORMAT.format(limits=limits).rstrip("\n"),
-              BUILDER_TEST_SCOPE,
+              BUILDER_TEST_SCOPE, BUILDER_ONE_COMMAND,
               "Write no em dash. When you are done, stop.", "Nonce: " + nonce]
     return "\n".join(lines) + "\n"
 
@@ -2935,7 +2939,7 @@ def merge_builder_prompt(packet, conflicted, checks, goal, task, branch, nonce, 
              "These checks must pass on the merge:", *["- python3 -m unittest " + " ".join(argv[4:]) for argv in checks],
              "Do not commit, abort, push or edit any other file, not even your status file. umwayi commits the merge, runs "
              "the checks and pushes. Leave no untracked file, such as a __pycache__ folder.",
-             BUILDER_TEST_SCOPE, "Write no em dash. When you are done, stop.", "Nonce: " + nonce]
+             BUILDER_TEST_SCOPE, BUILDER_ONE_COMMAND, "Write no em dash. When you are done, stop.", "Nonce: " + nonce]
     return "\n".join(lines) + "\n"
 
 
