@@ -234,6 +234,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_scan_secrets.py` | `adapters`, `articles`, `rules.yaml`, `workflows` |
 | `tests/test_schedule.py` | `rules.yaml`, `schedule.example.yaml` |
 | `tests/test_scope.py` | `adapters` |
+| `tests/test_shadow_report.py` | `umwayi.json` |
 | `tests/test_site_assets.py` | `adapters`, `site`, `ui`, `ui/dist` |
 | `tests/test_site_package.py` | `site`, `ui` |
 | `tests/test_stale_rows_of_earlier_goals.py` | `umwayi.json` |

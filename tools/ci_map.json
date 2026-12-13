@@ -344,6 +344,7 @@
   "tests/test_scope.py": ["adapters"],
   "tests/test_seatbelt.py": [],
   "tests/test_seatbelt_git.py": [],
+  "tests/test_shadow_report.py": ["umwayi.json"],
   "tests/test_site_assets.py": ["adapters", "site", "ui", "ui/dist"],
   "tests/test_site_package.py": ["site", "ui"],
   "tests/test_stale_rows_of_earlier_goals.py": ["umwayi.json"],
