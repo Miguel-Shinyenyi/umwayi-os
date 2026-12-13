@@ -1518,7 +1518,7 @@ def _fix_needs_failed(ctx, goal, task):
     except gs.GoalError as e:
         raise Refused(f"The record of task {task} of goal {goal} cannot be read ({str(e).rstrip('.')}). No fix try was "
                       "started. Nothing changed.") from None
-    if t["dropped"] or t["state"] != "failed":
+    if t["dropped"] or (t["state"] != "failed" and not goalfix.holds_work(t)):  # an answered task with work on its branch
         state = "dropped" if t["dropped"] else t["state"]
         raise Refused(f"Task {task} of goal {goal} is {state}, not failed, so no fix try was started. Nothing changed.")
     return t

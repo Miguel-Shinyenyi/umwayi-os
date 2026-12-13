@@ -143,9 +143,76 @@ class HolderTests(WaitingCase):
         self.assertEqual(self.run_all(), [])
         self.assertEqual(self.started, [(goal, "T-01")])
 
+    def test_the_fix_command_takes_an_answered_task_with_work_and_refuses_any_other_queued_task(self):
+        goal, plain = self.holder(1), self.g_ready(1)
+        ctx = self.ctx([])
+        self.assertEqual(goalloop.gl._fix_needs_failed(ctx, goal, "T-01")["state"], "queued")
+        with self.assertRaises(goalloop.gl.Refused):
+            goalloop.gl._fix_needs_failed(ctx, plain, "T-01")
+
     def test_the_fix_try_of_a_holder_is_asked_for_once_for_each_count_of_tries(self):
         goal = self.holder(1)
         self.assertEqual(self.run_all(passes=3), [(goal, "T-01")])
+
+
+class BusyRetryTests(WaitingCase):
+    """Scan 7 (Q-0373): a busy run lock made the loop's fix retry final for the whole loop run. A busy lock clears by
+    itself, so the try is asked for again after a wait that doubles (systemd Restart with a growing RestartSec)."""
+
+    def failed(self):
+        goal = self.g_ready(1)
+        self.move(goal, "T-01", "running", "start")
+        self.move(goal, "T-01", "failed", "tests")
+        return goal
+
+    def test_a_fix_retry_that_met_a_busy_lock_is_asked_for_again_and_one_that_was_refused_is_not(self):
+        goal = self.failed()
+        asked = []
+
+        def busy_twice(ctx, g, t):
+            asked.append(st_pass())
+            if len(asked) < 3:
+                raise goalloop.gl.AskFirst("Another goal run holds the run lock. No fix try was started.")
+
+        passes = []
+        real_begin = goalloop._State.begin
+
+        def begin(state):
+            real_begin(state)
+            passes.append(state.passes)
+
+        def st_pass():
+            return passes[-1]
+
+        with mock.patch.object(goalloop.gl, "fix_run", busy_twice), mock.patch.object(goalloop._State, "begin", begin):
+            self.loop_all(passes=10)
+        self.assertEqual(asked, [1, 3, 7])  # 2 passes after the first, 4 after the second
+        self.assertIn("It is asked for again after a wait.", self.text())
+
+        asked.clear()
+        passes.clear()
+
+        def refused(ctx, g, t):
+            asked.append(st_pass())
+            raise goalloop.gl.Refused("No fix try was started.")
+
+        other = self.failed()
+        with mock.patch.object(goalloop.gl, "fix_run", refused), mock.patch.object(goalloop._State, "begin", begin):
+            self.loop_all(passes=6)
+        self.assertEqual(len([a for a in asked]), 2)  # each failed task once: a refusal is final in this loop run
+        self.assertTrue(other)
+
+    def test_a_busy_lock_is_not_asked_about_for_ever(self):
+        goal = self.failed()
+        asked = []
+
+        def busy(ctx, g, t):
+            asked.append(1)
+            raise goalloop.gl.AskFirst("busy")
+
+        with mock.patch.object(goalloop.gl, "fix_run", busy), mock.patch.object(goalloop, "RETRY_BUSY_MAX", 2):
+            self.loop_all(passes=40)
+        self.assertEqual(len(asked), 3, goal)  # the first ask and two more
 
 
 class UnreadableViewTests(WaitingCase):

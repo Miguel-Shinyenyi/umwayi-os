@@ -126,6 +126,9 @@ MAX_WAITING = 1  # G-0132: the most finished, unpublished tasks of one goal besi
 # tasks of all goals together beside which any task still starts: pull requests are opened one at a time, so more
 # branches than this would only grow old against main.
 MAX_WAITING_ALL = 4
+RETRY_BUSY_MAX = 6      # scan 7: how often a fix retry that met a busy lock is asked for again (2, 4 ... 64 passes apart)
+PLAN_AGAIN_PASSES = 10  # scan 11: passes after a call of `goal next` before the need for a plan is looked at again
+PLAN_AGAIN_MAX = 120    # the longest such wait, in passes
 RESTART = 75  # G-0135: main moved, so the loop must be run again to use the new code
 RESTART_LINE = "Loop: main was fast-forwarded to origin/main. Start the loop again to run the new code."
 
@@ -149,10 +152,15 @@ class _State:
         self.now = []
         self.idle = False
         self.planned = False  # G-0134: `goal next` was called in this run of the loop
+        self.busy = {}  # scan 7: a fix retry that met a busy lock -> (the pass it is asked for again, how often so far)
+        self.passes = 0
+        self.plan_passes = 0  # passes since that call
+        self.plan_misses = 0  # calls in a row that left no plan
         self.moved = False  # G-0135: main moved since this loop began
 
     def begin(self):
         self.prev, self.now, self.idle = self.now, [], False
+        self.passes += 1
 
     def note(self, ctx, line):
         self.now.append(line)
@@ -568,6 +576,12 @@ def _retry_failed(ctx, goal, st):
                 key = ("retry", g, t["id"], failed)
                 if failed >= goalfix.MAX_TRIES or key in st.held:
                     continue
+                busy = st.busy.get(key)
+                if busy is not None and st.passes < busy[0]:
+                    if goal == ALL:
+                        continue  # scan 7: the lock was busy; this goal waits for its next ask and the other goals go on
+                    st.idle = True  # a loop of one goal waits and does not end on the failed task
+                    return True
                 st.held.add(key)
                 if holder:
                     ctx.say(f"Loop: goal {g} task {t['id']} was answered and its pull request is open. Fix try {failed + 1} of "
@@ -577,7 +591,18 @@ def _retry_failed(ctx, goal, st):
                             "on the task's own branch.")
                 try:
                     gl.fix_run(ctx, g, t["id"])
-                except (gl.AskFirst, gl.Refused, UsageError) as e:
+                except gl.AskFirst as e:
+                    # Scan 7 (Q-0373): a busy lock clears by itself (another loop's build ends). It was final for the
+                    # whole loop run, and the next pass ended the loop on the failed task. Now the try is asked for
+                    # again after a wait that doubles (2, 4, 8 ... passes), at most RETRY_BUSY_MAX times.
+                    n = (busy[1] if busy else 0) + 1
+                    if n <= RETRY_BUSY_MAX:
+                        st.held.discard(key)
+                        st.busy[key] = (st.passes + 2 ** n, n)
+                        st.idle = True
+                    st.note(ctx, f"Loop: the fix try of goal {g} task {t['id']} did not start. {e}"
+                                 + (" It is asked for again after a wait." if n <= RETRY_BUSY_MAX else ""))
+                except (gl.Refused, UsageError) as e:
                     st.note(ctx, f"Loop: the fix try of goal {g} task {t['id']} did not start. {e}")
                 return True
     except gs.RecordFailed:
@@ -865,8 +890,15 @@ def _refused_to_retry(ctx):
 def _keep_ready(ctx, goal, st):
     """Step 9 (G-0134): call `goal next` once in a loop run, and never approve its plan. The lines of that command are
     held until it ends: a plan shows them all, a refusal shows one line only. No open task row says nothing."""
-    if st.planned or lane() == BUILD_LANE:  # a build lane never plans: the plan lane of its project does
+    if lane() == BUILD_LANE:  # a build lane never plans: the plan lane of its project does
         return
+    if st.planned:
+        # Scan 11 (Q-0377): it was once in a loop run, so a busy plan lock or one refusal ended planning until the loop
+        # was started again. The need is looked at again (level triggered, as a reconcile loop), after a wait that
+        # doubles with each try that left no plan, so a guide that keeps failing is not run every pass.
+        st.plan_passes += 1
+        if st.plan_passes < min(PLAN_AGAIN_PASSES * 2 ** min(st.plan_misses, 4), PLAN_AGAIN_MAX):
+            return
     try:
         g = _wants_plan(ctx, goal)
         if g is None:
@@ -875,7 +907,8 @@ def _keep_ready(ctx, goal, st):
     except UmwayiError:
         st.note(ctx, "Loop: no plan was made, a record could not be read.")
         return
-    st.planned = True
+    st.planned, st.plan_passes = True, 0
+    st.plan_misses += 1  # set back to 0 below when a plan was made
     for _try in range(MAX_COVERED):  # a row the guide finds already done is closed, and the next row is planned at once
         said, warned = [], []
         held = dataclasses.replace(ctx, now=ctx.env().now(), out=said.append, err=warned.append)
@@ -909,6 +942,7 @@ def _keep_ready(ctx, goal, st):
         ctx.warn(*warned)
         what = f"the plan of goal {new[-1]}" if new else "a new plan"
         ctx.say(f"Loop: {what} waits for your approval. The loop does not approve it.")
+        st.plan_misses = 0
         return
 
 
@@ -1005,6 +1039,9 @@ def _pass(ctx, goal, st):
         return None  # the next pass looks again at once: another try, a publish, or the end check
     go_on, code, halted = _may_start(ctx, goal, st)
     if not go_on:
+        if any(st.passes < at for at, _n in st.busy.values()):
+            st.idle = True  # scan 7: a fix retry waits for a busy lock to clear, so the loop does not end on its task
+            return None
         return code
     worked = (False if goalbranch.mode(ctx.root) == goalbranch.GOAL  # the line of `_goal_mode_waits` was said in this pass
               else goalci.step(ctx, ctx.say, st.held, repair_s=REPAIR_S, said=st.said))  # `once` stops repeats, not `st.note`
