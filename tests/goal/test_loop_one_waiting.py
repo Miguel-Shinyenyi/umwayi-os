@@ -361,6 +361,33 @@ class SoonWaitTests(unittest.TestCase):
         self.assertFalse(st.soon)
 
 
+class PublishedSetTests(WaitingCase):
+    """Scan 10 (Q-0376): `_unpublished` asked the logbook once for each task in review. One checked read answers all."""
+
+    def test_one_read_gives_the_same_answer_as_the_ask_for_each_task(self):
+        from umwayi import goalpr, logbook
+        first, second = self.g_ready(2), self.g_ready(1)
+        ctx = self.ctx([])
+        self.assertEqual(goalloop.gl._published_set(ctx), set())
+        self.assertTrue(goalpr.record_found(self.root, first, "T-02", 7, when=self.when))
+        reads, real = [], logbook.read_checked
+
+        def counted(root):
+            reads.append(1)
+            return real(root)
+
+        with mock.patch.object(logbook, "read_checked", counted):
+            known = goalloop.gl._published_set(ctx)
+        self.assertEqual((known, len(reads)), ({(first, "T-02")}, 1))
+        for g, t in ((first, "T-01"), (first, "T-02"), (second, "T-01")):
+            self.assertEqual(goalloop.gl._published(ctx, g, t), (g, t) in known, (g, t))
+
+    def test_a_logbook_that_cannot_be_read_is_none(self):
+        from umwayi import logbook
+        with mock.patch.object(logbook, "read_checked", mock.Mock(side_effect=UmwayiError("broken"))):
+            self.assertIsNone(goalloop.gl._published_set(self.ctx([])))
+
+
 class UnreadableViewTests(WaitingCase):
     def test_a_logbook_view_that_cannot_be_read_at_the_start_gate_starts_no_task(self):
         goal = self.g_ready(2)

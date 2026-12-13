@@ -225,13 +225,16 @@ def _unpublished(ctx):
         views = gs.view(ctx.root)
     except UmwayiError:
         return None
+    known = gl._published_set(ctx)  # scan 10: one checked read of the logbook for all of them, not one for each task
+    if known is None:
+        known = set()  # as `_published`, which is False when the logbook cannot be read
     found = []
     for goal in sorted(views):
         view = views[goal]
         if view.stopped:
             continue
         found += [(goal, task) for task, tv in sorted(view.tasks.items())
-                  if tv.state == "in review" and not gl._published(ctx, goal, task)]
+                  if tv.state == "in review" and (goal, task) not in known]
     return found
 
 

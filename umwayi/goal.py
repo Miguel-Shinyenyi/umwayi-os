@@ -803,6 +803,25 @@ def _next_runnable(ctx, first, skipped, halted=()):
     return None
 
 
+_PUBLISHED_ADDED = re.compile(r"Goal (G-[0-9]{4,6}) task (T-[0-9]{2,4}): draft pull request attempt ended")
+
+
+def _published_set(ctx):
+    """Scan 10 (Q-0376): every (goal, task) `_published` is True for, from ONE checked read of the logbook, or None when
+    it cannot be read. The loop asked `_published` once for each task in review, several times in a pass, and each ask
+    read and checked the whole logbook. Nothing is kept between calls: each call is a fresh, tamper checked read."""
+    try:
+        entries = logbook.read_checked(ctx.root)
+    except (UmwayiError, OSError):
+        return None
+    found = set()
+    for e in entries:
+        m = _PUBLISHED_ADDED.fullmatch(e.added) if "Opened as a draft: 1" in e.checked else None
+        if m:
+            found.add((m.group(1), m.group(2)))
+    return found
+
+
 def _published(ctx, goal, task) -> bool:
     """True when the logbook says a draft pull request of this task was opened (the second entry of umwayi/goalpr.py)."""
     want = f"Goal {goal} task {task}: draft pull request attempt ended"
