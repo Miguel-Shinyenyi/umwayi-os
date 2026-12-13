@@ -785,9 +785,12 @@ def _wants_plan(ctx, goal):
         return None
     quiet = dataclasses.replace(ctx, out=lambda line: None)  # the pass says its own lines about halted goals
     end = _end_all(quiet, _State())[0] if goal == ALL else _end(ctx, goal)
-    gate, _waiting, unreadable = _gate_all(ctx)
-    if (end and end[0] != OK) or (gate and (goal != ALL or unreadable)):
+    if end and end[0] != OK:
         return None
+    if _gate(ctx):
+        _own, waiting, unreadable = _gate_all(ctx) if goal == ALL else ([], set(), False)
+        if goal != ALL or unreadable or not waiting:
+            return None
     # The plan lane plans while a task is being built: a planning run holds the plan lock, not the run lock (G-0120).
     if _plan_waits(ctx) or _queued_count(ctx) >= MIN_QUEUED or (lane() != PLAN_LANE and not gr.run_free(ctx.root)):
         return None
@@ -884,12 +887,17 @@ def _may_start(ctx, goal, st):
             _keep_ready(ctx, goal, st)  # every task is merged: the last chance of this run to have a plan waiting
         (ctx.say if end[0] == OK else ctx.warn)(end[1])
         return False, end[0], None
-    gate, waiting, unreadable = _gate_all(ctx, own_goal_only=goal == ALL)
-    for line in gate:
-        st.note(ctx, line)
-    if gate and (goal != ALL or unreadable):
+    gate = _gate(ctx)
+    if not gate:
+        return True, None, halted
+    own, waiting, unreadable = _gate_all(ctx, own_goal_only=True) if goal == ALL else ([], set(), False)
+    if goal != ALL or unreadable or not waiting:  # one goal's loop, records that cannot be read, or a gate with no goal named
         st.idle = True
+        for line in gate:
+            st.note(ctx, line)
         return False, None, None
+    for line in own:
+        st.note(ctx, line)
     return True, None, set(halted) | waiting  # `loop all`: a goal that waits for the owner starts nothing; the others go on
 
 
