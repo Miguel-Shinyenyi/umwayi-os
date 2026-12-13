@@ -2919,3 +2919,11 @@ The entry `Own could not start rows (G-0130)` says that the close step closes no
 - The newest votes section lists the latest ten rows only. Older votes stay in the shadow file and need a direct read of that file.
 - A vote that changes in the second round keeps the final cards only. The earlier round is not stored in the row.
 - The logbook entry names both judges with verdict, codes and round but not the judge sentence. That sentence lives in the shadow row file, never in the logbook.
+
+## Muse
+
+### 413. The trust note still has older sentences that disagree with its newer parts
+
+`docs/muse-trust-and-hook.md` is the note the three Muse design notes now point to for the current hook and read only behavior. Its Purpose, its "What is NOT known" line, its Recommendation and Q-t2 are older than its section "A Muse agent that builds". They still say that umwayi's gate does not see Muse's tool calls and that the hook file format is not known. Read that section and the dated entries of 2026-12-12 as current. This task could not change the note.
+
+Also, `umwayi/muse.py` still holds the reason word `hook_file_missing` and the function `check_hook_file`. I found no caller of the function in `umwayi/`, so the reason table of the route design no longer lists the word.
