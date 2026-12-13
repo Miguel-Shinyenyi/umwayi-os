@@ -79,8 +79,10 @@ class AssignmentFileTests(unittest.TestCase):
         self.assertEqual(sorted(totals), list(range(1, ASSIGN["shards"] + 1)))
         self.assertLessEqual(max(totals.values()) / (sum(totals.values()) / len(totals)), 1.12, totals)
 
-    def test_there_are_two_or_three_shards(self):
-        self.assertIn(ASSIGN["shards"], (2, 3))
+    def test_there_are_two_to_six_shards(self):
+        # 2026-12-13 (the owner: "a lot of unneeded waiting"): six, where it was three. Every test still runs once and
+        # `verify` still proves it; only the wait for the slowest shard is shorter.
+        self.assertIn(ASSIGN["shards"], (2, 3, 4, 5, 6))
 
     def test_the_slow_suites_are_spread_over_the_shards(self):
         shards = {v["shard"] for f, v in ASSIGN["files"].items() if f.startswith(("tests/agents/", "tests/adapters/", "tests/serve/"))}

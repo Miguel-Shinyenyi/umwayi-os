@@ -84,9 +84,12 @@ class BuilderChangesAWatchedFileTests(GuardCase):
 
 
 class OtherRolesTests(GuardCase):
-    def test_a_tester_that_changes_a_watched_file_stops_the_task_before_the_check(self):
+    def test_a_tester_that_changes_a_watched_file_stops_the_task_and_the_checks_answer_is_not_used(self):
+        # Changed on 2026-12-13 (the owner: the guide's check runs beside the tester). It was "stops the task before
+        # the check", with two helpers started. The check now starts beside the tester, so three were started; the
+        # task still stops on the tester's finding and never reaches review.
         goal, code = self.run_goal(tester=[self.edit("guidance.yaml")])
-        self.assert_stopped(goal, code, "guidance.yaml", started=2)
+        self.assert_stopped(goal, code, "guidance.yaml", started=3)
 
     def test_the_guides_check_that_changes_a_watched_file_stops_the_task_in_place_of_review(self):
         goal, code = self.run_goal(check=[self.edit("units.yaml")])

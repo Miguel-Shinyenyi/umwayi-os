@@ -138,6 +138,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_report.py` | `umwayi.json` |
 | `tests/goal/test_resume_dirty_statement.py` | `docs` |
 | `tests/goal/test_resume_lost.py` | `umwayi.json` |
+| `tests/goal/test_review_beside.py` | `umwayi.json` |
 | `tests/goal/test_review_points.py` | `umwayi.json` |
 | `tests/goal/test_run_lock_scope.py` | `umwayi.json` |
 | `tests/goal/test_run_refill.py` | `umwayi.json` |
@@ -210,10 +211,12 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_loop_ready_draft.py` | `umwayi.json` |
 | `tests/test_loop_repair_first.py` | `umwayi.json` |
 | `tests/test_merge_main.py` | `.kiro`, `docs`, `docs-parts`, `tools`, `ui` |
+| `tests/test_merge_main_files.py` | `tools` |
 | `tests/test_owner_stop.py` | `adapters`, `rules.yaml` |
 | `tests/test_panel.py` | `umwayi.json` |
 | `tests/test_panel_approves.py` | `umwayi.json` |
 | `tests/test_panel_votes.py` | `umwayi.json` |
+| `tests/test_panel_votes_kept.py` | `umwayi.json` |
 | `tests/test_panelstep.py` | `umwayi.json` |
 | `tests/test_petition.py` | `rules.yaml` |
 | `tests/test_pr_base.py` | `.github` |

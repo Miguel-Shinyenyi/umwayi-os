@@ -107,7 +107,8 @@ class Ctx:
         return rules.election_clock(self.root, day)
 
     def env(self):
-        kw = dict(out=self.out)
+        # owner, 2026-12-13: the guide's check runs beside the tester. UMWAYI_REVIEW_BESIDE=0 puts it after, as before.
+        kw = dict(out=self.out, review_beside=os.environ.get("UMWAYI_REVIEW_BESIDE", "1") != "0")
         if self.gate is not None:
             kw["gate"] = self.gate
         kw.update(self.env_kw)
@@ -801,6 +802,25 @@ def _next_runnable(ctx, first, skipped, halted=()):
             skipped.add((goal, task))
             ctx.say(f"Refill: goal {goal} task {task} is not started, it would pass its {which} budget.")
     return None
+
+
+_PUBLISHED_ADDED = re.compile(r"Goal (G-[0-9]{4,6}) task (T-[0-9]{2,4}): draft pull request attempt ended")
+
+
+def _published_set(ctx):
+    """Scan 10 (Q-0376): every (goal, task) `_published` is True for, from ONE checked read of the logbook, or None when
+    it cannot be read. The loop asked `_published` once for each task in review, several times in a pass, and each ask
+    read and checked the whole logbook. Nothing is kept between calls: each call is a fresh, tamper checked read."""
+    try:
+        entries = logbook.read_checked(ctx.root)
+    except (UmwayiError, OSError):
+        return None
+    found = set()
+    for e in entries:
+        m = _PUBLISHED_ADDED.fullmatch(e.added) if "Opened as a draft: 1" in e.checked else None
+        if m:
+            found.add((m.group(1), m.group(2)))
+    return found
 
 
 def _published(ctx, goal, task) -> bool:
@@ -1518,7 +1538,7 @@ def _fix_needs_failed(ctx, goal, task):
     except gs.GoalError as e:
         raise Refused(f"The record of task {task} of goal {goal} cannot be read ({str(e).rstrip('.')}). No fix try was "
                       "started. Nothing changed.") from None
-    if t["dropped"] or t["state"] != "failed":
+    if t["dropped"] or (t["state"] != "failed" and not goalfix.holds_work(t)):  # an answered task with work on its branch
         state = "dropped" if t["dropped"] else t["state"]
         raise Refused(f"Task {task} of goal {goal} is {state}, not failed, so no fix try was started. Nothing changed.")
     return t
@@ -1673,6 +1693,7 @@ def _publish_checked(ctx, goal, task, repo, own_only):
     """`publish` after its usage checks."""
     from umwayi import goalpr, goalpush  # late: the other goal commands load nothing of the push
 
+    goalpr.memo_end()  # Q-0376: a publish never decides on a list that was read earlier in the pass
     shapes_ok = bool(goalpush._GOAL.fullmatch(goal) and goalpush._TASK.fullmatch(task))  # a bad shape is the push's usage error, no git
     own, own_state = None, None  # G-0056: a fixed task already has its pull request; its new tip goes there
     if shapes_ok and goalpr._origin_on_github(ctx.root, repo):  # one pull request at a time (owner, 2026-12-08): wait while any is open
@@ -1682,10 +1703,12 @@ def _publish_checked(ctx, goal, task, repo, own_only):
             ctx.warn(f"{rules.ASK}: goal {goal} task {task}: the open pull requests of {repo} could not be read, so nothing was "
                      f"pushed: umwayi-os opens one pull request at a time. {PUBLISH_NO_PR}")
             return ASK
-        others = [n for n in busy if n != own]  # the task's own open pull request does not make it wait
-        if others:
-            ctx.warn(f"{rules.ASK}: goal {goal} task {task} waits: pull request #{others[0]} is open on {repo}, and umwayi-os opens one "
-                     f"pull request at a time. Nothing was pushed. Publish again after it is merged or closed. {PUBLISH_NO_PR}")
+        # the task's own open pull request does not make it wait. Q-0355: with `open_pull_requests` above 1 in
+        # umwayi.json, a pull request of another goal does not either, up to that number (`goalpr.slot`)
+        free, holder, _why = goalpr.slot(ctx.root, repo, goal, own=() if own is None else (own,), busy=busy)
+        if not free:
+            ctx.warn(f"{rules.ASK}: goal {goal} task {task} waits: pull request #{holder} is open on {repo}, and "
+                     f"{goalpr.slot_words(ctx.root)}. Nothing was pushed. Publish again after it is merged or closed. {PUBLISH_NO_PR}")
             return ASK
         if own is not None:
             own_state = "OPEN" if own in busy else goalpr.pr_state(repo, own)
@@ -1848,12 +1871,13 @@ def sync(ctx, repo):
     if _sync_merged(ctx, goalpr, repo):
         ctx.warn(f"{rules.ASK}: goal sync published nothing, because a merged answer could not be read. {SYNC_NEVER}")
         return ASK
+    goalpr.memo_end()  # Q-0376: as every publish, on a fresh list
     busy = goalpr.open_numbers(repo)
     if busy is None:
         ctx.warn(f"{rules.ASK}: the open pull requests of {repo} could not be read, so nothing was published. {SYNC_NEVER}")
         return ASK
-    if busy:
-        ctx.say(f"Goal sync waits: pull request #{busy[0]} is open on {repo}, and umwayi-os opens one pull request at a time. "
+    if len(busy) >= goalpr.open_limit(ctx.root):  # Q-0355: below the limit the publish itself looks at the goal
+        ctx.say(f"Goal sync waits: pull request #{busy[0]} is open on {repo}, and {goalpr.slot_words(ctx.root)}. "
                 f"Nothing was published. {SYNC_NEVER}")
         return OK
     pick = _oldest_unpublished(ctx)

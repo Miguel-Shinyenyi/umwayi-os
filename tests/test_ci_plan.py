@@ -275,7 +275,8 @@ class CliTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             lines = out.read_text().splitlines()
             keys = [ln.split("=", 1)[0] for ln in lines]
-            self.assertEqual(keys, ["plan", "matrix", "python", "node"])
+            self.assertEqual(keys, ["plan", "matrix", "python", "node", "quick", "quick_python", "quick_modules"])
+            self.assertEqual(lines[4:], ["quick=false", "quick_python=3.13", "quick_modules="])  # a push has no quick job
             self.assertEqual(lines[2], "python=true")
             self.assertEqual(lines[3], "node=true")
             self.assertEqual(json.loads(lines[1].split("=", 1)[1])["include"][0]["python-version"], "3.10")
@@ -319,6 +320,41 @@ class PlantedFaultTests(unittest.TestCase):
             data["routes"] = [r for r in data["routes"] if r["match"] != prefix]
             with self.assertRaises(ci_map.MapError, msg=prefix):
                 ci_map.validate_map(data)
+
+
+class QuickTests(unittest.TestCase):
+    """The fast subset (owner, 2026-12-13): for a pull request whose shards run everything, one job runs the test
+    files nearest to the change, within a limit of counted seconds. It replaces no shard."""
+
+    def test_a_full_run_of_a_pull_request_names_the_changed_test_and_the_mapped_tests(self):
+        got = plan(["tools/ci_shards.py", "tests/test_ci_plan.py"])
+        self.assertTrue(got["full"])
+        self.assertIn("tests/test_ci_plan.py", got["quick"])
+        self.assertIn("tests/test_ci_shards.py", got["quick"])
+        self.assertEqual(len(got["matrix"]["include"]), 2 * ASSIGN["shards"])  # every shard still runs
+
+    def test_the_subset_stays_within_its_seconds_and_takes_the_short_files_first(self):
+        got = ci_plan.quick_files(["umwayi/goalrun.py"], DATA, ASSIGN)
+        total = sum(ASSIGN["files"][f]["seconds"] for f in got)
+        self.assertTrue(got)
+        self.assertLessEqual(total, ci_plan.QUICK_SECONDS)
+        small = ci_plan.quick_files(["umwayi/goalrun.py"], DATA, ASSIGN, limit=5)
+        self.assertLessEqual(sum(ASSIGN["files"][f]["seconds"] for f in small), 5)
+        self.assertLess(len(small), len(got))  # what does not fit is left to the shards
+        self.assertTrue(set(got) <= set(readers("umwayi/goalrun.py")))
+
+    def test_a_mapped_change_a_push_and_an_unreadable_diff_have_no_quick_job(self):
+        self.assertIsNotNone(plan(["docs/goals.md"])["python"]["files"])
+        self.assertEqual(plan(["docs/goals.md"])["quick"], [])  # its shards already run only the mapped tests
+        self.assertEqual(plan(["tools/ci_shards.py"], event="push")["quick"], [])
+        self.assertEqual(plan(None)["quick"], [])
+
+    def test_a_path_that_is_not_plain_is_passed_over(self):
+        self.assertEqual(ci_plan.quick_files(["../x", "/etc/passwd"], DATA, ASSIGN), [])
+
+    def test_the_names_are_file_names_of_the_map_only(self):
+        for f in plan(["tools/ci_shards.py", "docs/goals.md", "tests/nope.py"])["quick"]:
+            self.assertIn(f, DATA["python"])
 
 
 if __name__ == "__main__":

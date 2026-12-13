@@ -50,6 +50,21 @@ class ReadyCase(tl.LoopCase):
 
 
 class PlansOnceTests(ReadyCase):
+    def test_a_call_that_left_no_plan_is_made_again_after_a_wait_and_the_wait_doubles(self):
+        # scan 11 (Q-0377): it was once in a loop run, so one busy lock or refusal ended planning for the whole run
+        goal = self.g_ready(1)
+        self.task_row()
+        refuse = {"steps": [], "spend": 1, "exit": 2}
+        with mock.patch.object(goalloop, "PLAN_AGAIN_PASSES", 2):
+            self.run_loop(goal, passes=12, scripts=[refuse] * 12)
+        # pass 1 calls; the wait is then 4 passes (one miss), then 8 (two misses)
+        self.assertEqual(len(self.calls), 2, self.calls)
+
+    def test_after_a_plan_was_made_the_wait_is_the_short_one(self):
+        st = goalloop._State()
+        self.assertEqual((st.plan_passes, st.plan_misses), (0, 0))
+        self.assertLess(goalloop.PLAN_AGAIN_PASSES, goalloop.PLAN_AGAIN_MAX)
+
     def test_under_two_queued_tasks_goal_next_is_called_once_over_several_passes(self):
         goal = self.g_ready(1)
         self.task_row()

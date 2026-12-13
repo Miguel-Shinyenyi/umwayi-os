@@ -244,8 +244,10 @@ class OwnFilesPromptTests(FailedReportCase):
             goal, code = self.run_goal([{"steps": rs.builder_steps("G-0001", "T-01"), "spend": 3},
                                         {"steps": rs.tester_steps(), "spend": 2}, {"steps": rs.check_steps(), "spend": 1}])
         self.assertEqual(code, 0, self.err)
+        # 2026-12-13: the check has two prompts now, one beside the tester and one for its final look at the
+        # tester's evidence. It was one. Each of them names the two files.
+        self.assertEqual((len(seen["tester"]), len(seen["check"])), (1, 2))
         for role in ("tester", "check"):
-            self.assertEqual(len(seen[role]), 1, role)
             for name in self.OWN:
                 self.assertIn(name, seen[role][0], role)
 

@@ -42,8 +42,18 @@ class JobTests(unittest.TestCase):
         # G-0142: a hung Node test once held the node job for 1 h 17 min; 15 minutes is about four times a normal run.
         self.assertRegex(job("node"), re.compile(r"^    timeout-minutes: 15$", re.M))
 
-    def test_the_four_jobs(self):
-        self.assertEqual(re.findall(r"^  (\w+):\n    ", CODE.split("\njobs:")[1], re.M), ["plan", "test", "node", "result"])
+    def test_the_five_jobs(self):
+        # `quick` joined on 2026-12-13 (the owner asked for a fast subset): four jobs before
+        self.assertEqual(re.findall(r"^  (\w+):\n    ", CODE.split("\njobs:")[1], re.M),
+                         ["plan", "test", "quick", "node", "result"])
+
+    def test_the_quick_job_is_an_early_answer_and_result_does_not_depend_on_it(self):
+        j = job("quick")
+        self.assertIn("if: needs.plan.outputs.quick == 'true'", j)
+        self.assertIn("python-version: ${{ needs.plan.outputs.quick_python }}", j)
+        self.assertIn("python -m unittest -f $QUICK_MODULES", j)
+        self.assertRegex(j, re.compile(r"^    timeout-minutes: 10$", re.M))
+        self.assertIn("needs: [plan, test, node]", job("result"))  # every shard is still needed; quick replaces none
 
     def test_plan_always_runs_and_reads_the_diff_with_full_history(self):
         j = job("plan")

@@ -210,7 +210,8 @@ class OverlapTests(PlanLockCase):
         self.during(during)
         self.assertEqual(self.start([plan_script(5.0)]), 0, self.err)
         self.assertEqual(seen["code"], 0, seen["err"])
-        self.assertEqual(seen["children"], 3)
+        # 2026-12-13: one more run than before, the guide's final look at the tester's evidence (the owner's word).
+        self.assertEqual(seen["children"], 4)
         self.assertTrue(seen["guide_alive"], "the guide must still be running when the task run ended")
         self.assertEqual(self.task_state(goal), ("in review", "checked"))
         self.assertIsNotNone(gs.read_goal(self.root, "G-0002")["plan"])

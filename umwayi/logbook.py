@@ -815,7 +815,7 @@ def _lock(root: Path):
                 raise UmwayiError("logbook: the operating system refused the lock on .umwayi/logbook.lock. "
                                   "Nothing was written.") from None
             if time.monotonic() >= deadline:
-                raise UmwayiError(
+                raise LogbookBusy(
                     f"logbook: another umwayi command ({who}) holds the logbook lock (.umwayi/logbook.lock) and "
                     "is writing the logbook. Try again in a moment. Nothing was written."
                 ) from None
@@ -935,6 +935,65 @@ def _check_not_backwards(entries: list, when: str) -> None:
             f"logbook: the date {when} is before the date of the last entry ({entries[-1].entry.date}). "
             "Dates never go backwards. Nothing was written."
         )
+
+
+class LogbookBusy(UmwayiError):
+    """The logbook lock was held for the whole wait. The logbook itself is not known to be wrong: it clears by itself."""
+
+
+BUSY_CHECKS = 5  # a watcher's checks in a row that may find the lock busy before that stops the helper
+
+
+class WritableWatch:
+    """Scan 6 (Q-0372): the check a watcher makes every second while a helper runs. Each running helper has two
+    watchers, each takes the logbook lock and reads the whole logbook, and with several helpers one of them waited
+    past the lock's limit. That one wait stopped its task (`stopped (log)`), although nothing was wrong with the
+    logbook. A busy lock clears by itself, so it is passed over, up to BUSY_CHECKS checks in a row. Every other
+    finding (a changed logbook, a broken record, a date out of order) stops the helper at once, as before."""
+
+    FULL_CHECK_S = 10.0
+
+    def __init__(self, limit: int = BUSY_CHECKS, clock=time.monotonic):
+        self.limit, self.busy, self.clock = limit, 0, clock
+        self.seen, self.at = None, 0.0
+
+    @staticmethod
+    def mark(root: Path):
+        """What says the logbook files are the ones last checked: for each of the logbook and its hash record, the
+        file's number, size and time of change. None when one is missing or a write is in hand (then nothing is
+        passed over). Q-0372: the check ran every second for every helper and read the whole logbook under its lock
+        each time. As git's index does for a work tree: a file whose number, size and time did not change was not
+        written, so it is not read again. A full check still runs every FULL_CHECK_S seconds (so a logbook that can no
+        longer be written, with nothing changed, is found within that time), and at once when any of the three changed, which every append and every edit by hand does."""
+        state = Path(root) / STATE_DIR
+        try:
+            if os.path.lexists(state / PENDING_NAME):
+                return None
+            out = []
+            for path in (Path(root) / LOGBOOK_NAME, state / RECORD_NAME):
+                st = os.lstat(path)
+                out.append((st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns))
+            return tuple(out)
+        except OSError:
+            return None
+
+    def check(self, root: Path, when: str) -> bool:
+        """True when the logbook was checked and is writable; False when the lock was busy and that is passed over.
+        Raises UmwayiError for anything else, and LogbookBusy once the lock was busy `limit` checks in a row."""
+        before = self.mark(root)
+        if before is not None and before == self.seen and self.clock() - self.at < self.FULL_CHECK_S:
+            return True
+        try:
+            check_writable(root, when)
+        except LogbookBusy:
+            self.busy += 1
+            if self.busy >= self.limit:
+                raise
+            return False
+        self.busy = 0
+        after = self.mark(root)
+        self.seen, self.at = (after if after == before else None), self.clock()
+        return True
 
 
 def check_writable(root: Path, when: str) -> None:

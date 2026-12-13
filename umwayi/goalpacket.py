@@ -156,6 +156,8 @@ def reason_for(cause):
 FIX_TRANSITIONS = {
     "failed": ("running",),
     "in review": ("running", "failed", "needs owner"),
+    "queued": ("running",),  # 2026-12-13: an answered task with work on its branch (`goalfix.holds_work`); the move itself is
+    # one of the usual table, so the mark opens no new state
 }
 
 
