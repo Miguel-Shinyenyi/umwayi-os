@@ -1421,5 +1421,46 @@ class StaleGoalTests(Case):
         self.assertEqual(self.order, [("stop", "G-0001"), ("spawn",)])
 
 
+class BehindEscalationTests(Case):
+    """A root that stays behind twice in a row is escalated; a single stay only prints one line."""
+
+    def failing_git(self, *a, **kw):
+        import subprocess
+        return subprocess.CompletedProcess(a, 128, "", "fatal")
+
+    def test_a_single_stay_behind_prints_one_line_and_starts_the_slice(self):
+        (self.home / "root").mkdir(parents=True, exist_ok=True)
+        d = self.driver(git=lambda root, *a: self.failing_git(root, *a))
+        self.assertFalse(d.care_root())
+        stayed = [line for line in self.out if "was not fast forwarded" in line]
+        self.assertEqual(len(stayed), 1, self.out)
+        self.assertEqual([line for line in self.out if "stayed behind twice" in line], [])
+        self.assertEqual(self.posts, [])
+        from umwayi import logbook
+        rows = logbook.read_checked(self.home / "root") if (self.home / "root" / "LOGBOOK.md").exists() else []
+        self.assertEqual(rows, [])
+
+    def test_two_stays_behind_in_a_row_raise_a_trouble_log_entry_or_an_owner_notice(self):
+        (self.home / "root").mkdir(parents=True, exist_ok=True)
+        d = self.driver(git=lambda root, *a: self.failing_git(root, *a))
+        self.assertFalse(d.care_root())
+        self.assertFalse(d.care_root())
+        behind = [line for line in self.out if "stayed behind twice" in line]
+        self.assertTrue(behind, self.out)
+        self.assertGreater(len(self.out), 2)
+        from umwayi import logbook
+        rows = logbook.read_checked(self.home / "root")
+        logged = any("twice in a row" in e.added for e in rows)
+        self.assertTrue(logged or self.posts, (logged, self.posts))
+
+    def test_a_clean_root_clears_the_streak(self):
+        (self.home / "root").mkdir(parents=True, exist_ok=True)
+        d = self.driver(git=lambda root, *a: self.failing_git(root, *a))
+        self.assertFalse(d.care_root())
+        with mock.patch.object(d, "git", lambda root, *a: mock.Mock(returncode=0, stdout="", stderr="")):
+            self.assertTrue(d.care_root())
+        self.assertEqual(d._behind_count(), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

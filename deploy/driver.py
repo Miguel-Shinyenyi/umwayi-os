@@ -82,6 +82,7 @@ MAX_KEEP_FAILS = 6     # rounds in a row that ended on a failed loop before `kee
 GIVES_UP = ("not_enabled", "deadline_passed")  # only a person changes these: `keep` ends
 ENDED = ("loop_ended", "loop_asked", "loop_failed", "cut", "panel_work", "watchdog")  # how a slice ends when a further one may follow
 MAX_OLD_PLANS = 40  # old plans that were never approved, stopped in one slice
+ROOT_BEHIND_FILE = "root-behind.json"  # how many slices in a row the root care step left the root behind
 _GOAL_ID = re.compile(r"(?<![\w-])(G-\d{4,})(?!\d)")
 
 
@@ -177,21 +178,65 @@ class Driver:
             return "hook_not_installed"
         return None
 
+    def _behind_count(self) -> int:
+        """How many slices in a row the root care step left the root behind, from a small file of the home."""
+        try:
+            data = json.loads((self.home / ROOT_BEHIND_FILE).read_text(encoding="utf-8"))
+            count = data.get("count", 0) if isinstance(data, dict) else 0
+            return count if isinstance(count, int) and count >= 0 else 0
+        except (OSError, ValueError):
+            return 0
+
+    def _note_behind(self, why: str) -> int:
+        """Remember one more slice in a row behind, and escalate the second one in a row to the trouble log, plus
+        extra printed lines. A failure here never stops the slice. Returns the new count."""
+        try:
+            count = self._behind_count() + 1
+        except Exception:  # noqa: BLE001
+            count = 1
+        try:
+            fsutil.atomic_write(self.home / ROOT_BEHIND_FILE, json.dumps({"count": count, "why": why}).encode("utf-8"))
+        except OSError:
+            pass
+        if count < 2:
+            return count
+        self.out(f"Project {self.p.id}: the root stayed behind twice in a row ({why}). A person has to look.")
+        self.out(f"Project {self.p.id}: the loop still starts on the old main. Fix the root by hand.")
+        try:
+            logbook.append(self.root, logbook.Entry(
+                self.today(), "umwayi deploy",
+                f"Root behind of project {self.p.id}: the root was not fast forwarded twice in a row ({why})",
+                "the root care step left the root as it was, so the loop builds on an old main",
+                "Nothing else was changed by this entry."))
+        except Exception:  # noqa: BLE001
+            pass
+        return count
+
+    def _clear_behind(self) -> None:
+        """The root moved to main: the streak behind is over."""
+        try:
+            fsutil.atomic_write(self.home / ROOT_BEHIND_FILE, json.dumps({"count": 0}).encode("utf-8"))
+        except OSError:
+            pass
+
     def care_root(self) -> bool:
         """At every slice start: a clean root is fast forwarded to the current main of origin, so the loop builds on it.
         Only a fetch and a fast-forward-only merge touch the root. Anything else (a change not committed, a history that
         diverged, a git call that fails or raises) leaves the root as it was, prints one line that says why, and never
-        stops the slice. True when the root is at the main of origin after the step."""
+        stops the slice. The second slice in a row behind is escalated to the trouble log. True when the root
+        is at the main of origin after the step."""
         try:
             def git(*args):
                 return self.git(str(self.root), *args)
             status = git("status", "--porcelain")
             if status.returncode != 0:
                 self.out(f"Project {self.p.id}: the root was not fast forwarded: its state could not be read.")
+                self._note_behind("its state could not be read")
                 return False
             changed = [line for line in status.stdout.splitlines() if line.strip()]
             if any(line not in (f" M {READING_FILE}", f" M {MAIN_GOAL_FILE}", f"?? {MAIN_GOAL_FILE}") for line in changed):
                 self.out(f"Project {self.p.id}: the root was not fast forwarded: it has changes that are not committed.")
+                self._note_behind("it has changes that are not committed")
                 return False
             # a new credit reading alone (the owner writes it every two days) no longer holds the root on an old main,
             # and neither does the owner's main goal file, new or added to:
@@ -199,6 +244,7 @@ class Driver:
             # --no-autostash: with `merge.autostash` set, git would not refuse; it would move and could leave a conflict.
             if git("fetch", "--quiet", "origin", "main").returncode != 0:
                 self.out(f"Project {self.p.id}: the root was not fast forwarded: main could not be fetched.")
+                self._note_behind("main could not be fetched")
                 return False
             if git("merge", "--ff-only", "--no-autostash", "--quiet", "FETCH_HEAD").returncode != 0:
                 ancestor = git("merge-base", "--is-ancestor", "HEAD", "FETCH_HEAD").returncode
@@ -209,10 +255,16 @@ class Driver:
                 else:
                     why = "git refused the fast forward"
                 self.out(f"Project {self.p.id}: the root was not fast forwarded: {why}.")
+                self._note_behind(why)
                 return False
+            self._clear_behind()
             return True
         except Exception:  # noqa: BLE001  caring for the root never stops a slice
             self.out(f"Project {self.p.id}: the root was not fast forwarded: a git call failed.")
+            try:
+                self._note_behind("a git call failed")
+            except Exception:  # noqa: BLE001
+                pass
             return False
 
     # ---- the driver's own code (the owner, 2026-12-12: "does the command pull umwayi-os latest main before starting?")
