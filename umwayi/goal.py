@@ -6,8 +6,9 @@ through publish when no pull request is open).
 
 The commands are thin. They read the arguments, check the terminal for the owner commands, call the guard of W19.1,
 and then call `umwayi/goalstate.py` (the records) and `umwayi/goalrun.py` (the supervisor, the only code that starts a
-process). Nothing here starts a second process, opens a network connection or runs git: every git question goes through
-`goalrun`, which asks `goalgit`. The one exec is `loop` replacing itself with a new `goal loop` (G-0135).
+process). Nothing here starts a second process, opens a network connection or runs git itself: every git question goes
+through `goalrun` or, for the worktrees of a goal that `stop` ended, `goalworktree`, which ask `goalgit`. The one exec is
+`loop` replacing itself with a new `goal loop` (G-0135).
 
 Exit codes (W9.R3.2), never 1:
   start                      0 a plan was made and waits for approval; 2 No, a refused or invalid plan, an error;
@@ -56,7 +57,7 @@ from pathlib import Path
 from umwayi import agents, enforce, fsutil, goalbudget, goaldocs, goalgit as gg, goallog, goalpacket as gp, goalrun as gr, goalstate as gs
 from umwayi import goalfix, goalpropose as gpr
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
-from umwayi import goalwhy
+from umwayi import goalwhy, goalworktree
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK, USAGE = 0, 2, 3, 64
@@ -1028,6 +1029,11 @@ def stop(ctx, goal):
     if gs.lock_free(ctx.root) and gr.run_free(ctx.root):
         gs.mark_lost(ctx.root, when=ctx.when, now=ctx.now)
     ctx.say(f"Goal {goal} is stopped." if changed else f"Goal {goal} was already stopped. Nothing changed.")
+    removed, kept = goalworktree.stop_cleanup(ctx.root, goal)  # after mark_lost: a lost task is no longer `running`
+    for task in removed:
+        ctx.say(f"The worktree of task {task} was removed. Its branch stays.")
+    for path in kept:
+        ctx.say(f"Worktree kept: {path}")
     return OK
 
 

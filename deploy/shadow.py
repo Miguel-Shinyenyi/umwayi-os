@@ -304,11 +304,26 @@ def votes_path(shadow_file) -> Path:
     return Path(shadow_file).with_name(VOTES)
 
 
-def keep_vote(file, number: int, head: str, seed: str, roles: panel.Roles, first, second, round_n: int) -> bool:
+def _today() -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime())
+
+
+def _stale_empty(r, today=None) -> bool:
+    """Seen live on 2026-12-13 (pull requests 394 and 397): the day's budget was spent, no judge could start, and the
+    vote "none, none" was kept for the head, so no judge was asked again, on any day. A vote in which a judge gave no
+    verdict counts only on the day it was taken (one try a day for a head, so a judge that answers badly is not asked
+    in every slice). On another day, and for a row with no day, it is no kept vote."""
+    votes = r.get("votes")
+    if isinstance(votes, list) and len(votes) == 2 and all(_kept_verdict(v) is not None for v in votes):
+        return False
+    return r.get("day") != (today or _today())
+
+
+def keep_vote(file, number: int, head: str, seed: str, roles: panel.Roles, first, second, round_n: int, today=None) -> bool:
     """Append one kept vote. A file that cannot be written loses nothing but time: the vote is taken again."""
     if not (isinstance(head, str) and _HEAD.fullmatch(head)) or round_n not in (1, 2):
         return False
-    row = {"pr": number, "head": head, "seed": seed, "round": round_n, "builder": roles.builder,
+    row = {"pr": number, "head": head, "seed": seed, "round": round_n, "builder": roles.builder, "day": today or _today(),
            "judges": list(roles.judges), "same_helper": bool(roles.same_helper), "votes": panel.votes_of(roles, first, second)}
     try:
         with open(file, "a", encoding="utf-8") as f:
@@ -354,6 +369,8 @@ def kept_vote(file, number: int, head, builder: str, names, root=None):
     for r in reversed(_vote_rows(file)):
         if r["pr"] != number or r["head"] != head:
             continue
+        if _stale_empty(r):
+            return None
         seed, votes = r.get("seed"), r.get("votes")
         if not isinstance(seed, str) or r.get("round") not in (1, 2) or not isinstance(votes, list) or len(votes) != 2:
             return None
@@ -375,6 +392,8 @@ def kept_says(file, number: int, head) -> str | None:
         return None
     for r in reversed(_vote_rows(file)):
         if r["pr"] == number and r["head"] == head:
+            if _stale_empty(r):
+                return None
             votes = r.get("votes") if isinstance(r.get("votes"), list) and len(r["votes"]) == 2 else (None, None)
             what = panel.decide(_kept_verdict(votes[0]), _kept_verdict(votes[1]), r.get("round") if r.get("round") in (1, 2) else 2)[0]
             return panel.OWNER if what == panel.AGAIN else what
@@ -411,6 +430,11 @@ def judge_early(root: str, number: int, builder: str, names, votes_file, run=_ag
     try:
         _roles, first, second, round_n, _seed, _kept = vote_at(root, number, builder, names, diff, head, votes_file, run)
     except panel.PanelError:
+        return None
+    if not (isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict)):
+        out(f"Panel: pull request #{number} was read while its checks run, and a judge gave no answer (a helper that "
+            "did not start, for example when the day's budget is spent, or an answer that could not be read). This "
+            "head is not asked about again today. Nothing was merged.")
         return None
     what, codes = panel.decide(first, second, round_n)
     what = panel.OWNER if what == panel.AGAIN else what

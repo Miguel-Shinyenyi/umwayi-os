@@ -138,9 +138,11 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_queue_gap.py` | `umwayi.json` |
 | `tests/goal/test_rejects_reach_builder.py` | `umwayi.json` |
 | `tests/goal/test_report.py` | `umwayi.json` |
+| `tests/goal/test_resume_dirty_statement.py` | `docs` |
 | `tests/goal/test_resume_lost.py` | `umwayi.json` |
 | `tests/goal/test_review_beside.py` | `umwayi.json` |
 | `tests/goal/test_review_points.py` | `umwayi.json` |
+| `tests/goal/test_rules_refuse.py` | `umwayi.json` |
 | `tests/goal/test_run_lock_scope.py` | `umwayi.json` |
 | `tests/goal/test_run_refill.py` | `umwayi.json` |
 | `tests/goal/test_scope_overlay.py` | `umwayi.json` |
@@ -226,6 +228,8 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_progress_workflow.py` | `.github`, `ui` |
 | `tests/test_provenance.py` | `umwayi.json` |
 | `tests/test_publish_repair_lock.py` | `umwayi.json` |
+| `tests/test_q0232_slice_cleanup.py` | `umwayi.json` |
+| `tests/test_q0232_stop_cleanup.py` | `umwayi.json` |
 | `tests/test_quickstart.py` | `README.md`, `docs`, `rules.yaml` |
 | `tests/test_reopen.py` | `adapters`, `rules.yaml` |
 | `tests/test_repair_lock_scope.py` | `umwayi.json` |

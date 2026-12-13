@@ -380,7 +380,9 @@ def _step(ctx, say, held, repair_s, said, at):
                             f"published to pull request #{number}.")
             return False
         others = [n for n in open_now if n != number]
-        if waits and not others and ("publish", goal, task, tip) not in held:
+        # Seen live on 2026-12-13: with two pull requests allowed, #397 was open beside #394 and this line refused the
+        # publish of #394's passed fix try for ever. Another open pull request stops it only past the open limit.
+        if waits and len(others) < goalpr.open_limit(ctx.root) and ("publish", goal, task, tip) not in held:
             return _publish_fix(ctx, say, held, said, repo, goal, task, number, branch, head, tip)
         why("ci_tip", f"CI waits: pull request #{number} does not have the tip of {branch}. Publish it with: umwayi goal "
                       f"publish {goal} {task} --repo {repo}")
