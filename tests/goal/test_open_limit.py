@@ -214,5 +214,14 @@ class MemoTests(RootCase):
         self.assertIsNone(goalpr._MEMO)
 
 
+class RepoSettingTests(unittest.TestCase):
+    def test_this_repos_own_setting_is_two(self):
+        """The owner, 2026-12-13: umwayi builds itself with two pull requests open at once. To change the number,
+        change `umwayi.json` and this line together."""
+        from pathlib import Path
+        from umwayi import goalpr
+        self.assertEqual(goalpr.open_limit(Path(__file__).resolve().parents[2]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
