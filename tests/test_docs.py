@@ -207,6 +207,29 @@ class TestingMdMarginTests(unittest.TestCase):
         self.assertIn("more than the margin of 290", margin_problem("x.md", "\n".join(["line"] * (TESTING_MD_MAX_LINES + 1))))
 
 
+class MacOnlyFailuresDocsTests(unittest.TestCase):
+    """G-0179-T-04: docs/goals.md names the tests that fail on a Mac only, one list item each."""
+
+    def items(self):
+        text = (REPO / "docs" / "goals.md").read_text(encoding="utf-8")
+        self.assertIn("\n### Mac only failures\n", text)
+        section = text.split("\n### Mac only failures\n", 1)[1].split("\n##", 1)[0]
+        return [ln for ln in section.splitlines() if ln.startswith("- ")]
+
+    def test_both_proc_tests_of_the_serve_wire_module_are_named_as_mac_only_failures(self):
+        for name in ("BindTests.test_the_socket_listens_on_127_0_0_1_only_and_no_flag_variable_or_setting_changes_it",
+                     "GateOnTheWireTests.test_a_seeded_fuzz_never_gives_a_2xx_leaves_the_server_alive_and_prints_no_traceback"):
+            with self.subTest(name=name):
+                self.assertIn(f"def {name.split('.')[1]}(", (REPO / "tests/serve/test_wire.py").read_text(encoding="utf-8"))
+                self.assertTrue([ln for ln in self.items() if "Mac only failure" in ln
+                                 and "`tests/serve/test_wire.py`" in ln and f"`{name}`" in ln])
+
+    def test_the_agents_chat_tests_are_named_as_mac_only_failures(self):
+        self.assertTrue((REPO / "tests/agents/test_agents_chat.py").is_file())
+        self.assertTrue([ln for ln in self.items()
+                         if "Mac only failure" in ln and "`tests/agents/test_agents_chat.py`" in ln])
+
+
 class PlantedFaultTests(unittest.TestCase):
     """The checker itself: each planted fault, in a temporary copy, is found. The repo is never changed."""
 

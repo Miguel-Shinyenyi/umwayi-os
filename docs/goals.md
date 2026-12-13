@@ -466,11 +466,11 @@ Property based tests with seeded generators and no outside package, fake agents 
 
 ### Mac only failures
 
-These tests are Mac only failures. A Mac has no `/proc` folder, which Linux has.
+The tests below fail on a Mac only. They need the `/proc` folder, which Linux has and a Mac does not.
 
-- `tests/serve/test_wire.py`, `BindTests.test_the_socket_listens_on_127_0_0_1_only_and_no_flag_variable_or_setting_changes_it`: a proc test, it reads `/proc/net/tcp`.
-- `tests/serve/test_wire.py`, `GateOnTheWireTests.test_a_seeded_fuzz_never_gives_a_2xx_leaves_the_server_alive_and_prints_no_traceback`: a proc test, it reads `/proc/PID/status`.
-- The agents chat tests, `tests/agents/test_agents_chat.py`. Its process tree helpers read `/proc`. Not every test in the file has been checked one by one.
+- Mac only failure, serve wire proc test 1: `tests/serve/test_wire.py`, `BindTests.test_the_socket_listens_on_127_0_0_1_only_and_no_flag_variable_or_setting_changes_it`. It reads `/proc/net/tcp`.
+- Mac only failure, serve wire proc test 2: `tests/serve/test_wire.py`, `GateOnTheWireTests.test_a_seeded_fuzz_never_gives_a_2xx_leaves_the_server_alive_and_prints_no_traceback`. It reads `/proc/PID/status`.
+- Mac only failures, the agents chat tests: `tests/agents/test_agents_chat.py`. umwayi reads `/proc` to find the processes a helper started (limit 324), so tests of that fail on a Mac, for example `ProcessTreeTests.test_descendants_are_found_and_a_reused_pid_is_never_matched`.
 
 ### Known limits
 
