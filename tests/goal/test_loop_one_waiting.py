@@ -215,6 +215,24 @@ class BusyRetryTests(WaitingCase):
         self.assertEqual(len(asked), 3, goal)  # the first ask and two more
 
 
+class OverBudgetTests(WaitingCase):
+    """Scan 2 (Q-0368): a task that would pass its budget was skipped with one line. It still counted as work that waits,
+    so no plan was made, and the owner's list did not name it."""
+
+    def test_a_goal_whose_next_task_would_pass_its_budget_counts_no_queued_task_and_is_in_the_owners_list(self):
+        goal, other = self.g_ready(2), self.g_ready(2)
+        ctx = self.ctx([])
+        self.assertEqual(goalloop._queued_count(ctx), 4)
+        self.assertIsNone(goalloop._over_budget(ctx, goal))
+        with mock.patch.object(goalloop.gr, "budget_block", lambda root, g, t: "goal" if g == goal else None):
+            self.assertEqual(goalloop._over_budget(ctx, goal), ("T-01", "goal"))
+            self.assertEqual(goalloop._queued_count(ctx), 2)
+            lines = goalloop.waiting_for_owner(ctx)
+        self.assertIn(f"goal {goal} task T-01 cannot start, it would pass its goal budget, and nothing more of goal {goal} "
+                      f"starts: umwayi goal status {goal}", lines)
+        self.assertFalse(any(other in line for line in lines))
+
+
 class UnreadableViewTests(WaitingCase):
     def test_a_logbook_view_that_cannot_be_read_at_the_start_gate_starts_no_task(self):
         goal = self.g_ready(2)

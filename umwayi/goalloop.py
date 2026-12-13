@@ -772,8 +772,23 @@ def _queued_count(ctx):
         kept = _tasks_of_open_goal(ctx, goal)
         if kept is None or any(t["state"] in ("failed", "stopped", "needs owner") for t in kept):
             continue
+        if _over_budget(ctx, goal) is not None:
+            continue  # scan 2 (Q-0368): its next task cannot start, so the goal builds nothing and counts none
         n += sum(1 for t in kept if t["state"] == "queued")
     return n
+
+
+def _over_budget(ctx, goal):
+    """Scan 2 (Q-0368): (task, `task` | `goal`) when the next queued task of `goal` would pass that budget, else None. Such
+    a task was skipped with one line said once: it blocked the tasks behind it, it still counted as work that waits, so
+    no new plan was made, and the owner's list did not name it. As a job a scheduler cannot place: it keeps a visible
+    reason and is left out of the counts."""
+    try:
+        task = gr.next_queued(ctx.root, goal)
+        which = gr.budget_block(ctx.root, goal, task) if task else None
+    except UmwayiError:
+        return None
+    return (task, which) if which else None
 
 
 def _recorded_planner(ctx, goal):
@@ -1132,6 +1147,10 @@ def waiting_for_owner(ctx):
                                  else f"goal {goal} task {task} is in review and not published yet")
                 elif t["state"] in ("failed", "stopped"):
                     lines.append(f"goal {goal} task {task} is {t['state']} ({t['reason']}): umwayi goal report {goal}")
+            over = _over_budget(ctx, goal)
+            if over is not None:
+                lines.append(f"goal {goal} task {over[0]} cannot start, it would pass its {over[1]} budget, and nothing more "
+                             f"of goal {goal} starts: umwayi goal status {goal}")
     except (UmwayiError, OSError, KeyError, TypeError):
         lines.append("a goal record cannot be read: umwayi goal status")
     return lines
