@@ -126,6 +126,7 @@ MAX_WAITING = 1  # G-0132: the most finished, unpublished tasks of one goal besi
 # tasks of all goals together beside which any task still starts: pull requests are opened one at a time, so more
 # branches than this would only grow old against main.
 MAX_WAITING_ALL = 4
+PUBLISH_WAIT_MAX = 32   # scan 8: the longest wait, in passes, before a task that could not be published is tried again
 RETRY_BUSY_MAX = 6      # scan 7: how often a fix retry that met a busy lock is asked for again (2, 4 ... 64 passes apart)
 PLAN_AGAIN_PASSES = 10  # scan 11: passes after a call of `goal next` before the need for a plan is looked at again
 PLAN_AGAIN_MAX = 120    # the longest such wait, in passes
@@ -152,6 +153,7 @@ class _State:
         self.now = []
         self.idle = False
         self.planned = False  # G-0134: `goal next` was called in this run of the loop
+        self.unpushed = {}  # scan 8: a ready task that could not be published -> (the pass it is tried again, how often)
         self.busy = {}  # scan 7: a fix retry that met a busy lock -> (the pass it is asked for again, how often so far)
         self.passes = 0
         self.plan_passes = 0  # passes since that call
@@ -293,12 +295,40 @@ def _publish(ctx, st, every=False):
     if busy:
         st.note(ctx, f"Publish waits: pull request #{busy[0]} is open on {repo}. A ready task is published after it is merged or closed.")
         return
-    goal, task = pending[0]
     # the push still asks the goal_publish rule; it never merges or marks ready
-    if every:
-        gl.auto_publish(ctx, goal, only=task)
+    if not every:
+        gl.auto_publish(ctx, pending[0][0])
+        return
+    pick = _publish_pick(ctx, st, pending)
+    if pick is None:
+        return  # each ready task was tried a short while ago and is waited for
+    goal, task = pick
+    gl.auto_publish(ctx, goal, only=task)
+    if gl._published(ctx, goal, task):
+        st.unpushed.pop((goal, task), None)
     else:
-        gl.auto_publish(ctx, goal)
+        n = st.unpushed.get((goal, task), (0, 0))[1] + 1
+        st.unpushed[(goal, task)] = (st.passes + min(2 ** n, PUBLISH_WAIT_MAX), n)
+
+
+def _publish_pick(ctx, st, pending):
+    """Scan 8 (Q-0374): which ready task `loop all` publishes next. It was the first by goal and task id, tried again in
+    every pass, so a push that kept failing was run and logged each minute and every other ready task waited behind
+    it. As a merge queue: the goals are taken in the order their first ready task entered review (the oldest first),
+    a task that could not be published waits a number of passes that doubles before it is tried again, and meanwhile
+    the next goal has its turn. Within a goal the order stays: its tasks are stacked, so the first goes first."""
+    first = {}
+    for goal, task in pending:
+        first.setdefault(goal, task)
+    try:
+        age = gl._review_order(ctx)
+    except UmwayiError:
+        age = {}
+    for goal in sorted(first, key=lambda g: (age.get((g, first[g]), 1 << 60), g)):
+        wait = st.unpushed.get((goal, first[goal]))
+        if wait is None or st.passes >= wait[0]:
+            return goal, first[goal]
+    return None
 
 
 def _goal_mode_waits(ctx, st):

@@ -302,6 +302,48 @@ class BrokenPullRequestTests(WaitingCase):
             self.assertIsNone(goalci.start_block(None))
 
 
+class PublishOrderTests(ta.AllCase):
+    """Scan 8 (Q-0374): the first ready task by id was tried in every pass, and every other waited behind it."""
+
+    def tried(self, passes, fails=()):
+        seen = []
+
+        def publish(ctx, goal, only=None):
+            seen.append((goal, only))
+            if (goal, only) not in fails:
+                self.published.append((goal, only))
+                self.open_prs = [len(self.published)]
+
+        self.fake_publish = publish  # the fixture's stand-in for `goal.auto_publish`
+        self.assertEqual(self.loop_all(passes=passes), 0, self.err)
+        return seen
+
+    def test_the_goal_whose_task_entered_review_first_is_published_first(self):
+        first, second = self.g_ready(1), self.g_ready(1)
+        self.to_review(second, "T-01")
+        self.to_review(first, "T-01")
+        self.assertEqual(self.tried(1), [(second, "T-01")])
+
+    def test_a_task_that_cannot_be_published_waits_and_the_next_goal_has_its_turn(self):
+        first, second = self.g_ready(1), self.g_ready(1)
+        self.to_review(first, "T-01")
+        self.to_review(second, "T-01")
+        seen = self.tried(2, fails={(first, "T-01")})
+        self.assertEqual(seen, [(first, "T-01"), (second, "T-01")])
+
+    def test_a_task_that_keeps_failing_is_tried_after_waits_that_double(self):
+        first = self.g_ready(1)
+        self.to_review(first, "T-01")
+        seen = self.tried(8, fails={(first, "T-01")})
+        self.assertEqual(len(seen), 3)  # passes 1, 3 and 7
+
+    def test_within_a_goal_the_first_task_goes_first(self):
+        goal = self.g_ready(2)
+        self.to_review(goal, "T-01")
+        self.to_review(goal, "T-02")
+        self.assertEqual(self.tried(1), [(goal, "T-01")])
+
+
 class UnreadableViewTests(WaitingCase):
     def test_a_logbook_view_that_cannot_be_read_at_the_start_gate_starts_no_task(self):
         goal = self.g_ready(2)
