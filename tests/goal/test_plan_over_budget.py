@@ -1,0 +1,98 @@
+"""G-0186: a planning run that prints a valid plan but spends more than its plan
+budget keeps the plan in the goal folder, and the refusal line and the goal
+record say the cost and the budget in UU."""
+
+import json
+import unittest
+
+from tests.goal import cmdsupport as cs
+from umwayi import goalstate as gs
+from umwayi import logbook
+from umwayi import taskqueue
+
+PLAN_BUDGET = 20
+OVER_SPEND = 23
+
+
+def refused_line(goal, cost=OVER_SPEND, budget=PLAN_BUDGET):
+    return (f"No: the plan of goal {goal} was refused "
+            f"(budget: spent {cost} UU of {budget} UU plan budget). "
+            f"The goal stays without packets; start a new goal.")
+
+
+class PlanOverBudgetTests(cs.CmdCase):
+    def over_start(self, steps, spend=OVER_SPEND, budget=PLAN_BUDGET):
+        del self.err[:]
+        code = self.call("start", cs.GOAL_TEXT, "claude-guide", budget,
+                         scripts=[{"steps": steps, "spend": spend}])
+        self.assertEqual(code, 2, self.err)
+        return gs.list_goals(self.root)[-1]
+
+    def entry(self, goal):
+        return [e for e in logbook.read_checked(self.root)
+                if e.source == gs.SOURCE and e.added.startswith(f"Goal {goal} plan refused")][-1]
+
+    def test_over_budget_valid_plan_is_refused_as_budget_with_cost(self):
+        goal = self.over_start([cs.plan_line(tasks=2)])
+        g = gs.read_goal(self.root, goal)
+        self.assertEqual(g["refused"], "budget")
+        self.assertEqual(self.err, [refused_line(goal)])
+        self.assertIn(str(OVER_SPEND), self.err[0])
+        self.assertIn(str(PLAN_BUDGET), self.err[0])
+        self.assertIn("UU", self.err[0])
+
+    def test_over_budget_valid_plan_keeps_tasks_without_plan_json_or_row(self):
+        goal = self.over_start([cs.plan_line(tasks=2)])
+        goal_dir = gs.goal_dir(self.root, goal)
+        self.assertFalse((goal_dir / "plan.json").exists())
+        kept = goal_dir / gs.KEPT_PLAN_REL
+        self.assertTrue(kept.exists())
+        raw = json.loads(kept.read_text(encoding="utf-8"))
+        self.assertEqual(len(raw["tasks"]), 2)
+        self.assertTrue(all("goal" in t and "checks" in t for t in raw["tasks"]))
+        if (self.root / "queue.md").exists():
+            rows = [r for r in taskqueue.list_rows(self.root) if r.status == "open"]
+            self.assertEqual(rows, [])
+
+    def test_over_budget_logbook_entry_names_cost_and_budget(self):
+        goal = self.over_start([cs.plan_line(tasks=1)])
+        e = self.entry(goal)
+        self.assertIn("budget", e.added)
+        self.assertIn(str(OVER_SPEND), e.checked)
+        self.assertIn(str(PLAN_BUDGET), e.checked)
+        self.assertEqual(gs.view(self.root)[goal].refused, "budget")
+
+    def test_over_budget_status_line_names_cost_and_budget(self):
+        goal = self.over_start([cs.plan_line(tasks=1)])
+        del self.out[:]
+        self.assertEqual(self.call("status", goal), 0)
+        line = next(l for l in self.out if "plan was refused" in l)
+        self.assertIn("budget", line)
+        self.assertIn(str(OVER_SPEND), line)
+        self.assertIn(str(PLAN_BUDGET), line)
+        self.assertIn("UU", line)
+
+    def test_over_budget_without_valid_plan_keeps_no_file(self):
+        goal = self.over_start([{"print": "hello"}])
+        g = gs.read_goal(self.root, goal)
+        self.assertEqual(g["refused"], "budget")
+        self.assertEqual(self.err, [refused_line(goal)])
+        goal_dir = gs.goal_dir(self.root, goal)
+        self.assertFalse((goal_dir / "plan.json").exists())
+        self.assertFalse((goal_dir / gs.KEPT_PLAN_REL).exists())
+
+    def test_unclear_refusal_is_unchanged_and_keeps_no_file(self):
+        del self.err[:]
+        code = self.call("start", cs.GOAL_TEXT, "claude-guide", PLAN_BUDGET,
+                         scripts=[{"steps": [{"print": "hello"}], "spend": 5}])
+        self.assertEqual(code, 2, self.err)
+        goal = gs.list_goals(self.root)[-1]
+        self.assertEqual(self.err, [f"No: the plan of goal {goal} was refused (unclear). "
+                                    f"The goal stays without packets; start a new goal."])
+        goal_dir = gs.goal_dir(self.root, goal)
+        self.assertFalse((goal_dir / "plan.json").exists())
+        self.assertFalse((goal_dir / gs.KEPT_PLAN_REL).exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

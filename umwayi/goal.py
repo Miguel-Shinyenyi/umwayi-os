@@ -1079,7 +1079,15 @@ def _refused_words(g, ctx=None):
     """`unclear`, or for a refused context entry `context: task 1, entry 2, private` (W55b), or for a protected path
     `protected: task 1, docs-parts/` (the protected list's own entry): never the plan's own path. With `ctx`, a `private`
     refusal in a root whose `umwayi.json` cannot be read says so. For `builder`, the last Ask me first of the guide run
-    when it had one (G-0095): `builder: last Ask me first: action type tool_bash, command word git`."""
+    when it had one (G-0095): `builder: last Ask me first: action type tool_bash, command word git`. For `budget`, the
+    cost and the plan budget in UU: `budget: spent 23 UU of 20 UU plan budget`."""
+    if g.get("refused") == "budget":
+        spent = g.get(gs.PLAN_SPENT_KEY)
+        budget = g.get("plan_budget_uu")
+        if isinstance(spent, int) and not isinstance(spent, bool) and isinstance(budget, int) \
+                and not isinstance(budget, bool):
+            return f"budget: spent {spent} UU of {budget} UU plan budget"
+        return "budget"
     a = g.get(gs.REFUSED_ASK_KEY)
     if a:
         return f"{g['refused']}: {gs.refused_ask_words(a)}"

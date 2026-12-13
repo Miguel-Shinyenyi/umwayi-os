@@ -3784,7 +3784,8 @@ class _PlanRun(_Run):
             with self.locked():
                 gs.refuse_plan(self.root, self.goal, agent, word, when=e.when(), now=e.now(), plan_spent_uu=res.spent_uu,
                                context=getattr(self, "refused_context", None),
-                               protected=getattr(self, "refused_protected", None), ask=getattr(self, "refused_ask", None))
+                               protected=getattr(self, "refused_protected", None), ask=getattr(self, "refused_ask", None),
+                               kept=getattr(self, "packets", None) if word == "budget" else None)
             if word != "readonly":  # W55a: a refused plan removes its worktree; a changed one stays as evidence
                 self.drop_plan_worktree()
             raise _Done(Outcome(2, "plan", "", word))
@@ -3798,6 +3799,22 @@ class _PlanRun(_Run):
                 self.events().append("worktree", {"action": "removed", "base": self.base[:8]})
         except (UmwayiError, ValueError):
             pass
+
+    def _kept_plan(self, res, nonce):
+        """The valid plan to keep when the run went over budget, or None. A plan that is missing, unreadable or
+        refused by any check is not kept: only a valid plan is."""
+        try:
+            text = res.reader.tagged_text()
+        except (AttributeError, ValueError):
+            return None
+        parsed = gp.parse_result_line(text, "UMWAYI-PLAN", nonce, gp.MAX_PLAN_BYTES)
+        if not parsed.ok:
+            return None
+        try:
+            return gp.parse_plan(parsed.raw, file_size=self.file_size, is_private=self.is_private,
+                                 kind=self.path_kind if repo_map(str(self.worktree)) else None)
+        except gp.PlanError:
+            return None
 
     def plan_word(self, res, nonce):
         """None, or the fixed word that refuses the plan (W9.R5.2, W9.R5.3). Stops end the run in place."""
@@ -3817,6 +3834,9 @@ class _PlanRun(_Run):
         if GIT.status(self.root, self.worktree) or GIT.head(self.root, self.worktree) != self.base:
             return "readonly"
         if res.over:
+            kept = self._kept_plan(res, nonce)
+            if kept is not None:
+                self.packets = kept
             return "budget"
         if res.code != 0:
             b = block_since(self.root, run_mark(self.guide_mark, getattr(self, "my_runs", ())), only="Ask me first")  # G-0095: a later No does not replace it
