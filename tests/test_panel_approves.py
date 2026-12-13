@@ -109,6 +109,29 @@ class PlanStepTests(Case):
         self.assertEqual((len(got), got[0]["match"]), (1, True))
         self.assertEqual(shadow.settle(self.root, self.shadow), 0)  # once
 
+    def test_the_settled_row_in_the_file_still_names_both_judges_their_votes_and_the_round(self):
+        """Pull request 385 made `shadow.settle` copy the round, the votes, the judges and the builder onto the settled
+        row, and no test ran `settle` and read that row: with the copy taken out, every test still passed (a judge said
+        so, and it was checked by hand, 2026-12-13). This one runs the real `settle` and reads the file."""
+        goal = self.g_start()
+        self.answers = {"muse-code": "reject"}  # a split vote: the plan waits for the owner, and both votes are kept
+        self.assertNotEqual(self.vote(goal, auto=False), "approved")
+        pending = shadow.read_rows(self.shadow)[-1]
+        self.assertEqual((pending["id"], pending["match"]), (f"plan:{goal}", None))
+        self.assertEqual(len(pending["votes"]), 2)
+        self.assertEqual(self.g_approve(goal), 0, self.err)  # the owner approves
+        self.assertEqual(shadow.settle(self.root, self.shadow), 1)
+        settled = shadow.read_rows(self.shadow)[-1]
+        self.assertEqual((settled["id"], settled["owner_merged"]), (f"plan:{goal}", True))
+        self.assertIsNotNone(settled["match"])
+        self.assertEqual(settled["votes"], pending["votes"])
+        self.assertEqual({v["verdict"] for v in settled["votes"]}, {"accept", "reject"})
+        self.assertEqual(settled["round"], pending["round"])
+        for name in ("judges", "builder", "same_helper", "seed"):
+            if name in pending:
+                self.assertEqual(settled[name], pending[name], name)
+        self.assertEqual(sorted(v["agent"] for v in settled["votes"]), ["muse-code", "opencode"])  # who said what
+
     def test_the_panel_approves_only_with_two_accepts_twenty_matching_rows_and_the_rule(self):
         self.g_approved()  # what the owner chose last: its roles and budget are used again
         goal = self.g_start()

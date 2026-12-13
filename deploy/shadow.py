@@ -288,9 +288,9 @@ def judge(root: str, number: int, builder: str, names, file=RESULTS, seed=None, 
         conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
                       "chain_whole": True}
         result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles)
-    row = dict(panel.shadow_row(number, panel.classify(facts["paths"]), result, facts["merged"]),
-               word=word, round=round_n, seed=seed, builder=roles.builder, judges=list(roles.judges), same_helper=roles.same_helper,
-               votes=panel.votes_of(roles, first, second))
+    row = dict(panel.shadow_row(number, panel.classify(facts["paths"]), result, facts["merged"], roles=roles,
+                                   first=first, second=second, round_n=round_n),
+               word=word, seed=seed)
     with open(file, "a", encoding="utf-8") as f:
         f.write(json.dumps(row, sort_keys=True) + "\n")
     log_vote(root, f"pull request #{number}", roles, first, second, round_n, result)
@@ -361,7 +361,11 @@ def settle(root, file=RESULTS) -> int:
             continue
         if yes is None:
             continue
-        append_row(file, panel.vote_row(parts[0], parts[1], parts[2] if len(parts) > 2 else None, r["panel"], yes))
+        settled = panel.vote_row(parts[0], parts[1], parts[2] if len(parts) > 2 else None, r["panel"], yes)
+        for name in ("round", "votes", "judges", "builder", "same_helper", "word", "seed"):
+            if name in r:
+                settled[name] = r[name]
+        append_row(file, settled)
         done += 1
     return done
 
