@@ -181,52 +181,9 @@ Locks here work as readers and writers do in an operating system. Whoever only n
 
 Tests: `tests/goal/test_two_builds.py`, `tests/test_run_lock_shared.py`.
 
-### Waits the loop no longer hands to the owner (2026-12-13)
+### What changed on 2026-12-13
 
-The owner, 2026-12-13, after the run of that day stopped itself: copy how proven systems already solve a problem. A scan found sixteen home-made mechanisms (queue rows Q-0368 to Q-0383). Each line names the row, what changed and the design it copies.
-
-- **The holder runs first.** A task that was answered, has work on its branch and has an open pull request gets a fix try before anything that waits for its pull request (`_holds_pull_request`). The holder of a lock runs before its waiters.
-- **A broken pull request holds its own goal (Q-0383).** Under `loop all` a pull request that conflicts or has a failed CI run holds back the tasks of its goal only (`goalci.start_block_of`). A merge queue takes a failing entry out of the way.
-- **A task over its budget is said (Q-0368).** Its goal counts no queued task, so planning goes on, and the owner's list names it (`_over_budget`). A job a scheduler cannot place keeps a visible reason.
-- **No start on a stale main (Q-0369, Q-0371).** When a run held the lock, main could not be updated and is behind origin, the task stays queued for this pass. Before, the start was refused as stale and the task needed the owner.
-- **The update of main gets its turn (Q-0371).** The loop then says it waits (`goalrun.want_run`, the file `.umwayi/goal.run.want`). While that is fresh, 90 seconds, no new task run takes the run lock. A readers and writers lock that prefers the writer.
-- **Worktrees are given back under pressure (Q-0370).** When the cap of eight is met, the clean trees of failed, stopped and needs owner tasks, at their branch tip, and the clean plan trees of stopped goals are removed without force (`goalrun.reclaim_worktrees`). The branches stay. A kubelet collects what is unused when the disk is under pressure.
-- **A fix retry comes back after a busy lock (Q-0373).** It is asked for again after 2, 4, 8 passes, at most six times, and the loop does not end on the task meanwhile. A restart with a growing delay.
-- **Publishing takes the oldest first (Q-0374).** `loop all` publishes the goal whose task entered review first. A task that could not be published waits a number of passes that doubles, and the next goal has its turn.
-- **A short, uneven wait after a busy lock (Q-0375).** 2 to 8 seconds, by the process id, so loops that met once do not meet again every minute.
-- **One logbook read for the published checks (Q-0376).** `goal._published_set`. Nothing is kept between calls.
-- **The need for a plan is looked at again (Q-0377).** Without lanes `goal next` was called once in a loop run. It is called again after 10 passes, doubling with each call that left no plan.
-- **A helper that lost the run lock is started again (Q-0381).** Up to three times, 20 seconds apart, as after a budget race.
-- **A busy logbook lock is passed over (Q-0372).** A watcher stops its helper only after five busy checks in a row (`logbook.WritableWatch`). A changed logbook stops it at once, as before.
-- **A queue change is journaled (Q-0379).** The intent is written first (`.umwayi/queue.intent`) and removed last. A change that was cut is kept when the logbook holds its entry and undone when not (`taskqueue.recover`). A write ahead log.
-
-### The guide's check runs beside the tester (2026-12-13)
-
-The owner decided this on 2026-12-13. Before, the guide's check started after the tester ended and read the tester's verdicts and evidence. Now the two run at the same time in the task's worktree (`_Run.review_side_by_side` in `umwayi/goalrun.py`). A commit queue runs its checks beside the review for the same reason.
-
-- **What changed for the check.** Beside the tester, its prompt lists the acceptance checks without the tester's verdicts or evidence. The guide judges the result against the packet by itself.
-- **The final look.** When the guide accepted and the tester passed, the guide is asked once more, with the tester's verdicts and evidence (the owner, 2026-12-13). That answer is the one that counts and the only one recorded. A reject or an unclear answer given beside the tester stands, with no final look.
-- **The budget is shared.** Two runs at once must not each be capped at all the task has left. The tester's cap is a half of it and the check's a quarter, and a quarter or more stays for the final look. With less than 4 units left the old order runs, where the one check reads the tester's evidence.
-- **What did not change.** The task is in review only when the tester passed every check and the guide accepted. A tester result that ends the task comes first. The check is then stopped and its answer is not used. The record moves once. The verdict events are written in the old order.
-- **How.** The check's start steps run in the main thread, right after the tester has started, because a logbook write runs in the main thread only. A second thread only watches the check's process. Both helpers are readers of the worktree's lock (`UMWAYI_WORK_READER=1`, set by the supervisor); a builder still takes that lock alone.
-- **When it is not used.** The tester and the guide are one helper. A fix try. A check that would have to be started again (a budget race, a lost run lock, a usage pause): it runs after the tester, the old way. `UMWAYI_REVIEW_BESIDE=0` turns it off.
-
-### More than one open pull request (Q-0355, 2026-12-13)
-
-The rule of 2026-12-08 was one pull request of umwayi at a time. A pull request the panel would not merge then held every goal. The owner asked for more on 2026-12-13. A merge queue holds several entries, each against main, and an entry that fails holds back only itself.
-
-- **The setting.** `"open_pull_requests": N` in `umwayi.json`, 1 to 4. Without it the number is 1 and nothing changes.
-- **One for a goal.** A goal with an open pull request publishes no second one: its tasks are stacked, the first goes first. A pull request whose head names no goal counts for every goal (`goalpr.slot`, `goalpr.goal_of_head`).
-- **Publishing.** `goal publish`, `goal sync` and the loop's publish step open a pull request for another goal while fewer than N are open.
-- **The repair steps take turns.** The conflict step, the CI step and the ready step look at one pull request in a pass. With several open, each pass takes the next one by number (`goalci.one_of`). A start is held back by the first pull request that conflicts or has a failed run, and under `loop all` only for its goal.
-
-### A file the rules refuse the builder (Q-0399 to Q-0401, 2026-12-13)
-
-- **Why.** G-0180 T-01 asked for a new file under `tools/`, where the owner's rules refuse every builder write. Four builder runs and three fix tries spent 431 units on a task that could not pass. `umwayi/goalrefuse.py` asks the rules, before any spend, what the gate would answer for a write of each file of a task. It reads only the answer and changes no rule.
-- **At the plan.** A task with a file that every platform's builder is refused makes the plan `ruled`. The guide is told why at its next plan for the same text.
-- **Before and after a builder.** If the rules refuse this goal's builder a file of the task, no builder starts and the task waits for the owner (`needs owner`, `ask`) with the rule's id. A builder that was refused a write and left a file of the task unmade waits for the owner too, though it made other commits. The loop starts no fix try for such a task.
-- **A passed fix try beside another pull request.** Its publish waits for another open pull request only past the open limit.
-- **A fixed day handed to a child (Q-0222).** `python3 -m tools.fixed_date_tests` lists each test that starts a child process of umwayi and hands it a fixed last day (`expires`, `until`). Exit 0 nothing found, 1 one line for each place, 2 a file it cannot parse. It runs nothing, its docstring says what it cannot see, and it is not a CI gate: on 2026-12-13 it lists 18 places in 6 test files.
+Moved to [the goal loop on 2026-12-13](goal-loop-2026-12-13.md), because this page was at its line cap: the waits the loop no longer hands to the owner, the guide's check beside the tester, more than one open pull request (`"open_pull_requests": N` in `umwayi.json`), and a file the rules refuse the builder.
 
 ### A pull request with no publish record (G-0136)
 
