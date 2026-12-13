@@ -1956,12 +1956,18 @@ class _Run:
         if not gp.roles_ok(self.g["guide"], self.g["builder"], self.g["tester"]):
             raise _Done(Outcome(2, self.t["state"], "", "roles"))
 
-    def step_lock(self):  # 6, the run lock: probed, never held (the child holds it for its own run)
-        # G-0256 (L-01): probed as the child will take it, shared: another goal run's helper does not make it busy
+    def step_lock(self):  # 6, the run lock: taken as a reader and kept until the child has ended
+        # G-0256 (L-01): taken as the child will take it, shared: another goal run's helper does not make it busy.
+        # Q-0381 (2026-12-13): it was probed and let go, and the child took it a moment later, so a job or a chat
+        # could take it in between and the child ended with exit 3. The child is a reader too, so the supervisor
+        # keeps its own hold until that child has ended (`release_run_lock`): nothing can come in between. The hold
+        # of a lock is passed on this way wherever two holders may share it.
         for i in range(BUSY_TRIES):
             try:
-                with runlock.held(self.root, shared=True):
-                    return
+                cm = runlock.held(self.root, shared=True)
+                cm.__enter__()
+                self.__dict__.setdefault("_run_locks", {})[getattr(self, "_role_now", None)] = cm
+                return
             except runlock.RunLockBusy:
                 if i + 1 < BUSY_TRIES:
                     # Q-0369: the wait doubles (60, 120, 240, 480 s), as a restart backoff. Five tries a minute apart gave
@@ -2055,10 +2061,23 @@ class _Run:
 
     def start_role(self, role, prompt):
         """Steps 1 to 8, then the child and its watch. Returns a RoleResult. Raises _Done when the run ends here."""
-        return self.run_child(role, *self.prepare_role(role, prompt))
+        try:
+            return self.run_child(role, *self.prepare_role(role, prompt))
+        finally:
+            self.release_run_lock(role)
+
+    def release_run_lock(self, role):
+        """Let go of the run lock that `step_lock` took for this role's child. Safe to call when none is held."""
+        cm = self.__dict__.get("_run_locks", {}).pop(role, None)
+        if cm is not None:
+            try:
+                cm.__exit__(None, None, None)
+            except OSError:
+                pass
 
     def prepare_role(self, role, prompt):
         """Steps 1 to 8 of a start. Returns what `run_child` takes after the role."""
+        self._role_now = role
         agent = self.agent_of(role)
         self.step_kill()
         self.step_state(role)
@@ -2341,7 +2360,7 @@ class _Run:
         counts, lines_seen = (0, 0, 0), 0
         why = None
         w = None
-        log_watch = logbook.WritableWatch()
+        log_watch = logbook.WritableWatch(clock=e.mono)
         try:
             w = self.events()
             while True:
@@ -2766,6 +2785,7 @@ class _Run:
         finally:
             self._side_by_side = False
             self._side_thread = None
+            self.release_run_lock("check")
         for end in (first, None if first is not None else box.get("end")):
             if isinstance(end, _Pending):
                 getattr(self, end.name)(*end.args_, **end.kw)  # the end step, now done: it moves the record and raises _Done

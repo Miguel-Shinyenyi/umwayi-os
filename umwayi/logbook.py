@@ -951,12 +951,38 @@ class WritableWatch:
     logbook. A busy lock clears by itself, so it is passed over, up to BUSY_CHECKS checks in a row. Every other
     finding (a changed logbook, a broken record, a date out of order) stops the helper at once, as before."""
 
-    def __init__(self, limit: int = BUSY_CHECKS):
-        self.limit, self.busy = limit, 0
+    FULL_CHECK_S = 10.0
+
+    def __init__(self, limit: int = BUSY_CHECKS, clock=time.monotonic):
+        self.limit, self.busy, self.clock = limit, 0, clock
+        self.seen, self.at = None, 0.0
+
+    @staticmethod
+    def mark(root: Path):
+        """What says the logbook files are the ones last checked: for each of the logbook and its hash record, the
+        file's number, size and time of change. None when one is missing or a write is in hand (then nothing is
+        passed over). Q-0372: the check ran every second for every helper and read the whole logbook under its lock
+        each time. As git's index does for a work tree: a file whose number, size and time did not change was not
+        written, so it is not read again. A full check still runs every FULL_CHECK_S seconds (so a logbook that can no
+        longer be written, with nothing changed, is found within that time), and at once when any of the three changed, which every append and every edit by hand does."""
+        state = Path(root) / STATE_DIR
+        try:
+            if os.path.lexists(state / PENDING_NAME):
+                return None
+            out = []
+            for path in (Path(root) / LOGBOOK_NAME, state / RECORD_NAME):
+                st = os.lstat(path)
+                out.append((st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns))
+            return tuple(out)
+        except OSError:
+            return None
 
     def check(self, root: Path, when: str) -> bool:
         """True when the logbook was checked and is writable; False when the lock was busy and that is passed over.
         Raises UmwayiError for anything else, and LogbookBusy once the lock was busy `limit` checks in a row."""
+        before = self.mark(root)
+        if before is not None and before == self.seen and self.clock() - self.at < self.FULL_CHECK_S:
+            return True
         try:
             check_writable(root, when)
         except LogbookBusy:
@@ -965,6 +991,8 @@ class WritableWatch:
                 raise
             return False
         self.busy = 0
+        after = self.mark(root)
+        self.seen, self.at = (after if after == before else None), self.clock()
         return True
 
 

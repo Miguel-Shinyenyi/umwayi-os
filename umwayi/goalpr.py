@@ -256,6 +256,9 @@ def open_numbers(repo: str):
     """The numbers of the open pull requests that hold umwayi-os's slot, sorted, or None when it cannot be told (no gh, an error, an
     answer that is not a list of numbers). One pull request of umwayi-os at a time, and one from outside beside it (owner, 2026-12-11):
     a pull request whose head branch does not start with `umwayi/` is outside and does not count. One with no readable head counts."""
+    kept = _MEMO.get(repo) if _MEMO is not None else None
+    if kept is not None:
+        return list(kept)
     gh = shutil.which("gh")
     if not gh or not os.path.isabs(gh):
         return None
@@ -266,7 +269,27 @@ def open_numbers(repo: str):
         return None
     if not isinstance(data, list) or not all(isinstance(d, dict) and isinstance(d.get("number"), int) for d in data):
         return None
-    return sorted(d["number"] for d in data if not _outside(d.get("headRefName")))
+    found = sorted(d["number"] for d in data if not _outside(d.get("headRefName")))
+    if _MEMO is not None:
+        _MEMO[repo] = tuple(found)
+    return found
+
+
+# Q-0376: one pass of the goal loop asked GitHub for the same list four or five times, in the steps that only read
+# (ready, the conflict step, the CI step, the start gate). Between `memo_start` and `memo_end` the first answer that
+# could be read is used again. The loop starts it only AFTER its publish step and ends it before a task runs, and no
+# publish path is inside it, so the answer that decides whether a pull request may be opened is always a fresh one.
+_MEMO = None
+
+
+def memo_start():
+    global _MEMO
+    _MEMO = {}
+
+
+def memo_end():
+    global _MEMO
+    _MEMO = None
 
 
 # Q-0355 (the owner, 2026-12-13): more than one pull request of umwayi may be open, one for a goal. A merge queue holds
@@ -313,6 +336,8 @@ def slot(root, repo: str, goal: str, own=(), busy=None):
     task's own pull request). With a limit of 1 any other open pull request holds it back, as before. With more, a pull
     request of the same goal does (its tasks are stacked, the first goes first), one whose head names no goal counts
     for every goal, and so does a full count."""
+    if busy is None:
+        memo_end()  # Q-0376: the answer that lets a pull request be opened is never one read earlier in the pass
     limit = open_limit(root)
     if limit <= 1:  # `busy`: the list the caller has read already, so GitHub is not asked twice
         busy = open_numbers(repo) if busy is None else busy

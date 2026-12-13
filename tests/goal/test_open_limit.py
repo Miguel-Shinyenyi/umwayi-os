@@ -163,5 +163,56 @@ class StartBlockTests(RootCase):
         self.assertIsNone(self.block({7: "conflicting", 9: "conflicting"}))
 
 
+class MemoTests(RootCase):
+    """Q-0376: the read-only steps of one pass use one answer of GitHub; a publish path never does."""
+
+    def counted(self):
+        calls = []
+
+        def gh(argv):
+            calls.append(argv)
+            return 0, json.dumps(rows((7, "umwayi/g-0002-t-01"))).encode()
+        return calls, mock.patch.object(goalpr, "_gh", gh), mock.patch.object(goalpr.shutil, "which", lambda n: "/usr/bin/gh")
+
+    def test_outside_a_pass_every_ask_goes_to_github(self):
+        calls, a, b = self.counted()
+        with a, b:
+            goalpr.open_numbers(REPO), goalpr.open_numbers(REPO)
+        self.assertEqual(len(calls), 2)
+
+    def test_between_start_and_end_the_first_answer_is_used_again_and_a_copy_is_given(self):
+        calls, a, b = self.counted()
+        self.addCleanup(goalpr.memo_end)
+        with a, b:
+            goalpr.memo_start()
+            first = goalpr.open_numbers(REPO)
+            first.append(99)
+            self.assertEqual(goalpr.open_numbers(REPO), [7])
+            goalpr.memo_end()
+            goalpr.open_numbers(REPO)
+        self.assertEqual(len(calls), 2)
+
+    def test_an_answer_that_could_not_be_read_is_not_kept(self):
+        self.addCleanup(goalpr.memo_end)
+        a, b = self.gh(None)
+        with a, b:
+            goalpr.memo_start()
+            self.assertIsNone(goalpr.open_numbers(REPO))
+        a, b = self.gh(rows((7, "umwayi/g-0002-t-01")))
+        with a, b:
+            self.assertEqual(goalpr.open_numbers(REPO), [7])
+
+    def test_the_slot_of_a_publish_ends_the_memo_and_reads_again(self):
+        self.limit(None)
+        calls, a, b = self.counted()
+        self.addCleanup(goalpr.memo_end)
+        with a, b:
+            goalpr.memo_start()
+            goalpr.open_numbers(REPO)
+            self.assertEqual(goalpr.slot(self.root, REPO, "G-0001"), (False, 7, "limit"))
+        self.assertEqual(len(calls), 2)
+        self.assertIsNone(goalpr._MEMO)
+
+
 if __name__ == "__main__":
     unittest.main()

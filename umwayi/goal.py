@@ -1693,6 +1693,7 @@ def _publish_checked(ctx, goal, task, repo, own_only):
     """`publish` after its usage checks."""
     from umwayi import goalpr, goalpush  # late: the other goal commands load nothing of the push
 
+    goalpr.memo_end()  # Q-0376: a publish never decides on a list that was read earlier in the pass
     shapes_ok = bool(goalpush._GOAL.fullmatch(goal) and goalpush._TASK.fullmatch(task))  # a bad shape is the push's usage error, no git
     own, own_state = None, None  # G-0056: a fixed task already has its pull request; its new tip goes there
     if shapes_ok and goalpr._origin_on_github(ctx.root, repo):  # one pull request at a time (owner, 2026-12-08): wait while any is open
@@ -1870,6 +1871,7 @@ def sync(ctx, repo):
     if _sync_merged(ctx, goalpr, repo):
         ctx.warn(f"{rules.ASK}: goal sync published nothing, because a merged answer could not be read. {SYNC_NEVER}")
         return ASK
+    goalpr.memo_end()  # Q-0376: as every publish, on a fresh list
     busy = goalpr.open_numbers(repo)
     if busy is None:
         ctx.warn(f"{rules.ASK}: the open pull requests of {repo} could not be read, so nothing was published. {SYNC_NEVER}")

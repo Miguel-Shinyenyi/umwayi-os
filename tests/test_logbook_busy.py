@@ -65,5 +65,64 @@ class WatchTests(unittest.TestCase):
                 logbook.check_writable(self.root, WHEN)
 
 
+class UnchangedTests(unittest.TestCase):
+    """Q-0372: a logbook whose files did not change since the last full check is not read again for 10 seconds."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        logbook.append(self.root, logbook.Entry(WHEN, "test", "a", "b", "c"))
+        self.calls = []
+        real = logbook.check_writable
+
+        def counted(root, when):
+            self.calls.append(when)
+            return real(root, when)
+        patch = mock.patch.object(logbook, "check_writable", counted)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_the_second_check_of_an_unchanged_logbook_reads_nothing(self):
+        w = logbook.WritableWatch()
+        self.assertTrue(w.check(self.root, WHEN))
+        self.assertTrue(w.check(self.root, WHEN))
+        self.assertTrue(w.check(self.root, WHEN))
+        self.assertEqual(len(self.calls), 1)
+
+    def test_an_append_is_checked_in_full_at_the_next_check(self):
+        w = logbook.WritableWatch()
+        w.check(self.root, WHEN)
+        logbook.append(self.root, logbook.Entry(WHEN, "test", "d", "e", "f"))
+        w.check(self.root, WHEN)
+        self.assertEqual(len(self.calls), 2)
+
+    def test_an_edit_by_hand_is_found_at_the_next_check(self):
+        w = logbook.WritableWatch()
+        w.check(self.root, WHEN)
+        path = self.root / logbook.LOGBOOK_NAME
+        path.write_text(path.read_text(encoding="utf-8").replace("a", "X", 1), encoding="utf-8")
+        with self.assertRaises(UmwayiError) as cm:
+            w.check(self.root, WHEN)
+        self.assertNotIsInstance(cm.exception, logbook.LogbookBusy)
+
+    def test_a_full_check_runs_again_after_its_time(self):
+        w = logbook.WritableWatch()
+        w.check(self.root, WHEN)
+        w.at -= w.FULL_CHECK_S + 1
+        w.check(self.root, WHEN)
+        self.assertEqual(len(self.calls), 2)
+
+    def test_a_write_in_hand_or_a_missing_file_is_never_passed_over(self):
+        w = logbook.WritableWatch()
+        w.check(self.root, WHEN)
+        pending = self.root / logbook.STATE_DIR / logbook.PENDING_NAME
+        pending.write_text("x", encoding="utf-8")
+        self.assertIsNone(w.mark(self.root))
+        pending.unlink()
+        (self.root / logbook.STATE_DIR / logbook.RECORD_NAME).unlink()
+        self.assertIsNone(w.mark(self.root))
+
+
 if __name__ == "__main__":
     unittest.main()

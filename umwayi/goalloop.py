@@ -1090,6 +1090,13 @@ def _plan_pass(ctx, goal, st):
 
 
 def _pass(ctx, goal, st):
+    try:
+        return _pass_steps(ctx, goal, st)
+    finally:
+        goalpr.memo_end()
+
+
+def _pass_steps(ctx, goal, st):
     """One pass. None to go on (st.idle says whether to wait first), or the exit code that ends the loop."""
     st.begin()
     halt = _halt(ctx, goal)
@@ -1108,6 +1115,7 @@ def _pass(ctx, goal, st):
     every = goal == ALL
     _adopt(ctx, st)
     _publish(ctx, st, every)
+    goalpr.memo_start()  # Q-0376: the steps from here to the start of a task only read the open pull requests
     if _conflict(ctx, st):  # a helper ran: the kill switch or a stop may have come meanwhile
         halt = _halt(ctx, goal)
         if halt:
@@ -1164,6 +1172,7 @@ def _pass(ctx, goal, st):
         st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task of "
                      f"{'that goal' if len(full) == 1 else 'those goals'} starts; another goal goes on.")
     picked_goal, task = pick
+    goalpr.memo_end()  # a task may run from here on, and it takes long
     taken = goalsync.take_main(ctx.root)
     st.note(ctx, f"Loop: before goal {picked_goal} task {task}, {taken.line}")
     if taken.busy and _main_is_behind(ctx):

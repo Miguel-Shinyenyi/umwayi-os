@@ -643,15 +643,27 @@ class StartRefusalTests(StartCase):
         # Q-0369: the wait doubles with each try, so a holder that takes a quarter of an hour is waited for
         self.assertEqual([line.split("Waiting ")[1].split(" s")[0] for line in waits], ["1", "2", "4", "8"])
 
-    def test_the_lock_is_probed_and_released_so_the_child_can_take_it(self):
+    def test_the_lock_is_kept_as_a_reader_so_the_child_takes_it_too_and_nobody_comes_between(self):
+        # Changed on 2026-12-13 (Q-0381). It was "probed and released so the child can take it", with a child that took
+        # it alone. The real child of a goal run takes it as a reader, and the supervisor now keeps its own hold until
+        # the child has ended, so a run that wants the lock alone is refused from the probe on, not only later.
         goal = self.approved(1)
+        seen = []
 
         def child_takes_the_lock(argv, cwd, environ):
-            with runlock.held(self.root):  # raises if the supervisor still held it
+            with runlock.held(self.root, shared=True):  # as `agent run` does under a goal supervisor
                 pass
+            try:
+                with runlock.held(self.root):
+                    seen.append("alone")
+            except runlock.RunLockBusy:
+                seen.append("busy")
             return self.children.spawn(argv, cwd, environ)
         self.make_env(self.good_scripts(), spawn=child_takes_the_lock)
         self.assertEqual(gr.run_task(self.env, goal, "T-01").exit, 0)
+        self.assertEqual(seen, ["busy", "busy", "busy"])
+        with runlock.held(self.root):  # and it is let go when the run has ended
+            pass
 
 
 class WorktreePreconditionTests(StartCase):
@@ -1536,7 +1548,8 @@ class FailedWriteTests(StartCase):
 
         def check(root, when):
             calls["n"] += 1
-            if calls["n"] > 8:
+            # 3, was 8 (Q-0372, 2026-12-13): an unchanged logbook is checked in full every 10 seconds, not every second
+            if calls["n"] > 3:
                 raise logbook.UmwayiError("locked")
             return real(root, when)
         goal, out, elapsed = self.run_failing(mock.patch.object(logbook, "check_writable", check))
