@@ -53,6 +53,7 @@ MAIN_GOAL_STATE = "main-goal-state.json"
 CLIPS_DIR = "story-videos"  # clips of the stories of pull requests, when the owner's switch is on (deploy/storyclip.py)
 MERGE_ASKED = "merge-asked.json"
 MERGE_WAITS = "merge-wait.json"  # pull request -> the head the panel accepted and the time its veto window ends  # pull request number -> the head the merge step refused it at (see `merge_judged`)
+LANE_ENV = "UMWAYI_LANE"  # umwayi/goalloop.py: "plan" or "build"; the driver of a project with `lanes` names it
 PANEL_LOOK_S = 120     # how often, during a slice, the driver looks whether the panel has something to do
 MAIN_GOAL_FILE = "main-goal.md"  # the owner's file in the root (deploy/maingoal.py); like a credit reading, it may wait uncommitted
 MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
@@ -388,12 +389,25 @@ class Driver:
         env.pop("UMWAYI_GUIDES", None)  # only the project's own list reaches the loop
         if getattr(self.p, "guides", ()):
             env["UMWAYI_GUIDES"] = ",".join(self.p.guides)  # umwayi/goalloop.py: the guides take turns
-        kids = [self._start(env) for _ in range(getattr(self.p, "loops", 1))]
-        codes, why, tick = [], None, 0
+        # The owner, 2026-12-13: with `lanes` the project's loops only build and one more loop only plans, side by side
+        # (umwayi/goalloop.py reads the lane). Without it no lane is named and each loop does both in turn, as before.
+        lanes = getattr(self.p, "lanes", False) is True
+        env.pop(LANE_ENV, None)
+        envs = [dict(env, **({LANE_ENV: "build"} if lanes else {})) for _ in range(getattr(self.p, "loops", 1))]
+        if lanes:
+            envs.append(dict(env, **{LANE_ENV: "plan"}))
+        kids = [self._start(e) for e in envs]
+        codes, why, tick, plan_asked = [], None, 0, False
         try:
             while any(k[0].poll() is None for k in kids):
                 self.sleep(1)
                 tick += 1
+                if lanes and not plan_asked and all(k[0].poll() is not None for k in kids[:-1]):
+                    plan_asked = True  # every build loop ended: the plan lane ends after the work in hand, and so the slice
+                    try:
+                        kids[-1][0].send_signal(signal.SIGUSR1)
+                    except (ProcessLookupError, PermissionError):
+                        pass
                 if why is None:
                     if self.stop_asked():
                         why = "stop_flag"
@@ -401,6 +415,11 @@ class Driver:
                         why = "slice_end"
                     elif tick % 60 == 0 and self.over_cap():
                         why = "daily_cap"
+                    elif lanes and tick % PANEL_LOOK_S == 0:
+                        if not self.review_going() and self.panel_work():
+                            self.out(f"Project {self.p.id}: the panel has something to do. It acts now, in the review "
+                                     "lane, while the loops go on.")
+                            self.review_beside()
                     elif tick % PANEL_LOOK_S == 0 and self.panel_work():
                         why = "panel_work"
                         self.out(f"Project {self.p.id}: the panel has something to do (a pull request whose checks ended, "
@@ -423,7 +442,7 @@ class Driver:
                         reader.join(5)
                         restarts += 1
                         self.out(f"Project {self.p.id}: main moved. The loop is started again ({restarts} of {MAX_RESTARTS}).")
-                        kids[i] = self._start(env)
+                        kids[i] = self._start(envs[i])
         finally:
             for proc, _tail, reader in kids:
                 if proc.poll() is None:
@@ -454,13 +473,44 @@ class Driver:
         self.ask_main_goal()
         self.log_helpers()
         before = rootstate.read(self.root, self.today())
+        shadow.BESIDE = getattr(self.p, "lanes", False) is True  # a judge of the review lane runs beside a build
         result = self.slice()
+        self.review_wait()  # the review lane of this slice ends before the steps after it: never two at once
         self.tell(before)
         self.make_clip()
         self.judge_new()
         self.merge_judged()
         self.vote_waiting()
         return result
+
+    # ---- the review lane
+
+    def review_going(self) -> bool:
+        lane = getattr(self, "_review", None)
+        return lane is not None and lane.is_alive()
+
+    def review_steps(self) -> None:
+        """What the panel does, in the order of the steps after a slice. An error changes nothing: it is said."""
+        try:
+            self.judge_new()
+            self.merge_judged()
+            self.vote_waiting()
+        except Exception:  # noqa: BLE001  the review lane never ends a slice
+            self.out(f"Project {self.p.id}: the review lane met an error. Nothing more was done in it.")
+
+    def review_beside(self) -> bool:
+        """Start the panel's steps in a thread of their own, so the loops go on. False when one is still going."""
+        if self.review_going():
+            return False
+        self._review = threading.Thread(target=self.review_steps, daemon=True)
+        self._review.start()
+        return True
+
+    def review_wait(self) -> None:
+        lane = getattr(self, "_review", None)
+        if lane is not None:
+            lane.join()  # each judge has its own timeout, so this ends
+            self._review = None
 
     def mark(self):
         """What a slice can change, as one value: the goals, each task's state, the plans that wait and the open task

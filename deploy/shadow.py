@@ -71,8 +71,23 @@ def judge_prompt(number: int, nonce: str, others=None, diff: str | None = None) 
     return "\n".join(lines)
 
 
+# The review lane (the owner, 2026-12-13): the driver of a project with `lanes` sets this, and a judge is then started
+# with a run id of its own. A helper with a run id takes the run lock shared and the lock of its own folder alone
+# (umwayi/agents.py, step 4), so a judge, who only reads, runs while a task is being built. Without it a judge needs the
+# run lock alone and is refused for as long as a build goes.
+BESIDE = False
+
+
+def judge_argv(root: str, agent: str, beside=None) -> list:
+    """The command of one judge run. Pure but for the fresh run id of a judge that runs beside a build."""
+    argv = [sys.executable, "-m", "umwayi", "--root", root, "agent", "run", agent, "-"]
+    if BESIDE if beside is None else beside:
+        argv += ["--run-id", secrets.token_hex(8)]
+    return argv
+
+
 def _agent_run(root: str, agent: str, prompt: str) -> str:
-    p = subprocess.run([sys.executable, "-m", "umwayi", "--root", root, "agent", "run", agent, "-"], input=prompt, text=True,
+    p = subprocess.run(judge_argv(root, agent), input=prompt, text=True,
                        capture_output=True, cwd=TOOL, timeout=JUDGE_TIMEOUT_S, check=False,
                        env={**os.environ, "PYTHONPATH": TOOL})
     from umwayi import muse  # a Muse run prints an event stream: its answer is inside the last event, not on a line

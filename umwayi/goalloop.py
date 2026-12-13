@@ -724,6 +724,19 @@ def _recorded_planner(ctx, goal):
     return None
 
 
+# The owner, 2026-12-13: planning, building and review are separate lanes that go side by side. The driver of a project
+# with `lanes` starts one loop that only plans and its other loops that only build, and names the lane here. With no lane
+# named (a loop started by hand, a project without `lanes`) one loop does both in turn, as before.
+LANE_ENV = "UMWAYI_LANE"
+PLAN_LANE, BUILD_LANE = "plan", "build"
+
+
+def lane(environ=None):
+    """The lane of this loop: PLAN_LANE, BUILD_LANE or None (any other value is None)."""
+    word = (os.environ if environ is None else environ).get(LANE_ENV) or ""
+    return word if word in (PLAN_LANE, BUILD_LANE) else None
+
+
 GUIDES_ENV = "UMWAYI_GUIDES"  # agent names with commas between them, from the project's `guides` (deploy/driver.py)
 
 
@@ -775,7 +788,8 @@ def _wants_plan(ctx, goal):
     gate, _waiting, unreadable = _gate_all(ctx)
     if (end and end[0] != OK) or (gate and (goal != ALL or unreadable)):
         return None
-    if _plan_waits(ctx) or _queued_count(ctx) >= MIN_QUEUED or not gr.run_free(ctx.root):
+    # The plan lane plans while a task is being built: a planning run holds the plan lock, not the run lock (G-0120).
+    if _plan_waits(ctx) or _queued_count(ctx) >= MIN_QUEUED or (lane() != PLAN_LANE and not gr.run_free(ctx.root)):
         return None
     return _recorded_planner(ctx, goal)
 
@@ -808,7 +822,7 @@ def _refused_to_retry(ctx):
 def _keep_ready(ctx, goal, st):
     """Step 9 (G-0134): call `goal next` once in a loop run, and never approve its plan. The lines of that command are
     held until it ends: a plan shows them all, a refusal shows one line only. No open task row says nothing."""
-    if st.planned:
+    if st.planned or lane() == BUILD_LANE:  # a build lane never plans: the plan lane of its project does
         return
     try:
         g = _wants_plan(ctx, goal)
@@ -896,6 +910,20 @@ def _held_back(ctx, st):
     return True
 
 
+def _plan_pass(ctx, goal, st):
+    """One pass of the plan lane: it keeps a plan ready and does nothing else. It starts no task, publishes nothing,
+    repairs nothing and records no merge: those are the build lane's. It asks for a plan in every pass in which the
+    queue is low and no plan waits (`_wants_plan`), also while a task is being built, then waits."""
+    st.note(ctx, "Loop: this is the plan lane. It keeps a plan ready and builds nothing.")
+    st.planned = False  # each pass may plan: `_wants_plan` says no while a plan waits or enough tasks are queued
+    try:
+        _keep_ready(ctx, goal, st)
+    except gs.GoalLockBusy:
+        st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
+    st.idle = True
+    return None
+
+
 def _pass(ctx, goal, st):
     """One pass. None to go on (st.idle says whether to wait first), or the exit code that ends the loop."""
     st.begin()
@@ -904,6 +932,8 @@ def _pass(ctx, goal, st):
         (ctx.say if halt[0] == OK else ctx.warn)(halt[1])
         return halt[0]
     gl._guard(ctx)
+    if lane() == PLAN_LANE:
+        return _plan_pass(ctx, goal, st)
     try:
         _observe(ctx)
     except gs.GoalLockBusy:
@@ -1064,7 +1094,8 @@ def _run_loop(ctx, goal, wait_s, max_passes, sleep):
             passes += 1
             pctx = dataclasses.replace(ctx, now=ctx.env().now())  # a fresh time for each pass
             code = _pass(pctx, goal, st)
-            if code is None and st.idle and _restart_due(pctx, st):
+            planning = lane() == PLAN_LANE  # the build lane takes a moved main and says what waits for the owner
+            if code is None and st.idle and not planning and _restart_due(pctx, st):
                 code = RESTART
             _flush()
             if code is not None:
@@ -1072,7 +1103,8 @@ def _run_loop(ctx, goal, wait_s, max_passes, sleep):
             if max_passes is not None and passes >= max_passes:
                 return OK
             if st.idle:
-                _say_waiting(pctx, st)
+                if not planning:
+                    _say_waiting(pctx, st)
                 code = _wait(pctx, goal, wait_s, sleep)
                 if code is not None:
                     return code

@@ -250,6 +250,87 @@ class ParallelTests(Case):
         self.assertEqual(len([line for line in self.out if "asked to end after the work in hand" in line]), 2)
 
 
+class LaneTests(Case):
+    """The owner, 2026-12-13: planning, building and review are separate lanes that go side by side."""
+
+    def lanes(self, loops=1, **kw):
+        return self.driver(dataclasses.replace(PROJECT, loops=loops, lanes=True), **kw)
+
+    def lane_words(self):
+        return [environ.get(driver.LANE_ENV) for _argv, environ in self.spawned]
+
+    def test_a_project_with_lanes_starts_its_build_loops_and_one_plan_loop_and_names_each_lane(self):
+        self.modes("exit 0", "exit 0", "exit 0")
+        r = self.lanes(loops=2).run()
+        self.assertEqual((r.exit, r.reason), (0, "loop_ended"), self.out)
+        self.assertEqual(self.lane_words(), ["build", "build", "plan"])
+
+    def test_a_project_without_lanes_names_no_lane_whatever_the_drivers_own_environment_says(self):
+        self.modes("exit 0")
+        self.driver(environ={driver.LANE_ENV: "plan"}).run()
+        self.assertEqual(self.lane_words(), [None])
+
+    @needs_usr1
+    def test_when_every_build_loop_ended_the_plan_lane_is_asked_to_end_and_the_slice_ends(self):
+        self.modes("exit 0", "drain")  # the build loop ends; the plan loop goes on until it is asked
+        r = self.lanes(slice_s=400).run()
+        self.assertEqual((r.exit, r.reason), (0, "loop_ended"), self.out)
+        self.assertEqual(len([line for line in self.out if "asked to end after the work in hand" in line]), 1)
+
+    @needs_usr1
+    def test_the_panel_acts_during_the_slice_and_the_loops_are_not_asked_to_end_for_it(self):
+        work, steps = [True], []
+        for drv, want in ((self.lanes(slice_s=400), "slice_end"), (self.driver(slice_s=400), "panel_work")):
+            self.spawned.clear()
+            work[:] = [True]
+            self.modes("drain", "drain")
+            with mock.patch.object(drv, "panel_work", lambda: bool(work and work.pop())), \
+                    mock.patch.object(drv, "judge_new", lambda: steps.append("judge")), \
+                    mock.patch.object(drv, "merge_judged", lambda: steps.append("merge")), \
+                    mock.patch.object(drv, "vote_waiting", lambda: steps.append("vote")):
+                r = drv.run()
+            self.assertEqual(r.reason, want, self.out)
+            self.assertFalse(drv.review_going())
+        # with lanes: once in the review lane and once after the slice; without: only after the slice
+        self.assertEqual(steps, ["judge", "merge", "vote"] * 3)
+        self.assertEqual(len([line for line in self.out if "in the review lane, while the loops go on" in line]), 1)
+
+    def test_a_second_review_never_starts_while_one_is_going_and_an_error_in_it_ends_nothing(self):
+        import threading
+        d, gate, calls = self.lanes(), threading.Event(), []
+
+        def slow():
+            calls.append("judge")
+            gate.wait(5)
+            raise RuntimeError("a judge broke")
+
+        with mock.patch.object(d, "judge_new", slow):
+            self.assertTrue(d.review_beside())
+            self.assertTrue(d.review_going())
+            self.assertFalse(d.review_beside())
+            gate.set()
+            d.review_wait()
+        self.assertEqual(calls, ["judge"])
+        self.assertFalse(d.review_going())
+        self.assertTrue(any("the review lane met an error" in line for line in self.out))
+
+    def test_a_judge_of_a_project_with_lanes_is_started_with_a_run_id_so_it_runs_beside_a_build(self):
+        from deploy import shadow as sh
+        plain = sh.judge_argv("/r", "a", beside=False)
+        self.assertEqual(plain[1:], ["-m", "umwayi", "--root", "/r", "agent", "run", "a", "-"])
+        beside = sh.judge_argv("/r", "a", beside=True)
+        self.assertEqual(beside[:-2], plain)
+        self.assertEqual(beside[-2], "--run-id")
+        self.assertRegex(beside[-1], r"^[0-9a-f]{16}$")
+        self.assertNotEqual(beside[-1], sh.judge_argv("/r", "a", beside=True)[-1])  # a fresh id for each run
+        self.addCleanup(setattr, sh, "BESIDE", sh.BESIDE)
+        for drv, want in ((self.lanes(), True), (self.driver(), False)):
+            self.modes("exit 0", "exit 0")
+            drv.run()
+            self.assertIs(sh.BESIDE, want)
+            self.assertEqual("--run-id" in sh.judge_argv("/r", "a"), want)
+
+
 class ShadowTests(Case):
     def setUp(self):
         super().setUp()
