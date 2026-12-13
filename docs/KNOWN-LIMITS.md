@@ -2759,6 +2759,10 @@ A plan refused as `builder` names the last Ask me first that `umwayi check` logg
 - A check logged by another session in the same root during the guide's run counts too.
 - A permission request (`acp_permission`) is not named, only a `tool_` action type.
 
+### 419. The guide is told sizes only for files the goal text names by full path
+
+The planning prompt lists the size of a file only when the owner's text writes its path from the top of the repo. A bare file name such as `goalrun.py`, a module name such as `umwayi.goalrun` or a folder gives no line. A file the guide picks on its own has no size in the prompt. The plan check still refuses a context over the limit.
+
 ## Old could not start rows (G-0096)
 
 ### 384. No test covers a refusal by agent run after the supervisor started it
