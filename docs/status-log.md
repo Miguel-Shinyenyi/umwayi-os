@@ -38,6 +38,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-13 | 386 | A draft pull request, or one whose workflow jobs were all skipped, counts as CI still running and never as green, so the panel judges and merges only after the tests ran. Pull request 385 was voted on as a draft. | `tests/test_panel.py` (the real `ci_running` and the facts of a draft), `tests/test_deploy_driver.py` (the lists); not yet seen on a real pull request. |
 | 2026-12-13 | 385 | Shadow rows now keep both judges with verdict codes line and round | python3 -m unittest tests.test_panel_votes |
 | 2026-12-13 | 384 | The panel is two to six agents of two or more helpers, set in the project's `panel` list alone. With one other helper, the second judge is another agent of the author's helper, never the author; the vote is marked `same_helper`. | `tests/test_panel.py` (new case for two helpers), `tests/test_deploy_projects.py`, `tests/test_deploy_driver.py`; no real vote of a two helper panel has run yet. |
+| 2026-12-13 | see the pull request | Document Mac only failures for wire proc tests and agents chat tests | |
 | 2026-12-13 | see the pull request | Document PR 366 changed test expectations in goals doc | |
 | 2026-12-13 | see the pull request | The goals doc says that a resumed builder inherits a dirty worktree on restart | |
 | 2026-12-12 | 383 | The repair lock is one repair lane per root that covers every goal of that root, now tested and documented | tests.test_repair_lock_scope, 3 passed |
