@@ -872,6 +872,10 @@
    "seconds": 19.5,
    "shard": 6
   },
+  "tests/test_deploy_cap_refusal.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/test_deploy_container.py": {
    "seconds": 19.5,
    "shard": 4
