@@ -56,6 +56,8 @@ MAX_FIX_STARTS = 3  # how often such a fix try is asked to start before it is le
 MERGE_ASKED = "merge-asked.json"
 MERGE_WAITS = "merge-wait.json"  # pull request -> the head the panel accepted and the time its veto window ends  # pull request number -> the head the merge step refused it at (see `merge_judged`)
 LANE_ENV = "UMWAYI_LANE"  # umwayi/goalloop.py: "plan" or "build"; the driver of a project with `lanes` names it
+MAX_PLAN_TRIES = 3  # how often one driver tries again to approve a plan both judges accepted and that still waits
+REVIEW_WAIT_S = 3600  # the longest the steps after a slice wait for the review lane of that slice
 PLAN_END_AFTER_S = 30  # the plan lane is not asked to end in its first seconds: it must have started up to be asked
 PANEL_LOOK_S = 120     # how often, during a slice, the driver looks whether the panel has something to do
 MAIN_GOAL_FILE = "main-goal.md"  # the owner's file in the root (deploy/maingoal.py); like a credit reading, it may wait uncommitted
@@ -376,8 +378,8 @@ class Driver:
             while proc.poll() is None and self.mono() < end:
                 self.sleep(1)
 
-    def _start(self, env):
-        proc = self.spawn(loop_argv(str(self.root)), env)
+    def _start(self, env, argv=None):
+        proc = self.spawn(argv or loop_argv(str(self.root)), env)
         tail = collections.deque(maxlen=KEPT_LINES)
         reader = threading.Thread(target=self._read, args=(proc, tail), daemon=True)
         reader.start()
@@ -430,9 +432,11 @@ class Driver:
                                  "after the work in hand and it starts.")
                     elif lanes and tick % PANEL_LOOK_S == 0:
                         if not self.review_going() and self.panel_work():
-                            self.out(f"Project {self.p.id}: the panel has something to do. It acts now, in the review "
-                                     "lane, while the loops go on.")
-                            self.review_beside()
+                            if self.review_beside(env):
+                                self.out(f"Project {self.p.id}: the panel has something to do. It acts now, in the review "
+                                         "lane, while the loops go on.")
+                            else:  # the review lane cannot be started: as without lanes, the loops end and the panel acts
+                                why = "panel_work"
                     elif tick % PANEL_LOOK_S == 0 and self.panel_work():
                         why = "panel_work"
                         self.out(f"Project {self.p.id}: the panel has something to do (a pull request whose checks ended, "
@@ -498,9 +502,22 @@ class Driver:
 
     # ---- the review lane
 
+    # The review lane is a process of its own, never a thread of this one (2026-12-13, the first run with lanes): the
+    # logbook sets signal handlers around each write, and Python allows that in the main thread of a program only. In a
+    # thread every write of the panel failed: two judges accepted the plan of G-0173, and neither the vote nor the
+    # approval could be written. Nothing said so.
+
+    def review_argv(self):
+        """The command of the review lane: this driver's `review` command for the same project, home and projects file.
+        None when the driver was not started from a projects file (a test, a caller of its own)."""
+        if not getattr(self, "projects_file", None):
+            return None
+        return [sys.executable, "-m", "deploy.driver", "review", self.p.id, "--home", str(self.home),
+                "--projects", str(self.projects_file)]
+
     def review_going(self) -> bool:
         lane = getattr(self, "_review", None)
-        return lane is not None and lane.is_alive()
+        return lane is not None and lane[0].poll() is None
 
     def review_steps(self) -> None:
         """What the panel does, in the order of the steps after a slice. An error changes nothing: it is said."""
@@ -511,18 +528,29 @@ class Driver:
         except Exception:  # noqa: BLE001  the review lane never ends a slice
             self.out(f"Project {self.p.id}: the review lane met an error. Nothing more was done in it.")
 
-    def review_beside(self) -> bool:
-        """Start the panel's steps in a thread of their own, so the loops go on. False when one is still going."""
-        if self.review_going():
+    def review_beside(self, env=None) -> bool:
+        """Start the panel's steps in a process of their own, so the loops go on. False when one is still going or
+        when it cannot be started."""
+        argv = self.review_argv()
+        if self.review_going() or argv is None:
             return False
-        self._review = threading.Thread(target=self.review_steps, daemon=True)
-        self._review.start()
+        self.review_wait()  # the reader of the one before
+        try:
+            self._review = self._start(dict(self.environ, PYTHONPATH=TOOL, PYTHONDONTWRITEBYTECODE="1") if env is None else env, argv)
+        except OSError:
+            self._review = None
+            return False
         return True
 
     def review_wait(self) -> None:
         lane = getattr(self, "_review", None)
         if lane is not None:
-            lane.join()  # each judge has its own timeout, so this ends
+            proc, _tail, reader = lane
+            try:
+                proc.wait(timeout=REVIEW_WAIT_S)  # each judge has its own timeout, so this ends
+            except subprocess.TimeoutExpired:
+                self._end(proc)
+            reader.join(5)
             self._review = None
 
     def mark(self):
@@ -744,13 +772,23 @@ class Driver:
             kw = dict(shadow_file=file, auto=auto, out=self.out, environ=self.environ, needed=self.p.panel_after)
             if self.post is not None:
                 kw["post"] = self.post
+            rows = {r.get("id"): r for r in shadow.read_rows(file)}
             for goal in sorted(state.plans or (), reverse=True):  # the newest plan first: an old plan that waits is rarely the one to build
                 guide = gs.read_goal(self.root, goal).get("guide")
-                if done >= MAX_JUDGED or f"plan:{goal}" in voted or not self.seated(guide):
-                    continue
                 more = {"builders": tuple(self.p.builders)} if getattr(self.p, "builders", ()) else {}
                 if getattr(self.p, "testers", ()):
                     more["testers"] = tuple(self.p.testers)
+                # Both judges accepted this plan before and it still waits (2026-12-13: the approval of G-0173 could not
+                # be written): the approval is tried again with no new vote, a few times in the life of this driver.
+                row = rows.get(f"plan:{goal}") or {}
+                tried = self._plan_tries = getattr(self, "_plan_tries", {})
+                if (auto and row.get("panel") == shadow.panel.MERGE and row.get("match") is None
+                        and tried.get(goal, 0) < MAX_PLAN_TRIES and self.seated(guide)):
+                    tried[goal] = tried.get(goal, 0) + 1
+                    panelstep.approve_voted(str(self.root), goal, shadow_file=file, out=self.out, needed=self.p.panel_after, **more)
+                    continue
+                if done >= MAX_JUDGED or f"plan:{goal}" in voted or not self.seated(guide):
+                    continue
                 what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw, **more)
                 done += 1
                 if auto and what == "refuse":
@@ -1114,7 +1152,7 @@ class _Args(argparse.ArgumentParser):
 
 def main(argv=None, out=print, **kw) -> int:
     ap = _Args(prog="python3 -m deploy.driver", add_help=False)
-    ap.add_argument("command", choices=("run", "keep", "stop", "go"))
+    ap.add_argument("command", choices=("run", "keep", "stop", "go", "review"))
     ap.add_argument("project")
     ap.add_argument("--home")
     ap.add_argument("--slice-seconds", type=int, default=SLICE_S)
@@ -1157,6 +1195,11 @@ def main(argv=None, out=print, **kw) -> int:
             return 2
         return 0
     driver = Driver(project, home, a.slice_seconds, out, **kw)
+    driver.projects_file = a.projects
+    if a.command == "review":  # the review lane: the panel's steps once, in a program of their own (see `review_argv`)
+        shadow.BESIDE = getattr(project, "lanes", False) is True
+        driver.review_steps()
+        return 0
     if a.command == "keep":
         return driver.keep(a.pause_seconds).exit
     return (driver.run() if a.slices == 1 else driver.run_many(a.slices)).exit

@@ -256,6 +256,16 @@ class LaneTests(Case):
     def lanes(self, loops=1, **kw):
         return self.driver(dataclasses.replace(PROJECT, loops=loops, lanes=True), **kw)
 
+    def spawn_in_order(self, argv, environ):
+        """Start one stand-in and wait until it has taken its line of the script, so the next one takes the next line."""
+        before = self.script.read_text(encoding="utf-8")
+        p = self.spawn(argv, environ)
+        for _ in range(500):
+            if self.script.read_text(encoding="utf-8") != before or p.poll() is not None:
+                break
+            time.sleep(0.01)
+        return p
+
     def lane_words(self):
         return [environ.get(driver.LANE_ENV) for _argv, environ in self.spawned]
 
@@ -273,18 +283,22 @@ class LaneTests(Case):
     @needs_usr1
     def test_when_every_build_loop_ended_the_plan_lane_is_asked_to_end_and_the_slice_ends(self):
         self.modes("exit 0", "drain")  # the build loop ends; the plan loop goes on until it is asked
-        r = self.lanes(slice_s=400).run()
+        d = self.lanes(slice_s=400)
+        d.spawn = self.spawn_in_order  # two stand-ins that start at once may take each other's line
+        r = d.run()
         self.assertEqual((r.exit, r.reason), (0, "loop_ended"), self.out)
         self.assertEqual(len([line for line in self.out if "Loop: asked to end after the work in hand" in line]), 1)
         self.assertEqual(len([line for line in self.out if "every build loop ended" in line]), 1)
 
     @needs_usr1
-    def test_the_panel_acts_during_the_slice_and_the_loops_are_not_asked_to_end_for_it(self):
-        work, steps = [True], []
-        for drv, want in ((self.lanes(slice_s=400), "slice_end"), (self.driver(slice_s=400), "panel_work")):
+    def test_the_panel_acts_during_the_slice_in_a_program_of_its_own_and_the_loops_are_not_asked_to_end(self):
+        steps = []
+        for lanes, want in ((True, "slice_end"), (False, "panel_work")):
+            drv = self.lanes(slice_s=400) if lanes else self.driver(slice_s=400)
+            drv.projects_file = "/the/projects.json"
             self.spawned.clear()
-            work[:] = [True]
-            self.modes("drain", "drain")
+            work = [True]
+            self.modes("drain", "drain", "exit 0")  # the two loops, then the review lane's program
             with mock.patch.object(drv, "panel_work", lambda: bool(work and work.pop())), \
                     mock.patch.object(drv, "judge_new", lambda: steps.append("judge")), \
                     mock.patch.object(drv, "merge_judged", lambda: steps.append("merge")), \
@@ -292,27 +306,67 @@ class LaneTests(Case):
                 r = drv.run()
             self.assertEqual(r.reason, want, self.out)
             self.assertFalse(drv.review_going())
-        # with lanes: once in the review lane and once after the slice; without: only after the slice
-        self.assertEqual(steps, ["judge", "merge", "vote"] * 3)
+            reviews = [argv for argv, _env in self.spawned if "review" in argv]
+            self.assertEqual(len(reviews), 1 if lanes else 0)
+            if lanes:
+                self.assertEqual(reviews[0][1:], ["-m", "deploy.driver", "review", "toy", "--home", str(self.home),
+                                                  "--projects", "/the/projects.json"])
+        # in this program the steps run only after a slice: during it they are the review program's, never a thread's
+        self.assertEqual(steps, ["judge", "merge", "vote"] * 2)
         self.assertEqual(len([line for line in self.out if "in the review lane, while the loops go on" in line]), 1)
 
-    def test_a_second_review_never_starts_while_one_is_going_and_an_error_in_it_ends_nothing(self):
-        import threading
-        d, gate, calls = self.lanes(), threading.Event(), []
+    @needs_usr1
+    def test_with_no_projects_file_the_review_lane_cannot_start_and_the_loops_end_as_without_lanes(self):
+        drv = self.lanes(slice_s=400)  # a driver that was not started from a projects file
+        self.modes("drain", "drain")
+        with mock.patch.object(drv, "panel_work", lambda: True), mock.patch.object(drv, "judge_new", lambda: 0), \
+                mock.patch.object(drv, "merge_judged", lambda: 0), mock.patch.object(drv, "vote_waiting", lambda: 0):
+            r = drv.run()
+        self.assertEqual(r.reason, "panel_work", self.out)
+        self.assertEqual(len(self.spawned), 2)
 
-        def slow():
-            calls.append("judge")
-            gate.wait(5)
-            raise RuntimeError("a judge broke")
-
-        with mock.patch.object(d, "judge_new", slow):
-            self.assertTrue(d.review_beside())
-            self.assertTrue(d.review_going())
-            self.assertFalse(d.review_beside())
-            gate.set()
-            d.review_wait()
-        self.assertEqual(calls, ["judge"])
+    @needs_usr1
+    def test_a_second_review_never_starts_while_one_is_going(self):
+        d = self.lanes()
+        d.projects_file = "/the/projects.json"
+        self.modes("drain")
+        self.assertTrue(d.review_beside())
+        self.assertTrue(d.review_going())
+        self.assertFalse(d.review_beside())
+        self.assertEqual(len(self.spawned), 1)
+        d._end(d._review[0])
+        d.review_wait()
         self.assertFalse(d.review_going())
+
+    def test_the_review_command_runs_the_panels_steps_once_in_its_own_main_thread(self):
+        # 2026-12-13, the first run with lanes: as a thread, every logbook write of the panel failed (the logbook sets
+        # signal handlers, which Python allows in the main thread only), so an accepted plan was never approved
+        import json
+        import threading
+        from deploy import shadow as sh
+        self.addCleanup(setattr, sh, "BESIDE", sh.BESIDE)
+        seen = []
+        file = Path(self.tmp.name) / "projects.json"
+        for lanes in (True, False):
+            raw = dataclasses.asdict(dataclasses.replace(PROJECT, id="self", kind="self", licence=None, lanes=lanes))
+            raw.pop("licence")
+            raw.pop("deadline")
+            file.write_text(json.dumps({"version": 1, "projects": [raw]}))
+            with mock.patch.object(driver.Driver, "judge_new",
+                                   lambda d: seen.append(("judge", threading.current_thread() is threading.main_thread(), sh.BESIDE))), \
+                    mock.patch.object(driver.Driver, "merge_judged", lambda d: seen.append("merge")), \
+                    mock.patch.object(driver.Driver, "vote_waiting", lambda d: seen.append("vote")):
+                self.assertEqual(driver.main(["review", "self", "--home", str(self.home), "--projects", str(file)],
+                                             out=self.out.append), 0)
+        self.assertEqual(seen, [("judge", True, True), "merge", "vote", ("judge", True, False), "merge", "vote"])
+        self.assertEqual(self.spawned, [])  # the command starts no loop
+        source = Path(driver.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("Thread(target=self.review_steps", source)
+
+    def test_an_error_in_the_review_steps_is_said_and_ends_nothing(self):
+        d = self.lanes()
+        with mock.patch.object(d, "judge_new", mock.Mock(side_effect=RuntimeError("a judge broke"))):
+            d.review_steps()
         self.assertTrue(any("the review lane met an error" in line for line in self.out))
 
     @needs_usr1
@@ -653,6 +707,31 @@ class ShadowTests(Case):
         votes.clear()
         self.assertEqual(go(dataclasses.replace(with_panel, panel_approves=True)), 1)  # the plan has its row; the answer again
         self.assertEqual(votes, [("answer", "G-0001", "T-01", True)])
+
+    def test_an_accepted_plan_that_still_waits_is_approved_again_with_no_new_vote_a_few_times(self):
+        from deploy import panelstep, shadow as sh
+        from umwayi import goalstate as gs, panel
+        votes, tries = [], []
+        self.home.mkdir(parents=True, exist_ok=True)
+        file = self.home / driver.SHADOW_FILE
+        sh.append_row(file, panel.vote_row("plan", "G-0007", None, "merge", None))  # both accepted; it still waits
+        sh.append_row(file, panel.vote_row("plan", "G-0006", None, "fix", None))    # both refused: never approved
+        state = rootstate.RootState(False, 0, (), {}, ("G-0006", "G-0007"), {})
+
+        def go(d):
+            with mock.patch.object(rootstate, "read", return_value=state), \
+                    mock.patch.object(gs, "read_goal", return_value={"guide": "a", "builder": "b"}), \
+                    mock.patch.object(sh, "settle", lambda root, f: 0), \
+                    mock.patch.object(panelstep, "approve_voted", lambda root, goal, **kw: tries.append((goal, kw["needed"]))):
+                return d.vote_waiting(plan=lambda *a, **kw: votes.append(a), answer=lambda *a, **kw: votes.append(a))
+
+        with_panel = dataclasses.replace(PROJECT, panel=("a", "b", "c"))
+        self.assertEqual((go(self.driver(with_panel)), tries), (0, []))  # the panel only votes: nothing is approved
+        d = self.driver(dataclasses.replace(with_panel, panel_approves=True, panel_after=0))
+        for _ in range(driver.MAX_PLAN_TRIES + 2):
+            self.assertEqual(go(d), 0)
+        self.assertEqual(tries, [("G-0007", 0)] * driver.MAX_PLAN_TRIES)
+        self.assertEqual(votes, [])  # no new vote
 
     def test_a_panel_of_one_helper_does_nothing_and_says_why(self):
         from deploy import shadow as sh
