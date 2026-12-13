@@ -22,7 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
-| 2026-12-13 | 394 | The goals doc says that a resumed builder inherits a dirty worktree on restart | |
+| 2026-12-13 | 394 | The goals doc says that a resumed builder inherits a dirty worktree on restart | tests/goal/test_resume_dirty_statement.py |
 | 2026-12-13 | 393 | Resumed runs keep the builder commit already at the branch tip and skip the builder instead of recommitting | python3 -m unittest tests.goal.test_resume_lost, 7 tests passed |
 | 2026-12-13 | 392 | A plan is refused before any vote when a new file is at the top of the repo or in no existing folder (`place`), a code task names nothing to read (`nocontext`), a new code file is used by nothing (`unused`), or a test task lists code (`testonly`). The guide's prompt holds a map of the repo and why the last plan of the same text was not taken. | `tests/goal/test_plan_layout.py` (15 tests: the three words, the map, the prompt, the feedback through the commands); fake guides only, no real planning run yet. |
 | 2026-12-13 | 392 | The driver's wait between two rounds ends as soon as the root's tasks, plans or open questions changed or the panel got work (Q-0326). A refused panel approval says the command's own line (Q-0324). The builder prompts say one shell command at a time (Q-0315). | `tests/test_deploy_driver.py` (5 wait tests), `tests/test_panel_approves.py` (the refusal line), `tests/goal/test_test_scope_prompts.py`; no real run yet. |

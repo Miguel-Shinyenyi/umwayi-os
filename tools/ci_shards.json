@@ -604,6 +604,10 @@
    "seconds": 1.7,
    "shard": 2
   },
+  "tests/goal/test_resume_dirty_statement.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/goal/test_resume_lost.py": {
    "seconds": 19.5,
    "shard": 1
