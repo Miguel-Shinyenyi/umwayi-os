@@ -2881,7 +2881,7 @@ touch nothing on GitHub then.
 - A fix try after two rejects is given the task's own fix packet. The judges' codes are in the line the step prints, not in the builder's prompt.
 - The draw is not read by `goal approve`: a person types the names the draw printed.
 
-### 411. The lanes and the per-task helper turn were never run with real helpers
+### 412. The lanes and the per-task helper turn were never run with real helpers
 
 - `lanes: true` was run with fake loops and fake judges only. Not proven: a real judge beside a real build (two processes of one helper account at once, limit 404), and a real planning run beside a real build.
 - A judge of the review lane is given a run id so that it takes the run lock shared. Its logbook entries then carry the mark of a supervised run, though no goal supervisor started it.
