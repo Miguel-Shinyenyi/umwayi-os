@@ -2757,6 +2757,11 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 - Q-0355: more than one open pull request needs `open_pull_requests` in `umwayi.json`; the default is still 1. With several open, a repair step reaches each pull request only every Nth pass. When one merges, the others are behind main until the conflict step merges main into them, one in a pass. The driver's panel steps (`deploy/driver.py`) were not run with two pull requests open. `umwayi/prqueue.py` still allows one open row.
 - None of this ran with a real helper.
 
+### 422. The slice start fast forward moves whatever the root has checked out
+
+- The root care step of `deploy/driver.py` does not check that the root is on the branch `main`. A root that someone left on a work branch with no commit of its own is moved forward to main. No merge commit is made. `umwayi/goalsync.py` refuses such a root; the driver does not.
+- "Local edits" has one exception. When the only changes are to the owner's `credits.yaml` or `main-goal.md`, and main did not change the same file, the root is moved forward and the changes are kept.
+
 ## Goal loop fix publish (G-0090)
 
 ### 380. The loop tries to publish a fix tip once and does not fetch main first
