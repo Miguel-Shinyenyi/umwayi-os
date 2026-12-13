@@ -68,12 +68,28 @@ class ResumeTests(ResumeCase):
         self.assertEqual(self.roles(), ["claude-build", "kiro-test", "claude-guide"])
         self.assertTrue(any("The builder goes on in the worktree it left" in line for line in self.out))
 
-    def test_a_builder_that_had_committed_but_was_still_running_runs_again(self):
+    def test_a_builder_that_had_committed_but_was_still_running_keeps_its_commit(self):
         goal = self.approved(1)
         steps = rs.builder_steps()[:-1] + [{"sleep": 20}]  # committed, then cut before it ended
         self.lose(goal, [{"steps": steps, "spend": 2}],
                   lambda: self.children.started() == 1 and rs.git(self.tree(goal), "log", "--oneline").count("\n") >= 1)
-        self.assertEqual(gr.lost_point(self.root, goal, "T-01")[0], "builder")
+        self.assertEqual(gr.lost_point(self.root, goal, "T-01")[0], "commit")
+
+    def test_resumed_run_skips_the_already_committed_step_instead_of_recommitting_it(self):
+        goal = self.approved(1)
+        steps = rs.builder_steps()[:-1] + [{"sleep": 20}]  # the planted fault: committed, then cut before it ended
+        self.lose(goal, [{"steps": steps, "spend": 2}],
+                  lambda: self.children.started() == 1 and rs.git(self.tree(goal), "log", "--oneline").count("\n") >= 1)
+        tree = self.tree(goal)
+        head_before = rs.git(tree, "rev-parse", "HEAD")
+        self.assertEqual(gr.lost_point(self.root, goal, "T-01")[0], "commit")
+        tester, check = self.good_scripts()[1], self.good_scripts()[2]
+        out = self.run_task(goal, "T-01", [tester, check])
+        self.assertEqual((out.exit, self.task_state(goal)), (0, ("in review", "checked")), self.out)
+        self.assertEqual(self.roles(), ["kiro-test", "claude-guide"])  # the tester and the check; no builder
+        branch = "umwayi/%s-t-01" % goal.lower()
+        self.assertEqual(rs.git(self.root, "rev-parse", branch), head_before)  # no second commit
+        self.assertTrue(any("is kept, so no builder runs" in line for line in self.out))
 
     def test_a_task_lost_before_its_worktree_was_made_starts_as_any_other(self):
         goal = self.approved(1)
