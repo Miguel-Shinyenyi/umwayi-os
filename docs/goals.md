@@ -507,6 +507,26 @@ Property based tests with seeded generators and no outside package, fake agents 
 
 `tests/test_whole_system.py` holds `GoalWholeSystemTests` (W9.10, with `tests/goal/wholesupport.py`): the owner's day through `umwayi goal` and one fault scenario for each pitfall, every step a real child process. The commands are `python -m umwayi goal ...`, the supervisor starts the real `umwayi agent run --workdir`, and that starts a fake `kiro-cli` (the version and login probes answered like the layer 10 fake, a real start playing the script of its role). Git is the system `git` in a temporary repo. `approve`, `answer` and `merged` run with a pseudo terminal. Two test-only hooks come through a sitecustomize: a time offset (an approval deadline passes without a wait) and a lowered stall time. After every scenario `logbook verify` and `budget status` are ok, nothing started is left alive, only the codes 0, 2, 3 and 64 appear for `goal`, and no planted word is in the logbook. A mutation pass (48 changes of the merged parts, each run against its named test) is kept outside the repo; its table is in the pull request.
 
+### Tests whose expectations changed in pull request 366 (G-0256)
+
+Pull request 366 rebuilt lost task handling, the run lock, the conflict fix try, the ready step and the budget ledger. These existing tests changed their expected result there.
+
+- `tests/goal/test_files.py`, `LostSupervisorTests.test_a_running_task_with_the_lock_free_is_found_and_stopped_with_supervisor`: a lost task is now `queued` with reason `resumed`, not `stopped` with reason `supervisor`.
+- `tests/goal/test_goal_loop.py`, `NeverMergesTests.test_the_loop_has_no_command_that_merges_or_pushes_in_its_text`: renamed from the ready variant, it now allows exactly one `goalpr.mark_ready` call and still forbids merge, push, admin and auto words.
+- `tests/goal/test_goal_loop_conflict.py`, `ChangedLineTests.test_one_owner_ask_over_repeated_passes_and_restarts_and_the_branch_does_not_move`, `ChangedLineTests.test_an_answered_ask_is_not_written_again_for_the_same_head`, `DeletedLineTests.test_a_deleted_line_asks_and_pushes_nothing`: a changed or deleted line now starts one fix try first, so the loop is expected to have started one helper.
+- `tests/goal/test_goal_loop_repair.py`, `FailedMergeRepairTests.test_a_failed_try_says_one_line_is_not_tried_again_and_the_next_task_starts`: now expects one helper started for the conflict fix try before the owner ask.
+- `tests/goal/test_goal_repair_lock.py`, `BusyGoalLockBeforeAskTests.test_neither_the_queue_row_nor_the_event_is_lost`: the fixture now breaks the task check at once, so nothing is pushed and the head is unchanged while the row and the asked event remain.
+- `tests/goal/test_goalrun.py`, `FailedWriteTests.test_after_the_next_command_the_task_state_equals_the_logbook`: now `queued` with reason `resumed`.
+- `tests/goal/test_goalrun.py`, `SuperviseTests.test_a_task_that_is_running_while_no_supervisor_holds_its_lock_goes_back_to_the_queue_and_runs`: renamed, a lost task is resumed and run by the same supervisor to `in review` with exit 0.
+- `tests/goal/test_goalrun.py`, `LeftoverTests.test_a_crash_after_the_worktree_and_before_the_builder_is_cleaned_by_the_next_command`: the kept worktree is not swept, the task is `queued` with reason `resumed`, the lost point is the builder, and a rerun reaches `in review`.
+- `tests/goal/test_loop_one_waiting.py`, `UnreadableViewTests.test_a_logbook_view_that_cannot_be_read_at_the_start_gate_starts_no_task`: the line now names `LOGBOOK.md` and `LOGBOOK.record` with the verify command.
+- `tests/goal/test_packet.py`, `StateTableTests.test_the_table_is_the_one_of_w9_r6`: `running` may now move to `queued` for a lost task.
+- `tests/goal/test_plan_lock.py`, `LostTaskTests.test_start_still_marks_a_running_task_lost_when_no_run_holds_the_run_lock`: now `queued` with reason `resumed`.
+- `tests/goal/test_run_lock_scope.py`, `SecondRunTests.test_a_second_run_of_the_same_goal_starts_no_child_while_the_first_is_going`: renamed, the same goal run now exits 0 and starts nothing while the first is going.
+- `tests/test_concurrency.py`, `ReservationTests.test_the_second_of_two_runs_cannot_take_room_the_first_took` and `test_both_are_written_when_both_fit`: `reserve` now returns the run id as a third item.
+- `tests/test_generated_files.py`, `RealListTests.test_the_real_list_loads_and_names_the_seven_files_in_this_order`: the list now holds `ui/src/data/cli-map.json` before `ui/dist/build.json`.
+- `tests/test_goal_loop_adopt_pr.py`, `RecordTests.test_it_is_said_in_one_line_and_not_again_by_later_passes_or_a_restarted_loop`: lines starting with two spaces for the owner list are also ignored when counting the one line.
+
 ### Known limits
 
 Written first as expected limits, items 213 to 232 in [KNOWN-LIMITS.md](KNOWN-LIMITS.md); the build confirms or corrects them. The main ones: a tester is an AI helper and a pass is a claim; each worktree is a full checkout and uses disk, leftover worktrees stay until removed, and `node_modules`, build folders and local config are not in a worktree; files are checked after the run, not during it; error recognition is a list of line markers; a squash merge is not seen by the supervisor and needs your `goal merged` or `goal sync`; the shared docs are stale until rebuilt.
