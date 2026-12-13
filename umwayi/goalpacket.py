@@ -263,12 +263,16 @@ CONTEXT_WHYS = ("private", "missing", "bad path")  # W55b: why one context entry
 NO_CONTEXT = "nocontext"  # a task changes code and names no file for the builder to read first
 PLACE = "place"  # a new file at the top of the repo, or in a top folder that does not exist
 UNUSED = "unused"  # a task adds a new code file and changes no file that is already there, so nothing uses it
-LAYOUT_WORDS = (NO_CONTEXT, PLACE, UNUSED)
+TEST_ONLY = "testonly"  # the goal of a task is to add a test, and the task lists a code file that is not a test
+LAYOUT_WORDS = (NO_CONTEXT, PLACE, UNUSED, TEST_ONLY)
+# G-0179 T-01: the queue row asked for a planted fault test; the plan listed umwayi/goalrun.py and a check that changed
+# what the code does, and the builder changed it. A goal that starts by adding a test is a test task.
+_TEST_GOAL = re.compile(r"(?:Add|Write)\s+(?:[A-Za-z0-9-]+\s+){0,6}tests?\b", re.IGNORECASE)
 CODE_SUFFIXES = (".py", ".js", ".jsx", ".ts", ".tsx", ".sh", ".go", ".rs")
 _NOT_WIRING = ("tests", "docs", "docs-parts")  # top folders whose files do not make a new code file used
 
 
-def layout_problem(files, context, kind):
+def layout_problem(files, context, kind, goal=""):
     """None, or the word of LAYOUT_WORDS that refuses one task of a plan. `kind(path)` says what a path is in the repo
     the plan is for: `file`, `dir` or None when nothing is there. Pure: fixed words only, never a path.
 
@@ -277,6 +281,8 @@ def layout_problem(files, context, kind):
         return f.split("/")[0] == "tests" or f.rsplit("/", 1)[-1].startswith("test_")
 
     plain = [f for f in files if not f.endswith("/")]
+    if _TEST_GOAL.match(goal or "") and any(f.endswith(CODE_SUFFIXES) and not is_test(f) for f in plain):
+        return TEST_ONLY
     new = [f for f in plain if kind(f) is None]
     for f in new:
         if "/" not in f or kind(f.split("/")[0]) != "dir":
@@ -482,7 +488,7 @@ def parse_plan(data, file_size=None, is_private=None, kind=None):
     for i, t in enumerate(tasks, 1):
         packets.append(_guide_task(t, i, file_size, is_private))
         total += packets[-1].size
-        word = layout_problem(packets[-1].files, packets[-1].context, kind) if kind is not None else None
+        word = layout_problem(packets[-1].files, packets[-1].context, kind, packets[-1].goal) if kind is not None else None
         if word:
             raise PlanError(word, i)
     if total > MAX_TOTAL_MINUTES:

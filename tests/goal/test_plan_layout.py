@@ -21,14 +21,14 @@ TREE = {"umwayi": "dir", "umwayi/goal.py": "file", "tests": "dir", "tests/test_g
         "docs/goals.md": "file", "tools": "dir", "tools/ci_map.json": "file", "README.md": "file"}
 
 
-def task(files, context=("umwayi/goal.py",)):
-    return {"goal": "Do the numbered piece of work number 1 now.", "context": list(context),
+def task(files, context=("umwayi/goal.py",), goal="Do the numbered piece of work number 1 now."):
+    return {"goal": goal, "context": list(context),
             "checks": ["Check number 1 of the piece can be answered pass or fail."], "size": 40, "files": list(files)}
 
 
-def word_of(files, context=("umwayi/goal.py",), kind=TREE.get):
+def word_of(files, context=("umwayi/goal.py",), kind=TREE.get, **kw):
     try:
-        gp.parse_plan(json.dumps({"tasks": [task(files, context)]}).encode(), kind=kind)
+        gp.parse_plan(json.dumps({"tasks": [task(files, context, **kw)]}).encode(), kind=kind)
     except gp.PlanError as err:
         return err.word, err.index
     return None
@@ -56,6 +56,17 @@ class LayoutTests(unittest.TestCase):
         self.assertIsNone(word_of(["tools/fixed_dates.py", "tests/test_fixed_dates.py", "tools/ci_map.json"]))  # as G-0175
         self.assertIsNone(word_of(["tests/test_more.py"]))  # a new test alone adds no code that needs a caller
 
+    def test_a_task_whose_goal_is_to_add_a_test_may_not_list_a_code_file(self):
+        g0179 = "Add a planted fault test for resume of a lost task repeating a committed step."
+        self.assertEqual(word_of(["umwayi/goal.py", "tests/test_goal.py"], goal=g0179), (gp.TEST_ONLY, 1))  # G-0179 T-01
+        self.assertEqual(word_of(["umwayi/goal.py", "tests/test_goal.py"], goal="Write two tests of the resume path now."),
+                         (gp.TEST_ONLY, 1))
+        self.assertIsNone(word_of(["tests/test_goal.py", "docs/goals.md"], goal=g0179))  # tests and docs only
+        self.assertIsNone(word_of(["tests/test_goal.py", "tests/support.py"], goal=g0179))  # a helper under tests/
+        said = "Make a resumed run keep the commit at the branch tip and add a test of it."
+        self.assertIsNone(word_of(["umwayi/goal.py", "tests/test_goal.py"], goal=said))  # the goal says the code change
+        self.assertIsNone(word_of(["umwayi/goal.py"], goal="Address the latest review of the test plan now."))
+
     def test_a_folder_entry_is_left_alone_and_the_packet_number_is_the_task_s(self):
         self.assertIsNone(word_of(["umwayi/", "umwayi/goal.py"]))
         two = {"tasks": [task(["umwayi/goal.py"]), task(["stray.py", "umwayi/goal.py"])]}
@@ -68,7 +79,7 @@ class LayoutTests(unittest.TestCase):
         self.assertIsNone(word_of(["muse_usage.py"], context=(), kind=None))  # a repo with no folder yet
 
     def test_the_words_are_fixed_and_each_has_a_line_for_the_guide(self):
-        self.assertEqual(gp.LAYOUT_WORDS, ("nocontext", "place", "unused"))
+        self.assertEqual(gp.LAYOUT_WORDS, ("nocontext", "place", "unused", "testonly"))
         for word in gp.LAYOUT_WORDS:
             self.assertIn(word, gr.REFUSAL_HINTS)
             self.assertRegex(word, r"^[a-z]+$")
@@ -114,7 +125,8 @@ class PromptTests(unittest.TestCase):
         self.assertIn("- umwayi/ (3 files): sub/\n", text)
         for words in ("a new file is at the top of the repo or in a top folder that does not exist",
                       "a task changes code and its context is empty",
-                      "a task adds a new code file and changes no existing file"):
+                      "a task adds a new code file and changes no existing file",
+                      "A task whose goal is to add a test lists only test files and docs"):
             self.assertIn(words, " ".join(text.split()))
         self.assertLess(text.index("Map of the repo"), text.index("-----BEGIN OWNER TEXT-----"))
         self.assertTrue(text.endswith("Nonce: N\n"))

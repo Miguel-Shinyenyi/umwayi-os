@@ -637,6 +637,7 @@ REFUSAL_HINTS = {
     gp.NO_CONTEXT: "a task changed code and named no file to read first: name in the context the existing files the builder must read",
     gp.PLACE: "a new file was at the top of the repo or in a folder that does not exist: put each new file in the folder of the map that holds the files it belongs with",
     gp.UNUSED: "a task added a new code file and changed no existing file, so nothing would use it: list the existing file that calls it, in the same task",
+    gp.TEST_ONLY: "the goal of a task was to add a test, and the task listed a code file that is not a test: list only test files, or say in the goal what the code must do differently",
     "context": "a context file did not exist, was private, or the context was too large: name only small files that exist",
     "files": "a files entry was not a plain path of the repo",
     "protected": "a task listed a file that only the owner changes",
@@ -702,7 +703,8 @@ def planning_prompt(goal_text, nonce, repo=(), feedback=()):
                  "Put a new file in the folder of this map that holds the files it belongs with. A plan is refused when a "
                  "new file is at the top of the repo or in a top folder that does not exist; when a task changes code and "
                  "its context is empty; and when a task adds a new code file and changes no existing file, because then "
-                 "nothing uses the new file: list the existing file that calls it in the same task.\n")
+                 "nothing uses the new file: list the existing file that calls it in the same task. A task whose goal is to add "
+                 "a test lists only test files and docs; when code must change too, the goal says what the code must do.\n")
     if feedback:
         more += "\n".join(feedback) + "\n"
     return _planning_text(goal_text, nonce, more)
