@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-13 | 389 | three Muse design notes now agree with the trust note on the hook file and on read only runs | |
 | 2026-12-13 | 388 | The review lane is a program of its own (`deploy.driver review`), not a thread: in a thread every logbook write of the panel failed and an accepted plan (G-0173) was never approved. An accepted plan that still waits is approved later with no new vote. | `tests/test_deploy_driver.py` (the review command, the later approval), `tests/test_panel_approves.py` (`approve_voted`); the fault was seen in a real run, the fix not yet. |
 | 2026-12-13 | 387 | Show both judges with verdict codes line and round in logbook and shadow report | python3 -m unittest tests.test_shadow_report |
 | 2026-12-13 | 386 | A project with `lanes: true` plans, builds and reviews side by side: one loop only plans, the loops only build, and the panel acts in a program of its own during the slice. A judge then runs beside a build (it is given a run id). | `tests/goal/test_loop_lanes.py`, `tests/test_deploy_driver.py` (LaneTests), `tests/test_deploy_projects.py`; fake loops and judges only, never run with real helpers (known limit 412). |

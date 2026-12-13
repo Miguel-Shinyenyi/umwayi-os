@@ -40,10 +40,12 @@ Rules that follow:
 
 ### The gate: a hook, and what stays cooperative
 
-umwayi enforces nothing on Muse today. Muse's own sandbox and approvals belong to Muse. umwayi checks that they are on where it can, and says so where it cannot.
+Muse's own sandbox and approvals belong to Muse. umwayi checks that they are on where it can, and says so where it cannot. The current hook and read only behavior is described in [the trust note](muse-trust-and-hook.md). In short:
 
-- A `PreToolUse` hook in `.muse/hooks.json` asks the umwayi rules gate (Yes, No, Ask me first; fail closed). Before a run umwayi checks that the hook file is present and that the folder is trusted. If not, it refuses (`hook_file_missing`, `folder_untrusted`).
-- Because I found no way to confirm the sandbox, M2 treats it as unconfirmed. It refuses `--disable-approval` unless M3 finds a way to confirm the sandbox. Until then the route runs with Muse's default approvals and the hook asking the gate.
+- A read only Muse run needs no hook file. Every Muse run is read only unless the agent has `writes: true`: it starts with its shell, its file writes and its web tools off.
+- umwayi itself writes `.muse/hooks.json` only for a run of an agent with `writes: true`. Its `PreToolUse` hook asks the umwayi rules gate before a tool call. The start trusts the folder (`--trust-workspace`), which also loads that folder's own skills and rules into Muse. A run has nobody to ask, so Ask me first is a No.
+- After a writing run umwayi takes the hook file away. The run counts only when the gate was asked at least once and the file is still the one umwayi wrote. Nothing is undone.
+- Because I found no way to confirm the sandbox, it is treated as unconfirmed. umwayi refuses `--disable-approval`, and the route runs with Muse's default approvals.
 - umwayi never passes `--yolo` or `--disable-sandbox`. `--disable-sandbox` removes confinement and forces full network; `--yolo` removes both. A request for either is refused with a fixed reason.
 - The label, until W40 shows a real enforced run: **cooperative, plus Muse's own sandbox**. No doc, post or video says "enforced" for Muse.
 - The hook runs outside Muse's sandbox and MCP tools are not sandboxed. A helper that spends or writes outside umwayi is not stopped by umwayi's caps. The docs say so.
@@ -75,8 +77,9 @@ One fixed reason each, so a test can pin them and a person can search them. Ever
 | `muse_missing` | `muse` is not on the PATH |
 | `muse_not_signed_in` | the stored sign-in does not work (exit code only) |
 | `credits_low` | at or under the stop line of the provider |
-| `hook_file_missing` | `.muse/hooks.json` is absent or does not call the gate |
-| `folder_untrusted` | Muse has not been told to trust the folder |
+| `hook_file_present` | a writing run: the run folder already has a `.muse/hooks.json`, or umwayi cannot write its own; nothing starts |
+| `hook_not_confirmed` | a writing run ended and the gate was never asked |
+| `hook_file_changed` | a writing run ended and the hook file is not the one umwayi wrote |
 | `key_variable_found` | a key variable is set; umwayi removes it from the child and says only the name |
 | `private_repo_named` | the root is not marked `public: true`, or a private path is named |
 | `goal_share_exhausted` | the goal used its share |
