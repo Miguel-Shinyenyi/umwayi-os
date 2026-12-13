@@ -124,6 +124,7 @@
   "tests/goal/test_failwrite.py": ["umwayi.json"],
   "tests/goal/test_fake_date.py": ["umwayi.json"],
   "tests/goal/test_files.py": [".gitignore", "umwayi.json"],
+  "tests/goal/test_fix_published_after_main_merge.py": [],
   "tests/goal/test_fix_transitions.py": [],
   "tests/goal/test_fix_try_mark.py": ["umwayi.json"],
   "tests/goal/test_fix_try_runner.py": ["umwayi.json"],

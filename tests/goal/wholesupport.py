@@ -185,7 +185,8 @@ class GoalWorld:
         shim = self.bin / "kiro-cli"
         shim.write_text(SHIM.format(python=sys.executable, repo=str(REPO), layer10=str(LAYER10_FAKE)), encoding="utf-8")
         shim.chmod(0o755)
-        shutil.copy(REPO / "umwayi.json", self.root / "umwayi.json")
+        from tests.goal.fakeroot import copy_config  # the repo's config without its own open_pull_requests
+        copy_config(self.root / "umwayi.json")
         (self.root / "memory").mkdir()
         (self.root / "rules.yaml").write_text(RULES, encoding="utf-8")
         (self.root / "agents.yaml").write_text(AGENTS.replace("{work}", str(self.work)), encoding="utf-8")
