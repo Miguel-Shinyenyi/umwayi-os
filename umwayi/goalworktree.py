@@ -18,6 +18,8 @@ the worktree it made: no force, only when the tree is clean at the tip of the ta
 
 `goal stop` calls `stop_cleanup(root, goal)`: the worktrees of a stopped goal that are clean at their branch tip are removed
 the same way, and the paths of those that stay are returned so the command can name them.
+
+The start of every goal run (`goalrun`) calls `sweep_stopped(root)`, which does the same for every stopped goal.
 """
 from __future__ import annotations
 
@@ -78,6 +80,26 @@ def stop_cleanup(root, goal: str):
     plan = gg.worktree_path(base, goal)
     if os.path.lexists(plan):
         kept.append(plan)
+    return removed, kept
+
+
+def sweep_stopped(root):
+    """`stop_cleanup` for every stopped goal, with its clean plan worktree removed first: a goal can stop without
+    `goal stop` (its budget, the kill switch, a denied plan). Returns (removed, kept): (goal, task or None for the plan)
+    pairs removed, and the paths of the worktrees of stopped goals that are still there. A goal that cannot be read is
+    skipped, so it never holds up the others."""
+    removed, kept = [], []
+    for goal in gs.list_goals(root):
+        try:
+            if not gs.read_goal(root, goal)["stopped"]:
+                continue
+            if not kill.stopped(kill.state(root)) and gg.remove_plan(root, goal).removed:
+                removed.append((goal, None))
+            gone, stayed = stop_cleanup(root, goal)
+        except (UmwayiError, ValueError, OSError, KeyError):
+            continue
+        removed += [(goal, task) for task in gone]
+        kept += stayed
     return removed, kept
 
 

@@ -58,7 +58,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from umwayi import agents, budget, fsutil, goalbudget, goaldocs, goalfix as gf, goalgit as gg, goallog, goalpacket as gp
-from umwayi import goalstate as gs, goalwatch as gw, goalwhy
+from umwayi import goalstate as gs, goalwatch as gw, goalwhy, goalworktree
 from umwayi import enforce, kill, logbook, rules, runlock, taskqueue, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
@@ -4032,6 +4032,16 @@ def sweep_unused(env):
     return out
 
 
+def sweep_stopped(env):
+    """Q-0232: give back the clean worktrees of stopped goals and name the changed ones that stay."""
+    removed, kept = goalworktree.sweep_stopped(env.root)
+    for goal, task in removed:
+        what = "plan worktree" if task is None else f"worktree of task {task}"
+        env.out(f"The {what} of goal {goal} was removed.")
+    for path in kept:
+        env.out(f"Worktree kept: {path}")
+
+
 # ----------------------------------------------------------------------------------------------- the supervisor
 
 
@@ -4112,6 +4122,7 @@ def _pick_task(env, goal):
         if kill.stopped(kill.state(env.root)):
             kill_all(env)
             return Outcome(3, "", "kill", "kill_switch")
+        sweep_stopped(env)
         observe_all_merges(env, goal)
         g = gs.read_goal(env.root, goal)
         if not g["approved"] or g["stopped"]:
