@@ -69,7 +69,7 @@ canary seen on a trusted scratch folder. Until then: no Muse goal run, no agents
 
 Built in pull request 371, tests in `tests/goal/test_muse_roles.py` and `tests/goal/test_goalrun.py`.
 
-- **Approval.** `umwayi goal approve G --builder NAME ...` takes a Muse agent as the builder when it has `writes: true`. No `--model` and no `--effort` are given: Muse Code picks its own model, and the word `muse` is recorded. A Muse agent that is started read only is refused as a builder, and the line says why.
+- **Approval.** `umwayi goal approve G --builder NAME ...` takes a Muse agent as the builder when it has `writes: true`. The same holds for `--tester NAME`: a read only Muse agent cannot run a test, so it is refused as tester. No `--model` and no `--effort` are given: Muse Code picks its own model, and the word `muse` is recorded. A Muse agent that is started read only is refused as a builder, and the line says why.
 - **The answer.** `muse exec --json` prints an event stream and no line of its own starts with a tag. The goal run now reads the tagged line (`UMWAYI-PLAN`, `UMWAYI-RESULT`, `UMWAYI-CHECK`) out of the last `run.terminal.completed` event, with a bound of 1 MiB for that line. Before this a Muse guide or tester ended as missing (queue row Q-0217).
 - **The timeout.** The builder's `timeout_minutes` in `agents.yaml` must be at least 1.5 times the size of the largest task, as for every builder.
 

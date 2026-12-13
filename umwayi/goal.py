@@ -549,6 +549,12 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
         if not gp.roles_ok(guide, builder, tester):
             raise Refused("The tester and the guide must not be the builder. Nothing changed.")
         b, t, gd = _agent(ctx, builder, "builder"), _agent(ctx, tester, "tester"), _agent(ctx, guide, "guide")
+        # A Muse agent without `writes: true` runs with its shell off (umwayi/muse.py READ_ONLY_FLAGS): as a tester it can
+        # run no test, so every check ends unclear and the task waits for the owner (G-0171 T-01, 2026-12-13). Refused
+        # here, as a read only Muse builder already is, so the owner and the panel both take another tester.
+        if t.platform == "muse" and getattr(t, "writes", False) is not True:
+            raise Refused(f"The tester {t.name} is a Muse agent that is started read only, so it cannot run a test. Set "
+                          "writes: true for it in agents.yaml, or name another tester. Nothing changed.")
         if b.platform in OWN_MODEL:  # W9.13: the model is the agent's, and there is no effort
             model, effort = _opencode_words(b, model, effort, "builder")
         else:

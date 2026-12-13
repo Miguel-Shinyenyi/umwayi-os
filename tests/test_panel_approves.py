@@ -163,6 +163,17 @@ MORE_AGENTS = """  - name: claude-build2
     timeout_minutes: 90
     provider: ollama
     model: ollama/m
+  - name: muse-reads
+    platform: muse
+    command: muse
+    workdir: {work}
+    timeout_minutes: 90
+  - name: muse-writes
+    platform: muse
+    command: muse
+    workdir: {work}
+    timeout_minutes: 90
+    writes: true
   - name: oc-short
     platform: opencode
     command: opencode
@@ -239,6 +250,26 @@ class BuilderTurnTests(Case):
         # a tester that is not an agent is passed over and the last tester stays
         ok, _builder, tester = self.approve_with((), ("no-such-agent",))
         self.assertEqual((ok, tester is not None and tester != "no-such-agent"), (True, True))
+
+    def test_a_muse_agent_with_its_shell_off_is_never_the_builder_or_the_tester(self):
+        """G-0171 T-01, 2026-12-13: the panel took a Muse agent without `writes: true` as tester. Its shell is off, so it
+        could run no test, every check ended unclear and the task waited for the owner. The approval now refuses such a
+        builder or tester, for the owner and for the panel, and the panel takes the next one."""
+        self.g_approved()  # claude-build builds, kiro-test tests
+        ok, builder, tester = self.approve_with((), ("muse-reads", "muse-writes"))
+        self.assertEqual((ok, builder), (True, "claude-build"))
+        self.assertNotEqual(tester, "muse-reads")  # passed over: the last tester stays
+        self.assertTrue(any("muse-reads could not be the tester" in line for line in self.said), self.said)
+        ok, builder, tester = self.approve_with(("muse-reads", "muse-writes"), ("kiro-test",))
+        self.assertEqual((ok, builder, tester), (True, "muse-writes", "kiro-test"), self.said)  # and builds; the other is passed over
+        self.assertEqual(self.approve_with(("claude-build",), ("muse-writes",)), (True, "claude-build", "muse-writes"))  # a Muse agent that writes tests
+        goal = self.g_start()  # the owner's own approval is refused too, and says why
+        for roles in (dict(builder="muse-reads", tester="kiro-test", model=None, effort=None),
+                      dict(builder="claude-build", tester="muse-reads")):
+            self.err.clear()
+            self.assertEqual(self.g_approve(goal, **roles), 2)
+            self.assertTrue(any("is a Muse agent that is started read only" in line for line in self.err), self.err)
+        self.assertFalse(gs.read_goal(self.root, goal)["approved"])
 
     def test_the_panel_step_passes_the_projects_builders_on(self):
         self.g_approved()
