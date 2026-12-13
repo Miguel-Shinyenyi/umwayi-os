@@ -204,6 +204,90 @@ class MergeTests(Case):
         self.assertEqual(tries, [(goal, "T-01", HEAD)])
         self.assertEqual(self.merges, [])
 
+    def in_review(self):
+        goal = self.approved(1)
+        self.move(goal, "T-01", "running", "start")
+        self.move(goal, "T-01", "in review", "checked", branch=f"umwayi/{goal.lower()}-t-01", tip="b" * 40)
+        return goal
+
+    def reject_events(self, goal):
+        from umwayi import goallog
+        from umwayi import goalstate as gs
+        path = gs.events_path(self.root, goal, "T-01")
+        events = goallog.read(path.read_bytes())[0] if path.exists() else []
+        return [e["data"] for e in events if e["kind"] == goallog.PANEL_KIND]
+
+    def fix_merge(self, goal, run_fix, **kw):
+        self.heads = [HEAD, HEAD]
+        return panelstep.merge(self.root, 7, "claude-code", NAMES, goal, "T-01", shadow_file=self.shadow, run=self.judge,
+                               gh=lambda r, n: self.facts, head_of=lambda r, n: HEAD, out=self.said.append,
+                               do_merge=lambda r, n, h: self.merges.append(1) or True, seed=SEED, start_fix=True,
+                               run_fix=run_fix, environ={"NTFY_TOPIC": "t" * 20},
+                               post=lambda u, d, h: self.posts.append(d.decode()) or 200, **kw)
+
+    def test_two_rejects_write_the_judges_words_to_the_task_before_the_fix_try_and_never_their_line(self):
+        from umwayi import goalfix
+        from umwayi import goalrun as gr
+        self.ready()
+        self.answers = {"muse-code": "reject", "opencode": "reject"}
+        goal = self.in_review()
+        seen = []
+
+        def run_fix(env, g, t, ci_head=None):
+            seen.append(goalfix.read_fix(self.root, g, t)["fix"].get("panel"))  # what the try's packet holds at its start
+            return gr.Outcome(0, "in review", "checked", "in_review")
+
+        self.assertEqual(self.fix_merge(goal, run_fix)[1], "fix:tests_missing")
+        self.assertEqual(seen, [["tests_missing"]])
+        self.assertEqual(self.reject_events(goal), [{"pr": 7, "head": HEAD, "codes": ["tests_missing"], "rejects": 2}])
+        # a later start with no codes (the try could not start before) writes no second event and uses the first
+        self.assertEqual(panelstep.fix_after_reject(self.root, goal, "T-01", HEAD, self.said.append, run_fix), "in review")
+        self.assertEqual((len(self.reject_events(goal)), seen[-1]), (1, ["tests_missing"]))
+
+    def test_a_fix_try_that_must_wait_for_a_build_still_leaves_the_judges_words_for_its_later_start(self):
+        from umwayi import goalrun as gr
+        self.ready()
+        self.answers = {"muse-code": "reject", "opencode": "reject"}
+        goal = self.in_review()
+        with gr.run_lock(self.root):  # a task is being built: the root is not free
+            self.assertEqual(self.fix_merge(goal, None, fix_waits=True)[1], panelstep.FIX_WAITS + "tests_missing")
+        self.assertEqual(self.reject_events(goal), [{"pr": 7, "head": HEAD, "codes": ["tests_missing"], "rejects": 2}])
+
+    def test_a_fix_try_that_left_the_task_in_review_unfixed_is_blocked_and_waits_to_be_tried_again(self):
+        from umwayi import goalrun as gr
+        self.ready()
+        self.answers = {"muse-code": "reject", "opencode": "reject"}
+        goal = self.in_review()
+
+        def run_fix(env, g, t, ci_head=None):
+            return gr.Outcome(2, "in review", "checked", "tool_blocked_by_rule")
+
+        self.assertEqual(self.fix_merge(goal, run_fix)[1], "fix:tests_missing")
+        self.assertTrue(any("ended as blocked" in line for line in self.said))
+        self.assertEqual(self.fix_merge(goal, run_fix, fix_waits=True)[1], panelstep.FIX_WAITS + "tests_missing")
+
+    def test_a_split_vote_starts_one_fix_try_with_the_words_of_the_judge_who_rejected_and_the_next_split_is_the_owners(self):
+        from umwayi import goalrun as gr
+        self.ready()
+        self.answers = {"muse-code": "reject"}  # the other judge accepts, in both rounds
+        goal = self.in_review()
+        tries = []
+
+        def run_fix(env, g, t, ci_head=None):
+            tries.append(ci_head)
+            return gr.Outcome(0, "in review", "checked", "in_review")
+
+        self.assertEqual(self.merge()[1], "tests_missing")  # not asked to start a fix: the owner's, as before
+        self.assertEqual((tries, len(self.posts)), ([], 1))
+        self.assertEqual(self.fix_merge(goal, run_fix), (panelstep.REFUSED, "fix:tests_missing"))
+        self.assertEqual(tries, [HEAD])
+        self.assertEqual(self.reject_events(goal), [{"pr": 7, "head": HEAD, "codes": ["tests_missing"], "rejects": 1}])
+        self.assertEqual(len(self.posts), 1)  # the owner was not asked about the split that went to a fix
+        self.assertTrue(any("the judges split on pull request #7 (tests_missing). A fix try" in line for line in self.said))
+        self.assertEqual(self.fix_merge(goal, run_fix), (panelstep.REFUSED, "tests_missing"))  # a second split of this task
+        self.assertEqual((tries, len(self.posts)), ([HEAD], 2))
+        self.assertEqual(self.merges, [])
+
     def test_the_draw_prints_the_approve_line_for_a_person(self):
         roles = panelstep.draw(self.root, "G-0001", "T-01", NAMES, SEED, when=self.when, out=self.said.append)
         self.assertIn(f"umwayi goal approve G-0001 --builder {roles.builder} --tester {roles.judges[0]}", self.said[-1])

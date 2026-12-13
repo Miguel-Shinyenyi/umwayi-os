@@ -902,16 +902,16 @@ class Driver:
                 wanted.pop(number)
                 continue
             left = (start or panelstep.fix_after_reject)(str(self.root), w["goal"], w["task"], w["head"], self.out)
-            if left != "not_started":
-                self.out(f"Project {self.p.id}: the fix try of goal {w['goal']} task {w['task']} after two rejects of pull "
+            if left not in ("not_started", panelstep.BLOCKED):
+                self.out(f"Project {self.p.id}: the fix try of goal {w['goal']} task {w['task']} after the reject of pull "
                          f"request #{number} ended as {left}.")
                 wanted.pop(number)
                 done += 1
                 continue
             w["tries"] = int(w.get("tries", 0)) + 1
             if w["tries"] >= MAX_FIX_STARTS:
-                self.out(f"Project {self.p.id}: the fix try after two rejects of pull request #{number} could not start "
-                         f"{MAX_FIX_STARTS} times. It is left to the owner.")
+                self.out(f"Project {self.p.id}: the fix try after the reject of pull request #{number} could not start or "
+                         f"did not get through {MAX_FIX_STARTS} times. It is left to the owner.")
                 wanted.pop(number)
         self._write_json(FIX_WANTED, wanted)
         return done

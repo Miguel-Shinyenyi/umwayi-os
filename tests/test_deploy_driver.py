@@ -588,7 +588,7 @@ class ShadowTests(Case):
         left[0] = "in review"                               # the root is free now: the try runs
         go()
         self.assertEqual((len(starts), d.fix_wanted()), (2, {}))
-        self.assertTrue(any("after two rejects of pull request #7 ended as in review" in line for line in self.out))
+        self.assertTrue(any("after the reject of pull request #7 ended as in review" in line for line in self.out))
         # a head that moved meanwhile drops the wish; so does a try that could not start three times
         d._write_json(driver.FIX_WANTED, {"7": {"goal": "G-0001", "task": "T-01", "head": "older", "tries": 0}})
         go()
@@ -598,6 +598,16 @@ class ShadowTests(Case):
         for _ in range(driver.MAX_FIX_STARTS):
             go()
         self.assertEqual(d.fix_wanted(), {})
+        # Q-0320: a try that a rule blocked left the task in review at the same head, so it is tried again, and after
+        # three it is left to the owner and said
+        left[0] = panelstep.BLOCKED
+        d._write_json(driver.FIX_WANTED, {"7": {"goal": "G-0001", "task": "T-01", "head": head, "tries": 0}})
+        go()
+        self.assertEqual(d.fix_wanted()["7"]["tries"], 1)
+        for _ in range(driver.MAX_FIX_STARTS - 1):
+            go()
+        self.assertEqual(d.fix_wanted(), {})
+        self.assertTrue(any("did not get through 3 times. It is left to the owner." in line for line in self.out))
         self.assertTrue(any("It is left to the owner." in line for line in self.out))
 
     def test_a_refused_merge_is_not_asked_again_at_the_same_head_and_is_asked_again_when_the_head_moves(self):

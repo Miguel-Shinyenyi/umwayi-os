@@ -592,6 +592,10 @@
    "seconds": 19.5,
    "shard": 2
   },
+  "tests/goal/test_rejects_reach_builder.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/goal/test_report.py": {
    "seconds": 1.7,
    "shard": 2

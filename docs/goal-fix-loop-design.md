@@ -31,6 +31,10 @@ A failure becomes a short fix packet. It reads, writes one file and changes noth
 - **The W9 rule** changes for fix tries only, and the text in `docs/goals.md` says so in the same pull request.
 - **Label.** Cooperative on the Mac until the first real enforced run is recorded and signed off.
 
+## The panel's reject words (2026-12-13)
+
+A fix try that follows a reject of the panel is told why. The words come from the last `panel_reject` event of the task's event log (`goallog.PANEL_KIND`): fixed words of `goallog.PANEL_CODES` only. The packet holds them as `fix["panel"]`, for a task in review. The builder's prompt then starts with `goalfix.PANEL_LEAD` when no check, CI test or publish test failed, and holds one sentence of `goalfix.PANEL_SENTENCES` for each word. The data line has the key `panel_codes` only then. A judge's own line never reaches the builder: it is a helper's text. A fix try may not edit a test file, so the sentence for `tests_missing` asks the builder to name the covering test in the status part and not to add one.
+
 ## Decisions log
 
 - 2026-12-07 (owner, plan of that day): 3 failed fix tries, then consult the owner; no fixed goal budget cap.

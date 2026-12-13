@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-13 | 390 | A reject of the panel reaches the fix builder as fixed sentences for the judges' words (never their line). The first split vote of a task starts one fix try. A fix builder that a rule blocked is a failed try and the task stays in review. A signal that cut a run puts the task back to `queued (resumed)`. | `tests/goal/test_rejects_reach_builder.py`, `tests/test_panelstep.py`, `tests/test_deploy_driver.py`, `tests/goal/test_goalrun.py`; fake helpers and fake judges only, no real run yet. |
 | 2026-12-13 | 389 | three Muse design notes now agree with the trust note on the hook file and on read only runs | |
 | 2026-12-13 | 388 | The review lane is a program of its own (`deploy.driver review`), not a thread: in a thread every logbook write of the panel failed and an accepted plan (G-0173) was never approved. An accepted plan that still waits is approved later with no new vote. | `tests/test_deploy_driver.py` (the review command, the later approval), `tests/test_panel_approves.py` (`approve_voted`); the fault was seen in a real run, the fix not yet. |
 | 2026-12-13 | 387 | Show both judges with verdict codes line and round in logbook and shadow report | python3 -m unittest tests.test_shadow_report |
