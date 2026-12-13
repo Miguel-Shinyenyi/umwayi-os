@@ -156,8 +156,12 @@ class RunCase(goalsupport.GoalCase):
             (self.root / rel).parent.mkdir(exist_ok=True)
             (self.root / rel).write_text("shared\n", encoding="utf-8")
         (self.root / ".gitignore").write_text(".umwayi/\nLOGBOOK.md\nLOGBOOK.record\nqueue.md\nmemory/\n", encoding="utf-8")
+        # the code folder the made up plans add their files to, and one file that is already there (PLAN_CONTEXT): a
+        # plan is refused when a new file is in no existing folder, names nothing to read, or nothing existing uses it
+        (self.root / "umwayi").mkdir()
+        (self.root / "umwayi" / "notes.md").write_text("notes\n", encoding="utf-8")  # no __init__.py: it would hide the real package from a helper
         git(self.root, "init", "-q", "-b", "main")
-        git(self.root, "add", ".gitignore", "README.md", "rules.yaml", "agents.yaml", "docs")
+        git(self.root, "add", ".gitignore", "README.md", "rules.yaml", "agents.yaml", "docs", "umwayi")
         git(self.root, "commit", "-q", "-m", "first")
         self.port = GitPort()
         self.out = []

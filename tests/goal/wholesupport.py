@@ -141,9 +141,9 @@ STATUS_PART = "date: 2026-11-13\npr: none\nwhat: Did the piece.\ntests: none\n"
 
 
 def plan_line(tasks=1, size=40):
-    obj = {"tasks": [{"goal": f"Do the numbered piece of work number {i} now.", "context": [],
+    obj = {"tasks": [{"goal": f"Do the numbered piece of work number {i} now.", "context": ["umwayi/notes.md"],
                       "checks": [f"Check number {i} of the piece can be answered pass or fail."], "size": size,
-                      "files": [f"umwayi/piece{i}.py"]} for i in range(1, tasks + 1)]}
+                      "files": [f"umwayi/piece{i}.py", "umwayi/notes.md"]} for i in range(1, tasks + 1)]}
     return {"result": "UMWAYI-PLAN", "body": obj}
 
 

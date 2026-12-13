@@ -258,6 +258,38 @@ def weak_independence(a, b):
 CONTEXT_WHYS = ("private", "missing", "bad path")  # W55b: why one context entry was refused
 
 
+# The owner, 2026-12-13 ("how do we ensure a guide does not produce weak plans"): three checks of where a plan puts its
+# work, made before any judge is asked. The words of a plan refused by them:
+NO_CONTEXT = "nocontext"  # a task changes code and names no file for the builder to read first
+PLACE = "place"  # a new file at the top of the repo, or in a top folder that does not exist
+UNUSED = "unused"  # a task adds a new code file and changes no file that is already there, so nothing uses it
+LAYOUT_WORDS = (NO_CONTEXT, PLACE, UNUSED)
+CODE_SUFFIXES = (".py", ".js", ".jsx", ".ts", ".tsx", ".sh", ".go", ".rs")
+_NOT_WIRING = ("tests", "docs", "docs-parts")  # top folders whose files do not make a new code file used
+
+
+def layout_problem(files, context, kind):
+    """None, or the word of LAYOUT_WORDS that refuses one task of a plan. `kind(path)` says what a path is in the repo
+    the plan is for: `file`, `dir` or None when nothing is there. Pure: fixed words only, never a path.
+
+    A folder entry (it ends with `/`) is left alone. A test file is a file under `tests/` or named `test_*`."""
+    def is_test(f):
+        return f.split("/")[0] == "tests" or f.rsplit("/", 1)[-1].startswith("test_")
+
+    plain = [f for f in files if not f.endswith("/")]
+    new = [f for f in plain if kind(f) is None]
+    for f in new:
+        if "/" not in f or kind(f.split("/")[0]) != "dir":
+            return PLACE
+    code = [f for f in plain if f.endswith(CODE_SUFFIXES) and not is_test(f)]
+    if code and not context:
+        return NO_CONTEXT
+    there = [f for f in plain if kind(f) == "file" and not is_test(f) and f.split("/")[0] not in _NOT_WIRING]
+    if any(f in new for f in code) and not there:
+        return UNUSED
+    return None
+
+
 COVERED = "covered"  # the word of a plan that is no plan: the work is already in the repository
 
 
@@ -405,11 +437,13 @@ def _depth(v, d=0):
     return d
 
 
-def parse_plan(data, file_size=None, is_private=None):
+def parse_plan(data, file_size=None, is_private=None, kind=None):
     """The guide's plan object as bytes -> a tuple of Packets (T-01 ...), or a PlanError (W9.R4.2, W9.R5.3).
 
     `file_size(path)` gives the size of a regular, non-link file or None; `is_private(path)` is True for a private
     path. They are passed in so this module stays pure; with `file_size` left out the context files are not looked up.
+    `kind(path)` gives `file`, `dir` or None for a path of the repo; with it each task is also checked by
+    `layout_problem` (a PlanError with a word of LAYOUT_WORDS). Left out, as for a repo with no folders yet, it is not.
     """
     if not isinstance(data, (bytes, bytearray)):
         raise PlanError("encoding")
@@ -448,6 +482,9 @@ def parse_plan(data, file_size=None, is_private=None):
     for i, t in enumerate(tasks, 1):
         packets.append(_guide_task(t, i, file_size, is_private))
         total += packets[-1].size
+        word = layout_problem(packets[-1].files, packets[-1].context, kind) if kind is not None else None
+        if word:
+            raise PlanError(word, i)
     if total > MAX_TOTAL_MINUTES:
         raise PlanError("total")
     return tuple(packets)
