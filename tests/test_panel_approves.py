@@ -302,6 +302,92 @@ class BuilderTurnTests(Case):
         self.assertEqual((what, gs.read_goal(self.root, goal)["builder"]), ("approved", "oc-build"))
 
 
+class TaskTurnTests(Case):
+    """The owner, 2026-12-13: the helpers take turns for each task. Before this the builder was fixed for a whole goal at
+    its approval, so one helper built every task of it: both pull requests of G-0169 (385 and 387) were built by Muse."""
+
+    def setUp(self):
+        super().setUp()
+        path = self.root / "agents.yaml"
+        path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + MORE_AGENTS.replace("{work}", str(self.work)),
+                        encoding="utf-8")
+        self.allow("panel_approve")
+        self.said = []
+
+    def approve(self, builders, testers=(), tasks=3):
+        goal = self.g_start(tasks=tasks)
+        self.assertTrue(panelstep._approve_as_before(str(self.root), goal, self.said.append, builders=builders, testers=testers),
+                        self.err)
+        g = gs.read_goal(self.root, goal)
+        return goal, [gs.task_roles(g, gs.read_task(self.root, goal, t)) for t in gs.list_tasks(self.root, goal)]
+
+    def test_the_tasks_of_one_goal_are_built_by_the_builders_in_turn_each_with_its_own_words(self):
+        self.g_approved()  # the owner's own approval: claude-build, sonnet, high
+        builders = ("claude-build", "oc-build", "claude-build2")
+        goal, roles = self.approve(builders)
+        self.assertEqual([r["builder"] for r in roles], ["oc-build", "claude-build2", "claude-build"])
+        self.assertEqual(gs.read_goal(self.root, goal)["builder"], "oc-build")  # the goal names the builder of its first task
+        self.assertNotIn(gs.ROLES_KEY, gs.read_task(self.root, goal, "T-01"))  # which keeps no roles of its own
+        packets = [gs.read_task(self.root, goal, t)["packet"] for t in ("T-01", "T-02", "T-03")]
+        self.assertEqual([(p["model"], p["effort"]) for p in packets], [("ollama/m", ""), ("sonnet", "high"), ("sonnet", "high")])
+        self.assertTrue(any("task T-02 of goal" in line and "built by claude-build2" in line for line in self.said))
+        for r in roles:
+            self.assertNotEqual(r["builder"], r["tester"])
+        # the next goal goes on from the builder of the last task, not from the goal's first builder
+        _goal, roles = self.approve(builders, tasks=1)
+        self.assertEqual([r["builder"] for r in roles], ["oc-build"])
+
+    def test_the_testers_take_turns_for_each_task_and_never_test_their_own_build(self):
+        self.g_approved()
+        _goal, roles = self.approve(("claude-build", "claude-build2"), ("kiro-test", "oc-build"), tasks=2)
+        self.assertEqual([r["builder"] for r in roles], ["claude-build2", "claude-build"])
+        self.assertEqual(len({r["tester"] for r in roles}), 2)
+        for r in roles:
+            self.assertNotEqual(r["builder"], r["tester"])
+            self.assertNotEqual(r["tester"], "claude-guide")
+
+    def test_a_goal_of_one_task_one_builder_or_no_list_is_approved_as_before(self):
+        self.g_approved()
+        for builders, tasks in ((("claude-build", "oc-build"), 1), (("claude-build2",), 3), ((), 3)):
+            goal, roles = self.approve(builders, tasks=tasks)
+            self.assertEqual(len({r["builder"] for r in roles}), 1, builders)
+            self.assertFalse(any(gs.ROLES_KEY in gs.read_task(self.root, goal, t) for t in gs.list_tasks(self.root, goal)))
+
+    def test_a_further_builder_the_approval_refuses_leaves_the_goal_with_one_builder(self):
+        self.g_approved()
+        goal, roles = self.approve(("claude-build", "claude-build2", "oc-short"))  # oc-short: its timeout is too short
+        self.assertEqual({r["builder"] for r in roles}, {"claude-build2"})
+        self.assertTrue(gs.read_goal(self.root, goal)["approved"])
+
+    def test_a_run_reads_the_builder_and_the_tester_of_its_own_task(self):
+        from umwayi import goalrun as gr
+        self.g_approved()
+        goal, roles = self.approve(("claude-build", "oc-build", "claude-build2"), ("kiro-test", "oc-build"))
+        env = self.make_env([])
+        for task, want in zip(("T-01", "T-02", "T-03"), roles):
+            run = gr._Run(env, goal, task)
+            self.assertEqual((run.agent_of("builder"), run.agent_of("tester")), (want["builder"], want["tester"]), task)
+            self.assertEqual(run.agent_of("guide"), "claude-guide")
+            self.assertEqual(gs.builder_of(self.root, goal, task), want["builder"])
+        self.assertEqual(gs.read_goal(self.root, goal)["builder"], roles[0]["builder"])  # the goal record is not changed by a run
+
+    def test_the_roles_of_a_task_file_are_checked_and_an_older_file_reads_as_its_goals(self):
+        goal = self.g_approved(tasks=2)
+        g, t = gs.read_goal(self.root, goal), gs.read_task(self.root, goal, "T-02")
+        self.assertEqual(gs.task_roles(g, t)["builder"], g["builder"])  # no key: the goal's
+        self.assertEqual(gs.task_roles(g, None)["tester"], g["tester"])
+        good = {"builder": "oc-build", "tester": "kiro-test", "tester_model": "", "tester_effort": ""}
+        gs.write_task(self.root, goal, "T-02", dict(t, **{gs.ROLES_KEY: good}))
+        self.assertEqual(gs.builder_of(self.root, goal, "T-02"), "oc-build")
+        self.assertEqual(gs.goal_for_task(g, gs.read_task(self.root, goal, "T-02"))["builder"], "oc-build")
+        self.assertEqual(g["builder"], "claude-build")  # a copy: the goal record itself is untouched
+        for bad in (dict(good, builder="kiro-test"), dict(good, builder="Bad Name"), {"builder": "oc-build"},
+                    dict(good, extra="x"), dict(good, tester_model=3), "oc-build"):
+            with self.assertRaises(gs.GoalError, msg=bad):
+                gs.write_task(self.root, goal, "T-02", dict(t, **{gs.ROLES_KEY: bad}))
+        self.assertIsNone(gs.builder_of(self.root, "G-9999", "T-01"))
+
+
 class AnswerStepTests(Case):
     def vote(self, goal, auto=True, **kw):
         return panelstep.answer(self.root, goal, "T-01", "claude-build", ["claude-build", "muse-code", "opencode"],

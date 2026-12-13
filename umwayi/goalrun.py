@@ -1406,8 +1406,8 @@ class _Run:
     def __init__(self, env, goal, task):
         self.env, self.goal, self.task = env, goal, task
         self.root = env.root
-        self.g = gs.read_goal(self.root, goal)
         self.t = gs.read_task(self.root, goal, task)
+        self.g = gs.goal_for_task(gs.read_goal(self.root, goal), self.t)  # the helpers take turns for each task
         self.packet = gp.packet_from_dict(self.t["packet"])
         self.branch = gp.branch_name(goal, task)
         self.own = gp.own_files(goal, task)

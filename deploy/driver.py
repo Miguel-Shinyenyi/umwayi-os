@@ -693,7 +693,7 @@ class Driver:
                 if auto and what == "refuse":
                     self.stop_refused_plan(goal)
             for (goal, task), st in sorted((state.tasks or {}).items()):
-                builder = gs.read_goal(self.root, goal).get("builder") if st == "needs owner" else None
+                builder = gs.builder_of(self.root, goal, task) if st == "needs owner" else None
                 if st != "needs owner" or done >= MAX_JUDGED or f"answer:{goal}:{task}" in voted or not self.seated(builder):
                     continue
                 what = (answer or panelstep.answer)(str(self.root), goal, task, builder, list(self.p.panel), **kw)
@@ -800,7 +800,7 @@ class Driver:
             state = rootstate.read(self.root, self.today())
             asked = self._merge_asked()
             for (goal, task), number in sorted((state.pulls or {}).items(), key=lambda kv: kv[1]):
-                if (state.tasks or {}).get((goal, task)) != "in review" or not self.seated(gs.read_goal(self.root, goal).get("builder")):
+                if (state.tasks or {}).get((goal, task)) != "in review" or not self.seated(gs.builder_of(self.root, goal, task)):
                     continue
                 if shadow.ci_running(str(self.root), number) is not False:
                     continue
@@ -820,7 +820,7 @@ class Driver:
                     return True
             for (goal, task), st in (state.tasks or {}).items():
                 if st == "needs owner" and f"answer:{goal}:{task}" not in voted \
-                        and self.seated(gs.read_goal(self.root, goal).get("builder")):
+                        and self.seated(gs.builder_of(self.root, goal, task)):
                     return True
         except Exception:  # noqa: BLE001
             return False
@@ -865,7 +865,7 @@ class Driver:
             state = rootstate.read(self.root, self.today())
             pulls = state.pulls
             for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
-                builder = gs.read_goal(self.root, goal).get("builder")
+                builder = gs.builder_of(self.root, goal, task)
                 if (state.tasks or {}).get((goal, task), "in review") != "in review":
                     continue  # merged or stopped already: nothing to ask
                 if number not in seen or not self.seated(builder) or self.checks_still_run(number, running):
@@ -941,7 +941,7 @@ class Driver:
             for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
                 if number in seen or done >= MAX_JUDGED or self.checks_still_run(number, running):
                     continue
-                builder = gs.read_goal(self.root, goal).get("builder")
+                builder = gs.builder_of(self.root, goal, task)
                 if not self.seated(builder):
                     self.out(f"Project {self.p.id}: pull request #{number} was built by an agent whose helper has no seat "
                              "in the panel. Not judged.")
