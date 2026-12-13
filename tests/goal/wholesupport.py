@@ -196,6 +196,8 @@ class GoalWorld:
             (self.root / rel).parent.mkdir(exist_ok=True)
             (self.root / rel).write_text("shared\n", encoding="utf-8")
         (self.root / ".gitignore").write_text(".umwayi/\nLOGBOOK.md\nLOGBOOK.record\nqueue.md\nmemory/\n", encoding="utf-8")
+        (self.root / "umwayi").mkdir(exist_ok=True)  # the code folder and the one file the made up plans name
+        (self.root / "umwayi" / "notes.md").write_text("notes\n", encoding="utf-8")
         hooks = self.home / ".kiro" / "hooks"
         hooks.mkdir(parents=True)
         command = f"{sys.executable} {REPO / 'adapters' / 'kiro' / 'hook.py'} --root {self.root}"
@@ -203,6 +205,7 @@ class GoalWorld:
             "name": "umwayi check before every tool", "trigger": "PreToolUse",
             "action": {"type": "command", "command": command}, "timeout": 60}]}), encoding="utf-8")
         self.git("init", "-q", "-b", "main")
+        self.git("add", "umwayi/notes.md")
         self.git("add", ".gitignore", "README.md", "rules.yaml", "agents.yaml", "units.yaml", "guidance.yaml", "umwayi.json",
                  "docs")
         self.git("commit", "-q", "-m", "first")
