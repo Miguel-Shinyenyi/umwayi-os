@@ -372,6 +372,10 @@
    "seconds": 0.3,
    "shard": 6
   },
+  "tests/goal/test_fix_published_after_main_merge.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/goal/test_fix_transitions.py": {
    "seconds": 19.5,
    "shard": 1
