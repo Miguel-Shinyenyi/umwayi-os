@@ -219,17 +219,11 @@ The rule of 2026-12-08 was one pull request of umwayi at a time. A pull request 
 
 ### A file the rules refuse the builder (Q-0399 to Q-0401, 2026-12-13)
 
-G-0180 T-01 asked for a new file under `tools/`. The owner's rules refuse every builder write there. Nobody looked before the build, so four builder runs and three fix tries spent 431 units on a task that could not pass. A compiler checks what it can before it runs anything; `umwayi/goalrefuse.py` is that check. It asks the rules the question the gate would ask for a write of each file of a task, and reads only the answer. It changes no rule.
-
-- **At the plan.** A task with a file that every platform's builder is refused makes the plan `ruled`: refused before any build spend. The guide is told why at its next plan for the same text.
-- **Before a builder starts.** If the rules refuse this goal's builder a file of the task, no builder starts. The task waits for the owner (`needs owner`, `ask`) with the rule's id. Nothing is spent.
-- **After a builder.** A builder that was refused a write, and left a file of the task unmade, no longer goes on to the tester because it made other commits. The task waits for the owner.
-- **Fix tries.** The loop starts no fix try for such a task and says so once.
-- **A passed fix try beside another pull request.** With two pull requests allowed, the publish of a passed fix try was refused whenever another pull request was open. It now waits only past the open limit.
-
-### A fixed day handed to a child (Q-0222)
-
-`python3 -m tools.fixed_date_tests` lists each test that starts a child process of umwayi and hands it a fixed last day (`expires`, `until` and the like). Such a test passes until that day and then breaks every pull request. Exit 0 with nothing found, 1 with one line for each place, 2 for a file it cannot parse. It reads the source and runs nothing; its docstring says what it cannot see. It is not a CI gate: on 2026-12-13 it lists 18 places in 6 test files, which nobody has gone through yet.
+- **Why.** G-0180 T-01 asked for a new file under `tools/`, where the owner's rules refuse every builder write. Four builder runs and three fix tries spent 431 units on a task that could not pass. `umwayi/goalrefuse.py` asks the rules, before any spend, what the gate would answer for a write of each file of a task. It reads only the answer and changes no rule.
+- **At the plan.** A task with a file that every platform's builder is refused makes the plan `ruled`. The guide is told why at its next plan for the same text.
+- **Before and after a builder.** If the rules refuse this goal's builder a file of the task, no builder starts and the task waits for the owner (`needs owner`, `ask`) with the rule's id. A builder that was refused a write and left a file of the task unmade waits for the owner too, though it made other commits. The loop starts no fix try for such a task.
+- **A passed fix try beside another pull request.** Its publish waits for another open pull request only past the open limit.
+- **A fixed day handed to a child (Q-0222).** `python3 -m tools.fixed_date_tests` lists each test that starts a child process of umwayi and hands it a fixed last day (`expires`, `until`). Exit 0 nothing found, 1 one line for each place, 2 a file it cannot parse. It runs nothing, its docstring says what it cannot see, and it is not a CI gate: on 2026-12-13 it lists 18 places in 6 test files.
 
 ### A pull request with no publish record (G-0136)
 
