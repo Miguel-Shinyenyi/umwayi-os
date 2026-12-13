@@ -64,8 +64,11 @@ class BesideTests(BesideCase):
         out = run.go_pipeline()
         took = time.monotonic() - t0
         self.assertEqual((out.exit, self.task_state(goal)), (0, ("in review", "checked")), self.out)
-        # one after the other, the check's 1.5 s would come after the tester's run ended
-        self.assertLess(took - seen["tester"], 1.0, (took, seen))
+        # The check started while the tester still ran: its start is on the record before the tester's first verdict.
+        # (It was a clock comparison, which failed on a busy machine: the builder and the final look are in `took`.)
+        events = [(e.get("kind"), (e.get("data") or {}).get("role")) for e in self.events(goal)]
+        self.assertLess(events.index(("started", "check")), events.index(("check_result", None)), events)
+        self.assertGreater(seen["tester"], 1.4, (took, seen))
 
     def test_a_tester_fail_ends_the_task_as_before_and_the_guides_answer_is_not_used(self):
         goal = self.approved(1)

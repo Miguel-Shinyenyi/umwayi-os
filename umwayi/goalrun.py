@@ -2507,10 +2507,10 @@ class _Run:
     def refused_files(self):
         """Q-0400: [(n, rule id)] of the task's files that the rules refuse this builder to write, or []."""
         from umwayi import goalrefuse
-        try:
-            platform = self.platform_of(self.agent_of("builder"))
+        try:  # read only, and never the place that ends a task: a broken agents file is found by the start steps, in their order
+            platform = agents.find(agents.load(self.root), self.agent_of("builder")).platform
             return goalrefuse.refused(self.root, self.worktree, self.packet.files, platform, self.env.when()), platform
-        except (UmwayiError, OSError, AttributeError, KeyError, TypeError):
+        except (UmwayiError, OSError, AttributeError, KeyError, TypeError, ValueError):
             return [], None
 
     def refused_before_build(self):
