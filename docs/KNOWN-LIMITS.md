@@ -2475,6 +2475,14 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 - The number is not written into the task's status part.
 - A loop that looks while another process is between opening a pull request and writing its entry records the same number first, so the logbook holds it twice.
 
+### 420. The stop cleanup of worktrees runs only from `goal stop`
+
+- Only `umwayi goal stop` removes the clean worktrees of a stopped goal. A goal stopped by its budget, by the kill switch, by an owner answer or because a plan was denied or not answered keeps them until `goal stop` is run on it.
+- A task that is still running when `goal stop` runs keeps its worktree. Its supervisor does not remove it when the child ends. Run `goal stop` again afterwards.
+- With the kill switch on or unknown, no task worktree is removed. The plan worktree step is as it was before and does not look at the switch.
+- A worktree counts as clean as `git status` sees it. Files that git ignores are deleted with the folder.
+- Removing a task worktree here is printed and writes no logbook entry: the one entry shape for a task says `removed after merged`.
+
 ## Cloud runs (G-0170), found while building the Modal test app
 
 ### 351. The Modal test app is written but has not run, and Modal spend is not counted
