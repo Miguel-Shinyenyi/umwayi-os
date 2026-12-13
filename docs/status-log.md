@@ -22,7 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
-| 2026-12-13 | 393 | Resumed runs keep the builder commit that is already at the branch tip and skip the builder instead of committing again. | python3 -B -m unittest tests.goal.test_resume_lost, 7 tests passed |
+| 2026-12-13 | 393 | Resumed runs keep the builder commit already at the branch tip and skip the builder instead of recommitting | python3 -m unittest tests.goal.test_resume_lost, 7 tests passed |
 | 2026-12-13 | 391 | With lanes, when the only approved goal left is halted, the plan lane still plans the next work and the build lane ends with exit 0, not as a failed loop. Before, nothing was planned or built and the driver's rounds ended as failed. | `tests/goal/test_loop_lanes.py` (HaltedGoalTests, 3 tests; two fail without the change); the fault was seen in a real run, the fix not yet. |
 | 2026-12-13 | 390 | A reject of the panel reaches the fix builder as fixed sentences for the judges' words (never their line). The first split vote of a task starts one fix try. A fix builder that a rule blocked is a failed try and the task stays in review. A signal that cut a run puts the task back to `queued (resumed)`. | `tests/goal/test_rejects_reach_builder.py`, `tests/test_panelstep.py`, `tests/test_deploy_driver.py`, `tests/goal/test_goalrun.py`; fake helpers and fake judges only, no real run yet. |
 | 2026-12-13 | 389 | three Muse design notes now agree with the trust note on the hook file and on read only runs | |
