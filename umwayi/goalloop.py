@@ -126,6 +126,7 @@ MAX_WAITING = 1  # G-0132: the most finished, unpublished tasks of one goal besi
 # tasks of all goals together beside which any task still starts: pull requests are opened one at a time, so more
 # branches than this would only grow old against main.
 MAX_WAITING_ALL = 4
+SOON_S, SOON_SPREAD = 2, 7  # scan 9: the short wait after a busy lock is 2 to 8 seconds, by the process id
 PUBLISH_WAIT_MAX = 32   # scan 8: the longest wait, in passes, before a task that could not be published is tried again
 RETRY_BUSY_MAX = 6      # scan 7: how often a fix retry that met a busy lock is asked for again (2, 4 ... 64 passes apart)
 PLAN_AGAIN_PASSES = 10  # scan 11: passes after a call of `goal next` before the need for a plan is looked at again
@@ -162,6 +163,7 @@ class _State:
 
     def begin(self):
         self.prev, self.now, self.idle = self.now, [], False
+        self.soon = False  # scan 9: this pass met a busy lock, so the wait after it is short
         self.passes += 1
 
     def note(self, ctx, line):
@@ -204,8 +206,9 @@ def _halt(ctx, goal):
 
 
 def _observe(ctx):
-    """Step 3: housekeeping, then `observe_merges` for every approved goal that is not stopped, under the goal lock."""
-    with gs.lock(ctx.root):
+    """Step 3: housekeeping, then `observe_merges` for every approved goal that is not stopped, under the goal lock. The
+    lock is waited for a moment (`waited_goal_lock`, scan 9): another loop holds it for one record write at a time."""
+    with gr.waited_goal_lock(ctx.root, ctx.env().sleep):
         gl._tamper_check(ctx)
         gl._housekeeping(ctx, holding=True)
         env = ctx.env()
@@ -1085,7 +1088,7 @@ def _pass(ctx, goal, st):
     try:
         _observe(ctx)
     except gs.GoalLockBusy:
-        st.idle = True
+        st.idle = st.soon = True
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
         return None
     every = goal == ALL
@@ -1164,7 +1167,7 @@ def _pass(ctx, goal, st):
     try:
         o = gl._run_one(ctx, picked_goal)
     except gl.AskFirst:
-        st.idle = True
+        st.idle = st.soon = True
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
         return None
     end = _after(ctx, o, picked_goal if every else None)
@@ -1237,6 +1240,15 @@ def _restart_due(ctx, st):
     return False
 
 
+def soon_wait(wait_s, pid=None):
+    """Scan 9 (Q-0375): the wait after a pass that met a busy goal lock. The loops of a project start at the same moment
+    with the same wait, so after one collision they stayed in step and met again, each time losing a whole wait. A
+    lock is held for a moment, so the wait is short, and it differs from loop to loop (by the process id), as the
+    random backoff of senders that share a line. Never longer than the usual wait."""
+    pid = os.getpid() if pid is None else pid
+    return max(1, min(wait_s, SOON_S + pid % SOON_SPREAD))
+
+
 def _wait(ctx, goal, wait_s, sleep):
     """Wait `wait_s` seconds in slices of one, looking for a stop after each. None, or the exit code that ends the loop."""
     for _ in range(wait_s):
@@ -1278,7 +1290,7 @@ def _run_loop(ctx, goal, wait_s, max_passes, sleep):
             if st.idle:
                 if not planning:
                     _say_waiting(pctx, st)
-                code = _wait(pctx, goal, wait_s, sleep)
+                code = _wait(pctx, goal, soon_wait(wait_s) if st.soon else wait_s, sleep)
                 if code is not None:
                     return code
     except (UsageError, ConfigError, guidance.GuidanceError):

@@ -344,6 +344,23 @@ class PublishOrderTests(ta.AllCase):
         self.assertEqual(self.tried(1), [(goal, "T-01")])
 
 
+class SoonWaitTests(unittest.TestCase):
+    """Scan 9 (Q-0375): after a busy lock the loops waited the same 60 seconds and met again."""
+
+    def test_the_wait_after_a_busy_lock_is_short_differs_by_process_and_is_never_longer_than_the_usual_wait(self):
+        waits = {goalloop.soon_wait(60, pid) for pid in range(100, 130)}
+        self.assertEqual((min(waits), max(waits)), (goalloop.SOON_S, goalloop.SOON_S + goalloop.SOON_SPREAD - 1))
+        self.assertGreater(len(waits), 3)
+        self.assertEqual(goalloop.soon_wait(1, 105), 1)
+        self.assertEqual(goalloop.soon_wait(0, 105), 1)
+
+    def test_a_pass_starts_with_the_usual_wait(self):
+        st = goalloop._State()
+        st.soon = True
+        st.begin()
+        self.assertFalse(st.soon)
+
+
 class UnreadableViewTests(WaitingCase):
     def test_a_logbook_view_that_cannot_be_read_at_the_start_gate_starts_no_task(self):
         goal = self.g_ready(2)
