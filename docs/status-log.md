@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-13 | 385 | Shadow rows now keep both judges with verdict codes line and round | python3 -m unittest tests.test_panel_votes |
 | 2026-12-13 | 384 | The panel is two to six agents of two or more helpers, set in the project's `panel` list alone. With one other helper, the second judge is another agent of the author's helper, never the author; the vote is marked `same_helper`. | `tests/test_panel.py` (new case for two helpers), `tests/test_deploy_projects.py`, `tests/test_deploy_driver.py`; no real vote of a two helper panel has run yet. |
 | 2026-12-12 | 383 | The repair lock is one repair lane per root that covers every goal of that root, now tested and documented | tests.test_repair_lock_scope, 3 passed |
 | 2026-12-12 | 382 | The panel's veto window before a merge is 3 minutes (`panel.VETO_MINUTES`); it was 30. The owner: too long for now. A file `STOP-MERGE` in the root, or the kill switch, still stops the merge inside the window. | `tests/test_deploy_driver.py`, `tests/test_panelstep.py` (they read the constant); no real merge by the panel has run yet. |

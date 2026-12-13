@@ -280,23 +280,38 @@ def panel_result(paths, first, second, round_n, conditions: dict, roles: Roles |
     return what, ",".join(codes) if codes else "agree"
 
 
-def shadow_row(number: int, cls: str, result: str, owner_merged: bool, fixed_later: bool = False) -> dict:
-    """One line of shadow mode: what the panel would have done next to what the owner did."""
+def shadow_row(number: int, cls: str, result: str, owner_merged: bool, fixed_later: bool = False, roles: Roles | None = None,
+               first=None, second=None, round_n: int = 1) -> dict:
+    """One line of shadow mode: what the panel would have done next to what the owner did. With `roles` it also keeps
+    the round and both judges with their verdict, codes and line, so every row names who said what."""
     if cls not in VOTE_CLASSES or result not in (MERGE, FIX, AGAIN, OWNER) or not isinstance(number, int):
         raise PanelError("a shadow row needs a number, a class and a result")
-    return {"pr": number, "class": cls, "panel": result, "owner_merged": bool(owner_merged), "fixed_later": bool(fixed_later),
-            "match": (result == MERGE) == bool(owner_merged)}
+    row = {"pr": number, "class": cls, "panel": result, "owner_merged": bool(owner_merged), "fixed_later": bool(fixed_later),
+           "match": (result == MERGE) == bool(owner_merged)}
+    if roles is not None:
+        if roles_problem(roles) or round_n not in (1, 2):
+            raise PanelError("a shadow row needs two judges and round 1 or 2")
+        row.update(round=round_n, judges=list(roles.judges), builder=roles.builder, same_helper=bool(roles.same_helper),
+                   votes=votes_of(roles, first, second))
+    return row
 
 
-def vote_row(kind: str, goal: str, task: str | None, result: str, owner_yes: bool | None) -> dict:
+def vote_row(kind: str, goal: str, task: str | None, result: str, owner_yes: bool | None, roles: Roles | None = None,
+             first=None, second=None, round_n: int = 1) -> dict:
     """One shadow line for a vote on a plan or on an answer. `result` is `merge` for two accepts, `fix` for two rejects,
     else `owner`. `owner_yes` is what the owner really did (approved, or answered yes), or None while that is not known:
-    such a row is pending and counts for nothing."""
+    such a row is pending and counts for nothing. With `roles` it also keeps the round and both judges with their
+    verdict, codes and line, so every row names who said what."""
     if kind not in ("plan", "answer") or result not in (MERGE, FIX, AGAIN, OWNER):
         raise PanelError("a vote row is for a plan or an answer")
     key = f"{kind}:{goal}" + (f":{task}" if task else "")
     row = {"id": key, "class": kind, "panel": result, "owner_merged": owner_yes, "fixed_later": False,
            "match": None if owner_yes is None else (result == MERGE) == bool(owner_yes)}
+    if roles is not None:
+        if roles_problem(roles) or round_n not in (1, 2):
+            raise PanelError("a vote row needs two judges and round 1 or 2")
+        row.update(round=round_n, judges=list(roles.judges), builder=roles.builder, same_helper=bool(roles.same_helper),
+                   votes=votes_of(roles, first, second))
     return row
 
 
