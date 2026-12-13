@@ -620,6 +620,10 @@
    "seconds": 19.5,
    "shard": 3
   },
+  "tests/goal/test_run_lock_wanted.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/goal/test_run_refill.py": {
    "seconds": 19.5,
    "shard": 6
@@ -1060,6 +1064,10 @@
    "seconds": 1.6,
    "shard": 2
   },
+  "tests/test_logbook_busy.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/test_logbook_chain.py": {
    "seconds": 17.9,
    "shard": 4
@@ -1195,6 +1203,10 @@
   "tests/test_queue_first.py": {
    "seconds": 19.5,
    "shard": 1
+  },
+  "tests/test_queue_intent.py": {
+   "seconds": 19.5,
+   "shard": 4
   },
   "tests/test_quickstart.py": {
    "seconds": 0.5,

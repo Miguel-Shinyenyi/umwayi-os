@@ -135,6 +135,14 @@ The owner, 2026-12-12, from the first run of `keep`: a task was in review with g
 - **If so, the loop ends after the work in hand**, the steps after the slice run (judge, merge, vote), and the next slice starts at once.
 - **Each thing counts once.** A vote is a shadow row. A pull request the merge step refused is remembered with its head in `merge-asked.json` of the home and is not asked about again until the head moves. Before this the same refused pull request was voted on again after every slice, two helper runs each time.
 
+### A watchdog, a restart rate and whole state files (2026-12-13)
+
+From the scan of 2026-12-13 (queue rows Q-0378, Q-0382, Q-0380).
+
+- **Watchdog.** Every five minutes the driver compares what a slice can change (`Driver.mark`). When nothing changed for 30 minutes and no task is running, the loop ends after the work in hand and the next round starts (`Driver.stuck`, reason `watchdog`). A task that is being built is never cut. Before, a loop that could move nothing held its slice to the end.
+- **Restart rate.** `MAX_RESTARTS` counts the restarts of the last hour, not of the whole slice.
+- **State files.** `fix-wanted.json`, `merge-asked.json`, `merge-wait.json` and the main goal state are written to a temporary file and renamed. A kill in the middle leaves the old file.
+
 ### The main goal of a project
 
 The owner, 2026-12-12: the owner's job is to say where a project is headed; umwayi builds. So each project root may hold one file of the owner, `main-goal.md`:

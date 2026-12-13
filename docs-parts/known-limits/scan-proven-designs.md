@@ -1,0 +1,16 @@
+section: Goal loop
+title: What the changes from the scan of 2026-12-13 do not do
+number: 418
+
+- Q-0383: only `loop all` narrows the gate of a broken pull request to its goal. The pull request still holds the one pull request slot, so nothing else is published until a person or a fix repairs it. The retry memory of the repair steps is still in the loop's memory, not on disk.
+- Q-0368: a task over its budget is named in the owner's list and left out of the queued count. No queue row is written, and nothing raises a budget.
+- Q-0369: `run_lock_busy` still becomes `needs owner (busy)` after five tries a minute apart. Only the worktree cap and the stale main case were changed.
+- Q-0370: worktrees are given back only when the cap is met, not on a schedule. A tree with a change, or one whose head is not its branch tip, is never removed, so such trees can still fill the cap.
+- Q-0371: the wish for the run lock is a plain file. It is honoured by task runs of umwayi only, it is one file for all wishers, and it counts for 90 seconds. A long task that is already running is not cut short.
+- Q-0372: each check still takes the logbook lock and reads the whole logbook. Only the stop on one busy lock was changed. The lock is still polled, so waiters are not served in order.
+- Q-0373, Q-0374, Q-0377: the waits are counted in passes of the loop, not in seconds, and are kept in the loop's memory. A loop that is started again starts them again.
+- Q-0376: the repeated `gh pr list` calls of a pass are not changed. A cached answer could let a second pull request be opened.
+- Q-0378: the watchdog ends a loop that only waits for the owner or for CI as well, every 30 minutes. The next round starts it again, which costs its start steps.
+- Q-0379: the intent is kept only for a root with a `.umwayi` folder. A cut change is settled when the next change takes the queue lock, not when the queue is read.
+- Q-0381: the lock is still probed and let go. The child is started again; the lock is not handed to it.
+- None of this ran with a real helper.

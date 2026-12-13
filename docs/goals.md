@@ -178,6 +178,25 @@ Locks here work as readers and writers do in an operating system. Whoever only n
 
 Tests: `tests/goal/test_two_builds.py`, `tests/test_run_lock_shared.py`.
 
+### Waits the loop no longer hands to the owner (2026-12-13)
+
+The owner, 2026-12-13, after the run of that day stopped itself: copy how proven systems already solve a problem. A scan found sixteen home-made mechanisms (queue rows Q-0368 to Q-0383). Each line names the row, what changed and the design it copies.
+
+- **The holder runs first.** A task that was answered, has work on its branch and has an open pull request gets a fix try before anything that waits for its pull request (`_holds_pull_request`). The holder of a lock runs before its waiters.
+- **A broken pull request holds its own goal (Q-0383).** Under `loop all` a pull request that conflicts or has a failed CI run holds back the tasks of its goal only (`goalci.start_block_of`). A merge queue takes a failing entry out of the way.
+- **A task over its budget is said (Q-0368).** Its goal counts no queued task, so planning goes on, and the owner's list names it (`_over_budget`). A job a scheduler cannot place keeps a visible reason.
+- **No start on a stale main (Q-0369, Q-0371).** When a run held the lock, main could not be updated and is behind origin, the task stays queued for this pass. Before, the start was refused as stale and the task needed the owner.
+- **The update of main gets its turn (Q-0371).** The loop then says it waits (`goalrun.want_run`, the file `.umwayi/goal.run.want`). While that is fresh, 90 seconds, no new task run takes the run lock. A readers and writers lock that prefers the writer.
+- **Worktrees are given back under pressure (Q-0370).** When the cap of eight is met, the clean trees of failed, stopped and needs owner tasks, at their branch tip, and the clean plan trees of stopped goals are removed without force (`goalrun.reclaim_worktrees`). The branches stay. A kubelet collects what is unused when the disk is under pressure.
+- **A fix retry comes back after a busy lock (Q-0373).** It is asked for again after 2, 4, 8 passes, at most six times, and the loop does not end on the task meanwhile. A restart with a growing delay.
+- **Publishing takes the oldest first (Q-0374).** `loop all` publishes the goal whose task entered review first. A task that could not be published waits a number of passes that doubles, and the next goal has its turn.
+- **A short, uneven wait after a busy lock (Q-0375).** 2 to 8 seconds, by the process id, so loops that met once do not meet again every minute.
+- **One logbook read for the published checks (Q-0376).** `goal._published_set`. Nothing is kept between calls.
+- **The need for a plan is looked at again (Q-0377).** Without lanes `goal next` was called once in a loop run. It is called again after 10 passes, doubling with each call that left no plan.
+- **A helper that lost the run lock is started again (Q-0381).** Up to three times, 20 seconds apart, as after a budget race.
+- **A busy logbook lock is passed over (Q-0372).** A watcher stops its helper only after five busy checks in a row (`logbook.WritableWatch`). A changed logbook stops it at once, as before.
+- **A queue change is journaled (Q-0379).** The intent is written first (`.umwayi/queue.intent`) and removed last. A change that was cut is kept when the logbook holds its entry and undone when not (`taskqueue.recover`). A write ahead log.
+
 ### A pull request with no publish record (G-0136)
 
 The loop records an open pull request of a task branch that has no publish record (`umwayi/goalloop.py`, `goalpr.record_found`). This covers a pull request that you opened by hand, and one that `gh` opened without reporting it. In each pass, before the publish step, the loop looks at every task in review, of a goal that is not stopped, that has no publish record. For its branch `umwayi/g-0007-t-02` it asks GitHub for the open pull requests (`gh pr list` only).
