@@ -124,6 +124,37 @@ def node_dirs(plan):
     return ["ui", "site"] if plan["node"] else []
 
 
+QUICK_SECONDS = 180  # the counted seconds the quick job may hold: an early answer, not a second suite
+QUICK_PYTHON = "3.13"
+
+
+def quick_files(paths, data, assign, limit=QUICK_SECONDS):
+    """The fast subset of a full run (owner, 2026-12-13): the test files a change touches most directly, for one job
+    that answers in a few minutes while the shards still run. A changed test file itself, then the files the map names
+    for a changed path, the shortest first, until `limit` counted seconds. It never replaces a shard: `result` still
+    needs every shard. A commit queue runs its fast checks first for the same reason."""
+    if not isinstance(paths, list):
+        return []
+    own, mapped = set(), set()
+    for raw in set(paths):
+        path = normalize(raw)
+        if path is None:
+            continue
+        if path in data["python"]:
+            own.add(path)
+        mapped |= {f for f, toks in data["python"].items() if any(ci_map.reads_match(t, path) for t in toks)}
+
+    def seconds(f):
+        return float((assign["files"].get(f) or {}).get("seconds", 0.0))
+    out, total = [], 0.0
+    for f in sorted(own, key=lambda f: (seconds(f), f)) + sorted(mapped - own, key=lambda f: (seconds(f), f)):
+        if total + seconds(f) > limit:
+            continue
+        out.append(f)
+        total += seconds(f)
+    return sorted(out)
+
+
 def _shards_for(files, assign):
     n = assign["shards"]
     if files is None:
@@ -192,7 +223,10 @@ def build_plan(paths, event, data, assign):
     if not node:
         not_run.append("node tests of ui/ and site/: not run on this pull request, they run on main")
     ev = event if re.fullmatch(r"[a-z_]{1,40}", event or "") else "unknown"
+    # the quick job: only for a pull request whose shards run everything; a mapped change is already the subset
+    quick = quick_files(paths, data, assign) if event == "pull_request" and run_python and files is None else []
     return {"schema": SCHEMA, "event": ev, "full": full, "reason": "; ".join(dict.fromkeys(reasons)),
+            "quick": quick,
             "python": {"run": run_python, "files": files, "versions": versions, "shards": shards, "of": n},
             "node": node, "matrix": {"include": matrix}, "not_run": not_run}
 
@@ -240,6 +274,9 @@ def main(argv):
                 f.write(f"matrix={json.dumps(plan['matrix'], sort_keys=True, separators=(',', ':'))}\n")
                 f.write(f"python={'true' if plan['python']['run'] else 'false'}\n")
                 f.write(f"node={'true' if plan['node'] else 'false'}\n")
+                f.write(f"quick={'true' if plan['quick'] else 'false'}\n")
+                f.write(f"quick_python={QUICK_PYTHON}\n")
+                f.write("quick_modules=" + " ".join(f[:-3].replace("/", ".") for f in plan["quick"]) + "\n")
         return 0
     except Exception as e:  # fail closed: no plan, so the final job fails and nothing is skipped by accident
         print(f"ci_plan: unexpected error: {e!r}", file=sys.stderr)
