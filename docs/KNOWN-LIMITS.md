@@ -2483,6 +2483,13 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 - A worktree counts as clean as `git status` sees it. Files that git ignores are deleted with the folder.
 - Removing a task worktree here is printed and writes no logbook entry: the one entry shape for a task says `removed after merged`.
 
+### 420. The sweep of stopped goals runs at the start of a goal run, not of a deploy slice
+
+- The sweep is in the start steps of `umwayi goal run`, before the pick. A slice of the deploy driver in which no goal run starts sweeps nothing. With the kill switch on or unknown the run ends before the sweep.
+- A kept worktree is printed again at every run for as long as it is there. It is not written to the queue or the logbook, and a removal writes no logbook entry.
+- A plan worktree has no branch. It is removed when `git status` shows nothing, so a commit made inside it is left with no name. `goal stop` and the reclaim at the cap do the same.
+- Files that git ignores are deleted with the folder.
+
 ## Cloud runs (G-0170), found while building the Modal test app
 
 ### 351. The Modal test app is written but has not run, and Modal spend is not counted
