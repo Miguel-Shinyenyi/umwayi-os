@@ -17,6 +17,12 @@ OVER_SPEND = 23
 def refused_line(goal, cost=OVER_SPEND, budget=PLAN_BUDGET):
     return (f"No: the plan of goal {goal} was refused "
             f"(budget: spent {cost} UU of {budget} UU plan budget). "
+            f"The kept plan waits; run umwayi goal accept-plan {goal} to put it up for approval at its cost.")
+
+
+def no_kept_line(goal, cost=OVER_SPEND, budget=PLAN_BUDGET):
+    return (f"No: the plan of goal {goal} was refused "
+            f"(budget: spent {cost} UU of {budget} UU plan budget). "
             f"The goal stays without packets; start a new goal.")
 
 
@@ -76,7 +82,7 @@ class PlanOverBudgetTests(cs.CmdCase):
         goal = self.over_start([{"print": "hello"}])
         g = gs.read_goal(self.root, goal)
         self.assertEqual(g["refused"], "budget")
-        self.assertEqual(self.err, [refused_line(goal)])
+        self.assertEqual(self.err, [no_kept_line(goal)])
         goal_dir = gs.goal_dir(self.root, goal)
         self.assertFalse((goal_dir / "plan.json").exists())
         self.assertFalse((goal_dir / gs.KEPT_PLAN_REL).exists())

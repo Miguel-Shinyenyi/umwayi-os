@@ -560,6 +560,10 @@
    "seconds": 1.8,
    "shard": 5
   },
+  "tests/goal/test_plan_accept_kept.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/goal/test_plan_expiry.py": {
    "seconds": 19.5,
    "shard": 4
