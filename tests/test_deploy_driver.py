@@ -275,7 +275,8 @@ class LaneTests(Case):
         self.modes("exit 0", "drain")  # the build loop ends; the plan loop goes on until it is asked
         r = self.lanes(slice_s=400).run()
         self.assertEqual((r.exit, r.reason), (0, "loop_ended"), self.out)
-        self.assertEqual(len([line for line in self.out if "asked to end after the work in hand" in line]), 1)
+        self.assertEqual(len([line for line in self.out if "Loop: asked to end after the work in hand" in line]), 1)
+        self.assertEqual(len([line for line in self.out if "every build loop ended" in line]), 1)
 
     @needs_usr1
     def test_the_panel_acts_during_the_slice_and_the_loops_are_not_asked_to_end_for_it(self):
@@ -313,6 +314,16 @@ class LaneTests(Case):
         self.assertEqual(calls, ["judge"])
         self.assertFalse(d.review_going())
         self.assertTrue(any("the review lane met an error" in line for line in self.out))
+
+    @needs_usr1
+    def test_a_fix_try_that_waits_ends_the_loops_after_the_work_in_hand(self):
+        d = self.lanes(slice_s=400)
+        self.modes("drain", "drain")
+        with mock.patch.object(d, "fix_wanted", lambda: {"7": {"goal": "G-0001", "task": "T-01", "head": "h"}}), \
+                mock.patch.object(d, "merge_judged", lambda: 0), mock.patch.object(d, "judge_new", lambda: 0), \
+                mock.patch.object(d, "vote_waiting", lambda: 0):
+            r = d.run()
+        self.assertEqual(r.reason, "panel_work", self.out)
 
     def test_a_judge_of_a_project_with_lanes_is_started_with_a_run_id_so_it_runs_beside_a_build(self):
         from deploy import shadow as sh
@@ -491,6 +502,49 @@ class ShadowTests(Case):
         again = self.driver(project)
         again.now = lambda: clock[0]
         self.assertEqual(again._merge_waits()["7"]["head"], "h2")
+
+    def test_a_fix_try_that_could_not_start_beside_a_build_is_started_later_with_no_new_vote(self):
+        # with lanes the judges vote while a task is being built, and a fix try needs the root to itself
+        from deploy import panelstep
+        from umwayi import goalstate as gs
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True, lanes=True)
+        self.run_shadow(project)
+        self.pulls = {("G-0001", "T-01"): 7}
+        votes, starts, left = [], [], ["not_started"]
+        d = self.driver(project)
+
+        def merge(root, number, *a, **kw):
+            votes.append((number, kw.get("fix_waits")))
+            return panelstep.REFUSED, panelstep.FIX_WAITS + "tests_missing"
+
+        def start(root, goal, task, at, out):
+            starts.append((goal, task, at))
+            return left[0]
+
+        def go():
+            with mock.patch.object(rootstate, "read", return_value=self.panel_state()), \
+                    mock.patch.object(gs, "read_goal", return_value={"builder": "b", "guide": "a"}), \
+                    mock.patch.object(panelstep, "fix_after_reject", start):
+                return d.merge_judged(merge=merge)
+
+        self.assertEqual((go(), votes), (1, [(7, True)]))
+        head = d.fix_wanted()["7"]["head"]                  # two rejects, and the fix try could not start
+        self.assertEqual((go(), len(votes)), (0, 1))        # asked to start again: no new vote at this head
+        self.assertEqual((starts, d.fix_wanted()["7"]["tries"]), ([("G-0001", "T-01", head)], 1))
+        left[0] = "in review"                               # the root is free now: the try runs
+        go()
+        self.assertEqual((len(starts), d.fix_wanted()), (2, {}))
+        self.assertTrue(any("after two rejects of pull request #7 ended as in review" in line for line in self.out))
+        # a head that moved meanwhile drops the wish; so does a try that could not start three times
+        d._write_json(driver.FIX_WANTED, {"7": {"goal": "G-0001", "task": "T-01", "head": "older", "tries": 0}})
+        go()
+        self.assertEqual((d.fix_wanted(), len(starts)), ({}, 2))
+        left[0] = "not_started"
+        d._write_json(driver.FIX_WANTED, {"7": {"goal": "G-0001", "task": "T-01", "head": head, "tries": 0}})
+        for _ in range(driver.MAX_FIX_STARTS):
+            go()
+        self.assertEqual(d.fix_wanted(), {})
+        self.assertTrue(any("It is left to the owner." in line for line in self.out))
 
     def test_a_refused_merge_is_not_asked_again_at_the_same_head_and_is_asked_again_when_the_head_moves(self):
         # each ask costs two helper runs; under `keep` the same refused pull request would be voted on every few minutes

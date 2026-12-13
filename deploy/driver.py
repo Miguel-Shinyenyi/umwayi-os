@@ -51,9 +51,12 @@ STATE_FILE = "driver-state.json"
 SHADOW_FILE = "panel-shadow.jsonl"
 MAIN_GOAL_STATE = "main-goal-state.json"
 CLIPS_DIR = "story-videos"  # clips of the stories of pull requests, when the owner's switch is on (deploy/storyclip.py)
+FIX_WANTED = "fix-wanted.json"  # pull request -> the goal, task and head of a fix try after two rejects that could not start yet
+MAX_FIX_STARTS = 3  # how often such a fix try is asked to start before it is left to the owner
 MERGE_ASKED = "merge-asked.json"
 MERGE_WAITS = "merge-wait.json"  # pull request -> the head the panel accepted and the time its veto window ends  # pull request number -> the head the merge step refused it at (see `merge_judged`)
 LANE_ENV = "UMWAYI_LANE"  # umwayi/goalloop.py: "plan" or "build"; the driver of a project with `lanes` names it
+PLAN_END_AFTER_S = 30  # the plan lane is not asked to end in its first seconds: it must have started up to be asked
 PANEL_LOOK_S = 120     # how often, during a slice, the driver looks whether the panel has something to do
 MAIN_GOAL_FILE = "main-goal.md"  # the owner's file in the root (deploy/maingoal.py); like a credit reading, it may wait uncommitted
 MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
@@ -402,8 +405,14 @@ class Driver:
             while any(k[0].poll() is None for k in kids):
                 self.sleep(1)
                 tick += 1
-                if lanes and not plan_asked and all(k[0].poll() is not None for k in kids[:-1]):
-                    plan_asked = True  # every build loop ended: the plan lane ends after the work in hand, and so the slice
+                # Every build loop ended: the plan lane is asked to end after the work in hand, and so the slice ends. Not in
+                # its first seconds (a loop that has not started up yet would be ended by the signal, not asked), and
+                # again each second until it has ended.
+                if (lanes and tick >= PLAN_END_AFTER_S and kids[-1][0].poll() is None
+                        and all(k[0].poll() is not None for k in kids[:-1])):
+                    if not plan_asked:
+                        plan_asked = True
+                        self.out(f"Project {self.p.id}: every build loop ended. The plan lane is asked to end after the work in hand.")
                     try:
                         kids[-1][0].send_signal(signal.SIGUSR1)
                     except (ProcessLookupError, PermissionError):
@@ -415,6 +424,10 @@ class Driver:
                         why = "slice_end"
                     elif tick % 60 == 0 and self.over_cap():
                         why = "daily_cap"
+                    elif lanes and tick % PANEL_LOOK_S == 0 and self.fix_wanted():
+                        why = "panel_work"  # a fix try needs the root to itself: the loops end after the work in hand
+                        self.out(f"Project {self.p.id}: a fix try after two rejects waits for a free root. The loops end "
+                                 "after the work in hand and it starts.")
                     elif lanes and tick % PANEL_LOOK_S == 0:
                         if not self.review_going() and self.panel_work():
                             self.out(f"Project {self.p.id}: the panel has something to do. It acts now, in the review "
@@ -826,6 +839,45 @@ class Driver:
         except (OSError, ValueError):
             return {}
 
+    def fix_wanted(self) -> dict:
+        try:
+            d = json.loads((self.home / FIX_WANTED).read_text(encoding="utf-8"))
+            return {k: v for k, v in d.items() if isinstance(v, dict) and all(isinstance(v.get(f), str) for f in ("goal", "task", "head"))} \
+                if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def start_wanted_fix(self, start=None) -> int:
+        """The fix try after two rejects that could not start when the judges voted, because a task was being built and
+        a fix try needs the root to itself. It is asked to start again here, with no new vote, while the pull request
+        still has the head that was rejected and its task is still in review. After MAX_FIX_STARTS it is left to the
+        owner and said. Returns how many started."""
+        wanted, done = self.fix_wanted(), 0
+        if not wanted:
+            return 0
+        from deploy import panelstep
+        state = rootstate.read(self.root, self.today())
+        for number, w in sorted(wanted.items()):
+            still = (state.tasks or {}).get((w["goal"], w["task"]), "in review") == "in review" \
+                and panelstep._gh_head(str(self.root), int(number)) == w["head"]
+            if not still:
+                wanted.pop(number)
+                continue
+            left = (start or panelstep.fix_after_reject)(str(self.root), w["goal"], w["task"], w["head"], self.out)
+            if left != "not_started":
+                self.out(f"Project {self.p.id}: the fix try of goal {w['goal']} task {w['task']} after two rejects of pull "
+                         f"request #{number} ended as {left}.")
+                wanted.pop(number)
+                done += 1
+                continue
+            w["tries"] = int(w.get("tries", 0)) + 1
+            if w["tries"] >= MAX_FIX_STARTS:
+                self.out(f"Project {self.p.id}: the fix try after two rejects of pull request #{number} could not start "
+                         f"{MAX_FIX_STARTS} times. It is left to the owner.")
+                wanted.pop(number)
+        self._write_json(FIX_WANTED, wanted)
+        return done
+
     def _write_json(self, name: str, data: dict) -> None:
         try:
             (self.home / name).write_text(json.dumps(data), encoding="utf-8")
@@ -910,6 +962,7 @@ class Driver:
         try:
             from deploy import panelstep
             from umwayi import goalstate as gs, panel
+            self.start_wanted_fix()
             file = self.home / SHADOW_FILE
             seen = {r.get("pr") for r in shadow.read_rows(file)}
             state = rootstate.read(self.root, self.today())
@@ -933,8 +986,13 @@ class Driver:
                 else:  # no window open at this head (a window at an older head is dropped: the change is judged again)
                     result = (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel), goal, task,
                                                         shadow_file=file, out=self.out, environ=self.environ, start_fix=True,
-                                                        needed=self.p.panel_after, defer=True, **kw)
+                                                        needed=self.p.panel_after, defer=True, fix_waits=True, **kw)
                 word = result[0] if isinstance(result, tuple) and result else None
+                why = result[1] if isinstance(result, tuple) and len(result) > 1 else None
+                if isinstance(why, str) and why.startswith(panelstep.FIX_WAITS) and head is not None:
+                    wanted = self.fix_wanted()  # started later, with no new vote, when no task is being built
+                    wanted[str(number)] = {"goal": goal, "task": task, "head": head, "tries": 0}
+                    self._write_json(FIX_WANTED, wanted)
                 if word == panelstep.WAITING and isinstance(result[1], str):
                     waits[str(number)] = {"head": result[1], "at": self.now() + panel.VETO_MINUTES * 60}
                 elif word == panelstep.MERGED:

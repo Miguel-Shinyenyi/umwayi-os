@@ -70,6 +70,9 @@ def draw(root, goal: str, task: str, names, seed=None, when=None, out=print) -> 
     return roles
 
 
+FIX_WAITS = "fix_waits:"  # the word of a merge step whose fix try after two rejects could not start yet
+
+
 def fix_after_reject(root, goal: str, task: str, head: str, out=print, run_fix=None) -> str:
     """Two rejects: one fix try of the task on its own branch, started as the goal loop starts a CI fix try (the run
     lock, the repair lock looked at, the tamper check, the task still in review). Returns the state the try left, or
@@ -102,9 +105,10 @@ def _tell(kind_word: str, text: str, environ, post) -> None:
 def merge(root, number: int, builder: str, names, goal: str, task: str, *, shadow_file=shadow.RESULTS, run=shadow._agent_run,
           gh=shadow._gh, head_of=_gh_head, do_merge=_gh_merge, sleep=time.sleep, veto_s=panel.VETO_MINUTES * 60,
           when=None, out=print, environ=None, post=None, seed=None, start_fix=False, run_fix=None,
-          needed=panel.SHADOW_NEEDED, defer=False) -> tuple:
+          needed=panel.SHADOW_NEEDED, defer=False, fix_waits=False) -> tuple:
     """(MERGED or REFUSED, the fixed word of why). See the module text for the order. With `start_fix`, two rejects start
-    one fix try of the task (`fix_after_reject`).
+    one fix try of the task (`fix_after_reject`). With `fix_waits` too, a fix try that could not start (a task is being
+    built, so the root is not free) gives the word `fix_waits:` and not `fix:`, so the caller can start it later.
 
     With `defer` (the owner, 2026-12-12: "why do we have to wait until 30 minutes end") the veto window is not slept
     through here. Once the owner's rule said Yes and the owner was told, it returns (WAITING, the head that was
@@ -148,6 +152,8 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
             left = fix_after_reject(root, goal, task, head, out, run_fix)
             out(f"Panel: both judges reject pull request #{number} ({word}). A fix try of goal {goal} task {task} "
                 f"{'ended as ' + left if left != 'not_started' else 'did not start'}.")
+            if fix_waits and left == "not_started":
+                return stop(f"{FIX_WAITS}{word}")
         return stop(f"fix:{word}")
     if result != panel.MERGE:
         return stop(word if result == panel.OWNER else "split", tell=True)
