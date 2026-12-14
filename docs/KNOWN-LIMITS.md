@@ -3048,6 +3048,6 @@ Also, `umwayi/muse.py` still holds the reason word `hook_file_missing` and the f
 
 ## Projects that run by themselves
 
-### 425. Stale goals are ordered by their id as text
+### 426. Stale goals are ordered by their id as text
 
 `deploy/driver.py` sorts stale goal ids as text, so `G-10000` comes before `G-9999`. This matters only once goal numbers reach five digits and more than 20 goals are stale in one slice: the 20 that are stopped first are then not the lowest numbers. The rest are stopped in a later slice.
