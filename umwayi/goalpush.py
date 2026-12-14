@@ -58,6 +58,7 @@ _TASK = re.compile(r"T-[0-9]{2}")
 _REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
 _BRANCH = re.compile(r"umwayi/g-[0-9]{4,6}-t-[0-9]{2}")
 _TIP = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+_PART_REL = re.compile(r"docs-parts/known-limits/[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.md")  # one file of the limits folder
 _GITHUB = ("https://github.com/", "git@github.com:", "ssh://git@github.com/")
 
 # `-c` words beat the repo's own config: no hooks, and `origin` is never a mirror (a mirror push is a forced push of
@@ -712,6 +713,60 @@ def _own_number_taken(path: str, own: str) -> bool:
         return False
     if any(p.number == number for p in parts if p.rel != own):
         return True
+    return _number_on_main(path, number, own)
+
+
+def limit_number_clash(root, ref: str, paths) -> bool:
+    """True when a known-limits part among `paths`, as it is at the commit `ref`, carries a number that another part on
+    origin/main also carries. Reads only, in the root's own repository; False on any doubt (a ref or a part that cannot
+    be read, no number).
+
+    Seen live on 2026-12-14, five times in one day: two pull requests each took the next free number on their own
+    branch (404 and 405 took 422; 407, 410 and 411 took 425). git sees no conflict, because each wrote its own file, so
+    GitHub said MERGEABLE, each was green alone, and after both were merged the docs build of main was refused and
+    every open pull request turned red. A commit queue tests an entry against the tip it will land on; this is the
+    cheap form of that for the one clash that kept happening. The goal loop treats such a pull request as one that
+    conflicts with main (`goalloop`), and the panel's merge step refuses it (`deploy/panelstep.py`), until main is
+    merged into it, which gives the part the next free number."""
+    if not (isinstance(ref, str) and _TIP.fullmatch(ref)):
+        return False
+    try:
+        directory = gg.real_root(root)
+        for rel in paths or ():
+            if not (isinstance(rel, str) and rel.startswith(goaldocs.LIMITS_DIR + "/") and rel.endswith(".md")
+                    and _PART_REL.fullmatch(rel)):
+                continue
+            code, data = _git([*_PREFIX, directory, "cat-file", "blob", f"{ref}:{rel}"])
+            if code != 0:
+                continue
+            try:
+                number = goaldocs.read_limits_part(os.path.basename(rel), data).number
+            except goaldocs.PartError:
+                continue
+            if number is not None and _number_on_main(directory, number, rel):
+                return True
+    except (UmwayiError, OSError, ValueError):
+        return False
+    return False
+
+
+def limits_parts_of(root, ref: str) -> list:
+    """The known-limits parts that the commit `ref` holds and origin/main does not: the parts its pull request adds.
+    Reads only; [] on any doubt."""
+    if not (isinstance(ref, str) and _TIP.fullmatch(ref)):
+        return []
+    try:
+        code, out = _git([*_PREFIX, gg.real_root(root), "diff", "--name-only", "-z", "--diff-filter=A", "--no-renames",
+                          "refs/remotes/origin/main", ref, "--", goaldocs.LIMITS_DIR])
+    except (UmwayiError, OSError):
+        return []
+    if code != 0:
+        return []
+    return [rel for rel in out.decode("utf-8", "replace").split("\0") if _PART_REL.fullmatch(rel)]
+
+
+def _number_on_main(path: str, number: int, own: str) -> bool:
+    """True when a known-limits part on origin/main other than `own` has `number` in its header. Reads only."""
     code, out = _git([*_PREFIX, path, "grep", "-l", "-z", "-e", f"^number: {number}$", "refs/remotes/origin/main", "--",
                       goaldocs.LIMITS_DIR])
     if code != 0:

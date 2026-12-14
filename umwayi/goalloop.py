@@ -501,7 +501,14 @@ def _bring_up(ctx, st, at, ran):
     answer, head = goalpr.merge_answer(repo, number, branch)
     at[1] = head
     if answer == "mergeable":
-        return
+        # git sees no conflict when two branches each took the same known-limits number in a file of their own, and
+        # main breaks once both are merged (2026-12-14, five times). Such a pull request is merged with main like one
+        # that conflicts; the merge gives its part the next free number.
+        if head is None or not goalpush.limit_number_clash(ctx.root, head, goalpush.limits_parts_of(ctx.root, head)):
+            return
+        why("main_number", f"Main merge: a known limit of pull request #{number} has a number that main also has. Main is "
+                           "merged into it, which gives it the next free number.", number, head)
+        answer = "conflicting"
     if answer != "conflicting":
         cause = {"unknown": "GitHub does not yet say whether it can be merged",
                  "elsewhere": f"GitHub does not show it open on {branch}",
