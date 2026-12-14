@@ -3115,3 +3115,13 @@ Also, `umwayi/muse.py` still holds the reason word `hook_file_missing` and the f
 - No command clears the stop of a goal, and a stopped task has no next state. A wrong stale goal stop is undone only by a new goal with the same text, which costs a new planning run and a new approval.
 - `umwayi goal stop` itself removes the clean worktrees of the goal it stops. The driver's worktree step runs after it and counts only what it removes itself, so the owner's message can say 0 worktrees removed although some were. Read in the code; no test runs both together.
 - A line of `.umwayi/trouble.log` that cannot be written (the file is at its size cap, or cannot be opened) is lost without a word.
+
+## OpenCode models
+
+### 435. A switch with no known run id writes no logbook entry
+
+The switch entry needs a run id, so `mark_used_up` looks for the latest
+budget reservation of the agent and for the supervised run id. When neither
+exists, for example a direct call with no reservation in the logbook, the
+mark is still written but no switch entry is added. A logbook that cannot be
+written also leaves the mark in place and adds nothing.
