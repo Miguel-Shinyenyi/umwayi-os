@@ -6,7 +6,9 @@ tests start `python -m umwayi agent run o` as a real child process with the fake
 """
 
 import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from umwayi import acp, agents, kill, modelturn
 
@@ -26,6 +28,52 @@ class TheErrorTests(unittest.TestCase):
               {"error": {"code": 1, "message": None}})
         self.assertTrue(all(acp._is_limit_error(m) for m in yes))
         self.assertFalse(any(acp._is_limit_error(m) for m in no))
+
+
+class TheExcludeLineTests(unittest.TestCase):
+    """The one line umwayi adds to info/exclude leaves every byte that was there before as it was."""
+
+    LINE = ("/" + modelturn.NOTES_FILE).encode("ascii")
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.work = Path(folder.name)
+        (self.work / ".git").mkdir()
+        self.exclude = self.work / ".git" / "info" / "exclude"
+
+    def update(self, before: bytes) -> bytes:
+        self.exclude.parent.mkdir(exist_ok=True)
+        self.exclude.write_bytes(before)
+        modelturn._exclude_notes(str(self.work))
+        return self.exclude.read_bytes()
+
+    def test_other_lines_stay_byte_identical(self):
+        for before in (b"# mine\n*.log\n\n  spaced  \n", b"*.log\r\nbuild/\r\n", b"one\r\ntwo\nthree\r",
+                       b"caf\xe9/\n\xff\xfe\n", "café/\n".encode("utf-8")):
+            with self.subTest(before=before):
+                self.assertEqual(self.update(before), before + (b"" if before.endswith(b"\n") else b"\n")
+                                 + self.LINE + b"\n")
+
+    def test_a_last_line_with_no_newline_is_kept_as_its_own_line(self):
+        self.assertEqual(self.update(b"*.log"), b"*.log\n" + self.LINE + b"\n")
+
+    def test_an_empty_file_gains_only_the_notes_line(self):
+        self.assertEqual(self.update(b""), self.LINE + b"\n")
+
+    def test_a_missing_file_gains_only_the_notes_line(self):
+        modelturn._exclude_notes(str(self.work))  # neither info/ nor exclude exists yet
+        self.assertEqual(self.exclude.read_bytes(), self.LINE + b"\n")
+
+    def test_repeated_updates_add_the_line_once(self):
+        for before in (b"", b"*.log", b"*.log\r\n", b"caf\xe9\n", b"a\r\n" + self.LINE + b"\r\nb\r\n",
+                       self.LINE):
+            with self.subTest(before=before):
+                first = self.update(before)
+                modelturn._exclude_notes(str(self.work))
+                modelturn._exclude_notes(str(self.work))
+                self.assertEqual(self.exclude.read_bytes(), first)
+                self.assertEqual(first.splitlines().count(self.LINE), 1)
 
 
 class TheFileAndTheTurnTests(RunCase):
