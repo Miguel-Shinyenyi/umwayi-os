@@ -1710,5 +1710,33 @@ class BehindTroubleTests(Case):
         self.assertEqual(words, ["root_behind"])
 
 
+class BehindSliceEscalationTests(Case):
+    """Two slices in a row behind escalate through run; one slice only prints one line and starts the loop."""
+
+    def failing_git(self, *a, **kw):
+        import subprocess
+        return subprocess.CompletedProcess(a, 128, "", "fatal")
+
+    def troubles(self):
+        log = self.home / "root" / ".umwayi" / "trouble.log"
+        if not log.exists():
+            return []
+        return log.read_text(encoding="ascii").splitlines()
+
+    def test_two_slices_behind_in_a_row_raise_trouble_entry_while_one_slice_starts_it(self):
+        (self.home / "root").mkdir(parents=True, exist_ok=True)
+        self.modes("exit 0", "exit 0")
+        r = self.driver(git=lambda root, *a: self.failing_git(root, *a)).run()
+        self.assertEqual((r.exit, r.reason, len(self.spawned)), (0, "loop_ended", 1), self.out)
+        self.assertEqual(len([line for line in self.out if "was not fast forwarded" in line]), 1)
+        self.assertEqual([line for line in self.out if "stayed behind twice" in line], [])
+        self.assertEqual(self.troubles(), [])
+        r = self.driver(git=lambda root, *a: self.failing_git(root, *a)).run()
+        self.assertEqual((r.exit, r.reason, len(self.spawned)), (0, "loop_ended", 2), self.out)
+        self.assertEqual(len([line for line in self.out if "was not fast forwarded" in line]), 2)
+        self.assertTrue([line for line in self.out if "stayed behind twice" in line], self.out)
+        self.assertEqual([line.split()[-1] for line in self.troubles()], ["root_behind"])
+
+
 if __name__ == "__main__":
     unittest.main()
