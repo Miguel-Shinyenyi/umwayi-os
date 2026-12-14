@@ -5,6 +5,7 @@ A part that cannot be read is left as None, and the caller treats None as "not k
 """
 from __future__ import annotations
 
+import datetime
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -32,6 +33,17 @@ def spent_today_uu(root, day: str) -> int | None:
     except (UmwayiError, OSError):
         return None
     return -(-(d.used + d.reserved) // units.MICROS_PER_UU)
+
+
+def created_day(root, goal: str) -> datetime.date | None:
+    """The UTC day a goal was created, from its goal file; None when it cannot be read."""
+    try:
+        created = gs.read_goal(root, goal)["created"]
+        if type(created) is not int:
+            return None
+        return datetime.datetime.fromtimestamp(created, datetime.timezone.utc).date()
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, OverflowError):
+        return None
 
 
 def read(root, day: str) -> RootState:

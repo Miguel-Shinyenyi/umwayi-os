@@ -24,7 +24,9 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | --- | --- | --- | --- |
 | 2026-12-14 | 414 | a pull request whose known limit has a number that main already has is merged with main by the loop and refused by the panel's merge step until then | `tests/test_limit_number_clash.py` (8). |
 | 2026-12-14 | 413 | the panel's merge condition passes over a preview deploy that failed only because the host's free build limit for the day was used up | `tests/test_rate_limited_preview.py` (6). |
+| 2026-12-14 | 412 | Add regression test pinning the queue gap phrase registry | python3 -B -m unittest tests.test_taskqueue_gap |
 | 2026-12-14 | 411 | a task that needs the owner is recorded as merged once its own pull request is merged; the state table has the move `needs owner` to `merged` | `tests/goal/test_merged_while_waiting.py` (6), one more in `tests/test_deploy_driver.py`, the table in `tests/goal/test_packet.py`. |
+| 2026-12-14 | 410 | a goal with no logbook event is stale only when it was created 14 days ago or more | python3 -B -m unittest tests.test_deploy_driver, 88 tests, OK |
 | 2026-12-14 | 409 | the panel's merge step asks again at the same head once the checks it refused for have turned green | `tests/test_deploy_driver.py` (2 new), `tests/test_panel.py` (the read of the checks). |
 | 2026-12-14 | 408 | the known limit of pull request 405 has the number 423; main had two limits numbered 422 and its docs build was refused | none new; `tests.test_docs` and `tests.test_w21_goldens` fail on main without this and pass with it. |
 | 2026-12-14 | 407 | The slice start fast forward leaves the owner's edited file alone when main changed it too, even with git autostash on | python3 -B -m unittest tests.test_deploy_driver, 86 tests, OK |
