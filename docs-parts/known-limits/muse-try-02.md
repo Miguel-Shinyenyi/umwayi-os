@@ -1,6 +1,6 @@
 section: Shadow mode, try 2
 title: Two faults that kept a task from the queue to a merged pull request with no person stepping in
-number: 439
+number: 440
 
 This try fixed four faults seen live on 2026-12-14, and `tests/test_muse_try_02.py` proves each. No older test was changed.
 
