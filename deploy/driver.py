@@ -195,6 +195,8 @@ class Driver:
         except Exception:  # noqa: BLE001
             count = 1
         try:
+            self.home.mkdir(parents=True, exist_ok=True)
+            self.root.mkdir(parents=True, exist_ok=True)
             fsutil.atomic_write(self.home / ROOT_BEHIND_FILE, json.dumps({"count": count, "why": why}).encode("utf-8"))
         except OSError:
             pass
