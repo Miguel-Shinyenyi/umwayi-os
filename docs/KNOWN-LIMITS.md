@@ -3111,3 +3111,9 @@ Also, `umwayi/muse.py` still holds the reason word `hook_file_missing` and the f
 - No command clears the stop of a goal, and a stopped task has no next state. A wrong stale goal stop is undone only by a new goal with the same text, which costs a new planning run and a new approval.
 - `umwayi goal stop` itself removes the clean worktrees of the goal it stops. The driver's worktree step runs after it and counts only what it removes itself, so the owner's message can say 0 worktrees removed although some were. Read in the code; no test runs both together.
 - A line of `.umwayi/trouble.log` that cannot be written (the file is at its size cap, or cannot be opened) is lost without a word.
+
+## End review
+
+### 434. The day the credits ended on the review page is only the last one recorded
+
+The Muse line of `deploy/review.py` names the day in `.umwayi/muse-no-credits`. That file is not removed when a new reading is written, so the page can name a past day after credits were added. It also holds one day only, and per docs/muse-start-design.md only a panel run is read for the words that say the credits ended. "No day of ended credits is recorded" therefore does not show that credits are left.
