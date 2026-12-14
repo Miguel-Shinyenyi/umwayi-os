@@ -1184,6 +1184,10 @@
    "seconds": 19.5,
    "shard": 6
   },
+  "tests/test_muse_try_01.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/test_one_pull_request_at_a_time.py": {
    "seconds": 19.5,
    "shard": 6

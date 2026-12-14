@@ -626,6 +626,17 @@ def fetch_argv(directory: str, gh=None) -> list:
             "origin", "refs/heads/main:refs/remotes/origin/main"]
 
 
+def fetch_branch_argv(directory: str, branch: str, gh=None) -> list:
+    """The argument list that brings origin's copy of one task branch up to date, and no other ref. Pure. No plus:
+    it only moves forward, so a forced push from outside is never taken by the fetch itself."""
+    if not (isinstance(directory, str) and directory.startswith("/")):
+        raise ValueError("bad directory")
+    if not (isinstance(branch, str) and _BRANCH.fullmatch(branch)):
+        raise ValueError("bad branch")
+    return [_PREFIX[0], *credential_args(gh), *_PREFIX[1:], directory, "fetch", "--no-tags", "--recurse-submodules=no",
+            "origin", f"refs/heads/{branch}:refs/remotes/origin/{branch}"]
+
+
 def merge_open(root, goal: str, task: str, repo: str, head: str, *, when: str) -> str:
     """G-0081: merge main into the branch of a published pull request that GitHub says conflicts, test it and push it.
     `head` is the head of the pull request. The branch may be ahead of the reviewed tip (the pull request number

@@ -15,7 +15,9 @@ What it does, in order:
      between two marker lines is merged around the block; a conflict outside the block is refused), runs the regenerate
      commands in file order, runs every verify and makes one merge commit. A hand written markdown page where both sides
      only ADDED table rows or list items (and the base of the block is empty) is solved too: both kept, ours first, one
-     line `resolved PATH: both sides only added rows, kept both` (owner, 2026-12-08). When any other conflicted path is not
+     line `resolved PATH: both sides only added rows, kept both` (owner, 2026-12-08). A known-limits part where both
+     sides only changed the `number:` line is solved too: main's number is taken and the clash repair renumbers this
+     branch's own parts (2026-12-14, Q-0519). When any other conflicted path is not
      on the list it runs `git merge --abort`, prints the paths and stops (exit 3, "Ask me first").
   6. A regenerate or verify that fails, or a file written that is not on the list, puts the tree back as it was and is
      exit 2, with the command and its last 20 lines. A missing node or npm for a ui file is exit 3, never skipped.
@@ -221,6 +223,27 @@ def append_only(text):
     return "".join(out) + rest
 
 
+def limits_number_resolution(ours, theirs):
+    """The resolved text when both sides of a known-limits part changed only the header `number:` line, or None. Pure.
+    Takes main's (theirs) number and keeps the branch's (ours) words: the `renumber_clashes` repair that runs next
+    then gives this branch's own parts that still clash with main the next free number. Seen live on 2026-12-14
+    (Q-0519): main and the branch both changed the `number:` line of one known-limits part, and the merge stopped with
+    exit 3. Anything else (a side without a number line, the same number, a change past the number line, or a side the
+    merge deleted) is None, so a person judges it."""
+    if not (isinstance(ours, str) and isinstance(theirs, str)):
+        return None
+    try:
+        ours_n, theirs_n = _header_number(ours), _header_number(theirs)
+    except (AttributeError, TypeError):
+        return None
+    if ours_n is None or theirs_n is None or ours_n[0] == theirs_n[0]:
+        return None
+    ours_m, theirs_m = ours_n[1], theirs_n[1]
+    if ours[:ours_m.start()] + ours[ours_m.end():] != theirs[:theirs_m.start()] + theirs[theirs_m.end():]:
+        return None
+    return ours[:ours_m.start()] + theirs[theirs_m.start():theirs_m.end()] + ours[ours_m.end():]
+
+
 def covered(path, entries):
     return any(path == p or path.startswith(p + "/") for e in entries for p in [e["path"], *e["writes"]])
 
@@ -289,7 +312,22 @@ def merge_and_repair(git, root):
             if text is not None:
                 resolved[p] = text
                 rows_only.append(p)
-    refused = [p for p in unmerged if p not in listed and p not in rows_only]
+    number_only = []
+    for p in unmerged:  # a known-limits part where both sides only changed the number line: take main's number
+        if p in listed or p in rows_only or not p.startswith(LIMITS_DIR + "/") or not p.endswith(".md"):
+            continue
+        stages = {}
+        for n in (2, 3):
+            r = git.run("show", f":{n}:{p}")
+            try:
+                stages[n] = r.stdout.decode("utf-8") if r.returncode == 0 else None
+            except UnicodeDecodeError:
+                stages[n] = None
+        text = limits_number_resolution(stages.get(2), stages.get(3))
+        if text is not None:
+            resolved[p] = text
+            number_only.append(p)
+    refused = [p for p in unmerged if p not in listed and p not in rows_only and p not in number_only]
     for p in unmerged:
         if p in listed and p not in rows_only:
             e = listed[p]
@@ -310,7 +348,10 @@ def merge_and_repair(git, root):
         raise Stop(ASK, [*lines, "Ask me first: these paths conflict and a command cannot judge them. "
                          "The merge was aborted and nothing was changed."])
     lines += [f"resolved {p}: both sides only added rows, kept both" for p in rows_only]
-    conflicted = set(unmerged) - set(rows_only)
+    for p in number_only:
+        n = _header_number(resolved[p])
+        lines += [f"resolved {p}: both sides changed only the number line, took main's number {n[0]}"]
+    conflicted = set(unmerged) - set(rows_only) - set(number_only)
     for p in unmerged:
         if p in resolved:
             (root / p).write_text(resolved[p], encoding="utf-8", newline="")
