@@ -8,6 +8,7 @@ still names `fix_cap`, so the count and the status line stay as they were.
 """
 
 import json
+import types
 import unittest
 from unittest import mock
 
@@ -398,6 +399,94 @@ class Step6PlanTestTests(RunCmdCase):
         packet = gp.packet_from_dict(self.record(goal)["packet"])
         doc = scope.load(run.write_scope("builder", "claude-code", packet.files, gp.own_files(goal, T1)))
         self.assertFalse(scope.violates(doc, {"type": "tool_write", "path": "tests/goal/test_only.py"}))
+
+
+class Step7ChainLineTests(unittest.TestCase):
+    """Step 7 (2026-12-15): the builder is told that a chained shell command is refused.
+
+    The owner's exact line sits once in the builder prompt and once in the fix builder prompt, with the other fixed
+    builder rules. The `builder-no-chain` rule itself is unchanged. The merge fix prompt is unchanged.
+    """
+
+    OWNER_LINE = ("A shell command with a pipe, a chain, a redirect or a substitution is refused. Run one command at a "
+                  "time. To search, use the search tool, not `rg` or `grep` with a pipe.")
+    PACKET = types.SimpleNamespace(goal="Do the thing.", checks=("It works.",),
+                                   files=("umwayi/a.py",), context=())
+
+    def flat(self, text):
+        return " ".join(text.split())
+
+    def builder_text(self):
+        return self.flat(gr.builder_prompt(self.PACKET, "G-0001", T1, "umwayi/g-0001-t-01", "2026-12-08", "N"))
+
+    def fix_text(self, fix=None):
+        return self.flat(gr.fix_builder_prompt(self.PACKET, {"try_n": 1} if fix is None else fix, "G-0001", T1,
+                                               "umwayi/g-0001-t-01", "2026-12-08", "N"))
+
+    def test_the_owner_line_is_the_constant_word_for_word(self):
+        self.assertEqual(gr.BUILDER_NO_CHAIN, self.OWNER_LINE)
+
+    def test_the_builder_prompt_holds_the_owner_line_once(self):
+        self.assertEqual(self.builder_text().count(self.OWNER_LINE), 1)
+
+    def test_the_fix_builder_prompt_holds_the_owner_line_once(self):
+        self.assertEqual(self.fix_text().count(self.OWNER_LINE), 1)
+
+    def test_the_open_case_prompt_holds_the_line_once_too(self):
+        self.assertEqual(self.fix_text({"try_n": 2, "panel": ["tests_missing"]}).count(self.OWNER_LINE), 1)
+
+    def test_the_line_sits_with_the_other_fixed_builder_rules(self):
+        for text in (self.builder_text(), self.fix_text()):
+            with self.subTest(text=text[:40]):
+                self.assertLess(text.index("Run one shell command at a time"), text.index(self.OWNER_LINE))
+                self.assertLess(text.index(self.OWNER_LINE), text.index("Write no em dash."))
+                self.assertLess(text.index("Write no em dash."), text.index("Nonce: N"))
+                self.assertNotIn("\u2014", text)
+
+
+class Step6FollowUpPromptTests(unittest.TestCase):
+    """Follow-up (2026-12-15): the fix builder prompt says a listed test file may be changed.
+
+    Step 6 opened a test file the task's packet files name, but the prompt still said no test file may be touched. Now
+    the closed sentence names the list of files above as changeable and still closes every other test file and every
+    workflow, rules, budget and guard file. The merge fix prompt never held the sentence and is unchanged.
+    """
+
+    PACKET = types.SimpleNamespace(goal="Do the thing.", checks=("It works.",),
+                                   files=("umwayi/a.py", "tests/goal/test_a.py"), context=())
+
+    def flat(self, text):
+        return " ".join(text.split())
+
+    def fix_text(self, fix=None):
+        return self.flat(gr.fix_builder_prompt(self.PACKET, {"try_n": 1} if fix is None else fix, "G-0001", T1,
+                                               "umwayi/g-0001-t-01", "2026-12-08", "N"))
+
+    def test_the_fix_prompt_says_a_listed_test_file_may_be_changed(self):
+        text = self.fix_text()
+        self.assertIn("A test file named in the list of files above may be changed.", text)
+        self.assertNotIn("Do not edit or delete a test, a workflow", text)
+
+    def test_the_sentence_still_closes_every_other_test_and_each_guarded_class(self):
+        text = self.fix_text()
+        self.assertIn("Do not edit or delete any other test file, a workflow, a rules file, a budget file or a guard "
+                      "file", text)
+
+    def test_the_sentence_matches_the_gate_for_the_listed_files(self):
+        own = gp.own_files("G-0001", T1)
+        for path in self.PACKET.files:
+            with self.subTest(path=path):
+                self.assertIsNone(gr.fix_scope_word(path, own, self.PACKET.files))
+
+    def test_the_open_case_sentence_is_unchanged(self):
+        text = self.fix_text({"try_n": 2, "panel": ["tests_missing"]})
+        self.assertIn("You may add a new test file, or add lines to a test file.", text)
+
+    def test_the_merge_prompt_holds_neither_sentence(self):
+        merge = self.flat(gr.merge_builder_prompt(self.PACKET, ["umwayi/a.py"], [], "G-0001", T1,
+                                                  "umwayi/g-0001-t-01", "N"))
+        self.assertNotIn("may be changed", merge)
+        self.assertNotIn("Do not edit or delete", merge)
 
 
 if __name__ == "__main__":

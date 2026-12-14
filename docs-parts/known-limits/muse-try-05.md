@@ -24,7 +24,21 @@ Follow-up (2026-12-14): the older slow helper repair test runs past the new limi
 
 Step 6 (2026-12-15): what the open plan listed test file does not cover
 
-- The fix builder prompt still says a fix try may not edit a test file. The prompt text is unchanged by this step, so a helper told only by the prompt may still avoid a plan listed test file it is allowed to edit.
+- The fix builder prompt said a fix try may not edit a test file. The follow-up of step 7 below changed that sentence, so the prompt now names the test file the list above allows.
 - A plan listed test file is open to the whole edit, not only to added lines. After a `tests_missing` reject the add only rule still holds for every other test file, but a file the plan lists is allowed before that check is reached.
 - A plan that lists a folder opens the tests under it, not only named files. A bare `tests/` entry opens every test file under it, as the scope gate already does.
 - No real helper ran to prove the opening. Fake builders stood in for the builder in every new test.
+
+Step 7 (2026-12-15): what the chained command line does not cover
+
+- The line only warns. A builder that chains still stops for the owner under `builder-no-chain`, as the two builders of Q-0315 did. The line tells it before it runs into the rule. It changes no gate.
+- The merge fix prompt holds no such line. A merge builder that chains is still refused with no new warning. Only the builder prompt and the fix builder prompt hold the line, once each.
+- The line names the search tool, not a command. A builder with no search tool still must run one command at a time, and a piped `rg` or `grep` is still refused.
+- No real helper ran to prove a builder obeys the line. The new tests read the rendered prompts only.
+
+Follow-up (2026-12-15): what the true test file sentence does not cover
+
+- The sentence names the list of files above, which is the task's own packet files. A test file the plan lists but the packet does not name is still refused, as before.
+- The open case after `tests_missing` is unchanged. It still allows only added test lines and still closes workflows, rules, budget and guard files.
+- The merge fix prompt still says nothing about test files. A conflicted test file stays refused there, since it has no plan scope.
+- No real helper ran to prove a builder follows the new sentence. The new tests read the rendered prompt and the scope gate only.
