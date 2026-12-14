@@ -22,6 +22,9 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-14 | 422 | adding the handover notes exclude line now leaves every other exclude line byte for byte as it was | python3 -B -m unittest tests.agents.test_opencode_models, 13 tests passed |
+| 2026-12-14 | 421 | fewer asks reach the owner: a notice carries the line to paste, the panel answers a plain leftover wait, conflict rows close by themselves, a cut-off CI job is rerun once, a silent judge has a stand-in, and the judges of a plan see what its files hold | `tests/test_fewer_asks.py` (35), `tests/test_plan_files.py` (16). |
+| 2026-12-14 | 420 | Escalate a root left behind twice in a row to the trouble log | python3 -m unittest tests.test_deploy_driver.BehindSliceEscalationTests.test_two_slices_behind_in_a_row_raise_trouble_entry_while_one_slice_starts_it |
 | 2026-12-14 | 419 | Require tests result and shards for green checks | python3 -B -m unittest tests.test_rate_limited_preview tests.test_panel tests.test_deploy_driver |
 | 2026-12-14 | 418 | an answered task with work on its branch and no pull request gets a fix try on that branch by the loop, where it was built from the start and stopped as leftover on every yes | `tests/goal/test_answered_kept_branch.py` (4). |
 | 2026-12-14 | 417 | a build that changed no file of its task while a listed file is missing fails at once with no tester, and its next try is judged as a first build | `tests/goal/test_nothing_built.py` (13). |

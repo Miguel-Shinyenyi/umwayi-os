@@ -54,6 +54,32 @@ def _ids(pairs) -> str:
     return ", ".join(shown) + (f" and {more} more" if more > 0 else "")
 
 
+def with_lines(text: str, lines) -> str:
+    """`text`, then as many of `lines` (the commands the owner can paste) as fit in MAX_TEXT, in order. The owner,
+    2026-12-14: a notice that needs an answer carries the line that gives it, so the log does not have to be opened.
+    A line that is not safe text is left out, and so is every line once one does not fit. The short form only: a
+    notice may hold no slash, so no path and no `cd`. The owner types it in the root, as the log says."""
+    out = text
+    for n, line in enumerate(lines or ()):
+        more = (" Paste: " if n == 0 else " Next: ") + line
+        if not safe(line) or len(out) + len(more) > MAX_TEXT:
+            break
+        out += more
+    return out
+
+
+REFUSE_HINT = " Write no in place of yes to refuse."
+
+
+def answer_line(goal: str, task: str) -> str:
+    """The whole line, so it can be pasted as it is. Yes is the answer that goes on; `REFUSE_HINT` says the other."""
+    return f"umwayi goal answer {goal} {task} yes"
+
+
+def plan_lines(goal: str) -> tuple:
+    return (f"umwayi goal show {goal}", f"umwayi goal approve {goal} --builder NAME --tester NAME")
+
+
 def percent_left(spent_uu, cap_uu) -> int | None:
     if not isinstance(spent_uu, int) or not isinstance(cap_uu, int) or cap_uu < 1:
         return None
@@ -75,12 +101,16 @@ def events(project: str, day: str, old, new, cap_uu: int) -> list:
                                ("stopped", "owner", "was stopped")):
         found = {k for k, s in tasks.items() if s == state and was.get(k) != state}
         if found:
-            out.append(Message(f"{state}:" + ",".join(f"{g}/{t}" for g, t in sorted(found)), kind,
-                               f"{p}: {len(found)} task(s) {words} ({_ids(found)})."))
+            text = f"{p}: {len(found)} task(s) {words} ({_ids(found)})."
+            if state == "needs owner":  # only this one is answered with a command; a failed or stopped task is not
+                lined = with_lines(text, [answer_line(g, t) for g, t in sorted(found)])
+                text = lined + REFUSE_HINT if lined != text and len(lined) + len(REFUSE_HINT) <= MAX_TEXT else lined
+            out.append(Message(f"{state}:" + ",".join(f"{g}/{t}" for g, t in sorted(found)), kind, text))
     plans = set(new.plans or ()) - set((old.plans or ()) if old is not None else ())
     if plans:
         out.append(Message("plans:" + ",".join(sorted(plans)), "owner",
-                           f"{p}: {len(plans)} plan(s) wait for your approval ({', '.join(sorted(plans)[:5])})."))
+                           with_lines(f"{p}: {len(plans)} plan(s) wait for your approval ({', '.join(sorted(plans)[:5])}).",
+                                      [line for goal in sorted(plans) for line in plan_lines(goal)])))
     for (goal, task), number in sorted(new.pulls.items()):
         out.append(Message(f"pull:{number}", "done", f"{p}: pull request #{number} is open for {goal} {task}."))
     if tasks and all(s == "merged" for s in tasks.values()) and not all(s == "merged" for s in was.values() or ("",)):
