@@ -159,6 +159,12 @@ def ci_green_now(root: str, number: int) -> bool | None:
 
 
 _GOOD = ("SUCCESS", "SKIPPED", "NEUTRAL")
+# The checks that must end well before anything is green (the owner, 2026-12-14): the workflow
+# "tests", its job "result", and every shard job "test (VERSION, shard K/N)" of that workflow.
+# A list with no successful "result", or with a listed shard that did not end with SUCCESS, is not
+# green even when every other check passed. A skipped or neutral conclusion never counts as green
+# for these required checks.
+REQUIRED_CHECKS = {"workflow": "tests", "result": "result", "shard_prefix": "test ("}
 PREVIEW_CONTEXT, PREVIEW_HOST, PREVIEW_LIMIT_WORD = "Vercel", "vercel.com", "build-rate-limit"
 # https, exactly that host (no user name, no port, no sub host), a path, then the query; nothing but plain link characters
 _PREVIEW_LINK = re.compile(r"https://" + re.escape(PREVIEW_HOST) + r"(?:/[A-Za-z0-9._~/-]*)?\?([A-Za-z0-9._~=&-]*)")
@@ -187,24 +193,86 @@ def rate_limited_preview(check) -> bool:
     return said == [PREVIEW_LIMIT_WORD]
 
 
+def _is_result_job(check) -> bool:
+    """Pure: the required job `result` of the workflow `tests` (see REQUIRED_CHECKS)."""
+    return (isinstance(check, dict) and check.get("workflowName") == REQUIRED_CHECKS["workflow"]
+            and check.get("name") == REQUIRED_CHECKS["result"])
+
+
+def _is_shard_job(check) -> bool:
+    """Pure: a listed shard job `test (VERSION, shard K/N)` of the workflow `tests` (see REQUIRED_CHECKS)."""
+    name = check.get("name") if isinstance(check, dict) else None
+    return (isinstance(check, dict) and check.get("workflowName") == REQUIRED_CHECKS["workflow"]
+            and isinstance(name, str) and name.startswith(REQUIRED_CHECKS["shard_prefix"]))
+
+
+def _required_ok(entries) -> bool:
+    """Pure: whether one required job name ended well. `entries` holds every listed entry of one job name of the
+    workflow `tests` (the `result` job or one shard). Green means at least one entry ended with SUCCESS; a stale
+    SKIPPED entry beside a SUCCESS (the skipped jobs of a draft stay in the list beside the real ones) is passed over.
+    Anything else (failed, cancelled, neutral, still running, or neither word) is never green, and a name with no
+    SUCCESS entry is not green."""
+    success = False
+    for c in entries:
+        status, conclusion, state = c.get("status"), c.get("conclusion"), c.get("state")
+        if status in _RUNNING:
+            return False
+        if status == "COMPLETED" and (state == "FAILURE" or conclusion == "FAILURE"):
+            return False
+        if conclusion == "SUCCESS" and (state is None or state == "SUCCESS") \
+                and (status is None or status == "COMPLETED"):
+            success = True
+            continue
+        if conclusion == "SKIPPED" and (state is None or state == "SUCCESS"):
+            continue  # a stale skipped entry beside a run that ended: passed over, never green by itself
+        return False
+    return success
+
+
 def checks_green(checks) -> bool:
-    """Pure: whether every check of GitHub's list ended well, and there is at least one. GitHub lists two kinds: a check
-    run has a `conclusion`; a commit status (a deploy preview, for one) has no conclusion at all and a `state`. Before
-    2026-12-12 only the conclusion was read, so a pull request with one commit status was never green and the panel
-    could never merge it (pull request 375: every check passed, `ci_green` was False). A list whose workflow jobs were
-    all skipped is not green: no test ran (`checks_not_started`). Anything else is not green:
-    a check that failed, was cancelled, still runs, or has neither word."""
+    """Pure: whether every check of GitHub's list ended well, and the required checks did. GitHub lists two kinds: a
+    check run has a `conclusion`; a commit status (a deploy preview, for one) has no conclusion at all and a `state`.
+    Before 2026-12-12 only the conclusion was read, so a pull request with one commit status was never green and the
+    panel could never merge it (pull request 375: every check passed, `ci_green` was False). A list whose workflow jobs
+    were all skipped is not green: no test ran (`checks_not_started`). The required checks are the job `result` of the
+    workflow `tests` and every listed shard job of that workflow (REQUIRED_CHECKS): the list is green only when a
+    `result` job ended with SUCCESS and every listed shard name ended with SUCCESS. A skipped or neutral conclusion
+    never counts as green for these required checks, and a list with no successful `result` is not green even when a
+    preview status is green. Anything else is not green: a check that failed, was cancelled, still runs, or has neither
+    word. An entry with both `status` and `state` is read on both: a COMPLETED status with a FAILURE state or conclusion
+    is never green."""
     if not checks or checks_not_started(checks):
         return False
     counted = 0
+    required: dict = {}
     for c in checks:
         if not isinstance(c, dict):
             return False
         if rate_limited_preview(c):
             continue  # not a test and not the change's fault; every other check must still end well
         counted += 1
-        word = c.get("conclusion") if c.get("conclusion") or "status" in c and c.get("status") is not None else c.get("state")
-        if word not in _GOOD:
+        status, conclusion, state = c.get("status"), c.get("conclusion"), c.get("state")
+        if status in _RUNNING:
+            return False
+        if status == "COMPLETED" and (state == "FAILURE" or conclusion == "FAILURE"):
+            return False
+        if _is_result_job(c) or _is_shard_job(c):
+            required.setdefault((c.get("workflowName"), c.get("name")), []).append(c)
+            continue
+        words = []
+        if conclusion is not None:
+            words.append(conclusion)
+        if state is not None:
+            words.append(state)
+        if not words:
+            return False  # a check run that has not ended, or an entry with neither word
+        if any(w not in _GOOD for w in words):
+            return False
+    names = [n for (w, n) in required]
+    if REQUIRED_CHECKS["result"] not in names:
+        return False  # no result job of the workflow tests: no test run proved green
+    for entries in required.values():
+        if not _required_ok(entries):
             return False
     return counted > 0  # a list of nothing but a rate limited preview is not green: no check ended well
 
