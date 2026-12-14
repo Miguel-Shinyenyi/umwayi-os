@@ -2614,6 +2614,10 @@ That file was outside the scope of this task, so it was not changed. A follow-up
 
 Also: the `agent check` line "key variables" of a Muse agent lists only the names muse.child_env removes. It does not list the OTHER_CREDENTIAL_ENV names that muse_env now drops as well.
 
+### 434. Two updates at the same instant can add the notes exclude line twice
+
+`_exclude_notes` in `umwayi/modelturn.py` reads `info/exclude` and then appends, with no lock. Repeated updates one after another add the line once. Two updates running at the same moment on one repository could both add it. Git treats the second line as harmless, and no other line is changed.
+
 ## Goal orchestration (W9)
 
 ### 365. A gap row is not added again once the owner closes it, and a failed row write is only said
