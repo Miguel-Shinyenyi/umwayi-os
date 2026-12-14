@@ -349,6 +349,7 @@
   "tests/test_queue_intent.py": [],
   "tests/test_quick_before_publish.py": ["umwayi.json"],
   "tests/test_quickstart.py": ["README.md", "docs", "rules.yaml"],
+  "tests/test_rate_limited_preview.py": [],
   "tests/test_reopen.py": ["adapters", "rules.yaml"],
   "tests/test_repair_lock_scope.py": ["umwayi.json"],
   "tests/test_routing.py": [".github", ".kiro", "docs", "jobs.yaml", "schedule.example.yaml", "workflows"],

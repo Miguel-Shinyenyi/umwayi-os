@@ -3008,7 +3008,15 @@ touch nothing on GitHub then.
 - A pull request whose task is not `in review` (it needs the owner, or it failed) is still not looked at by the merge step, whatever its checks say.
 - None of this ran with a real helper.
 
-### 426. What the check for a taken known limit number does not cover
+### 426. What passing over a rate limited preview deploy does not cover
+
+- The rule reads the link GitHub gives for the status, because GitHub's list holds no text for it. If the host changes that link, the status counts as red again and the panel merges nothing until the rule is changed.
+- Only the merge condition of the panel reads it. The `gh pr checks` command and the pull request page still show the status as failed.
+- While the limit lasts no preview is built, so a change that breaks the preview build is not seen by this check that day. The `node` job of CI still builds and tests the pages.
+- One host and one context are named. A second preview host needs a second rule.
+- It does not make the host build less often. Each push still asks for a preview.
+
+### 427. What the check for a taken known limit number does not cover
 
 - It compares with the `origin/main` the root last fetched. A merge to main since then is not seen until the next fetch (the driver fetches at each slice start), so two merges inside one slice can still clash.
 - Only known-limits numbers are checked. Two pull requests that are each green alone and break main together in another way (one renames what the other calls) are not seen. A full commit queue would test each entry on the tip it lands on; this does not.
