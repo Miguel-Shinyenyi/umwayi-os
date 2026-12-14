@@ -1,5 +1,5 @@
 date: 2026-12-14
-pr: none
+pr: 409
 what: the panel's merge step asks again at the same head once the checks it refused for have turned green
 tests: `tests/test_deploy_driver.py` (2 new), `tests/test_panel.py` (the read of the checks).
 
