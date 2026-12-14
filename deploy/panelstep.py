@@ -137,6 +137,19 @@ def _tell(kind_word: str, text: str, environ, post) -> None:
     notify.send(notify.Message(f"panel:{kind_word}", "owner", text), environ, **({} if post is None else {"post": post}))
 
 
+NUMBER_TAKEN = "limit_number_taken"  # the word of a merge step refused because main already has a limit of that number
+
+
+def limit_number_taken(root, head, paths) -> bool:
+    """True when a known-limits part of the pull request has a number that main also has (`goalpush.limit_number_clash`).
+    Merged like that, the docs build of main is refused and every open pull request turns red. False on any doubt."""
+    try:
+        from umwayi import goalpush
+        return goalpush.limit_number_clash(root, head, paths) is True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def merge(root, number: int, builder: str, names, goal: str, task: str, *, shadow_file=shadow.RESULTS, run=shadow._agent_run,
           gh=shadow._gh, head_of=_gh_head, do_merge=_gh_merge, sleep=time.sleep, veto_s=panel.VETO_MINUTES * 60,
           when=None, out=print, environ=None, post=None, seed=None, start_fix=False, run_fix=None,
@@ -168,6 +181,8 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     never = panel.never_delegated(facts["paths"])
     if never:
         return stop(never, tell=True)
+    if limit_number_taken(root, head, facts["paths"]):
+        return stop(NUMBER_TAKEN)  # no vote is spent: the loop merges main into it and the new head is judged
     try:
         roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"pr {number}", root=root)
     except panel.PanelError:
@@ -257,6 +272,8 @@ def finish(root, number: int, head: str, *, gh=shadow._gh, head_of=_gh_head, do_
         return stop("already_merged")
     if facts.get("ci_green") is not True or facts.get("mergeable") is not True:
         return stop("not_green_now", tell=True)
+    if limit_number_taken(root, head, facts.get("paths")):
+        return stop(NUMBER_TAKEN)
     if panel.never_delegated(facts.get("paths") or ()):
         return stop("never_list", tell=True)
     if head_of(root, number) != head:

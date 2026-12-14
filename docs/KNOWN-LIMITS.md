@@ -3025,6 +3025,15 @@ touch nothing on GitHub then.
 - One host and one context are named. A second preview host needs a second rule.
 - It does not make the host build less often. Each push still asks for a preview.
 
+### 429. What the check for a taken known limit number does not cover
+
+- It compares with the `origin/main` the root last fetched. A merge to main since then is not seen until the next fetch (the driver fetches at each slice start), so two merges inside one slice can still clash.
+- Only known-limits numbers are checked. Two pull requests that are each green alone and break main together in another way (one renames what the other calls) are not seen. A full commit queue would test each entry on the tip it lands on; this does not.
+- The head of the pull request must be a commit of the root's own repository. For a pull request opened from outside whose branch was never fetched, the check says no clash.
+- A person who merges on GitHub by hand is not stopped by it.
+- The loop's main merge is one try for a head, as before. When it fails, the pull request waits for the owner.
+- None of this ran with a real helper.
+
 ## Goal loop conflict fix try (G-0127)
 
 ### 407. The fix try of a conflict has little time and no tester
@@ -3069,7 +3078,7 @@ Also, `umwayi/muse.py` still holds the reason word `hook_file_missing` and the f
 
 `deploy/driver.py` sorts stale goal ids as text, so `G-10000` comes before `G-9999`. This matters only once goal numbers reach five digits and more than 20 goals are stale in one slice: the 20 that are stopped first are then not the lowest numbers. The rest are stopped in a later slice.
 
-### 429. A stopped goal cannot be started again, and the stale stop can report too few removed worktrees
+### 430. A stopped goal cannot be started again, and the stale stop can report too few removed worktrees
 
 - No command clears the stop of a goal, and a stopped task has no next state. A wrong stale goal stop is undone only by a new goal with the same text, which costs a new planning run and a new approval.
 - `umwayi goal stop` itself removes the clean worktrees of the goal it stops. The driver's worktree step runs after it and counts only what it removes itself, so the owner's message can say 0 worktrees removed although some were. Read in the code; no test runs both together.
