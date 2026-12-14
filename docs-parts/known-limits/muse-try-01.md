@@ -1,6 +1,6 @@
 section: Shadow mode, try 1
 title: Three faults that kept a task from the queue to a merged pull request with no person stepping in
-number: 437
+number: 438
 
 This try fixed three faults seen live on 2026-12-14, one test module proves each, and no older test was changed.
 
