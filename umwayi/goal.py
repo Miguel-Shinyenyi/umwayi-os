@@ -998,7 +998,8 @@ def merged(ctx, goal, task, commit=None):
         _tamper_check(ctx)
         _housekeeping(ctx, holding=True)
         t = gs.read_task(ctx.root, goal, task)
-        if t["state"] != "in review":
+        waiting = t["state"] == "needs owner" and commit is not None  # Q-0446: merged while it waited for the owner
+        if t["state"] != "in review" and not waiting:
             raise Refused(f"Goal {goal} task {task} is not in review. Nothing changed.")
         sha = commit or t["tip"]
         problem = gr.declared_merge_problem(ctx.env(), sha)
@@ -1006,7 +1007,10 @@ def merged(ctx, goal, task, commit=None):
             raise Refused("That commit is not on the local main (update main first, or name the merge commit with "
                           "--commit). Nothing changed.")
         try:
-            gs.change_state(ctx.root, goal, task, "merged", "declared", when=ctx.when, now=ctx.now, commit=sha)
+            if waiting:
+                gs.merged_while_waiting(ctx.root, goal, task, sha, when=ctx.when, now=ctx.now)
+            else:
+                gs.change_state(ctx.root, goal, task, "merged", "declared", when=ctx.when, now=ctx.now, commit=sha)
         except gs.GoalError as e:
             raise Refused(f"{str(e).rstrip('.')}. Nothing changed.") from None
         cleaned = gr.cleanup_merged(ctx.env(), goal, task, "declared")

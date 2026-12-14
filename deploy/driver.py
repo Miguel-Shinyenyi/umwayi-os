@@ -1117,7 +1117,25 @@ class Driver:
             self.out(f"Project {self.p.id}: the panel's merge step could not be asked.")
         return 0
 
-    def record_merged(self, view=None, record=None) -> int:
+    def waiting_pulls(self, state, number_of=None) -> dict:
+        """Q-0446: (goal, task) -> the number of its own pull request, for each task that needs the owner and has one.
+        The root state lists the pull requests of tasks in review only, so a task that went to the owner after its pull
+        request was opened (the fix cap, an ask of a fix try) was never looked at again, even once the pull request was
+        merged. Read only; a task whose number cannot be read is left out."""
+        from umwayi import goalpr
+        out = {}
+        for (goal, task), st in sorted((state.tasks or {}).items()):
+            if st != "needs owner":
+                continue
+            try:
+                number = (number_of or goalpr.own_number)(self.root, goal, task)
+            except Exception:  # noqa: BLE001
+                number = None
+            if isinstance(number, int) and not isinstance(number, bool) and number > 0:
+                out[(goal, task)] = number
+        return out
+
+    def record_merged(self, view=None, record=None, number_of=None) -> int:
         """At every slice start, after the root took the main of origin (Q-0238, the owner, 2026-12-12): each task in
         review whose pull request GitHub says is merged is recorded as merged, with the merge commit. `goal merged` itself
         asks the owner's rules (`panel_merged`) and refuses a commit that is not on the local main; with no Yes rule the
@@ -1128,8 +1146,10 @@ class Driver:
         try:
             from deploy import panelstep
             state = rootstate.read(self.root, self.today())
-            for (goal, task), number in sorted((state.pulls or {}).items(), key=lambda kv: kv[1]):
-                if (state.tasks or {}).get((goal, task)) != "in review":
+            pulls = dict(state.pulls or {})
+            pulls.update(self.waiting_pulls(state, number_of))
+            for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
+                if (state.tasks or {}).get((goal, task)) not in ("in review", "needs owner"):
                     continue
                 sha = (view or panelstep.merge_commit)(str(self.root), number)
                 if not sha:
