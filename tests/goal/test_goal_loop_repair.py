@@ -185,7 +185,7 @@ class CiRepairTests(TwoTaskCi):
 
     def test_a_slow_helper_is_cut_off_counts_no_try_and_leaves_no_process(self):
         marker = self.marker()
-        self.slow_clock(marker, jump=110.0)  # the stop starts early enough to end inside the 120 seconds
+        self.slow_clock(marker, jump=gr.REPAIR_BUILDER_S + 1.0)  # past the builder limit, so the longer try is cut off
         spawned = []
 
         def spawn(*a, **k):
@@ -208,7 +208,7 @@ class CiRepairTests(TwoTaskCi):
         self.assertEqual(self.tries(), [])
         self.assert_still_in_review()
         self.assertEqual(len(self.lines("CI:")), 1, self.out + self.err)
-        self.assertEqual(len(self.lines("cut off after 120 seconds")), 1)
+        self.assertEqual(len(self.lines(f"cut off after {gr.REPAIR_BUILDER_S} seconds")), 1)
         self.assertEqual(self.starts, [])
 
     def test_the_kill_switch_stops_the_try_and_every_start(self):

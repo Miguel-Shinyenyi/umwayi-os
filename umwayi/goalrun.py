@@ -259,7 +259,10 @@ def run_free(root):
 
 BLOCKED_CAUSE = "tool_blocked_by_rule"  # Q-0320: in a fix try of a task in review this is a failed try, not an ask
 REPAIR_CUT = "repair_timeout"  # the word of the Outcome of a fix try that its time limit cut off
+REPAIR_BUILDER_S = 900  # step 8 (muse try 5): a repair try that starts a builder may take this many seconds
 _LIMIT_END = None  # G-0114: when the repair try that is going must be over, or None (no limit). One try at a time.
+_LIMIT_S = None  # the seconds of the limit in force, so the cut off line names the limit that applied
+_LIMIT_START = None  # when the limit in force began, so a started builder lengthens the same try
 
 
 def _clock():
@@ -269,17 +272,33 @@ def _clock():
 @contextmanager
 def time_limit(seconds):
     """G-0114: everything the supervisor starts inside this block is stopped when `seconds` have passed."""
-    global _LIMIT_END
-    old, _LIMIT_END = _LIMIT_END, _clock() + seconds
+    global _LIMIT_END, _LIMIT_S, _LIMIT_START
+    old = (_LIMIT_END, _LIMIT_S, _LIMIT_START)
+    now = _clock()
+    _LIMIT_END, _LIMIT_S, _LIMIT_START = now + seconds, seconds, now
     try:
         yield
     finally:
-        _LIMIT_END = old
+        _LIMIT_END, _LIMIT_S, _LIMIT_START = old
 
 
 def time_left():
     """The seconds left of the limit in force (never below 0), or None when there is none."""
     return None if _LIMIT_END is None else max(0.0, _LIMIT_END - _clock())
+
+
+def time_limit_seconds():
+    """The seconds of the repair limit in force, or None when there is none. A started builder lengthens it."""
+    return _LIMIT_S
+
+
+def extend_time_limit(seconds):
+    """Lengthen the repair limit in force to `seconds` from its start, when that is later. No-op without a limit."""
+    global _LIMIT_END, _LIMIT_S
+    if _LIMIT_END is None or _LIMIT_START is None:
+        return
+    if _LIMIT_START + seconds > _LIMIT_END:
+        _LIMIT_END, _LIMIT_S = _LIMIT_START + seconds, seconds
 
 
 def _time_up():
@@ -2344,6 +2363,7 @@ class _Run:
             raise
         if role == "builder":
             self.builder_started = True
+            extend_time_limit(REPAIR_BUILDER_S)  # step 8 (muse try 5): a repair try with a builder may take longer
         feeder = threading.Thread(target=_feed, args=(proc.stdin, prompt.encode("utf-8")), daemon=True)
         feeder.start()
         reader = OutputReader(proc.stdout, TAGS.get(role))

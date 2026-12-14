@@ -8,14 +8,17 @@ still names `fix_cap`, so the count and the status line stay as they were.
 """
 
 import unittest
+from unittest import mock
 
 from tests.goal import runsupport as rs
+from tests.goal import test_goal_loop_repair as repair
 from tests.goal.test_blocked import DELETE, RULES, SHELL
 from tests.goal.test_fix_try_runner import fix_builder
 from tests.goal.test_goal_fix_run_cmd import RunCmdCase
 from tests.test_goalpublish_tests import Publish
-from umwayi import goallog
+from umwayi import goalloop, goallog
 from umwayi import goalfix as gf
+from umwayi import goalrun as gr
 from umwayi import goalstate as gs
 
 T1 = "T-01"
@@ -165,6 +168,127 @@ class Step1PublishTests(Publish):
         self.assertEqual(code, 2)
         datas = [e["data"] for e in self.events(goal) if e["kind"] == gf.FIX_TRY_KIND]
         self.assertEqual(datas, [{"try_n": 1, "result": "failed", "cause": "check_failed"}])
+
+
+class Step8RepairBuilderTests(unittest.TestCase):
+    """Step 8 (2026-12-14): a repair try that starts a builder may take 900 seconds.
+
+    A repair with no builder keeps 120 seconds. The cut off line names the limit that applied. A try cut off by
+    the old 120 second limit while its builder ran does not count as the one try of that head, once.
+    """
+
+    HEAD = "a" * 40
+    OTHER = "b" * 40
+
+    def test_the_builder_limit_is_900_and_the_plain_limit_stays_120(self):
+        self.assertEqual(gr.REPAIR_BUILDER_S, 900)
+        self.assertEqual(goalloop.REPAIR_BUILDER_S, 900)
+        self.assertEqual(goalloop.REPAIR_S, 120)
+        self.assertIsNone(gr.time_limit_seconds())
+
+    def test_a_limit_names_its_seconds_and_is_restored_after(self):
+        with mock.patch.object(gr, "_clock", return_value=100.0):
+            self.assertIsNone(gr.time_limit_seconds())
+            with gr.time_limit(120):
+                self.assertEqual(gr.time_limit_seconds(), 120)
+                self.assertEqual(gr.time_left(), 120.0)
+                with gr.time_limit(900):
+                    self.assertEqual(gr.time_limit_seconds(), 900)
+                self.assertEqual(gr.time_limit_seconds(), 120)
+            self.assertIsNone(gr.time_limit_seconds())
+
+    def test_a_started_builder_lengthens_the_limit(self):
+        with mock.patch.object(gr, "_clock", return_value=0.0):
+            with gr.time_limit(120):
+                gr.extend_time_limit(gr.REPAIR_BUILDER_S)
+                self.assertEqual(gr.time_limit_seconds(), 900)
+                self.assertEqual(gr.time_left(), 900.0)
+
+    def test_extend_is_a_noop_without_a_limit_and_never_shortens(self):
+        gr.extend_time_limit(gr.REPAIR_BUILDER_S)
+        self.assertIsNone(gr.time_limit_seconds())
+        with mock.patch.object(gr, "_clock", return_value=0.0):
+            with gr.time_limit(900):
+                gr.extend_time_limit(120)
+                self.assertEqual(gr.time_limit_seconds(), 900)
+
+    def log(self, *events):
+        import tempfile
+
+        tmp = tempfile.mkdtemp()
+        path = gs.events_path(tmp, "G-0001", T1)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        writer = goallog.Writer(path, lambda: 1700000000).open()
+        for kind, data in events:
+            writer.append(kind, data)
+        return tmp
+
+    def tried(self, head):
+        return ("main_merge", {"result": "try", "pr": 0, "head": head})
+
+    def asked(self, head):
+        return ("main_merge", {"result": "asked", "pr": 0, "head": head})
+
+    def started(self, role="builder"):
+        return ("started", {"role": role, "agent": "a", "cap_uu": 1, "pid": 100})
+
+    def stopped(self, reason="repair_time"):
+        return ("stopped", {"reason": reason})
+
+    def ctx(self, root):
+        import types
+
+        return types.SimpleNamespace(root=root)
+
+    def test_a_builder_cut_off_by_the_old_limit_does_not_count(self):
+        root = self.log(self.tried(self.HEAD), self.started(), self.stopped("repair_time"), self.asked(self.HEAD))
+        self.assertEqual(goalloop._merge_open(self.ctx(root), "G-0001", T1, self.HEAD), [])
+
+    def test_a_cut_before_the_builder_started_still_counts(self):
+        root = self.log(self.tried(self.HEAD), self.stopped("repair_time"), self.started(), self.asked(self.HEAD))
+        self.assertEqual(goalloop._merge_open(self.ctx(root), "G-0001", T1, self.HEAD), ["try", "asked"])
+
+    def test_a_builder_that_ended_another_way_still_counts(self):
+        root = self.log(self.tried(self.HEAD), self.started(), self.stopped("signal"), self.asked(self.HEAD))
+        self.assertEqual(goalloop._merge_open(self.ctx(root), "G-0001", T1, self.HEAD), ["try", "asked"])
+
+    def test_a_second_cut_try_still_counts(self):
+        root = self.log(self.tried(self.HEAD), self.started(), self.stopped("repair_time"), self.asked(self.HEAD),
+                        self.tried(self.HEAD), self.started(), self.stopped("repair_time"), self.asked(self.HEAD))
+        self.assertEqual(goalloop._merge_open(self.ctx(root), "G-0001", T1, self.HEAD),
+                         ["try", "asked", "try", "asked"])
+
+    def test_a_cut_try_of_another_head_is_not_mixed_in(self):
+        root = self.log(self.tried(self.OTHER), self.started(), self.stopped("repair_time"), self.asked(self.OTHER),
+                        self.tried(self.HEAD), self.started(), self.asked(self.HEAD))
+        self.assertEqual(goalloop._merge_open(self.ctx(root), "G-0001", T1, self.HEAD), ["try", "asked"])
+        self.assertEqual(goalloop._merge_open(self.ctx(root), "G-0001", T1, self.OTHER), [])
+
+
+class Step8BuilderCutoffTests(repair.TwoTaskCi):
+    """A CI fix try that starts a builder is cut off after 900 seconds and says so."""
+
+    def test_a_slow_builder_is_cut_off_after_900_seconds_and_counts_no_try(self):
+        marker = self.marker()
+        self.slow_clock(marker, jump=890.0)  # past the old 120 seconds, inside the builder limit
+        spawned = []
+
+        def spawn(*a, **k):
+            proc = gr_spawn(*a, **k)
+            spawned.append(proc)
+            marker.write_text(str(proc.pid))
+            return proc
+
+        ctx = self.ctx([{"steps": [{"sleep": 60}], "spend": 1}])
+        env = ctx.env()
+        gr_spawn = env.spawn
+        env.spawn = spawn
+        with mock.patch.object(type(ctx), "env", lambda _self: env):
+            self.assertEqual(goalloop.run_loop(ctx, self.goal, 1, 2, lambda s: None), 0, self.err)
+        self.assertIsNotNone(spawned[0].poll())
+        self.assertEqual(self.tries(), [])
+        self.assert_still_in_review()
+        self.assertEqual(len(self.lines("cut off after 900 seconds")), 1, self.out + self.err)
 
 
 if __name__ == "__main__":

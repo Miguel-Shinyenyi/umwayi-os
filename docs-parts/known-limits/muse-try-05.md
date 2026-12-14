@@ -8,3 +8,16 @@ number: 444
 - Old event logs have `fix_try` events with no cause. For those the cap message prints `fix_cap`, as before.
 - The record still names `fix_cap` at the cap. The status line, the counts and the outcome word are unchanged.
 - None of this ran with a real helper.
+
+Step 8 (2026-12-14): what the longer repair limit for a builder does not cover
+
+- A repair that starts no builder still gets only 120 seconds. The longer 900 seconds apply from the moment the builder starts, counted from when the repair limit began.
+- The longer limit does not raise the builder's spend cap. A builder that runs out of budget still ends the try as before.
+- Only one old cut try is forgiven. A head cut off twice while its builder ran counts, and a cut that happened before the builder started counts too.
+- The forgiven try is only the merge fix try counted in `_merge_open`. The CI fix try of the same head is not forgiven by this step.
+- No real helper ran to prove the 900 seconds. A fake clock stood in for the wait.
+
+Follow-up (2026-12-14): the older slow helper repair test runs past the new limit
+
+- `CiRepairTests.test_a_slow_helper_is_cut_off_counts_no_try_and_leaves_no_process` moves its fake clock past `REPAIR_BUILDER_S` through the constant and still proves the same three things: the try is cut off, it counts no try, and no process is left.
+- A repair with no builder is still cut off at `REPAIR_S`. The slow check merge repair test in `tests/goal/test_goal_loop_repair.py` proves it, so no new test was added for that case.

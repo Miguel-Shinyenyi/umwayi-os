@@ -15,7 +15,8 @@
   4. a rerun that passes is noted as a flake;
   5. a rerun with a failed shard again starts one fix try on the task's own branch (`goalrun.run_fix_try`), with the
      names of the failing tests in its Failure line. With `repair_s` (the goal loop, G-0114) the try is cut off after
-     that many seconds, says one line, and a try that does not pass leaves the task in review.
+     that many seconds, or after `REPAIR_BUILDER_S` seconds when it starts a builder (muse try 5, step 8),
+     says one line, and a try that does not pass leaves the task in review.
 
 A head of the pull request on which the loop tried a main merge gets nothing here: one repair try per head.
 
@@ -704,14 +705,15 @@ def _second_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, 
             env, limit = dataclasses.replace(env, out=lambda text: None), gr.time_limit(repair_s)
         with limit:
             o = gr.run_fix_try(env, goal, task, ci_head=head)
+            cut_s = gr.time_limit_seconds()  # step 8 (muse try 5): the limit that applied, longer with a builder
         started = gs.read_task(ctx.root, goal, task)["seq"] != t["seq"]
         if not started:
             held.add(key)
             _record(ctx, goal, task, "unstarted", number, head, run["databaseId"], run["attempt"])
     said.add(("ci_tried", number, head))  # each line below names how the try ended, so a later pass adds none
     if o.word == gr.REPAIR_CUT:
-        say(f"CI: the fix try of goal {goal} task {task} was cut off after {repair_s} seconds. This loop does not try it "
-            "again. The task stays in review.")
+        say(f"CI: the fix try of goal {goal} task {task} was cut off after {cut_s or repair_s} seconds. This loop does "
+            "not try it again. The task stays in review.")
         return started
     if not started:
         say(f"CI: no fix try of goal {goal} task {task} started ({o.word or 'refused'}). A restarted loop asks again.")
