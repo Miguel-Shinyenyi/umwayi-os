@@ -1,5 +1,5 @@
 date: 2026-12-14
-pr: none
+pr: 413
 what: the panel's merge condition passes over a preview deploy that failed only because the host's free build limit for the day was used up
 tests: `tests/test_rate_limited_preview.py` (6).
 
