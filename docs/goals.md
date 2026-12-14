@@ -218,6 +218,18 @@ Which model a role uses is set where the role is named: `goal approve --model M 
 
 Test: `tests/goal/test_usage_pause.py`.
 
+### The quick tests of CI run before a publish (Q-0415, Q-0437, Q-0438)
+
+Pull requests 399 and 402 were opened by umwayi and were red at once, on tests the `quick` job of CI named within two minutes. Each then needed a person. A commit queue runs its fast checks before it takes an entry, and `goal publish` now does the same (`umwayi/goalpush.py`, `quick_modules`).
+
+- **The list.** The repo's own `tools/ci_plan.py` is started in the task's worktree for the branch against `origin/main` (a fixed argument list, the fixed tool environment). Its `quick_modules` line names the test files CI's quick job would run. Only names of test files that are in the worktree are taken, at most 60.
+- **When.** After a merge of main, with the test files the packet lists, each file once. For a branch that needs no merge, alone, in the task's worktree, which is made again when it is missing.
+- **A failure** is the same as a failed listed test: nothing is pushed, the task is `failed` with one more failed fix try that holds the test ids, and the fix loop works on it.
+- **Nothing new happens** in a repo without `tools/ci_plan.py`, `tools/ci_map.json` and `tools/ci_shards.json`, when the tool fails, or when the worktree is not clean or not at the branch tip. The push then goes on as before.
+- **The shard file.** `python -m tools.ci_shards check` now also fails when `tools/ci_shards.json` is not byte for byte what the tool writes, so `tools/merge_main` writes it again after a merge that left two entries in the wrong order.
+
+Tests: `tests/test_quick_before_publish.py`, `LayoutTests` in `tests/test_ci_shards.py`.
+
 ### A branch past the reviewed tip (G-0093)
 
 The pull request number step commits on top of the reviewed tip. `publish` (by command, automatic or from `sync`) still takes such a branch: it merges main into it when it lacks `origin/main` (as of the last fetch), runs the task's test files and pushes it to the open pull request, as for [a fixed task](#the-commands-built-w98). The reviewed tip in the logbook does not change.
@@ -465,6 +477,14 @@ What a scratch root needs before `umwayi goal start` works (W55a, from the first
 Property based tests with seeded generators and no outside package, fake agents as real child processes, a temporary git repo, fault injection at every step of a state change, a golden `status` and `report`, a mutation pass of at least 30 mutants, and one by-hand run with real helpers. Details: requirement W9.R21.
 
 `tests/test_whole_system.py` holds `GoalWholeSystemTests` (W9.10, with `tests/goal/wholesupport.py`): the owner's day through `umwayi goal` and one fault scenario for each pitfall, every step a real child process. The commands are `python -m umwayi goal ...`, the supervisor starts the real `umwayi agent run --workdir`, and that starts a fake `kiro-cli` (the version and login probes answered like the layer 10 fake, a real start playing the script of its role). Git is the system `git` in a temporary repo. `approve`, `answer` and `merged` run with a pseudo terminal. Two test-only hooks come through a sitecustomize: a time offset (an approval deadline passes without a wait) and a lowered stall time. After every scenario `logbook verify` and `budget status` are ok, nothing started is left alive, only the codes 0, 2, 3 and 64 appear for `goal`, and no planted word is in the logbook. A mutation pass (48 changes of the merged parts, each run against its named test) is kept outside the repo; its table is in the pull request.
+
+### Mac only failures
+
+The tests below fail on a Mac only. They need the `/proc` folder, which Linux has and a Mac does not. Measured on 2026-12-14 on macOS with Python 3.13, on main at `f2664618`: `tests.serve.test_wire` ran 30 tests with 2 errors, `tests.agents.test_agents_chat` ran 28 tests with 6 failures, and these eight are the ones named here. CI runs on Linux, where all of them pass.
+
+- Mac only failure, serve wire proc test 1: `tests/serve/test_wire.py`, `BindTests.test_the_socket_listens_on_127_0_0_1_only_and_no_flag_variable_or_setting_changes_it`. It reads `/proc/net/tcp`.
+- Mac only failure, serve wire proc test 2: `tests/serve/test_wire.py`, `GateOnTheWireTests.test_a_seeded_fuzz_never_gives_a_2xx_leaves_the_server_alive_and_prints_no_traceback`. It reads `/proc/PID/status`.
+- Mac only failures, the agents chat tests: `tests/agents/test_agents_chat.py`. umwayi reads `/proc` to find the processes a helper started (limit 324), so on a Mac it finds none and six tests fail: `ProcessTreeTests.test_descendants_are_found_and_a_reused_pid_is_never_matched`, `TerminalTests.test_a_process_orphaned_while_the_agent_runs_is_still_stopped`, `TerminalTests.test_sigterm_to_umwayi_stops_the_chat`, `TerminalTests.test_the_kill_switch_stops_the_agent_and_what_it_started_even_in_another_session`, `TerminalTests.test_the_terminal_mode_is_put_back_after_an_agent_that_left_it_raw`, `TerminalTests.test_what_the_agent_left_running_is_stopped_after_a_normal_exit`. The other 22 tests of the file pass on a Mac.
 
 ### Known limits
 

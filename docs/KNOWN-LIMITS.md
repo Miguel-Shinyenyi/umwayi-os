@@ -2562,6 +2562,16 @@ A try that ran exits 0 whether it passed or failed; the printed line says which.
 - `tools/fixed_date_tests.py` is not run in CI. Its 18 findings of 2026-12-13 are places to look, not proven faults.
 - A panel vote with no answer from a judge is tried once a day for a head. On a day with no budget left, the pull request waits for the next day or for the owner's merge.
 
+### 423. What the quick tests before a publish do not cover
+
+- The list is the `quick` job of CI, at most 180 counted seconds of test files. A failure that only a full shard finds still reaches the pull request, and the CI step of the loop handles it there.
+- The list comes from `tools/ci_plan.py` of the task's own branch, as the merge tool and the tests do. A builder that changed that tool changes the list; the pull request's CI on GitHub is still the record.
+- The tool compares the branch with the `origin/main` the root last fetched. A list made on an old `origin/main` can name more files than CI will.
+- A worktree that is not clean, is not at the branch tip or cannot be made again runs nothing, and the push goes on. So does a tool that fails or runs too long.
+- A publish now takes up to a few minutes longer. A quick test file that does not end in the tool time limit counts as failed, as a listed one does.
+- `tools.ci_shards check` compares bytes. It does not say which entries are out of order.
+- None of this ran with a real helper.
+
 ## Agents
 
 ### 363. tests/agents/test_launch_env.py still expects other credentials to reach a cooperative helper
@@ -2756,6 +2766,11 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 - The quick CI job is an early answer only. `result` does not read it, so a pull request can still only merge on the full shards.
 - Q-0355: more than one open pull request needs `open_pull_requests` in `umwayi.json`; the default is still 1. With several open, a repair step reaches each pull request only every Nth pass. When one merges, the others are behind main until the conflict step merges main into them, one in a pass. The driver's panel steps (`deploy/driver.py`) were not run with two pull requests open. `umwayi/prqueue.py` still allows one open row.
 - None of this ran with a real helper.
+
+### 425. The slice start fast forward moves whatever the root has checked out
+
+- The root care step of `deploy/driver.py` does not check that the root is on the branch `main`. A root that someone left on a work branch with no commit of its own is moved forward to main. No merge commit is made. `umwayi/goalsync.py` refuses such a root; the driver does not.
+- "Local edits" has one exception. When the only changes are to the owner's `credits.yaml` or `main-goal.md`, and main did not change the same file, the root is moved forward and the changes are kept.
 
 ## Goal loop fix publish (G-0090)
 
@@ -2983,6 +2998,14 @@ touch nothing on GitHub then.
 - The holder rule covers one wait cycle: an answered task with an open pull request. It is not a general deadlock check. A task that needs the owner while its pull request is open still holds the slot until the owner answers.
 - `FIX_TRANSITIONS` lets any queued task start under the fix try mark. Which queued task may is decided before that, by `goalfix.holds_work` (answered, with a branch and a tip). The table alone no longer refuses it.
 - A fix try of an answered task gets the fix packet of its last failure. What the owner was asked, and answered, is not in it.
+- None of this ran with a real helper.
+
+### 424. What forgetting a refusal for red checks does not cover
+
+- Only the words `ci_not_green` and `checks_not_passed` are forgotten on green checks. A refusal for a conflict, a guard file or a split vote stands until the head moves, as before.
+- It costs one read of GitHub for such a pull request after each slice while its checks are red.
+- A `merge-asked.json` entry written before this change has no word, so it stands until the head moves.
+- A pull request whose task is not `in review` (it needs the owner, or it failed) is still not looked at by the merge step, whatever its checks say.
 - None of this ran with a real helper.
 
 ## Goal loop conflict fix try (G-0127)
