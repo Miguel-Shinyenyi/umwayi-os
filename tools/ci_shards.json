@@ -540,6 +540,10 @@
    "seconds": 19.5,
    "shard": 5
   },
+  "tests/goal/test_merged_while_waiting.py": {
+   "seconds": 19.5,
+   "shard": 4
+  },
   "tests/goal/test_muse_roles.py": {
    "seconds": 19.5,
    "shard": 2
@@ -567,6 +571,10 @@
   "tests/goal/test_plan_accept_kept.py": {
    "seconds": 19.5,
    "shard": 2
+  },
+  "tests/goal/test_plan_context_limit.py": {
+   "seconds": 19.5,
+   "shard": 1
   },
   "tests/goal/test_plan_expiry.py": {
    "seconds": 19.5,
@@ -879,6 +887,10 @@
   "tests/test_confine.py": {
    "seconds": 19.5,
    "shard": 6
+  },
+  "tests/test_deploy_cap_refusal.py": {
+   "seconds": 19.5,
+   "shard": 1
   },
   "tests/test_deploy_container.py": {
    "seconds": 19.5,
@@ -1252,9 +1264,17 @@
    "seconds": 19.5,
    "shard": 5
   },
+  "tests/test_quick_before_publish.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/test_quickstart.py": {
    "seconds": 0.5,
    "shard": 5
+  },
+  "tests/test_rate_limited_preview.py": {
+   "seconds": 19.5,
+   "shard": 4
   },
   "tests/test_reopen.py": {
    "seconds": 18.8,
@@ -1363,6 +1383,10 @@
   "tests/test_system.py": {
    "seconds": 44.5,
    "shard": 5
+  },
+  "tests/test_taskqueue_gap.py": {
+   "seconds": 19.5,
+   "shard": 4
   },
   "tests/test_ui_package.py": {
    "seconds": 12.8,

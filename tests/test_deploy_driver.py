@@ -676,6 +676,52 @@ class ShadowTests(Case):
         self.assertEqual((go(), asked), (1, [7, 9, 7, 9]))
         self.assertNotIn("9", d._merge_asked())           # a merged pull request is not remembered as refused
 
+    def test_a_merge_refused_for_red_checks_is_asked_again_at_the_same_head_once_the_checks_are_green(self):
+        # pull request 402, 2026-12-14: refused for ci_not_green while a failed shard was run again; the rerun passed at
+        # the same head and nothing ever asked again, so a green pull request with two accepts stayed open
+        from deploy import panelstep
+        from umwayi import goalstate as gs
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True)
+        self.run_shadow(project)
+        asked, answer, green, reads = [], [(panelstep.REFUSED, "ci_not_green")], [False], []
+        d = self.driver(project)
+
+        def is_green(root, number):
+            reads.append(number)
+            return green[0]
+
+        def go():
+            with mock.patch.object(rootstate, "read", return_value=self.panel_state()), \
+                    mock.patch.object(gs, "read_goal", return_value={"builder": "b", "guide": "a"}):
+                return d.merge_judged(merge=lambda root, number, *a, **kw: asked.append(number) or answer[0], green=is_green)
+
+        self.assertEqual((go(), asked), (1, [7]))
+        self.assertEqual(d._merge_asked()["7:why"], "ci_not_green")
+        answer[0] = (panelstep.REFUSED, "guard_list")
+        self.assertEqual((go(), asked), (1, [7, 9]))        # the checks of 7 are still red: it is not asked, 9 is
+        self.assertEqual((go(), asked, reads), (0, [7, 9], [7, 7]))  # 9 was refused for another reason: GitHub is not read
+        green[0] = None                                      # GitHub does not answer: still refused
+        self.assertEqual((go(), asked), (0, [7, 9]))
+        green[0] = True                                      # the rerun passed, the head did not move
+        answer[0] = (panelstep.WAITING, self.heads.get(7, "h"))
+        self.assertEqual((go(), asked), (1, [7, 9, 7]))
+        self.assertEqual(d._merge_asked()["9"], self.heads.get(9, d._merge_asked()["9"]))  # the other refusal stands
+
+    def test_a_refusal_for_red_checks_that_turned_green_is_work_for_the_panel(self):
+        d = self.driver(dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True))
+        for why, green, stands in (("ci_not_green", False, True), ("ci_not_green", True, False), ("ci_not_green", None, True),
+                                   ("checks_not_passed", True, False), ("guard_list", True, True), ("", True, True)):
+            with self.subTest(why=why, green=green):
+                asked = {"7": "h1", "7:why": why}
+                self.assertIs(d.refused_here(7, "h1", asked, green=lambda root, number: green), stands)
+        self.assertFalse(d.refused_here(7, "h2", {"7": "h1", "7:why": "guard_list"}))   # the head moved
+        self.assertFalse(d.refused_here(7, None, {"7": "h1"}))
+        self.assertTrue(d.refused_here(7, "h1", {"7": "h1"}))                           # a file written before this change
+
+        def boom(root, number):
+            raise OSError("no gh")
+        self.assertTrue(d.refused_here(7, "h1", {"7": "h1", "7:why": "ci_not_green"}, green=boom))
+
     def test_the_panel_has_work_only_for_what_it_has_not_done_yet(self):
         # the owner, 2026-12-12: the loop does not sit out a slice while a green pull request waits for the panel
         from umwayi import goalstate as gs
@@ -1071,6 +1117,29 @@ class MergedRecordTests(Case):
         self.assertEqual((n, asked), (1, [("G-0001", "T-01", "a" * 40)]))
         self.assertTrue(any("pull request #7 is merged on GitHub; goal G-0001 task T-01 is recorded as merged" in line for line in self.out))
 
+    def test_a_task_that_needs_the_owner_is_recorded_too_once_its_own_pull_request_is_merged(self):
+        # Q-0446: G-0179 T-03 and T-04 went on asking the owner after pull requests 401 and 403 were merged
+        d = self.driver(PROJECT)
+        self.home.mkdir(parents=True, exist_ok=True)
+        tasks = {("G-0001", "T-01"): "needs owner", ("G-0001", "T-02"): "needs owner", ("G-0001", "T-03"): "needs owner",
+                 ("G-0001", "T-04"): "failed", ("G-0002", "T-01"): "in review"}
+        state = rootstate.RootState(False, 0, (), tasks, (), {("G-0002", "T-01"): 9})
+        numbers = {("G-0001", "T-01"): 7, ("G-0001", "T-02"): 8, ("G-0001", "T-04"): 6}  # T-03 never had a pull request
+        asked = []
+
+        def number_of(root, goal, task):
+            if (goal, task) == ("G-0001", "T-03"):
+                raise OSError("no logbook")
+            return numbers.get((goal, task))
+
+        self.assertEqual(d.waiting_pulls(state, number_of), {("G-0001", "T-01"): 7, ("G-0001", "T-02"): 8})
+        with mock.patch.object(rootstate, "read", return_value=state):
+            n = d.record_merged(view=lambda root, number: {7: "a" * 40, 9: "c" * 40}.get(number),
+                                record=lambda root, goal, task, sha, out: asked.append((goal, task, sha)) or True,
+                                number_of=number_of)
+        # 7 is merged and its task waited: recorded. 8 is still open: left. 6 belongs to a failed task: never asked about
+        self.assertEqual((n, asked), (2, [("G-0001", "T-01", "a" * 40), ("G-0002", "T-01", "c" * 40)]))
+
     def test_a_record_that_is_refused_says_so_and_the_stop_flag_asks_nobody(self):
         tasks, pulls = {("G-0001", "T-01"): "in review"}, {("G-0001", "T-01"): 7}
         n, asked = self.go(tasks, pulls, {7: "a" * 40}, ok=False)
@@ -1138,6 +1207,40 @@ class RootCareTests(Case):
         self.assertFalse(self.d.care_root())
         self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), third)
 
+    def test_a_slice_starts_on_a_root_behind_main_with_local_edits_and_leaves_it_alone(self):
+        (self.root / "a.txt").write_text("changed", encoding="utf-8")
+        self.modes("exit 0")
+        r = self.d.run()
+        self.assertEqual((r.exit, r.reason, len(self.spawned)), (0, "loop_ended", 1), self.out)
+        self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), self.first)
+        self.assertEqual((self.root / "a.txt").read_text(encoding="utf-8"), "changed")
+        self.assertEqual(self.lines(), ["Project toy: the root was not fast forwarded: it has changes that are not committed."])
+
+    def test_a_reading_that_main_changed_too_is_left_alone_even_with_autostash_and_the_line_names_the_change(self):
+        self.commit(self.origin, "credits.yaml", "reading: 1000\n")
+        self.assertTrue(self.d.care_root())
+        before = self.git(self.root, "rev-parse", "HEAD")
+        self.commit(self.origin, "credits.yaml", "reading: 1500\n")
+        self.git(self.root, "config", "merge.autostash", "true")  # git would set the change aside and put it back
+        (self.root / "credits.yaml").write_text("reading: 2000\n", encoding="utf-8")
+        self.assertFalse(self.d.care_root())
+        self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), before)
+        self.assertEqual((self.root / "credits.yaml").read_text(encoding="utf-8"), "reading: 2000\n")
+        self.assertEqual(self.git(self.root, "stash", "list"), "")
+        self.assertEqual(self.lines(), ["Project toy: the root was not fast forwarded: git refused to move past its changes "
+                                        "that are not committed."])
+
+    def test_the_step_makes_no_merge_commit_and_leaves_a_work_branch_without_main(self):
+        self.git(self.root, "config", "merge.ff", "false")  # a setting that would ask for a merge commit
+        work = Path(self.tmp.name) / "work"
+        self.git(self.root, "worktree", "add", "--quiet", "-b", "umwayi/g-0001-t-01", str(work), "HEAD")
+        tip = self.commit(work, "work.txt")
+        self.assertTrue(self.d.care_root())
+        self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), self.second)
+        self.assertEqual(self.git(self.root, "rev-list", "--merges", "--all"), "")
+        self.assertEqual(self.git(self.root, "rev-parse", "umwayi/g-0001-t-01"), tip)
+        self.assertFalse((work / "b.txt").exists())
+
     def test_what_a_retried_task_left_is_cleared_when_it_holds_no_work_and_kept_when_it_does(self):
         """Seen with a real helper, 2026-12-12: after a retry answer the next start stopped as leftover."""
         from umwayi import goalgit as gg
@@ -1202,7 +1305,7 @@ class RootCareTests(Case):
         d.run()
         self.assertEqual(order, ["prepare", "care_root", "slice"])
         self.assertIn(("fetch", "--quiet", "origin", "main"), calls)
-        self.assertIn(("merge", "--ff-only", "--quiet", "FETCH_HEAD"), calls)
+        self.assertIn(("merge", "--ff-only", "--no-autostash", "--quiet", "FETCH_HEAD"), calls)
         words = {w for a in calls for w in a}
         self.assertFalse(words & {"--force", "-f", "reset", "rebase", "--hard"})
 

@@ -583,6 +583,64 @@ class AssignMissingTests(unittest.TestCase):
         self.assertEqual((json.dumps(new, indent=1, sort_keys=True) + "\n").encode(), before)
 
 
+class LayoutTests(unittest.TestCase):
+    """Q-0415: `check` fails on a file that is not byte for byte what the tool writes, so the merge tool writes it
+    again. Seen on pull request 399 (2026-12-13): git merged two new entries in the wrong order, `check` passed, the
+    merge tool kept the file and the byte for byte test above failed in CI."""
+
+    def root(self, text=None):
+        root = AssignMissingTests.make(self, ["test_a.py", "test_b.py"], {"test_a.py": (1, 1.0), "test_b.py": (2, 1.0)}, shards=2)
+        if text is not None:
+            (root / "assign.json").write_text(text)
+        return root
+
+    def check(self, root):
+        return run_cli(root, "check", "--assignments", str(root / "assign.json"), "--root", str(root))
+
+    def swapped(self, root):
+        data = json.loads((root / "assign.json").read_text())
+        files = dict(reversed(list(data["files"].items())))  # the same entries, the other order
+        return json.dumps({"files": files, "shards": data["shards"]}, indent=1) + "\n"
+
+    def test_the_file_as_the_tool_writes_it_passes(self):
+        r = self.check(self.root())
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+
+    def test_two_entries_in_the_wrong_order_fail_and_the_line_ends_with_the_command(self):
+        root = self.root()
+        (root / "assign.json").write_text(self.swapped(root))
+        r = self.check(root)
+        self.assertEqual(r.returncode, 2)
+        lines = r.stderr.strip().split("\n")
+        self.assertEqual(lines[0], "ci_shards: assign.json is not laid out as this tool writes it (its entries are out of order)")
+        self.assertIn("assign-missing", lines[-1])
+
+    def test_the_command_of_the_hint_puts_the_file_back_and_the_check_passes(self):
+        root = self.root()
+        right = (root / "assign.json").read_text()
+        (root / "assign.json").write_text(self.swapped(root))
+        r = run_cli(root, "assign-missing", "--assignments", str(root / "assign.json"), "--root", str(root))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((root / "assign.json").read_text(), right)
+        self.assertEqual(self.check(root).returncode, 0)
+
+    def test_another_indent_or_a_missing_last_newline_fails_too(self):
+        root = self.root()
+        right = (root / "assign.json").read_text()
+        for text in (right.rstrip("\n"), json.dumps(json.loads(right), indent=2, sort_keys=True) + "\n", right + "\n"):
+            (root / "assign.json").write_text(text)
+            self.assertEqual(self.check(root).returncode, 2, repr(text[-20:]))
+
+    def test_the_function_says_nothing_about_a_file_it_cannot_read_or_parse(self):
+        root = self.root()
+        self.assertIsNone(ci_shards.layout_problem(root / "no-such-file.json"))
+        (root / "assign.json").write_text("{not json")
+        self.assertIsNone(ci_shards.layout_problem(root / "assign.json"))
+
+    def test_the_real_file_has_no_layout_problem(self):
+        self.assertIsNone(ci_shards.layout_problem(ASSIGN_PATH))
+
+
 class HintTests(unittest.TestCase):
     """W21, Part D: a failing check ends with the exact regenerate command from tools/generated_files.json."""
 
