@@ -23,6 +23,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
 | 2026-12-14 | 401 | `docs/goals.md` has room again: four sections built on 2026-12-13 moved, with no change to their words, to `docs/goal-loop-2026-12-13.md`, and the page keeps a margin of 580 lines under its cap of 600 | `tests/test_docs.py`: `test_docs_goals_md_keeps_a_margin_under_the_cap`. |
+| 2026-12-13 | 404 | The planning prompt lists the size of each file the goal text names, next to the 200 KB per-task context limit | tests.goal.test_plan_context_limit and tests.goal.test_plan_prompt_files, 13 tests pass |
 | 2026-12-13 | 402 | Kept over budget plans can now be accepted at cost for approval | tests.goal.test_plan_accept_kept, tests.goal.test_plan_over_budget, tests.goal.test_entries, tests.goal.test_cli |
 | 2026-12-13 | 401 | Document PR 366 changed test expectations in the testing doc | |
 | 2026-12-13 | 400 | the start of every goal run now removes clean worktrees of stopped goals and names the changed ones (Q-0232) | python3 -B -m unittest tests.test_q0232_slice_cleanup, 5 tests passed |

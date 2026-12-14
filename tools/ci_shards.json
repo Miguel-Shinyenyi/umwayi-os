@@ -568,6 +568,10 @@
    "seconds": 19.5,
    "shard": 2
   },
+  "tests/goal/test_plan_context_limit.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/goal/test_plan_expiry.py": {
    "seconds": 19.5,
    "shard": 4
