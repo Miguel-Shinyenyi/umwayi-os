@@ -279,6 +279,7 @@ class Driver:
 
     def stale_goals(self) -> list:
         """Goals that are not stopped, have a stopped or failed task and no logbook event for STALE_DAYS days, in id order.
+        A goal with no logbook event is aged from its creation time; when that cannot be read it is not stale.
         Raises when the root or the logbook cannot be read."""
         tasks = rootstate.read(self.root, self.today()).tasks
         if tasks is None:
@@ -292,8 +293,12 @@ class Driver:
                 if g in bad and e.date > last.get(g, ""):
                     last[g] = e.date
         today = datetime.date.fromisoformat(self.today())
-        return sorted(g for g in bad
-                      if g not in last or (today - datetime.date.fromisoformat(last[g])).days >= STALE_DAYS)
+        stale = []
+        for g in sorted(bad):
+            day = datetime.date.fromisoformat(last[g]) if g in last else rootstate.created_day(self.root, g)
+            if day is not None and (today - day).days >= STALE_DAYS:
+                stale.append(g)
+        return stale
 
     def stop_stale(self) -> list:
         """Stop at most MAX_STOPS stale goals with umwayi's own `goal stop`, and no other goal command. Returns the
