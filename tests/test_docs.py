@@ -229,6 +229,22 @@ class MacOnlyFailuresDocsTests(unittest.TestCase):
         self.assertTrue([ln for ln in self.items()
                          if "Mac only failure" in ln and "`tests/agents/test_agents_chat.py`" in ln])
 
+    def test_every_test_the_section_names_is_a_test_of_the_file_it_names(self):
+        """The panel refused the first text (pull request 403): it named failures no one had run. A name that is not
+        a test of its file would be the same fault again, so each `Class.test_name` of an item is looked up."""
+        import ast
+        import re
+        seen = 0
+        for item in self.items():
+            path = re.search(r"`(tests/[a-z_/]+\.py)`", item).group(1)
+            tree = ast.parse((REPO / path).read_text(encoding="utf-8"))
+            have = {f"{c.name}.{f.name}" for c in tree.body if isinstance(c, ast.ClassDef)
+                    for f in c.body if isinstance(f, ast.FunctionDef)}
+            for name in re.findall(r"`([A-Z][A-Za-z0-9]*\.test_[a-z0-9_]+)`", item):
+                seen += 1
+                self.assertIn(name, have, f"{path} has no test {name}")
+        self.assertEqual(seen, 8, "two tests of the wire file and six of the chat file were measured on 2026-12-14")
+
 
 class PlantedFaultTests(unittest.TestCase):
     """The checker itself: each planted fault, in a temporary copy, is found. The repo is never changed."""

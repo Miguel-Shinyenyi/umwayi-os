@@ -468,11 +468,11 @@ Property based tests with seeded generators and no outside package, fake agents 
 
 ### Mac only failures
 
-The tests below fail on a Mac only. They need the `/proc` folder, which Linux has and a Mac does not.
+The tests below fail on a Mac only. They need the `/proc` folder, which Linux has and a Mac does not. Measured on 2026-12-14 on macOS with Python 3.13, on main at `f2664618`: `tests.serve.test_wire` ran 30 tests with 2 errors, `tests.agents.test_agents_chat` ran 28 tests with 6 failures, and these eight are the ones named here. CI runs on Linux, where all of them pass.
 
 - Mac only failure, serve wire proc test 1: `tests/serve/test_wire.py`, `BindTests.test_the_socket_listens_on_127_0_0_1_only_and_no_flag_variable_or_setting_changes_it`. It reads `/proc/net/tcp`.
 - Mac only failure, serve wire proc test 2: `tests/serve/test_wire.py`, `GateOnTheWireTests.test_a_seeded_fuzz_never_gives_a_2xx_leaves_the_server_alive_and_prints_no_traceback`. It reads `/proc/PID/status`.
-- Mac only failures, the agents chat tests: `tests/agents/test_agents_chat.py`. umwayi reads `/proc` to find the processes a helper started (limit 324), so tests of that fail on a Mac, for example `ProcessTreeTests.test_descendants_are_found_and_a_reused_pid_is_never_matched`.
+- Mac only failures, the agents chat tests: `tests/agents/test_agents_chat.py`. umwayi reads `/proc` to find the processes a helper started (limit 324), so on a Mac it finds none and six tests fail: `ProcessTreeTests.test_descendants_are_found_and_a_reused_pid_is_never_matched`, `TerminalTests.test_a_process_orphaned_while_the_agent_runs_is_still_stopped`, `TerminalTests.test_sigterm_to_umwayi_stops_the_chat`, `TerminalTests.test_the_kill_switch_stops_the_agent_and_what_it_started_even_in_another_session`, `TerminalTests.test_the_terminal_mode_is_put_back_after_an_agent_that_left_it_raw`, `TerminalTests.test_what_the_agent_left_running_is_stopped_after_a_normal_exit`. The other 22 tests of the file pass on a Mac.
 
 ### Known limits
 

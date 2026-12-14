@@ -22,7 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
-| 2026-12-14 | 403 | docs/goals.md now lists the serve wire proc tests and the agents chat tests as Mac only failures | tests.test_docs.MacOnlyFailuresDocsTests (in tests/test_docs.py), fails without the new section and passes with it |
+| 2026-12-14 | 403 | docs/goals.md now lists the serve wire proc tests and the agents chat tests as Mac only failures | `tests.test_docs.MacOnlyFailuresDocsTests` (3): fails without the section, and when a named test is not in the file it names. |
 | 2026-12-14 | 401 | `docs/goals.md` has room again: four sections built on 2026-12-13 moved, with no change to their words, to `docs/goal-loop-2026-12-13.md`, and the page keeps a margin of 580 lines under its cap of 600 | `tests/test_docs.py`: `test_docs_goals_md_keeps_a_margin_under_the_cap`. |
 | 2026-12-13 | 402 | Kept over budget plans can now be accepted at cost for approval | tests.goal.test_plan_accept_kept, tests.goal.test_plan_over_budget, tests.goal.test_entries, tests.goal.test_cli |
 | 2026-12-13 | 401 | Document PR 366 changed test expectations in the testing doc | |
