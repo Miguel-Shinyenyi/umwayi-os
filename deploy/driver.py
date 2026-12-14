@@ -1216,9 +1216,17 @@ class Driver:
         start = self.mono()
         deadline = start + self.slice_s
         drain_at = deadline - drain_window(self.slice_s)
-        if self.over_cap():
-            self.out(f"Ask me first: project {self.p.id} is at its cap of {self.p.daily_cap_uu} UU for today, or its "
-                     "ledger cannot be read. Nothing more starts.")
+        spent = rootstate.spent_today_uu(self.root, self.today())
+        if spent is None or spent >= self.p.daily_cap_uu:
+            projects_file = str(getattr(self, "projects_file", None) or pj.FILE)
+            if spent is None:
+                self.out(f"Ask me first: project {self.p.id}: the ledger cannot be read, so nothing more starts. "
+                         f"The cap is {self.p.daily_cap_uu} UU (daily_cap_uu in {projects_file}).")
+                return Result(3, "daily_cap", None, 0)
+            self.out(f"Ask me first: project {self.p.id} spent {spent} UU, at or over its cap of "
+                     f"{self.p.daily_cap_uu} UU for today (daily_cap_uu in {projects_file}). "
+                     "Every run recorded in the ledger of the project root counts toward the spent figure. "
+                     "Nothing more starts.")
             return Result(3, "daily_cap", None, 0)
         self.tail.clear()
         code, why, restarts = self.once(deadline, drain_at)
