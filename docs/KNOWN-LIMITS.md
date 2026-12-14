@@ -2562,6 +2562,16 @@ A try that ran exits 0 whether it passed or failed; the printed line says which.
 - `tools/fixed_date_tests.py` is not run in CI. Its 18 findings of 2026-12-13 are places to look, not proven faults.
 - A panel vote with no answer from a judge is tried once a day for a head. On a day with no budget left, the pull request waits for the next day or for the owner's merge.
 
+### 423. What the quick tests before a publish do not cover
+
+- The list is the `quick` job of CI, at most 180 counted seconds of test files. A failure that only a full shard finds still reaches the pull request, and the CI step of the loop handles it there.
+- The list comes from `tools/ci_plan.py` of the task's own branch, as the merge tool and the tests do. A builder that changed that tool changes the list; the pull request's CI on GitHub is still the record.
+- The tool compares the branch with the `origin/main` the root last fetched. A list made on an old `origin/main` can name more files than CI will.
+- A worktree that is not clean, is not at the branch tip or cannot be made again runs nothing, and the push goes on. So does a tool that fails or runs too long.
+- A publish now takes up to a few minutes longer. A quick test file that does not end in the tool time limit counts as failed, as a listed one does.
+- `tools.ci_shards check` compares bytes. It does not say which entries are out of order.
+- None of this ran with a real helper.
+
 ## Agents
 
 ### 363. tests/agents/test_launch_env.py still expects other credentials to reach a cooperative helper
@@ -2783,6 +2793,10 @@ A plan refused as `builder` names the last Ask me first that `umwayi check` logg
 - It is the last one, not a proof that it made the guide's run fail.
 - A check logged by another session in the same root during the guide's run counts too.
 - A permission request (`acp_permission`) is not named, only a `tool_` action type.
+
+### 422. The guide is told sizes only for files the goal text names by full path
+
+The planning prompt lists the size of a file only when the owner's text writes its path from the top of the repo. A bare file name such as `goalrun.py`, a module name such as `umwayi.goalrun` or a folder gives no line. A file the guide picks on its own has no size in the prompt. The plan check still refuses a context over the limit.
 
 ## Old could not start rows (G-0096)
 
