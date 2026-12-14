@@ -925,6 +925,16 @@
           "children": []
         },
         {
+          "name": "accept-plan",
+          "path": [
+            "goal",
+            "accept-plan"
+          ],
+          "help": "take the kept over-budget plan of a goal at its cost so it waits for your approval (needs a terminal); starts nothing",
+          "line": "take the kept over-budget plan of a goal at its cost so it waits for your approval (needs a terminal)",
+          "children": []
+        },
+        {
           "name": "answer",
           "path": [
             "goal",
