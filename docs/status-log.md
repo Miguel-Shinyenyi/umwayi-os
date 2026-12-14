@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-14 | 423 | Show green CI alone merges nothing | python3 -m unittest tests.test_panelstep |
 | 2026-12-14 | 422 | adding the handover notes exclude line now leaves every other exclude line byte for byte as it was | python3 -B -m unittest tests.agents.test_opencode_models, 13 tests passed |
 | 2026-12-14 | 421 | fewer asks reach the owner: a notice carries the line to paste, the panel answers a plain leftover wait, conflict rows close by themselves, a cut-off CI job is rerun once, a silent judge has a stand-in, and the judges of a plan see what its files hold | `tests/test_fewer_asks.py` (35), `tests/test_plan_files.py` (16). |
 | 2026-12-14 | 420 | Escalate a root left behind twice in a row to the trouble log | python3 -m unittest tests.test_deploy_driver.BehindSliceEscalationTests.test_two_slices_behind_in_a_row_raise_trouble_entry_while_one_slice_starts_it |
