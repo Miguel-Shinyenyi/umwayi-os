@@ -508,7 +508,9 @@ class ShadowTests(Case):
         # every check passed and was not green, because the commit status has no conclusion.
         run_ok = {"name": "plan", "status": "COMPLETED", "conclusion": "SUCCESS", "state": None}
         status_ok = {"context": "preview", "status": None, "conclusion": None, "state": "SUCCESS"}
-        self.assertTrue(sh.checks_green([run_ok, status_ok, {"status": "COMPLETED", "conclusion": "SKIPPED"}]))
+        result_ok = {"workflowName": "tests", "name": "result", "status": "COMPLETED", "conclusion": "SUCCESS"}
+        self.assertTrue(sh.checks_green([run_ok, status_ok, {"status": "COMPLETED", "conclusion": "SKIPPED"}, result_ok]))
+        self.assertFalse(sh.checks_green([run_ok, status_ok, {"status": "COMPLETED", "conclusion": "SKIPPED"}]))
         for bad in ({"status": "COMPLETED", "conclusion": "FAILURE"}, {"status": "IN_PROGRESS", "conclusion": ""},
                     {"status": None, "conclusion": None, "state": "PENDING"}, {"state": "FAILURE"}, {"state": "ERROR"},
                     {"status": "COMPLETED", "conclusion": "CANCELLED"}, {}, "x"):
