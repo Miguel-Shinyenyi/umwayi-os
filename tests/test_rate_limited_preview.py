@@ -70,6 +70,53 @@ class GreenTests(unittest.TestCase):
         self.assertFalse(shadow.checks_green([SKIPPED, LIMITED]))   # a draft: its jobs were all skipped, no test ran
         self.assertFalse(shadow.checks_green([]))
 
+
+class RequiredChecksTests(unittest.TestCase):
+    def test_no_result_job_is_never_green_even_with_a_green_preview(self):
+        preview = {"context": "preview", "state": "SUCCESS"}
+        plan = {"workflowName": "tests", "name": "plan", "status": "COMPLETED", "conclusion": "SUCCESS"}
+        self.assertFalse(shadow.checks_green([preview, plan]))
+        self.assertFalse(shadow.checks_green([preview, plan, LIMITED]))
+        shard = {"workflowName": "tests", "name": "test (3.13, shard 1/6)", "status": "COMPLETED",
+                 "conclusion": "SUCCESS"}
+        self.assertFalse(shadow.checks_green([preview, shard]))
+
+    def test_a_skipped_or_neutral_result_is_never_green_without_a_success(self):
+        preview = {"context": "preview", "state": "SUCCESS"}
+        for conclusion in ("SKIPPED", "NEUTRAL"):
+            with self.subTest(conclusion=conclusion):
+                result = {"workflowName": "tests", "name": "result", "status": "COMPLETED",
+                          "conclusion": conclusion}
+                self.assertFalse(shadow.checks_green([preview, result]))
+                self.assertFalse(shadow.checks_green([preview, result, LIMITED]))
+        self.assertFalse(shadow.checks_green([preview,
+                                              {"workflowName": "tests", "name": "result",
+                                               "status": "COMPLETED", "conclusion": "SKIPPED"},
+                                              {"workflowName": "tests", "name": "result",
+                                               "status": "COMPLETED", "conclusion": "NEUTRAL"}]))
+
+    def test_a_failed_or_running_shard_is_never_green_with_green_preview_and_result(self):
+        preview = {"context": "preview", "state": "SUCCESS"}
+        result = {"workflowName": "tests", "name": "result", "status": "COMPLETED", "conclusion": "SUCCESS"}
+        failed = {"workflowName": "tests", "name": "test (3.13, shard 3/6)", "status": "COMPLETED",
+                  "conclusion": "FAILURE"}
+        self.assertFalse(shadow.checks_green([preview, result, failed]))
+        running = {"workflowName": "tests", "name": "test (3.13, shard 3/6)", "status": "IN_PROGRESS"}
+        self.assertFalse(shadow.checks_green([preview, result, running]))
+        self.assertFalse(shadow.checks_green([preview, result, running, LIMITED]))
+        skipped_shard = {"workflowName": "tests", "name": "test (3.13, shard 3/6)", "status": "COMPLETED",
+                         "conclusion": "SKIPPED"}
+        self.assertFalse(shadow.checks_green([preview, result, skipped_shard]))
+
+    def test_an_entry_with_status_and_state_is_read_on_both(self):
+        preview = {"context": "preview", "state": "SUCCESS"}
+        result = {"workflowName": "tests", "name": "result", "status": "COMPLETED", "conclusion": "SUCCESS"}
+        bad_state = {"workflowName": "tests", "name": "plan", "status": "COMPLETED", "conclusion": "SUCCESS",
+                     "state": "FAILURE"}
+        self.assertFalse(shadow.checks_green([preview, result, bad_state]))
+        bad_conclusion = {"context": "other", "status": "COMPLETED", "conclusion": "FAILURE", "state": "SUCCESS"}
+        self.assertFalse(shadow.checks_green([preview, result, bad_conclusion]))
+
     def test_the_facts_of_a_pull_request_and_the_drivers_read_say_green(self):
         answer = {"isDraft": False, "statusCheckRollup": [SKIPPED, RAN, COMMENTS, LIMITED]}
         with mock.patch.object(shadow.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=json.dumps(answer))):
