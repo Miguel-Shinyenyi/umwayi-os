@@ -2800,6 +2800,15 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 - The root care step of `deploy/driver.py` does not check that the root is on the branch `main`. A root that someone left on a work branch with no commit of its own is moved forward to main. No merge commit is made. `umwayi/goalsync.py` refuses such a root; the driver does not.
 - "Local edits" has one exception. When the only changes are to the owner's `credits.yaml` or `main-goal.md`, and main did not change the same file, the root is moved forward and the changes are kept.
 
+### 433. What the fix try of an answered task with a kept branch does not cover
+
+- It needs the branch in the root. A task whose branch was deleted is built from the start, as before.
+- The try counts toward the fix cap of three, and it runs on the budget the task has left. A task that spent most of its budget before it stopped can run out in the try.
+- The fix try has the fix scope: it may not edit or make a test file. A task that stopped before its tests were written cannot be finished this way and ends at the fix cap.
+- `goal answer` still prints that the builder starts the task over from its packet and that a kept branch stops the next start as leftover. For such a task that text is no longer what happens.
+- Only the loop does this. `goal run` typed by hand still builds from the start and stops as leftover.
+- None of this ran with a real helper.
+
 ## Goal loop fix publish (G-0090)
 
 ### 380. The loop tries to publish a fix tip once and does not fetch main first
