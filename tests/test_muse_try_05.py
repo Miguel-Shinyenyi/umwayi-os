@@ -7,6 +7,7 @@ The third try prints its own cause and then says the cap is reached; the record
 still names `fix_cap`, so the count and the status line stay as they were.
 """
 
+import json
 import unittest
 from unittest import mock
 
@@ -18,8 +19,10 @@ from tests.goal.test_goal_fix_run_cmd import RunCmdCase
 from tests.test_goalpublish_tests import Publish
 from umwayi import goalloop, goallog
 from umwayi import goalfix as gf
+from umwayi import goalpacket as gp
 from umwayi import goalrun as gr
 from umwayi import goalstate as gs
+from umwayi import scope
 
 T1 = "T-01"
 AT = "2026-12-14T00:00:00Z"
@@ -289,6 +292,112 @@ class Step8BuilderCutoffTests(repair.TwoTaskCi):
         self.assertEqual(self.tries(), [])
         self.assert_still_in_review()
         self.assertEqual(len(self.lines("cut off after 900 seconds")), 1, self.out + self.err)
+
+
+class Step6PlanTestTests(RunCmdCase):
+    """Step 6 (2026-12-15): a fix try may edit a test file that the task's approved plan lists.
+
+    Only the `test` class opens, only for paths in the task's own packet files. A workflow, rules, budget or guard
+    path stays closed even when a plan lists it. The merge fix try has no plan scope: a conflicted test file stays
+    refused there.
+    """
+
+    OWNER_TEXT = ("The class of a path a fix try may not edit or delete (test, workflow, rules, budget, guard), "
+                  "or None. The task's two own files are allowed. A test file that the task's approved plan lists "
+                  "among its files is allowed. Every other test file, and every workflow, rules, budget and guard "
+                  "file, stays closed. A path that is not a plain relative name is `guard`: closed.")
+
+    def test_the_docstring_is_the_owner_approved_guard_text(self):
+        self.assertEqual(" ".join(gr.fix_scope_word.__doc__.split()), self.OWNER_TEXT)
+
+    def test_a_planned_test_file_is_open_and_the_rest_stays_closed(self):
+        own = gp.own_files("G-0001", T1)
+        planned = ["tests/goal/test_piece1.py", "umwayi/piece1.py"]
+        cases = (("tests/goal/test_piece1.py", None), ("./tests/goal/test_piece1.py", None),
+                 ("tests/goal/test_other.py", "test"), ("umwayi/test_x.py", "test"),
+                 ("umwayi/piece1.py", None), ("docs/notes.md", None),
+                 ("workflows/fix.yaml", "workflow"), (".github/workflows/ci.yml", "workflow"),
+                 ("rules.yaml", "rules"), ("autonomy.yaml", "rules"), ("units.yaml", "budget"),
+                 ("agents.yaml", "guard"), ("tools/merge_main.py", "guard"), (own[0], None),
+                 ("", "guard"), ("/etc/passwd", "guard"), (None, "guard"))
+        for path, word in cases:
+            with self.subTest(path=path):
+                self.assertEqual(gr.fix_scope_word(path, own, planned), word)
+
+    def test_a_planned_workflow_rules_budget_or_guard_path_stays_closed(self):
+        planned = ["workflows/fix.yaml", "rules.yaml", "units.yaml", "agents.yaml"]
+        for path, word in (("workflows/fix.yaml", "workflow"), ("rules.yaml", "rules"),
+                           ("units.yaml", "budget"), ("agents.yaml", "guard")):
+            with self.subTest(path=path):
+                self.assertEqual(gr.fix_scope_word(path, (), planned), word)
+
+    def test_a_planned_folder_opens_only_the_tests_under_it(self):
+        self.assertIsNone(gr.fix_scope_word("tests/goal/test_new.py", (), ["tests/"]))
+        self.assertEqual(gr.fix_scope_word("umwayi/test_x.py", (), ["tests/"]), "test")
+        self.assertEqual(gr.fix_scope_word("workflows/fix.yaml", (), ["workflows/"]), "workflow")
+
+    def test_an_unreadable_planned_list_and_a_bad_path_stay_closed(self):
+        for planned in (None, 5, [None, 7]):
+            with self.subTest(planned=planned):
+                self.assertEqual(gr.fix_scope_word("tests/goal/test_x.py", (), planned), "test")
+        self.assertEqual(gr.fix_scope_word("/tests/goal/test_x.py", (), ["tests/goal/test_x.py"]), "guard")
+        self.assertEqual(gr.fix_scope_word("../tests/goal/test_x.py", (), ["tests/goal/test_x.py"]), "test")
+
+    def scope_try(self, goal, files):
+        return self.fix(goal, [{"steps": fix_builder(1, files=files), "spend": 1},
+                             {"steps": rs.tester_steps(), "spend": 1}, {"steps": rs.check_steps(), "spend": 1}])
+
+    def test_a_fix_try_may_edit_the_planned_test_file(self):
+        goal = self.failed_task()
+        out = self.scope_try(goal, {"tests/goal/test_piece1.py": "assert True\n"})
+        self.assertEqual((out.state, out.reason, out.word), ("in review", "checked", "in_review"))
+        self.assertEqual(self.tries(goal), [(1, "passed")])
+        self.assertEqual(self.children.started(), 3)
+
+    def test_a_fix_try_may_not_edit_a_test_file_missing_from_the_plan(self):
+        goal = self.failed_task()
+        out = self.scope_try(goal, {"tests/goal/test_missing.py": "assert True\n"})
+        self.assertEqual((out.state, out.reason, out.word), ("failed", "scope", "fix_scope"))
+        self.assertEqual(self.tries(goal), [(1, "failed")])
+
+    def test_the_builder_scope_file_lets_a_planned_test_file_through(self):
+        goal = self.failed_task()
+        self.make_env([])
+        packet = gp.packet_from_dict(self.record(goal)["packet"])
+        own = gp.own_files(goal, T1)
+        run = gr._FixRun(self.env, goal, T1)
+        run.worktree = str(self.root)
+        doc = scope.load(run.write_scope("builder", "claude-code", packet.files, own))
+        self.assertIn("tests/goal/test_piece1.py", doc["files"])
+        self.assertFalse(scope.violates(doc, {"type": "tool_write", "path": "tests/goal/test_piece1.py"}))
+        self.assertTrue(scope.violates(doc, {"type": "tool_write", "path": "tests/goal/test_missing.py"}))
+
+    def make_test_only_plan(self):
+        tasks = [{"goal": "Write only the missing test for the piece now.", "context": [],
+                  "checks": ["The new test passes."], "size": 40, "files": ["tests/goal/test_only.py"]}]
+        goal = self.started()
+        gs.record_plan(self.root, goal, gp.parse_plan(json.dumps({"tasks": tasks}).encode()),
+                       "claude-guide", when=self.when, now=self.clock())
+        gs.approve_plan(self.root, goal, builder="claude-build", tester="kiro-test", guide="claude-guide",
+                        model="sonnet", effort="high", task_budget_uu=30, goal_budget_uu=100, keep=None, per_day=500,
+                        when=self.when, now=self.clock())
+        return goal
+
+    def test_a_test_only_plan_lets_the_fix_edit_its_test_files(self):
+        goal = self.make_test_only_plan()
+        out = self.run_task(goal, T1, [{"steps": rs.builder_steps(files={"tests/goal/test_only.py": "x = 1\n"}),
+                                       "spend": 2}, {"steps": rs.tester_steps(("fail",)), "spend": 1}])
+        self.assertEqual((out.state, out.reason), ("failed", "tests"))
+        out = self.fix(goal, [{"steps": fix_builder(1, files={"tests/goal/test_only.py": "x = 2\n"}), "spend": 1},
+                              {"steps": rs.tester_steps(), "spend": 1}, {"steps": rs.check_steps(), "spend": 1}])
+        self.assertEqual((out.state, out.reason, out.word), ("in review", "checked", "in_review"))
+        self.assertEqual(self.tries(goal), [(1, "passed")])
+        self.make_env([])
+        run = gr._FixRun(self.env, goal, T1)
+        run.worktree = str(self.root)
+        packet = gp.packet_from_dict(self.record(goal)["packet"])
+        doc = scope.load(run.write_scope("builder", "claude-code", packet.files, gp.own_files(goal, T1)))
+        self.assertFalse(scope.violates(doc, {"type": "tool_write", "path": "tests/goal/test_only.py"}))
 
 
 if __name__ == "__main__":

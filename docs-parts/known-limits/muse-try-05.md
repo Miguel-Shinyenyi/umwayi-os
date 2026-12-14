@@ -21,3 +21,10 @@ Follow-up (2026-12-14): the older slow helper repair test runs past the new limi
 
 - `CiRepairTests.test_a_slow_helper_is_cut_off_counts_no_try_and_leaves_no_process` moves its fake clock past `REPAIR_BUILDER_S` through the constant and still proves the same three things: the try is cut off, it counts no try, and no process is left.
 - A repair with no builder is still cut off at `REPAIR_S`. The slow check merge repair test in `tests/goal/test_goal_loop_repair.py` proves it, so no new test was added for that case.
+
+Step 6 (2026-12-15): what the open plan listed test file does not cover
+
+- The fix builder prompt still says a fix try may not edit a test file. The prompt text is unchanged by this step, so a helper told only by the prompt may still avoid a plan listed test file it is allowed to edit.
+- A plan listed test file is open to the whole edit, not only to added lines. After a `tests_missing` reject the add only rule still holds for every other test file, but a file the plan lists is allowed before that check is reached.
+- A plan that lists a folder opens the tests under it, not only named files. A bare `tests/` entry opens every test file under it, as the scope gate already does.
+- No real helper ran to prove the opening. Fake builders stood in for the builder in every new test.

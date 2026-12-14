@@ -3218,9 +3218,38 @@ def nothing_built(changed, files, own, worktree):
         return False
 
 
-def fix_scope_word(path, own=()):
+def _planned_names(planned):
+    """The file names a task's approved plan lists, as raw and normalised spellings. A name with a trailing slash
+    counts as the folder it names. Never raises: anything unreadable reads as no names."""
+    names, folders = set(), set()
+    if isinstance(planned, str):
+        planned = (planned,)
+    try:
+        items = list(planned or ())
+    except TypeError:
+        return names, folders
+    for p in items:
+        if not isinstance(p, str) or not p:
+            continue
+        names.add(p)
+        try:
+            norm = gp._scope_norm(p)
+        except (AttributeError, TypeError, ValueError):
+            norm = None
+        if norm is None:
+            continue
+        if p.endswith("/"):
+            folders.add(norm + "/")
+        else:
+            names.add(norm)
+    return names, folders
+
+
+def fix_scope_word(path, own=(), planned=()):
     """The class of a path a fix try may not edit or delete (test, workflow, rules, budget, guard), or None. The task's two
-    own files are allowed. A path that is not a plain relative name is `guard`: closed."""
+    own files are allowed. A test file that the task's approved plan lists among its files is allowed. Every other test
+    file, and every workflow, rules, budget and guard file, stays closed. A path that is not a plain relative name is
+    `guard`: closed."""
     if not isinstance(path, str) or not path or path.startswith("/") or "\0" in path:
         return "guard"
     if path in own:
@@ -3228,16 +3257,28 @@ def fix_scope_word(path, own=()):
     parts = path.split("/")
     base = parts[-1]
     if any(seg in ("tests", "test") for seg in parts[:-1]) or _FIX_TEST_BASE.fullmatch(base):
-        return "test"
-    if "workflows" in parts[:-1]:
-        return "workflow"
-    if _FIX_RULES_BASE.fullmatch(base) or base == "autonomy.yaml":
-        return "rules"
-    if _FIX_BUDGET_BASE.fullmatch(base):
-        return "budget"
-    if gp.is_protected(path) or any(path == n or path.startswith(n.rstrip("/") + "/") for n in watched.NAMES):
-        return "guard"
-    return None
+        word = "test"
+    elif "workflows" in parts[:-1]:
+        word = "workflow"
+    elif _FIX_RULES_BASE.fullmatch(base) or base == "autonomy.yaml":
+        word = "rules"
+    elif _FIX_BUDGET_BASE.fullmatch(base):
+        word = "budget"
+    elif gp.is_protected(path) or any(path == n or path.startswith(n.rstrip("/") + "/") for n in watched.NAMES):
+        word = "guard"
+    else:
+        return None
+    if word == "test":
+        names, folders = _planned_names(planned)
+        if path in names:
+            return None
+        try:
+            norm = gp._scope_norm(path)
+        except (AttributeError, TypeError, ValueError):
+            norm = None
+        if norm is not None and (norm in names or any(norm.startswith(d) for d in folders)):
+            return None
+    return word
 
 
 def fix_data(fix):
@@ -3600,7 +3641,7 @@ class _FixRun(_Run):
             return super().scope_check()
         if git.count_ahead(root, path, self.base) >= 1:
             changed = git.changed(root, path, self.base)
-            closed = [(fix_scope_word(p, self.own), code, p) for code, p in changed]
+            closed = [(fix_scope_word(p, self.own, self.packet.files), code, p) for code, p in changed]
             added = []
             if self.tests_open() and any(word == "test" for word, _c, _p in closed):
                 edits = test_edits(git.fix_diff(root, path, self.base))
