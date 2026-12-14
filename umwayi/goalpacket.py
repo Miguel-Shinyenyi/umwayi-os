@@ -306,14 +306,16 @@ COVERED = "covered"  # the word of a plan that is no plan: the work is already i
 class PlanError(ValueError):
     """A plan or packet that is refused. `word` is a fixed word, `index` the packet number (1 based) or 0. For a
     context entry that was refused (W55b), `entry` is its place in the packet's context list (1 based) and `why` one
-    of CONTEXT_WHYS; otherwise 0 and None. Never the path text."""
+    of CONTEXT_WHYS; otherwise 0 and None. For a context over MAX_CONTEXT_BYTES, `total` is its size in bytes;
+    otherwise 0. Never the path text."""
 
-    def __init__(self, word, index=0, entry=0, why=None, protected=None):
+    def __init__(self, word, index=0, entry=0, why=None, protected=None, total=0):
         super().__init__(f"plan refused: {word}" + (f" (packet {index})" if index else ""))
         self.word = word
         self.index = index
         self.entry = entry
         self.why = why
+        self.total = total
         self.protected = protected  # for `protected`: the PROTECTED list entry that matched, never the plan's own text
 
 
@@ -526,7 +528,7 @@ def _guide_task(t, i, file_size, is_private):
                 raise PlanError("context", i, j, "missing")
             total += size
     if total > MAX_CONTEXT_BYTES:
-        raise PlanError("context", i)
+        raise PlanError("context", i, total=total)
     checks = t["checks"]
     if not isinstance(checks, list) or not 1 <= len(checks) <= MAX_CHECKS or not all(_text_ok(c) for c in checks):
         raise PlanError("checks", i)

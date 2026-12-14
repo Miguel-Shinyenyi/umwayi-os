@@ -3858,7 +3858,8 @@ class _PlanRun(_Run):
                 gs.refuse_plan(self.root, self.goal, agent, word, when=e.when(), now=e.now(), plan_spent_uu=res.spent_uu,
                                context=getattr(self, "refused_context", None),
                                protected=getattr(self, "refused_protected", None), ask=getattr(self, "refused_ask", None),
-                               kept=getattr(self, "packets", None) if word == "budget" else None)
+                               kept=getattr(self, "packets", None) if word == "budget" else None,
+                               size=getattr(self, "refused_size", None))
             if word != "readonly":  # W55a: a refused plan removes its worktree; a changed one stays as evidence
                 self.drop_plan_worktree()
             raise _Done(Outcome(2, "plan", "", word))
@@ -3925,6 +3926,9 @@ class _PlanRun(_Run):
         except gp.PlanError as err:
             if err.word == "context" and err.entry and err.why in gp.CONTEXT_WHYS:  # W55b: where and why, not the path
                 self.refused_context = {"task": err.index, "entry": err.entry, "why": err.why}
+            if err.word == "context" and err.total:  # over the size limit: the task and both sizes in KB, rounded up
+                self.refused_size = {"task": err.index, "total_kb": (err.total + 1023) // 1024,
+                                     "limit_kb": gp.MAX_CONTEXT_BYTES // 1024}
             if err.word == "protected" and err.protected:  # the protected list's own entry that matched, not the path
                 self.refused_protected = {"task": err.index, "entry": err.protected}
             return err.word

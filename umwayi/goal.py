@@ -1121,7 +1121,8 @@ def _private_note(ctx, c):
 
 
 def _refused_words(g, ctx=None):
-    """`unclear`, or for a refused context entry `context: task 1, entry 2, private` (W55b), or for a protected path
+    """`unclear`, or for a refused context entry `context: task 1, entry 2, private` (W55b), or for a context over the
+    size limit `context: task 2, 250 KB of context, limit 200 KB`, or for a protected path
     `protected: task 1, docs-parts/` (the protected list's own entry): never the plan's own path. With `ctx`, a `private`
     refusal in a root whose `umwayi.json` cannot be read says so. For `builder`, the last Ask me first of the guide run
     when it had one (G-0095): `builder: last Ask me first: action type tool_bash, command word git`. For `budget`, the
@@ -1139,6 +1140,9 @@ def _refused_words(g, ctx=None):
     c = g.get(gs.REFUSED_CONTEXT_KEY)
     if c:
         return f"{g['refused']}: {gs.refused_context_words(c)}{_private_note(ctx, c)}"
+    s = g.get(gs.REFUSED_SIZE_KEY)
+    if s:
+        return f"{g['refused']}: {gs.refused_size_words(s)}"
     p = g.get(gs.REFUSED_PROTECTED_KEY)
     return f"{g['refused']}: {gs.refused_protected_words(p)}" if p else g["refused"]
 
