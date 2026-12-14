@@ -3077,3 +3077,9 @@ Also, `umwayi/muse.py` still holds the reason word `hook_file_missing` and the f
 ### 428. Stale goals are ordered by their id as text
 
 `deploy/driver.py` sorts stale goal ids as text, so `G-10000` comes before `G-9999`. This matters only once goal numbers reach five digits and more than 20 goals are stale in one slice: the 20 that are stopped first are then not the lowest numbers. The rest are stopped in a later slice.
+
+### 430. A stopped goal cannot be started again, and the stale stop can report too few removed worktrees
+
+- No command clears the stop of a goal, and a stopped task has no next state. A wrong stale goal stop is undone only by a new goal with the same text, which costs a new planning run and a new approval.
+- `umwayi goal stop` itself removes the clean worktrees of the goal it stops. The driver's worktree step runs after it and counts only what it removes itself, so the owner's message can say 0 worktrees removed although some were. Read in the code; no test runs both together.
+- A line of `.umwayi/trouble.log` that cannot be written (the file is at its size cap, or cannot be opened) is lost without a word.
