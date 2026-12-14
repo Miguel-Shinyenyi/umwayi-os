@@ -88,6 +88,8 @@ STALE_NOT_CLOSED = "umwayi could not close the stale rows in the queue. The plan
 STARTED_REASON = "the guide of goal {goal} started, so its could not start row no longer holds"  # G-0130
 EARLIER_REASON = "the guide of goal {goal} started, so the {word} row of earlier goal {earlier} no longer holds"  # G-0146
 MOVED_REASON = "task {task} of goal {goal} is {state}, not needs owner, so its needs you row no longer holds"  # G-0146
+SETTLED_REASON = "task {task} of goal {goal} is {state}, so the conflict of its pull request is no longer to decide"
+SETTLED_STATES = ("merged", "stopped")  # a pull request of such a task is merged, or its task will not be published
 PLATFORM_OPTIONS = ("claude-code", "kiro")  # the platform table of W9.R15.6: these take a model and an effort
 
 TAGS = {"guide": "UMWAYI-PLAN", "tester": "UMWAYI-RESULT", "check": "UMWAYI-CHECK"}
@@ -3783,6 +3785,17 @@ class _PlanRun(_Run):
                     if state != "needs owner":
                         taskqueue.close(self.root, row.id, self.env.when(),
                                         reason=MOVED_REASON.format(goal=goal, task=task, state=state))
+            for row, goal, task in taskqueue.conflict_rows(self.root):
+                if kill.stopped(kill.state(self.root)):
+                    return
+                with self.locked():
+                    try:
+                        state = gs.read_task(self.root, goal, task)["state"]
+                    except (UmwayiError, OSError):
+                        continue  # a task that cannot be read keeps its row
+                    if state in SETTLED_STATES:
+                        taskqueue.close(self.root, row.id, self.env.when(),
+                                        reason=SETTLED_REASON.format(goal=goal, task=task, state=state))
         except (UmwayiError, OSError):
             self.say(STALE_NOT_CLOSED)
 

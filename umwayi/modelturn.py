@@ -141,15 +141,17 @@ def _exclude_path(workdir: str):
 
 
 def _exclude_notes(workdir: str) -> None:
-    """The notes file never shows in `git status` of a task's worktree: one line in the repository's info/exclude."""
+    """The notes file never shows in `git status` of a task's worktree: one line in the repository's info/exclude.
+    The line is only added at the end, as bytes: what was there is not decoded, not rewritten and keeps its line ends."""
     try:
         path = _exclude_path(workdir)
         if path is None or path.is_symlink():
             return
-        line = "/" + NOTES_FILE
-        text = path.read_text(encoding="utf-8") if path.is_file() else ""
-        if line not in text.splitlines():
+        line = ("/" + NOTES_FILE).encode("ascii")
+        data = path.read_bytes() if path.is_file() else b""
+        if line not in data.splitlines():
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text + ("" if text.endswith("\n") or not text else "\n") + line + "\n", encoding="utf-8")
+            with path.open("ab") as f:
+                f.write((b"" if data.endswith(b"\n") or not data else b"\n") + line + b"\n")
     except OSError:
         return
