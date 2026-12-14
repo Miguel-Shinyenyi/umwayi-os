@@ -3148,3 +3148,9 @@ clears the streak. In a root where git does not ignore the logbook file
 the logbook entry is left out, and only the printed lines and the
 trouble word remain. The trouble log itself is under the state folder,
 which a root is expected to ignore; nothing checks that.
+
+## End review
+
+### 437. The day the credits ended on the review page is only the last one recorded
+
+The Muse line of `deploy/review.py` names the day in `.umwayi/muse-no-credits`. That file is not removed when a new reading is written, so the page can name a past day after credits were added. It also holds one day only, and per docs/muse-start-design.md only a panel run is read for the words that say the credits ended. "No day of ended credits is recorded" therefore does not show that credits are left.
