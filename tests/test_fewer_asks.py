@@ -5,14 +5,19 @@ open for hours after its pull request was merged. Two tasks waited as `leftover`
 branch, where yes was the only answer that made sense. And each notice said only that something waited: the owner
 opened the log to find the line to type.
 
-Three parts: the notice (deploy/notify.py), the conflict row of a settled task (umwayi/taskqueue.py, the close in
-umwayi/goalrun.py), and the leftover wait the panel may answer (umwayi/panel.py, deploy/panelstep.py).
+Five parts: the notice (deploy/notify.py), the conflict row of a settled task (umwayi/taskqueue.py, the close in
+umwayi/goalrun.py), the leftover wait the panel may answer (umwayi/panel.py, deploy/panelstep.py), a job of the CI
+that was cut off, which the loop reruns once (umwayi/goalci.py), and a judge that gives no answer, whose stand-in is
+asked (deploy/shadow.py).
 """
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from deploy import notify, panelstep
+from deploy import notify, panelstep, shadow
+from tests.goal.test_goal_ci import PR, REPO, RUN, CiCase
+from tests.test_panel import SEED
+from tests.test_panelstep import Case as PanelCase
 from tests.test_stale_rows_of_earlier_goals import StaleRowsTests
 from umwayi import goalgit, panel, taskqueue
 
@@ -149,8 +154,115 @@ class LeftoverAnswerTests(unittest.TestCase):
         self.assertFalse(self.plain([("task-branch",)]))
 
 
+class CutOffJobTests(CiCase):
+    """A job of the CI that was cut off is rerun once by the loop, and is not left to the owner (pull request 414)."""
+
+    def cut_off(self, word="cancelled"):
+        self.github.jobs = [("plan", "success"), ("node", word), ("result", "failure")]
+
+    def test_a_cancelled_job_with_no_failed_shard_is_rerun_once(self):
+        self.cut_off()
+        self.look()
+        self.assertEqual(self.github.made("rerun"), [["run", "rerun", str(RUN), "--failed", "--repo", REPO]])
+        self.assertTrue(any("was cut off (cancelled or timed out)" in line for line in self.said), self.said)
+        self.look()
+        self.look(held=set())  # a restarted loop remembers nothing in memory
+        self.assertEqual(len(self.github.made("rerun")), 1)
+        self.assertEqual(self.children.started(), 0, "no fix try: nothing of the work failed")
+
+    def test_a_timed_out_job_is_rerun_too(self):
+        self.cut_off("timed_out")
+        self.look()
+        self.assertEqual(len(self.github.made("rerun")), 1)
+
+    def test_a_job_that_is_cut_off_again_after_the_rerun_is_for_the_owner(self):
+        self.cut_off()
+        self.look()
+        self.github.run = dict(self.github.run, attempt=2)
+        self.look()
+        self.assertEqual(len(self.github.made("rerun")), 1)
+        self.assertTrue(any("failed outside the test shards" in line for line in self.said), self.said)
+        self.assertEqual(self.children.started(), 0)
+
+    def test_a_job_outside_the_shards_that_failed_is_still_for_the_owner(self):
+        self.github.jobs = [("node", "failure"), ("result", "failure")]
+        self.look()
+        self.assertEqual(self.github.made("rerun"), [])
+        self.assertTrue(any("failed outside the test shards" in line for line in self.said), self.said)
+
+    def test_a_failed_shard_is_named_as_before(self):
+        self.look()
+        self.assertTrue(any(f"a shard of pull request #{PR} failed. Its failed jobs are rerun once." in line
+                            for line in self.said), self.said)
+
+
+class StandInTests(PanelCase):
+    """A judge that gives no answer has a stand-in of its own helper, asked once (pull requests 410 and 412)."""
+
+    PANEL = ["claude-guide", "claude-test", "muse-one", "muse-two"]
+    HEAD = "c" * 40
+
+    def setUp(self):
+        super().setUp()
+        self.silent = set()
+        self.votes = shadow.votes_path(self.shadow)
+        for patcher in (mock.patch.object(shadow, "panel_problem", lambda root, names: None),
+                        mock.patch.object(shadow, "writers_of", lambda root, names: ())):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_judge(self, root, agent, prompt):
+        if agent in self.silent:
+            self.asked.append(agent)
+            return ""
+        return self.judge(root, agent, prompt)
+
+    def vote(self, builder="claude-build"):
+        return shadow.vote_at(self.root, 7, builder, self.PANEL, "+ one line\n", self.HEAD, self.votes, self.run_judge,
+                              SEED)
+
+    def muse_judge(self):
+        roles = shadow.judges_for("claude-build", self.PANEL, SEED, "pr 7", root=self.root)
+        return next(j for j in roles.judges if j.startswith("muse"))
+
+    def test_the_stand_in_of_a_silent_judge_is_asked_and_the_vote_counts(self):
+        silent = self.muse_judge()
+        other = "muse-two" if silent == "muse-one" else "muse-one"
+        self.silent = {silent}
+        roles, first, second, _round, _seed, kept = self.vote()
+        self.assertFalse(kept)
+        self.assertIn(other, roles.judges)
+        self.assertNotIn(silent, roles.judges)
+        self.assertTrue(isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict))
+        self.assertEqual(shadow.kept_says(self.votes, 7, self.HEAD), panel.MERGE, "the kept vote names who answered")
+        self.assertEqual(self.asked.count(other), 1)
+
+    def test_with_every_agent_of_that_helper_silent_the_vote_is_as_it_was(self):
+        self.silent = {"muse-one", "muse-two"}
+        _roles, first, second, _round, _seed, _kept = self.vote()
+        self.assertEqual([isinstance(v, panel.Verdict) for v in (first, second)].count(False), 1)
+        self.assertEqual(self.asked.count("muse-one") + self.asked.count("muse-two"), 2, "the stand-in was asked once")
+
+    def test_two_judges_that_answer_ask_no_stand_in(self):
+        self.vote()
+        self.assertEqual(len(self.asked), 2)
+
+    def test_two_silent_judges_ask_no_stand_in(self):
+        self.silent = set(self.PANEL)
+        self.vote()
+        self.assertEqual(len(self.asked), 2, "no helper answers, as when the day's budget is spent")
+
+    def test_the_stand_in_is_never_the_author_the_other_judge_or_an_agent_that_writes(self):
+        roles = panel.Roles("muse-two", ("claude-guide", "muse-one"), True)
+        self.assertIsNone(shadow.stand_in(self.root, "muse-two", self.PANEL, roles, "muse-one"), "only the author is left")
+        self.assertEqual(shadow.stand_in(self.root, "muse-two", self.PANEL, roles, "claude-guide"), "claude-test")
+        with mock.patch.object(shadow, "writers_of", lambda root, names: ("claude-test",)):
+            self.assertIsNone(shadow.stand_in(self.root, "muse-two", self.PANEL, roles, "claude-guide"))
+        self.assertIsNone(shadow.stand_in(self.root, "muse-two", self.PANEL, roles, "not-on-the-panel"))
+
+
 # the base class is imported for its helpers; its own tests run in their own file
-del StaleRowsTests
+del StaleRowsTests, CiCase, PanelCase
 
 if __name__ == "__main__":
     unittest.main()

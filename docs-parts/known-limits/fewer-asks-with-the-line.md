@@ -9,4 +9,6 @@ number: 433
 - The panel answers a `leftover` wait only once for a task, only with nothing but the task's own branch in the way, and only with the owner's Yes rule for `panel_answer` and two judges that agree. Every other reason is as before.
 - A conflict row is closed when a guide next starts, not at the moment its pull request merges. Until then it is still listed.
 - Decision rows of other kinds (a platform that asks first, a start that failed for a cause that does not pass) are not closed by this.
-- None of this ran with a real helper or a real ntfy server.
+- A job of the CI that was cut off (cancelled or timed out) is rerun once. Cut off again, or a job outside the test shards that failed, is still for the owner. A whole run that GitHub marks cancelled is not looked at.
+- The stand-in of a silent judge is of the same helper. When that helper is down (not signed in, out of budget), the stand-in is silent too and the head waits a day, as before. Asking it costs one more run of the judge that did answer.
+- None of this ran with a real helper, a real ntfy server or the real GitHub.
