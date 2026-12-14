@@ -291,12 +291,21 @@ def merge_problem(ci_green, mergeable, checks_passed, chain_whole, roles: Roles 
 def ask_merge(root, goal: str, task: str, number: int, cls: str, when: str) -> tuple:
     """Ask the rules gate about `goal_merge` for one pull request and class, with one logbook entry. (answer, logged).
     Only an exact Yes with its entry written is a Yes; with no Yes rule of the owner the answer is Ask me first."""
+    return ask_merge_full(root, goal, task, number, cls, when)[:2]
+
+
+def ask_merge_full(root, goal: str, task: str, number: int, cls: str, when: str) -> tuple:
+    """The merge ask with its reason: (answer, logged, reason). The entry is dated with the one clock
+    `rules.logbook_today` (the latest of the date given and the newest date in the logbook), so a UTC date behind
+    the local date can never refuse its own entry. Seen live on 2026-12-15: pull request 431 had two accepts and
+    every check green, and the panel printed `gate_asks`, because the entry went backwards."""
     if cls not in CLASSES or not isinstance(number, int) or isinstance(number, bool) or number < 1:
         raise PanelError("goal_merge needs a pull request number and a class")
     action = {"type": "goal_merge", "goal": goal, "task": task, "pr": number, "class": cls}
     root = Path(root)
-    decision, logged = rules.check_and_log(json.dumps(action), root / "rules.yaml", root, when, kill_state=kill.state(root))
-    return decision.answer, logged
+    decision, logged = rules.check_and_log(json.dumps(action), root / "rules.yaml", root,
+                                           rules.logbook_today(root, when), kill_state=kill.state(root))
+    return decision.answer, logged, decision.reason
 
 
 def panel_result(paths, first, second, round_n, conditions: dict, roles: Roles | None, actions=()) -> tuple:

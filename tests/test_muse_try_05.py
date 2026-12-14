@@ -9,21 +9,31 @@ still names `fix_cap`, so the count and the status line stay as they were.
 
 import json
 import types
+import dataclasses
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
+from deploy import driver, maingoal, panelstep, rootstate, shadow
+from tests import test_deploy_driver as dd
+from tests import test_deploy_maingoal as mg_t
+from tests import test_panelstep as ps_t
 from tests.goal import runsupport as rs
 from tests.goal import test_goal_loop_repair as repair
 from tests.goal.test_blocked import DELETE, RULES, SHELL
 from tests.goal.test_fix_try_runner import fix_builder
 from tests.goal.test_goal_fix_run_cmd import RunCmdCase
 from tests.test_goalpublish_tests import Publish
-from umwayi import goalloop, goallog
+from tests.test_panel import NAMES, SEED
+from umwayi import goalloop, goallog, logbook, panel, rules
 from umwayi import goalfix as gf
 from umwayi import goalpacket as gp
 from umwayi import goalrun as gr
 from umwayi import goalstate as gs
 from umwayi import scope
+from umwayi.errors import UmwayiError
 
 T1 = "T-01"
 AT = "2026-12-14T00:00:00Z"
@@ -634,6 +644,145 @@ class Step2HistoryTests(RunCmdCase):
         out, prompt = self.prompt_of_try(goal, [{"steps": [{"hook": DELETE, "exit_if_blocked": 2}], "spend": 1}])
         self.assertIn("- Try 1 failed (tool_blocked_by_rule). Blocked: rule kiro-no-delete gave No for action type "
                       "tool_delete_file. That call is refused: do not make it again.", prompt)
+class Step11ClockTests(unittest.TestCase):
+    """Step 11 (2026-12-15): one clock for every logbook date the driver, the panel and the shadow step write.
+
+    Between local and UTC midnight the driver dated by UTC while the goal commands dated by local time, so the
+    panel merge ask refused its own entry. Every such date now goes through `rules.logbook_today`: the latest of
+    the date given and the newest date in the logbook.
+    """
+
+    def test_the_given_day_wins_when_the_logbook_is_older_or_empty(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            logbook.append(root, logbook.Entry("2026-12-13", "test", "planted", "planted", "nothing"))
+            self.assertEqual(shadow.log_today(root, "2026-12-14"), "2026-12-14")
+            self.assertEqual(shadow.log_today(Path(d) / "missing", "2026-12-14"), "2026-12-14")
+
+    def test_the_newest_logbook_day_wins_over_an_older_given_day(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            logbook.append(root, logbook.Entry("2026-12-15", "test", "planted", "planted", "nothing"))
+            self.assertEqual(shadow.log_today(root, "2026-12-14"), "2026-12-15")
+
+    def test_no_date_and_no_logbook_gives_the_system_day(self):
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(rules, "system_today", return_value="2026-12-15"):
+            self.assertEqual(shadow.log_today(Path(d) / "missing", None), "2026-12-15")
+
+
+class Step11MergeTests(ps_t.Case):
+    """The panel merge step between local and UTC midnight: it merges, and says plainly when the gate entry fails."""
+
+    def plant(self, day):
+        logbook.append(self.root, logbook.Entry(day, "test", "planted before midnight", "planted", "nothing"))
+
+    def gate_entries(self):
+        return [e for e in logbook.read_checked(self.root) if "goal_merge" in e.added]
+
+    def test_a_utc_merge_ask_behind_the_local_day_still_merges(self):
+        self.plant("2026-12-15")
+        self.ready()
+        self.assertEqual(self.merge(when="2026-12-14"), ("merged", "agree"))
+        dates = {e.date for e in logbook.read_checked(self.root)}
+        self.assertEqual(dates, {"2026-12-15"})
+        self.assertEqual([e.date for e in self.gate_entries()], ["2026-12-15"])
+
+    def test_a_utc_merge_ask_ahead_of_the_local_day_uses_the_later_day(self):
+        self.ready()
+        self.assertEqual(self.merge(when="2026-12-15"), ("merged", "agree"))
+        self.assertEqual([e.date for e in self.gate_entries()], ["2026-12-15"])
+
+    def test_a_gate_entry_that_cannot_be_written_is_said_plainly(self):
+        self.ready()
+        with mock.patch.object(rules.logbook, "append", side_effect=UmwayiError("logbook: locked")):
+            result = self.merge()
+        self.assertEqual(result, ("not_merged", panelstep.GATE_NOT_LOGGED))
+        self.assertTrue(any("the logbook entry of the merge ask could not be written" in line for line in self.said),
+                        self.said)
+
+    def test_a_draw_behind_the_local_day_dates_its_entry_with_the_local_day(self):
+        self.plant("2026-12-15")
+        roles = panelstep.draw(self.root, "G-0001", "T-01", NAMES, SEED, when="2026-12-14", out=self.said.append)
+        self.assertEqual(roles, panel.draw(SEED, NAMES, "G-0001 T-01"))
+        entries = [e for e in logbook.read_checked(self.root) if e.source == panel.SOURCE]
+        self.assertEqual([e.date for e in entries], ["2026-12-15"])
+
+
+class Step11DriverRetryTests(dd.Case):
+    """The driver after an unwritten gate entry: the pull request is looked at again on the next pass."""
+
+    def setUp(self):
+        super().setUp()
+        table = {"a": "claude-code", "b": "muse", "c": "opencode"}
+        p = mock.patch.object(shadow, "platforms_of", lambda root, names: [table.get(n) for n in names])
+        p.start()
+        self.addCleanup(p.stop)
+        self.home.mkdir(parents=True, exist_ok=True)
+
+    def panel_state(self):
+        return rootstate.RootState(False, 0, (), {("G-0001", "T-01"): "in review"}, (), {("G-0001", "T-01"): 7})
+
+    def go(self, d, merge):
+        from umwayi import goalstate as gs
+        with mock.patch.object(rootstate, "read", return_value=self.panel_state()), \
+                mock.patch.object(gs, "builder_of", return_value="b"):
+            return d.merge_judged(merge=merge)
+
+    def asked_file(self):
+        try:
+            return json.loads((self.home / driver.MERGE_ASKED).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def test_an_unwritten_gate_entry_is_asked_again_and_a_refusal_is_not(self):
+        project = dataclasses.replace(dd.PROJECT, panel=("a", "b", "c"), panel_merges=True)
+        with open(self.home / driver.SHADOW_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(panel.shadow_row(7, "docs", "merge", True)) + "\n")
+        d = self.driver(project)
+        calls = []
+
+        def unlogged(root, number, *a, **kw):
+            calls.append(number)
+            return panelstep.REFUSED, panelstep.GATE_NOT_LOGGED
+
+        self.assertEqual(self.go(d, unlogged), 1)
+        self.assertEqual(self.go(d, unlogged), 1)
+        self.assertEqual(calls, [7, 7])
+        self.assertNotIn("7", self.asked_file())
+
+        def refused(root, number, *a, **kw):
+            calls.append(number)
+            return panelstep.REFUSED, "gate_asks"
+
+        self.assertEqual(self.go(d, refused), 1)
+        self.assertEqual(self.go(d, refused), 0)
+        self.assertEqual(calls, [7, 7, 7])
+        self.assertEqual(self.asked_file().get("7"), "h1")
+
+    def test_a_slice_start_entry_behind_the_local_day_uses_the_local_day(self):
+        env = {"UMWAYI_HELPER_VERSIONS": "claude 2.1.346", "UMWAYI_HELPER_PIN": "2.1.346"}
+        d = self.driver(environ=env)
+        (self.home / "root").mkdir(parents=True, exist_ok=True)
+        logbook.append(self.home / "root", logbook.Entry("2026-12-15", "test", "planted", "planted", "nothing"))
+        self.assertTrue(d.log_helpers())
+        entries = logbook.read_checked(self.home / "root")
+        self.assertEqual([e.date for e in entries], ["2026-12-15", "2026-12-15"])
+
+
+class Step11MaingoalTests(unittest.TestCase):
+    """The main goal ask between local and UTC midnight dates its entry with the one clock."""
+
+    def test_an_ask_behind_the_local_day_dates_its_entry_with_the_local_day(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t) / "root"
+            root.mkdir()
+            (root / maingoal.FILE).write_text(mg_t.GOAL, encoding="utf-8")
+            logbook.append(root, logbook.Entry("2026-12-15", "test", "planted", "planted", "nothing"))
+            run = mg_t.guide({"there": True, "left": []})
+            self.assertTrue(maingoal.ask(root, "g", "2026-12-14", run=run, out=lambda s: None).there)
+            entries = logbook.read_checked(root)
+            self.assertEqual([e.date for e in entries], ["2026-12-15", "2026-12-15"])
 
 
 if __name__ == "__main__":

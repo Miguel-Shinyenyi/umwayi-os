@@ -212,7 +212,7 @@ class Driver:
             if self.git(str(self.root), "check-ignore", "--quiet", logbook.LOGBOOK_NAME).returncode != 0:
                 return count
             logbook.append(self.root, logbook.Entry(
-                self.today(), "umwayi deploy",
+                shadow.log_today(self.root, self.today()), "umwayi deploy",
                 f"Root behind of project {self.p.id}: the root was not fast forwarded twice in a row ({why})",
                 "the root care step left the root as it was, so the loop builds on an old main",
                 "Nothing else was changed by this entry."))
@@ -355,7 +355,8 @@ class Driver:
                 stopped.append(goal)
                 try:
                     logbook.append(self.root, logbook.Entry(
-                        self.today(), "umwayi deploy", f"Old plan stop of project {self.p.id}: goal {goal} was stopped",
+                        shadow.log_today(self.root, self.today()), "umwayi deploy",
+                        f"Old plan stop of project {self.p.id}: goal {goal} was stopped",
                         "its plan still waited for approval and a goal with a higher number was approved since; "
                         "it was stopped with umwayi goal stop",
                         "Nothing else was changed by this entry."))
@@ -412,7 +413,8 @@ class Driver:
             stopped.append(goal)
             try:
                 logbook.append(self.root, logbook.Entry(
-                    self.today(), "umwayi deploy", f"Stale goal stop of project {self.p.id}: goal {goal} was stopped",
+                    shadow.log_today(self.root, self.today()), "umwayi deploy",
+                    f"Stale goal stop of project {self.p.id}: goal {goal} was stopped",
                     f"the goal had a stopped or failed task and no logbook event for {STALE_DAYS} days; "
                     "it was stopped with umwayi goal stop",
                     "Nothing else was changed by this entry."))
@@ -898,7 +900,7 @@ class Driver:
                     self.out(f"Project {self.p.id}: {line}")
                 try:
                     logbook.append(self.root, logbook.Entry(
-                        self.today(), "umwayi deploy",
+                        shadow.log_today(self.root, self.today()), "umwayi deploy",
                         f"Story video of project {self.p.id}: pull request {number}, 0 units (local render, free), "
                         + ("handed over" if clip else "not handed over"),
                         "the video line of units.yaml is on and the estimate of 0 UU is within its caps; the words on screen were scanned and the file was measured "
@@ -922,7 +924,7 @@ class Driver:
         pin = pin if _PLAIN.fullmatch(pin) else "unreadable"
         try:
             from umwayi import logbook
-            logbook.append(self.root, logbook.Entry(self.today(), "umwayi deploy",
+            logbook.append(self.root, logbook.Entry(shadow.log_today(self.root, self.today()), "umwayi deploy",
                                                     f"Slice start of project {self.p.id}: helper versions: {versions}; pin: {pin}",
                                                     "the container read each helper's version flag before the slice",
                                                     "Nothing was started by this entry."))
@@ -1021,7 +1023,8 @@ class Driver:
         self.out(f"Project {self.p.id}: the panel refused the plan of goal {goal}, so the goal was stopped. Its queue row stays open.")
         try:
             logbook.append(self.root, logbook.Entry(
-                self.today(), "umwayi deploy", f"Refused plan stop of project {self.p.id}: goal {goal} was stopped",
+                shadow.log_today(self.root, self.today()), "umwayi deploy",
+                f"Refused plan stop of project {self.p.id}: goal {goal} was stopped",
                 "both judges of the panel refused its plan; it was stopped with umwayi goal stop",
                 "Nothing else was changed by this entry."))
         except Exception:  # noqa: BLE001
@@ -1243,7 +1246,8 @@ class Driver:
                 elif word == panelstep.MERGED:
                     asked.pop(str(number), None)
                     asked.pop(f"{number}:why", None)
-                elif head is not None:
+                elif head is not None and why != panelstep.GATE_NOT_LOGGED:
+                    # an entry the gate could not write is no refusal: the pull request is looked at again
                     asked[str(number)] = head
                     asked[f"{number}:why"] = why if isinstance(why, str) else ""
                 self._write_json(MERGE_WAITS, waits)

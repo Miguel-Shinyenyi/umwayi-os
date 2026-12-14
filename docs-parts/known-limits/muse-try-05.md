@@ -50,3 +50,11 @@ Follow-up (2026-12-15): what the true test file sentence does not cover
 - The open case after `tests_missing` is unchanged. It still allows only added test lines and still closes workflows, rules, budget and guard files.
 - The merge fix prompt still says nothing about test files. A conflicted test file stays refused there, since it has no plan scope.
 - No real helper ran to prove a builder follows the new sentence. The new tests read the rendered prompt and the scope gate only.
+
+Step 11 (2026-12-15): what the one clock for logbook dates does not cover
+
+- The clock is the latest of the date given and the newest logbook date, without the system date that `election_clock` adds. A stale date given on a root whose logbook is older stays stale, so older fixed-date tests keep passing; every caller in production passes a live date, where the two agree.
+- A UTC date ahead of the local date still dates the entry ahead. A later writer that dates by the local day then fails, as before; only goal commands write that way, and they are outside this step.
+- The vote file day, the day budgets, the state reads, the credit notes, the proof rows and the trouble log keep their own UTC dates. Only logbook entries and gate asks go through the one clock.
+- The plain message on an unwritten gate entry carries the reason the rules gave, not the lock or disk error itself. A No whose entry cannot be written is still no merge, and it is looked at again like a Yes.
+- No real helper ran. A planted logbook entry stood in for the local date, and a locked logbook stood in for the failed write.
