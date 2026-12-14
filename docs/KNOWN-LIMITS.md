@@ -2490,7 +2490,7 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 - A plan worktree has no branch. It is removed when `git status` shows nothing, so a commit made inside it is left with no name. `goal stop` and the reclaim at the cap do the same.
 - Files that git ignores are deleted with the folder.
 
-### 426. What recording a merged task that needs the owner does not cover
+### 427. What recording a merged task that needs the owner does not cover
 
 - Only a task in `needs owner` takes the new move. A task that is `failed` or `stopped` whose pull request is merged stays as it is.
 - The commit must be named and be on the local main. The command does not ask GitHub whether it is the merge of the task's own pull request; the driver does that read before it calls the command.
@@ -3016,6 +3016,14 @@ touch nothing on GitHub then.
 - A `merge-asked.json` entry written before this change has no word, so it stands until the head moves.
 - A pull request whose task is not `in review` (it needs the owner, or it failed) is still not looked at by the merge step, whatever its checks say.
 - None of this ran with a real helper.
+
+### 426. What passing over a rate limited preview deploy does not cover
+
+- The rule reads the link GitHub gives for the status, because GitHub's list holds no text for it. If the host changes that link, the status counts as red again and the panel merges nothing until the rule is changed.
+- Only the merge condition of the panel reads it. The `gh pr checks` command and the pull request page still show the status as failed.
+- While the limit lasts no preview is built, so a change that breaks the preview build is not seen by this check that day. The `node` job of CI still builds and tests the pages.
+- One host and one context are named. A second preview host needs a second rule.
+- It does not make the host build less often. Each push still asks for a preview.
 
 ## Goal loop conflict fix try (G-0127)
 

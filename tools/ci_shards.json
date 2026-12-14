@@ -1272,6 +1272,10 @@
    "seconds": 0.5,
    "shard": 5
   },
+  "tests/test_rate_limited_preview.py": {
+   "seconds": 19.5,
+   "shard": 4
+  },
   "tests/test_reopen.py": {
    "seconds": 18.8,
    "shard": 3
