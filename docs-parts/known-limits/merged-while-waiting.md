@@ -1,6 +1,6 @@
 section: Goal orchestration
 title: What recording a merged task that needs the owner does not cover
-number: 425
+number: 426
 
 - Only a task in `needs owner` takes the new move. A task that is `failed` or `stopped` whose pull request is merged stays as it is.
 - The commit must be named and be on the local main. The command does not ask GitHub whether it is the merge of the task's own pull request; the driver does that read before it calls the command.
