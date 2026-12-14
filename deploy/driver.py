@@ -444,7 +444,8 @@ class Driver:
         recent = []  # when the loops were started again in this slice (RESTART_WINDOW_S)
         watch = {}  # the watchdog's memory: the last mark and when it was first seen (`stuck`)
         try:
-            while any(k[0].poll() is None for k in kids):
+            going = True  # False only when the restart look below saw every loop ended and started none again
+            while going:
                 self.sleep(1)
                 tick += 1
                 # Every build loop ended: the plan lane is asked to end after the work in hand, and so the slice ends. Not in
@@ -497,18 +498,25 @@ class Driver:
                     for proc, _tail, _reader in kids:
                         self._end(proc)
                     break
+                going = False
                 for i, (proc, tail, reader) in enumerate(kids):  # a loop that asked to be started again
-                    if why is None and proc.poll() == 3 and any(RESTART_MARK in line for line in tail):
+                    code = proc.poll()
+                    if code is None:
+                        going = True
+                    elif why is None and code == 3:
+                        reader.join(5)  # the process can be seen ended before its last line was read
+                        if not any(RESTART_MARK in line for line in tail):
+                            continue
                         now = self.mono()
                         recent[:] = [t for t in recent if now - t < RESTART_WINDOW_S]
                         if len(recent) >= MAX_RESTARTS:
                             continue  # too many in the last hour: a later look, after the window moved on, starts it
-                        reader.join(5)
                         restarts += 1
                         recent.append(now)
                         self.out(f"Project {self.p.id}: main moved. The loop is started again ({len(recent)} of "
                                  f"{MAX_RESTARTS} in the last hour).")
                         kids[i] = self._start(envs[i])
+                        going = True
         finally:
             for proc, _tail, reader in kids:
                 if proc.poll() is None:
