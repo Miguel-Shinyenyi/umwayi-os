@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-14 | 426 | Log each OpenCode model switch to the logbook with run id and model names | python3 -m unittest tests.agents.test_opencode_models.TheSwitchLogTests |
 | 2026-12-14 | 425 | only the newest run of each required check counts for the panel, the merge tool solves a conflict on the number line of a known limits part, and the loop takes a push from outside to a task's pull request | `tests/test_muse_try_01.py` (14). |
 | 2026-12-14 | 424 | the end review page prints one Muse credits line: age of the reading, weekly notice due or not, day the credits ended | python3 -B -m unittest tests.test_deploy_review, 11 tests, all pass |
 | 2026-12-14 | 423 | Show green CI alone merges nothing | python3 -m unittest tests.test_panelstep |
