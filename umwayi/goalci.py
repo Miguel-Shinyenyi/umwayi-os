@@ -149,6 +149,22 @@ def read_runs(gh, repo, sha):
     return sorted(newest.values(), key=lambda r: -r["databaseId"])
 
 
+CUT_OFF = ("cancelled", "timed_out")
+
+
+def cut_off_jobs(gh, repo, run):
+    """The ids of the jobs of one run that were cut off (cancelled or timed out), of any name, or None when the answer
+    cannot be read. Seen live on 2026-12-14 (pull request 414): the `node` job was cancelled after 15 minutes, `result`
+    went red because of it, no test had failed, and a rerun passed. The step called it a failure outside the test
+    shards and left it to the owner."""
+    d = _json(jobs_argv(gh, repo, run))
+    jobs = d.get("jobs") if isinstance(d, dict) else None
+    if not isinstance(jobs, list) or not all(isinstance(j, dict) and isinstance(j.get("name"), str)
+                                             and _id(j.get("databaseId")) for j in jobs):
+        return None
+    return [j["databaseId"] for j in jobs if j.get("conclusion") in CUT_OFF]
+
+
 def failed_shards(gh, repo, run):
     """The ids of the failed test shard jobs of one run, or None when the answer cannot be read."""
     d = _json(jobs_argv(gh, repo, run))
@@ -440,6 +456,12 @@ def _step(ctx, say, held, repair_s, said, at):
             run = r
             break
     if run is None:
+        if rerun is None:  # a job that was cut off is not a failure of the work: its run is rerun once, as a shard's is
+            for r in failed:
+                if cut_off_jobs(gh, repo, r["databaseId"]):
+                    _rerun(ctx, say, held, said, gh, repo, goal, task, number, branch, head, r,
+                           what="a job of pull request #{number} was cut off (cancelled or timed out) and no shard")
+                    return False
         why("ci_outside", f"CI: pull request #{number} failed outside the test shards. That is for you; nothing is rerun.")
         return False
     if rerun is None:
@@ -501,7 +523,7 @@ def _publish_fix(ctx, say, held, said, repo, goal, task, number, branch, head, t
     return True
 
 
-def _rerun(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run):
+def _rerun(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run, what="a shard of pull request #{number}"):
     key = ("rerun", goal, task, head)
     if key in held:
         return  # the line with the cause was said when the key was added
@@ -509,7 +531,7 @@ def _rerun(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run
                                 kill_state=kill.state(ctx.root))
     if answer != "yes":
         held.add(key)
-        say(f"CI: a shard of pull request #{number} failed, but the goal_publish rule did not say Yes ({answer}), so "
+        say(f"CI: {what.format(number=number)} failed, but the goal_publish rule did not say Yes ({answer}), so "
             "nothing was rerun.")
         return
     if not _log(ctx, goal, task, "CI rerun attempt starts", f"Runs to rerun: 1, pull request {number}."):
@@ -524,7 +546,7 @@ def _rerun(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run
     finally:
         _log(ctx, goal, task, "CI rerun attempt ended", f"Reruns asked for: {ran}. Accepted: {done}.")
     if done:
-        say(f"CI: a shard of pull request #{number} failed. Its failed jobs are rerun once.")
+        say(f"CI: {what.format(number=number)} failed. Its failed jobs are rerun once.")
     else:
         say(f"CI: the rerun of pull request #{number} was not accepted. It is not tried again; rerun it yourself.")
 
