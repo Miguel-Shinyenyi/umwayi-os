@@ -39,6 +39,7 @@ _CODE_SPAN = re.compile(r"`+[^`]*`+")
 
 
 TESTING_MD_MAX_LINES = 290  # G3: a margin under the doc line cap, so no pull request meets the cap at the last line
+GOALS_MD_MAX_LINES = 580  # Q-0423: docs/goals.md met the cap on 2026-12-13 and stopped two tasks; move a section out before this
 
 
 def margin_problem(name: str, text: str, margin: int = TESTING_MD_MAX_LINES):
@@ -194,6 +195,12 @@ class RepoDocsTests(unittest.TestCase):
 class TestingMdMarginTests(unittest.TestCase):
     def test_docs_testing_md_keeps_a_margin_under_the_cap(self):
         self.assertIsNone(margin_problem("docs/testing.md", (REPO / "docs" / "testing.md").read_text(encoding="utf-8")))
+
+    def test_docs_goals_md_keeps_a_margin_under_the_cap(self):
+        """Q-0423: the page was at 599 of fewer than 600 lines, so a task that added one line failed or conflicted."""
+        self.assertLess(GOALS_MD_MAX_LINES, DOC_MAX_LINES)
+        self.assertIsNone(margin_problem("docs/goals.md", (REPO / "docs" / "goals.md").read_text(encoding="utf-8"),
+                                         GOALS_MD_MAX_LINES))
 
     def test_planted_fault_a_page_over_the_margin_fails(self):
         self.assertIsNone(margin_problem("x.md", "\n".join(["line"] * TESTING_MD_MAX_LINES)))

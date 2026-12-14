@@ -58,7 +58,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from umwayi import agents, budget, fsutil, goalbudget, goaldocs, goalfix as gf, goalgit as gg, goallog, goalpacket as gp
-from umwayi import goalstate as gs, goalwatch as gw, goalwhy
+from umwayi import goalstate as gs, goalwatch as gw, goalwhy, goalworktree
 from umwayi import enforce, kill, logbook, rules, runlock, taskqueue, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
@@ -732,6 +732,7 @@ def repo_map(folder):
     return lines
 
 
+RULED = "ruled"  # Q-0399: a plan refused because a task lists a file the rules refuse every builder to write
 # What the guide is told about the last plan made for the same text: fixed sentences for fixed words, never a helper's text.
 REFUSAL_HINTS = {
     gp.NO_CONTEXT: "a task changed code and named no file to read first: name in the context the existing files the builder must read",
@@ -741,6 +742,7 @@ REFUSAL_HINTS = {
     "context": "a context file did not exist, was private, or the context was too large: name only small files that exist",
     "files": "a files entry was not a plain path of the repo",
     "protected": "a task listed a file that only the owner changes",
+    RULED: "a task listed a file in a folder that the owner's rules refuse every builder to write (the tools folder is one): leave that file out, or plan the work without it",
     "goal": "a task goal was not one sentence of the allowed length",
     "checks": "a check was not one sentence of the allowed length, or a task had none or too many",
     "size": "a task size was outside 15 to 90 minutes",
@@ -2532,6 +2534,45 @@ class _Run:
                     recommendation=f"A guard file changed during the {role} run: {shown}. Look at it and at the logbook; "
                                    "nothing was undone. Answer when you have checked it.")
 
+    def refused_files(self):
+        """Q-0400: [(n, rule id)] of the task's files that the rules refuse this builder to write, or []."""
+        from umwayi import goalrefuse
+        try:  # read only, and never the place that ends a task: a broken agents file is found by the start steps, in their order
+            platform = agents.find(agents.load(self.root), self.agent_of("builder")).platform
+            return goalrefuse.refused(self.root, self.worktree, self.packet.files, platform, self.env.when()), platform
+        except (UmwayiError, OSError, AttributeError, KeyError, TypeError, ValueError):
+            return [], None
+
+    def refused_before_build(self):
+        """Q-0400 and Q-0401: the rules refuse this builder a file of the task, so no builder starts, the first time or
+        in a fix try: the same refusal would repeat. The task waits for the owner with the fixed words of the rule,
+        as a builder that was blocked does (W56). Nothing is spent."""
+        from umwayi import goalrefuse
+        found, platform = self.refused_files()
+        if not found:
+            return
+        n, rule = found[0]
+        b = goalrefuse.block_words(rule, platform)
+        self.say(f"Goal {self.goal} task {self.task}: rule {rule} refuses the builder file {n} of the task, so no builder "
+                 "starts. It waits for you.")
+        self.finish(BLOCKED_CAUSE, facts=[gs.blocked_fact(b)], blocked=b,
+                    recommendation=f"Rule {rule} refuses the builder of goal {self.goal} task {self.task} a write of file {n} "
+                                   f"of its task, so the task cannot pass as planned and no builder was started. Make that "
+                                   f"change yourself, or answer no and plan the work without that file: umwayi goal answer "
+                                   f"{self.goal} {self.task} no. Answering this queue item starts nothing.")
+
+    def blocked_and_missing(self):
+        """Q-0400: the builder was refused a write and a file of the task that it had to make is not there. It made
+        other commits, so the old rule let the task go on to a tester that could only fail it."""
+        from umwayi import goalrefuse
+        b = self.blocked
+        if not b or b.get("answer") != "No" or b.get("type") not in goalrefuse.WRITE_TYPES:
+            return False
+        try:
+            return any(not os.path.lexists(os.path.join(str(self.worktree), f)) for f in self.packet.files)
+        except (OSError, TypeError, AttributeError):
+            return False
+
     def after_block(self, res):
         """W56: the rules gate said No or Ask me first to a call of the builder, and the builder then gave up (an exit
         that is not 0) or made no commit: the owner is needed (a Yes rule, or stop), not a failure of the work. A
@@ -2540,7 +2581,7 @@ class _Run:
         if b is None:
             return
         if res.code == 0:
-            if GIT.count_ahead(self.root, self.worktree, self.base) >= 1:
+            if GIT.count_ahead(self.root, self.worktree, self.base) >= 1 and not self.blocked_and_missing():
                 return
         elif cause_of_exit(res.code, res.reader.saw_timeout, res.reader.saw_budget) not in (
                 "agent_exit_2", "agent_exit_3", "agent_exit_nonzero"):
@@ -2560,6 +2601,7 @@ class _Run:
     def build(self):
         """The builder run, what its end means, and the scope check."""
         e = self.env
+        self.refused_before_build()
         nonce = e.nonce()
         prompt = builder_prompt(self.packet, self.goal, self.task, self.branch, e.when(), nonce,
                                 mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
@@ -3815,7 +3857,8 @@ class _PlanRun(_Run):
             with self.locked():
                 gs.refuse_plan(self.root, self.goal, agent, word, when=e.when(), now=e.now(), plan_spent_uu=res.spent_uu,
                                context=getattr(self, "refused_context", None),
-                               protected=getattr(self, "refused_protected", None), ask=getattr(self, "refused_ask", None))
+                               protected=getattr(self, "refused_protected", None), ask=getattr(self, "refused_ask", None),
+                               kept=getattr(self, "packets", None) if word == "budget" else None)
             if word != "readonly":  # W55a: a refused plan removes its worktree; a changed one stays as evidence
                 self.drop_plan_worktree()
             raise _Done(Outcome(2, "plan", "", word))
@@ -3829,6 +3872,22 @@ class _PlanRun(_Run):
                 self.events().append("worktree", {"action": "removed", "base": self.base[:8]})
         except (UmwayiError, ValueError):
             pass
+
+    def _kept_plan(self, res, nonce):
+        """The valid plan to keep when the run went over budget, or None. A plan that is missing, unreadable or
+        refused by any check is not kept: only a valid plan is."""
+        try:
+            text = res.reader.tagged_text()
+        except (AttributeError, ValueError):
+            return None
+        parsed = gp.parse_result_line(text, "UMWAYI-PLAN", nonce, gp.MAX_PLAN_BYTES)
+        if not parsed.ok:
+            return None
+        try:
+            return gp.parse_plan(parsed.raw, file_size=self.file_size, is_private=self.is_private,
+                                 kind=self.path_kind if repo_map(str(self.worktree)) else None)
+        except gp.PlanError:
+            return None
 
     def plan_word(self, res, nonce):
         """None, or the fixed word that refuses the plan (W9.R5.2, W9.R5.3). Stops end the run in place."""
@@ -3848,6 +3907,9 @@ class _PlanRun(_Run):
         if GIT.status(self.root, self.worktree) or GIT.head(self.root, self.worktree) != self.base:
             return "readonly"
         if res.over:
+            kept = self._kept_plan(res, nonce)
+            if kept is not None:
+                self.packets = kept
             return "budget"
         if res.code != 0:
             b = block_since(self.root, run_mark(self.guide_mark, getattr(self, "my_runs", ())), only="Ask me first")  # G-0095: a later No does not replace it
@@ -3866,6 +3928,13 @@ class _PlanRun(_Run):
             if err.word == "protected" and err.protected:  # the protected list's own entry that matched, not the path
                 self.refused_protected = {"task": err.index, "entry": err.protected}
             return err.word
+        # Q-0399: a task with a file that the rules refuse every builder to write is turned away here, before any
+        # build spend. The guide is told why at its next plan for the same text (REFUSAL_HINTS).
+        from umwayi import goalrefuse
+        for packet in self.packets:
+            if goalrefuse.refused_for_all(self.root, self.worktree, packet.files, self.env.when()):
+                self.packets = None
+                return RULED
         return None
 
     def path_kind(self, rel):
@@ -4063,6 +4132,16 @@ def sweep_unused(env):
     return out
 
 
+def sweep_stopped(env):
+    """Q-0232: give back the clean worktrees of stopped goals and name the changed ones that stay."""
+    removed, kept = goalworktree.sweep_stopped(env.root)
+    for goal, task in removed:
+        what = "plan worktree" if task is None else f"worktree of task {task}"
+        env.out(f"The {what} of goal {goal} was removed.")
+    for path in kept:
+        env.out(f"Worktree kept: {path}")
+
+
 # ----------------------------------------------------------------------------------------------- the supervisor
 
 
@@ -4143,6 +4222,7 @@ def _pick_task(env, goal):
         if kill.stopped(kill.state(env.root)):
             kill_all(env)
             return Outcome(3, "", "kill", "kill_switch")
+        sweep_stopped(env)
         observe_all_merges(env, goal)
         g = gs.read_goal(env.root, goal)
         if not g["approved"] or g["stopped"]:

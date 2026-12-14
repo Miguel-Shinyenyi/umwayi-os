@@ -564,9 +564,13 @@
    "seconds": 1.8,
    "shard": 5
   },
+  "tests/goal/test_plan_accept_kept.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/goal/test_plan_context_limit.py": {
    "seconds": 19.5,
-   "shard": 5
+   "shard": 1
   },
   "tests/goal/test_plan_expiry.py": {
    "seconds": 19.5,
@@ -579,6 +583,10 @@
   "tests/goal/test_plan_lock.py": {
    "seconds": 19.5,
    "shard": 1
+  },
+  "tests/goal/test_plan_over_budget.py": {
+   "seconds": 19.5,
+   "shard": 2
   },
   "tests/goal/test_plan_prompt_files.py": {
    "seconds": 19.5,
@@ -634,6 +642,10 @@
   },
   "tests/goal/test_roles.py": {
    "seconds": 0.1,
+   "shard": 5
+  },
+  "tests/goal/test_rules_refuse.py": {
+   "seconds": 19.5,
    "shard": 5
   },
   "tests/goal/test_run_lock_scope.py": {
@@ -948,6 +960,10 @@
    "seconds": 20.8,
    "shard": 6
   },
+  "tests/test_fixed_date_tests.py": {
+   "seconds": 19.5,
+   "shard": 6
+  },
   "tests/test_frontier_practices.py": {
    "seconds": 0.0,
    "shard": 4
@@ -1217,6 +1233,14 @@
    "shard": 2
   },
   "tests/test_publish_repair_lock.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
+  "tests/test_q0232_slice_cleanup.py": {
+   "seconds": 19.5,
+   "shard": 5
+  },
+  "tests/test_q0232_stop_cleanup.py": {
    "seconds": 19.5,
    "shard": 3
   },

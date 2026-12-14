@@ -54,6 +54,7 @@ class ShapeTests(unittest.TestCase):
             (gs.started_entry(D, "G-0007", 212, "ab12cd34", "claude-guide", 30), "started"),
             (gs.planned_entry(D, "G-0007", "claude-guide", 5, 270, 212, "ab12cd34"), "planned"),
             (gs.plan_refused_entry(D, "G-0007", "claude-guide", "field"), "plan_refused"),
+            (gs.plan_accepted_entry(D, "G-0007", 23, 20), "plan_accepted"),
             (gs.plan_approved_entry(D, "G-0007", ["T-01", "T-02"], ["T-03"], "claude-build", "kiro-test", "claude-guide", 100),
              "plan_approved"),
             (gs.plan_approved_entry(D, "G-0007", ["T-01"], [], "claude-build", "kiro-test", "claude-guide", 100), "plan_approved"),
@@ -171,6 +172,16 @@ class SequenceTests(unittest.TestCase):
                                        raw_state("G-0001", "T-01", "failed", "queued", "answered")]
         with self.assertRaises(gs.EntryError):
             gs.parse_entries(e)
+
+    def test_a_kept_plan_accepted_after_a_budget_refusal_is_planned(self):
+        e = [gs.started_entry(D, "G-0001", 50, "ab12cd34", "claude-guide", 20),
+             gs.plan_refused_entry(D, "G-0001", "claude-guide", "budget"),
+             gs.plan_accepted_entry(D, "G-0001", 23, 20),
+             gs.approval_requested_entry(D, "G-0001", "", None, "2026-11-20 21:20")]
+        v = gs.parse_entries(e)["G-0001"]
+        self.assertTrue(v.planned)
+        self.assertEqual(v.refused, "budget")
+        self.assertEqual(v.plan_deadline, "2026-11-20 21:20")
 
     def test_a_goal_planned_twice_or_approved_twice_is_refused(self):
         e = self.good_entries()

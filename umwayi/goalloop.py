@@ -610,6 +610,20 @@ def _main_is_behind(ctx) -> bool:
         return False
 
 
+def _rules_refuse(ctx, goal, task):
+    """Q-0401: the id of a rule that refuses the goal's builder a file of the task, or None. Anything that cannot be
+    read is None: the try then starts as before."""
+    from umwayi import agents, goalgit, goalpacket, goalrefuse
+    try:
+        packet = goalpacket.packet_from_dict(gs.read_task(ctx.root, goal, task)["packet"])
+        platform = agents.find(agents.load(ctx.root), gs.read_goal(ctx.root, goal)["builder"]).platform
+        folder = goalgit.worktree_path(goalgit.real_root(ctx.root), goal, task)
+        found = goalrefuse.refused(ctx.root, folder, packet.files, platform, ctx.when)
+        return found[0][1] if found else None
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
 def _retry_failed(ctx, goal, st):
     """G-0256 (queue rows Q-0187 and Q-0202): a failed task gets a fix try by itself, on its own branch, while it has
     tries left (`goalfix.MAX_TRIES`). One try in a pass, and one for each count of failed tries in a run of the loop, so
@@ -634,6 +648,14 @@ def _retry_failed(ctx, goal, st):
                         continue  # scan 7: the lock was busy; this goal waits for its next ask and the other goals go on
                     st.idle = True  # a loop of one goal waits and does not end on the failed task
                     return True
+                rule = _rules_refuse(ctx, g, t["id"])
+                if rule:
+                    # Q-0401 (G-0180 T-01): a fix try cannot write a file that the rules refuse the builder. Three
+                    # tries repeated the same refusal there. No try starts; the owner is told once.
+                    st.held.add(key)
+                    st.note(ctx, f"Loop: no fix try starts for goal {g} task {t['id']}: rule {rule} refuses the builder a "
+                                 "file of the task, so a try would end the same way. It is for you.")
+                    continue
                 st.held.add(key)
                 if holder:
                     ctx.say(f"Loop: goal {g} task {t['id']} was answered and its pull request is open. Fix try {failed + 1} of "
