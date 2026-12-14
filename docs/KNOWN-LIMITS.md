@@ -3025,7 +3025,7 @@ touch nothing on GitHub then.
 - One host and one context are named. A second preview host needs a second rule.
 - It does not make the host build less often. Each push still asks for a preview.
 
-### 428. What the check for a taken known limit number does not cover
+### 429. What the check for a taken known limit number does not cover
 
 - It compares with the `origin/main` the root last fetched. A merge to main since then is not seen until the next fetch (the driver fetches at each slice start), so two merges inside one slice can still clash.
 - Only known-limits numbers are checked. Two pull requests that are each green alone and break main together in another way (one renames what the other calls) are not seen. A full commit queue would test each entry on the tip it lands on; this does not.
