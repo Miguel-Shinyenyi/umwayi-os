@@ -206,6 +206,29 @@ def _is_shard_job(check) -> bool:
             and isinstance(name, str) and name.startswith(REQUIRED_CHECKS["shard_prefix"]))
 
 
+# The workflow run number of one check, read from its detailsUrl, or None. Pure. GitHub's list holds one entry
+# per check run, and a pull request opened as a draft keeps the run of the draft beside the real one: each entry's
+# detailsUrl links to its own run (https://github.com/OWNER/REPO/actions/runs/RUN_ID/...), so the run number tells
+# which entry is newer. An entry with no detailsUrl, or a link in another shape, has no number and is kept.
+_RUN_NUMBER = re.compile(r"/runs/(\d{1,20})(?:[/?#]|$)")
+
+
+def _run_number(check) -> int | None:
+    """Pure: the workflow run number of one listed entry, or None when it cannot be read."""
+    if not isinstance(check, dict):
+        return None
+    url = check.get("detailsUrl")
+    if not isinstance(url, str):
+        return None
+    m = _RUN_NUMBER.search(url)
+    if not m:
+        return None
+    try:
+        return int(m.group(1))
+    except ValueError:
+        return None
+
+
 def _required_ok(entries) -> bool:
     """Pure: whether one required job name ended well. `entries` holds every listed entry of one job name of the
     workflow `tests` (the `result` job or one shard). Green means at least one entry ended with SUCCESS; a stale
@@ -238,9 +261,11 @@ def checks_green(checks) -> bool:
     workflow `tests` and every listed shard job of that workflow (REQUIRED_CHECKS): the list is green only when a
     `result` job ended with SUCCESS and every listed shard name ended with SUCCESS. A skipped or neutral conclusion
     never counts as green for these required checks, and a list with no successful `result` is not green even when a
-    preview status is green. Anything else is not green: a check that failed, was cancelled, still runs, or has neither
-    word. An entry with both `status` and `state` is read on both: a COMPLETED status with a FAILURE state or conclusion
-    is never green."""
+    preview status is green. For each required check only the newest run counts, read from the entries' detailsUrl run
+    numbers (2026-12-14, pull request 422: the SKIPPED jobs of the draft run stayed beside the SUCCESS jobs of the real
+    run and read as not green); entries with no readable run number are kept. Anything else is not green: a check that
+    failed, was cancelled, still runs, or has neither word. An entry with both `status` and `state` is read on both: a
+    COMPLETED status with a FAILURE state or conclusion is never green."""
     if not checks or checks_not_started(checks):
         return False
     counted = 0
@@ -268,6 +293,17 @@ def checks_green(checks) -> bool:
             return False  # a check run that has not ended, or an entry with neither word
         if any(w not in _GOOD for w in words):
             return False
+    # Only the newest run counts for each required check (2026-12-14, pull request 422): the jobs of the draft
+    # run stayed in GitHub's list beside the real run, where `result` and every shard ended with SUCCESS, and the stale
+    # SKIPPED entries read as not green. A name the newest run has no entry for (the draft's shard placeholder, for
+    # one) is not a check of that run: its group is dropped, not failed. A skipped run alone stays not green, because
+    # its own newest entries fail below. Entries with no readable run number are kept, so a list without links reads
+    # as before.
+    runs = [_run_number(c) for entries in required.values() for c in entries]
+    newest = max([n for n in runs if n is not None], default=None)
+    if newest is not None:
+        required = {k: [c for c in entries if _run_number(c) in (None, newest)] for k, entries in required.items()}
+        required = {k: entries for k, entries in required.items() if entries}
     names = [n for (w, n) in required]
     if REQUIRED_CHECKS["result"] not in names:
         return False  # no result job of the workflow tests: no test run proved green

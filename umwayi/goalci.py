@@ -5,7 +5,9 @@
   1. it finds the one open pull request that umwayi opened (the logbook says so) for a task in review. With no such task
      nothing is asked of GitHub; with none or more than one such pull request open nothing is read;
      (G-0090) when the head of that pull request is behind the task branch because a fix try passed, it runs
-     `goal publish` for the task (`goal.publish`, only to that open pull request), once for that tip;
+     `goal publish` for the task (`goal.publish`, only to that open pull request), once for that tip; (Q-0533) when
+     the local branch is behind the pull request because of a push from outside, it fast-forwards the local branch to
+     it, never when they diverged;
   2. it reads that pull request's head and the workflow runs of that exact commit. A run that is still going, runs that
      passed, or an answer that cannot be read change nothing;
   3. the first time a test shard failed for that commit, it asks GitHub to rerun the failed jobs, once. This is the only
@@ -247,6 +249,100 @@ def _log(ctx, goal, task, what, counts, not_done="Nothing was merged or pushed."
     return True
 
 
+_TASK_BRANCH = re.compile(r"umwayi/g-[0-9]{4,}-t-[0-9]{2}")
+# Fixed words to start git where the branch is checked out: no hooks, no shell, the caller's environment only.
+_LOCAL_GIT = ("git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
+
+
+def _git_ok(argv, home=False):
+    """(code, output) of one git call started like the push of `goal publish`, or (1, b"") when git could not start."""
+    try:
+        return goalpush._git(argv, home=home)
+    except (UmwayiError, OSError):
+        return 1, b""
+
+
+def _ref_tip(directory, ref):
+    """The commit a ref points to, or None. Reads only."""
+    code, out = _git_ok([*goalpush._PREFIX, directory, "rev-parse", "--verify", "--quiet", ref])
+    try:
+        text = out.decode("ascii").strip()
+    except (UnicodeDecodeError, ValueError):
+        return None
+    return text if code == 0 and _SHA.fullmatch(text) else None
+
+
+def _checkout_of(directory, branch):
+    """The worktree paths with `branch` checked out, or None when git could not answer. Reads only."""
+    code, out = _git_ok([*goalpush._PREFIX, directory, "worktree", "list", "--porcelain"])
+    if code != 0:
+        return None
+    try:
+        text = out.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    here, paths = None, []
+    for line in text.splitlines():
+        if line.startswith("worktree "):
+            here = line[len("worktree "):]
+        elif line == "branch refs/heads/" + branch and here is not None:
+            paths.append(here)
+        elif not line.strip():
+            here = None
+    return paths
+
+
+def _fast_forward(directory, branch, tip, remote):
+    """Move the local task branch from `tip` to `remote`, or None. Only forward: in a worktree with the branch checked
+    out and clean, a `merge --ff-only` there, so its files move too; with the branch checked out nowhere, an
+    `update-ref` that names the old tip, so a move by another writer is refused. A dirty or busy worktree, a second
+    checkout, or a move that git refuses takes nothing."""
+    paths = _checkout_of(directory, branch)
+    if paths is None:
+        return None
+    if len(paths) > 1:
+        return None
+    if not paths:
+        if _git_ok([*goalpush._PREFIX, directory, "update-ref", f"refs/heads/{branch}", remote, tip])[0] != 0:
+            return None
+        return remote if _ref_tip(directory, f"refs/heads/{branch}") == remote else None
+    only = paths[0]
+    at = [*_LOCAL_GIT, "-C", only]
+    code, out = _git_ok([*at, "status", "--porcelain=v1", "-z", "--untracked-files=all"])
+    if code != 0 or out:
+        return None
+    if _git_ok([*at, "merge", "--ff-only", "--no-overwrite-ignore",
+                f"refs/remotes/origin/{branch}"])[0] != 0:
+        return None
+    return remote if _ref_tip(directory, f"refs/heads/{branch}") == remote else None
+
+
+def _adopt_remote_tip(root, branch, tip, head):
+    """Fetch origin's copy of the task branch; when it is the head of the pull request and strictly ahead of the local
+    tip, fast-forward the local branch to it. Returns the new local tip, or None when nothing was taken. It reads the
+    remote and only moves the local branch forward; a branch that diverged is never taken. Seen live on 2026-12-14
+    (Q-0533, pull request 420): a push from outside to the task's pull request left the local branch behind, and the
+    loop only said the pull request does not have the tip."""
+    if tip == head:
+        return tip
+    if not (isinstance(branch, str) and _TASK_BRANCH.fullmatch(branch) and isinstance(tip, str)
+            and _SHA.fullmatch(tip) and isinstance(head, str) and _SHA.fullmatch(head)):
+        return None
+    try:
+        directory = gg.real_root(root)
+        argv = goalpush.fetch_branch_argv(directory, branch, goalpush._gh_path())
+    except (ValueError, UmwayiError, OSError):
+        return None
+    if _git_ok(argv, home=True)[0] != 0:
+        return None
+    remote = _ref_tip(directory, f"refs/remotes/origin/{branch}")
+    if remote != head or remote == tip:
+        return None
+    if _git_ok([*goalpush._PREFIX, directory, "merge-base", "--is-ancestor", tip, remote])[0] != 0:
+        return None  # diverged (or unreadable): never take
+    return _fast_forward(directory, branch, tip, remote)
+
+
 # ----------------------------------------------------------------------------------------------- the start gate
 
 
@@ -377,6 +473,16 @@ def _step(ctx, say, held, repair_s, said, at):
         once(say, said, cause, number, head, line)
 
     tip = gr.GIT.branch_tip(ctx.root, branch)
+    # Seen live on 2026-12-14 (Q-0533, pull request 420): a push from outside to the task's pull request left the local
+    # branch behind, and the step ended below with "does not have the tip". When the remote branch is strictly ahead
+    # of the local one, it is taken here with a fast-forward, so the step reads on at the new tip. A branch that
+    # diverged is never taken: the step ends as before.
+    if tip != head and tip is not None:
+        taken = _adopt_remote_tip(ctx.root, branch, tip, head)
+        if taken is not None:
+            tip = taken
+            say(f"CI: pull request #{number} has the new tip of {branch} from outside, so the local branch was "
+                "fast-forwarded to it.")
     merged_main = ("main", goal, task, head) in held or any(
         e["kind"] == goallog.MAIN_MERGE_KIND and e["data"]["head"] == head for e in _events(ctx, goal, task) or ())
     # Seen live on 2026-12-13 (pull request 394): a fix try passed on the task's branch after this head had its main
