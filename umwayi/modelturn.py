@@ -112,7 +112,7 @@ def mark_used_up(root, agent, model: str, today: str) -> bool:
         return False
     try:
         after = model_now(root, agent, today)
-        if after != model and _used_up(root).get(agent.name, {}).get(after) != today:
+        if after != model:
             _log_model_switch(root, agent, model, after, today)
     except Exception:  # noqa: BLE001  the mark stands even when the switch cannot be logged
         pass
