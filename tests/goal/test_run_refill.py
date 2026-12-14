@@ -45,18 +45,19 @@ class RefillCase(cs.CmdCase):
             return gr.Outcome(2, "stopped", "owner", "owner_stop")
         return gr.Outcome(3, "needs owner", "ask", "rules_said_ask")
 
-    def fake_publish(self, ctx, goal):
+    def fake_publish(self, ctx, goal, only=None):
         """One pull request at a time, as the real publish: nothing is published while a published task is still in review."""
         if not self.publishing:
-            return
+            return {}
         waiting = [(g, t) for g in gs.list_goals(self.root) for t in gs.list_tasks(self.root, g)
                    if gs.read_task(self.root, g, t)["state"] == "in review"]
         if any(p in waiting for p in self.published):
-            return
+            return {}
         for g, t in waiting:
-            if g == goal:
+            if g == goal and only in (None, t):
                 self.published.add((g, t))
-                return
+                return {}
+        return {}
 
     def run_goal(self, goal, exit_wanted=None):
         c = self.ctx()

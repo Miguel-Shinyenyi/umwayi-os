@@ -64,14 +64,14 @@ class LoopCase(cs.CmdCase):
         gs.change_state(self.root, goal, task, "needs owner", "ask", when=self.when, now=self.clock())
         return gr.Outcome(3, "needs owner", "ask", "rules_said_ask")
 
-    def fake_publish(self, ctx, goal):
+    def fake_publish(self, ctx, goal, only=None):
         """One pull request at a time, as the real publish: nothing is published while a pull request is open."""
         if not self.publishing or self.open_prs:
-            return
+            return {}
         waiting = [(g, t) for g in gs.list_goals(self.root) for t in gs.list_tasks(self.root, g)
                    if gs.read_task(self.root, g, t)["state"] == "in review"]
         for g, t in waiting:
-            if g == goal and (g, t) not in self.published:
+            if g == goal and (g, t) not in self.published and only in (None, t):
                 self.published.append((g, t))
                 self.open_prs = [len(self.published)]
                 self.trace.append(f"publish {t}")

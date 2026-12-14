@@ -25,8 +25,8 @@ pull request. `merge_open` (G-0081) is the goal loop's way to bring a conflictin
   8. a logbook entry is written (no entry, no push), the push runs, and a second entry is written.
 
 The merge tool is started by `umwayi/goalrun.py` (`_merge_main`, through its one `_spawn`): the fixed argument list
-`MERGE_ARGV`, no shell, in the worktree. Its output is dropped. A test file is started by `goalrun._run_test`, the same
-way; only test ids are kept from its output.
+`MERGE_ARGV` (the root's own copy of the tool, Q-0542), no shell, with the worktree as its folder. Its output is dropped.
+A test file is started by `goalrun._run_test`, the same way; only test ids are kept from its output.
 
 The push is a fixed argument list with no shell. It has no force option, and its one refspec is one commit (the reviewed
 tip, the branch tip or the merge on it) and the task branch, so no `+` and no `main` can be in it. git runs through the one runner of `umwayi/goalgit.py`: a clean

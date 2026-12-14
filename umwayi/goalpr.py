@@ -170,7 +170,10 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
     p = t["packet"]
     sentence = _clean(p.get("goal", ""), 200)
     checks = [_clean(c, 300) for c in p.get("checks", ())]
-    passed = sum(1 for _n, v in verdicts if v == "pass")
+    latest = {}  # Q-0541: one entry for each check, by its latest verdict; a tester that ran again counts once
+    for n, v in verdicts or ():
+        latest[n] = v
+    passed = sum(1 for v in latest.values() if v == "pass")
     builder, tester, guide = (_clean(g.get(k) or "(none)", 40) for k in ("builder", "tester", "guide"))
     tip = (t.get("tip") or "")[:12]
     spent, budget = int(t.get("spent_uu") or 0), p.get("budget_uu")

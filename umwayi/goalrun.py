@@ -9,9 +9,10 @@ What it does (W9.R7, W9.R8, W9.R10, W9.R16, W9.R17), and nothing else:
     no shell, in its own process group (`_spawn` is the only place a process is started);
   * the watch of that child, once a second: the kill switch, the logbook and the goal folder, the work fingerprint every
     30 seconds, the stall and loop judge of `goalwatch`, and the stop of W9.R10.5;
-  * the scope check after the builder; then (G-0034) `python -m tools.merge_main` in the task's worktree when that
-    worktree has tools/merge_main.py, so the tester sees the tip merged with origin/main; then the tester run, the
-    guide's check run, `in review`, the merge observation and the cleanup call after merged;
+  * the scope check after the builder; then (G-0034) the root's own copy of `tools.merge_main.py` with the task's
+    worktree as its folder when that worktree has tools/merge_main.py, so the tester sees the tip merged with
+    origin/main; then the tester run, the guide's check run, `in review`, the merge observation and the cleanup call
+    after merged;
   * (G-0091) after a yes to a stale stop whose commit is kept, no builder run: the scope check, the merge tool and the
     checks;
   * (G-0047) one fix try of a failed or in review task by `run_fix_try`: the same steps on the same task branch, from
@@ -413,7 +414,9 @@ def stderr_tail(proc) -> list:
 
 
 MERGE_TOOL = os.path.join("tools", "merge_main.py")  # G-0034: the repo's own merge tool, relative to the task's worktree
-MERGE_ARGV = (sys.executable, "-m", "tools.merge_main")  # fixed: no word of the packet, the goal or a helper is in it
+_UMWAYI_ROOT = Path(__file__).resolve().parent.parent  # the root umwayi itself runs from (Q-0542, G-0194 T-01)
+MERGE_ARGV = (sys.executable, os.path.join(str(_UMWAYI_ROOT), "tools", "merge_main.py"))  # fixed: the root's own copy,
+# started with the task's worktree as its folder; no word of the packet, the goal or a helper is in it
 MERGE_TIMEOUT_S = 3600.0
 
 
@@ -492,7 +495,10 @@ def _run_test(module, worktree, environ):
 
 
 def _merge_main(worktree, environ):
-    """G-0034: run `python -m tools.merge_main` in the task's worktree, through `_spawn`, and return its exit code, or None."""
+    """G-0034, Q-0542: run the root's own copy of `tools/merge_main.py` (the root umwayi itself runs from, so a branch
+    cut before a fix to the tool still gets the fix) with the task's worktree as its folder, through `_spawn`, and return
+    its exit code, or None. The tool finds its work tree from the current folder, and the regenerate and verify commands
+    it starts still run the worktree's own code."""
     return _run_tool(MERGE_ARGV, worktree, environ)
 
 

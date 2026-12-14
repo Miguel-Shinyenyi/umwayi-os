@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-14 | 428 | task branches are merged with the root's own copy of the merge tool, a task in review that conflicts with main gets one fix try before the owner is asked, and a pull request body counts each check once | `tests/test_muse_try_03.py` (5). |
 | 2026-12-14 | 427 | the guide judges with results umwayi recorded, goal show prints what umwayi read in the tree, the root is not fast forwarded while another run holds the run lock, the panel answers an unclear wait once when the tester passed, and a rejecting judge's own line reaches the builder of the fix | `tests/test_muse_try_02.py` (24). |
 | 2026-12-14 | 426 | Log each OpenCode model switch to the logbook with run id and model names | python3 -m unittest tests.agents.test_opencode_models.TheSwitchLogTests |
 | 2026-12-14 | 425 | only the newest run of each required check counts for the panel, the merge tool solves a conflict on the number line of a known limits part, and the loop takes a push from outside to a task's pull request | `tests/test_muse_try_01.py` (14). |

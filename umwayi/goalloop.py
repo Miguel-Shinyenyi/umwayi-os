@@ -11,6 +11,9 @@ The loop repeats passes until it is stopped. Each pass does these steps, in this
   4. publish a ready task when the slot is free: when `origin` is one GitHub repo, a task is in review with no draft pull
      request, and no pull request is open, `goal.auto_publish` pushes it and opens a DRAFT pull request, still asking the
      `goal_publish` rule; while a pull request is open (or the list cannot be read) nothing is pushed and one line says so;
+     (Q-0543) when the push says the merge of main conflicts, one fix try (`goalrun.run_merge_try`) has a builder merge
+     main by hand on the task's own branch, once for a task and tip, before the owner is asked; a head already asked
+     about is skipped with one line;
      Then (G-0081), when GitHub says the one open published pull request is CONFLICTING, `goalpush.merge_open` merges
      main into its branch, runs the task's checks and publishes it, or one queue row asks the owner. It runs under
      `goal.repair.lock`, never two at once. (G-0102) It also takes the run lock when that is free; when a run holds it,
@@ -311,13 +314,14 @@ def _publish(ctx, st, every=False):
             return
     # the push still asks the goal_publish rule; it never merges or marks ready
     if not every:
-        gl.auto_publish(ctx, pending[0][0])
+        for _goal, task in [p for p in pending if p[0] == pending[0][0]]:
+            _publish_task(ctx, st, repo, pending[0][0], task)
         return
     pick = _publish_pick(ctx, st, pending)
     if pick is None:
         return  # each ready task was tried a short while ago and is waited for
     goal, task = pick
-    gl.auto_publish(ctx, goal, only=task)
+    _publish_task(ctx, st, repo, goal, task)
     if gl._published(ctx, goal, task):
         st.unpushed.pop((goal, task), None)
     else:
@@ -343,6 +347,100 @@ def _publish_pick(ctx, st, pending):
         if wait is None or st.passes >= wait[0]:
             return goal, first[goal]
     return None
+
+
+def _publish_head(ctx, goal, task):
+    """The current tip of the task's branch, or None when it cannot be read."""
+    from umwayi import goalgit as gg  # late: only a conflicting publish needs it
+    try:
+        r = gg.run_git("branch_exists", ctx.root, BRANCH=gp.branch_name(goal, task))
+        head = r.text() if r.ok else None
+    except (gg.GitError, UmwayiError, OSError, ValueError):
+        return None
+    return head if isinstance(head, str) and re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", head) else None
+
+
+def _fix_publish_conflict(ctx, goal, task, repo, head, sleep):
+    """Q-0543: the one fix try after the auto publish of a task in review said its merge of main conflicts. Returns the
+    word for the loop: `pushed`, `unrecorded`, `kill`, `owner` (the run itself asked the owner) or `conflict` (the try
+    failed or could not start, so the loop asks the owner)."""
+    if kill.stopped(kill.state(ctx.root)):
+        return "kill"
+    with gr.waited_goal_lock(ctx.root, sleep):
+        _merge_record(ctx, goal, task, "try", 0, head)  # first: never a second try of this head; 0: no pull request yet
+    env = dataclasses.replace(ctx.env(), out=lambda text: None)
+
+    def publish(new):
+        return goalpush.push_resolved(ctx.root, goal, task, repo, head, new, when=ctx.when)
+
+    o = gr.run_merge_try(env, goal, task, head, goalconflict.task_checks(ctx.root, goal, task), publish)
+    if o.word in (goalpush.PUSHED, "unrecorded"):
+        return o.word
+    if o.word == "kill_switch" or o.reason == "kill":
+        return "kill"
+    if o.state == "needs owner":
+        return "owner"
+    return "stopped" if o.state == "stopped" else "conflict"
+
+
+def _publish_task(ctx, st, repo, goal, task):
+    """Publish one ready task; when its push says the merge of main conflicts, start one fix try on its own branch
+    before the owner is asked (Q-0543, G-0187 T-02). Once for a task and tip: a head the loop already asked about is
+    skipped with one line, and a head that had its try gets none. Returns True when a fix try ran."""
+    head = _publish_head(ctx, goal, task)
+    if head and _merge_done(ctx, goal, task, head):
+        if "asked" in _merge_done(ctx, goal, task, head):
+            goalci.once(ctx.say, st.said, "publish_conflict", f"{goal} {task}", head,
+                        f"Publish waits: goal {goal} task {task} still conflicts with main at {head[:12]}. It waits for you.")
+        else:
+            goalci.once(ctx.say, st.said, "publish_conflict", f"{goal} {task}", head,
+                        f"Publish: goal {goal} task {task} already had its one fix try for this head, so it is not tried again.")
+        return False
+    words = gl.auto_publish(ctx, goal, only=task)
+    word = words.get(task) if isinstance(words, dict) else None
+    if word not in gl.PUBLISH_CONFLICT_WORDS or not head or _merge_done(ctx, goal, task, head) != []:
+        return False
+    sleep = ctx.env().sleep
+    try:
+        with _repair_locks(ctx, goal, task) as alone:
+            if _merge_done(ctx, goal, task, head) != []:  # another loop was there before the lock was ours
+                return False
+            if not alone:
+                goalci.once(ctx.say, st.said, "publish_busy", f"{goal} {task}", head,
+                            f"Publish merge: the fix try of goal {goal} task {task} waits until no goal run holds the run lock.")
+                return False
+            with gr.time_limit(REPAIR_S):
+                result = _fix_publish_conflict(ctx, goal, task, repo, head, sleep)
+                if result not in (goalpush.PUSHED, "unrecorded", "kill") and gr.time_left() == 0:
+                    result = "timeout"
+    except gs.GoalLockBusy:
+        goalci.once(ctx.say, st.said, "publish_lock", f"{goal} {task}", head,
+                    "Publish merge waits: a goal run or another goal command holds a goal lock.")
+        return False
+    except (UmwayiError, OSError):
+        goalci.once(ctx.say, st.said, "publish_record", f"{goal} {task}", head,
+                    "Publish merge waits: a record could not be written or read, so nothing more was done.")
+        return False
+    if result == "kill":
+        return False
+    if result in (goalpush.PUSHED, "unrecorded"):
+        with gr.waited_goal_lock(ctx.root, sleep):
+            _merge_record(ctx, goal, task, "pushed", 0, head)
+        ctx.say(f"Publish merge: main is merged into {gp.branch_name(goal, task)}, its checks passed and the branch was "
+                "pushed. The next pass opens the pull request.")
+        return True
+    if result == "timeout":
+        ctx.warn(f"Publish merge: the repair try of goal {goal} task {task} was cut off after {REPAIR_S} seconds. Nothing "
+                 "was published and this loop does not try it again.")
+        return False
+    with gr.waited_goal_lock(ctx.root, sleep):
+        _merge_record(ctx, goal, task, "asked", 0, head)
+    if result == "owner":
+        ctx.warn(f"{rules.ASK}: the fix try of goal {goal} task {task} stopped and needs you. Nothing was published.")
+    else:
+        ctx.warn(f"{rules.ASK}: goal {goal} task {task} still conflicts with main ({word}) after its one fix try: "
+                 f"{taskqueue.CONFLICT_WHY[word]}. Nothing was published. It waits for you.")
+    return True
 
 
 def _goal_mode_waits(ctx, st):

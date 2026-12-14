@@ -116,6 +116,7 @@ def panel_lines(v):
 
 
 MAIN_MERGE_KIND = "main_merge"  # G-0081: how the goal loop ended the merge of main into a conflicting pull request
+# (Q-0543: also into the branch of a task in review whose publish said the merge conflicts, before any pull request is open)
 MAIN_MERGE_RESULTS = ("pushed", "asked", "try")  # `try` (G-0127): written before the one fix try of a conflict
 FIX_PUBLISH_KIND = "fix_publish"  # G-0090: the goal loop ran `goal publish` for this tip of a passed fix try
 
@@ -148,7 +149,8 @@ ADDED_KINDS = {
                "head": lambda v: isinstance(v, str) and bool(_HEX40.fullmatch(v)), "run": _big, "attempt": _big,
                "names": _ci_names}, True),
     # G-0081: one result about one head commit of a conflicting pull request, so a later pass does not do it again
-    MAIN_MERGE_KIND: ({"result": lambda v: v in MAIN_MERGE_RESULTS, "pr": _big,
+    MAIN_MERGE_KIND: ({"result": lambda v: v in MAIN_MERGE_RESULTS,
+                       "pr": lambda v: (v == 0 and not isinstance(v, bool)) or _big(v),  # 0: no pull request is open yet (Q-0543)
                        "head": lambda v: isinstance(v, str) and bool(_HEX40.fullmatch(v))}, True),
     # Q-0316, Q-0305: the head the judges read, their reject words, and how many of the two rejected (1 is a split vote)
     PANEL_KIND: ({"pr": _big, "head": lambda v: isinstance(v, str) and bool(_HEX40.fullmatch(v)), "codes": panel_codes,
