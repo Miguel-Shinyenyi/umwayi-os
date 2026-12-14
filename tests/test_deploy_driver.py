@@ -1,4 +1,5 @@
 """deploy/driver.py (G-0256 T-03, T-06): one slice of a project's goal loop, with a stand-in for the loop."""
+import calendar
 import dataclasses
 import json
 import os
@@ -1353,6 +1354,55 @@ class StaleGoalTests(Case):
     def event(self, day, goal):
         logbook.append(self.root, logbook.Entry(day, "umwayi goal run", f"Goal {goal} task T-01: state changed", "x", "x"))
 
+    def created(self, goal, day, value=None):
+        """Write the goal file of `goal` as umwayi shapes it, created at noon UTC of `day` (or with `value` as given)."""
+        from umwayi import goalstate as gs
+        if value is None:
+            value = calendar.timegm(time.strptime(f"{day} 12", "%Y-%m-%d %H"))
+        obj = dict.fromkeys(gs.GOAL_KEYS)
+        obj.update(version=1, goal=goal, created=value)
+        gs.goal_dir(self.root, goal, create=True)
+        gs.write_goal(self.root, goal, obj)
+
+    def test_a_goal_with_no_event_that_was_created_under_14_days_ago_is_not_stopped(self):
+        self.tasks = {("G-0001", "T-01"): "failed"}
+        self.created("G-0001", "2026-11-28")  # 13 days ago
+        self.assertEqual(self.stale().stop_stale(), [])
+        self.assertEqual(self.stops, [])
+
+    def test_a_goal_with_no_event_that_was_created_14_days_ago_or_more_is_stopped(self):
+        self.tasks = {("G-0001", "T-01"): "failed", ("G-0002", "T-01"): "failed"}
+        self.created("G-0001", "2026-11-27")  # exactly 14 days ago
+        self.created("G-0002", "2026-10-01")
+        self.assertEqual(self.stale().stop_stale(), ["G-0001", "G-0002"])
+        self.assertEqual(self.stops, ["G-0001", "G-0002"])
+
+    def test_a_goal_with_no_event_whose_creation_time_cannot_be_read_is_not_stopped(self):
+        from umwayi import goalstate as gs
+        self.tasks = {(f"G-{n:04d}", "T-01"): "failed" for n in range(1, 6)}
+        # G-0001 has no goal file at all
+        gs.goal_dir(self.root, "G-0002", create=True).joinpath("goal.json").write_text("not json", encoding="utf-8")
+        self.created("G-0003", None, value="2026-10-01")  # not a number
+        self.created("G-0004", None, value=True)          # not a time, although Python counts it as a number
+        self.created("G-0005", None, value=10 ** 20)      # no such day
+        self.assertEqual(self.stale().stop_stale(), [])
+        self.assertEqual(self.stops, [])
+
+    def test_a_goal_id_of_five_digits_is_stopped_at_14_days_without_an_event_and_left_alone_at_13(self):
+        self.tasks = {("G-10000", "T-01"): "failed", ("G-10001", "T-01"): "failed"}
+        self.event("2026-11-27", "G-10000")  # exactly 14 days ago
+        self.event("2026-11-28", "G-10001")  # 13 days ago
+        self.created("G-10000", "2026-10-01")
+        self.created("G-10001", "2026-10-01")  # old: only the event keeps it
+        self.assertEqual(self.stale().stop_stale(), ["G-10000"])
+        self.assertEqual(self.stops, ["G-10000"])
+
+    def test_an_event_that_names_a_longer_goal_id_is_not_an_event_of_the_shorter_one(self):
+        self.tasks = {("G-0001", "T-01"): "failed"}
+        self.created("G-0001", "2026-11-01")
+        self.event("2026-12-10", "G-00011")  # yesterday: it would keep G-0001 if it counted
+        self.assertEqual(self.stale().stop_stale(), ["G-0001"])
+
     def goal_stop(self, root, goal):
         self.order.append(("stop", goal))
         self.stops.append(goal)
@@ -1409,6 +1459,8 @@ class StaleGoalTests(Case):
 
     def test_with_25_stale_goals_exactly_20_are_stopped_in_one_slice(self):
         self.tasks = {(f"G-{n:04d}", "T-01"): "failed" for n in range(101, 126)}
+        for goal, _task in self.tasks:
+            self.created(goal, "2026-11-01")
         self.modes("exit 0")
         r = self.stale().run()
         self.assertEqual(r.exit, 0, self.out)
@@ -1416,6 +1468,8 @@ class StaleGoalTests(Case):
 
     def test_each_stop_writes_one_entry_and_one_message_with_ids_and_counts_is_sent(self):
         self.tasks = {("G-0001", "T-01"): "failed", ("G-0002", "T-01"): "stopped", ("G-0003", "T-01"): "failed"}
+        for goal, _task in self.tasks:
+            self.created(goal, "2026-11-01")
         before = len(self.entries())
         self.stale().care_goals()
         entries = self.entries()[before:]
@@ -1460,6 +1514,7 @@ class StaleGoalTests(Case):
 
     def test_an_error_in_the_stop_step_or_in_the_worktree_step_does_not_keep_run_from_the_slice(self):
         self.tasks = {("G-0001", "T-01"): "failed"}
+        self.created("G-0001", "2026-11-01")
 
         def boom(root, goal):
             raise OSError("no process")
@@ -1483,6 +1538,7 @@ class StaleGoalTests(Case):
 
     def test_the_stops_happen_before_the_loop_starts(self):
         self.tasks = {("G-0001", "T-01"): "failed"}
+        self.created("G-0001", "2026-11-01")
         self.modes("exit 0")
         spawn = self.spawn
         r = self.driver(goal_stop=self.goal_stop, spawn=lambda a, e: self.order.append(("spawn",)) or spawn(a, e)).run()
