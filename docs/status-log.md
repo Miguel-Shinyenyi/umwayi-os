@@ -23,6 +23,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
 | 2026-12-14 | 413 | the panel's merge condition passes over a preview deploy that failed only because the host's free build limit for the day was used up | `tests/test_rate_limited_preview.py` (6). |
+| 2026-12-14 | 412 | Add regression test pinning the queue gap phrase registry | python3 -B -m unittest tests.test_taskqueue_gap |
 | 2026-12-14 | 411 | a task that needs the owner is recorded as merged once its own pull request is merged; the state table has the move `needs owner` to `merged` | `tests/goal/test_merged_while_waiting.py` (6), one more in `tests/test_deploy_driver.py`, the table in `tests/goal/test_packet.py`. |
 | 2026-12-14 | 409 | the panel's merge step asks again at the same head once the checks it refused for have turned green | `tests/test_deploy_driver.py` (2 new), `tests/test_panel.py` (the read of the checks). |
 | 2026-12-14 | 408 | the known limit of pull request 405 has the number 423; main had two limits numbered 422 and its docs build was refused | none new; `tests.test_docs` and `tests.test_w21_goldens` fail on main without this and pass with it. |
