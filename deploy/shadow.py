@@ -159,6 +159,32 @@ def ci_green_now(root: str, number: int) -> bool | None:
 
 
 _GOOD = ("SUCCESS", "SKIPPED", "NEUTRAL")
+PREVIEW_CONTEXT, PREVIEW_HOST, PREVIEW_LIMIT_WORD = "Vercel", "vercel.com", "build-rate-limit"
+# https, exactly that host (no user name, no port, no sub host), a path, then the query; nothing but plain link characters
+_PREVIEW_LINK = re.compile(r"https://" + re.escape(PREVIEW_HOST) + r"(?:/[A-Za-z0-9._~/-]*)?\?([A-Za-z0-9._~=&-]*)")
+
+
+def rate_limited_preview(check) -> bool:
+    """Pure: True for the one check that is not a test and not a fault of the change (the owner, 2026-12-14): the commit
+    status of the preview host that failed because the host's free build limit for the day was used up. Seen live that
+    day on pull requests 407, 409 and 410: every test passed, two judges accepted, and the status "Vercel" was FAILURE
+    with "Deployment rate limited, retry in 24 hours", so `ci_green` was False for a day and the panel could merge
+    nothing. GitHub's list gives no text for a status, only its link, and the host puts the reason in the link. All of
+    these must hold, exactly: a commit status (a `context`, no workflow, no conclusion), the context "Vercel", the
+    state FAILURE, and a link to https://vercel.com whose query says `upgradeToPro=build-rate-limit`. A preview that
+    failed for any other reason (a build error) has another link and stays red."""
+    if not isinstance(check, dict) or check.get("workflowName") or check.get("conclusion") or check.get("status"):
+        return False
+    if check.get("context") != PREVIEW_CONTEXT or check.get("state") != "FAILURE":
+        return False
+    url = check.get("targetUrl")
+    if not isinstance(url, str) or len(url) > 300:
+        return False
+    m = _PREVIEW_LINK.fullmatch(url)  # read with a pattern: only notify.py of this folder may use a network module
+    if not m:
+        return False
+    said = [pair.partition("=")[2] for pair in m.group(1).split("&") if pair.partition("=")[0] == "upgradeToPro"]
+    return said == [PREVIEW_LIMIT_WORD]
 
 
 def checks_green(checks) -> bool:
@@ -170,13 +196,17 @@ def checks_green(checks) -> bool:
     a check that failed, was cancelled, still runs, or has neither word."""
     if not checks or checks_not_started(checks):
         return False
+    counted = 0
     for c in checks:
         if not isinstance(c, dict):
             return False
+        if rate_limited_preview(c):
+            continue  # not a test and not the change's fault; every other check must still end well
+        counted += 1
         word = c.get("conclusion") if c.get("conclusion") or "status" in c and c.get("status") is not None else c.get("state")
         if word not in _GOOD:
             return False
-    return True
+    return counted > 0  # a list of nothing but a rate limited preview is not green: no check ended well
 
 
 def checks_not_started(checks) -> bool:

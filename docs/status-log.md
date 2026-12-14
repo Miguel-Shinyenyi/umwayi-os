@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-14 | 413 | the panel's merge condition passes over a preview deploy that failed only because the host's free build limit for the day was used up | `tests/test_rate_limited_preview.py` (6). |
 | 2026-12-14 | 409 | the panel's merge step asks again at the same head once the checks it refused for have turned green | `tests/test_deploy_driver.py` (2 new), `tests/test_panel.py` (the read of the checks). |
 | 2026-12-14 | 408 | the known limit of pull request 405 has the number 423; main had two limits numbered 422 and its docs build was refused | none new; `tests.test_docs` and `tests.test_w21_goldens` fail on main without this and pass with it. |
 | 2026-12-14 | 407 | The slice start fast forward leaves the owner's edited file alone when main changed it too, even with git autostash on | python3 -B -m unittest tests.test_deploy_driver, 86 tests, OK |
