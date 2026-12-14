@@ -178,5 +178,61 @@ class TheFileAndTheTurnTests(RunCase):
         self.assertEqual(self.used_up(), {})
 
 
+class TheSwitchLogTests(unittest.TestCase):
+    """Each model switch is one logbook entry with the run id and both model names only."""
+
+    def make_root(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        (root / kill.STATE_DIR).mkdir()
+        return root
+
+    def agent(self):
+        return agents.Agent("o", "opencode", "opencode", "acp", str(Path.cwd()),
+                            provider="ollama", model=A, models=(B, C))
+
+    def seed_run(self, root, run, day):
+        from umwayi import budget, logbook
+        logbook.append(root, logbook.Entry(day, "umwayi budget",
+                                            budget.reserve_text(run, "o", "opencode", 1000000),
+                                            "the limits fit for the test",
+                                            "Nothing is spent until the agent runs."))
+
+    def switches(self, root):
+        from umwayi import logbook
+        return [e for e in logbook.read_checked(root)
+                if e.source == "umwayi agent run" and "model switch" in e.added]
+
+    def test_a_switch_entry_names_the_run_and_both_models_only(self):
+        from umwayi import logbook
+        root, day, run = self.make_root(), "2026-12-12", "a" * 16
+        self.seed_run(root, run, day)
+        self.assertTrue(modelturn.mark_used_up(root, self.agent(), A, day))
+        [entry] = self.switches(root)
+        self.assertRegex(entry.added, r"run [0-9a-f]{16}")
+        self.assertIn(run, entry.added)
+        self.assertIn(A, entry.added)
+        self.assertIn(B, entry.added)
+        whole = entry.added + "\n" + entry.checked + "\n" + entry.not_done
+        self.assertNotIn("Vote.", whole)
+        self.assertNotIn("Handover note", whole)
+        self.assertNotIn("handover", whole)
+
+    def test_a_second_switch_appends_a_second_entry(self):
+        root, day = self.make_root(), "2026-12-12"
+        self.seed_run(root, "a" * 16, day)
+        agent = self.agent()
+        self.assertTrue(modelturn.mark_used_up(root, agent, A, day))
+        self.seed_run(root, "b" * 16, day)
+        self.assertTrue(modelturn.mark_used_up(root, agent, B, day))
+        entries = self.switches(root)
+        self.assertEqual(len(entries), 2)
+        self.assertIn(A, entries[0].added)
+        self.assertIn(B, entries[0].added)
+        self.assertIn(B, entries[1].added)
+        self.assertIn(C, entries[1].added)
+
+
 if __name__ == "__main__":
     unittest.main()

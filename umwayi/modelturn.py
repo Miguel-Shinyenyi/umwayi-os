@@ -40,6 +40,60 @@ def model_now(root, agent, today: str) -> str | None:
     return agent.model
 
 
+def _switch_run_ids(root, agent_name: str) -> tuple:
+    """(the latest budget run id of the agent or None, the supervised run id or None). Reads only, never raises."""
+    bud, sup = None, None
+    try:
+        from umwayi import budget, logbook
+        try:
+            sup = logbook.supervised_run(root)
+        except Exception:  # noqa: BLE001  no supervised id then
+            sup = None
+        try:
+            led = budget.read_ledger(root)
+            for run in led.reserves:
+                if getattr(led.reserves[run], "agent", None) == agent_name:
+                    bud = run
+        except Exception:  # noqa: BLE001  no ledger then, the switch is still written with the other id
+            pass
+    except Exception:  # noqa: BLE001  never break the mark for the log
+        pass
+    return bud, sup
+
+
+def _log_model_switch(root, agent, old: str, new: str, today: str) -> None:
+    """One logbook entry for a switch from `old` to `new`, with the run id and both model names only.
+
+    Best effort: a logbook that cannot be written changes nothing. Never holds the prompt or the handover note.
+    """
+    try:
+        if not (isinstance(old, str) and isinstance(new, str) and old and new and old != new):
+            return
+        for text in (old, new):
+            if not text.isprintable() or text != text.strip() or "\n" in text or "\r" in text:
+                return
+        name = getattr(agent, "name", "")
+        if not (isinstance(name, str) and name and name.isprintable()):
+            return
+        bud, sup = _switch_run_ids(root, agent.name)
+        run_id = bud or sup
+        if not isinstance(run_id, str) or not run_id or run_id != run_id.strip():
+            return
+        if not run_id.isprintable() or "\n" in run_id or "\r" in run_id:
+            return
+        from umwayi import logbook
+        if sup and bud and sup != bud:
+            added = f"Agent {name}: model switch from {old} to {new} (run {bud}; supervised run {sup})"
+        else:
+            added = f"Agent {name}: model switch from {old} to {new} (run {run_id})"
+        checked = f"the model {old} reached its usage limit; the run continues with {new}"
+        entry = logbook.Entry(today, "umwayi agent run", added, checked,
+                              "The prompt and the conversation are not written to the logbook.")
+        logbook.append(root, entry)
+    except Exception:  # noqa: BLE001  the mark stands even when the logbook cannot be written
+        return
+
+
 def mark_used_up(root, agent, model: str, today: str) -> bool:
     """Write down that `model` of `agent` said today that its usage limit is reached. Older days are dropped. False when
     it could not be written: the next run then tries that model again, and nothing else is lost."""
@@ -54,9 +108,15 @@ def mark_used_up(root, agent, model: str, today: str) -> bool:
         tmp = folder / (MODELS_USED_UP + ".tmp")
         tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
         os.replace(tmp, folder / MODELS_USED_UP)
-        return True
     except (OSError, ValueError, TypeError):
         return False
+    try:
+        after = model_now(root, agent, today)
+        if after != model and _used_up(root).get(agent.name, {}).get(after) != today:
+            _log_model_switch(root, agent, model, after, today)
+    except Exception:  # noqa: BLE001  the mark stands even when the switch cannot be logged
+        pass
+    return True
 
 
 NOTES_FILE = ".umwayi-notes.md"  # in a task's working folder: the working model's own notes for the model that takes over
