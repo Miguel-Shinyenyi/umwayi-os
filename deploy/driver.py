@@ -193,11 +193,10 @@ class Driver:
         extra printed lines. A failure here never stops the slice. Returns the new count."""
         try:
             count = self._behind_count() + 1
-        except Exception:  # noqa: BLE001
+        except (OSError, ValueError):
             count = 1
         try:
             self.home.mkdir(parents=True, exist_ok=True)
-            self.root.mkdir(parents=True, exist_ok=True)
             fsutil.atomic_write(self.home / ROOT_BEHIND_FILE, json.dumps({"count": count, "why": why}).encode("utf-8"))
         except OSError:
             pass
@@ -205,6 +204,7 @@ class Driver:
             return count
         self.out(f"Project {self.p.id}: the root stayed behind twice in a row ({why}). A person has to look.")
         self.out(f"Project {self.p.id}: the loop still starts on the old main. Fix the root by hand.")
+        self._trouble_behind()
         try:
             logbook.append(self.root, logbook.Entry(
                 self.today(), "umwayi deploy",
@@ -214,6 +214,23 @@ class Driver:
         except Exception:  # noqa: BLE001
             pass
         return count
+
+    def _trouble_behind(self) -> None:
+        """One fixed word in the root's trouble log for a root behind twice in a row. No queue row: an uncommitted
+        queue.md would hold the root back at the next slice. Written here and not through trouble.report because the
+        shared kinds list has no word for a root behind; the word is fixed and carries no path or message."""
+        line = f"{self.today()} {time.strftime('%H:%M:%SZ', time.gmtime())} root_behind\n".encode("ascii")
+        try:
+            (self.root / ".umwayi").mkdir(parents=False, exist_ok=True)
+            flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(self.root / trouble.LOG_REL, flags, 0o600)
+            try:
+                if os.fstat(fd).st_size + len(line) <= trouble.MAX_BYTES:
+                    os.write(fd, line)
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
 
     def _clear_behind(self) -> None:
         """The root moved to main: the streak behind is over."""

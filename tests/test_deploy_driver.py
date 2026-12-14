@@ -1684,5 +1684,31 @@ class BehindEscalationTests(Case):
         self.assertEqual(d._behind_count(), 0)
 
 
+class BehindTroubleTests(Case):
+    """The second stay behind in a row writes the trouble log; the first writes nothing."""
+
+    def failing_git(self, *a, **kw):
+        import subprocess
+        return subprocess.CompletedProcess(a, 128, "", "fatal")
+
+    def troubles(self):
+        log = self.home / "root" / ".umwayi" / "trouble.log"
+        if not log.exists():
+            return []
+        return log.read_text(encoding="ascii").splitlines()
+
+    def test_second_stay_behind_writes_a_trouble_log_entry_while_first_writes_none(self):
+        (self.home / "root").mkdir(parents=True, exist_ok=True)
+        d = self.driver(git=lambda root, *a: self.failing_git(root, *a))
+        self.assertFalse(d.care_root())
+        self.assertEqual(d._behind_count(), 1)
+        self.assertEqual(self.troubles(), [])
+        self.assertEqual(self.posts, [])
+        self.assertFalse(d.care_root())
+        self.assertEqual(d._behind_count(), 2)
+        words = [line.split()[-1] for line in self.troubles()]
+        self.assertEqual(words, ["root_behind"])
+
+
 if __name__ == "__main__":
     unittest.main()
