@@ -52,7 +52,7 @@ TRANSITIONS = {
     "queued": ("running", "needs owner", "stopped"),
     "running": ("in review", "failed", "needs owner", "stopped", "queued"),  # queued: G-0256, a lost task goes on
     "in review": ("merged",),
-    "needs owner": ("queued", "stopped"),
+    "needs owner": ("queued", "stopped", "merged"),  # merged: its own pull request was merged while it waited (Q-0446)
     "merged": (),
     "failed": (),
     "stopped": (),

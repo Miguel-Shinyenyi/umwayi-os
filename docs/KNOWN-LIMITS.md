@@ -2490,6 +2490,15 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 - A plan worktree has no branch. It is removed when `git status` shows nothing, so a commit made inside it is left with no name. `goal stop` and the reclaim at the cap do the same.
 - Files that git ignores are deleted with the folder.
 
+### 427. What recording a merged task that needs the owner does not cover
+
+- Only a task in `needs owner` takes the new move. A task that is `failed` or `stopped` whose pull request is merged stays as it is.
+- The commit must be named and be on the local main. The command does not ask GitHub whether it is the merge of the task's own pull request; the driver does that read before it calls the command.
+- An ask whose deadline has passed is denied first, as for every writing command, and the task is then `stopped`, not merged.
+- It needs the owner's Yes rule for `panel_merged`, as the record of a task in review does. Without it the task waits as before.
+- The task's cost of the day and its fix tries are not changed.
+- None of this ran with a real helper.
+
 ## Cloud runs (G-0170), found while building the Modal test app
 
 ### 351. The Modal test app is written but has not run, and Modal spend is not counted

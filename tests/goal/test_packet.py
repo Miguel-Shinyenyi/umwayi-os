@@ -305,7 +305,7 @@ class StateTableTests(unittest.TestCase):
         self.assertEqual(set(T["queued"]), {"running", "needs owner", "stopped"})
         self.assertEqual(set(T["running"]), {"in review", "failed", "needs owner", "stopped", "queued"})  # queued: G-0256, a lost task
         self.assertEqual(set(T["in review"]), {"merged"})
-        self.assertEqual(set(T["needs owner"]), {"queued", "stopped"})
+        self.assertEqual(set(T["needs owner"]), {"queued", "stopped", "merged"})  # merged: Q-0446, its pull request was merged
         for end in ("merged", "failed", "stopped"):
             self.assertEqual(set(T[end]), set())
 
