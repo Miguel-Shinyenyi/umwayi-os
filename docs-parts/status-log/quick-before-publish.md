@@ -1,5 +1,5 @@
 date: 2026-12-14
-pr: none
+pr: 405
 what: `goal publish` runs the test files that the `quick` job of CI would run for the branch before it pushes, and a failure goes to the fix loop; `tools.ci_shards check` fails on a shard file whose entries are out of order
 tests: `tests/test_quick_before_publish.py` (22), `LayoutTests` in `tests/test_ci_shards.py` (6).
 
