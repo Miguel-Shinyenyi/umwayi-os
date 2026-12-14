@@ -1,5 +1,5 @@
 date: 2026-12-14
-pr: none
+pr: 414
 what: a pull request whose known limit has a number that main already has is merged with main by the loop and refused by the panel's merge step until then
 tests: `tests/test_limit_number_clash.py` (8).
 
