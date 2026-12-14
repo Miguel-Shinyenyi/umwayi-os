@@ -16,7 +16,7 @@ Exit codes (W9.R3.2), never 1:
                              `agent run`, the goal lock)
   show, status, report       0 printed; 2 an unexpected error
   approve, answer, merged,   0 done; 2 refused (expired, not a terminal, not the right state, a failed check;
-  stop                       nothing changed) or an unexpected error
+  stop, accept-plan           nothing changed) or an unexpected error
   run                        0 the loop ended and no task failed or was stopped; 2 a task failed or was stopped, or an
                              error; 3 a task needs the owner, the kill switch is on, the budget or a lock refused
   loop                       0 the goal was stopped or is done (every task merged); 2 a task failed or was stopped, or an
@@ -267,7 +267,13 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
     if o.exit == ASK:
         ctx.warn(f"{rules.ASK}: the planning run of goal {goal} did not start ({word}). Nothing was planned.")
     else:
-        ctx.warn(f"No: the plan of goal {goal} was refused ({word}). The goal stays without packets; start a new goal.")
+        tail = "The goal stays without packets; start a new goal."
+        try:
+            if word.startswith("budget:") and (gs.goal_dir(ctx.root, goal) / gs.KEPT_PLAN_REL).exists():
+                tail = (f"The kept plan waits; run umwayi goal accept-plan {goal} to put it up for approval at its cost.")
+        except UmwayiError:
+            pass
+        ctx.warn(f"No: the plan of goal {goal} was refused ({word}). {tail}")
     return o.exit
 
 
@@ -690,6 +696,39 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
     return OK
 
 
+def accept_plan(ctx, goal):
+    """`goal accept-plan G`: the owner takes a kept over budget plan at its measured cost, so it waits for approval.
+
+    Needs a terminal. Refused (2, nothing changed) when the goal has no kept plan, already has a plan, is approved or
+    stopped, or its kept file cannot be read. On success plan.json holds the kept tasks, the plan budget equals the cost,
+    the refusal is cleared, one queue row waits and one logbook entry names the goal, the cost and the old plan budget.
+    Starts nothing."""
+    _need_goal(goal)
+    _owner(ctx)
+    _guard(ctx)
+    _exists(ctx, goal)
+    before = gs.read_goal(ctx.root, goal)
+    cost, old = before.get(gs.PLAN_SPENT_KEY), before.get("plan_budget_uu")
+    lock = _locked(ctx)
+    try:
+        _tamper_check(ctx)
+        _housekeeping(ctx, holding=True)
+        try:
+            gs.accept_kept_plan(ctx.root, goal, when=ctx.when, now=ctx.now)
+        except gs.RecordFailed:
+            raise
+        except gs.GoalError as e:
+            raise Refused(f"{str(e).rstrip('.')}. Nothing changed.") from None
+    finally:
+        lock.__exit__(None, None, None)
+    ctx.say(f"Goal {goal} kept plan accepted at cost {cost} UU (old plan budget {old} UU). It waits for approval.",
+            f"Read it with: umwayi goal show {goal}",
+            f"Approve it with: umwayi goal approve {goal} --builder NAME --tester NAME --model M --effort E "
+            "--task-budget-uu N --goal-budget-uu N")
+    _print_show(ctx, goal)
+    return OK
+
+
 # ----------------------------------------------------------------------------------------------- run
 
 
@@ -959,7 +998,8 @@ def merged(ctx, goal, task, commit=None):
         _tamper_check(ctx)
         _housekeeping(ctx, holding=True)
         t = gs.read_task(ctx.root, goal, task)
-        if t["state"] != "in review":
+        waiting = t["state"] == "needs owner" and commit is not None  # Q-0446: merged while it waited for the owner
+        if t["state"] != "in review" and not waiting:
             raise Refused(f"Goal {goal} task {task} is not in review. Nothing changed.")
         sha = commit or t["tip"]
         problem = gr.declared_merge_problem(ctx.env(), sha)
@@ -967,7 +1007,10 @@ def merged(ctx, goal, task, commit=None):
             raise Refused("That commit is not on the local main (update main first, or name the merge commit with "
                           "--commit). Nothing changed.")
         try:
-            gs.change_state(ctx.root, goal, task, "merged", "declared", when=ctx.when, now=ctx.now, commit=sha)
+            if waiting:
+                gs.merged_while_waiting(ctx.root, goal, task, sha, when=ctx.when, now=ctx.now)
+            else:
+                gs.change_state(ctx.root, goal, task, "merged", "declared", when=ctx.when, now=ctx.now, commit=sha)
         except gs.GoalError as e:
             raise Refused(f"{str(e).rstrip('.')}. Nothing changed.") from None
         cleaned = gr.cleanup_merged(ctx.env(), goal, task, "declared")
@@ -1622,7 +1665,7 @@ def fix_run(ctx, goal, task):
 # ----------------------------------------------------------------------------------------------- the dispatcher
 
 
-COMMANDS = ("start", "show", "approve", "run", "loop", "status", "answer", "merged", "stop", "report", "publish", "fix", "sync")
+COMMANDS = ("start", "show", "approve", "accept-plan", "run", "loop", "status", "answer", "merged", "stop", "report", "publish", "fix", "sync")
 
 
 # ----------------------------------------------------------------------------------------------- publish
@@ -1712,14 +1755,23 @@ def _publish_checked(ctx, goal, task, repo, own_only):
     own, own_state = None, None  # G-0056: a fixed task already has its pull request; its new tip goes there
     if shapes_ok and goalpr._origin_on_github(ctx.root, repo):  # one pull request at a time (owner, 2026-12-08): wait while any is open
         own = goalpr.own_number(ctx.root, goal, task)
-        busy = goalpr.open_numbers(repo)
+        split = goalpr.open_split(repo)  # one fresh answer: umwayi's own open pull requests, and those from outside
+        busy, outside_open = (None, ()) if split is None else split
         if busy is None:
             ctx.warn(f"{rules.ASK}: goal {goal} task {task}: the open pull requests of {repo} could not be read, so nothing was "
                      f"pushed: umwayi-os opens one pull request at a time. {PUBLISH_NO_PR}")
             return ASK
         # the task's own open pull request does not make it wait. Q-0355: with `open_pull_requests` above 1 in
         # umwayi.json, a pull request of another goal does not either, up to that number (`goalpr.slot`)
-        free, holder, _why = goalpr.slot(ctx.root, repo, goal, own=() if own is None else (own,), busy=busy)
+        # the owner, 2026-12-14: one pull request at a time, the outside builder's and umwayi's together. A task whose
+        # own pull request is open already opens nothing new, so its fix is pushed whatever else is open
+        outside = outside_open if own is None or own not in busy else ()
+        free, holder, _why = goalpr.slot(ctx.root, repo, goal, own=() if own is None else (own,), busy=busy, outside=outside)
+        if not free and _why == "outside":
+            ctx.warn(f"{rules.ASK}: goal {goal} task {task} waits: pull request #{holder} from outside is open on {repo}, and "
+                     f"one pull request is open at a time, umwayi's and the outside builder's together. Nothing was pushed. "
+                     f"Publish again after it is merged or closed. {PUBLISH_NO_PR}")
+            return ASK
         if not free:
             ctx.warn(f"{rules.ASK}: goal {goal} task {task} waits: pull request #{holder} is open on {repo}, and "
                      f"{goalpr.slot_words(ctx.root)}. Nothing was pushed. Publish again after it is merged or closed. {PUBLISH_NO_PR}")
@@ -2174,6 +2226,8 @@ def dispatch(ctx, args):
                            args.goal_budget_uu, args.budget, args.keep, args.tester_model or "",
                            args.tester_effort or "", args.plan_hours, args.wait_hours,
                            getattr(args, "accept_proposed", None), getattr(args, "turns", None))
+        if c == "accept-plan":
+            return accept_plan(ctx, args.goal)
         if c == "run":
             return run(ctx, args.goal)
         if c == "loop":

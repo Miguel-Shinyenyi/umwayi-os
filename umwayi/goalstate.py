@@ -710,6 +710,12 @@ def planned_entry(when, goal, agent, packets, minutes, length, h8):
 KEPT_PLAN_REL = "plan.kept.json"
 
 
+def plan_accepted_entry(when, goal, cost, old_budget):
+    return _entry(when, f"Goal {_gid(goal)} kept plan accepted: cost {_need(_N, str(cost))} UU, "
+                        f"old plan budget {_need(_N, str(old_budget))} UU",
+                  [("spent", {"a": str(cost), "b": str(old_budget)})], "text")
+
+
 def plan_refused_entry(when, goal, agent, word, context=None, protected=None, ask=None, spent=None):
     facts = [("plan_bad", {"word": word})]
     if spent is not None:
@@ -813,6 +819,7 @@ _SHAPES = (
     ("planned", re.compile(rf"Goal {_G} planned by agent (?P<agent>{_NM}): (?P<packets>{_N}) packets, (?P<minutes>{_N}) "
                            rf"minutes, goal text (?P<length>{_N}) characters sha256 (?P<h8>{_H8_RX})")),
     ("plan_refused", re.compile(rf"Goal {_G} plan refused \(reason (?P<word>{_WORD_RX})\), guide (?P<agent>{_NM})")),
+    ("plan_accepted", re.compile(rf"Goal {_G} kept plan accepted: cost (?P<cost>{_N}) UU, old plan budget (?P<old>{_N}) UU")),
     ("plan_approved", re.compile(
         rf"Goal {_G} plan approved: kept (?P<kept>T-\d{{2}}(?:,T-\d{{2}})*), dropped "
         rf"(?P<dropped>none|T-\d{{2}}(?:,T-\d{{2}})*), builder (?P<builder>{_NM}), tester (?P<tester>{_NM}), guide "
@@ -924,6 +931,10 @@ def parse_entries(entries):
             if v.planned or v.refused:
                 raise bad
             v.refused = r.fields["word"]
+        elif k == "plan_accepted":
+            if v.planned or not v.refused or v.approved or v.stopped:
+                raise bad
+            v.planned = True
         elif k == "plan_approved":
             if not v.planned or v.approved:
                 raise bad
@@ -942,6 +953,8 @@ def parse_entries(entries):
             if t is None or t.state != r.old:
                 raise bad
             t.prev, t.state, t.reason, t.seq = r.old, r.new, r.reason, t.seq + 1
+            if (r.old, r.new) == ("needs owner", "merged"):
+                t.deadline = None  # Q-0446: the merge ended the ask; no answer entry follows
             t.cause = next((d["word"] for name, d in r.facts if name == "cause"), None)
             t.blocked = next((_blocked_of_fact(d) for name, d in r.facts if name == "blocked"), None)
             for a in ("role", "agent", "base", "branch", "tip", "commit"):
@@ -1225,6 +1238,40 @@ def refuse_plan(root, goal, agent, word, *, when, now, plan_spent_uu=None, conte
     _commit(root, when, now, _goal_events(root, goal), [entry], files)
 
 
+def accept_kept_plan(root, goal, *, when, now):
+    """The owner takes a kept over budget plan at its cost: plan.json is made from plan.kept.json, the plan budget
+    becomes the measured cost, the refusal is cleared and the plan waits for approval with one queue row."""
+    g = read_goal(root, goal)
+    if g.get("refused") != "budget" or g["plan"] is not None or g.get("approved") or g.get("stopped"):
+        raise GoalError("this goal has no kept plan that waits for the owner")
+    cost = g.get(PLAN_SPENT_KEY)
+    old = g.get("plan_budget_uu")
+    if not (isinstance(cost, int) and not isinstance(cost, bool) and cost >= 0):
+        raise GoalError("this goal has no kept plan that waits for the owner")
+    if not (isinstance(old, int) and not isinstance(old, bool) and old >= 1):
+        raise GoalError("this goal has no kept plan that waits for the owner")
+    raw = _read_json(goal_dir(root, goal) / KEPT_PLAN_REL, MAX_TASK_FILE, "plan")
+    try:
+        packets = [gp.packet_from_dict(t) for t in raw["tasks"]]
+    except (KeyError, TypeError, ValueError):
+        raise GoalError("the kept plan file has the wrong shape") from None
+    if not packets:
+        raise GoalError("the kept plan file has the wrong shape")
+    plan = {"asked": int(now), "deadline": int(now) + g["plan_hours"] * 3600, "row": None, "answer": None}
+    dump = _dump({"tasks": [p.to_dict() for p in packets]}, MAX_TASK_FILE)
+    entries = [plan_accepted_entry(when, goal, cost, old),
+               approval_requested_entry(when, goal, "", None, _dt(plan["deadline"]))]
+
+    def files(ctx):
+        plan["row"] = ctx["row"]
+        return [(goal_dir(root, goal) / "goal.json",
+                 _dump(dict(g, refused=None, plan_budget_uu=cost, plan=plan), MAX_GOAL_FILE)),
+                (goal_dir(root, goal) / "plan.json", dump)]
+
+    _commit(root, when, now, _goal_events(root, goal), entries, files,
+            queue=(_row_title(goal, "", None), _row_recommendation("")))
+
+
 def _timed_out():
     return GoalError("this approval timed out and was denied")
 
@@ -1412,6 +1459,20 @@ def answer_approval(root, goal, task, answer, *, when, now):
     new, reason = ("queued", "answered") if answer == "yes" else ("stopped", "owner")
     change_state(root, goal, task, new, reason, when=when, now=now, pre=[approval_answered_entry(when, goal, task, answer)],
                  close_row=(a["row"], "Yes" if answer == "yes" else "No"))
+
+
+def merged_while_waiting(root, goal, task, commit, *, when, now):
+    """Q-0446: a task that needs the owner whose pull request was merged is merged. Seen live on 2026-12-14: G-0179 T-03
+    waited for the owner (`fix_cap`) and T-04 (`ask`), their pull requests 401 and 403 were repaired and merged, and both
+    tasks went on asking for an answer, which held the rest of the goal. The merge is the answer: one state entry
+    (`declared`, the commit), the ask is dropped from the task file and its queue row is closed as "Merged". No
+    `Approval answered` entry is written, because the owner did not answer. Raises GoalError for any other state."""
+    t = read_task(root, goal, task)
+    a = t["approval"]
+    if t["state"] != "needs owner" or not a:
+        raise GoalError("nothing waits for the owner here")
+    return change_state(root, goal, task, "merged", "declared", when=when, now=now, commit=commit,
+                        close_row=(a["row"], "Merged"))
 
 
 def _deny_task(root, goal, task, a, when, now):

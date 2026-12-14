@@ -1,4 +1,5 @@
 """deploy/driver.py (G-0256 T-03, T-06): one slice of a project's goal loop, with a stand-in for the loop."""
+import calendar
 import dataclasses
 import json
 import os
@@ -13,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from deploy import driver, notify, projects as pj, rootstate
-from umwayi import budget, logbook, units
+from umwayi import budget, logbook, trouble, units
 
 FAKE = Path(__file__).resolve().parent / "data" / "fake_loop.py"
 PROJECT = pj.Project("toy", "hackathon", "https://github.com/someone/toy", "umwayi/", "umwayi-project-toy", "queue.md", 50,
@@ -675,6 +676,52 @@ class ShadowTests(Case):
         self.assertEqual((go(), asked), (1, [7, 9, 7, 9]))
         self.assertNotIn("9", d._merge_asked())           # a merged pull request is not remembered as refused
 
+    def test_a_merge_refused_for_red_checks_is_asked_again_at_the_same_head_once_the_checks_are_green(self):
+        # pull request 402, 2026-12-14: refused for ci_not_green while a failed shard was run again; the rerun passed at
+        # the same head and nothing ever asked again, so a green pull request with two accepts stayed open
+        from deploy import panelstep
+        from umwayi import goalstate as gs
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True)
+        self.run_shadow(project)
+        asked, answer, green, reads = [], [(panelstep.REFUSED, "ci_not_green")], [False], []
+        d = self.driver(project)
+
+        def is_green(root, number):
+            reads.append(number)
+            return green[0]
+
+        def go():
+            with mock.patch.object(rootstate, "read", return_value=self.panel_state()), \
+                    mock.patch.object(gs, "read_goal", return_value={"builder": "b", "guide": "a"}):
+                return d.merge_judged(merge=lambda root, number, *a, **kw: asked.append(number) or answer[0], green=is_green)
+
+        self.assertEqual((go(), asked), (1, [7]))
+        self.assertEqual(d._merge_asked()["7:why"], "ci_not_green")
+        answer[0] = (panelstep.REFUSED, "guard_list")
+        self.assertEqual((go(), asked), (1, [7, 9]))        # the checks of 7 are still red: it is not asked, 9 is
+        self.assertEqual((go(), asked, reads), (0, [7, 9], [7, 7]))  # 9 was refused for another reason: GitHub is not read
+        green[0] = None                                      # GitHub does not answer: still refused
+        self.assertEqual((go(), asked), (0, [7, 9]))
+        green[0] = True                                      # the rerun passed, the head did not move
+        answer[0] = (panelstep.WAITING, self.heads.get(7, "h"))
+        self.assertEqual((go(), asked), (1, [7, 9, 7]))
+        self.assertEqual(d._merge_asked()["9"], self.heads.get(9, d._merge_asked()["9"]))  # the other refusal stands
+
+    def test_a_refusal_for_red_checks_that_turned_green_is_work_for_the_panel(self):
+        d = self.driver(dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True))
+        for why, green, stands in (("ci_not_green", False, True), ("ci_not_green", True, False), ("ci_not_green", None, True),
+                                   ("checks_not_passed", True, False), ("guard_list", True, True), ("", True, True)):
+            with self.subTest(why=why, green=green):
+                asked = {"7": "h1", "7:why": why}
+                self.assertIs(d.refused_here(7, "h1", asked, green=lambda root, number: green), stands)
+        self.assertFalse(d.refused_here(7, "h2", {"7": "h1", "7:why": "guard_list"}))   # the head moved
+        self.assertFalse(d.refused_here(7, None, {"7": "h1"}))
+        self.assertTrue(d.refused_here(7, "h1", {"7": "h1"}))                           # a file written before this change
+
+        def boom(root, number):
+            raise OSError("no gh")
+        self.assertTrue(d.refused_here(7, "h1", {"7": "h1", "7:why": "ci_not_green"}, green=boom))
+
     def test_the_panel_has_work_only_for_what_it_has_not_done_yet(self):
         # the owner, 2026-12-12: the loop does not sit out a slice while a green pull request waits for the panel
         from umwayi import goalstate as gs
@@ -1070,6 +1117,29 @@ class MergedRecordTests(Case):
         self.assertEqual((n, asked), (1, [("G-0001", "T-01", "a" * 40)]))
         self.assertTrue(any("pull request #7 is merged on GitHub; goal G-0001 task T-01 is recorded as merged" in line for line in self.out))
 
+    def test_a_task_that_needs_the_owner_is_recorded_too_once_its_own_pull_request_is_merged(self):
+        # Q-0446: G-0179 T-03 and T-04 went on asking the owner after pull requests 401 and 403 were merged
+        d = self.driver(PROJECT)
+        self.home.mkdir(parents=True, exist_ok=True)
+        tasks = {("G-0001", "T-01"): "needs owner", ("G-0001", "T-02"): "needs owner", ("G-0001", "T-03"): "needs owner",
+                 ("G-0001", "T-04"): "failed", ("G-0002", "T-01"): "in review"}
+        state = rootstate.RootState(False, 0, (), tasks, (), {("G-0002", "T-01"): 9})
+        numbers = {("G-0001", "T-01"): 7, ("G-0001", "T-02"): 8, ("G-0001", "T-04"): 6}  # T-03 never had a pull request
+        asked = []
+
+        def number_of(root, goal, task):
+            if (goal, task) == ("G-0001", "T-03"):
+                raise OSError("no logbook")
+            return numbers.get((goal, task))
+
+        self.assertEqual(d.waiting_pulls(state, number_of), {("G-0001", "T-01"): 7, ("G-0001", "T-02"): 8})
+        with mock.patch.object(rootstate, "read", return_value=state):
+            n = d.record_merged(view=lambda root, number: {7: "a" * 40, 9: "c" * 40}.get(number),
+                                record=lambda root, goal, task, sha, out: asked.append((goal, task, sha)) or True,
+                                number_of=number_of)
+        # 7 is merged and its task waited: recorded. 8 is still open: left. 6 belongs to a failed task: never asked about
+        self.assertEqual((n, asked), (2, [("G-0001", "T-01", "a" * 40), ("G-0002", "T-01", "c" * 40)]))
+
     def test_a_record_that_is_refused_says_so_and_the_stop_flag_asks_nobody(self):
         tasks, pulls = {("G-0001", "T-01"): "in review"}, {("G-0001", "T-01"): 7}
         n, asked = self.go(tasks, pulls, {7: "a" * 40}, ok=False)
@@ -1284,6 +1354,55 @@ class StaleGoalTests(Case):
     def event(self, day, goal):
         logbook.append(self.root, logbook.Entry(day, "umwayi goal run", f"Goal {goal} task T-01: state changed", "x", "x"))
 
+    def created(self, goal, day, value=None):
+        """Write the goal file of `goal` as umwayi shapes it, created at noon UTC of `day` (or with `value` as given)."""
+        from umwayi import goalstate as gs
+        if value is None:
+            value = calendar.timegm(time.strptime(f"{day} 12", "%Y-%m-%d %H"))
+        obj = dict.fromkeys(gs.GOAL_KEYS)
+        obj.update(version=1, goal=goal, created=value)
+        gs.goal_dir(self.root, goal, create=True)
+        gs.write_goal(self.root, goal, obj)
+
+    def test_a_goal_with_no_event_that_was_created_under_14_days_ago_is_not_stopped(self):
+        self.tasks = {("G-0001", "T-01"): "failed"}
+        self.created("G-0001", "2026-11-28")  # 13 days ago
+        self.assertEqual(self.stale().stop_stale(), [])
+        self.assertEqual(self.stops, [])
+
+    def test_a_goal_with_no_event_that_was_created_14_days_ago_or_more_is_stopped(self):
+        self.tasks = {("G-0001", "T-01"): "failed", ("G-0002", "T-01"): "failed"}
+        self.created("G-0001", "2026-11-27")  # exactly 14 days ago
+        self.created("G-0002", "2026-10-01")
+        self.assertEqual(self.stale().stop_stale(), ["G-0001", "G-0002"])
+        self.assertEqual(self.stops, ["G-0001", "G-0002"])
+
+    def test_a_goal_with_no_event_whose_creation_time_cannot_be_read_is_not_stopped(self):
+        from umwayi import goalstate as gs
+        self.tasks = {(f"G-{n:04d}", "T-01"): "failed" for n in range(1, 6)}
+        # G-0001 has no goal file at all
+        gs.goal_dir(self.root, "G-0002", create=True).joinpath("goal.json").write_text("not json", encoding="utf-8")
+        self.created("G-0003", None, value="2026-10-01")  # not a number
+        self.created("G-0004", None, value=True)          # not a time, although Python counts it as a number
+        self.created("G-0005", None, value=10 ** 20)      # no such day
+        self.assertEqual(self.stale().stop_stale(), [])
+        self.assertEqual(self.stops, [])
+
+    def test_a_goal_id_of_five_digits_is_stopped_at_14_days_without_an_event_and_left_alone_at_13(self):
+        self.tasks = {("G-10000", "T-01"): "failed", ("G-10001", "T-01"): "failed"}
+        self.event("2026-11-27", "G-10000")  # exactly 14 days ago
+        self.event("2026-11-28", "G-10001")  # 13 days ago
+        self.created("G-10000", "2026-10-01")
+        self.created("G-10001", "2026-10-01")  # old: only the event keeps it
+        self.assertEqual(self.stale().stop_stale(), ["G-10000"])
+        self.assertEqual(self.stops, ["G-10000"])
+
+    def test_an_event_that_names_a_longer_goal_id_is_not_an_event_of_the_shorter_one(self):
+        self.tasks = {("G-0001", "T-01"): "failed"}
+        self.created("G-0001", "2026-11-01")
+        self.event("2026-12-10", "G-00011")  # yesterday: it would keep G-0001 if it counted
+        self.assertEqual(self.stale().stop_stale(), ["G-0001"])
+
     def goal_stop(self, root, goal):
         self.order.append(("stop", goal))
         self.stops.append(goal)
@@ -1340,6 +1459,8 @@ class StaleGoalTests(Case):
 
     def test_with_25_stale_goals_exactly_20_are_stopped_in_one_slice(self):
         self.tasks = {(f"G-{n:04d}", "T-01"): "failed" for n in range(101, 126)}
+        for goal, _task in self.tasks:
+            self.created(goal, "2026-11-01")
         self.modes("exit 0")
         r = self.stale().run()
         self.assertEqual(r.exit, 0, self.out)
@@ -1347,6 +1468,8 @@ class StaleGoalTests(Case):
 
     def test_each_stop_writes_one_entry_and_one_message_with_ids_and_counts_is_sent(self):
         self.tasks = {("G-0001", "T-01"): "failed", ("G-0002", "T-01"): "stopped", ("G-0003", "T-01"): "failed"}
+        for goal, _task in self.tasks:
+            self.created(goal, "2026-11-01")
         before = len(self.entries())
         self.stale().care_goals()
         entries = self.entries()[before:]
@@ -1391,6 +1514,7 @@ class StaleGoalTests(Case):
 
     def test_an_error_in_the_stop_step_or_in_the_worktree_step_does_not_keep_run_from_the_slice(self):
         self.tasks = {("G-0001", "T-01"): "failed"}
+        self.created("G-0001", "2026-11-01")
 
         def boom(root, goal):
             raise OSError("no process")
@@ -1412,8 +1536,104 @@ class StaleGoalTests(Case):
         self.assertEqual((r.exit, len(self.spawned)), (0, 1), self.out)
         self.assertTrue(any("stale goals could not be stopped" in line for line in self.out))
 
+    def troubles(self):
+        """The words of trouble.log. Each line is a date, a time and one fixed word, so no path, goal text or message."""
+        log = self.root / trouble.LOG_REL
+        if not log.exists():
+            return []
+        lines = log.read_text(encoding="ascii").splitlines()
+        for line in lines:
+            self.assertRegex(line, r"\A2026-12-11 \d\d:\d\d:\d\dZ [a-z_]+\Z")
+            self.assertIn(line.split()[-1], trouble.KINDS)
+        return [line.split()[-1] for line in lines]
+
+    def one_stale(self):
+        self.tasks = {("G-0001", "T-01"): "failed"}
+        self.created("G-0001", "2026-11-01")
+        self.modes("exit 0")
+
+    def assert_slice_started(self, r):
+        self.assertEqual((r.exit, r.reason, len(self.spawned)), (0, "loop_ended", 1), self.out)
+
+    def test_an_error_in_the_stop_step_is_one_line_in_trouble_log_and_the_slice_starts(self):
+        def boom(root, goal):
+            raise OSError("/a/secret/path: no process")
+
+        self.one_stale()
+        self.assert_slice_started(self.driver(goal_stop=boom).run())
+        self.assertEqual(self.troubles(), ["stale_stop_failed"])
+
+    def test_a_goal_stop_that_fails_and_a_goal_list_that_cannot_be_read_are_one_line_each(self):
+        self.one_stale()
+        self.driver(goal_stop=lambda root, goal: False).care_goals()
+        self.assertEqual(self.troubles(), ["stale_stop_failed"])
+        with mock.patch.object(driver.Driver, "stale_goals", side_effect=ValueError("/a/secret/path")):
+            self.stale().care_goals()
+        self.assertEqual(self.troubles(), ["stale_stop_failed"] * 2)
+
+    def test_a_stop_that_cannot_be_logged_is_one_line_in_trouble_log(self):
+        self.one_stale()
+        with mock.patch.object(logbook, "append", side_effect=OSError("/a/secret/path")):
+            self.assertEqual(self.stale().stop_stale(), ["G-0001"])
+        self.assertEqual(self.troubles(), ["stale_stop_failed"])
+
+    def test_an_error_in_the_worktree_step_is_one_line_in_trouble_log_and_the_slice_starts(self):
+        self.one_stale()
+        with mock.patch.object(driver.Driver, "clear_worktrees", side_effect=RuntimeError("/a/secret/path")):
+            self.assert_slice_started(self.stale().run())
+        self.assertEqual(self.troubles(), ["stale_worktree_failed"])
+
+    def test_a_git_call_that_fails_on_a_worktree_is_one_line_and_a_dirty_worktree_is_none(self):
+        from umwayi import goalgit as gg, goalstate as gs
+        (self.root / ".umwayi").mkdir()
+        path = Path(self.tmp.name) / "wt"
+        path.mkdir()
+        cases = (((1, ""), (0, ""), 1), ((0, ""), (1, ""), 1), ((0, " M file.txt\n"), (0, ""), 0))
+        expected = 0
+        for status, remove, lines in cases:
+            def git(where, *args):
+                code, out = status if args[0] == "status" else remove
+                return subprocess.CompletedProcess(args, code, out, "/a/secret/path")
+
+            with mock.patch.object(gs, "list_tasks", return_value=["T-01"]), \
+                    mock.patch.object(gg, "real_root", lambda root: root), \
+                    mock.patch.object(gg, "worktree_path", lambda root, goal, task: path):
+                self.assertEqual(self.driver(git=git).clear_worktrees(["G-0001"]), (0, 1))
+            expected += lines
+            self.assertEqual(self.troubles(), ["stale_worktree_failed"] * expected)
+
+    def test_an_error_in_the_notify_step_is_one_line_in_trouble_log_and_the_printed_line_stays(self):
+        self.one_stale()
+        with mock.patch.object(notify, "send", side_effect=RuntimeError("/a/secret/path")):
+            self.assert_slice_started(self.stale().run())
+        self.assertEqual(self.troubles(), ["stale_notify_failed"])
+        self.assertIn("Project toy: 1 stale goal(s) stopped, 0 worktree(s) removed.", self.out)
+        self.assertIn("Project toy: the owner could not be told.", self.out)
+
+    def test_a_message_the_server_does_not_take_is_one_line_and_no_topic_is_none(self):
+        self.one_stale()
+        self.stale(environ={}).care_goals()
+        self.assertEqual(self.troubles(), [])
+        self.tasks = {("G-0002", "T-01"): "failed"}  # G-0001 has an event of today now, so it is not stale again
+        self.created("G-0002", "2026-11-01")
+        self.stale(post=lambda url, data, headers: 500).care_goals()
+        self.assertEqual(self.troubles(), ["stale_notify_failed"])
+
+    def test_each_failing_step_of_one_slice_is_one_line_with_its_own_word_and_no_queue_row(self):
+        self.tasks = {("G-0001", "T-01"): "failed", ("G-0002", "T-01"): "failed"}
+        for goal, _task in self.tasks:
+            self.created(goal, "2026-11-01")
+        self.modes("exit 0")
+        stop = lambda root, goal: goal != "G-0001" and self.goal_stop(root, goal)
+        with mock.patch.object(driver.Driver, "clear_worktrees", side_effect=RuntimeError("/a/secret/path")):
+            self.assert_slice_started(self.driver(goal_stop=stop, post=lambda url, data, headers: 500).run())
+        self.assertEqual(self.troubles(), ["stale_stop_failed", "stale_worktree_failed", "stale_notify_failed"])
+        queue = self.root / "queue.md"
+        self.assertNotIn("Concurrency: stale_", queue.read_text(encoding="utf-8") if queue.exists() else "")
+
     def test_the_stops_happen_before_the_loop_starts(self):
         self.tasks = {("G-0001", "T-01"): "failed"}
+        self.created("G-0001", "2026-11-01")
         self.modes("exit 0")
         spawn = self.spawn
         r = self.driver(goal_stop=self.goal_stop, spawn=lambda a, e: self.order.append(("spawn",)) or spawn(a, e)).run()

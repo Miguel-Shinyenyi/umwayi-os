@@ -173,6 +173,7 @@
           <li data-path="goal status"><span class="row"><span class="name">status</span><span class="what">what waits for you, the last real event and its age (changes nothing)</span></span></li>
           <li data-path="goal map"><span class="row"><span class="name">map</span><span class="what">the goal map of the newest goal as JSON, the same document GET /v1/goal-map of umwayi serve sends</span></span></li>
           <li data-path="goal approve"><span class="row"><span class="name">approve</span><span class="what">your approval of a plan: roles, model, effort and budgets (needs a terminal)</span></span></li>
+          <li data-path="goal accept-plan"><span class="row"><span class="name">accept-plan</span><span class="what">take the kept over-budget plan of a goal at its cost so it waits for your approval (needs a terminal)</span></span></li>
           <li data-path="goal answer"><span class="row"><span class="name">answer</span><span class="what">your answer to a task that needs you (needs a terminal)</span></span></li>
           <li data-path="goal merged"><span class="row"><span class="name">merged</span><span class="what">you say a task is merged (needs a terminal), for a squash merge the check cannot see</span></span></li>
           <li data-path="goal publish"><span class="row"><span class="name">publish</span><span class="what">push the branch of a task in review to origin, after the rules say Yes for goal_publish on this repo</span></span></li>
@@ -219,7 +220,7 @@
     </ul>
   </nav>
   <footer>
-    <p>28 groups and 87 commands.</p>
+    <p>28 groups and 88 commands.</p>
     <p>Made from the command line when the page was built. To refresh it, run <code>python ui/tools/cli_map.py</code> and then <code>node build.mjs</code> in <code>ui</code>.</p>
   </footer>
 </main>

@@ -501,7 +501,14 @@ def _bring_up(ctx, st, at, ran):
     answer, head = goalpr.merge_answer(repo, number, branch)
     at[1] = head
     if answer == "mergeable":
-        return
+        # git sees no conflict when two branches each took the same known-limits number in a file of their own, and
+        # main breaks once both are merged (2026-12-14, five times). Such a pull request is merged with main like one
+        # that conflicts; the merge gives its part the next free number.
+        if head is None or not goalpush.limit_number_clash(ctx.root, head, goalpush.limits_parts_of(ctx.root, head)):
+            return
+        why("main_number", f"Main merge: a known limit of pull request #{number} has a number that main also has. Main is "
+                           "merged into it, which gives it the next free number.", number, head)
+        answer = "conflicting"
     if answer != "conflicting":
         cause = {"unknown": "GitHub does not yet say whether it can be merged",
                  "elsewhere": f"GitHub does not show it open on {branch}",
@@ -590,13 +597,29 @@ def _holds_pull_request(ctx, goal, t) -> bool:
         return False
 
 
+def _holds_branch(ctx, goal, t) -> bool:
+    """Seen live on 2026-12-14 (G-0191 T-02, three answers of the owner): True for a task that was answered, has work
+    on its branch, whose branch is still there, and whose pull request was never opened (it stopped at the tester, so
+    nothing was published). `_holds_pull_request` passed it over, so it was built from the start, found its own branch
+    in the way and stopped as `leftover`, on every yes. It is worked on where its work is, by a fix try, like the
+    holder of a pull request. It holds no slot, so it does not go before anything. A branch that cannot be read is
+    False: the task is then built from the start, as before."""
+    from umwayi import goalfix, goalgit
+    try:
+        if not goalfix.holds_work(t) or gl._published(ctx, goal, t["id"]):
+            return False
+        return bool(goalgit.run_git("branch_exists", ctx.root, BRANCH=t["branch"]).ok)
+    except (UmwayiError, KeyError, TypeError, ValueError, OSError):
+        return False
+
+
 def _holder_goals(ctx) -> set:
     """The goals with a task that holds an open pull request (`_holds_pull_request`). No task of such a goal is built
     from the start: the fix try of the holder comes first."""
     found = set()
     try:
         for g in gs.list_goals(ctx.root):
-            if any(_holds_pull_request(ctx, g, t) for t in _tasks_of_open_goal(ctx, g) or ()):
+            if any(_holds_pull_request(ctx, g, t) or _holds_branch(ctx, g, t) for t in _tasks_of_open_goal(ctx, g) or ()):
                 found.add(g)
     except UmwayiError:
         pass
@@ -636,7 +659,8 @@ def _retry_failed(ctx, goal, st):
             kept = _tasks_of_open_goal(ctx, g)
             for t in kept or ():
                 holder = _holds_pull_request(ctx, g, t)
-                if t["state"] != "failed" and not holder:
+                kept = False if holder or t["state"] == "failed" else _holds_branch(ctx, g, t)
+                if t["state"] != "failed" and not holder and not kept:
                     continue
                 failed = goalfix.failed_tries(gl._events(ctx, g, t["id"])[0])
                 key = ("retry", g, t["id"], failed)
@@ -660,6 +684,10 @@ def _retry_failed(ctx, goal, st):
                 if holder:
                     ctx.say(f"Loop: goal {g} task {t['id']} was answered and its pull request is open. Fix try {failed + 1} of "
                             f"{goalfix.MAX_TRIES} starts by itself, on the task's own branch, before anything that waits for it.")
+                elif kept:
+                    ctx.say(f"Loop: goal {g} task {t['id']} was answered and its work is on its branch, with no pull request "
+                            f"yet. Fix try {failed + 1} of {goalfix.MAX_TRIES} starts by itself, on the task's own branch, and "
+                            "not a build from the start.")
                 else:
                     ctx.say(f"Loop: goal {g} task {t['id']} failed. Fix try {failed + 1} of {goalfix.MAX_TRIES} starts by itself, "
                             "on the task's own branch.")

@@ -305,7 +305,7 @@ class StateTableTests(unittest.TestCase):
         self.assertEqual(set(T["queued"]), {"running", "needs owner", "stopped"})
         self.assertEqual(set(T["running"]), {"in review", "failed", "needs owner", "stopped", "queued"})  # queued: G-0256, a lost task
         self.assertEqual(set(T["in review"]), {"merged"})
-        self.assertEqual(set(T["needs owner"]), {"queued", "stopped"})
+        self.assertEqual(set(T["needs owner"]), {"queued", "stopped", "merged"})  # merged: Q-0446, its pull request was merged
         for end in ("merged", "failed", "stopped"):
             self.assertEqual(set(T[end]), set())
 
@@ -325,7 +325,7 @@ class StateTableTests(unittest.TestCase):
 
     def test_reasons_are_a_closed_list_per_state(self):
         failed = {"builder", "outcome", "scope", "tests", "rejected", "stalled", "looping", "budget", "timeout", "readonly",
-                  "tester", "check"}
+                  "tester", "check", "empty"}  # empty: a build that made nothing (cause nothing_built)
         stopped = {"kill", "owner", "log", "signal", "unanswered", "supervisor"}
         needs = {"ask", "unclear", "busy", "dirty", "leftover", "stale", "config", "fix_cap"}  # fix_cap: G-0033 T-01
         self.assertEqual(set(gp.REASONS["failed"]), failed)

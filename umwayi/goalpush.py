@@ -58,6 +58,7 @@ _TASK = re.compile(r"T-[0-9]{2}")
 _REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
 _BRANCH = re.compile(r"umwayi/g-[0-9]{4,6}-t-[0-9]{2}")
 _TIP = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+_PART_REL = re.compile(r"docs-parts/known-limits/[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.md")  # one file of the limits folder
 _GITHUB = ("https://github.com/", "git@github.com:", "ssh://git@github.com/")
 
 # `-c` words beat the repo's own config: no hooks, and `origin` is never a mirror (a mirror push is a forced push of
@@ -186,7 +187,7 @@ def _merge_first(root, when: str, goal: str, task: str, branch: str, tip: str, r
     try:
         behind = gg.branch_behind_origin(root, branch)
         if not behind and not merged:
-            return None, tip
+            return _quick_first(root, when, goal, task, branch, tip, reviewed)
         path = gg.worktree_path(gg.real_root(root), goal, task)
         word = goalworktree.ensure(root, goal, task)  # a missing folder is made again with `git worktree add` (G-0069)
         if word is not None:
@@ -213,10 +214,85 @@ def _merge_first(root, when: str, goal: str, task: str, branch: str, tip: str, r
     if code == ASK_FIRST:
         ran = {name for argv in goalconflict.task_checks(root, goal, task) for name in argv[4:]}
     modules = [m for m in test_modules(path, listed) if m not in ran]
+    modules += [m for m in quick_modules(path) if m not in ran and m not in modules]  # what CI's quick job would run
     word, names = _run_tests(root, when, goal, task, path, modules)
     if word == "tests_failed":
         word = _fail_task(root, when, goal, task, branch, reviewed, new, names)
     return (word, tip) if word is not None else (None, new)
+
+
+QUICK_TOOL = os.path.join("tools", "ci_plan.py")  # the repo's own CI plan, relative to the task's worktree
+QUICK_NEEDS = (QUICK_TOOL, os.path.join("tools", "ci_map.json"), os.path.join("tools", "ci_shards.json"))
+QUICK_MAX = 60  # more names than this are not run: the list is an early answer, not a second suite
+_QUICK_LINE = re.compile(r"quick_modules=((?:[A-Za-z0-9_.]+)(?: [A-Za-z0-9_.]+)*)?")
+
+
+def _has_quick_tool(worktree: str) -> bool:
+    """True when the task's worktree holds the CI plan tool and its two data files as regular files."""
+    import stat
+    try:
+        return all(stat.S_ISREG(os.lstat(os.path.join(str(worktree), name)).st_mode) for name in QUICK_NEEDS)
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def _quick_tool(worktree: str, environ: dict, out: str):
+    """The one way this module starts the CI plan tool (fixed argument list, no shell): it writes the plan for the
+    branch against origin/main to the file `out`. Returns its exit code, or None. A test replaces it."""
+    import sys
+    from umwayi import goalrun
+    return goalrun._run_tool((sys.executable, "-B", "-m", "tools.ci_plan", "--event", "pull_request", "--base",
+                              "origin/main", "--github-output", out), worktree, environ)
+
+
+def quick_modules(worktree: str) -> list:
+    """Q-0437, Q-0438, Q-0415 (2026-12-14): the test modules the `quick` job of CI would run for this branch, asked from
+    the repo's own `tools/ci_plan.py`, so umwayi fails a task on them before the pull request does. Pull requests 399
+    and 402 were opened red on tests this list names. A commit queue runs its fast checks before it takes an entry.
+    [] when the repo has no such tool, when the tool fails, or when its answer is not a list of test module names:
+    then the push goes on as before. Each name must be a test file that is in the worktree."""
+    import tempfile
+    if not _has_quick_tool(worktree):
+        return []
+    try:
+        with tempfile.TemporaryDirectory(prefix="umwayi-quick-") as folder:
+            out = os.path.join(folder, "plan")
+            if _quick_tool(worktree, _tool_environ(), out) != 0:
+                return []
+            with open(out, encoding="utf-8") as f:
+                lines = f.read(200_000).split("\n")
+    except (OSError, UnicodeDecodeError, ValueError):
+        return []
+    found = []
+    for line in lines:
+        m = _QUICK_LINE.fullmatch(line)
+        if m is None:
+            continue
+        for module in (m.group(1) or "").split(" "):
+            if (_MODULE.fullmatch(module) and module.startswith("tests.") and module not in found
+                    and os.path.isfile(os.path.join(worktree, *module.split(".")) + ".py")):
+                found.append(module)
+    return found if len(found) <= QUICK_MAX else []
+
+
+def _quick_first(root, when: str, goal: str, task: str, branch: str, tip: str, reviewed: str) -> tuple:
+    """The quick list for a branch that needs no merge of main. (None, tip): go on and push. Only a root that holds the
+    CI plan tool itself looks further, so a repo without it does nothing new. The task's worktree is made again when it
+    is missing, as for a merge. A worktree that cannot be made, is not clean or is not at the branch tip runs nothing
+    and the push goes on as before: the list is run on what will be pushed, or not at all."""
+    try:
+        base = gg.real_root(root)
+        if not _has_quick_tool(base):
+            return None, tip
+        path = gg.worktree_path(base, goal, task)
+        if goalworktree.ensure(root, goal, task) is not None or gg.dirty(root, goal, task, tip=tip) is not None:
+            return None, tip
+    except (gg.GitError, gg.Refused, gg.PathRefused, OSError, ValueError):
+        return None, tip
+    word, names = _run_tests(root, when, goal, task, path, quick_modules(path))
+    if word == "tests_failed":
+        word = _fail_task(root, when, goal, task, branch, reviewed, tip, names)
+    return word, tip
 
 
 def _listed_files(root, goal: str, task: str):
@@ -637,6 +713,60 @@ def _own_number_taken(path: str, own: str) -> bool:
         return False
     if any(p.number == number for p in parts if p.rel != own):
         return True
+    return _number_on_main(path, number, own)
+
+
+def limit_number_clash(root, ref: str, paths) -> bool:
+    """True when a known-limits part among `paths`, as it is at the commit `ref`, carries a number that another part on
+    origin/main also carries. Reads only, in the root's own repository; False on any doubt (a ref or a part that cannot
+    be read, no number).
+
+    Seen live on 2026-12-14, five times in one day: two pull requests each took the next free number on their own
+    branch (404 and 405 took 422; 407, 410 and 411 took 425). git sees no conflict, because each wrote its own file, so
+    GitHub said MERGEABLE, each was green alone, and after both were merged the docs build of main was refused and
+    every open pull request turned red. A commit queue tests an entry against the tip it will land on; this is the
+    cheap form of that for the one clash that kept happening. The goal loop treats such a pull request as one that
+    conflicts with main (`goalloop`), and the panel's merge step refuses it (`deploy/panelstep.py`), until main is
+    merged into it, which gives the part the next free number."""
+    if not (isinstance(ref, str) and _TIP.fullmatch(ref)):
+        return False
+    try:
+        directory = gg.real_root(root)
+        for rel in paths or ():
+            if not (isinstance(rel, str) and rel.startswith(goaldocs.LIMITS_DIR + "/") and rel.endswith(".md")
+                    and _PART_REL.fullmatch(rel)):
+                continue
+            code, data = _git([*_PREFIX, directory, "cat-file", "blob", f"{ref}:{rel}"])
+            if code != 0:
+                continue
+            try:
+                number = goaldocs.read_limits_part(os.path.basename(rel), data).number
+            except goaldocs.PartError:
+                continue
+            if number is not None and _number_on_main(directory, number, rel):
+                return True
+    except (UmwayiError, OSError, ValueError):
+        return False
+    return False
+
+
+def limits_parts_of(root, ref: str) -> list:
+    """The known-limits parts that the commit `ref` holds and origin/main does not: the parts its pull request adds.
+    Reads only; [] on any doubt."""
+    if not (isinstance(ref, str) and _TIP.fullmatch(ref)):
+        return []
+    try:
+        code, out = _git([*_PREFIX, gg.real_root(root), "diff", "--name-only", "-z", "--diff-filter=A", "--no-renames",
+                          "refs/remotes/origin/main", ref, "--", goaldocs.LIMITS_DIR])
+    except (UmwayiError, OSError):
+        return []
+    if code != 0:
+        return []
+    return [rel for rel in out.decode("utf-8", "replace").split("\0") if _PART_REL.fullmatch(rel)]
+
+
+def _number_on_main(path: str, number: int, own: str) -> bool:
+    """True when a known-limits part on origin/main other than `own` has `number` in its header. Reads only."""
     code, out = _git([*_PREFIX, path, "grep", "-l", "-z", "-e", f"^number: {number}$", "refs/remotes/origin/main", "--",
                       goaldocs.LIMITS_DIR])
     if code != 0:

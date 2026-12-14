@@ -18,6 +18,9 @@ KINDS = {
     "budget_race": "two runs asked for the same room under a day limit, and the later one was refused",
     "run_id_taken": "a run was given the id of a run that had a reservation already; it took a new id and counts for that run",
     "queue_busy": "queue.md stayed locked by another umwayi process, and a change was not made",
+    "stale_stop_failed": "the stale goal stop met an error: a goal was not looked for, not stopped or its stop not logged",
+    "stale_notify_failed": "the owner could not be told which stale goals were stopped",
+    "stale_worktree_failed": "a worktree of a stopped stale goal could not be looked at or removed",
 }
 
 
