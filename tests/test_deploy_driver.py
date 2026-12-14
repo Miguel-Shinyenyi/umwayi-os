@@ -1619,6 +1619,18 @@ class StaleGoalTests(Case):
         self.stale(post=lambda url, data, headers: 500).care_goals()
         self.assertEqual(self.troubles(), ["stale_notify_failed"])
 
+    def test_each_failing_step_of_one_slice_is_one_line_with_its_own_word_and_no_queue_row(self):
+        self.tasks = {("G-0001", "T-01"): "failed", ("G-0002", "T-01"): "failed"}
+        for goal, _task in self.tasks:
+            self.created(goal, "2026-11-01")
+        self.modes("exit 0")
+        stop = lambda root, goal: goal != "G-0001" and self.goal_stop(root, goal)
+        with mock.patch.object(driver.Driver, "clear_worktrees", side_effect=RuntimeError("/a/secret/path")):
+            self.assert_slice_started(self.driver(goal_stop=stop, post=lambda url, data, headers: 500).run())
+        self.assertEqual(self.troubles(), ["stale_stop_failed", "stale_worktree_failed", "stale_notify_failed"])
+        queue = self.root / "queue.md"
+        self.assertNotIn("Concurrency: stale_", queue.read_text(encoding="utf-8") if queue.exists() else "")
+
     def test_the_stops_happen_before_the_loop_starts(self):
         self.tasks = {("G-0001", "T-01"): "failed"}
         self.created("G-0001", "2026-11-01")
