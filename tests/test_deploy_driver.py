@@ -1116,6 +1116,29 @@ class MergedRecordTests(Case):
         self.assertEqual((n, asked), (1, [("G-0001", "T-01", "a" * 40)]))
         self.assertTrue(any("pull request #7 is merged on GitHub; goal G-0001 task T-01 is recorded as merged" in line for line in self.out))
 
+    def test_a_task_that_needs_the_owner_is_recorded_too_once_its_own_pull_request_is_merged(self):
+        # Q-0446: G-0179 T-03 and T-04 went on asking the owner after pull requests 401 and 403 were merged
+        d = self.driver(PROJECT)
+        self.home.mkdir(parents=True, exist_ok=True)
+        tasks = {("G-0001", "T-01"): "needs owner", ("G-0001", "T-02"): "needs owner", ("G-0001", "T-03"): "needs owner",
+                 ("G-0001", "T-04"): "failed", ("G-0002", "T-01"): "in review"}
+        state = rootstate.RootState(False, 0, (), tasks, (), {("G-0002", "T-01"): 9})
+        numbers = {("G-0001", "T-01"): 7, ("G-0001", "T-02"): 8, ("G-0001", "T-04"): 6}  # T-03 never had a pull request
+        asked = []
+
+        def number_of(root, goal, task):
+            if (goal, task) == ("G-0001", "T-03"):
+                raise OSError("no logbook")
+            return numbers.get((goal, task))
+
+        self.assertEqual(d.waiting_pulls(state, number_of), {("G-0001", "T-01"): 7, ("G-0001", "T-02"): 8})
+        with mock.patch.object(rootstate, "read", return_value=state):
+            n = d.record_merged(view=lambda root, number: {7: "a" * 40, 9: "c" * 40}.get(number),
+                                record=lambda root, goal, task, sha, out: asked.append((goal, task, sha)) or True,
+                                number_of=number_of)
+        # 7 is merged and its task waited: recorded. 8 is still open: left. 6 belongs to a failed task: never asked about
+        self.assertEqual((n, asked), (2, [("G-0001", "T-01", "a" * 40), ("G-0002", "T-01", "c" * 40)]))
+
     def test_a_record_that_is_refused_says_so_and_the_stop_flag_asks_nobody(self):
         tasks, pulls = {("G-0001", "T-01"): "in review"}, {("G-0001", "T-01"): 7}
         n, asked = self.go(tasks, pulls, {7: "a" * 40}, ok=False)
