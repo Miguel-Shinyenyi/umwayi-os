@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-14 | 415 | errors of the stale goal stop go to trouble.log as fixed words, and the docs say a stopped goal cannot be started again | tests.test_deploy_driver (101) passes |
 | 2026-12-14 | 413 | the panel's merge condition passes over a preview deploy that failed only because the host's free build limit for the day was used up | `tests/test_rate_limited_preview.py` (6). |
 | 2026-12-14 | 412 | Add regression test pinning the queue gap phrase registry | python3 -B -m unittest tests.test_taskqueue_gap |
 | 2026-12-14 | 411 | a task that needs the owner is recorded as merged once its own pull request is merged; the state table has the move `needs owner` to `merged` | `tests/goal/test_merged_while_waiting.py` (6), one more in `tests/test_deploy_driver.py`, the table in `tests/goal/test_packet.py`. |
@@ -32,7 +33,6 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-14 | 405 | `goal publish` runs the test files that the `quick` job of CI would run for the branch before it pushes, and a failure goes to the fix loop; `tools.ci_shards check` fails on a shard file whose entries are out of order | `tests/test_quick_before_publish.py` (22), `LayoutTests` in `tests/test_ci_shards.py` (6). |
 | 2026-12-14 | 403 | docs/goals.md now lists the serve wire proc tests and the agents chat tests as Mac only failures | `tests.test_docs.MacOnlyFailuresDocsTests` (3): fails without the section, and when a named test is not in the file it names. |
 | 2026-12-14 | 401 | `docs/goals.md` has room again: four sections built on 2026-12-13 moved, with no change to their words, to `docs/goal-loop-2026-12-13.md`, and the page keeps a margin of 580 lines under its cap of 600 | `tests/test_docs.py`: `test_docs_goals_md_keeps_a_margin_under_the_cap`. |
-| 2026-12-14 | see the pull request | errors of the stale goal stop go to trouble.log as fixed words, and the docs say a stopped goal cannot be started again | tests.test_deploy_driver (101) passes |
 | 2026-12-13 | 406 | Daily cap refusal now names its cause with figures and the projects file | python3 -B -m unittest tests.test_deploy_cap_refusal tests.test_deploy_driver |
 | 2026-12-13 | 404 | The planning prompt lists the size of each file the goal text names, next to the 200 KB per-task context limit | tests.goal.test_plan_context_limit and tests.goal.test_plan_prompt_files, 13 tests pass |
 | 2026-12-13 | 402 | Kept over budget plans can now be accepted at cost for approval | tests.goal.test_plan_accept_kept, tests.goal.test_plan_over_budget, tests.goal.test_entries, tests.goal.test_cli |
