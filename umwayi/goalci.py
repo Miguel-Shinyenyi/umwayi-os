@@ -720,5 +720,11 @@ def _second_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, 
         say(f"CI: the fix try of goal {goal} task {task} failed ({o.word or 'unknown'}). It is not tried again. The task "
             "stays in review.")
         return True
+    if (o.state, o.reason) == ("needs owner", goalfix.CAP_CAUSE):
+        own = goalfix.last_cause(gl._events(ctx, goal, task)[0])  # the try's own cause, not the cap that hides it
+        if own:
+            say(f"CI: the fix try of goal {goal} task {task} failed ({own}). The cap of {goalfix.MAX_TRIES} failed "
+                "tries is reached, so the task needs you (cause fix_cap).")
+            return True
     say(f"CI: the fix try of goal {goal} task {task} ended as {o.state or 'unknown'} ({o.word or 'unknown'}).")
     return True

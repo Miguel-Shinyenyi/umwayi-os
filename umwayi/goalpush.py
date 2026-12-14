@@ -399,7 +399,8 @@ def _record_failure(root, when: str, goal: str, task: str, branch: str, tip: str
     path = gs.events_path(root, goal, task)
     data = fsutil.read_regular(path, goallog.MAX_LOG + goallog.MAX_LINE + 1) if path.exists() else b""
     try_n = goalfix.try_count(goallog.read(data)[0])
-    goallog.Writer(path, lambda: now).open().append(goalfix.FIX_TRY_KIND, {"try_n": try_n, "result": "failed"})
+    goallog.Writer(path, lambda: now).open().append(
+        goalfix.FIX_TRY_KIND, {"try_n": try_n, "result": "failed", "cause": "check_failed"})
     capped = try_n >= goalfix.MAX_TRIES
     state, reason = gp.reason_for(goalfix.CAP_CAUSE if capped else "check_failed")
     advice = (f"Goal {goal} task {task}: {goalfix.MAX_TRIES} fix tries failed, so umwayi tries no more. Read the task and "

@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from umwayi.errors import UmwayiError
-from umwayi.goalpacket import CHECK_NUMBER_MAX, CHECK_VERDICTS, CHECK_WHYS, MAX_WHY_CHECKS
+from umwayi.goalpacket import CAUSES, CHECK_NUMBER_MAX, CHECK_VERDICTS, CHECK_WHYS, MAX_WHY_CHECKS
 
 MAX_LINE = 4096
 MAX_LOG = 8 * 1024 * 1024
@@ -57,6 +57,35 @@ def _hex(rx):
 
 NO_WHY = "none"  # G-0014: the why of a guide_check event when the guide gave none
 FIX_TRY_RESULTS = ("failed", "passed")  # G-0036: the result words of a fix_try event, as umwayi/goalfix.py reads them
+
+
+def _fix_try_cause(v):
+    """True for the own cause of a failed fix try: a fixed cause word, never `fix_cap` (the cap is not the try's own
+    cause) and never any text."""
+    return isinstance(v, str) and v in CAUSES and v != "fix_cap"
+
+
+def _fix_try_path(v):
+    """True for the recorded path of a `fix_scope` try: the out-of-scope path, a relative printable name only."""
+    return isinstance(v, str) and 1 <= len(v) <= 256 and v.isprintable() and not v.startswith("/")
+
+
+def _fix_try_blocked(v):
+    """True for the recorded words of a blocked try: the same fixed words as `goalstate.block_words` keeps. The import
+    stays here, not at the top: `goalstate` reads this module, so the top would be a cycle."""
+    from umwayi import goalstate as gs
+    if not isinstance(v, dict):
+        return False
+    if set(v) not in (gs.BLOCK_KEYS, gs.BLOCK_KEYS | {"command"}):
+        return False
+    if not (isinstance(v.get("rule"), str) and re.fullmatch(gs.BLOCK_RULE_RX, v["rule"])):
+        return False
+    if v.get("answer") not in gs.BLOCK_ANSWERS or v.get("type") not in gs.BLOCK_TYPES:
+        return False
+    if "command" in v and not (v["type"] in gs.BLOCK_SHELL_TYPES and isinstance(v["command"], str)
+                               and re.fullmatch(gs.BLOCK_COMMAND_RX, v["command"])):
+        return False
+    return True
 
 
 def _guide_why(v):
@@ -203,7 +232,10 @@ def failure_line(v):
 
 
 # kind -> {key: check} of the keys an event may have and need not: an event written before the key still reads.
-OPTIONAL_KEYS = {"state": {"error": state_error}, PANEL_KIND: {"lines": panel_lines}}
+OPTIONAL_KEYS = {"state": {"error": state_error}, PANEL_KIND: {"lines": panel_lines},
+                 # a failed fix try carries its own cause, and for `fix_scope` the out-of-scope path, for a block the
+                 # fixed words of the block (never the text of the call)
+                 "fix_try": {"cause": _fix_try_cause, "path": _fix_try_path, "blocked": _fix_try_blocked}}
 
 
 def kind_spec(kind):

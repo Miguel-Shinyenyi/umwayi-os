@@ -10,8 +10,10 @@ A task in review can be fixed only when its record holds a valid branch and tip:
 that needs the owner with the reason `fix_cap` gets no fix packet: the owner decides.
 
 The try number is read from the task's fix try events: `fix_try` events with the data {"try_n": N, "result": WORD},
-where WORD is `failed` or `passed`. The try of a task is its failed tries plus 1, so a task with no such events is on
-try 1. A task with MAX_TRIES failed tries is refused with the cause `fix_cap`.
+where WORD is `failed` or `passed`. A failed try also carries its own cause word, and for `fix_scope` the out-of-scope
+path, for a block the fixed words of the block; the count reads only the results. The try of a task is its failed
+tries plus 1, so a task with no such events is on try 1. A task with MAX_TRIES failed tries is refused with the
+cause `fix_cap`.
 
 The fix part holds the try number, the state and the reason word of the task, its branch and tip, and the numbers of
 the checks the tester called fail or unclear in its last run. When the last state event holds the checker's error line
@@ -43,6 +45,9 @@ def holds_work(record) -> bool:
 FIX_VERDICTS = ("fail", "unclear")
 FIX_TRY_KIND = "fix_try"
 FIX_TRY_RESULTS = ("failed", "passed")
+# A `fix_try` event holds exactly `try_n` and `result`, and a failed one may also hold its own cause word, and for
+# `fix_scope` the out-of-scope path, for a block the fixed words of the block. Any other key is not a fix try event.
+FIX_TRY_OPTIONAL = ("cause", "path", "blocked")
 CAP_CAUSE = "fix_cap"
 FINISH_TEXT = "No check failed, so the work of the task is not finished: finish it on the task branch."
 COUNTED = object()  # the default try: read from the task's fix try events
@@ -81,16 +86,34 @@ def bad_checks(events, count):
 
 def try_results(events):
     """The results of the fix tries of a task, in order: `failed` or `passed` for each `fix_try` event of the fixed
-    shape. Any other event or a bad one is left out. `goal status` shows the count; `goal fix --run` compares the list
-    before and after its one try."""
+    shape. A failed try that carries its own cause (and for `fix_scope` the path, for a block the fixed words) counts
+    like one without them; any other key is not a fix try event. Any other event or a bad one is left out.
+    `goal status` shows the count; `goal fix --run` compares the list before and after its one try."""
     out = []
     for e in events or ():
         if not isinstance(e, dict) or e.get("kind") != FIX_TRY_KIND or not isinstance(e.get("data"), dict):
             continue
         data = e["data"]
-        if set(data) == {"try_n", "result"} and _whole(data["try_n"]) and data["try_n"] >= 1 \
-                and data["result"] in FIX_TRY_RESULTS:
+        if not ({"try_n", "result"} <= set(data) <= {"try_n", "result", *FIX_TRY_OPTIONAL}):
+            continue
+        if _whole(data["try_n"]) and data["try_n"] >= 1 and data["result"] in FIX_TRY_RESULTS:
             out.append(data["result"])
+    return out
+
+
+def last_cause(events):
+    """The cause word the last failed fix try recorded for itself, or None. Only a fixed cause word counts (a key of
+    `goalpacket.CAUSES` but not `fix_cap`, which is the cap and never a try's own cause); an older event with no cause
+    and any bad event give None for that try, so the caller prints the cap word as before."""
+    out = None
+    for e in events or ():
+        if not isinstance(e, dict) or e.get("kind") != FIX_TRY_KIND or not isinstance(e.get("data"), dict):
+            continue
+        data = e["data"]
+        if data.get("result") != "failed":
+            continue
+        cause = data.get("cause")
+        out = cause if isinstance(cause, str) and cause in gp.CAUSES and cause != CAP_CAUSE else None
     return out
 
 

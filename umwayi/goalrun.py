@@ -3377,8 +3377,11 @@ class _FixRun(_Run):
 
     def move(self, new, reason, **kw):
         """A move to `failed` after the start is a failed try: one `fix_try` event first, and the third one becomes
-        `needs owner` with the cause `fix_cap`."""
+        `needs owner` with the cause `fix_cap`. The event carries the try's own cause word, and for `fix_scope` the
+        out-of-scope path, for a block the fixed words of the block; a try stopped by a rule keeps the same `Blocked:`
+        line and fact as a first build."""
         cap = False
+        b = kw.get("blocked") if isinstance(kw.get("blocked"), dict) else None  # the live block of this try, if any
         said = next((d.get("word") for name, d in kw.get("facts") or () if name == "cause"), None)
         if (self.fix_started and new == "needs owner" and said == BLOCKED_CAUSE and self.origin[0] in ("failed", "queued")
                 and not self.try_done):
@@ -3390,9 +3393,20 @@ class _FixRun(_Run):
             self.blocked_failed = True
             kw = {k: v for k, v in kw.items() if k not in ("blocked", "recommendation", "question")}
             kw["facts"] = [f for f in (kw.get("facts") or []) if f[0] == "cause"] or [("cause", {"word": BLOCKED_CAUSE})]
+            if b is not None:
+                kw["facts"] = [gs.blocked_fact(b)] + kw["facts"]
         if self.fix_started and new == "failed" and not self.try_done:
             self.try_done = True
-            self.record_event(gf.FIX_TRY_KIND, {"try_n": self.try_n, "result": "failed"})
+            own = next((d.get("word") for name, d in kw.get("facts") or () if name == "cause"), None)
+            data = {"try_n": self.try_n, "result": "failed"}
+            if own is not None:
+                data["cause"] = own
+            scope_path = kw.pop("scope_path", None)
+            if own == "fix_scope" and isinstance(scope_path, str) and scope_path:
+                data["path"] = scope_path
+            if own == BLOCKED_CAUSE and b is not None:
+                data["blocked"] = dict(b)
+            self.record_event(gf.FIX_TRY_KIND, data)
             if self.try_n >= gf.MAX_TRIES:
                 cap = True
                 new, reason = gp.reason_for(gf.CAP_CAUSE)
@@ -3401,6 +3415,10 @@ class _FixRun(_Run):
                 kw["recommendation"] = (f"Goal {self.goal} task {self.task}: {gf.MAX_TRIES} fix tries failed, so umwayi tries "
                                         "no more. Read the task and its branch, then decide. Answering this queue item "
                                         "starts nothing.")
+                if own == BLOCKED_CAUSE and b is not None:
+                    kw["blocked"] = b
+                    if not any(name == "blocked" for name, _d in kw["facts"]):
+                        kw["facts"] = kw["facts"] + [gs.blocked_fact(b)]
         cause = next((d.get("word") for name, d in kw.get("facts") or () if name == "cause"), None)
         if (self.fix_started and new == "needs owner" and cause == BLOCKED_CAUSE and self.origin[0] == "in review"
                 and self.reviewed and not self.try_done):
@@ -3409,15 +3427,21 @@ class _FixRun(_Run):
             # request. It is a failed try: counted, and the task stays in review at its reviewed tip, so the next try
             # can start. The third one is `needs owner (fix_cap)` as for any failed try.
             self.try_done = True
-            self.record_event(gf.FIX_TRY_KIND, {"try_n": self.try_n, "result": "failed"})
+            data = {"try_n": self.try_n, "result": "failed", "cause": BLOCKED_CAUSE}
+            if b is not None:
+                data["blocked"] = dict(b)
+            self.record_event(gf.FIX_TRY_KIND, data)
             if self.try_n >= gf.MAX_TRIES:
                 cap = True
                 new, reason = gp.reason_for(gf.CAP_CAUSE)
                 kw["facts"] = [("cause", {"word": gf.CAP_CAUSE})] + [f for f in (kw.get("facts") or []) if f[0] != "cause"]
+                if b is not None and not any(name == "blocked" for name, _d in kw["facts"]):
+                    kw["facts"] = kw["facts"] + [gs.blocked_fact(b)]
             else:
                 new, reason = "in review", "checked"
-                kw = {"branch": self.branch, "tip": self.reviewed, "facts": [("cause", {"word": BLOCKED_CAUSE})],
-                      "not_done": "nodiff"}
+                facts = [gs.blocked_fact(b)] if b is not None else []
+                kw = {"branch": self.branch, "tip": self.reviewed,
+                      "facts": facts + [("cause", {"word": BLOCKED_CAUSE})], "not_done": "nodiff"}
                 self.reverted = True
         if self.repair and self.fix_started and new == "failed":
             # G-0114: a repair try never blocks the next task, so the pull request's task stays in review
@@ -3564,12 +3588,12 @@ class _FixRun(_Run):
                 if any(w for w, _p in why):
                     self.keep_why([f"fix scope: after tests_missing a fix try may only add to a test file ({w}): {p}"
                                    for w, p in why if w][:20])
-                    self.finish("fix_scope")
+                    self.finish("fix_scope", scope_path=next(p for w, p in why if w))
                 added = [p for _w, p in why]
                 closed = [(None if word == "test" else word, code, p) for word, code, p in closed]
             if any(word for word, _c, _p in closed):
                 self.keep_why([f"fix scope: a fix try may not change this {word} file: {p}" for word, _c, p in closed if word][:20])
-                self.finish("fix_scope")
+                self.finish("fix_scope", scope_path=next(p for word, _c, p in closed if word))
             if added:  # the test files it added to are its own for the task's scope check: the plan may have named none
                 own, self.own = self.own, tuple(self.own) + tuple(added)
                 try:

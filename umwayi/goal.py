@@ -1669,7 +1669,8 @@ def fix_run(ctx, goal, task):
                 f"Fix tries: {len(after)} ({failed} failed). The cap is {goalfix.MAX_TRIES} failed tries.")
         return OK
     if counted and o.state == "needs owner" and o.reason == goalfix.CAP_CAUSE:
-        ctx.warn(f"{head} failed ({o.word}). Fix tries: {len(after)} ({failed} failed). The cap of {goalfix.MAX_TRIES} "
+        own = goalfix.last_cause(_events(ctx, goal, task)[0])  # the try's own cause, not the cap that hides it
+        ctx.warn(f"{head} failed ({own or o.word}). Fix tries: {len(after)} ({failed} failed). The cap of {goalfix.MAX_TRIES} "
                  "failed tries is reached, so the task needs you (cause fix_cap) and umwayi tries no more.")
         return ASK
     if counted:
