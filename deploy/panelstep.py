@@ -82,7 +82,21 @@ def reject_codes(first, second) -> tuple:
     return sorted({c for v in rejected for c in v.codes if c != "ok"}), len(rejected)
 
 
-def fix_after_reject(root, goal: str, task: str, head: str, out=print, run_fix=None, *, number=None, codes=(), rejects=2) -> str:
+def reject_lines(first, second) -> list:
+    """One {"codes", "line"} entry for each judge who rejected, in judge order (Q-0529). The codes are that judge's own
+    fixed words; the line is that judge's own sentence, as `panel.parse_verdict` read it. A judge who accepted, or no
+    judge at all, gives no entry."""
+    out = []
+    for v in (first, second):
+        if v is not None and v.verdict == panel.REJECT and isinstance(v.line, str) and v.line:
+            codes = sorted({c for c in v.codes if c != "ok"})
+            if codes:
+                out.append({"codes": codes, "line": v.line})
+    return out
+
+
+def fix_after_reject(root, goal: str, task: str, head: str, out=print, run_fix=None, *, number=None, codes=(), rejects=2,
+                     lines=()) -> str:
     """A reject of the panel: one fix try of the task on its own branch, started as the goal loop starts a CI fix try
     (the run lock, the repair lock looked at, the tamper check, the task still in review). Returns the state the try
     left, `not_started`, or `blocked` for a try that did not pass and left the task in review. The cap of three failed
@@ -90,21 +104,26 @@ def fix_after_reject(root, goal: str, task: str, head: str, out=print, run_fix=N
 
     With `number` and `codes` (Q-0316) the reject is first written to the task's event log as one `panel_reject` event:
     the pull request, the head, the judges' reject words and how many rejected. The fix packet reads the words from
-    there, so the builder is told why in fixed sentences. A judge's own line never reaches the builder. A later call
-    with no codes (a try that could not start before) uses the event that is already there."""
+    there, so the builder is told why in fixed sentences. With `lines` (Q-0529) each rejecting judge's own line is
+    kept too, with its codes, so the fix try fixes what the judge named. A later call with no codes (a try that could
+    not start before) uses the event that is already there."""
     from umwayi import goal as gl
     from umwayi import goallog
     from umwayi import goalrun as gr
     from umwayi import goalstate as gs
     ctx = gl.make_ctx(root, out=out, err=out)
     codes = list(codes)
+    lines = [dict(e) for e in lines] if goallog.panel_lines(list(lines)) else []
     try:
         if isinstance(number, int) and goallog.panel_codes(codes):
             # before the run lock: a try that must wait for a build still leaves the judges' words for its later start
             with gs.lock(ctx.root):
                 if gs.read_task(ctx.root, goal, task)["state"] == "in review":
+                    data = {"pr": number, "head": head, "codes": codes, "rejects": 1 if rejects == 1 else 2}
+                    if lines:
+                        data["lines"] = lines
                     goallog.Writer(gs.events_path(ctx.root, goal, task), lambda: ctx.now).open().append(
-                        goallog.PANEL_KIND, {"pr": number, "head": head, "codes": codes, "rejects": 1 if rejects == 1 else 2})
+                        goallog.PANEL_KIND, data)
         with gr.run_lock(ctx.root):
             with gr.repair_lock(ctx.root):
                 pass
@@ -208,7 +227,8 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     if result == panel.FIX or (split and start_fix and split_may_fix(root, goal, task)):
         said = "both judges reject" if result == panel.FIX else "the judges split on"
         if start_fix:  # back to the builder as a fix try; not the owner's problem yet
-            left = fix_after_reject(root, goal, task, head, out, run_fix, number=number, codes=codes, rejects=rejects)
+            left = fix_after_reject(root, goal, task, head, out, run_fix, number=number, codes=codes, rejects=rejects,
+                                    lines=reject_lines(first, second))
             out(f"Panel: {said} pull request #{number} ({word}). A fix try of goal {goal} task {task} "
                 f"{'ended as ' + left if left != 'not_started' else 'did not start'}.")
             if fix_waits and left in ("not_started", BLOCKED):
@@ -662,6 +682,26 @@ def _answer_for(root, goal: str, task: str, word: str, out) -> bool:
         return False
 
 
+def tester_all_passed(root, goal: str, task: str) -> bool:
+    """True when the task's recorded tester verdicts all passed (Q-0530, G-0191 T-03, G-0209 T-02): every `check_result`
+    event after the tester's last start says `pass`, and there is at least one. Seen live: such a wait went to the
+    owner twice, although the tester had passed every check and only the guide was unclear. A fail, an unclear, no
+    verdict at all, and anything that cannot be read are False: the owner looks."""
+    from umwayi import fsutil, goallog
+    from umwayi import goalstate as gs
+    try:
+        data = fsutil.read_regular(gs.events_path(Path(root), goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1)
+        events, _skipped = goallog.read(data)
+    except Exception:  # noqa: BLE001  closed: what cannot be read is not all passed
+        return False
+    last = -1
+    for i, e in enumerate(events):
+        if e["kind"] == "started" and e["data"].get("role") == "tester":
+            last = i
+    verdicts = [e["data"].get("verdict") for e in events[last + 1:] if e["kind"] == "check_result"]
+    return len(verdicts) > 0 and all(v == "pass" for v in verdicts)
+
+
 def plain_leftover(root, goal: str, task: str) -> bool:
     """True when nothing of the task is left over but its own branch: no folder, no registered worktree, no unlisted
     folder, no full cap, no other task's name (`goalgit.leftover`). Seen live on 2026-12-14 (G-0191 T-02, G-0194 T-02):
@@ -683,7 +723,8 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     Yes of the owner's rules to `panel_answer`. Q-0317: also, once for a task, for the reason `ask` when a rule said No
     to a command that only reads (`panel.may_answer`); the answer starts the task again and the rule still says No.
     The owner, 2026-12-14: also, once for a task, for the reason `leftover` when nothing is left over but the task's own
-    branch (`plain_leftover`).
+    branch (`plain_leftover`). Q-0530: also, once for a task, for the reason `unclear` when the tester's recorded
+    verdicts all passed (`tester_all_passed`).
     Any other reason (another rule, a budget, a guard file, a config, the fix cap) always goes to the owner."""
     when = when or time.strftime("%Y-%m-%d", time.gmtime())
     roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}", root=root)
@@ -713,7 +754,8 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
         earlier = max(0, sum(1 for r in every if isinstance(r, dict) and r.get("id") == f"answer:{goal}:{task}") - 1)
         word = "yes" if what == "approve" else "no"
         plain = reason == panel.PLAIN_REASON and plain_leftover(root, goal, task)
-        if (panel.may_answer(reason, blocked, earlier, plain) and panel.may_turn_on(rows, "answer", needed)[0]
+        tester_ok = reason == "unclear" and tester_all_passed(root, goal, task)
+        if (panel.may_answer(reason, blocked, earlier, plain, tester_ok) and panel.may_turn_on(rows, "answer", needed)[0]
                 and give(root, goal, task, word, out)):
             out(f"Panel: both judges say {word} for goal {goal} task {task} ({reason}), and it is answered.")
             return "answered_" + word

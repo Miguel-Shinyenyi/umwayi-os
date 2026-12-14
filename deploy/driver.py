@@ -246,11 +246,17 @@ class Driver:
 
     def care_root(self) -> bool:
         """At every slice start: a clean root is fast forwarded to the current main of origin, so the loop builds on it.
-        Only a fetch and a fast-forward-only merge touch the root. Anything else (a change not committed, a history that
-        diverged, a git call that fails or raises) leaves the root as it was, prints one line that says why, and never
-        stops the slice. The second slice in a row behind is escalated to the trouble log. True when the root
-        is at the main of origin after the step."""
+        Only a fetch and a fast-forward-only merge touch the root. Anything else (a run that is going, a change not
+        committed, a history that diverged, a git call that fails or raises) leaves the root as it was, prints one line
+        that says why, and never stops the slice. The second slice in a row behind is escalated to the trouble log.
+        True when the root is at the main of origin after the step."""
         try:
+            from umwayi import goalsync
+            if goalsync.helper_run_going(str(self.root)):  # Q-0505: a run the goal locks miss moves no file under the helper
+                self.out(f"Project {self.p.id}: the root was not fast forwarded: another umwayi run holds the run lock.")
+                self._note_behind("another umwayi run holds the run lock")
+                return False
+
             def git(*args):
                 return self.git(str(self.root), *args)
             status = git("status", "--porcelain")

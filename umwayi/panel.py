@@ -62,14 +62,18 @@ def read_only_block(blocked) -> bool:
 PLAIN_REASON = "leftover"  # the owner, 2026-12-14 (fewer asks): a leftover wait with nothing in the way is a retry too
 
 
-def may_answer(reason, blocked=None, earlier=0, plain=False) -> bool:
+def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False) -> bool:
     """May the panel answer a task that needs the owner? A retry (busy, stale) as before; once for a task, an
     `ask` whose block is `read_only_block`; and, once for a task, a `leftover` wait that is `plain`: the caller looked
     and nothing is left over but the task's own branch (`panelstep.plain_leftover`), so a yes only starts the task again
-    where its work is. `earlier`: how many votes on an answer this task already had. A second such wait goes to the
-    owner: a task that stops the same way twice needs a person."""
+    where its work is; and, once for a task, an `unclear` wait whose recorded tester verdicts all passed
+    (`panelstep.tester_all_passed`), so a yes only answers a result the tester already passed. `earlier`: how many
+    votes on an answer this task already had. A second such wait goes to the owner: a task that stops the same way
+    twice needs a person."""
     if reason == PLAIN_REASON:
         return plain is True and earlier == 0
+    if reason == "unclear":
+        return tester_passed is True and earlier == 0
     return reason in ANSWER_REASONS or (reason == "ask" and earlier == 0 and read_only_block(blocked))
 # The helpers that may sit on a panel. A panel is the agents the owner names: of two or more of these helpers (the owner,
 # 2026-12-12: "switch the panel number dynamically, in case later on I add other helpers, it is easy to add and remove

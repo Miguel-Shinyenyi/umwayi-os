@@ -3,7 +3,9 @@
 `take_main(root)` does these steps, in this order. The first one that fails ends it, and the answer says why:
 
   1. the kill switch is off;
-  2. no goal run is going: the run lock is taken, and held until the end;
+  2. no goal run is going: the run lock is taken, and held until the end; and no run outside the goal locks
+     is going either (`helper_run_going`: the run lock of `umwayi/runlock.py`, taken shared, so only a run that
+     holds it alone is seen);
   3. the root is on `main`, has no changed or untracked file, and has `refs/remotes/origin/main`;
   4. `git fetch origin` of `main` only, into `origin/main`;
   5. the kill switch, the branch and the clean tree are looked at again, because a fetch takes time;
@@ -26,7 +28,7 @@ import dataclasses
 import os
 from pathlib import Path
 
-from umwayi import goalgit as gg, goalpush, goalrun as gr, goalstate as gs, kill
+from umwayi import goalgit as gg, goalpush, goalrun as gr, goalstate as gs, kill, runlock
 from umwayi.errors import UmwayiError
 
 try:
@@ -101,12 +103,31 @@ def _take(root) -> Taken:
     return Taken(True, "main was fast-forwarded to origin/main.")
 
 
+def helper_run_going(root) -> bool:
+    """True when a run outside the goal locks is going in the root (Q-0505). Every helper run holds the run lock of
+    `umwayi/runlock.py` for its whole run: supervised goal helpers take it shared, and everything else (a plain agent
+    run, a chat, a job, a workflow) takes it alone. A shared take here succeeds beside goal helpers, which the goal
+    locks already see, and fails only beside a run those locks miss. A lock that cannot be read is not a run: the
+    goal locks still refuse what they see."""
+    if not os.path.lexists(Path(root) / runlock.LOCK_REL):
+        return False
+    try:
+        with runlock.held(root, shared=True):
+            return False
+    except runlock.RunLockBusy:
+        return True
+    except Exception:  # noqa: BLE001  proceed as before when the lock cannot be read
+        return False
+
+
 def take_main(root) -> Taken:
     """Fast-forward the root's clean `main` to a freshly fetched `origin/main`, or change nothing. It raises for no git
     or lock problem: the answer says why."""
     why = _switched_off(root)
     if why:
         return _kept(why)
+    if helper_run_going(root):  # Q-0505: a run the goal locks miss moves no watched file under the helper
+        return dataclasses.replace(_kept("another umwayi run holds the run lock"), busy=True)
     try:
         with gr.run_lock(root):
             try:
