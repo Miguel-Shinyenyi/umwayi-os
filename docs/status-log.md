@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-14 | 409 | the panel's merge step asks again at the same head once the checks it refused for have turned green | `tests/test_deploy_driver.py` (2 new), `tests/test_panel.py` (the read of the checks). |
 | 2026-12-14 | 408 | the known limit of pull request 405 has the number 423; main had two limits numbered 422 and its docs build was refused | none new; `tests.test_docs` and `tests.test_w21_goldens` fail on main without this and pass with it. |
 | 2026-12-14 | 405 | `goal publish` runs the test files that the `quick` job of CI would run for the branch before it pushes, and a failure goes to the fix loop; `tools.ci_shards check` fails on a shard file whose entries are out of order | `tests/test_quick_before_publish.py` (22), `LayoutTests` in `tests/test_ci_shards.py` (6). |
 | 2026-12-14 | 403 | docs/goals.md now lists the serve wire proc tests and the agents chat tests as Mac only failures | `tests.test_docs.MacOnlyFailuresDocsTests` (3): fails without the section, and when a named test is not in the file it names. |
