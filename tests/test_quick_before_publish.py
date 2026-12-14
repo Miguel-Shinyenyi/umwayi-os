@@ -199,7 +199,8 @@ class QuickPublish(Publish):
         if broken:
             written["broken.txt"] = "the task broke it\n"
         out = self.run_task(goal, T1, [{"steps": rs.builder_steps(files=written), "spend": 2},
-                                       {"steps": rs.tester_steps(), "spend": 1}, {"steps": rs.check_steps(), "spend": 1}])
+                                       {"steps": rs.tester_steps(), "spend": 1}, {"steps": rs.check_steps(), "spend": 1}],
+                            merge_main=self.MERGE_OK)  # Q-0542: the root's own tool would run; the double merges nothing
         self.assertEqual(out.state, "in review")
         self.order.clear()
         return goal

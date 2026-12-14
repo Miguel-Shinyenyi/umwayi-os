@@ -52,6 +52,7 @@ The aim: umwayi-os runs away from the laptop, several independent projects side 
 - **A new credit reading does not hold the root.** The root care step fast forwards the root when its only changes are to the owner's `credits.yaml` and `main-goal.md`. Git itself refuses when main changed such a file too, also when the `merge.autostash` setting of git is on, and the printed line says that the change is why. Any other change still leaves the root as it was.
 - **No fast forward under a running helper (Q-0505).** The root care step and the goal loop's update before a task start leave the root as it was while a helper run is going in it, and one line says so; the next chance does the update. Every agent run holds the run lock of `umwayi/runlock.py` for its whole run, so a plain run outside the goal locks is seen with a shared take. Four guard findings of 2026-12-14 came from a fast forward to a merged pull request while such a helper ran.
 - **Messages with no topic.** With no topic set, each message is printed as a line of the slice output and remembered as told, and one line says that no topic is set. Nothing is posted.
+- **A conflicting publish gets one fix try (Q-0543, 2026-12-14).** A task in review whose publish said the merge of main conflicts went straight to the owner at every pass. Before the owner is asked, the loop now starts one fix try of the task on its own branch, whose prompt says that the merge of main conflicts and names the conflicted paths, as it already does for a conflicting open pull request (`main_merge` events with the result `try`). Once for a task and tip; after that the owner is asked as before, and the line is printed once for a tip.
 
 **The Linux ideas this copies** (the owner's design reminder, 2026-12-11):
 
@@ -179,6 +180,7 @@ The owner, 2026-12-12. The driver fast forwards the root to the main of origin a
 - **Only for the self build.** It applies when the driver's code is the root's own. A hackathon project's root is another repository, and a new commit there changes nothing in the driver.
 - **What carries over.** The stop flag, the veto window (`merge-wait.json`), the refused merges and the main goal state are files of the home, so nothing is lost.
 - **Limits.** A plain `run` does not start itself again. If starting again fails, one line says so and the driver goes on with the code it has. The run script does not pull before the first start; `keep` does it in its first seconds.
+- **The merge tool is always the newest too (Q-0542, 2026-12-14).** A task branch cut before the merge-tool fix ran its own old copy in its worktree and stopped on the `number:` line again, while main's copy passed. Every task-worktree merge (the tester merge, `goal publish`, the merge of an open pull request) now runs the copy of the root that umwayi itself runs from, with the task's worktree as the folder it works in. The argument list stays fixed: no word of a packet, a goal or a helper is in it.
 
 ## The story as a video
 

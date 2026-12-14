@@ -61,6 +61,11 @@ class Conflict(Cmd):
         patcher = mock.patch.object(goalpr, "open_draft", lambda *a, **kw: self.prs.append(a) or ("local", None))
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Q-0542: the publish step runs the root's own merge tool, not the stub file above, so the tool call is a
+        # double that exits 3, as the stub did before; what follows (goalconflict) is what these tests judge
+        patcher = mock.patch.object(goalpush, "_merge_tool", lambda worktree, environ: 3)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.calls = self.spy()
 
     def write(self, name, text, top=None):
