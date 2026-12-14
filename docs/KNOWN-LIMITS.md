@@ -3212,3 +3212,15 @@ This try fixed three faults seen live on 2026-12-14, and `tests/test_muse_try_03
 - Q-0541: a pull request body said the tester passed 7 of 4 acceptance checks. The body now counts each check once, by its latest verdict.
 
 Not covered: the supervisor and fix runs of the publish suites still plant a stub `tools/merge_main.py` in the fixture only so the `has_merge_tool` gate passes; the stub never runs. The publish-conflict fix try needs the task's fix packet and a builder, so a task at the fix cap or with no builder goes to the owner as before. The `test_owner_stop` terminal test fails in this sandbox with out of pty devices; it fails the same on the untouched base.
+
+## Shadow mode, try 4
+
+### 443. Three faults that kept a task from the queue to a merged pull request with no person stepping in
+
+This try fixed three faults seen live on 2026-12-14, and `tests/test_muse_try_04.py` proves each. No older test was changed.
+
+- G-0187 T-02: the merge fix try started no builder, because every conflicted path had a `fix_scope_word`. The supervisor now resolves those paths by code first, as `tools/merge_main.py` does: a listed generated file takes main's version and is regenerated after the builder, a number-only known-limits part takes main's number, and clashing numbers are freed for the regenerate. Only the paths that are left go to the builder and into its scope. With nothing left no builder starts. A left path a builder may not touch still refuses as before.
+- The same task: a head that was asked about once was never tried again. A `try` after which the task went to `running` and came back to `in review` with no builder `started` in between no longer counts, so the loop may try that head once more. A try in which a builder did run still counts, and so does a second try however it ended. A `try` with no run back to `in review` after it still counts.
+- Q-0544, G-0194 T-02: a failed task whose clean worktree was still there got no fix try (`worktree_leftover`). When the leftover is the registered worktree of the same task on its branch with no uncommitted change, the try removes it and makes it again, as for a missing worktree. Anything else is refused as before.
+
+Not covered: a merge fix try whose code resolution leaves a generated file the regenerate commands cannot rebuild still ends as a check failure, and the branch stays at its head. The loop retries a builder-less head only once.
