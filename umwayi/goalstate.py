@@ -710,6 +710,12 @@ def planned_entry(when, goal, agent, packets, minutes, length, h8):
 KEPT_PLAN_REL = "plan.kept.json"
 
 
+def plan_accepted_entry(when, goal, cost, old_budget):
+    return _entry(when, f"Goal {_gid(goal)} kept plan accepted: cost {_need(_N, str(cost))} UU, "
+                        f"old plan budget {_need(_N, str(old_budget))} UU",
+                  [("spent", {"a": str(cost), "b": str(old_budget)})], "text")
+
+
 def plan_refused_entry(when, goal, agent, word, context=None, protected=None, ask=None, spent=None):
     facts = [("plan_bad", {"word": word})]
     if spent is not None:
@@ -813,6 +819,7 @@ _SHAPES = (
     ("planned", re.compile(rf"Goal {_G} planned by agent (?P<agent>{_NM}): (?P<packets>{_N}) packets, (?P<minutes>{_N}) "
                            rf"minutes, goal text (?P<length>{_N}) characters sha256 (?P<h8>{_H8_RX})")),
     ("plan_refused", re.compile(rf"Goal {_G} plan refused \(reason (?P<word>{_WORD_RX})\), guide (?P<agent>{_NM})")),
+    ("plan_accepted", re.compile(rf"Goal {_G} kept plan accepted: cost (?P<cost>{_N}) UU, old plan budget (?P<old>{_N}) UU")),
     ("plan_approved", re.compile(
         rf"Goal {_G} plan approved: kept (?P<kept>T-\d{{2}}(?:,T-\d{{2}})*), dropped "
         rf"(?P<dropped>none|T-\d{{2}}(?:,T-\d{{2}})*), builder (?P<builder>{_NM}), tester (?P<tester>{_NM}), guide "
@@ -924,6 +931,10 @@ def parse_entries(entries):
             if v.planned or v.refused:
                 raise bad
             v.refused = r.fields["word"]
+        elif k == "plan_accepted":
+            if v.planned or not v.refused or v.approved or v.stopped:
+                raise bad
+            v.planned = True
         elif k == "plan_approved":
             if not v.planned or v.approved:
                 raise bad
@@ -1223,6 +1234,40 @@ def refuse_plan(root, goal, agent, word, *, when, now, plan_spent_uu=None, conte
         return out
 
     _commit(root, when, now, _goal_events(root, goal), [entry], files)
+
+
+def accept_kept_plan(root, goal, *, when, now):
+    """The owner takes a kept over budget plan at its cost: plan.json is made from plan.kept.json, the plan budget
+    becomes the measured cost, the refusal is cleared and the plan waits for approval with one queue row."""
+    g = read_goal(root, goal)
+    if g.get("refused") != "budget" or g["plan"] is not None or g.get("approved") or g.get("stopped"):
+        raise GoalError("this goal has no kept plan that waits for the owner")
+    cost = g.get(PLAN_SPENT_KEY)
+    old = g.get("plan_budget_uu")
+    if not (isinstance(cost, int) and not isinstance(cost, bool) and cost >= 0):
+        raise GoalError("this goal has no kept plan that waits for the owner")
+    if not (isinstance(old, int) and not isinstance(old, bool) and old >= 1):
+        raise GoalError("this goal has no kept plan that waits for the owner")
+    raw = _read_json(goal_dir(root, goal) / KEPT_PLAN_REL, MAX_TASK_FILE, "plan")
+    try:
+        packets = [gp.packet_from_dict(t) for t in raw["tasks"]]
+    except (KeyError, TypeError, ValueError):
+        raise GoalError("the kept plan file has the wrong shape") from None
+    if not packets:
+        raise GoalError("the kept plan file has the wrong shape")
+    plan = {"asked": int(now), "deadline": int(now) + g["plan_hours"] * 3600, "row": None, "answer": None}
+    dump = _dump({"tasks": [p.to_dict() for p in packets]}, MAX_TASK_FILE)
+    entries = [plan_accepted_entry(when, goal, cost, old),
+               approval_requested_entry(when, goal, "", None, _dt(plan["deadline"]))]
+
+    def files(ctx):
+        plan["row"] = ctx["row"]
+        return [(goal_dir(root, goal) / "goal.json",
+                 _dump(dict(g, refused=None, plan_budget_uu=cost, plan=plan), MAX_GOAL_FILE)),
+                (goal_dir(root, goal) / "plan.json", dump)]
+
+    _commit(root, when, now, _goal_events(root, goal), entries, files,
+            queue=(_row_title(goal, "", None), _row_recommendation("")))
 
 
 def _timed_out():

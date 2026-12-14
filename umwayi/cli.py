@@ -174,6 +174,9 @@ def _goal_commands(glsub) -> None:
     ga.add_argument("--tester-effort", help="the tester's effort (optional)")
     ga.add_argument("--plan-hours", type=_whole, help="1 to 168, kept in the goal file")
     ga.add_argument("--wait-hours", type=_whole, help="1 to 168: the deadline of a task that needs you (default 24)")
+    gap = glsub.add_parser("accept-plan", help="take the kept over-budget plan of a goal at its cost so it waits for your "
+                                              "approval (needs a terminal); starts nothing")
+    gap.add_argument("goal", help="the goal id, for example G-0007")
     gn = glsub.add_parser("answer", help="your answer to a task that needs you (needs a terminal); starts nothing")
     gn.add_argument("goal", help="the goal id")
     gn.add_argument("task", help="the task id, for example T-02")
@@ -1137,6 +1140,7 @@ GOAL_COMMANDS = (
     "next",
     "show",
     "approve",
+    "accept-plan",
     "run",
     "loop",
     "status",
