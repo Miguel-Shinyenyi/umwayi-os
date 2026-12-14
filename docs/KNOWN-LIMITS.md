@@ -2483,6 +2483,13 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 - A worktree counts as clean as `git status` sees it. Files that git ignores are deleted with the folder.
 - Removing a task worktree here is printed and writes no logbook entry: the one entry shape for a task says `removed after merged`.
 
+### 421. The sweep of stopped goals runs at the start of a goal run, not of a deploy slice
+
+- The sweep is in the start steps of `umwayi goal run`, before the pick. A slice of the deploy driver in which no goal run starts sweeps nothing. With the kill switch on or unknown the run ends before the sweep.
+- A kept worktree is printed again at every run for as long as it is there. It is not written to the queue or the logbook, and a removal writes no logbook entry.
+- A plan worktree has no branch. It is removed when `git status` shows nothing, so a commit made inside it is left with no name. `goal stop` and the reclaim at the cap do the same.
+- Files that git ignores are deleted with the folder.
+
 ## Cloud runs (G-0170), found while building the Modal test app
 
 ### 351. The Modal test app is written but has not run, and Modal spend is not counted
@@ -2776,6 +2783,10 @@ A plan refused as `builder` names the last Ask me first that `umwayi check` logg
 - It is the last one, not a proof that it made the guide's run fail.
 - A check logged by another session in the same root during the guide's run counts too.
 - A permission request (`acp_permission`) is not named, only a `tool_` action type.
+
+### 422. The guide is told sizes only for files the goal text names by full path
+
+The planning prompt lists the size of a file only when the owner's text writes its path from the top of the repo. A bare file name such as `goalrun.py`, a module name such as `umwayi.goalrun` or a folder gives no line. A file the guide picks on its own has no size in the prompt. The plan check still refuses a context over the limit.
 
 ## Old could not start rows (G-0096)
 
