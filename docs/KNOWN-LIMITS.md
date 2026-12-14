@@ -3111,3 +3111,21 @@ Also, `umwayi/muse.py` still holds the reason word `hook_file_missing` and the f
 - No command clears the stop of a goal, and a stopped task has no next state. A wrong stale goal stop is undone only by a new goal with the same text, which costs a new planning run and a new approval.
 - `umwayi goal stop` itself removes the clean worktrees of the goal it stops. The driver's worktree step runs after it and counts only what it removes itself, so the owner's message can say 0 worktrees removed although some were. Read in the code; no test runs both together.
 - A line of `.umwayi/trouble.log` that cannot be written (the file is at its size cap, or cannot be opened) is lost without a word.
+
+## deploy driver root care
+
+### 434. The root behind trouble word lives outside the shared kinds list
+
+The second stay behind in a row appends the fixed word root behind to
+the root trouble log with no queue row, so no uncommitted queue file
+can hold the next slice back. The shared kinds list has no word for a
+root behind, so the driver writes the line itself instead of going
+through the shared report helper. A later kinds entry for a root
+behind should replace the driver direct write and join the shared list.
+
+The streak is said once, at the second slice behind. A root that stays
+behind for a day says nothing more after that until a fast forward
+clears the streak. In a root where git does not ignore the logbook file
+the logbook entry is left out, and only the printed lines and the
+trouble word remain. The trouble log itself is under the state folder,
+which a root is expected to ignore; nothing checks that.

@@ -1,6 +1,6 @@
 section: The panel
 title: What fewer asks and the line in the notice do not cover
-number: 434
+number: 435
 
 - A notice is one way: the owner pastes the line in a terminal in the root. Nothing can be answered from the phone, on purpose: who knows the topic could then approve and answer.
 - The line is the short form. A notice may hold no slash, so it has no `cd` and no path, and it works only where `umwayi` runs as a command or the owner adds `python3 -m` before it.
