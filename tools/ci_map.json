@@ -335,6 +335,7 @@
   "tests/test_panel_votes_kept.py": ["umwayi.json"],
   "tests/test_panelstep.py": ["umwayi.json"],
   "tests/test_petition.py": ["rules.yaml"],
+  "tests/test_plan_files.py": [],
   "tests/test_pr_base.py": [".github"],
   "tests/test_pr_numbers.py": [],
   "tests/test_pr_open_watch.py": [],

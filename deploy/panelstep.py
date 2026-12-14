@@ -302,11 +302,25 @@ def _plan_text(root, goal: str) -> str:
     from umwayi import goal as gl
     from umwayi import goalstate as gs
     lines = [f"Goal {goal}: {str(gs.read_goal(Path(root), goal).get('text') or '')[:2000]}"]
-    for p, _t in gl._packets(gl.make_ctx(root), goal):
+    packets = [p for p, _t in gl._packets(gl.make_ctx(root), goal)]
+    seen = _plan_facts(root, packets)
+    for p in packets:
         lines.append(f"Task {p.id} ({p.size} min): {p.goal}")
         lines += [f"  check: {c}" for c in p.checks]
         lines.append("  files: " + ", ".join(p.files))
+        lines += [f"  read by umwayi in the tree: {line}" for line in seen.get(p.id, ())]
     return "\n".join(lines)[:shadow.MAX_DIFF_CHARS]
+
+
+def _plan_facts(root, packets) -> dict:
+    """The owner, 2026-12-14: what the files of each task hold, read by code (`umwayi/planfiles.py`), so a judge that
+    uses no tool can see whether the files a task lists can hold the change it names. Three plans in a row listed
+    the wrong files. It is evidence only: nothing is refused by it. Anything that cannot be read gives no lines."""
+    from umwayi import planfiles
+    try:
+        return planfiles.facts(root, [(p.id, " ".join([p.goal, *p.checks]), p.files, p.context) for p in packets])
+    except Exception:  # noqa: BLE001  a plan is judged as before when the tree cannot be read
+        return {}
 
 
 def _task_text(root, goal: str, task: str) -> str:
@@ -577,7 +591,9 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
         data = None
     first, second, round_n = _vote_text(root, f"the plan of goal {goal}",
                                         "Accept only when each task is small, has a check that can fail, names its files, and "
-                                        "no task touches a file only the owner decides.", roles, run, data=data)
+                                        "no task touches a file only the owner decides. Lines that start with read by umwayi "
+                                        "in the tree are facts about the files, read by code: reject with the code scope when "
+                                        "the files a task lists cannot hold the change it names.", roles, run, data=data)
     what = panel.decide_plan(first, second, round_n)
     if shadow_file is not None:
         shadow.append_row(shadow_file, panel.vote_row("plan", goal, None, {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER), None,
