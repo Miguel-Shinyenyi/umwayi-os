@@ -75,6 +75,8 @@ The aim: umwayi-os runs away from the laptop, several independent projects side 
 
 **What Modal costs is not counted.** The budget governor counts UU of AI helpers: what a model run costs. It does not see what Modal charges for a container's CPU, memory and time, for a Volume's storage, or for a schedule that fires and finds nothing to do. The bound on that is the slice (5 hours), the schedule, and the limit the owner sets on the Modal account itself.
 
+**The daily cap refusal.** The daily cap counts every run recorded in the ledger of the project root toward one spent figure for the day. When a slice refuses to start for the cap, one line says which cause stopped it. When the spent figure is at or over the cap, the line holds the spent UU figure and the cap UU figure, names the projects file and its daily_cap_uu key as the place where the cap is set, and says every run in the root counts toward the spent figure. When the ledger cannot be read, the line says the ledger cannot be read and names the cap and the projects file, and it does not say the cap is reached. Both cases end with exit 3 and reason daily_cap and start no loop.
+
 **The steps to deploy, when the owner wants to.** Nothing here was run. Each step is the owner's; from the umwayi-os folder, after this pull request is merged.
 
 1. **Modal sign-in, once.** `python3 -m pip install modal`, then `python3 -m modal setup` (a browser sign-in). Set a spending limit on the Modal account.

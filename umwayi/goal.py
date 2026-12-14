@@ -16,7 +16,7 @@ Exit codes (W9.R3.2), never 1:
                              `agent run`, the goal lock)
   show, status, report       0 printed; 2 an unexpected error
   approve, answer, merged,   0 done; 2 refused (expired, not a terminal, not the right state, a failed check;
-  stop                       nothing changed) or an unexpected error
+  stop, accept-plan           nothing changed) or an unexpected error
   run                        0 the loop ended and no task failed or was stopped; 2 a task failed or was stopped, or an
                              error; 3 a task needs the owner, the kill switch is on, the budget or a lock refused
   loop                       0 the goal was stopped or is done (every task merged); 2 a task failed or was stopped, or an
@@ -267,7 +267,13 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
     if o.exit == ASK:
         ctx.warn(f"{rules.ASK}: the planning run of goal {goal} did not start ({word}). Nothing was planned.")
     else:
-        ctx.warn(f"No: the plan of goal {goal} was refused ({word}). The goal stays without packets; start a new goal.")
+        tail = "The goal stays without packets; start a new goal."
+        try:
+            if word.startswith("budget:") and (gs.goal_dir(ctx.root, goal) / gs.KEPT_PLAN_REL).exists():
+                tail = (f"The kept plan waits; run umwayi goal accept-plan {goal} to put it up for approval at its cost.")
+        except UmwayiError:
+            pass
+        ctx.warn(f"No: the plan of goal {goal} was refused ({word}). {tail}")
     return o.exit
 
 
@@ -687,6 +693,39 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
                 "numbers and the hard caps; nothing raises them.")
     ctx.say(f"Approved goal {goal}: {len(kept)} tasks queued, {len(packets) - len(kept)} dropped. Nothing was started.",
             f"Run the first task with: umwayi goal run {goal}")
+    return OK
+
+
+def accept_plan(ctx, goal):
+    """`goal accept-plan G`: the owner takes a kept over budget plan at its measured cost, so it waits for approval.
+
+    Needs a terminal. Refused (2, nothing changed) when the goal has no kept plan, already has a plan, is approved or
+    stopped, or its kept file cannot be read. On success plan.json holds the kept tasks, the plan budget equals the cost,
+    the refusal is cleared, one queue row waits and one logbook entry names the goal, the cost and the old plan budget.
+    Starts nothing."""
+    _need_goal(goal)
+    _owner(ctx)
+    _guard(ctx)
+    _exists(ctx, goal)
+    before = gs.read_goal(ctx.root, goal)
+    cost, old = before.get(gs.PLAN_SPENT_KEY), before.get("plan_budget_uu")
+    lock = _locked(ctx)
+    try:
+        _tamper_check(ctx)
+        _housekeeping(ctx, holding=True)
+        try:
+            gs.accept_kept_plan(ctx.root, goal, when=ctx.when, now=ctx.now)
+        except gs.RecordFailed:
+            raise
+        except gs.GoalError as e:
+            raise Refused(f"{str(e).rstrip('.')}. Nothing changed.") from None
+    finally:
+        lock.__exit__(None, None, None)
+    ctx.say(f"Goal {goal} kept plan accepted at cost {cost} UU (old plan budget {old} UU). It waits for approval.",
+            f"Read it with: umwayi goal show {goal}",
+            f"Approve it with: umwayi goal approve {goal} --builder NAME --tester NAME --model M --effort E "
+            "--task-budget-uu N --goal-budget-uu N")
+    _print_show(ctx, goal)
     return OK
 
 
@@ -1622,7 +1661,7 @@ def fix_run(ctx, goal, task):
 # ----------------------------------------------------------------------------------------------- the dispatcher
 
 
-COMMANDS = ("start", "show", "approve", "run", "loop", "status", "answer", "merged", "stop", "report", "publish", "fix", "sync")
+COMMANDS = ("start", "show", "approve", "accept-plan", "run", "loop", "status", "answer", "merged", "stop", "report", "publish", "fix", "sync")
 
 
 # ----------------------------------------------------------------------------------------------- publish
@@ -2174,6 +2213,8 @@ def dispatch(ctx, args):
                            args.goal_budget_uu, args.budget, args.keep, args.tester_model or "",
                            args.tester_effort or "", args.plan_hours, args.wait_hours,
                            getattr(args, "accept_proposed", None), getattr(args, "turns", None))
+        if c == "accept-plan":
+            return accept_plan(ctx, args.goal)
         if c == "run":
             return run(ctx, args.goal)
         if c == "loop":

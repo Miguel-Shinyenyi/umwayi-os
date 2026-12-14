@@ -595,10 +595,27 @@ def cmd_times(argv):
     return 0
 
 
+def layout_problem(path):
+    """Q-0415: None, or one sentence when the file is not byte for byte what this tool writes (keys in order, one
+    space of indent, one newline at the end). A merge by git can leave two entries in the wrong order: every file is
+    still in one shard, so the check passed, the merge tool kept the file, and `tests/test_ci_shards.py` then failed
+    in CI (pull request 399, 2026-12-13). With this the merge tool sees it and writes the file again."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+        same = json.dumps(json.loads(text), indent=1, sort_keys=True) + "\n" == text
+    except (OSError, ValueError):
+        return None  # a file that cannot be read or parsed has its own answer from load_assignments
+    return None if same else f"{Path(path).name} is not laid out as this tool writes it (its entries are out of order)"
+
+
 def cmd_check(argv):
     o = parse_opts(argv, ("--assignments", "--root"))
-    assign = load_assignments(o.get("--assignments", ASSIGN_PATH))
+    path = o.get("--assignments", ASSIGN_PATH)
+    assign = load_assignments(path)
     problems = assignment_problems(assign, Path(o.get("--root", REPO)))
+    layout = layout_problem(path)
+    if layout:
+        problems = [*problems, layout]
     for p in problems:
         print(f"ci_shards: {p}", file=sys.stderr)
     if problems:
