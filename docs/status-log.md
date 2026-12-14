@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-14 | 420 | Escalate a root left behind twice in a row to the trouble log | python3 -m unittest tests.test_deploy_driver |
 | 2026-12-14 | 419 | Require tests result and shards for green checks | python3 -B -m unittest tests.test_rate_limited_preview tests.test_panel tests.test_deploy_driver |
 | 2026-12-14 | 418 | an answered task with work on its branch and no pull request gets a fix try on that branch by the loop, where it was built from the start and stopped as leftover on every yes | `tests/goal/test_answered_kept_branch.py` (4). |
 | 2026-12-14 | 417 | a build that changed no file of its task while a listed file is missing fails at once with no tester, and its next try is judged as a first build | `tests/goal/test_nothing_built.py` (13). |
@@ -38,7 +39,6 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-14 | 405 | `goal publish` runs the test files that the `quick` job of CI would run for the branch before it pushes, and a failure goes to the fix loop; `tools.ci_shards check` fails on a shard file whose entries are out of order | `tests/test_quick_before_publish.py` (22), `LayoutTests` in `tests/test_ci_shards.py` (6). |
 | 2026-12-14 | 403 | docs/goals.md now lists the serve wire proc tests and the agents chat tests as Mac only failures | `tests.test_docs.MacOnlyFailuresDocsTests` (3): fails without the section, and when a named test is not in the file it names. |
 | 2026-12-14 | 401 | `docs/goals.md` has room again: four sections built on 2026-12-13 moved, with no change to their words, to `docs/goal-loop-2026-12-13.md`, and the page keeps a margin of 580 lines under its cap of 600 | `tests/test_docs.py`: `test_docs_goals_md_keeps_a_margin_under_the_cap`. |
-| 2026-12-14 | see the pull request | Escalate a root left behind twice in a row to the trouble log | python3 -m unittest tests.test_deploy_driver |
 | 2026-12-13 | 406 | Daily cap refusal now names its cause with figures and the projects file | python3 -B -m unittest tests.test_deploy_cap_refusal tests.test_deploy_driver |
 | 2026-12-13 | 404 | The planning prompt lists the size of each file the goal text names, next to the 200 KB per-task context limit | tests.goal.test_plan_context_limit and tests.goal.test_plan_prompt_files, 13 tests pass |
 | 2026-12-13 | 402 | Kept over budget plans can now be accepted at cost for approval | tests.goal.test_plan_accept_kept, tests.goal.test_plan_over_budget, tests.goal.test_entries, tests.goal.test_cli |
