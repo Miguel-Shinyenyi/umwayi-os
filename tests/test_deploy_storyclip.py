@@ -360,6 +360,54 @@ class SwitchTests(unittest.TestCase):
             self.assertEqual(d.make_clip(pull_of=then_ok, make=self.handing_make([])), 1)  # tried once more
             self.assertEqual(reads, [7])
 
+    def test_final_pull_requests_are_not_read_again_counted(self):
+        with mock.patch.object(rootstate, "read", return_value=self.retry_state()):
+            d = self.driver(True)
+            reads1, made1 = [], []
+            def pull1(root, number):
+                reads1.append(number)
+                return (body(video=False), LINK)
+            self.assertEqual(d.make_clip(pull_of=pull1, make=self.handing_make(made1)), 0)
+            self.assertEqual(reads1, [7])
+            reads2, made2 = [], []
+            def pull2(root, number):
+                reads2.append(number)
+                return (body(), LINK)
+            self.assertEqual(d.make_clip(pull_of=pull2, make=self.handing_make(made2)), 0)
+            self.assertEqual(reads2, [])
+            self.assertEqual(made2, [])
+        with mock.patch.object(rootstate, "read", return_value=self.retry_state()):
+            d = self.driver(True)
+            reads1, made1 = [], []
+            def pull3(root, number):
+                reads1.append(number)
+                return (body(), LINK)
+            self.assertEqual(d.make_clip(pull_of=pull3, make=self.handing_make(made1)), 1)
+            self.assertEqual(reads1, [7])
+            self.assertEqual(made1, [(7, LINK)])
+            reads2, made2 = [], []
+            def pull4(root, number):
+                reads2.append(number)
+                return (body(), LINK)
+            self.assertEqual(d.make_clip(pull_of=pull4, make=self.handing_make(made2)), 0)
+            self.assertEqual(reads2, [])
+            self.assertEqual(made2, [])
+        with mock.patch.object(rootstate, "read", return_value=self.retry_state()):
+            d = self.driver(True)
+            reads1 = []
+            def pull5(root, number):
+                reads1.append(number)
+                return (body(), LINK)
+            self.assertEqual(d.make_clip(pull_of=pull5, make=lambda *a, **kw: None), 0)
+            self.assertEqual(reads1, [7])
+            reads2, made2 = [], []
+            def pull6(root, number):
+                reads2.append(number)
+                return (body(), LINK)
+            self.assertEqual(d.make_clip(pull_of=pull6, make=self.handing_make(made2)), 0)
+            self.assertEqual(reads2, [])
+            self.assertEqual(made2, [])
+
 
 if __name__ == "__main__":
     unittest.main()
