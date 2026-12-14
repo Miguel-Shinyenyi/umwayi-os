@@ -3470,9 +3470,13 @@ class _FixRun(_Run):
                 self.finish("worktree_not_clean")
             want = self.ci_head or self.fix.get("tip") or self.t.get("base") or ""
             if not want or head != want or not self.holds_reviewed_tip():
-                self.finish("worktree_leftover")
-            self.worktree, self.base = path, head
-            return
+                # a clean leftover that is still the registered worktree of this same task on its branch is removed and
+                # made again, as for a missing worktree (muse try 4, Q-0544). Anything else is refused as before.
+                if not self._remake_leftover(path, head):
+                    self.finish("worktree_leftover")
+            else:
+                self.worktree, self.base = path, head
+                return
         try:
             made = _again_if_unlisted(lambda: gg.make_fix(self.root, self.branch))
         except gg.Refused as r:
@@ -3486,6 +3490,18 @@ class _FixRun(_Run):
         self.worktree, self.base, self.made_here = made.path, made.base, True
         if self.ci_head and (made.base != self.ci_head or not self.holds_reviewed_tip()):
             self.finish("worktree_leftover")
+
+    def _remake_leftover(self, path, head):
+        """True when the leftover worktree was removed so the fix try makes it again below: it is still the registered
+        worktree of this same task on its branch, with no change that is not committed (the caller already refused a
+        dirty one). A removal git refuses, a worktree of another task or branch, and any unreadable state are False, so
+        the try is refused as before."""
+        try:
+            if not self.branch or not gg.on_branch(self.root, path, self.branch):
+                return False
+            return bool(gg.remove_unused(self.root, self.goal, self.task, head).removed)
+        except (gg.Refused, UmwayiError, ValueError, OSError):
+            return False
 
     def holds_reviewed_tip(self):
         """True unless this is a CI fix whose task branch lost the reviewed tip (or git cannot say)."""
@@ -3662,6 +3678,8 @@ class _MergeRun(_FixRun):
         self.publish = publish  # (the merge commit) -> the word of goalpush.push_resolved
         self.merge = None
         self.tree = None
+        self.merge_resolved = ()  # conflicted paths the code resolved and staged before any builder starts
+        self.merge_remaining = ()  # conflicted paths still left: the builder's only scope
 
     def begin_builder(self, agent, cap):
         from umwayi import goalcommit  # late: only a merge by hand needs it
@@ -3672,12 +3690,46 @@ class _MergeRun(_FixRun):
         # protected file. No helper starts, so no failed try is counted.
         if self.merge is not None:  # which files conflict, for the owner only (review point on pull request 356)
             self.keep_why([f"conflict with main in: {p}" for p in list(self.merge.conflicted)[:20] if p.isprintable()])
-        if self.merge is None or any(not p.isprintable() or fix_scope_word(p) for p in self.merge.conflicted):
+            self.merge_remaining = self.merge.conflicted
+            if all(p.isprintable() for p in self.merge.conflicted):
+                # a builder still never edits a generated file or a number line: the code resolves those first
+                # (a listed generated file takes main's version, a number-only limits part takes main's number)
+                self.merge_resolved, self.merge_remaining = goalcommit.auto_resolve_merge(
+                    self.root, self.tree, self.merge)
+        if self.merge is None or any(not p.isprintable() for p in self.merge.conflicted) \
+                or any(fix_scope_word(p) for p in self.merge_remaining):
             self.try_done = True
             self.finish("check_failed" if self.merge is None else "fix_scope")
 
     def write_scope(self, role, platform, files, own):
-        return super().write_scope(role, platform, self.merge.conflicted, ())
+        return super().write_scope(role, platform, self.merge_remaining, ())
+
+    def regenerate_merge(self):
+        """Run the regenerate commands of the generated files the code resolved, so they match the merged tree before
+        the merge is finished. A command that fails or cannot start ends the try as a check failure: the merge is
+        aborted and the branch stays at its head."""
+        from umwayi import goalcommit  # late: only a merge by hand needs it
+
+        entries = goalcommit.generated_regen(self.tree)
+        if entries is None:
+            self.finish("check_failed")  # the list was readable when the code resolved: it must be now
+        wanted = []
+        for path in self.merge_resolved:
+            wanted += entries.get(path, {}).get("regenerate", [])
+        if any(goalcommit._limits_part(p) for p in self.merge_resolved):
+            for entry in entries.values():
+                if any(w == "docs-parts" or w.startswith("docs-parts/") for w in entry["writes"]):
+                    wanted += entry["regenerate"]
+        seen = set()
+        for argv in wanted:
+            key = tuple(argv)
+            if key in seen:
+                continue
+            seen.add(key)
+            if argv[0] == "python":
+                argv = [sys.executable, *argv[1:]]
+            if _run_tool(argv, self.tree, tool_environ()) != 0:
+                self.finish("check_failed")
 
     def go_merge(self, checks):
         from umwayi import goalcommit
@@ -3685,19 +3737,26 @@ class _MergeRun(_FixRun):
         mode = enforce.mode_text(self.env.root, goal=self.goal, today=self.env.when())
         nonce = self.env.nonce()
 
-        # the conflicted paths are known only after the start steps, so the prompt is made when the child is given it
+        # the paths left are known only after the start steps, so the prompt is made when the child is given it
         def prompt():
-            return merge_builder_prompt(self.packet, self.merge.conflicted, checks, self.goal, self.task, self.branch,
+            return merge_builder_prompt(self.packet, self.merge_remaining, checks, self.goal, self.task, self.branch,
                                         nonce, mode=mode, rules=self.card_rules("builder"))
         try:
-            res = self.start_role("builder", prompt)
-            self.after_stop("builder", res)
-            self.after_exit(res)
-            self.step_kill()
-            new, cause = goalcommit.finish_merge(self.root, self.tree, self.merge)
-            if new is None:
-                self.finish(cause)
-            word = self.publish(new)
+            try:
+                prepared = self.prepare_role("builder", prompt)
+                if self.merge_remaining:
+                    res = self.run_child("builder", *prepared)
+                    self.after_stop("builder", res)
+                    self.after_exit(res)
+                # with nothing left no builder is needed: the code already resolved every conflicted path
+                self.step_kill()
+                self.regenerate_merge()
+                new, cause = goalcommit.finish_merge(self.root, self.tree, self.merge)
+                if new is None:
+                    self.finish(cause)
+                word = self.publish(new)
+            finally:
+                self.release_run_lock("builder")
             if word == "kill":
                 self.stop_running("kill_switch")
             if word not in ("pushed", "unrecorded"):

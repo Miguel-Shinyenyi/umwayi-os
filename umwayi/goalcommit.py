@@ -182,6 +182,192 @@ def abort_merge(root, worktree: str) -> None:
         pass  # it stays: the next start sees a worktree that is not clean
 
 
+# --------------------------------------------------------------------------------- resolving by code (muse try 4)
+
+# A builder must still never edit a generated file or a limits number line (the scope file and the scope check keep it
+# that way). Before the builder of a merge by hand starts, the supervisor resolves those paths itself, as
+# `tools/merge_main.py` does: a listed generated file takes main's version and is regenerated after the builder; a
+# known-limits part where both sides only changed the `number:` line takes main's number; `renumber_clashes` then frees
+# a number of this branch that main also holds, so the regenerate gives it the next free one. Only the paths that are
+# left go to the builder and into its scope. Nothing here weakens a guard: a path the code cannot resolve stays, and
+# the caller still refuses a left path a builder may not touch.
+GENERATED_LIST = "tools/generated_files.json"  # the same list tools/merge_main.py reads
+_NUMBER_LINE = re.compile(r"^number: ([1-9][0-9]{0,5})\n", re.M)  # the same line tools/merge_main.py reads
+
+
+def generated_regen(worktree: str):
+    """{generated path: {"regenerate": the argument lists, "writes": the covered paths}} from the list in the worktree,
+    or None when the list cannot be read. Pure file read, no git. A bad entry (no path, no commands) is left out; a
+    missing `writes` reads as []."""
+    import json
+
+    try:
+        with open(os.path.join(worktree, GENERATED_LIST), "rb") as f:
+            entries = json.loads(f.read().decode("utf-8"))["files"]
+        out = {}
+        for e in entries:
+            path, regen = e["path"], e["regenerate"]
+            writes = e.get("writes", [])
+            if isinstance(path, str) and path and isinstance(regen, list) and regen \
+                    and all(isinstance(c, dict) and isinstance(c.get("argv"), list) and c["argv"]
+                            and all(isinstance(w, str) and w for w in c["argv"]) for c in regen) \
+                    and isinstance(writes, list) and all(isinstance(w, str) and w for w in writes):
+                out[path] = {"regenerate": [list(c["argv"]) for c in regen], "writes": list(writes)}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return out
+
+
+def _header_number(text):
+    """(the number, its match) of a limits part, read from its header (the lines before the first blank line), or None.
+    The same rule tools/merge_main.py uses."""
+    head = text.split("\n\n", 1)[0] + "\n"
+    m = _NUMBER_LINE.search(head)
+    return (int(m.group(1)), m) if m else None
+
+
+def limits_number_resolution(ours, theirs):
+    """The resolved text when both sides of a known-limits part changed only the header `number:` line, or None. Pure.
+    Takes main's (theirs) number and keeps the branch's (ours) words, as tools/merge_main.py does."""
+    if not (isinstance(ours, str) and isinstance(theirs, str)):
+        return None
+    try:
+        ours_n, theirs_n = _header_number(ours), _header_number(theirs)
+    except (AttributeError, TypeError):
+        return None
+    if ours_n is None or theirs_n is None or ours_n[0] == theirs_n[0]:
+        return None
+    ours_m, theirs_m = ours_n[1], theirs_n[1]
+    if ours[:ours_m.start()] + ours[ours_m.end():] != theirs[:theirs_m.start()] + theirs[theirs_m.end():]:
+        return None
+    return ours[:ours_m.start()] + theirs[theirs_m.start():theirs_m.end()] + ours[ours_m.end():]
+
+
+def _limits_part(path):
+    """True when `path` is a known-limits part (goaldocs.LIMITS_DIR, read here so the two never drift apart)."""
+    from umwayi import goaldocs
+
+    return isinstance(path, str) and path.startswith(goaldocs.LIMITS_DIR + "/") and path.endswith(".md")
+
+
+def _stage_text(directory: str, path: str, text: bytes) -> bool:
+    """Write `text` to `path` in the worktree and stage it. False when the write or the stage failed. A link or an
+    escape of the worktree is refused: the path is left for the caller."""
+    try:
+        full = os.path.join(directory, path)
+        if os.path.realpath(full) != full:
+            return False
+        with open(full, "wb") as f:
+            f.write(text)
+        return _in(directory, "add", "--", path)[0] == 0
+    except (OSError, gg.GitError, ValueError):
+        return False
+
+
+def _take_theirs(directory: str, path: str) -> bool:
+    """Stage main's version of the conflicted `path`. False when it cannot be read, written or staged."""
+    try:
+        blob = _read(directory, "cat-file", "-p", f":3:{path}")
+    except (gg.GitError, ValueError):
+        return False
+    return _stage_text(directory, path, blob)
+
+
+def _resolve_number(directory: str, path: str) -> bool:
+    """Stage the number resolution of the conflicted limits part `path` (main's number, the branch's words). False when
+    either side cannot be read or changed more than the number line."""
+    try:
+        ours = _read(directory, "cat-file", "-p", f":2:{path}").decode("utf-8")
+        theirs = _read(directory, "cat-file", "-p", f":3:{path}").decode("utf-8")
+    except (gg.GitError, ValueError, UnicodeDecodeError):
+        return False
+    text = limits_number_resolution(ours, theirs)
+    if text is None:
+        return False
+    try:
+        data = text.encode("utf-8")
+    except (UnicodeDecodeError, ValueError):
+        return False
+    return _stage_text(directory, path, data)
+
+
+def _renumber_clashes(directory: str, main: str) -> None:
+    """Free a number of a limits part of this branch that a part at `main` also holds: take the number line out, so the
+    regenerate that runs next gives it the next free number. Main's parts are never changed. The same rule
+    tools/merge_main.py uses. A part that cannot be read is left alone."""
+    from umwayi import goaldocs
+
+    directory = os.path.realpath(directory)  # a root through a link (macOS /var) still compares equal below
+    folder = os.path.join(directory, goaldocs.LIMITS_DIR)
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return
+    found = {}
+    for name in names:
+        if name.startswith("00-") or not name.endswith(".md"):
+            continue
+        full = os.path.join(folder, name)
+        if os.path.realpath(full) != full:
+            continue
+        try:
+            with open(full, "rb") as f:
+                text = f.read().decode("utf-8")
+            n = _header_number(text)
+            if n is None:
+                continue
+            rel = f"{goaldocs.LIMITS_DIR}/{name}"
+            on_main = _in(directory, "cat-file", "-e", f"{main}:{rel}")[0] == 0
+            found.setdefault(n[0], []).append((rel, full, text, n[1], on_main))
+        except (OSError, ValueError, UnicodeDecodeError):
+            continue
+    for number, parts in sorted(found.items()):
+        if len(parts) < 2 or not any(on_main for *_x, on_main in parts):
+            continue
+        keep = parts[0][0] if all(on_main for *_x, on_main in parts) else None
+        for rel, full, text, m, on_main in parts:
+            if rel == keep or (keep is None and on_main):
+                continue
+            try:
+                with open(full, "wb") as f:
+                    f.write((text[:m.start()] + text[m.end():]).encode("utf-8"))
+            except (OSError, ValueError):
+                pass
+
+
+def auto_resolve_merge(root, worktree: str, merge: Merge):
+    """Resolve by code the conflicted paths a builder must never edit, and stage them: a listed generated file takes
+    main's version; a known-limits part that only changed the number line takes main's number; then clashing numbers of
+    this branch are freed for the regenerate. Returns (resolved, remaining): the conflicted paths the code resolved and
+    the ones still left for the builder. When the generated list cannot be read nothing is resolved: the caller refuses
+    as before. Never raises: a path the code cannot resolve stays in remaining."""
+    resolved, remaining = [], []
+    try:
+        directory = gg.check_path(root, worktree, must_exist=True)
+        entries = generated_regen(directory)
+        if entries is None:
+            return (), tuple(merge.conflicted)
+        for path in merge.conflicted:
+            try:
+                if path in entries:
+                    done = _take_theirs(directory, path)
+                elif _limits_part(path):
+                    done = _resolve_number(directory, path)
+                else:
+                    done = False
+            except (gg.GitError, gg.PathRefused, OSError, ValueError, UnicodeDecodeError):
+                done = False
+            (resolved if done else remaining).append(path)
+        if resolved:
+            try:
+                _renumber_clashes(directory, merge.main)
+            except (gg.GitError, OSError, ValueError):
+                pass
+    except (gg.GitError, gg.PathRefused, ValueError):
+        return (), tuple(merge.conflicted)
+    return tuple(resolved), tuple(remaining)
+
+
 def number_part(branch: str) -> str:
     """The one path a number commit may hold: the task's status part. `umwayi/g-0002-t-01` gives `docs-parts/status-log/G-0002-T-01.md`."""
     if not (isinstance(branch, str) and _BRANCH.fullmatch(branch)):

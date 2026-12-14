@@ -388,8 +388,9 @@ def _publish_task(ctx, st, repo, goal, task):
     before the owner is asked (Q-0543, G-0187 T-02). Once for a task and tip: a head the loop already asked about is
     skipped with one line, and a head that had its try gets none. Returns True when a fix try ran."""
     head = _publish_head(ctx, goal, task)
-    if head and _merge_done(ctx, goal, task, head):
-        if "asked" in _merge_done(ctx, goal, task, head):
+    done = _merge_open(ctx, goal, task, head) if head else []
+    if done:
+        if "asked" in done:
             goalci.once(ctx.say, st.said, "publish_conflict", f"{goal} {task}", head,
                         f"Publish waits: goal {goal} task {task} still conflicts with main at {head[:12]}. It waits for you.")
         else:
@@ -398,12 +399,12 @@ def _publish_task(ctx, st, repo, goal, task):
         return False
     words = gl.auto_publish(ctx, goal, only=task)
     word = words.get(task) if isinstance(words, dict) else None
-    if word not in gl.PUBLISH_CONFLICT_WORDS or not head or _merge_done(ctx, goal, task, head) != []:
+    if word not in gl.PUBLISH_CONFLICT_WORDS or not head or _merge_open(ctx, goal, task, head) != []:
         return False
     sleep = ctx.env().sleep
     try:
         with _repair_locks(ctx, goal, task) as alone:
-            if _merge_done(ctx, goal, task, head) != []:  # another loop was there before the lock was ours
+            if _merge_open(ctx, goal, task, head) != []:  # another loop was there before the lock was ours
                 return False
             if not alone:
                 goalci.once(ctx.say, st.said, "publish_busy", f"{goal} {task}", head,
@@ -492,6 +493,55 @@ def _merge_done(ctx, goal, task, head):
 def _merge_record(ctx, goal, task, result, number, head):
     goallog.Writer(gs.events_path(ctx.root, goal, task), lambda: ctx.now).open().append(
         goallog.MAIN_MERGE_KIND, {"result": result, "pr": number, "head": head})
+
+
+def _merge_try_ran(ctx, goal, task, head):
+    """True when the last recorded try of this head counts. A try after which the task went to `running` and came
+    back to `in review` with no builder `started` event in between does not count, so the loop may try that head
+    once more (muse try 4, G-0187 T-02: the run itself ended in order with no builder). A try in which a builder
+    did run still counts, and so does a second try however it ended: only one builder-less run is forgiven. A `try`
+    with no run back to `in review` after it (a loop that ended during its try) counts as before. True when the log
+    cannot be read or holds no try of this head: the loop refuses as before."""
+    path = gs.events_path(ctx.root, goal, task)
+    try:
+        data = fsutil.read_regular(path, goallog.MAX_LOG + goallog.MAX_LINE + 1) if path.exists() else b""
+    except OSError:
+        return True
+    events = goallog.read(data)[0]
+    tries = [i for i, e in enumerate(events)
+             if isinstance(e, dict) and e.get("kind") == goallog.MAIN_MERGE_KIND
+             and isinstance(e.get("data"), dict) and e["data"].get("result") == "try" and e["data"].get("head") == head]
+    if len(tries) != 1:
+        return True
+    asks = [i for i in range(tries[-1] + 1, len(events))
+            if isinstance(events[i], dict) and events[i].get("kind") == goallog.MAIN_MERGE_KIND
+            and isinstance(events[i].get("data"), dict) and events[i]["data"].get("result") == "asked"
+            and events[i]["data"].get("head") == head]
+    end = asks[0] if asks else len(events)
+    window = events[tries[-1] + 1:end]
+    if any(isinstance(e, dict) and e.get("kind") == "started" and isinstance(e.get("data"), dict)
+           and e["data"].get("role") == "builder" for e in window):
+        return True
+    out = None
+    for e in window:
+        if not (isinstance(e, dict) and e.get("kind") == "state" and isinstance(e.get("data"), dict)):
+            continue
+        data_ = e["data"]
+        if out is None and data_.get("from") == "in review" and data_.get("to") == "running" \
+                and data_.get("reason") == "start":
+            out = True
+        elif out and data_.get("from") == "running" and data_.get("to") == "in review":
+            return False
+    return True
+
+
+def _merge_open(ctx, goal, task, head):
+    """The recorded results that still stop a new try of this head: `_merge_done`, unless its only try ran back to
+    `in review` with no builder start (muse try 4), when nothing stops it. None when the log cannot be read."""
+    done = _merge_done(ctx, goal, task, head)
+    if done and "asked" in done and not _merge_try_ran(ctx, goal, task, head):
+        return []
+    return done
 
 
 @contextlib.contextmanager
@@ -628,7 +678,8 @@ def _bring_up(ctx, st, at, ran):
     if done is None:
         why("main_events", f"Main merge waits: the event log of goal {goal} task {task} cannot be read.", number, head)
         return
-    if done:
+    if _merge_open(ctx, goal, task, head):
+        done = _merge_done(ctx, goal, task, head)
         why("main_tried", f"Main merge: pull request #{number} still conflicts with main. It waits for you (see the queue)."
             if "asked" in done else tried, number, head)
         return
@@ -645,7 +696,7 @@ def _bring_up(ctx, st, at, ran):
         st.note(ctx, f"Main merge: the fix try of pull request #{number} waits until no goal run holds the run lock.")
         return
     with _repair_locks(ctx, goal, task) as alone:
-        if _merge_done(ctx, goal, task, head) != []:  # another loop was there before the lock was ours
+        if _merge_open(ctx, goal, task, head) != []:  # another loop was there before the lock was ours
             why("main_taken", f"Main merge: the record of pull request #{number} changed before this loop could try it, so "
                               "nothing was done.", number, head)
             return
