@@ -144,6 +144,20 @@ def ci_running(root: str, number: int) -> bool | None:
     return draft or checks_running(checks) or checks_not_started(checks)
 
 
+def ci_green_now(root: str, number: int) -> bool | None:
+    """True when every check of the pull request has ended well and it is not a draft, False when not, None when GitHub
+    could not be asked. Read only, one call, the same reading of the list as the merge step's `ci_green`."""
+    p = subprocess.run(["gh", "pr", "view", str(number), "--json", "statusCheckRollup,isDraft"], cwd=root, capture_output=True,
+                       text=True, timeout=120, check=False)
+    if p.returncode != 0:
+        return None
+    try:
+        d = json.loads(p.stdout)
+        return checks_green(d.get("statusCheckRollup") or []) and d.get("isDraft") is not True
+    except (ValueError, AttributeError):
+        return None
+
+
 _GOOD = ("SUCCESS", "SKIPPED", "NEUTRAL")
 
 

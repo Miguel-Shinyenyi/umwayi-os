@@ -295,6 +295,18 @@ class ShadowTests(unittest.TestCase):
                 self.assertIs(shadow.ci_running(".", 7), want, answer)
         with mock.patch.object(shadow.subprocess, "run", return_value=mock.Mock(returncode=1, stdout="")):
             self.assertIsNone(shadow.ci_running(".", 7))
+        # the read the driver uses to forget a refusal for red checks: green only when every check ended well, never a draft
+        failed = {"workflowName": "tests", "name": "result", "status": "COMPLETED", "conclusion": "FAILURE"}
+        for answer, want in (({"isDraft": False, "statusCheckRollup": after}, True),
+                             ({"isDraft": True, "statusCheckRollup": after}, False),
+                             ({"isDraft": False, "statusCheckRollup": after + [failed]}, False),
+                             ({"isDraft": False, "statusCheckRollup": after + [{"workflowName": "tests", "status": "IN_PROGRESS"}]}, False),
+                             ({"isDraft": False, "statusCheckRollup": []}, False)):
+            with mock.patch.object(shadow.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=json.dumps(answer))):
+                self.assertIs(shadow.ci_green_now(".", 7), want, answer)
+        for bad in (mock.Mock(returncode=1, stdout=""), mock.Mock(returncode=0, stdout="not json"), mock.Mock(returncode=0, stdout="[]")):
+            with mock.patch.object(shadow.subprocess, "run", return_value=bad):
+                self.assertIsNone(shadow.ci_green_now(".", 7))
         # the facts of a draft are never green, whatever its list says
         facts = {"files": [{"path": "docs/a.md"}], "mergeable": "MERGEABLE", "statusCheckRollup": after, "isDraft": True}
         for draft, green in ((True, False), (False, True)):
