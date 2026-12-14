@@ -23,6 +23,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
 | 2026-12-14 | 401 | `docs/goals.md` has room again: four sections built on 2026-12-13 moved, with no change to their words, to `docs/goal-loop-2026-12-13.md`, and the page keeps a margin of 580 lines under its cap of 600 | `tests/test_docs.py`: `test_docs_goals_md_keeps_a_margin_under_the_cap`. |
+| 2026-12-14 | see the pull request | `goal publish` runs the test files that the `quick` job of CI would run for the branch before it pushes, and a failure goes to the fix loop; `tools.ci_shards check` fails on a shard file whose entries are out of order | `tests/test_quick_before_publish.py` (22), `LayoutTests` in `tests/test_ci_shards.py` (6). |
 | 2026-12-13 | 401 | Document PR 366 changed test expectations in the testing doc | |
 | 2026-12-13 | 400 | the start of every goal run now removes clean worktrees of stopped goals and names the changed ones (Q-0232) | python3 -B -m unittest tests.test_q0232_slice_cleanup, 5 tests passed |
 | 2026-12-13 | 399 | Keep valid over-budget plans with cost in UU | python3 -m unittest tests.goal.test_plan_over_budget |

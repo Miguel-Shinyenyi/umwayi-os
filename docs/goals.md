@@ -216,6 +216,18 @@ Which model a role uses is set where the role is named: `goal approve --model M 
 
 Test: `tests/goal/test_usage_pause.py`.
 
+### The quick tests of CI run before a publish (Q-0415, Q-0437, Q-0438)
+
+Pull requests 399 and 402 were opened by umwayi and were red at once, on tests the `quick` job of CI named within two minutes. Each then needed a person. A commit queue runs its fast checks before it takes an entry, and `goal publish` now does the same (`umwayi/goalpush.py`, `quick_modules`).
+
+- **The list.** The repo's own `tools/ci_plan.py` is started in the task's worktree for the branch against `origin/main` (a fixed argument list, the fixed tool environment). Its `quick_modules` line names the test files CI's quick job would run. Only names of test files that are in the worktree are taken, at most 60.
+- **When.** After a merge of main, with the test files the packet lists, each file once. For a branch that needs no merge, alone, in the task's worktree, which is made again when it is missing.
+- **A failure** is the same as a failed listed test: nothing is pushed, the task is `failed` with one more failed fix try that holds the test ids, and the fix loop works on it.
+- **Nothing new happens** in a repo without `tools/ci_plan.py`, `tools/ci_map.json` and `tools/ci_shards.json`, when the tool fails, or when the worktree is not clean or not at the branch tip. The push then goes on as before.
+- **The shard file.** `python -m tools.ci_shards check` now also fails when `tools/ci_shards.json` is not byte for byte what the tool writes, so `tools/merge_main` writes it again after a merge that left two entries in the wrong order.
+
+Tests: `tests/test_quick_before_publish.py`, `LayoutTests` in `tests/test_ci_shards.py`.
+
 ### A branch past the reviewed tip (G-0093)
 
 The pull request number step commits on top of the reviewed tip. `publish` (by command, automatic or from `sync`) still takes such a branch: it merges main into it when it lacks `origin/main` (as of the last fetch), runs the task's test files and pushes it to the open pull request, as for [a fixed task](#the-commands-built-w98). The reviewed tip in the logbook does not change.
