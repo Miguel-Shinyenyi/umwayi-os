@@ -1662,9 +1662,14 @@ class BehindEscalationTests(Case):
         rows = logbook.read_checked(self.home / "root") if (self.home / "root" / "LOGBOOK.md").exists() else []
         self.assertEqual(rows, [])
 
+    def ignoring_git(self, root, *a):
+        """git fails as in `failing_git`, but answers that it ignores LOGBOOK.md in the root."""
+        import subprocess
+        return subprocess.CompletedProcess(a, 0 if a[:1] == ("check-ignore",) else 128, "", "")
+
     def test_two_stays_behind_in_a_row_raise_a_trouble_log_entry_or_an_owner_notice(self):
         (self.home / "root").mkdir(parents=True, exist_ok=True)
-        d = self.driver(git=lambda root, *a: self.failing_git(root, *a))
+        d = self.driver(git=self.ignoring_git)
         self.assertFalse(d.care_root())
         self.assertFalse(d.care_root())
         behind = [line for line in self.out if "stayed behind twice" in line]
@@ -1674,6 +1679,41 @@ class BehindEscalationTests(Case):
         rows = logbook.read_checked(self.home / "root")
         logged = any("twice in a row" in e.added for e in rows)
         self.assertTrue(logged or self.posts, (logged, self.posts))
+
+    def test_a_third_and_a_fourth_stay_behind_say_nothing_more(self):
+        """The reject of pull request 420: the escalation repeated at every slice of a streak."""
+        (self.home / "root").mkdir(parents=True, exist_ok=True)
+        d = self.driver(git=self.ignoring_git)
+        for _ in range(4):
+            self.assertFalse(d.care_root())
+        self.assertEqual(d._behind_count(), 4)
+        self.assertEqual(len([line for line in self.out if "stayed behind twice" in line]), 1, self.out)
+        log = (self.home / "root" / ".umwayi" / "trouble.log").read_text(encoding="ascii").splitlines()
+        self.assertEqual([line.split()[-1] for line in log], ["root_behind"])
+        from umwayi import logbook
+        self.assertEqual(len([e for e in logbook.read_checked(self.home / "root") if "twice in a row" in e.added]), 1)
+
+    def test_a_new_streak_after_a_fast_forward_is_said_again(self):
+        (self.home / "root").mkdir(parents=True, exist_ok=True)
+        d = self.driver(git=self.ignoring_git)
+        self.assertFalse(d.care_root())
+        self.assertFalse(d.care_root())
+        with mock.patch.object(d, "git", lambda root, *a: mock.Mock(returncode=0, stdout="", stderr="")):
+            self.assertTrue(d.care_root())
+        self.assertFalse(d.care_root())
+        self.assertFalse(d.care_root())
+        self.assertEqual(len([line for line in self.out if "stayed behind twice" in line]), 2, self.out)
+
+    def test_no_logbook_file_is_made_in_a_root_where_git_does_not_ignore_it(self):
+        """The reject of pull request 420: a new LOGBOOK.md in the root is a change that is not committed, and the root
+        care step would then refuse every later fast forward. The printed lines and the trouble word still come."""
+        (self.home / "root").mkdir(parents=True, exist_ok=True)
+        d = self.driver(git=lambda root, *a: self.failing_git(root, *a))
+        self.assertFalse(d.care_root())
+        self.assertFalse(d.care_root())
+        self.assertTrue([line for line in self.out if "stayed behind twice" in line], self.out)
+        self.assertFalse((self.home / "root" / "LOGBOOK.md").exists())
+        self.assertTrue((self.home / "root" / ".umwayi" / "trouble.log").exists())
 
     def test_a_clean_root_clears_the_streak(self):
         (self.home / "root").mkdir(parents=True, exist_ok=True)

@@ -190,7 +190,8 @@ class Driver:
 
     def _note_behind(self, why: str) -> int:
         """Remember one more slice in a row behind, and escalate the second one in a row to the trouble log, plus
-        extra printed lines. A failure here never stops the slice. Returns the new count."""
+        extra printed lines. It is said once for a streak: the third slice behind and each one after it only count.
+        A failure here never stops the slice. Returns the new count."""
         try:
             count = self._behind_count() + 1
         except (OSError, ValueError):
@@ -200,12 +201,16 @@ class Driver:
             fsutil.atomic_write(self.home / ROOT_BEHIND_FILE, json.dumps({"count": count, "why": why}).encode("utf-8"))
         except OSError:
             pass
-        if count < 2:
-            return count
+        if count != 2:
+            return count  # the first stay only counts; from the third on the streak was said already, once
         self.out(f"Project {self.p.id}: the root stayed behind twice in a row ({why}). A person has to look.")
         self.out(f"Project {self.p.id}: the loop still starts on the old main. Fix the root by hand.")
         self._trouble_behind()
         try:
+            # LOGBOOK.md is written only where git ignores it in the root. Elsewhere the new file would itself be a
+            # change that is not committed, and the root care step would then refuse every later fast forward.
+            if self.git(str(self.root), "check-ignore", "--quiet", logbook.LOGBOOK_NAME).returncode != 0:
+                return count
             logbook.append(self.root, logbook.Entry(
                 self.today(), "umwayi deploy",
                 f"Root behind of project {self.p.id}: the root was not fast forwarded twice in a row ({why})",
