@@ -4,20 +4,23 @@
 
 It prints, from the root's own records and nothing else: the logbook chain check, the tasks by state (and why each
 stopped, failed or waiting task is so, as its fixed reason word), the open pull requests umwayi recorded, the UU spent on
-the day against the cap, the usage limit pauses seen, and what waits for the owner. Ids, counts and fixed words only: no
-helper output, no file content, no secret. It writes nothing and starts nothing.
+the day against the cap, one Muse credits line (the age of the reading on that day, whether the weekly notice is due, and
+the day the credits ended), the usage limit pauses seen, and what waits for the owner. Ids, counts, dates and fixed words
+only: no helper output, no other file content, no secret. It writes nothing and starts nothing.
 
 Exit codes: 0 the page was printed and the chain is whole; 2 the logbook does not pass its check (the page still says
 what could be read); 64 usage. Standard library only.
 """
 from __future__ import annotations
 
+import os
 import sys
 import time
+from datetime import date
 from pathlib import Path
 
 from deploy import rootstate
-from umwayi import goalstate as gs, logbook, usagepause
+from umwayi import credits, goalstate as gs, logbook, muse, usagepause
 from umwayi.errors import UmwayiError
 
 ORDER = ("merged", "in review", "running", "queued", "needs owner", "failed", "stopped")
@@ -67,6 +70,36 @@ def reasons(root, tasks) -> dict:
     return out
 
 
+def reading_words(root, day: str) -> str:
+    """The age of the Muse reading on `day` and whether the weekly notice is due, as numbers and fixed words."""
+    try:
+        reading = credits.read(root).get(muse.PROVIDER)
+    except credits.CreditsError:
+        return "the reading cannot be read"
+    if reading is None:
+        return "there is no Muse reading"
+    # --day may be written without leading zeros, which `credits.age_days` does not take
+    today = date(*time.strptime(day, "%Y-%m-%d")[:3]).isoformat()
+    age = credits.age_days(reading, today)
+    if age < 0:
+        return "the reading is dated in the future and is not used"
+    due = "is due" if credits.is_stale(reading, today) else "is not due"
+    return f"the reading is {age} day{'' if age == 1 else 's'} old, the weekly notice {due}"
+
+
+def ended_words(root) -> str:
+    """The day written in the muse-no-credits file of the root, or fixed words. A file that holds no real day is not good news."""
+    try:
+        ended = muse.no_credits_day(root)
+        if ended is not None:
+            return f"the credits ended on {date.fromisoformat(ended).isoformat()}"
+    except ValueError:  # not UTF-8, or not a real day
+        pass
+    if os.path.lexists(Path(root) / muse.NO_CREDITS_FILE):
+        return "the day the credits ended cannot be read"
+    return "no day of ended credits is recorded"
+
+
 def page(root, day: str, cap_uu: int | None = None) -> tuple:
     """(lines, chain is whole)."""
     root = Path(root)
@@ -90,6 +123,7 @@ def page(root, day: str, cap_uu: int | None = None) -> tuple:
     spent = "not known (the ledger cannot be read)" if s.spent_uu is None else f"{s.spent_uu} UU"
     lines.append(f"Spent on {day}: {spent}" + (f" of a daily cap of {cap_uu} UU" if cap_uu else "")
                  + ". Modal's own charges are not counted here.")
+    lines.append(f"Muse credits: {reading_words(root, day)}; {ended_words(root)}")
     n = pauses(root)
     lines.append(f"Usage limit pauses seen: {'not known' if n is None else n}")
     un = unmatched(root, day)
