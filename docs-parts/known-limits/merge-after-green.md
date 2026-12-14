@@ -1,6 +1,6 @@
 section: The panel
 title: What forgetting a refusal for red checks does not cover
-number: 423
+number: 424
 
 - Only the words `ci_not_green` and `checks_not_passed` are forgotten on green checks. A refusal for a conflict, a guard file or a split vote stands until the head moves, as before.
 - It costs one read of GitHub for such a pull request after each slice while its checks are red.
