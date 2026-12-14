@@ -164,6 +164,18 @@ class RefusedContextTests(cs.CmdCase):
                 self.assertIn(f"the plan was refused ({words})", report)
                 self.assertNotIn(SECRET, self.everything(goal, status, report))
 
+    def test_a_context_over_the_size_limit_never_shows_the_name_of_a_file(self):
+        big = f"umwayi/{SECRET}.md"
+        (self.root / big).write_bytes(b"x" * (gp.MAX_CONTEXT_BYTES + 1))
+        rs.git(self.root, "add", big)
+        rs.git(self.root, "commit", "-q", "-m", "a big file")
+        goal = self.start_with_context([big])
+        status, report = self.views(goal)
+        words = "context: task 1, 201 KB of context, limit 200 KB"
+        self.assertIn(f"The plan was refused ({words}).", status)
+        self.assertIn(f"the plan was refused ({words})", report)
+        self.assertNotIn(SECRET, self.everything(goal, status, report))
+
     def test_a_root_whose_config_cannot_be_read_says_why_every_context_file_is_private(self):
         """Round 4: a scratch root with no umwayi.json refused every context file as `private`, and the refusal gave no hint:
         is_private fails closed, so every path counts as private. The words now say so, in start, status, show and report."""

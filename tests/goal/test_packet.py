@@ -100,6 +100,15 @@ class ParsePlanTests(unittest.TestCase):
         for bad in ("/etc/passwd", "../x.py", "a\\b.py", "a/../b.py", "", "a\x00b"):
             self.assertEqual(word_of(plan(task(context=[bad]))), "context", repr(bad))
 
+    def test_only_a_context_over_the_size_limit_carries_a_total(self):
+        for context, size, total in ((["umwayi/a.py"], gp.MAX_CONTEXT_BYTES + 1, gp.MAX_CONTEXT_BYTES + 1),
+                                     (["a.py"] * 13, 1, 0), (["../a.py"], 1, 0)):
+            with self.subTest(total=total, files=len(context)):
+                with self.assertRaises(gp.PlanError) as cm:
+                    gp.parse_plan(plan(task(context=context)), file_size=lambda p: size)
+                self.assertEqual((cm.exception.word, cm.exception.total), ("context", total))
+        self.assertIsNone(word_of(plan(task(context=["umwayi/a.py"])), file_size=lambda p: gp.MAX_CONTEXT_BYTES))
+
     def test_files_rules(self):
         self.assertEqual(word_of(plan(task(files=[]))), "files")
         self.assertEqual(word_of(plan(task(files=[f"umwayi/f{i}.py" for i in range(21)]))), "files")

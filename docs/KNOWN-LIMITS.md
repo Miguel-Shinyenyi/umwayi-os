@@ -2844,6 +2844,10 @@ A plan refused as `builder` names the last Ask me first that `umwayi check` logg
 
 The planning prompt lists the size of a file only when the owner's text writes its path from the top of the repo. A bare file name such as `goalrun.py`, a module name such as `umwayi.goalrun` or a folder gives no line. A file the guide picks on its own has no size in the prompt. The plan check still refuses a context over the limit.
 
+### 442. A size refusal names only the first task over the context limit
+
+The plan check stops at the first problem, so a later task that is also over the context limit is not named. The numbers are not added to the reason given to the guide at its next plan. A task that lists more than 12 context files is refused as `context` with no numbers.
+
 ## Old could not start rows (G-0096)
 
 ### 384. No test covers a refusal by agent run after the supervisor started it
