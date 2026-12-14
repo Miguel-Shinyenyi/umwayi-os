@@ -71,26 +71,7 @@ umwayi goal fix G-0007 T-02 --run
 
 ### Keeping work waiting (G-0134)
 
-`goal loop` asks for the next plan before the approved work runs out (step 9, `_keep_ready` in `umwayi/goalloop.py`). It runs [`goal next`](#the-commands-built-w98) and never approves the plan.
-
-- **When:** fewer than two approved tasks are `queued` and no plan waits for approval. The count covers every approved goal that is not stopped. A goal with a failed or stopped task counts none. The loop looks after a task run, while it waits for a merge, and in the pass that finds every task merged, before it ends.
-- **Which row:** the rows the owner put first, in the order of `umwayi queue first Q-NNNN` (the newest choice first), then the rest oldest first. `umwayi queue first Q-NNNN --undo` puts a row back in its place by age. The order is kept in `.umwayi/queue-first.json`; `queue.md` is not changed, and one logbook entry says what was done. Only an open task row can be put first. A row put first is still passed over for the same reasons as any other (it asks the owner to decide, it is in work, its plan was stopped).
-- **Once:** one run of the loop calls `goal next` at most once, whatever the result. A restarted loop may call it again. The one exception is a row the guide finds already done (below): the next row is then planned in the same run, at most three planning runs in all.
-- **Which row** (`_next_row` in `umwayi/goal.py`, the owner 2026-12-12: no duplicate work). The open task rows are looked at oldest first, and for each one the goals already planned from it:
-  - A gap row that asks you to decide is passed over and stays open: a known limit, a fix cap and a failed task. Its words are a question (`decide whether to plan a task for the gap`, or `run goal fix on its branch, not a new goal`), so a plan made from it is refused as not the goal. One line says how many were passed over. A lost task row is still planned.
-  - A goal of the row is merged, or its guide answered that the work is already done: the row is closed through the queue writer with the goal as the reason, and the next row is looked at.
-  - A goal of the row waits for approval, is approved or runs: the row is in work and is passed over.
-  - A goal of the row had a whole plan that was stopped before any approval (the panel's judges refused it, or you stopped it): the row is passed over at once and one line says so. The same text would give the same plan again.
-  - Two goals of the row were refused or stopped: the row is passed over, one line says so, and it stays open for you. It is never planned a third time by itself.
-- **Already done.** The planning prompt tells the guide to first find out whether the repository already does what the text asks. When it does, the guide prints `UMWAYI-PLAN <nonce> {"covered": true}` and plans nothing. The goal is recorded as refused with the word `covered`, nothing is built, and the row is closed at the next look. Only exactly `{"covered": true}` counts.
-- **What the guide is given:** the row's id, its title and what the row says in its recommendation column, not only the title.
-- **Not at all:** with the kill switch on, the goal stopped, a task that needs you, a failed or stopped task that ends the loop, or a held run lock.
-- **Guide and budget:** the guide, its model and effort and the plan budget recorded for the goal of the loop. `loop all` takes them from the newest approved goal that is not stopped, and calls nothing when there is none.
-- **A plan:** the lines of `goal next` are printed when the planning run ends, then `Loop: the plan of goal G-0008 waits for your approval. The loop does not approve it.`
-- **A refusal** (the budget, a rule, a refused plan): one line, `Loop: no plan was made.` with the reason. The loop goes on and its exit code does not change. A record that cannot be written still ends the loop.
-- **No open task row:** no goal is made and nothing is printed.
-
-Test: `tests/goal/test_loop_keeps_ready.py`.
+`goal loop` asks for the next plan before the approved work runs out (step 9, `_keep_ready` in `umwayi/goalloop.py`): when, which row, what the guide is given and what is printed. Moved to [the goal loop on 2026-12-13](goal-loop-2026-12-13.md#keeping-work-waiting-g-0134) on 2026-12-14, because this page was at its line margin again and a task that added one line failed (goal G-0194 task T-02, Q-0518). Test: `tests/goal/test_loop_keeps_ready.py`.
 
 ### The loop asks to be started again (G-0135)
 
@@ -309,7 +290,7 @@ The lines change nothing else: they start no rerun, fix try, merge, push or writ
 
 Each pass of `goal loop` may look at the CI of one pull request (`umwayi/goalci.py`). It looks only when exactly one open pull request was opened by umwayi (the logbook says so) for a task in review, of a goal that is not stopped, and the head of that pull request is the tip of the task branch. With no such task in the logbook it asks GitHub nothing. It reads the runs of that exact commit with `gh`.
 
-- **Nothing to do:** a run still going, runs that passed or were cancelled or skipped (a draft), an answer that cannot be read, a failure outside the test shards (a job named `test (V, shard N/M)`), or the kill switch on.
+- **Nothing to do:** a run still going, runs that passed or were cancelled or skipped (a draft), an answer that cannot be read, a failure outside the test shards (a job named `test (V, shard N/M)`), or the kill switch on. One case outside the shards is acted on (2026-12-14, pull request 414): a job that was cut off (`cancelled` or `timed_out`) while no shard failed has its run rerun once, like a failed shard; cut off again, it is for the owner.
 - **First failed shard:** it asks GitHub to rerun the failed jobs, once for that commit (`gh run rerun RUN --failed`). This is its only call that is not a read, and it needs a Yes of the `goal_publish` rule for the repo.
 - **The rerun passes:** one line and one logbook entry note a flake. No fix try.
 - **A shard fails again:** it starts one fix try on the task's own branch, from the head the CI ran on, under every gate of a fix try (the rules, the budget, the kill switch, the fix scope, the tester and the guide, the cap of 3 failed tries). The Failure line of the builder prompt reads `CI failed: tests.goal.test_x.Class.test_y, ...`. Only test ids from unittest failure headers are kept, at most 10, never other log text. A log that names none is left to the owner.

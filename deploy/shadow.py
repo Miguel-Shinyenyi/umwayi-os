@@ -512,6 +512,25 @@ def kept_says(file, number: int, head) -> str | None:
     return None
 
 
+def stand_in(root, builder: str, names, roles: panel.Roles, silent: str):
+    """Another agent of the panel that can sit in for a judge that gave no answer, or None. It is of the same helper as
+    the silent judge, so the vote stays one of two different helpers where it was; it is not the author, not the other
+    judge and not an agent that writes. Seen live on 2026-12-14 (pull requests 410 and 412): one Muse judge gave no
+    answer on five heads in a row while a second Muse agent sat on the panel unasked, and each head then waited a day.
+    Anything that cannot be read is None."""
+    try:
+        names = list(names)
+        platforms = platforms_of(root, names)
+        writers = writers_of(root, names)
+        mine = platforms[names.index(silent)]
+        for n, p in zip(names, platforms):
+            if p == mine and p is not None and n not in (silent, builder, *roles.judges) and n not in writers:
+                return n
+    except Exception:  # noqa: BLE001  closed: with no stand-in the vote is as it was
+        return None
+    return None
+
+
 def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, votes_file=None, run=_agent_run, seed=None):
     """(roles, first, second, round, seed, kept): the vote on this pull request at this head. With a votes file and a
     head, a vote kept at that head is read and no judge runs (`kept` is True); else both judges are asked and what they
@@ -522,6 +541,14 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
     seed = seed or secrets.token_hex(16)
     roles = judges_for(builder, names, seed, f"pr {number}", root=root)
     first, second, round_n = vote(root, number, roles, run, diff=diff)
+    answered = [isinstance(v, panel.Verdict) for v in (first, second)]
+    if root is not None and answered.count(False) == 1:  # one judge is silent: its stand-in is asked, once
+        seat = answered.index(False)
+        other = stand_in(root, builder, names, roles, roles.judges[seat])
+        if other is not None:
+            judges = tuple(other if i == seat else j for i, j in enumerate(roles.judges))
+            roles = panel.Roles(roles.builder, judges, roles.same_helper)
+            first, second, round_n = vote(root, number, roles, run, diff=diff)
     if votes_file is not None and head:
         keep_vote(votes_file, number, head, seed, roles, first, second, round_n)
     return roles, first, second, round_n, seed, False

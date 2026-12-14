@@ -5,6 +5,7 @@ panel is refused as before; the panel with no Yes rule is refused; the panel wit
 takes this way; and the panel's own step also needs the never list and 20 matching shadow rows."""
 import json
 import unittest
+from unittest import mock
 
 from deploy import panelstep, shadow
 from tests.goal import cmdsupport as cs
@@ -452,12 +453,29 @@ class AnswerStepTests(Case):
     def test_any_other_reason_always_goes_to_the_owner(self):
         self.rows("answer")
         self.allow("panel_answer")
+        # a leftover wait with something in the way (here a folder at the task's worktree path) is one of them. Until
+        # 2026-12-14 every leftover wait was; a plain one is now answered once (the next test)
+        in_the_way = mock.patch.object(panelstep, "plain_leftover", lambda root, goal, task: False)
         for reason in ("ask", "unclear", "config", "fix_cap", "dirty", "leftover"):
             goal = self.needs_owner(reason)
             given = []
-            self.assertNotIn("answered", self.vote(goal, give=lambda *a: given.append(a) or True), reason)
+            with in_the_way:
+                self.assertNotIn("answered", self.vote(goal, give=lambda *a: given.append(a) or True), reason)
             self.assertEqual((given, self.task_state(goal)[0]), ([], "needs owner"), reason)
         self.assertEqual(panel.ANSWER_REASONS, ("busy", "stale"))
+
+    def test_a_leftover_wait_with_nothing_in_the_way_is_answered_once(self):
+        # the owner, 2026-12-14 (fewer asks): seen on G-0191 T-02 and G-0194 T-02, which waited four times
+        self.rows("answer")
+        self.allow("panel_answer")
+        goal = self.needs_owner("leftover")
+        self.terminal = False
+        self.assertTrue(panelstep.plain_leftover(self.root, goal, "T-01"), "the real check on the real root")
+        self.assertEqual(self.vote(goal), "answered_yes", self.out + self.err)
+        self.assertEqual(self.task_state(goal), ("queued", "answered"))
+        gs.change_state(self.root, goal, "T-01", "needs owner", "leftover", when=self.when, now=int(self.clock()))
+        self.assertNotIn("answered", self.vote(goal), "a second such wait goes to the owner")
+        self.assertEqual(self.task_state(goal)[0], "needs owner")
 
 
 class ReadOnlyAskTests(AnswerStepTests):

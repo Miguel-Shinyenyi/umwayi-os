@@ -732,6 +732,17 @@ def needs_you_rows(root: Path) -> list[tuple[Row, str, str]]:
     return [(r, m.group(1), m.group(2)) for r, m in _open_decisions(root, _NEEDS_ROW)]
 
 
+_CONFLICT_ROW = re.compile(r"Goal (G-\d{4,}) task (T-\d{2}): pull request #(\d{1,9}) conflicts with main")
+
+
+def conflict_rows(root: Path) -> list[tuple[Row, str, str]]:
+    """The open decision rows `Goal G-NNNN task T-NN: pull request #N conflicts with main` (`add_conflict`), each as
+    (row, goal, task). Seen live on 2026-12-14: such a row stayed open for hours after its pull request was merged, and
+    the owner was asked to decide what was already done. Whether the task is settled is for the caller to read. A
+    missing queue.md has none. Reads only."""
+    return [(r, m.group(1), m.group(2)) for r, m in _open_decisions(root, _CONFLICT_ROW)]
+
+
 def _open_decisions(root: Path, shape: re.Pattern) -> list:
     """The open decision rows whose whole title has `shape`, each with its match."""
     path = _queue_path(root)

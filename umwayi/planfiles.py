@@ -1,0 +1,113 @@
+"""What the files of a plan hold, read by code for the judges of the plan (the owner, 2026-12-14).
+
+Seen live on 2026-12-14: three plans in a row listed files that do not hold the code their tasks name. G-0204 T-01
+was to change the judge prompt and listed only `umwayi/panel.py`; `judge_prompt` is in `deploy/shadow.py`. G-0197 T-02
+and T-03 named the merge asked marker and the panel work and listed neither file that holds them. Each such task cost a
+builder, a tester and three fix tries (399 UU on G-0197 T-01) before it reached the owner. The judges of a plan read
+only its text and use no tool, so they could not see it.
+
+This module reads the tree and gives the judges two facts for a task: the names each listed file defines, and the
+names of the task that are defined only in files it does not list. It decides nothing. Measured on sixteen real plans,
+a rule made of the second fact alone flagged three of five tasks known to be wrong and six that were sound, so it is
+evidence for a judge and not a gate.
+
+Everything here reads only. A file that cannot be read gives nothing.
+"""
+import os
+import re
+
+MAX_FILES = 3000  # Python files read for the index of one root
+MAX_NAMES = 40  # names shown for one listed file
+MAX_FOUND = 6  # names shown as defined elsewhere, for one task
+MIN_NAME = 8  # shorter names match too much by chance (`state_of`, `one_line` were kept out only partly by this)
+MAX_HOMES = 2  # a name defined in more files than this is a common one, not a place
+SKIP_DIRS = ("tests", "test", "node_modules", "dist", "build")
+_DEF = re.compile(r"^[ \t]*(?:async[ \t]+def|def|class)[ \t]+([A-Za-z_][A-Za-z0-9_]*)|^([A-Z][A-Z0-9_]{3,})[ \t]*(?::[^=\n]*)?=", re.M)
+_WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*")
+_SNAKE = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+")
+_PATH = re.compile(r"[A-Za-z0-9_./-]{1,200}")
+
+
+def names_in(text: str) -> list:
+    """The names a Python text defines: functions, classes and constants in capitals, in order, each once."""
+    seen = []
+    for m in _DEF.finditer(text if isinstance(text, str) else ""):
+        name = m.group(1) or m.group(2)
+        if name not in seen:
+            seen.append(name)
+    return seen
+
+
+def _read(root, rel):
+    try:
+        with open(os.path.join(str(root), rel), encoding="utf-8") as f:
+            return f.read(2_000_000)
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+
+
+def index(root) -> dict:
+    """{name in lower case: the set of files that define it}, for the Python files of the root outside its tests and
+    hidden folders. At most MAX_FILES files, in sorted order, so the same tree gives the same index."""
+    found, count = {}, 0
+    for folder, dirs, files in os.walk(str(root)):
+        dirs[:] = sorted(d for d in dirs if not d.startswith((".", "__")) and d not in SKIP_DIRS)
+        for name in sorted(files):
+            if not name.endswith(".py"):
+                continue
+            count += 1
+            if count > MAX_FILES:
+                return found
+            rel = os.path.relpath(os.path.join(folder, name), str(root)).replace(os.sep, "/")
+            for defined in names_in(_read(root, rel) or ""):
+                found.setdefault(defined.lower().strip("_"), set()).add(rel)
+    return found
+
+
+def mentioned(text: str) -> set:
+    """The names a task's words could mean: each run of two or three words joined by `_` ("judge prompt" gives
+    `judge_prompt`), and each name already written with `_`. Lower case."""
+    text = text if isinstance(text, str) else ""
+    words = [w.lower() for w in _WORD.findall(text.replace("_", " "))]
+    out = {m.group(0).lower() for m in _SNAKE.finditer(text)}
+    for n in (2, 3):
+        out.update("_".join(words[i:i + n]) for i in range(len(words) - n + 1))
+    return out
+
+
+def elsewhere(task_text: str, listed, names: dict) -> list:
+    """The names of the task that are defined in the root and only in files the task does not list: sorted
+    (name, files) pairs, at most MAX_FOUND. A short name, and one that many files define, is left out."""
+    listed = {f for f in listed or () if isinstance(f, str)}
+    found = []
+    for name in sorted(mentioned(task_text)):
+        homes = names.get(name)
+        if homes and len(name) >= MIN_NAME and len(homes) <= MAX_HOMES and not (homes & listed):
+            found.append((name, sorted(homes)))
+    return found[:MAX_FOUND]
+
+
+def facts(root, tasks, names=None) -> dict:
+    """For each task `(id, text, files, context)`: the lines a judge is given, or none. A listed Python file that is
+    there: the names it defines. A listed file that is not there: that it is new. Then the names of the task that are
+    defined only in files it lists neither as a file nor as context."""
+    names = index(root) if names is None else names
+    out = {}
+    for task_id, text, files, context in tasks:
+        lines = []
+        for f in files or ():
+            if not (isinstance(f, str) and _PATH.fullmatch(f)) or not f.endswith(".py") or "/tests/" in "/" + f:
+                continue
+            body = _read(root, f)
+            if body is None:
+                lines.append(f"{f} is not in the tree: the task makes it.")
+                continue
+            defined = names_in(body)
+            shown = ", ".join(defined[:MAX_NAMES]) + (f" and {len(defined) - MAX_NAMES} more" if len(defined) > MAX_NAMES else "")
+            lines.append(f"{f} defines: {shown or 'nothing'}.")
+        for name, homes in elsewhere(text, list(files or ()) + list(context or ()), names):
+            lines.append(f"The task's words match the name {name}, which is defined in {', '.join(homes)}: a file the "
+                         "task does not list.")
+        if lines:
+            out[task_id] = lines
+    return out
