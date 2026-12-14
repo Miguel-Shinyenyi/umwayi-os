@@ -1183,6 +1183,40 @@ class RootCareTests(Case):
         self.assertFalse(self.d.care_root())
         self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), third)
 
+    def test_a_slice_starts_on_a_root_behind_main_with_local_edits_and_leaves_it_alone(self):
+        (self.root / "a.txt").write_text("changed", encoding="utf-8")
+        self.modes("exit 0")
+        r = self.d.run()
+        self.assertEqual((r.exit, r.reason, len(self.spawned)), (0, "loop_ended", 1), self.out)
+        self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), self.first)
+        self.assertEqual((self.root / "a.txt").read_text(encoding="utf-8"), "changed")
+        self.assertEqual(self.lines(), ["Project toy: the root was not fast forwarded: it has changes that are not committed."])
+
+    def test_a_reading_that_main_changed_too_is_left_alone_even_with_autostash_and_the_line_names_the_change(self):
+        self.commit(self.origin, "credits.yaml", "reading: 1000\n")
+        self.assertTrue(self.d.care_root())
+        before = self.git(self.root, "rev-parse", "HEAD")
+        self.commit(self.origin, "credits.yaml", "reading: 1500\n")
+        self.git(self.root, "config", "merge.autostash", "true")  # git would set the change aside and put it back
+        (self.root / "credits.yaml").write_text("reading: 2000\n", encoding="utf-8")
+        self.assertFalse(self.d.care_root())
+        self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), before)
+        self.assertEqual((self.root / "credits.yaml").read_text(encoding="utf-8"), "reading: 2000\n")
+        self.assertEqual(self.git(self.root, "stash", "list"), "")
+        self.assertEqual(self.lines(), ["Project toy: the root was not fast forwarded: git refused to move past its changes "
+                                        "that are not committed."])
+
+    def test_the_step_makes_no_merge_commit_and_leaves_a_work_branch_without_main(self):
+        self.git(self.root, "config", "merge.ff", "false")  # a setting that would ask for a merge commit
+        work = Path(self.tmp.name) / "work"
+        self.git(self.root, "worktree", "add", "--quiet", "-b", "umwayi/g-0001-t-01", str(work), "HEAD")
+        tip = self.commit(work, "work.txt")
+        self.assertTrue(self.d.care_root())
+        self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), self.second)
+        self.assertEqual(self.git(self.root, "rev-list", "--merges", "--all"), "")
+        self.assertEqual(self.git(self.root, "rev-parse", "umwayi/g-0001-t-01"), tip)
+        self.assertFalse((work / "b.txt").exists())
+
     def test_what_a_retried_task_left_is_cleared_when_it_holds_no_work_and_kept_when_it_does(self):
         """Seen with a real helper, 2026-12-12: after a retry answer the next start stopped as leftover."""
         from umwayi import goalgit as gg
@@ -1247,7 +1281,7 @@ class RootCareTests(Case):
         d.run()
         self.assertEqual(order, ["prepare", "care_root", "slice"])
         self.assertIn(("fetch", "--quiet", "origin", "main"), calls)
-        self.assertIn(("merge", "--ff-only", "--quiet", "FETCH_HEAD"), calls)
+        self.assertIn(("merge", "--ff-only", "--no-autostash", "--quiet", "FETCH_HEAD"), calls)
         words = {w for a in calls for w in a}
         self.assertFalse(words & {"--force", "-f", "reset", "rebase", "--hard"})
 

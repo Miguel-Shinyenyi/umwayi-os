@@ -197,11 +197,19 @@ class Driver:
             # a new credit reading alone (the owner writes it every two days) no longer holds the root on an old main,
             # and neither does the owner's main goal file, new or added to:
             # a fast-forward-only merge keeps the changed file, and git refuses by itself when main changed it too.
+            # --no-autostash: with `merge.autostash` set, git would not refuse; it would move and could leave a conflict.
             if git("fetch", "--quiet", "origin", "main").returncode != 0:
                 self.out(f"Project {self.p.id}: the root was not fast forwarded: main could not be fetched.")
                 return False
-            if git("merge", "--ff-only", "--quiet", "FETCH_HEAD").returncode != 0:
-                self.out(f"Project {self.p.id}: the root was not fast forwarded: its history differs from main.")
+            if git("merge", "--ff-only", "--no-autostash", "--quiet", "FETCH_HEAD").returncode != 0:
+                ancestor = git("merge-base", "--is-ancestor", "HEAD", "FETCH_HEAD").returncode
+                if ancestor == 1:
+                    why = "its history differs from main"
+                elif ancestor == 0 and changed:
+                    why = "git refused to move past its changes that are not committed"
+                else:
+                    why = "git refused the fast forward"
+                self.out(f"Project {self.p.id}: the root was not fast forwarded: {why}.")
                 return False
             return True
         except Exception:  # noqa: BLE001  caring for the root never stops a slice
