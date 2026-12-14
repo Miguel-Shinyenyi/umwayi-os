@@ -325,7 +325,7 @@ class StateTableTests(unittest.TestCase):
 
     def test_reasons_are_a_closed_list_per_state(self):
         failed = {"builder", "outcome", "scope", "tests", "rejected", "stalled", "looping", "budget", "timeout", "readonly",
-                  "tester", "check"}
+                  "tester", "check", "empty"}  # empty: a build that made nothing (cause nothing_built)
         stopped = {"kill", "owner", "log", "signal", "unanswered", "supervisor"}
         needs = {"ask", "unclear", "busy", "dirty", "leftover", "stale", "config", "fix_cap"}  # fix_cap: G-0033 T-01
         self.assertEqual(set(gp.REASONS["failed"]), failed)

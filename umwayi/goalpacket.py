@@ -63,7 +63,7 @@ REASONS = {
     "in review": ("checked",),
     "merged": ("observed", "declared"),
     "failed": ("builder", "outcome", "scope", "tests", "rejected", "stalled", "looping", "budget", "timeout", "readonly",
-               "tester", "check"),
+               "tester", "check", "empty"),
     "stopped": ("kill", "owner", "log", "signal", "unanswered", "supervisor"),
     "needs owner": ("ask", "unclear", "busy", "dirty", "leftover", "stale", "config", "fix_cap"),
 }
@@ -83,6 +83,10 @@ CAUSES = {
     "status_file_missing": ("failed", "outcome"),
     "status_file_invalid": ("failed", "outcome"),
     "limits_file_invalid": ("failed", "outcome"),
+    # Seen live on 2026-12-14 (G-0193 T-02): a builder changed none of the task's files, a file the task had to make
+    # was not there, and the run still paid for a tester and three fix tries that could not pass. The scope check ends
+    # such a build at once, and the next try has the rights of a first build (goalrun.FixRun.scope_check).
+    "nothing_built": ("failed", "empty"),
     "file_outside_packet": ("failed", "scope"),
     "protected_file_changed": ("failed", "scope"),
     "check_failed": ("failed", "tests"),

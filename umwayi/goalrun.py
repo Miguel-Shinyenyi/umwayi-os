@@ -2724,6 +2724,9 @@ class _Run:
             self.keep_why([f"scope: a changed file is outside the packet or protected: {b}" for b in bad[:20] if isinstance(b, str)])
             self.finish("protected_file_changed" if any(isinstance(b, str) and gp.is_protected(b) for b in bad)
                         else "file_outside_packet")
+        if nothing_built(changed, self.packet.files, self.own, path):
+            self.keep_why(["outcome: the builder changed no file of the task, and a file the task has to make is not there"])
+            self.finish("nothing_built")
         name = f"{self.goal}-{self.task}.md"
         try:
             part = _read_part(path, self.own[0], goaldocs.read_status_part, name)
@@ -3124,6 +3127,29 @@ def test_edit_problem(code, path, edits):
     return None
 
 
+EMPTY_REASON = gp.CAUSES["nothing_built"][1]
+
+
+def nothing_built(changed, files, own, worktree):
+    """True when a build changed no file of its task and a file the task has to make is not there. `changed` is the
+    paths of the builder's diff, `files` the packet's, `own` the task's status and limits parts (they do not count as
+    work). A task whose files are all there and unchanged is not judged here: its work may already be on main, and the
+    tester decides. A folder entry of the packet (it ends with `/`) counts as changed by any path under it. Anything
+    that cannot be read is False: the tester goes on as before."""
+    try:
+        listed = [f for f in files if isinstance(f, str) and f and f not in own]
+        if not listed:
+            return False
+        for c in changed:
+            if c in own:
+                continue
+            if any(c == f or (f.endswith("/") and c.startswith(f)) for f in listed):
+                return False
+        return any(not f.endswith("/") and not os.path.lexists(os.path.join(str(worktree), f)) for f in listed)
+    except (OSError, TypeError, ValueError):
+        return False
+
+
 def fix_scope_word(path, own=()):
     """The class of a path a fix try may not edit or delete (test, workflow, rules, budget, guard), or None. The task's two
     own files are allowed. A path that is not a plain relative name is `guard`: closed."""
@@ -3457,6 +3483,9 @@ class _FixRun(_Run):
         if git.count_ahead(root, path, self.base) < 1 and self.supervisor_commits() and git.status(root, path):
             if git.commit_for_builder(root, path, self.branch):
                 self.say(f"Goal {self.goal} task {self.task}: the builder ran confined, so umwayi committed its work.")
+        if self.fresh():
+            # the build before this try made nothing, so this try is the first build: the task's scope, not a fix's
+            return super().scope_check()
         if git.count_ahead(root, path, self.base) >= 1:
             changed = git.changed(root, path, self.base)
             closed = [(fix_scope_word(p, self.own), code, p) for code, p in changed]
@@ -3481,6 +3510,12 @@ class _FixRun(_Run):
                     self.own = own
                 return
         super().scope_check()
+
+    def fresh(self):
+        """True for a try that follows a build that made nothing (cause `nothing_built`, reason `empty`). There is no
+        work on the branch to protect, so the try may write what a first build may: the files of the packet, its test
+        files too. A try that follows any other failure keeps the fix scope."""
+        return self.fix.get("reason") == EMPTY_REASON
 
     def tests_open(self):
         """True for a fix try that follows a reject of the panel with the word tests_missing."""
