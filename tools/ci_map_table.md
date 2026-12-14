@@ -72,6 +72,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/budget/test_telemetry.py` | `adapters` |
 | `tests/budget/test_units.py` | `adapters` |
 | `tests/goal/test_answer_rerun.py` | `umwayi.json` |
+| `tests/goal/test_answered_kept_branch.py` | `umwayi.json` |
 | `tests/goal/test_approvals.py` | `umwayi.json` |
 | `tests/goal/test_blocked.py` | `umwayi.json` |
 | `tests/goal/test_broker_lost.py` | `umwayi.json` |
@@ -123,7 +124,9 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_loop_says_why.py` | `umwayi.json` |
 | `tests/goal/test_loop_take_main.py` | `umwayi.json` |
 | `tests/goal/test_merge_all_goals.py` | `umwayi.json` |
+| `tests/goal/test_merged_while_waiting.py` | `umwayi.json` |
 | `tests/goal/test_muse_roles.py` | `umwayi.json` |
+| `tests/goal/test_nothing_built.py` | `umwayi.json` |
 | `tests/goal/test_opencode_roles.py` | `umwayi.json` |
 | `tests/goal/test_own_diff_only.py` | `umwayi.json` |
 | `tests/goal/test_owner_commands.py` | `umwayi.json` |
@@ -192,6 +195,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_docs.py` | `.gitignore`, `PROJECT.md`, `README.md`, `docs` |
 | `tests/test_enforce.py` | `README.md`, `docs` |
 | `tests/test_feedback.py` | `.github`, `README.md`, `docs` |
+| `tests/test_fewer_asks.py` | `umwayi.json` |
 | `tests/test_frontier_practices.py` | `.kiro`, `docs`, `guidance.yaml` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
@@ -209,6 +213,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_honest.py` | `.kiro`, `adapters`, `docs`, `rules.yaml` |
 | `tests/test_lessons_as_checks.py` | `docs`, `docs-parts` |
 | `tests/test_lessons_map.py` | `docs` |
+| `tests/test_limit_number_clash.py` | `umwayi.json` |
 | `tests/test_limits_numbers.py` | `docs`, `docs-parts` |
 | `tests/test_logbook_chain.py` | `rules.yaml` |
 | `tests/test_logo.py` | `.github`, `ui`, `ui/dist` |
@@ -217,6 +222,8 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_loop_repair_first.py` | `umwayi.json` |
 | `tests/test_merge_main.py` | `.kiro`, `docs`, `docs-parts`, `tools`, `ui` |
 | `tests/test_merge_main_files.py` | `tools` |
+| `tests/test_muse_try_02.py` | `umwayi.json` |
+| `tests/test_muse_try_03.py` | `umwayi.json` |
 | `tests/test_owner_stop.py` | `adapters`, `rules.yaml` |
 | `tests/test_panel.py` | `umwayi.json` |
 | `tests/test_panel_approves.py` | `umwayi.json` |

@@ -2385,6 +2385,15 @@ When `gh pr create` gives no number and `goal publish` then finds an open pull r
 
 The lookup does not check that the pull request it finds is still a draft.
 
+### 431. What one pull request at a time does not cover
+
+- Only `goal publish` looks at pull requests from outside. The outside builder keeps its side by its own rule (it opens one only when none is open); nothing in the repository stops a person from opening a second.
+- Both sides read the list and then open. Two that read it in the same moment can both open one. Nothing holds a lock between the read and the open.
+- A pull request from outside that stays open holds back every publish of umwayi for as long as it is open. umwayi goes on building; the work waits in review, not published.
+- A task whose own pull request is open still pushes its fix while one from outside is open, so two can be open for that time.
+- The repair steps (CI, conflict, ready) and the panel do not look at a pull request from outside. Who opened it merges it.
+- None of this ran against GitHub: `gh` is a double in the tests.
+
 ## Sign-in
 
 ### 347. A token login is accepted on a measured shape, with no plan word to check
@@ -2490,6 +2499,15 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 - A plan worktree has no branch. It is removed when `git status` shows nothing, so a commit made inside it is left with no name. `goal stop` and the reclaim at the cap do the same.
 - Files that git ignores are deleted with the folder.
 
+### 427. What recording a merged task that needs the owner does not cover
+
+- Only a task in `needs owner` takes the new move. A task that is `failed` or `stopped` whose pull request is merged stays as it is.
+- The commit must be named and be on the local main. The command does not ask GitHub whether it is the merge of the task's own pull request; the driver does that read before it calls the command.
+- An ask whose deadline has passed is denied first, as for every writing command, and the task is then `stopped`, not merged.
+- It needs the owner's Yes rule for `panel_merged`, as the record of a task in review does. Without it the task waits as before.
+- The task's cost of the day and its fix tries are not changed.
+- None of this ran with a real helper.
+
 ## Cloud runs (G-0170), found while building the Modal test app
 
 ### 351. The Modal test app is written but has not run, and Modal spend is not counted
@@ -2562,7 +2580,7 @@ A try that ran exits 0 whether it passed or failed; the printed line says which.
 - `tools/fixed_date_tests.py` is not run in CI. Its 18 findings of 2026-12-13 are places to look, not proven faults.
 - A panel vote with no answer from a judge is tried once a day for a head. On a day with no budget left, the pull request waits for the next day or for the owner's merge.
 
-### 424. What the quick tests before a publish do not cover
+### 423. What the quick tests before a publish do not cover
 
 - The list is the `quick` job of CI, at most 180 counted seconds of test files. A failure that only a full shard finds still reaches the pull request, and the CI step of the loop handles it there.
 - The list comes from `tools/ci_plan.py` of the task's own branch, as the merge tool and the tests do. A builder that changed that tool changes the list; the pull request's CI on GitHub is still the record.
@@ -2570,6 +2588,16 @@ A try that ran exits 0 whether it passed or failed; the printed line says which.
 - A worktree that is not clean, is not at the branch tip or cannot be made again runs nothing, and the push goes on. So does a tool that fails or runs too long.
 - A publish now takes up to a few minutes longer. A quick test file that does not end in the tool time limit counts as failed, as a listed one does.
 - `tools.ci_shards check` compares bytes. It does not say which entries are out of order.
+- None of this ran with a real helper.
+
+### 432. What the check for a build that made nothing does not cover
+
+- It ends a build only when no file of the packet changed and a listed file is not there. A build that changes one listed file with one empty line is work to it, and goes to the tester as before.
+- A task whose listed files are all there and unchanged is not judged: its work may already be on main. The tester decides, as before.
+- The next try has the rights of a first build, so it may also change a test file the packet lists that was already there. That is what a first build may do; the fix scope would have refused it.
+- A task ends this way at most as often as the fix cap allows: three tries that make nothing still go to the owner.
+- The plan is not checked. A packet that lists the wrong files (G-0193 T-02 listed files that do not hold what its checks name) still fails later, at the tester.
+- Why the builder made nothing is not looked at. A helper that ran with its workspace untrusted made nothing; this change only stops paying for what follows.
 - None of this ran with a real helper.
 
 ## Agents
@@ -2585,6 +2613,10 @@ G-0024-T-01 makes claude_env, kiro_env and muse_env drop every name in OTHER_CRE
 That file was outside the scope of this task, so it was not changed. A follow-up task should change those assertions so that GH_TOKEN and AWS_SECRET_ACCESS_KEY are absent. The planted-fault test should then plant a name that is not on any deny list.
 
 Also: the `agent check` line "key variables" of a Muse agent lists only the names muse.child_env removes. It does not list the OTHER_CREDENTIAL_ENV names that muse_env now drops as well.
+
+### 436. Two updates at the same instant can add the notes exclude line twice
+
+`_exclude_notes` in `umwayi/modelturn.py` reads `info/exclude` and then appends, with no lock. Repeated updates one after another add the line once. Two updates running at the same moment on one repository could both add it. Git treats the second line as harmless, and no other line is changed.
 
 ## Goal orchestration (W9)
 
@@ -2767,6 +2799,20 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 - Q-0355: more than one open pull request needs `open_pull_requests` in `umwayi.json`; the default is still 1. With several open, a repair step reaches each pull request only every Nth pass. When one merges, the others are behind main until the conflict step merges main into them, one in a pass. The driver's panel steps (`deploy/driver.py`) were not run with two pull requests open. `umwayi/prqueue.py` still allows one open row.
 - None of this ran with a real helper.
 
+### 425. The slice start fast forward moves whatever the root has checked out
+
+- The root care step of `deploy/driver.py` does not check that the root is on the branch `main`. A root that someone left on a work branch with no commit of its own is moved forward to main. No merge commit is made. `umwayi/goalsync.py` refuses such a root; the driver does not.
+- "Local edits" has one exception. When the only changes are to the owner's `credits.yaml` or `main-goal.md`, and main did not change the same file, the root is moved forward and the changes are kept.
+
+### 433. What the fix try of an answered task with a kept branch does not cover
+
+- It needs the branch in the root. A task whose branch was deleted is built from the start, as before.
+- The try counts toward the fix cap of three, and it runs on the budget the task has left. A task that spent most of its budget before it stopped can run out in the try.
+- The fix try has the fix scope: it may not edit or make a test file. A task that stopped before its tests were written cannot be finished this way and ends at the fix cap.
+- `goal answer` still prints that the builder starts the task over from its packet and that a kept branch stops the next start as leftover. For such a task that text is no longer what happens.
+- Only the loop does this. `goal run` typed by hand still builds from the start and stops as leftover.
+- None of this ran with a real helper.
+
 ## Goal loop fix publish (G-0090)
 
 ### 380. The loop tries to publish a fix tip once and does not fetch main first
@@ -2798,7 +2844,7 @@ A plan refused as `builder` names the last Ask me first that `umwayi check` logg
 
 The planning prompt lists the size of a file only when the owner's text writes its path from the top of the repo. A bare file name such as `goalrun.py`, a module name such as `umwayi.goalrun` or a folder gives no line. A file the guide picks on its own has no size in the prompt. The plan check still refuses a context over the limit.
 
-### 423. A size refusal names only the first task over the context limit
+### 442. A size refusal names only the first task over the context limit
 
 The plan check stops at the first problem, so a later task that is also over the context limit is not named. The numbers are not added to the reason given to the guide at its next plan. A task that lists more than 12 context files is refused as `context` with no numbers.
 
@@ -2999,6 +3045,46 @@ touch nothing on GitHub then.
 - A fix try of an answered task gets the fix packet of its last failure. What the owner was asked, and answered, is not in it.
 - None of this ran with a real helper.
 
+### 424. What forgetting a refusal for red checks does not cover
+
+- Only the words `ci_not_green` and `checks_not_passed` are forgotten on green checks. A refusal for a conflict, a guard file or a split vote stands until the head moves, as before.
+- It costs one read of GitHub for such a pull request after each slice while its checks are red.
+- A `merge-asked.json` entry written before this change has no word, so it stands until the head moves.
+- A pull request whose task is not `in review` (it needs the owner, or it failed) is still not looked at by the merge step, whatever its checks say.
+- None of this ran with a real helper.
+
+### 426. What passing over a rate limited preview deploy does not cover
+
+- The rule reads the link GitHub gives for the status, because GitHub's list holds no text for it. If the host changes that link, the status counts as red again and the panel merges nothing until the rule is changed.
+- Only the merge condition of the panel reads it. The `gh pr checks` command and the pull request page still show the status as failed.
+- While the limit lasts no preview is built, so a change that breaks the preview build is not seen by this check that day. The `node` job of CI still builds and tests the pages.
+- One host and one context are named. A second preview host needs a second rule.
+- It does not make the host build less often. Each push still asks for a preview.
+
+### 429. What the check for a taken known limit number does not cover
+
+- It compares with the `origin/main` the root last fetched. A merge to main since then is not seen until the next fetch (the driver fetches at each slice start), so two merges inside one slice can still clash.
+- Only known-limits numbers are checked. Two pull requests that are each green alone and break main together in another way (one renames what the other calls) are not seen. A full commit queue would test each entry on the tip it lands on; this does not.
+- The head of the pull request must be a commit of the root's own repository. For a pull request opened from outside whose branch was never fetched, the check says no clash.
+- A person who merges on GitHub by hand is not stopped by it.
+- The loop's main merge is one try for a head, as before. When it fails, the pull request waits for the owner.
+- None of this ran with a real helper.
+
+### 435. What fewer asks and the line in the notice do not cover
+
+- A notice is one way: the owner pastes the line in a terminal in the root. Nothing can be answered from the phone, on purpose: who knows the topic could then approve and answer.
+- The line is the short form. A notice may hold no slash, so it has no `cd` and no path, and it works only where `umwayi` runs as a command or the owner adds `python3 -m` before it.
+- A notice holds 300 characters. With many tasks or plans waiting, only the first lines fit; the rest are in the log.
+- The approve line has NAME twice: the owner still chooses the builder and the tester.
+- The panel answers a `leftover` wait only once for a task, only with nothing but the task's own branch in the way, and only with the owner's Yes rule for `panel_answer` and two judges that agree. Every other reason is as before.
+- A conflict row is closed when a guide next starts, not at the moment its pull request merges. Until then it is still listed.
+- Decision rows of other kinds (a platform that asks first, a start that failed for a cause that does not pass) are not closed by this.
+- A job of the CI that was cut off (cancelled or timed out) is rerun once. Cut off again, or a job outside the test shards that failed, is still for the owner. A whole run that GitHub marks cancelled is not looked at.
+- The stand-in of a silent judge is of the same helper. When that helper is down (not signed in, out of budget), the stand-in is silent too and the head waits a day, as before. Asking it costs one more run of the judge that did answer.
+- What umwayi reads in the tree for a plan's judges is evidence, not a gate: no plan is refused by code for its files. Measured on sixteen real plans, the line about a name defined elsewhere came up for three of five tasks known to list the wrong files and for six sound ones, so a judge has to weigh it. It reads Python names only (a function, a class, a constant in capitals), outside tests; a task about a doc, a json file or a shell script gets no such line, and neither does a plan whose words name no function. The owner's own approval of a plan does not show these lines yet.
+- `docs/goals.md` has room for about 19 more lines after the move of one section. It fills again; nothing moves a section out by itself.
+- None of this ran with a real helper, a real ntfy server or the real GitHub.
+
 ## Goal loop conflict fix try (G-0127)
 
 ### 407. The fix try of a conflict has little time and no tester
@@ -3036,3 +3122,93 @@ The entry `Own could not start rows (G-0130)` says that the close step closes no
 `docs/muse-trust-and-hook.md` is the note the three Muse design notes now point to for the current hook and read only behavior. Its Purpose, its "What is NOT known" line, its Recommendation and Q-t2 are older than its section "A Muse agent that builds". They still say that umwayi's gate does not see Muse's tool calls and that the hook file format is not known. Read that section and the dated entries of 2026-12-12 as current. This task could not change the note.
 
 Also, `umwayi/muse.py` still holds the reason word `hook_file_missing` and the function `check_hook_file`. I found no caller of the function in `umwayi/`, so the reason table of the route design no longer lists the word.
+
+## Projects that run by themselves
+
+### 428. Stale goals are ordered by their id as text
+
+`deploy/driver.py` sorts stale goal ids as text, so `G-10000` comes before `G-9999`. This matters only once goal numbers reach five digits and more than 20 goals are stale in one slice: the 20 that are stopped first are then not the lowest numbers. The rest are stopped in a later slice.
+
+### 430. A stopped goal cannot be started again, and the stale stop can report too few removed worktrees
+
+- No command clears the stop of a goal, and a stopped task has no next state. A wrong stale goal stop is undone only by a new goal with the same text, which costs a new planning run and a new approval.
+- `umwayi goal stop` itself removes the clean worktrees of the goal it stops. The driver's worktree step runs after it and counts only what it removes itself, so the owner's message can say 0 worktrees removed although some were. Read in the code; no test runs both together.
+- A line of `.umwayi/trouble.log` that cannot be written (the file is at its size cap, or cannot be opened) is lost without a word.
+
+## deploy driver root care
+
+### 434. The root behind trouble word lives outside the shared kinds list
+
+The second stay behind in a row appends the fixed word root behind to
+the root trouble log with no queue row, so no uncommitted queue file
+can hold the next slice back. The shared kinds list has no word for a
+root behind, so the driver writes the line itself instead of going
+through the shared report helper. A later kinds entry for a root
+behind should replace the driver direct write and join the shared list.
+
+The streak is said once, at the second slice behind. A root that stays
+behind for a day says nothing more after that until a fast forward
+clears the streak. In a root where git does not ignore the logbook file
+the logbook entry is left out, and only the printed lines and the
+trouble word remain. The trouble log itself is under the state folder,
+which a root is expected to ignore; nothing checks that.
+
+## End review
+
+### 437. The day the credits ended on the review page is only the last one recorded
+
+The Muse line of `deploy/review.py` names the day in `.umwayi/muse-no-credits`. That file is not removed when a new reading is written, so the page can name a past day after credits were added. It also holds one day only, and per docs/muse-start-design.md only a panel run is read for the words that say the credits ended. "No day of ended credits is recorded" therefore does not show that credits are left.
+
+## Shadow mode, try 1
+
+### 438. Three faults that kept a task from the queue to a merged pull request with no person stepping in
+
+This try fixed three faults seen live on 2026-12-14, one test module proves each, and no older test was changed.
+
+- Q-0534: `checks_green` in `deploy/shadow.py` now counts only the newest run of each required check, read from the entries' detailsUrl run numbers. Stale SKIPPED jobs of a draft run no longer hide a green real run. A skipped run alone stays not green.
+- Q-0519: `tools/merge_main.py` now resolves a textual conflict on a `number:` line of a known-limits part by taking main's number, then lets the clash repair renumber this branch's own parts. A change past the number line still asks first.
+- Q-0533: the goal loop now fast-forwards the local task branch when the remote branch is strictly ahead of it, in the worktree when one holds the branch and clean, else by moving the ref. A diverged branch is never taken.
+
+Not covered: non-required checks still read each entry alone, so a stale FAILED non-required check of an older run still reads as not green. The fast-forward fetches the task branch on every loop pass while the tips differ.
+
+## OpenCode models
+
+### 439. A switch with no known run id writes no logbook entry
+
+The switch entry needs a run id, so `mark_used_up` looks for the latest
+budget reservation of the agent and for the supervised run id. When neither
+exists, for example a direct call with no reservation in the logbook, the
+mark is still written but no switch entry is added. A logbook that cannot be
+written also leaves the mark in place and adds nothing.
+
+A mark for a model that is not the working one writes no entry: nothing switched.
+The return to the first model, once every listed model is used up for the day,
+is one entry from the last model to the first. Its checked text still says the
+run continues with that model, though the first model is used up too.
+
+## Shadow mode, try 2
+
+### 440. Two faults that kept a task from the queue to a merged pull request with no person stepping in
+
+This try fixed four faults seen live on 2026-12-14, and `tests/test_muse_try_02.py` proves each. No older test was changed.
+
+- Q-0520: the guide's beside check prompt carries the results umwayi itself recorded for the unittest checks, so a guide that may not run shell commands judges without running anything. Each line holds the command and the fixed word pass or fail, never helper prose. No permission was added.
+- Follow up of pull request 421: `umwayi goal show` prints `read by umwayi in the tree:` lines under each task of a plan that waits for approval, the same lines the judges of the plan get. A tree that cannot be read prints nothing extra.
+- Q-0505: the root is not fast forwarded while a helper run is going in it. The goal loop's update and the driver's root care step skip the update this time when a run outside the goal locks holds the run lock of `umwayi/runlock.py`, print one line, and do it at the next chance. Supervised goal runs still go through the goal locks as before.
+- Q-0530: the panel answers an `unclear` wait once when the task's recorded tester verdicts all passed. A yes goes through the owner's existing Yes rule for `panel_answer`, as for an owner's yes. No rule was added or changed.
+
+Not covered: The supervisor now runs the unittest checks itself beside the tester, so those checks run twice. The Q-0505 skip only covers runs that hold the run lock; a fast forward from any other tool still moves watched files under a helper. The Q-0530 answer needs at least one recorded tester verdict, so a task the tester never checked still waits for the owner. The agents guard tests fail in this sandbox because the telemetry receiver cannot start; they fail the same on the untouched base.
+
+The owner said yes on 2026-12-14 to one more change, built in try 1 and held back then: a `panel_reject` event keeps each rejecting judge's own line with its codes, and the fix prompt carries each line after the fixed sentences, read as data. A line is at most 200 printable ASCII characters. It is still a helper's text: a judge that was misled by the diff can pass that on to the builder of the fix.
+
+## Shadow mode, try 3
+
+### 441. Three faults that kept a task from the queue to a merged pull request with no person stepping in
+
+This try fixed three faults seen live on 2026-12-14, and `tests/test_muse_try_03.py` proves each. No older test was changed except where an old test pinned the old behaviour: two assertions that the merge tool runs as `python -m tools.merge_main` in the worktree, the fake `auto_publish` stand-ins of the loop tests, and the merge doubles of the publish suites now run through the new seams.
+
+- Q-0542: a task branch cut before the merge-tool fix ran its own old copy and stopped on the `number:` line again. Every task-worktree merge (the tester merge, `goal publish`, the merge of an open pull request) now runs the copy of the root that umwayi itself runs from, with the task's worktree as the folder it works in. The tool still finds its work tree from the current folder, and its regenerate and verify commands still run the worktree's own code. The argument list stays fixed: no word of a packet, a goal or a helper is in it.
+- Q-0543: a task in review whose publish said the merge of main conflicts went straight to the owner at every pass. Before the owner is asked, the loop now starts one fix try of the task on its own branch, whose prompt says that the merge of main conflicts and names the conflicted paths, as it already does for a conflicting open pull request (`main_merge` events with the result `try`). Once for a task and tip; after that, the owner is asked as before, and the line is printed once for a tip, not at every pass.
+- Q-0541: a pull request body said the tester passed 7 of 4 acceptance checks. The body now counts each check once, by its latest verdict.
+
+Not covered: the supervisor and fix runs of the publish suites still plant a stub `tools/merge_main.py` in the fixture only so the `has_merge_tool` gate passes; the stub never runs. The publish-conflict fix try needs the task's fix packet and a builder, so a task at the fix cap or with no builder goes to the owner as before. The `test_owner_stop` terminal test fails in this sandbox with out of pty devices; it fails the same on the untouched base.

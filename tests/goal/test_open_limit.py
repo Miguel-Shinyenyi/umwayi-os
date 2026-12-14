@@ -215,12 +215,65 @@ class MemoTests(RootCase):
 
 
 class RepoSettingTests(unittest.TestCase):
-    def test_this_repos_own_setting_is_two(self):
-        """The owner, 2026-12-13: umwayi builds itself with two pull requests open at once. To change the number,
-        change `umwayi.json` and this line together."""
+    def test_this_repos_own_setting_is_one(self):
+        """The owner, 2026-12-14: one pull request at a time, umwayi's and the outside builder's together (it was two
+        from 2026-12-13). To change the number, change `umwayi.json` and this line together."""
         from pathlib import Path
         from umwayi import goalpr
-        self.assertEqual(goalpr.open_limit(Path(__file__).resolve().parents[2]), 2)
+        self.assertEqual(goalpr.open_limit(Path(__file__).resolve().parents[2]), 1)
+
+
+class OutsideTests(RootCase):
+    """The owner, 2026-12-14: an open pull request from outside takes a place of the limit when umwayi opens one."""
+
+    def split(self, listed):
+        a, b = self.gh(listed)
+        with a, b:
+            return goalpr.open_split(REPO)
+
+    def slot_with(self, listed, goal, own=(), limit=1):
+        self.limit(limit)
+        a, b = self.gh(listed)
+        with a, b:
+            inside, outside = goalpr.open_split(REPO)
+            return goalpr.slot(self.root, REPO, goal, own, busy=inside, outside=outside)
+
+    def test_one_answer_is_split_by_the_head_branch(self):
+        listed = rows((9, "fix/outside"), (7, "umwayi/g-0001-t-01"), (8, None), (5, "feature"))
+        self.assertEqual(self.split(listed), ([7, 8], [5, 9]))
+        self.assertEqual(self.split([]), ([], []))
+
+    def test_an_answer_that_cannot_be_read_is_none(self):
+        for bad in (None, [{"number": "7"}], [{"number": True, "headRefName": "x"}], {"number": 7}, [7]):
+            with self.subTest(bad=bad):
+                self.assertIsNone(self.split(bad))
+
+    def test_with_a_limit_of_one_an_outside_pull_request_holds_every_goal_back(self):
+        self.assertEqual(self.slot_with(rows((9, "fix/outside")), "G-0001"), (False, 9, "outside"))
+
+    def test_nothing_open_is_free(self):
+        self.assertEqual(self.slot_with([], "G-0001"), (True, None, None))
+
+    def test_umwayis_own_open_pull_request_is_named_first(self):
+        listed = rows((9, "fix/outside"), (7, "umwayi/g-0002-t-01"))
+        self.assertEqual(self.slot_with(listed, "G-0001"), (False, 7, "limit"))
+
+    def test_with_a_limit_of_two_an_outside_one_takes_one_place(self):
+        self.assertEqual(self.slot_with(rows((9, "fix/outside")), "G-0001", limit=2), (True, None, None))
+        listed = rows((9, "fix/outside"), (7, "umwayi/g-0002-t-01"))
+        self.assertEqual(self.slot_with(listed, "G-0001", limit=2), (False, 9, "outside"))
+        two = rows((9, "fix/outside"), (10, "fix/other"))
+        self.assertEqual(self.slot_with(two, "G-0001", limit=2), (False, 9, "outside"))
+
+    def test_the_slot_without_the_outside_list_is_as_before(self):
+        self.limit(1)
+        self.assertEqual(self.slot(rows((9, "fix/outside")), "G-0001"), (True, None, None))
+
+    def test_the_repair_steps_still_do_not_see_an_outside_pull_request(self):
+        a, b = self.gh(rows((9, "fix/outside"), (7, "umwayi/g-0001-t-01")))
+        with a, b:
+            self.assertEqual(goalpr.open_numbers(REPO), [7])
+            self.assertEqual(goalpr.open_heads(REPO), [(7, "umwayi/g-0001-t-01")])
 
 
 if __name__ == "__main__":

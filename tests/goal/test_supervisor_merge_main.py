@@ -155,20 +155,23 @@ class DefaultRunnerTests(unittest.TestCase):
     """The default `Env.merge_main`: the fixed argument list, started through `_spawn` in the worktree, its exit code returned."""
 
     def test_the_argument_list_is_fixed_and_the_env_uses_it_by_default(self):
-        self.assertEqual(gr.MERGE_ARGV, (sys.executable, "-m", "tools.merge_main"))
+        # Q-0542: the root's own copy runs, not the worktree's; the worktree is only the folder it works in
+        self.assertEqual(gr.MERGE_ARGV[0], sys.executable)
+        self.assertTrue(os.path.isabs(gr.MERGE_ARGV[1]))
+        self.assertEqual(os.path.realpath(gr.MERGE_ARGV[1]),
+                         os.path.realpath(os.path.join(os.path.dirname(gr.__file__), "..", "tools", "merge_main.py")))
         self.assertIs(gr.Env(root=tempfile.gettempdir()).merge_main, gr._merge_main)
 
-    def test_the_tool_of_the_worktree_runs_there_and_its_exit_code_comes_back(self):
-        for code in (0, 2, 3):
-            with self.subTest(code=code), tempfile.TemporaryDirectory() as tmp:
-                (Path(tmp) / "tools").mkdir()
-                (Path(tmp) / "tools" / "__init__.py").write_text("")
-                (Path(tmp) / "tools" / "merge_main.py").write_text(
-                    "import os\nopen('ran-here', 'w').write(os.getcwd())\nprint('noise')\nraise SystemExit(%d)\n" % code)
-                env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-                env["PYTHONDONTWRITEBYTECODE"] = "1"
-                self.assertEqual(gr._merge_main(tmp, env), code)
-                self.assertEqual(os.path.realpath((Path(tmp) / "ran-here").read_text()), os.path.realpath(tmp))
+    def test_the_roots_own_tool_runs_not_the_worktrees_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "tools").mkdir()
+            (Path(tmp) / "tools" / "__init__.py").write_text("")
+            (Path(tmp) / "tools" / "merge_main.py").write_text(
+                "import os\nopen('ran-here', 'w').write(os.getcwd())\nraise SystemExit(42)\n")
+            env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            self.assertNotEqual(gr._merge_main(tmp, env), 42)  # the worktree stub never runs
+            self.assertFalse((Path(tmp) / "ran-here").exists())
 
     def test_a_tool_that_cannot_start_is_none(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -6,7 +6,9 @@ tests start `python -m umwayi agent run o` as a real child process with the fake
 """
 
 import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from umwayi import acp, agents, kill, modelturn
 
@@ -26,6 +28,52 @@ class TheErrorTests(unittest.TestCase):
               {"error": {"code": 1, "message": None}})
         self.assertTrue(all(acp._is_limit_error(m) for m in yes))
         self.assertFalse(any(acp._is_limit_error(m) for m in no))
+
+
+class TheExcludeLineTests(unittest.TestCase):
+    """The one line umwayi adds to info/exclude leaves every byte that was there before as it was."""
+
+    LINE = ("/" + modelturn.NOTES_FILE).encode("ascii")
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.work = Path(folder.name)
+        (self.work / ".git").mkdir()
+        self.exclude = self.work / ".git" / "info" / "exclude"
+
+    def update(self, before: bytes) -> bytes:
+        self.exclude.parent.mkdir(exist_ok=True)
+        self.exclude.write_bytes(before)
+        modelturn._exclude_notes(str(self.work))
+        return self.exclude.read_bytes()
+
+    def test_other_lines_stay_byte_identical(self):
+        for before in (b"# mine\n*.log\n\n  spaced  \n", b"*.log\r\nbuild/\r\n", b"one\r\ntwo\nthree\r",
+                       b"caf\xe9/\n\xff\xfe\n", "café/\n".encode("utf-8")):
+            with self.subTest(before=before):
+                self.assertEqual(self.update(before), before + (b"" if before.endswith(b"\n") else b"\n")
+                                 + self.LINE + b"\n")
+
+    def test_a_last_line_with_no_newline_is_kept_as_its_own_line(self):
+        self.assertEqual(self.update(b"*.log"), b"*.log\n" + self.LINE + b"\n")
+
+    def test_an_empty_file_gains_only_the_notes_line(self):
+        self.assertEqual(self.update(b""), self.LINE + b"\n")
+
+    def test_a_missing_file_gains_only_the_notes_line(self):
+        modelturn._exclude_notes(str(self.work))  # neither info/ nor exclude exists yet
+        self.assertEqual(self.exclude.read_bytes(), self.LINE + b"\n")
+
+    def test_repeated_updates_add_the_line_once(self):
+        for before in (b"", b"*.log", b"*.log\r\n", b"caf\xe9\n", b"a\r\n" + self.LINE + b"\r\nb\r\n",
+                       self.LINE):
+            with self.subTest(before=before):
+                first = self.update(before)
+                modelturn._exclude_notes(str(self.work))
+                modelturn._exclude_notes(str(self.work))
+                self.assertEqual(self.exclude.read_bytes(), first)
+                self.assertEqual(first.splitlines().count(self.LINE), 1)
 
 
 class TheFileAndTheTurnTests(RunCase):
@@ -128,6 +176,93 @@ class TheFileAndTheTurnTests(RunCase):
         r = self.run_run("Vote.", acp_spec={"auth_required": "prompt"})
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertEqual(self.used_up(), {})
+
+
+class TheSwitchLogTests(unittest.TestCase):
+    """Each model switch is one logbook entry with the run id and both model names only."""
+
+    def make_root(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        (root / kill.STATE_DIR).mkdir()
+        return root
+
+    def agent(self):
+        return agents.Agent("o", "opencode", "opencode", "acp", str(Path.cwd()),
+                            provider="ollama", model=A, models=(B, C))
+
+    def seed_run(self, root, run, day):
+        from umwayi import budget, logbook
+        logbook.append(root, logbook.Entry(day, "umwayi budget",
+                                            budget.reserve_text(run, "o", "opencode", 1000000),
+                                            "the limits fit for the test",
+                                            "Nothing is spent until the agent runs."))
+
+    def switches(self, root):
+        from umwayi import logbook
+        return [e for e in logbook.read_checked(root)
+                if e.source == "umwayi agent run" and "model switch" in e.added]
+
+    def test_a_switch_entry_names_the_run_and_both_models_only(self):
+        from umwayi import logbook
+        root, day, run = self.make_root(), "2026-12-12", "a" * 16
+        self.seed_run(root, run, day)
+        self.assertTrue(modelturn.mark_used_up(root, self.agent(), A, day))
+        [entry] = self.switches(root)
+        self.assertRegex(entry.added, r"run [0-9a-f]{16}")
+        self.assertIn(run, entry.added)
+        self.assertIn(A, entry.added)
+        self.assertIn(B, entry.added)
+        whole = entry.added + "\n" + entry.checked + "\n" + entry.not_done
+        self.assertNotIn("Vote.", whole)
+        self.assertNotIn("Handover note", whole)
+        self.assertNotIn("handover", whole)
+
+    def test_a_second_switch_appends_a_second_entry(self):
+        root, day = self.make_root(), "2026-12-12"
+        self.seed_run(root, "a" * 16, day)
+        agent = self.agent()
+        self.assertTrue(modelturn.mark_used_up(root, agent, A, day))
+        self.seed_run(root, "b" * 16, day)
+        self.assertTrue(modelturn.mark_used_up(root, agent, B, day))
+        entries = self.switches(root)
+        self.assertEqual(len(entries), 2)
+        self.assertIn(A, entries[0].added)
+        self.assertIn(B, entries[0].added)
+        self.assertIn(B, entries[1].added)
+        self.assertIn(C, entries[1].added)
+
+    def test_the_return_to_the_first_model_is_logged_as_a_switch(self):
+        """The reject of pull request 426: the story names the fall back to the first model, once every listed model is
+        used up for the day, as the switch that stayed silent. It is one more entry, from the last model to the first."""
+        root, day = self.make_root(), "2026-12-12"
+        self.seed_run(root, "a" * 16, day)
+        agent = self.agent()
+        for model in (A, B, C):
+            self.assertTrue(modelturn.mark_used_up(root, agent, model, day))
+        self.assertEqual(modelturn.model_now(root, agent, day), A)
+        entries = self.switches(root)
+        self.assertEqual(len(entries), 3)
+        self.assertIn(f"model switch from {C} to {A} ", entries[2].added)
+        self.assertIn(f"model switch from {B} to {C} ", entries[1].added)
+
+    def test_two_switches_under_one_run_id_are_two_entries(self):
+        """The tester's doubt on this task: the second switch was only tested after a new run id was written."""
+        root, day, run = self.make_root(), "2026-12-12", "a" * 16
+        self.seed_run(root, run, day)
+        agent = self.agent()
+        self.assertTrue(modelturn.mark_used_up(root, agent, A, day))
+        self.assertTrue(modelturn.mark_used_up(root, agent, B, day))
+        entries = self.switches(root)
+        self.assertEqual(len(entries), 2)
+        self.assertTrue(all(f"(run {run})" in e.added for e in entries), [e.added for e in entries])
+
+    def test_a_mark_that_changes_no_model_writes_no_entry(self):
+        root, day = self.make_root(), "2026-12-12"
+        self.seed_run(root, "a" * 16, day)
+        self.assertTrue(modelturn.mark_used_up(root, self.agent(), B, day))  # B is not the working model: A stays
+        self.assertEqual(self.switches(root), [])
 
 
 if __name__ == "__main__":

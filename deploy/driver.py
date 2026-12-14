@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from deploy import notify, projects as pj, rootstate, safety, shadow
-from umwayi import fsutil, logbook
+from umwayi import fsutil, logbook, trouble
 
 TOOL = str(Path(__file__).resolve().parent.parent)
 STOP_FLAG = "STOP"
@@ -54,6 +54,7 @@ CLIPS_DIR = "story-videos"  # clips of the stories of pull requests, when the ow
 FIX_WANTED = "fix-wanted.json"  # pull request -> the goal, task and head of a fix try after two rejects that could not start yet
 MAX_FIX_STARTS = 3  # how often such a fix try is asked to start before it is left to the owner
 MERGE_ASKED = "merge-asked.json"
+CHECK_WORDS = ("ci_not_green", "checks_not_passed")  # refusals that end when the checks turn green at the same head
 MERGE_WAITS = "merge-wait.json"  # pull request -> the head the panel accepted and the time its veto window ends  # pull request number -> the head the merge step refused it at (see `merge_judged`)
 LANE_ENV = "UMWAYI_LANE"  # umwayi/goalloop.py: "plan" or "build"; the driver of a project with `lanes` names it
 MAX_PLAN_TRIES = 3  # how often one driver tries again to approve a plan both judges accepted and that still waits
@@ -82,6 +83,7 @@ MAX_KEEP_FAILS = 6     # rounds in a row that ended on a failed loop before `kee
 GIVES_UP = ("not_enabled", "deadline_passed")  # only a person changes these: `keep` ends
 ENDED = ("loop_ended", "loop_asked", "loop_failed", "cut", "panel_work", "watchdog")  # how a slice ends when a further one may follow
 MAX_OLD_PLANS = 40  # old plans that were never approved, stopped in one slice
+ROOT_BEHIND_FILE = "root-behind.json"  # how many slices in a row the root care step left the root behind
 _GOAL_ID = re.compile(r"(?<![\w-])(G-\d{4,})(?!\d)")
 
 
@@ -177,34 +179,123 @@ class Driver:
             return "hook_not_installed"
         return None
 
+    def _behind_count(self) -> int:
+        """How many slices in a row the root care step left the root behind, from a small file of the home."""
+        try:
+            data = json.loads((self.home / ROOT_BEHIND_FILE).read_text(encoding="utf-8"))
+            count = data.get("count", 0) if isinstance(data, dict) else 0
+            return count if isinstance(count, int) and count >= 0 else 0
+        except (OSError, ValueError):
+            return 0
+
+    def _note_behind(self, why: str) -> int:
+        """Remember one more slice in a row behind, and escalate the second one in a row to the trouble log, plus
+        extra printed lines. It is said once for a streak: the third slice behind and each one after it only count.
+        A failure here never stops the slice. Returns the new count."""
+        try:
+            count = self._behind_count() + 1
+        except (OSError, ValueError):
+            count = 1
+        try:
+            self.home.mkdir(parents=True, exist_ok=True)
+            fsutil.atomic_write(self.home / ROOT_BEHIND_FILE, json.dumps({"count": count, "why": why}).encode("utf-8"))
+        except OSError:
+            pass
+        if count != 2:
+            return count  # the first stay only counts; from the third on the streak was said already, once
+        self.out(f"Project {self.p.id}: the root stayed behind twice in a row ({why}). A person has to look.")
+        self.out(f"Project {self.p.id}: the loop still starts on the old main. Fix the root by hand.")
+        self._trouble_behind()
+        try:
+            # LOGBOOK.md is written only where git ignores it in the root. Elsewhere the new file would itself be a
+            # change that is not committed, and the root care step would then refuse every later fast forward.
+            if self.git(str(self.root), "check-ignore", "--quiet", logbook.LOGBOOK_NAME).returncode != 0:
+                return count
+            logbook.append(self.root, logbook.Entry(
+                self.today(), "umwayi deploy",
+                f"Root behind of project {self.p.id}: the root was not fast forwarded twice in a row ({why})",
+                "the root care step left the root as it was, so the loop builds on an old main",
+                "Nothing else was changed by this entry."))
+        except Exception:  # noqa: BLE001
+            pass
+        return count
+
+    def _trouble_behind(self) -> None:
+        """One fixed word in the root's trouble log for a root behind twice in a row. No queue row: an uncommitted
+        queue.md would hold the root back at the next slice. Written here and not through trouble.report because the
+        shared kinds list has no word for a root behind; the word is fixed and carries no path or message."""
+        line = f"{self.today()} {time.strftime('%H:%M:%SZ', time.gmtime())} root_behind\n".encode("ascii")
+        try:
+            (self.root / ".umwayi").mkdir(parents=False, exist_ok=True)
+            flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(self.root / trouble.LOG_REL, flags, 0o600)
+            try:
+                if os.fstat(fd).st_size + len(line) <= trouble.MAX_BYTES:
+                    os.write(fd, line)
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+
+    def _clear_behind(self) -> None:
+        """The root moved to main: the streak behind is over."""
+        try:
+            fsutil.atomic_write(self.home / ROOT_BEHIND_FILE, json.dumps({"count": 0}).encode("utf-8"))
+        except OSError:
+            pass
+
     def care_root(self) -> bool:
         """At every slice start: a clean root is fast forwarded to the current main of origin, so the loop builds on it.
-        Only a fetch and a fast-forward-only merge touch the root. Anything else (a change not committed, a history that
-        diverged, a git call that fails or raises) leaves the root as it was, prints one line that says why, and never
-        stops the slice. True when the root is at the main of origin after the step."""
+        Only a fetch and a fast-forward-only merge touch the root. Anything else (a run that is going, a change not
+        committed, a history that diverged, a git call that fails or raises) leaves the root as it was, prints one line
+        that says why, and never stops the slice. The second slice in a row behind is escalated to the trouble log.
+        True when the root is at the main of origin after the step."""
         try:
+            from umwayi import goalsync
+            if goalsync.helper_run_going(str(self.root)):  # Q-0505: a run the goal locks miss moves no file under the helper
+                self.out(f"Project {self.p.id}: the root was not fast forwarded: another umwayi run holds the run lock.")
+                self._note_behind("another umwayi run holds the run lock")
+                return False
+
             def git(*args):
                 return self.git(str(self.root), *args)
             status = git("status", "--porcelain")
             if status.returncode != 0:
                 self.out(f"Project {self.p.id}: the root was not fast forwarded: its state could not be read.")
+                self._note_behind("its state could not be read")
                 return False
             changed = [line for line in status.stdout.splitlines() if line.strip()]
             if any(line not in (f" M {READING_FILE}", f" M {MAIN_GOAL_FILE}", f"?? {MAIN_GOAL_FILE}") for line in changed):
                 self.out(f"Project {self.p.id}: the root was not fast forwarded: it has changes that are not committed.")
+                self._note_behind("it has changes that are not committed")
                 return False
             # a new credit reading alone (the owner writes it every two days) no longer holds the root on an old main,
             # and neither does the owner's main goal file, new or added to:
             # a fast-forward-only merge keeps the changed file, and git refuses by itself when main changed it too.
+            # --no-autostash: with `merge.autostash` set, git would not refuse; it would move and could leave a conflict.
             if git("fetch", "--quiet", "origin", "main").returncode != 0:
                 self.out(f"Project {self.p.id}: the root was not fast forwarded: main could not be fetched.")
+                self._note_behind("main could not be fetched")
                 return False
-            if git("merge", "--ff-only", "--quiet", "FETCH_HEAD").returncode != 0:
-                self.out(f"Project {self.p.id}: the root was not fast forwarded: its history differs from main.")
+            if git("merge", "--ff-only", "--no-autostash", "--quiet", "FETCH_HEAD").returncode != 0:
+                ancestor = git("merge-base", "--is-ancestor", "HEAD", "FETCH_HEAD").returncode
+                if ancestor == 1:
+                    why = "its history differs from main"
+                elif ancestor == 0 and changed:
+                    why = "git refused to move past its changes that are not committed"
+                else:
+                    why = "git refused the fast forward"
+                self.out(f"Project {self.p.id}: the root was not fast forwarded: {why}.")
+                self._note_behind(why)
                 return False
+            self._clear_behind()
             return True
         except Exception:  # noqa: BLE001  caring for the root never stops a slice
             self.out(f"Project {self.p.id}: the root was not fast forwarded: a git call failed.")
+            try:
+                self._note_behind("a git call failed")
+            except Exception:  # noqa: BLE001
+                pass
             return False
 
     # ---- the driver's own code (the owner, 2026-12-12: "does the command pull umwayi-os latest main before starting?")
@@ -250,7 +341,8 @@ class Driver:
 
     def stop_old_plans(self) -> list:
         """Before the loop: stop at most MAX_OLD_PLANS old plans (`old_plans`) with umwayi's own `goal stop`, one logbook entry
-        each. A stop only makes things safer; the goal text stays, and the owner can start it again. An error is one
+        each. A stop only makes things safer. A stopped goal cannot be started again; its text stays, so the owner can
+        start a new goal with it. An error is one
         printed line and never keeps the slice from starting. Returns the ids that were stopped."""
         stopped = []
         try:
@@ -279,6 +371,7 @@ class Driver:
 
     def stale_goals(self) -> list:
         """Goals that are not stopped, have a stopped or failed task and no logbook event for STALE_DAYS days, in id order.
+        A goal with no logbook event is aged from its creation time; when that cannot be read it is not stale.
         Raises when the root or the logbook cannot be read."""
         tasks = rootstate.read(self.root, self.today()).tasks
         if tasks is None:
@@ -292,8 +385,17 @@ class Driver:
                 if g in bad and e.date > last.get(g, ""):
                     last[g] = e.date
         today = datetime.date.fromisoformat(self.today())
-        return sorted(g for g in bad
-                      if g not in last or (today - datetime.date.fromisoformat(last[g])).days >= STALE_DAYS)
+        stale = []
+        for g in sorted(bad):
+            day = datetime.date.fromisoformat(last[g]) if g in last else rootstate.created_day(self.root, g)
+            if day is not None and (today - day).days >= STALE_DAYS:
+                stale.append(g)
+        return stale
+
+    def _trouble(self, word: str) -> None:
+        """One line of `.umwayi/trouble.log` for an error of the stale goal stop: a fixed word of `trouble.KINDS`, never
+        the error's own text. No queue row: an uncommitted queue.md would hold the root back at the next slice."""
+        trouble.report(self.root, word, self.today(), queue=False)
 
     def stop_stale(self) -> list:
         """Stop at most MAX_STOPS stale goals with umwayi's own `goal stop`, and no other goal command. Returns the
@@ -301,9 +403,11 @@ class Driver:
         stopped = []
         for goal in self.stale_goals()[:MAX_STOPS]:
             try:
-                if not self.goal_stop(str(self.root), goal):
-                    continue
+                done = self.goal_stop(str(self.root), goal)
             except Exception:  # noqa: BLE001
+                done = False
+            if not done:
+                self._trouble("stale_stop_failed")
                 continue
             stopped.append(goal)
             try:
@@ -313,7 +417,7 @@ class Driver:
                     "it was stopped with umwayi goal stop",
                     "Nothing else was changed by this entry."))
             except Exception:  # noqa: BLE001  the stop itself is already recorded by umwayi
-                pass
+                self._trouble("stale_stop_failed")
         return stopped
 
     def clear_worktrees(self, goals) -> tuple:
@@ -326,38 +430,51 @@ class Driver:
                 try:
                     path = gg.worktree_path(gg.real_root(self.root), goal, task)
                 except ValueError:
+                    self._trouble("stale_worktree_failed")
                     continue
                 if not os.path.lexists(path):
                     continue
                 status = self.git(str(path), "status", "--porcelain")
-                if status.returncode != 0 or status.stdout.strip():
+                if status.returncode != 0:
+                    self._trouble("stale_worktree_failed")
+                    kept += 1
+                elif status.stdout.strip():  # uncommitted work is kept: that is no error
                     kept += 1
                 elif self.git(str(self.root), "worktree", "remove", str(path)).returncode == 0:
                     removed += 1
                 else:
+                    self._trouble("stale_worktree_failed")
                     kept += 1
         return removed, kept
 
     def care_goals(self) -> None:
         """Before the loop: stop the stale goals, tell the owner in one line, remove the clean worktrees of the stopped goals.
-        An error in either step is one printed line and never keeps the slice from starting."""
+        An error in the stop, worktree or notify step is one line in trouble.log (`_trouble`) and never keeps the slice
+        from starting."""
         stopped, removed = [], 0
         try:
             stopped = self.stop_stale()
         except Exception:  # noqa: BLE001
+            self._trouble("stale_stop_failed")
             self.out(f"Project {self.p.id}: stale goals could not be stopped.")
         try:
             removed = self.clear_worktrees(stopped)[0] if stopped else 0
         except Exception:  # noqa: BLE001
+            self._trouble("stale_worktree_failed")
             self.out(f"Project {self.p.id}: worktrees of stopped goals could not be removed.")
         if not stopped:
             return
         self.out(f"Project {self.p.id}: {len(stopped)} stale goal(s) stopped, {removed} worktree(s) removed.")
         try:
             message = notify.stale(self.p.id, self.today(), stopped, removed)
-            if message is not None:
-                notify.send(message, self.environ, **({} if self.post is None else {"post": self.post}))
+            if message is None:
+                return
+            sent = notify.send(message, self.environ, **({} if self.post is None else {"post": self.post}))
+            failed = not sent and notify.has_topic(self.environ)  # with no topic set nothing is meant to be sent
         except Exception:  # noqa: BLE001
+            failed = True
+        if failed:
+            self._trouble("stale_notify_failed")
             self.out(f"Project {self.p.id}: the owner could not be told.")
 
     # ---- the loop child
@@ -1021,7 +1138,7 @@ class Driver:
                         if self.now() >= wait["at"]:
                             return True  # the veto window has passed: the merge is to be finished
                         continue         # inside the window: nothing to do yet, the slice goes on
-                    if asked.get(str(number)) != head:
+                    if not self.refused_here(number, head, asked):
                         return True
             for goal in state.plans or ():
                 if f"plan:{goal}" not in voted and self.seated(gs.read_goal(self.root, goal).get("guide")):
@@ -1049,7 +1166,25 @@ class Driver:
             pass
         return False
 
-    def merge_judged(self, merge=None, running=None, finish=None) -> int:
+    def refused_here(self, number, head, asked, green=None) -> bool:
+        """True when the merge step refused this pull request at this head and what it refused for still holds.
+
+        Seen live on 2026-12-14 (pull request 402): the step refused a head for `ci_not_green` while a failed shard was
+        being run again. The rerun passed at the same head, and the refusal was still remembered, so a green pull
+        request with two accepts was never merged. A refusal for the checks (CHECK_WORDS) is now forgotten once GitHub
+        says every check of the pull request ended well: one read of GitHub, no helper run, and the vote kept for the
+        head is used again. Any other refusal stands until the head moves, as before. GitHub not answering is "still
+        refused"."""
+        if head is None or asked.get(str(number)) != head:
+            return False
+        if asked.get(f"{number}:why") not in CHECK_WORDS:
+            return True
+        try:
+            return (green or shadow.ci_green_now)(str(self.root), number) is not True
+        except Exception:  # noqa: BLE001
+            return True
+
+    def merge_judged(self, merge=None, running=None, finish=None, green=None) -> int:
         """For a project whose file says `panel_merges`: ask the panel's merge step for each open pull request that has a
         shadow row. The step itself decides, and merges only with 20 matching rows of the class, the owner's Yes rule for
         `goal_merge` and no veto; two rejects start one fix try. One pull request after a slice, because the veto window
@@ -1084,8 +1219,8 @@ class Driver:
                     continue
                 head = panelstep._gh_head(str(self.root), number)
                 asked, waits = self._merge_asked(), self._merge_waits()
-                if head is not None and asked.get(str(number)) == head:
-                    continue  # refused at this very head before: not asked again until the head moves
+                if self.refused_here(number, head, asked, green):
+                    continue  # refused at this very head before: not asked again until the head or its checks change
                 kw = {} if self.post is None else {"post": self.post}
                 wait = waits.pop(str(number), None)
                 if wait is not None and head is not None and wait["head"] == head:
@@ -1107,8 +1242,10 @@ class Driver:
                     waits[str(number)] = {"head": result[1], "at": self.now() + panel.VETO_MINUTES * 60}
                 elif word == panelstep.MERGED:
                     asked.pop(str(number), None)
+                    asked.pop(f"{number}:why", None)
                 elif head is not None:
                     asked[str(number)] = head
+                    asked[f"{number}:why"] = why if isinstance(why, str) else ""
                 self._write_json(MERGE_WAITS, waits)
                 if word != panelstep.WAITING and (word == panelstep.MERGED or head is not None):
                     self._write_json(MERGE_ASKED, asked)
@@ -1117,7 +1254,25 @@ class Driver:
             self.out(f"Project {self.p.id}: the panel's merge step could not be asked.")
         return 0
 
-    def record_merged(self, view=None, record=None) -> int:
+    def waiting_pulls(self, state, number_of=None) -> dict:
+        """Q-0446: (goal, task) -> the number of its own pull request, for each task that needs the owner and has one.
+        The root state lists the pull requests of tasks in review only, so a task that went to the owner after its pull
+        request was opened (the fix cap, an ask of a fix try) was never looked at again, even once the pull request was
+        merged. Read only; a task whose number cannot be read is left out."""
+        from umwayi import goalpr
+        out = {}
+        for (goal, task), st in sorted((state.tasks or {}).items()):
+            if st != "needs owner":
+                continue
+            try:
+                number = (number_of or goalpr.own_number)(self.root, goal, task)
+            except Exception:  # noqa: BLE001
+                number = None
+            if isinstance(number, int) and not isinstance(number, bool) and number > 0:
+                out[(goal, task)] = number
+        return out
+
+    def record_merged(self, view=None, record=None, number_of=None) -> int:
         """At every slice start, after the root took the main of origin (Q-0238, the owner, 2026-12-12): each task in
         review whose pull request GitHub says is merged is recorded as merged, with the merge commit. `goal merged` itself
         asks the owner's rules (`panel_merged`) and refuses a commit that is not on the local main; with no Yes rule the
@@ -1128,8 +1283,10 @@ class Driver:
         try:
             from deploy import panelstep
             state = rootstate.read(self.root, self.today())
-            for (goal, task), number in sorted((state.pulls or {}).items(), key=lambda kv: kv[1]):
-                if (state.tasks or {}).get((goal, task)) != "in review":
+            pulls = dict(state.pulls or {})
+            pulls.update(self.waiting_pulls(state, number_of))
+            for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
+                if (state.tasks or {}).get((goal, task)) not in ("in review", "needs owner"):
                     continue
                 sha = (view or panelstep.merge_commit)(str(self.root), number)
                 if not sha:

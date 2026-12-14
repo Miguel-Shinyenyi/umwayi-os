@@ -108,17 +108,17 @@ class PublishTests(AllCase):
         return first, second
 
     def one_pass(self, open_prs):
-        """One pass with the real auto publish; only the push command itself is replaced and records each call."""
+        """One pass with the real auto publish; only the checked publish itself is replaced and records each call."""
         calls = []
 
-        def publish(ctx, goal, task, repo):
+        def checked(ctx, goal, task, repo, own_only):
             calls.append((goal, task))
-            return 0
+            return 0, None
         with mock.patch.object(gr, "observe_merges", lambda env, goal: None), \
                 mock.patch.object(gr, "supervise", side_effect=AssertionError("started")), \
                 mock.patch.object(goalpush, "origin_repo", lambda root: "owner/project"), \
                 mock.patch.object(goalpr, "open_numbers", lambda repo: list(open_prs)), \
-                mock.patch.object(gl, "publish", publish):
+                mock.patch.object(gl, "_publish_checked", checked):
             self.assertEqual(goalloop.run_loop(self.ctx(), goalloop.ALL, 1, 1, self.nap), 0, self.err)
         return calls
 

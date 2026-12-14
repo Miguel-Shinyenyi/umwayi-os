@@ -2,7 +2,6 @@
 does not hold origin/main. `origin` is a local bare repo and the merge tool is a double (or a stub file), so nothing here uses
 the network. The set up is the one of tests/test_goalpush.py, plus the task's worktree."""
 import os
-import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -170,23 +169,26 @@ class FixedArgvTests(Behind):
     def test_the_merge_tool_starts_with_the_fixed_argument_list_and_no_shell(self):
         self.origin_ahead()
         self.in_review()
-        starts, real = [], subprocess.Popen
+        starts = []
 
-        def popen(argv, *args, **kw):
-            if list(argv[1:3]) == ["-m", "tools.merge_main"]:
-                starts.append((argv, kw))
-            return real(argv, *args, **kw)
+        def fake_spawn(argv, cwd, environ):
+            # Q-0542: the root's own copy runs with the worktree as its folder; the double exits 0 and merges nothing
+            starts.append((argv, cwd, environ))
+            proc = mock.Mock()
+            proc.communicate.return_value = (b"", b"")
+            proc.returncode = 0
+            return proc
         env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONSAFEPATH")}
-        with mock.patch.object(gr.subprocess, "Popen", side_effect=popen), mock.patch.dict(os.environ, env, clear=True):
+        with mock.patch.object(gr, "_spawn", side_effect=fake_spawn), mock.patch.dict(os.environ, env, clear=True):
             code, _out, err = self.publish()
-        [(argv, kw)] = starts
+        [(argv, cwd, environ)] = starts
         self.assertIsInstance(argv, list)
-        self.assertEqual(argv, [sys.executable, "-m", "tools.merge_main"])
-        self.assertEqual(tuple(argv), gr.MERGE_ARGV)
-        self.assertIs(kw.get("shell"), False)
-        self.assertEqual(os.path.realpath(kw["cwd"]), os.path.realpath(self.worktree))
-        self.assertEqual(kw["env"].get("PYTHONDONTWRITEBYTECODE"), "1")
-        # the stub tool exits 0 and merges nothing, so the branch is still behind and nothing is pushed
+        self.assertEqual(argv, list(gr.MERGE_ARGV))
+        self.assertEqual(argv[0], sys.executable)
+        self.assertTrue(argv[1].endswith(os.path.join("tools", "merge_main.py")))
+        self.assertEqual(os.path.realpath(cwd), os.path.realpath(self.worktree))
+        self.assertEqual(environ.get("PYTHONDONTWRITEBYTECODE"), "1")
+        # the double exits 0 and merges nothing, so the branch is still behind and nothing is pushed
         self.assertEqual(code, 2, err)
         self.assertIn("(merge_moved)", err)
         self.assertEqual(self.refs(), "")

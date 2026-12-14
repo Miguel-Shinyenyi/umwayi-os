@@ -113,12 +113,18 @@ class Publish(FixCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    # Q-0542: a run starts the root's own merge tool, not the stub file above, so the merge step of a run is a
+    # double that exits 0 and merges nothing, as the stub did before (Env defaults are fixed at import, so the
+    # double goes in per call, not by patching the module)
+    MERGE_OK = staticmethod(lambda worktree, environ: 0)
+
     def reviewed(self, broken=True, written=None):
         """A task in review whose branch lacks a commit of origin/main."""
         goal = self.planned_goal()
         written = {"umwayi/piece1.py": "x = 1\n", FIRST: TEST, SECOND: GOOD} if written is None else written
         out = self.run_task(goal, T1, [{"steps": rs.builder_steps(files=written), "spend": 2},
-                                       {"steps": rs.tester_steps(), "spend": 1}, {"steps": rs.check_steps(), "spend": 1}])
+                                       {"steps": rs.tester_steps(), "spend": 1}, {"steps": rs.check_steps(), "spend": 1}],
+                            merge_main=self.MERGE_OK)
         self.assertEqual(out.state, "in review")
         name = "broken.txt" if broken else "other.txt"
         (self.root / name).write_text("main moved\n", encoding="utf-8")
@@ -227,8 +233,9 @@ class FailTests(Publish):
             return prompts[-1]
 
         with mock.patch.object(gr, "fix_builder_prompt", spy):
-            out = self.fix(goal, [{"steps": fix_builder(1), "spend": 1}, {"steps": rs.tester_steps(), "spend": 1},
-                                  {"steps": rs.check_steps(), "spend": 1}])
+            self.make_env([{"steps": fix_builder(1), "spend": 1}, {"steps": rs.tester_steps(), "spend": 1},
+                           {"steps": rs.check_steps(), "spend": 1}], merge_main=self.MERGE_OK)
+            out = gr.run_fix_try(self.env, goal, T1)
         self.assertEqual((out.exit, out.state), (0, "in review"), out)
         self.assertIn(f"Failure: {LINE}", prompts[0].splitlines())
         self.assertNotIn(PLANTED, prompts[0])

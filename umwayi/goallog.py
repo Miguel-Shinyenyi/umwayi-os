@@ -94,9 +94,11 @@ def _big(v):
 
 
 PANEL_KIND = "panel_reject"  # Q-0316: the panel sent the task's pull request back for a fix; fixed words and numbers only
-# The reject words of umwayi/panel.py CODES (all but `ok`). A judge's own line is never kept here: it is a helper's text.
+# The reject words of umwayi/panel.py CODES (all but `ok`). Q-0529: each rejecting judge's own line is kept too, with
+# its codes, so the fix try fixes what the judge named.
 PANEL_CODES = ("tests_missing", "tests_fail", "scope", "wrong_behaviour", "unsafe", "docs_missing", "unclear", "style",
                "not_the_goal")
+_PANEL_LINE = re.compile(r"[\x20-\x7e]{1,200}")
 
 
 def panel_codes(v):
@@ -105,7 +107,16 @@ def panel_codes(v):
             and len(set(v)) == len(v))
 
 
+def panel_lines(v):
+    """True for the judges' own lines of a `panel_reject` event: one or two entries, each the codes and the one line of
+    a judge who rejected. The line is the judge's own short printable sentence, as `panel.parse_verdict` reads it."""
+    return (isinstance(v, list) and 1 <= len(v) <= 2 and all(
+        isinstance(e, dict) and set(e) == {"codes", "line"} and panel_codes(e["codes"])
+        and isinstance(e["line"], str) and bool(_PANEL_LINE.fullmatch(e["line"])) for e in v))
+
+
 MAIN_MERGE_KIND = "main_merge"  # G-0081: how the goal loop ended the merge of main into a conflicting pull request
+# (Q-0543: also into the branch of a task in review whose publish said the merge conflicts, before any pull request is open)
 MAIN_MERGE_RESULTS = ("pushed", "asked", "try")  # `try` (G-0127): written before the one fix try of a conflict
 FIX_PUBLISH_KIND = "fix_publish"  # G-0090: the goal loop ran `goal publish` for this tip of a passed fix try
 
@@ -138,7 +149,8 @@ ADDED_KINDS = {
                "head": lambda v: isinstance(v, str) and bool(_HEX40.fullmatch(v)), "run": _big, "attempt": _big,
                "names": _ci_names}, True),
     # G-0081: one result about one head commit of a conflicting pull request, so a later pass does not do it again
-    MAIN_MERGE_KIND: ({"result": lambda v: v in MAIN_MERGE_RESULTS, "pr": _big,
+    MAIN_MERGE_KIND: ({"result": lambda v: v in MAIN_MERGE_RESULTS,
+                       "pr": lambda v: (v == 0 and not isinstance(v, bool)) or _big(v),  # 0: no pull request is open yet (Q-0543)
                        "head": lambda v: isinstance(v, str) and bool(_HEX40.fullmatch(v))}, True),
     # Q-0316, Q-0305: the head the judges read, their reject words, and how many of the two rejected (1 is a split vote)
     PANEL_KIND: ({"pr": _big, "head": lambda v: isinstance(v, str) and bool(_HEX40.fullmatch(v)), "codes": panel_codes,
@@ -191,7 +203,7 @@ def failure_line(v):
 
 
 # kind -> {key: check} of the keys an event may have and need not: an event written before the key still reads.
-OPTIONAL_KEYS = {"state": {"error": state_error}}
+OPTIONAL_KEYS = {"state": {"error": state_error}, PANEL_KIND: {"lines": panel_lines}}
 
 
 def kind_spec(kind):

@@ -316,6 +316,10 @@
    "seconds": 19.5,
    "shard": 1
   },
+  "tests/goal/test_answered_kept_branch.py": {
+   "seconds": 19.5,
+   "shard": 5
+  },
   "tests/goal/test_approvals.py": {
    "seconds": 0.5,
    "shard": 1
@@ -540,9 +544,17 @@
    "seconds": 19.5,
    "shard": 5
   },
+  "tests/goal/test_merged_while_waiting.py": {
+   "seconds": 19.5,
+   "shard": 4
+  },
   "tests/goal/test_muse_roles.py": {
    "seconds": 19.5,
    "shard": 2
+  },
+  "tests/goal/test_nothing_built.py": {
+   "seconds": 19.5,
+   "shard": 3
   },
   "tests/goal/test_open_limit.py": {
    "seconds": 19.5,
@@ -968,6 +980,10 @@
    "seconds": 20.8,
    "shard": 6
   },
+  "tests/test_fewer_asks.py": {
+   "seconds": 19.5,
+   "shard": 5
+  },
   "tests/test_fixed_date_tests.py": {
    "seconds": 19.5,
    "shard": 6
@@ -1100,6 +1116,10 @@
    "seconds": 19.5,
    "shard": 5
   },
+  "tests/test_limit_number_clash.py": {
+   "seconds": 19.5,
+   "shard": 4
+  },
   "tests/test_limits_numbers.py": {
    "seconds": 19.5,
    "shard": 2
@@ -1168,6 +1188,22 @@
    "seconds": 19.5,
    "shard": 6
   },
+  "tests/test_muse_try_01.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
+  "tests/test_muse_try_02.py": {
+   "seconds": 19.5,
+   "shard": 6
+  },
+  "tests/test_muse_try_03.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
+  "tests/test_one_pull_request_at_a_time.py": {
+   "seconds": 19.5,
+   "shard": 6
+  },
   "tests/test_owner_stop.py": {
    "seconds": 20.5,
    "shard": 3
@@ -1195,6 +1231,10 @@
   "tests/test_petition.py": {
    "seconds": 63.5,
    "shard": 5
+  },
+  "tests/test_plan_files.py": {
+   "seconds": 19.5,
+   "shard": 6
   },
   "tests/test_pr_base.py": {
    "seconds": 19.5,
@@ -1271,6 +1311,10 @@
   "tests/test_quickstart.py": {
    "seconds": 0.5,
    "shard": 5
+  },
+  "tests/test_rate_limited_preview.py": {
+   "seconds": 19.5,
+   "shard": 4
   },
   "tests/test_reopen.py": {
    "seconds": 18.8,
@@ -1379,6 +1423,10 @@
   "tests/test_system.py": {
    "seconds": 44.5,
    "shard": 5
+  },
+  "tests/test_taskqueue_gap.py": {
+   "seconds": 19.5,
+   "shard": 4
   },
   "tests/test_ui_package.py": {
    "seconds": 12.8,

@@ -418,6 +418,16 @@ def _mode_lines(ctx, goal, roles):
     return lines
 
 
+def _tree_lines(root, packets):
+    """The owner, 2026-12-14: what the files of each task hold, read by code (`umwayi/planfiles.py`), the same lines
+    the judges of a plan get (`deploy/panelstep.py`). Reading only: a tree that cannot be read prints nothing extra."""
+    from umwayi import planfiles
+    try:
+        return planfiles.facts(root, [(p.id, " ".join([p.goal, *p.checks]), p.files, p.context) for p in packets])
+    except Exception:  # noqa: BLE001  a plan is shown as before when the tree cannot be read
+        return {}
+
+
 def _print_show(ctx, goal, proposal=None, builder=None, tester=None):
     g = gs.read_goal(ctx.root, goal)
     if g["approved"]:
@@ -429,6 +439,8 @@ def _print_show(ctx, goal, proposal=None, builder=None, tester=None):
     ctx.say(f"Goal {goal}: {word}. Guide {g['guide']}. Plan budget {g['plan_budget_uu']} UU."
             + (f" Builder {g['builder']}, tester {g['tester']}, goal budget {g['goal_budget_uu']} UU." if g["approved"] else ""))
     per_task, tail = gpr.lines(proposal) if proposal is not None else ({}, "")
+    packets = [p for p, _t in _packets(ctx, goal)]
+    seen = _tree_lines(ctx.root, packets) if not g["approved"] else {}
     for p, t in _packets(ctx, goal):
         state = ("dropped" if t["dropped"] else t["state"]) if t else "proposed"
         own = gp.own_files(goal, p.id)
@@ -439,6 +451,8 @@ def _print_show(ctx, goal, proposal=None, builder=None, tester=None):
             ctx.say(f"    Check {i}: {c}")
         ctx.say("    Files: " + ", ".join(list(p.files) + list(own)) + " (the last two by right)",
                 "    Context: " + (", ".join(p.context) if p.context else "(none)"))
+        for line in seen.get(p.id, ()) if t is None else ():  # a plan that waits: what umwayi read, as judges see it
+            ctx.say(f"    read by umwayi in the tree: {line}")
         if proposal is not None:
             ctx.say(per_task[p.id])
     if proposal is not None:
@@ -877,28 +891,33 @@ def auto_publish(ctx, goal, only=None):
     """After `goal run`: every task of the goal that is in review and not yet published is published as `goal publish` would do it
     (push and a DRAFT pull request), with no command from the owner (owner, 2026-12-08). Only when `origin` is one GitHub repo; the push
     still asks the rules (`goal_publish`), so with no Yes rule nothing is pushed and one line says why. Never merges or marks ready.
-    It does not change the exit code of `goal run`: the task is in review either way. With `only` (a task id) no other task is tried."""
-    from umwayi import goalpush  # late, as in publish
+    It does not change the exit code of `goal run`: the task is in review either way. With `only` (a task id) no other task is tried.
+    Returns {task: the word of its push, or None when no push ran or the push went through}: the goal loop starts one fix
+    try for a task whose word is in PUBLISH_CONFLICT_WORDS (Q-0543)."""
+    from umwayi import goalpush, goalsync  # late, as in publish
+    words = {}
     try:  # the same record the push trusts: the tamper checked logbook view, not the task file
         view = gs.view(ctx.root).get(goal)
     except UmwayiError:
-        return
+        return words
     if view is None or view.stopped:
-        return
+        return words
     tasks = sorted(task for task, tv in view.tasks.items() if tv.state == "in review" and only in (None, task))
     if not tasks:
-        return
+        return words
     repo = goalpush.origin_repo(ctx.root)
     if repo is None:
-        return  # no GitHub origin: a local root has nothing to publish to
+        return words  # no GitHub origin: a local root has nothing to publish to
     for task in tasks:
         if _published(ctx, goal, task):
             continue
         ctx.say(f"Auto publish: goal {goal} task {task} is in review; publishing it to {repo}.")
         try:
-            publish(ctx, goal, task, repo)
+            with goalsync.publishing(ctx.root):  # G-0135: as `publish` holds it for each task
+                words[task] = _publish_checked(ctx, goal, task, repo, False)[1]
         except UmwayiError as e:
             ctx.warn(f"Auto publish of goal {goal} task {task} stopped: {str(e).rstrip('.')}. Nothing more was tried.")
+    return words
 
 
 def _waiting_task(ctx, goal):
@@ -998,7 +1017,8 @@ def merged(ctx, goal, task, commit=None):
         _tamper_check(ctx)
         _housekeeping(ctx, holding=True)
         t = gs.read_task(ctx.root, goal, task)
-        if t["state"] != "in review":
+        waiting = t["state"] == "needs owner" and commit is not None  # Q-0446: merged while it waited for the owner
+        if t["state"] != "in review" and not waiting:
             raise Refused(f"Goal {goal} task {task} is not in review. Nothing changed.")
         sha = commit or t["tip"]
         problem = gr.declared_merge_problem(ctx.env(), sha)
@@ -1006,7 +1026,10 @@ def merged(ctx, goal, task, commit=None):
             raise Refused("That commit is not on the local main (update main first, or name the merge commit with "
                           "--commit). Nothing changed.")
         try:
-            gs.change_state(ctx.root, goal, task, "merged", "declared", when=ctx.when, now=ctx.now, commit=sha)
+            if waiting:
+                gs.merged_while_waiting(ctx.root, goal, task, sha, when=ctx.when, now=ctx.now)
+            else:
+                gs.change_state(ctx.root, goal, task, "merged", "declared", when=ctx.when, now=ctx.now, commit=sha)
         except gs.GoalError as e:
             raise Refused(f"{str(e).rstrip('.')}. Nothing changed.") from None
         cleaned = gr.cleanup_merged(ctx.env(), goal, task, "declared")
@@ -1706,6 +1729,10 @@ _PUBLISH = {
     "tests_unrecorded": (NO, "the task's tests failed after origin/main was merged, so nothing was pushed, but the failure "
                              "could not be recorded on the task"),
 }
+PUBLISH_CONFLICT_WORDS = ("conflict", "conflict_no_check", "conflict_check")  # Q-0543: the push said the merge of
+# origin/main conflicts and goalconflict could not resolve it; the goal loop starts one fix try before the owner is asked
+
+
 # Why `goalpush.number_pr` did not write the pull request number, by its fixed word. It only warns.
 _NUMBER_WHY = {
     "kill": "the kill switch is on or cannot be read",
@@ -1743,11 +1770,11 @@ def publish(ctx, goal, task, repo, own_only=False):
     if not (isinstance(repo, str) and _REPO.fullmatch(repo)) or repo.endswith(".git"):
         raise UsageError("goal publish: --repo is OWNER/NAME, for example owner/project")
     with goalsync.publishing(ctx.root):  # G-0135: an idle loop does not move main meanwhile
-        return _publish_checked(ctx, goal, task, repo, own_only)
+        return _publish_checked(ctx, goal, task, repo, own_only)[0]
 
 
 def _publish_checked(ctx, goal, task, repo, own_only):
-    """`publish` after its usage checks."""
+    """`publish` after its usage checks. Returns (code, the word of the push, or None when no push ran)."""
     from umwayi import goalpr, goalpush  # late: the other goal commands load nothing of the push
 
     goalpr.memo_end()  # Q-0376: a publish never decides on a list that was read earlier in the pass
@@ -1755,28 +1782,37 @@ def _publish_checked(ctx, goal, task, repo, own_only):
     own, own_state = None, None  # G-0056: a fixed task already has its pull request; its new tip goes there
     if shapes_ok and goalpr._origin_on_github(ctx.root, repo):  # one pull request at a time (owner, 2026-12-08): wait while any is open
         own = goalpr.own_number(ctx.root, goal, task)
-        busy = goalpr.open_numbers(repo)
+        split = goalpr.open_split(repo)  # one fresh answer: umwayi's own open pull requests, and those from outside
+        busy, outside_open = (None, ()) if split is None else split
         if busy is None:
             ctx.warn(f"{rules.ASK}: goal {goal} task {task}: the open pull requests of {repo} could not be read, so nothing was "
                      f"pushed: umwayi-os opens one pull request at a time. {PUBLISH_NO_PR}")
-            return ASK
+            return ASK, None
         # the task's own open pull request does not make it wait. Q-0355: with `open_pull_requests` above 1 in
         # umwayi.json, a pull request of another goal does not either, up to that number (`goalpr.slot`)
-        free, holder, _why = goalpr.slot(ctx.root, repo, goal, own=() if own is None else (own,), busy=busy)
+        # the owner, 2026-12-14: one pull request at a time, the outside builder's and umwayi's together. A task whose
+        # own pull request is open already opens nothing new, so its fix is pushed whatever else is open
+        outside = outside_open if own is None or own not in busy else ()
+        free, holder, _why = goalpr.slot(ctx.root, repo, goal, own=() if own is None else (own,), busy=busy, outside=outside)
+        if not free and _why == "outside":
+            ctx.warn(f"{rules.ASK}: goal {goal} task {task} waits: pull request #{holder} from outside is open on {repo}, and "
+                     f"one pull request is open at a time, umwayi's and the outside builder's together. Nothing was pushed. "
+                     f"Publish again after it is merged or closed. {PUBLISH_NO_PR}")
+            return ASK, None
         if not free:
             ctx.warn(f"{rules.ASK}: goal {goal} task {task} waits: pull request #{holder} is open on {repo}, and "
                      f"{goalpr.slot_words(ctx.root)}. Nothing was pushed. Publish again after it is merged or closed. {PUBLISH_NO_PR}")
-            return ASK
+            return ASK, None
         if own is not None:
             own_state = "OPEN" if own in busy else goalpr.pr_state(repo, own)
             if own_state not in ("OPEN", "CLOSED"):
                 ctx.warn(f"{rules.ASK}: goal {goal} task {task}: its pull request #{own} on {repo} is not open or closed (merged, or "
                          f"its state could not be read), so nothing was pushed. {PUBLISH_NO_PR}")
-                return ASK
+                return ASK, None
     if own_only and own_state != "OPEN":
         ctx.warn(f"{rules.ASK}: goal {goal} task {task}: its own open pull request on {repo} was not found, so nothing was "
                  f"pushed. {PUBLISH_NO_PR}")
-        return ASK
+        return ASK, None
     word = goalpush.push(ctx.root, goal, task, repo, when=ctx.when)
     branch = gp.branch_name(goal, task)
     if word == goalpush.PUSHED and own_state is not None:
@@ -1786,12 +1822,12 @@ def _publish_checked(ctx, goal, task, repo, own_only):
             if done != "reopened":
                 ctx.warn(f"No: goal {goal} task {task}: the branch is pushed, but pull request #{own} was not reopened ({done}). "
                          "Reopen it yourself, or fix the cause and run goal publish again.")
-                return NO
+                return NO, word
             ctx.say(f"Reopened pull request #{own} on {repo}; no new one was opened. Nothing was merged or marked ready.")
         else:
             ctx.say(f"Pull request #{own} on {repo} is open and has the new tip; no new one was opened. Nothing was merged or "
                     "marked ready.")
-        return OK
+        return OK, word
     if word == goalpush.PUSHED:
         ctx.say(f"Goal {goal} task {task}: pushed branch {branch} to {repo}.")
         try:  # what the pull request text needs; a record that cannot be read gives counts of none, and open_draft decides
@@ -1812,31 +1848,31 @@ def _publish_checked(ctx, goal, task, repo, own_only):
                 ctx.warn(f"Goal {goal} task {task}: the number {number} was not written into its status part ({num}: "
                          f"{_NUMBER_WHY.get(num, 'refused')}). Run python -m tools.pr_number --pr {number} in a worktree of "
                          f"{branch}, commit and push it.")
-            return OK
+            return OK, word
         if pr == "local":
             ctx.say(f"origin is not on GitHub, so no pull request was opened. {PUBLISH_NO_PR}")
-            return OK
+            return OK, word
         if pr == "failed" or (pr == "unrecorded" and number is None):  # gh ran with no number; the pull request may still be there
             found = goalpr.branch_open_numbers(repo, branch)
             number = found[-1] if found else None
         if number is not None and pr == "failed":
             ctx.say(f"Pull request #{number} is open on {repo} for {branch}, although gh did not report that it opened it. "
                     "Nothing was merged or marked ready; only you merge it.")
-            return OK
+            return OK, word
         if number is not None:  # unrecorded
             ctx.warn(f"No: goal {goal} task {task}: pull request #{number} is open on {repo} for {branch}, but the logbook entry "
                      "of the attempt could not be written (unrecorded). Nothing was merged or marked ready; only you merge it.")
-            return NO
+            return NO, word
         ctx.warn(f"No: goal {goal} task {task}: the branch is pushed, but no draft pull request was opened ({pr}). "
                  "Open it yourself with gh pr create --draft, or fix the cause and run goal publish again.")
-        return NO
+        return NO, word
     if word == "name":
         raise UsageError("goal publish: the goal id, the task id or the repo is not in its fixed shape")
     code, why = _PUBLISH.get(word, (NO, "the push was refused"))
     why = why.replace("GOAL TASK", f"{goal} {task}")
     lead = rules.ASK if code == ASK else "No"
     ctx.warn(f"{lead}: goal {goal} task {task}: {why} ({word}). {PUBLISH_NO_PR}")
-    return code
+    return code, word
 
 
 # ----------------------------------------------------------------------------------------------- sync

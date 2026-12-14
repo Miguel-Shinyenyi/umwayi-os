@@ -144,25 +144,173 @@ def ci_running(root: str, number: int) -> bool | None:
     return draft or checks_running(checks) or checks_not_started(checks)
 
 
+def ci_green_now(root: str, number: int) -> bool | None:
+    """True when every check of the pull request has ended well and it is not a draft, False when not, None when GitHub
+    could not be asked. Read only, one call, the same reading of the list as the merge step's `ci_green`."""
+    p = subprocess.run(["gh", "pr", "view", str(number), "--json", "statusCheckRollup,isDraft"], cwd=root, capture_output=True,
+                       text=True, timeout=120, check=False)
+    if p.returncode != 0:
+        return None
+    try:
+        d = json.loads(p.stdout)
+        return checks_green(d.get("statusCheckRollup") or []) and d.get("isDraft") is not True
+    except (ValueError, AttributeError):
+        return None
+
+
 _GOOD = ("SUCCESS", "SKIPPED", "NEUTRAL")
+# The checks that must end well before anything is green (the owner, 2026-12-14): the workflow
+# "tests", its job "result", and every shard job "test (VERSION, shard K/N)" of that workflow.
+# A list with no successful "result", or with a listed shard that did not end with SUCCESS, is not
+# green even when every other check passed. A skipped or neutral conclusion never counts as green
+# for these required checks.
+REQUIRED_CHECKS = {"workflow": "tests", "result": "result", "shard_prefix": "test ("}
+PREVIEW_CONTEXT, PREVIEW_HOST, PREVIEW_LIMIT_WORD = "Vercel", "vercel.com", "build-rate-limit"
+# https, exactly that host (no user name, no port, no sub host), a path, then the query; nothing but plain link characters
+_PREVIEW_LINK = re.compile(r"https://" + re.escape(PREVIEW_HOST) + r"(?:/[A-Za-z0-9._~/-]*)?\?([A-Za-z0-9._~=&-]*)")
+
+
+def rate_limited_preview(check) -> bool:
+    """Pure: True for the one check that is not a test and not a fault of the change (the owner, 2026-12-14): the commit
+    status of the preview host that failed because the host's free build limit for the day was used up. Seen live that
+    day on pull requests 407, 409 and 410: every test passed, two judges accepted, and the status "Vercel" was FAILURE
+    with "Deployment rate limited, retry in 24 hours", so `ci_green` was False for a day and the panel could merge
+    nothing. GitHub's list gives no text for a status, only its link, and the host puts the reason in the link. All of
+    these must hold, exactly: a commit status (a `context`, no workflow, no conclusion), the context "Vercel", the
+    state FAILURE, and a link to https://vercel.com whose query says `upgradeToPro=build-rate-limit`. A preview that
+    failed for any other reason (a build error) has another link and stays red."""
+    if not isinstance(check, dict) or check.get("workflowName") or check.get("conclusion") or check.get("status"):
+        return False
+    if check.get("context") != PREVIEW_CONTEXT or check.get("state") != "FAILURE":
+        return False
+    url = check.get("targetUrl")
+    if not isinstance(url, str) or len(url) > 300:
+        return False
+    m = _PREVIEW_LINK.fullmatch(url)  # read with a pattern: only notify.py of this folder may use a network module
+    if not m:
+        return False
+    said = [pair.partition("=")[2] for pair in m.group(1).split("&") if pair.partition("=")[0] == "upgradeToPro"]
+    return said == [PREVIEW_LIMIT_WORD]
+
+
+def _is_result_job(check) -> bool:
+    """Pure: the required job `result` of the workflow `tests` (see REQUIRED_CHECKS)."""
+    return (isinstance(check, dict) and check.get("workflowName") == REQUIRED_CHECKS["workflow"]
+            and check.get("name") == REQUIRED_CHECKS["result"])
+
+
+def _is_shard_job(check) -> bool:
+    """Pure: a listed shard job `test (VERSION, shard K/N)` of the workflow `tests` (see REQUIRED_CHECKS)."""
+    name = check.get("name") if isinstance(check, dict) else None
+    return (isinstance(check, dict) and check.get("workflowName") == REQUIRED_CHECKS["workflow"]
+            and isinstance(name, str) and name.startswith(REQUIRED_CHECKS["shard_prefix"]))
+
+
+# The workflow run number of one check, read from its detailsUrl, or None. Pure. GitHub's list holds one entry
+# per check run, and a pull request opened as a draft keeps the run of the draft beside the real one: each entry's
+# detailsUrl links to its own run (https://github.com/OWNER/REPO/actions/runs/RUN_ID/...), so the run number tells
+# which entry is newer. An entry with no detailsUrl, or a link in another shape, has no number and is kept.
+_RUN_NUMBER = re.compile(r"/runs/(\d{1,20})(?:[/?#]|$)")
+
+
+def _run_number(check) -> int | None:
+    """Pure: the workflow run number of one listed entry, or None when it cannot be read."""
+    if not isinstance(check, dict):
+        return None
+    url = check.get("detailsUrl")
+    if not isinstance(url, str):
+        return None
+    m = _RUN_NUMBER.search(url)
+    if not m:
+        return None
+    try:
+        return int(m.group(1))
+    except ValueError:
+        return None
+
+
+def _required_ok(entries) -> bool:
+    """Pure: whether one required job name ended well. `entries` holds every listed entry of one job name of the
+    workflow `tests` (the `result` job or one shard). Green means at least one entry ended with SUCCESS; a stale
+    SKIPPED entry beside a SUCCESS (the skipped jobs of a draft stay in the list beside the real ones) is passed over.
+    Anything else (failed, cancelled, neutral, still running, or neither word) is never green, and a name with no
+    SUCCESS entry is not green."""
+    success = False
+    for c in entries:
+        status, conclusion, state = c.get("status"), c.get("conclusion"), c.get("state")
+        if status in _RUNNING:
+            return False
+        if status == "COMPLETED" and (state == "FAILURE" or conclusion == "FAILURE"):
+            return False
+        if conclusion == "SUCCESS" and (state is None or state == "SUCCESS") \
+                and (status is None or status == "COMPLETED"):
+            success = True
+            continue
+        if conclusion == "SKIPPED" and (state is None or state == "SUCCESS"):
+            continue  # a stale skipped entry beside a run that ended: passed over, never green by itself
+        return False
+    return success
 
 
 def checks_green(checks) -> bool:
-    """Pure: whether every check of GitHub's list ended well, and there is at least one. GitHub lists two kinds: a check
-    run has a `conclusion`; a commit status (a deploy preview, for one) has no conclusion at all and a `state`. Before
-    2026-12-12 only the conclusion was read, so a pull request with one commit status was never green and the panel
-    could never merge it (pull request 375: every check passed, `ci_green` was False). A list whose workflow jobs were
-    all skipped is not green: no test ran (`checks_not_started`). Anything else is not green:
-    a check that failed, was cancelled, still runs, or has neither word."""
+    """Pure: whether every check of GitHub's list ended well, and the required checks did. GitHub lists two kinds: a
+    check run has a `conclusion`; a commit status (a deploy preview, for one) has no conclusion at all and a `state`.
+    Before 2026-12-12 only the conclusion was read, so a pull request with one commit status was never green and the
+    panel could never merge it (pull request 375: every check passed, `ci_green` was False). A list whose workflow jobs
+    were all skipped is not green: no test ran (`checks_not_started`). The required checks are the job `result` of the
+    workflow `tests` and every listed shard job of that workflow (REQUIRED_CHECKS): the list is green only when a
+    `result` job ended with SUCCESS and every listed shard name ended with SUCCESS. A skipped or neutral conclusion
+    never counts as green for these required checks, and a list with no successful `result` is not green even when a
+    preview status is green. For each required check only the newest run counts, read from the entries' detailsUrl run
+    numbers (2026-12-14, pull request 422: the SKIPPED jobs of the draft run stayed beside the SUCCESS jobs of the real
+    run and read as not green); entries with no readable run number are kept. Anything else is not green: a check that
+    failed, was cancelled, still runs, or has neither word. An entry with both `status` and `state` is read on both: a
+    COMPLETED status with a FAILURE state or conclusion is never green."""
     if not checks or checks_not_started(checks):
         return False
+    counted = 0
+    required: dict = {}
     for c in checks:
         if not isinstance(c, dict):
             return False
-        word = c.get("conclusion") if c.get("conclusion") or "status" in c and c.get("status") is not None else c.get("state")
-        if word not in _GOOD:
+        if rate_limited_preview(c):
+            continue  # not a test and not the change's fault; every other check must still end well
+        counted += 1
+        status, conclusion, state = c.get("status"), c.get("conclusion"), c.get("state")
+        if status in _RUNNING:
             return False
-    return True
+        if status == "COMPLETED" and (state == "FAILURE" or conclusion == "FAILURE"):
+            return False
+        if _is_result_job(c) or _is_shard_job(c):
+            required.setdefault((c.get("workflowName"), c.get("name")), []).append(c)
+            continue
+        words = []
+        if conclusion is not None:
+            words.append(conclusion)
+        if state is not None:
+            words.append(state)
+        if not words:
+            return False  # a check run that has not ended, or an entry with neither word
+        if any(w not in _GOOD for w in words):
+            return False
+    # Only the newest run counts for each required check (2026-12-14, pull request 422): the jobs of the draft
+    # run stayed in GitHub's list beside the real run, where `result` and every shard ended with SUCCESS, and the stale
+    # SKIPPED entries read as not green. A name the newest run has no entry for (the draft's shard placeholder, for
+    # one) is not a check of that run: its group is dropped, not failed. A skipped run alone stays not green, because
+    # its own newest entries fail below. Entries with no readable run number are kept, so a list without links reads
+    # as before.
+    runs = [_run_number(c) for entries in required.values() for c in entries]
+    newest = max([n for n in runs if n is not None], default=None)
+    if newest is not None:
+        required = {k: [c for c in entries if _run_number(c) in (None, newest)] for k, entries in required.items()}
+        required = {k: entries for k, entries in required.items() if entries}
+    names = [n for (w, n) in required]
+    if REQUIRED_CHECKS["result"] not in names:
+        return False  # no result job of the workflow tests: no test run proved green
+    for entries in required.values():
+        if not _required_ok(entries):
+            return False
+    return counted > 0  # a list of nothing but a rate limited preview is not green: no check ended well
 
 
 def checks_not_started(checks) -> bool:
@@ -400,6 +548,25 @@ def kept_says(file, number: int, head) -> str | None:
     return None
 
 
+def stand_in(root, builder: str, names, roles: panel.Roles, silent: str):
+    """Another agent of the panel that can sit in for a judge that gave no answer, or None. It is of the same helper as
+    the silent judge, so the vote stays one of two different helpers where it was; it is not the author, not the other
+    judge and not an agent that writes. Seen live on 2026-12-14 (pull requests 410 and 412): one Muse judge gave no
+    answer on five heads in a row while a second Muse agent sat on the panel unasked, and each head then waited a day.
+    Anything that cannot be read is None."""
+    try:
+        names = list(names)
+        platforms = platforms_of(root, names)
+        writers = writers_of(root, names)
+        mine = platforms[names.index(silent)]
+        for n, p in zip(names, platforms):
+            if p == mine and p is not None and n not in (silent, builder, *roles.judges) and n not in writers:
+                return n
+    except Exception:  # noqa: BLE001  closed: with no stand-in the vote is as it was
+        return None
+    return None
+
+
 def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, votes_file=None, run=_agent_run, seed=None):
     """(roles, first, second, round, seed, kept): the vote on this pull request at this head. With a votes file and a
     head, a vote kept at that head is read and no judge runs (`kept` is True); else both judges are asked and what they
@@ -410,6 +577,14 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
     seed = seed or secrets.token_hex(16)
     roles = judges_for(builder, names, seed, f"pr {number}", root=root)
     first, second, round_n = vote(root, number, roles, run, diff=diff)
+    answered = [isinstance(v, panel.Verdict) for v in (first, second)]
+    if root is not None and answered.count(False) == 1:  # one judge is silent: its stand-in is asked, once
+        seat = answered.index(False)
+        other = stand_in(root, builder, names, roles, roles.judges[seat])
+        if other is not None:
+            judges = tuple(other if i == seat else j for i, j in enumerate(roles.judges))
+            roles = panel.Roles(roles.builder, judges, roles.same_helper)
+            first, second, round_n = vote(root, number, roles, run, diff=diff)
     if votes_file is not None and head:
         keep_vote(votes_file, number, head, seed, roles, first, second, round_n)
     return roles, first, second, round_n, seed, False
