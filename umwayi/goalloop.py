@@ -94,7 +94,7 @@ import threading
 import time
 
 from umwayi import fsutil, goal as gl, goalci, goalconflict, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs
-from umwayi import goalbranch, goalsync, guidance, kill, rules, taskqueue
+from umwayi import goalbranch, goalsync, guidance, kill, rules, taskqueue, trouble
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK = gl.OK, gl.NO, gl.ASK
@@ -163,6 +163,7 @@ class _State:
         self.plan_passes = 0  # passes since that call
         self.plan_misses = 0  # calls in a row that left no plan
         self.moved = False  # G-0135: main moved since this loop began
+        self.fail_open = False  # G-0149: this pass found no hold because GitHub could not be read or an error was met
 
     def begin(self):
         self.prev, self.now, self.idle = self.now, [], False
@@ -1256,13 +1257,20 @@ def _held_back(ctx, st, every=False):
     lets the rest go on: under `loop all` only the goal of that pull request is held (its tasks are stacked on it);
     the other goals start from main and go on. A loop of one goal is as before."""
     if goalbranch.mode(ctx.root) == goalbranch.GOAL:
+        st.fail_open = False
         return None
     try:
         found = goalci.start_block_of(ctx)
-    except (UmwayiError, OSError):
+    except Exception:
+        st.fail_open = True  # the gate met an error, so a start below is a fail open one
         return None  # as with an answer of GitHub that cannot be read
     if found is None:
+        try:
+            st.fail_open = bool(goalci.start_block_fail_open(ctx))
+        except Exception:
+            st.fail_open = True
         return None
+    st.fail_open = False
     goal, number, head, cause = found
     if every:
         goalci.once(ctx.say, st.said, "start_held", number, head,
@@ -1393,6 +1401,8 @@ def _pass_steps(ctx, goal, st):
         st.idle = st.soon = True
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
         return None
+    if st.fail_open:
+        trouble.report(ctx.root, "repair_first_fail_open", ctx.when, queue=False)
     end = _after(ctx, o, picked_goal if every else None)
     if end:
         ctx.warn(end[1])

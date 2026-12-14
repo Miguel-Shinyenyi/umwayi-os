@@ -393,6 +393,65 @@ def start_block_of(ctx):
     return None
 
 
+def start_block_fail_open(ctx):
+    """True when the start gate cannot decide because GitHub could not be read or an error was met.
+
+    It mirrors `start_block_of` without calling it: True when a published pull request is waiting
+    to be checked but the open list, the merge answer or the CI runs cannot be read, or a record
+    cannot be read. False when no published pull request waits, when the answers are readable
+    (green, held back, too many, or none open), so a start then is not a fail open one."""
+    try:
+        mine = _published(ctx)
+    except Exception:
+        return True
+    if not mine:
+        return False
+    try:
+        repo = goalpush.origin_repo(ctx.root) if mine else None
+    except Exception:
+        return True
+    gh = shutil.which("gh")
+    if not repo or not gh or not gh.startswith("/"):
+        return True
+    try:
+        open_now = goalpr.open_numbers(repo)
+    except Exception:
+        return True
+    if open_now is None:
+        return True
+    mine_open = [m for m in mine if m[2] in open_now]
+    if not mine_open:
+        return False
+    try:
+        limit = max(1, goalpr.open_limit(ctx.root))
+    except Exception:
+        return True
+    if len(mine_open) > limit:
+        return False
+    unreadable = False
+    for _goal, _task, number, branch in sorted(mine_open, key=lambda m: m[2]):
+        try:
+            answer, head = goalpr.merge_answer(repo, number, branch)
+        except Exception:
+            return True
+        if head is None:
+            if answer == "unreadable":
+                unreadable = True
+            continue
+        if answer == "conflicting":
+            return False
+        try:
+            runs = read_runs(gh, repo, head)
+        except Exception:
+            return True
+        if runs is None:
+            unreadable = True
+            continue
+        if any(r.get("conclusion") in _FAILED for r in runs):
+            return False
+    return unreadable
+
+
 # ----------------------------------------------------------------------------------------------- the step
 
 
