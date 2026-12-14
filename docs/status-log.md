@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-14 | 416 | one pull request is open at a time, umwayi's and the outside builder's together: goal publish waits while one from outside is open, and the limit in umwayi.json is 1 | `tests/test_one_pull_request_at_a_time.py` (4), `tests/goal/test_open_limit.py` (8 new). |
 | 2026-12-14 | 415 | errors of the stale goal stop go to trouble.log as fixed words, and the docs say a stopped goal cannot be started again | tests.test_deploy_driver (102) passes, with test_each_failing_step_of_one_slice_is_one_line_with_its_own_word_and_no_queue_row, which fails without this change |
 | 2026-12-14 | 414 | a pull request whose known limit has a number that main already has is merged with main by the loop and refused by the panel's merge step until then | `tests/test_limit_number_clash.py` (8). |
 | 2026-12-14 | 413 | the panel's merge condition passes over a preview deploy that failed only because the host's free build limit for the day was used up | `tests/test_rate_limited_preview.py` (6). |
