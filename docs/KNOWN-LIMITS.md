@@ -3166,3 +3166,18 @@ This try fixed three faults seen live on 2026-12-14, one test module proves each
 - Q-0533: the goal loop now fast-forwards the local task branch when the remote branch is strictly ahead of it, in the worktree when one holds the branch and clean, else by moving the ref. A diverged branch is never taken.
 
 Not covered: non-required checks still read each entry alone, so a stale FAILED non-required check of an older run still reads as not green. The fast-forward fetches the task branch on every loop pass while the tips differ.
+
+## OpenCode models
+
+### 439. A switch with no known run id writes no logbook entry
+
+The switch entry needs a run id, so `mark_used_up` looks for the latest
+budget reservation of the agent and for the supervised run id. When neither
+exists, for example a direct call with no reservation in the logbook, the
+mark is still written but no switch entry is added. A logbook that cannot be
+written also leaves the mark in place and adds nothing.
+
+A mark for a model that is not the working one writes no entry: nothing switched.
+The return to the first model, once every listed model is used up for the day,
+is one entry from the last model to the first. Its checked text still says the
+run continues with that model, though the first model is used up too.
