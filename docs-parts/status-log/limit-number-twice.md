@@ -1,5 +1,5 @@
 date: 2026-12-14
-pr: none
+pr: 408
 what: the known limit of pull request 405 has the number 423; main had two limits numbered 422 and its docs build was refused
 tests: none new; `tests.test_docs` and `tests.test_w21_goldens` fail on main without this and pass with it.
 
