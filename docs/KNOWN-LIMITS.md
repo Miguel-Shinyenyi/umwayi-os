@@ -2562,7 +2562,7 @@ A try that ran exits 0 whether it passed or failed; the printed line says which.
 - `tools/fixed_date_tests.py` is not run in CI. Its 18 findings of 2026-12-13 are places to look, not proven faults.
 - A panel vote with no answer from a judge is tried once a day for a head. On a day with no budget left, the pull request waits for the next day or for the owner's merge.
 
-### 422. What the quick tests before a publish do not cover
+### 424. What the quick tests before a publish do not cover
 
 - The list is the `quick` job of CI, at most 180 counted seconds of test files. A failure that only a full shard finds still reaches the pull request, and the CI step of the loop handles it there.
 - The list comes from `tools/ci_plan.py` of the task's own branch, as the merge tool and the tests do. A builder that changed that tool changes the list; the pull request's CI on GitHub is still the record.
@@ -2797,6 +2797,10 @@ A plan refused as `builder` names the last Ask me first that `umwayi check` logg
 ### 422. The guide is told sizes only for files the goal text names by full path
 
 The planning prompt lists the size of a file only when the owner's text writes its path from the top of the repo. A bare file name such as `goalrun.py`, a module name such as `umwayi.goalrun` or a folder gives no line. A file the guide picks on its own has no size in the prompt. The plan check still refuses a context over the limit.
+
+### 423. A size refusal names only the first task over the context limit
+
+The plan check stops at the first problem, so a later task that is also over the context limit is not named. The numbers are not added to the reason given to the guide at its next plan. A task that lists more than 12 context files is refused as `context` with no numbers.
 
 ## Old could not start rows (G-0096)
 

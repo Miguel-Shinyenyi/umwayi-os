@@ -1,6 +1,6 @@
 section: Goals
 title: What the quick tests before a publish do not cover
-number: 422
+number: 424
 
 - The list is the `quick` job of CI, at most 180 counted seconds of test files. A failure that only a full shard finds still reaches the pull request, and the CI step of the loop handles it there.
 - The list comes from `tools/ci_plan.py` of the task's own branch, as the merge tool and the tests do. A builder that changed that tool changes the list; the pull request's CI on GitHub is still the record.
