@@ -160,6 +160,39 @@ class MergeTests(Case):
         self.doCleanups()
         self.setUp()
 
+    def test_green_ci_alone_merges_nothing_without_yes_veto_and_never_list(self):
+        self.shadow_rows()
+        self.facts["ci_green"] = True
+        self.heads = [HEAD, HEAD]
+        self.assertEqual(self.merge(), ("not_merged", "gate_asks"))
+        self.assertEqual(self.merges, [])
+        self.allow()
+        (self.root / panelstep.VETO_FILE).write_text("", encoding="utf-8")
+        self.heads = [HEAD, HEAD]
+        self.assertEqual(self.merge(), ("not_merged", "owner_said_stop"))
+        self.assertEqual(self.merges, [])
+
+        def finish(**kw):
+            args = dict(gh=lambda r, n: self.facts, head_of=lambda r, n: HEAD,
+                        do_merge=lambda r, n, h: self.merges.append((n, h)) or True, out=self.said.append,
+                        environ={"NTFY_TOPIC": "t" * 20}, post=lambda u, d, h: self.posts.append(d.decode()) or 200)
+            args.update(kw)
+            return panelstep.finish(self.root, 7, HEAD, **args)
+
+        self.assertEqual(finish(), ("not_merged", "owner_said_stop"))
+        self.assertEqual(self.merges, [])
+        (self.root / panelstep.VETO_FILE).unlink()
+        self.asked.clear()
+        self.heads = [HEAD, HEAD]
+        self.facts["paths"] = ["docs/a.md", "rules.yaml"]
+        self.facts["ci_green"] = True
+        result, _word = self.merge()
+        self.assertEqual(result, "not_merged")
+        self.assertEqual(self.merges, [])
+        self.assertEqual(self.asked, [])
+        self.assertEqual(finish(), ("not_merged", "never_list"))
+        self.assertEqual(self.merges, [])
+
     def test_a_wrong_class_rule_the_owners_stop_a_failed_merge_and_a_builder_outside_the_panel(self):
         self.allow(cls="code")
         self.shadow_rows()

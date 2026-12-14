@@ -206,6 +206,29 @@ def _is_shard_job(check) -> bool:
             and isinstance(name, str) and name.startswith(REQUIRED_CHECKS["shard_prefix"]))
 
 
+# The workflow run number of one check, read from its detailsUrl, or None. Pure. GitHub's list holds one entry
+# per check run, and a pull request opened as a draft keeps the run of the draft beside the real one: each entry's
+# detailsUrl links to its own run (https://github.com/OWNER/REPO/actions/runs/RUN_ID/...), so the run number tells
+# which entry is newer. An entry with no detailsUrl, or a link in another shape, has no number and is kept.
+_RUN_NUMBER = re.compile(r"/runs/(\d{1,20})(?:[/?#]|$)")
+
+
+def _run_number(check) -> int | None:
+    """Pure: the workflow run number of one listed entry, or None when it cannot be read."""
+    if not isinstance(check, dict):
+        return None
+    url = check.get("detailsUrl")
+    if not isinstance(url, str):
+        return None
+    m = _RUN_NUMBER.search(url)
+    if not m:
+        return None
+    try:
+        return int(m.group(1))
+    except ValueError:
+        return None
+
+
 def _required_ok(entries) -> bool:
     """Pure: whether one required job name ended well. `entries` holds every listed entry of one job name of the
     workflow `tests` (the `result` job or one shard). Green means at least one entry ended with SUCCESS; a stale
@@ -238,9 +261,11 @@ def checks_green(checks) -> bool:
     workflow `tests` and every listed shard job of that workflow (REQUIRED_CHECKS): the list is green only when a
     `result` job ended with SUCCESS and every listed shard name ended with SUCCESS. A skipped or neutral conclusion
     never counts as green for these required checks, and a list with no successful `result` is not green even when a
-    preview status is green. Anything else is not green: a check that failed, was cancelled, still runs, or has neither
-    word. An entry with both `status` and `state` is read on both: a COMPLETED status with a FAILURE state or conclusion
-    is never green."""
+    preview status is green. For each required check only the newest run counts, read from the entries' detailsUrl run
+    numbers (2026-12-14, pull request 422: the SKIPPED jobs of the draft run stayed beside the SUCCESS jobs of the real
+    run and read as not green); entries with no readable run number are kept. Anything else is not green: a check that
+    failed, was cancelled, still runs, or has neither word. An entry with both `status` and `state` is read on both: a
+    COMPLETED status with a FAILURE state or conclusion is never green."""
     if not checks or checks_not_started(checks):
         return False
     counted = 0
@@ -268,6 +293,17 @@ def checks_green(checks) -> bool:
             return False  # a check run that has not ended, or an entry with neither word
         if any(w not in _GOOD for w in words):
             return False
+    # Only the newest run counts for each required check (2026-12-14, pull request 422): the jobs of the draft
+    # run stayed in GitHub's list beside the real run, where `result` and every shard ended with SUCCESS, and the stale
+    # SKIPPED entries read as not green. A name the newest run has no entry for (the draft's shard placeholder, for
+    # one) is not a check of that run: its group is dropped, not failed. A skipped run alone stays not green, because
+    # its own newest entries fail below. Entries with no readable run number are kept, so a list without links reads
+    # as before.
+    runs = [_run_number(c) for entries in required.values() for c in entries]
+    newest = max([n for n in runs if n is not None], default=None)
+    if newest is not None:
+        required = {k: [c for c in entries if _run_number(c) in (None, newest)] for k, entries in required.items()}
+        required = {k: entries for k, entries in required.items() if entries}
     names = [n for (w, n) in required]
     if REQUIRED_CHECKS["result"] not in names:
         return False  # no result job of the workflow tests: no test run proved green
@@ -512,6 +548,25 @@ def kept_says(file, number: int, head) -> str | None:
     return None
 
 
+def stand_in(root, builder: str, names, roles: panel.Roles, silent: str):
+    """Another agent of the panel that can sit in for a judge that gave no answer, or None. It is of the same helper as
+    the silent judge, so the vote stays one of two different helpers where it was; it is not the author, not the other
+    judge and not an agent that writes. Seen live on 2026-12-14 (pull requests 410 and 412): one Muse judge gave no
+    answer on five heads in a row while a second Muse agent sat on the panel unasked, and each head then waited a day.
+    Anything that cannot be read is None."""
+    try:
+        names = list(names)
+        platforms = platforms_of(root, names)
+        writers = writers_of(root, names)
+        mine = platforms[names.index(silent)]
+        for n, p in zip(names, platforms):
+            if p == mine and p is not None and n not in (silent, builder, *roles.judges) and n not in writers:
+                return n
+    except Exception:  # noqa: BLE001  closed: with no stand-in the vote is as it was
+        return None
+    return None
+
+
 def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, votes_file=None, run=_agent_run, seed=None):
     """(roles, first, second, round, seed, kept): the vote on this pull request at this head. With a votes file and a
     head, a vote kept at that head is read and no judge runs (`kept` is True); else both judges are asked and what they
@@ -522,6 +577,14 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
     seed = seed or secrets.token_hex(16)
     roles = judges_for(builder, names, seed, f"pr {number}", root=root)
     first, second, round_n = vote(root, number, roles, run, diff=diff)
+    answered = [isinstance(v, panel.Verdict) for v in (first, second)]
+    if root is not None and answered.count(False) == 1:  # one judge is silent: its stand-in is asked, once
+        seat = answered.index(False)
+        other = stand_in(root, builder, names, roles, roles.judges[seat])
+        if other is not None:
+            judges = tuple(other if i == seat else j for i, j in enumerate(roles.judges))
+            roles = panel.Roles(roles.builder, judges, roles.same_helper)
+            first, second, round_n = vote(root, number, roles, run, diff=diff)
     if votes_file is not None and head:
         keep_vote(votes_file, number, head, seed, roles, first, second, round_n)
     return roles, first, second, round_n, seed, False

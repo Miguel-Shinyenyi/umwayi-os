@@ -28,6 +28,80 @@ class EmptyTests(unittest.TestCase):
                 self.assertEqual(review.main(bad, out=said.append), 64, bad)
 
 
+class MuseLineTests(unittest.TestCase):
+    """The one Muse credits line of the page. DAY is 2026-12-11."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.root = Path(d.name)
+
+    def reading(self, read):
+        (self.root / "credits.yaml").write_text(
+            f"version: 1\ncredits:\n  muse:\n    left_uu: 14000\n    read: {read}\n", encoding="utf-8")
+
+    def marker(self, data: bytes):
+        (self.root / ".umwayi").mkdir(exist_ok=True)
+        (self.root / ".umwayi" / "muse-no-credits").write_bytes(data)
+
+    def run_page(self, day=DAY):
+        """(the whole page, its one Muse line); it also checks exit 0 and that nothing was written."""
+        before, said = tree(self.root), []
+        self.assertEqual(review.main([str(self.root), "--day", day], out=said.append), 0)
+        self.assertEqual(tree(self.root), before)
+        muse_lines = [line for line in said if line.startswith("Muse credits:")]
+        self.assertEqual(len(muse_lines), 1, said)
+        return said, muse_lines[0]
+
+    def test_a_reading_9_days_old_says_the_age_and_that_the_weekly_notice_is_due(self):
+        self.reading("2026-12-02")
+        self.assertEqual(self.run_page()[1], "Muse credits: the reading is 9 days old, the weekly notice is due; "
+                                             "no day of ended credits is recorded")
+
+    def test_a_reading_3_days_old_says_the_age_and_no_notice_is_due(self):
+        self.reading("2026-12-08")
+        line = self.run_page()[1]
+        self.assertIn("the reading is 3 days old, the weekly notice is not due", line)
+        self.assertNotIn("is due", line)
+
+    def test_the_notice_is_due_from_7_days_and_a_future_reading_is_not_used(self):
+        for read, words in (("2026-12-05", "6 days old, the weekly notice is not due"),
+                            ("2026-12-04", "7 days old, the weekly notice is due"),
+                            ("2026-12-10", "1 day old, the weekly notice is not due"),
+                            ("2026-12-12", "dated in the future and is not used")):
+            self.reading(read)
+            self.assertIn(words, self.run_page()[1], read)
+
+    def test_a_day_written_without_leading_zeros_is_taken(self):
+        self.reading("2026-12-02")
+        self.assertIn("34 days old", self.run_page("2027-1-5")[1])
+
+    def test_no_credits_file_or_no_muse_reading_is_said_and_is_exit_0(self):
+        self.assertIn("there is no Muse reading", self.run_page()[1])
+        (self.root / "credits.yaml").write_text(  # a file with another provider only
+            "version: 1\ncredits:\n  other:\n    left_uu: 1\n    read: 2026-12-02\n", encoding="utf-8")
+        self.assertIn("there is no Muse reading", self.run_page()[1])
+
+    def test_a_broken_credits_file_is_said_and_the_page_is_printed_in_full(self):
+        whole = [line for line in self.run_page()[0] if not line.startswith("Muse credits:")]
+        for data in (b"version: 1\ncredits:\n  muse:\n    left_uu: SECRETWORD\n    read: 2026-12-02\n",
+                     b"not a mapping SECRETWORD", b"\xff\xfe"):
+            (self.root / "credits.yaml").write_bytes(data)
+            said, line = self.run_page()
+            self.assertEqual(line, "Muse credits: the reading cannot be read; no day of ended credits is recorded")
+            self.assertEqual([x for x in said if x != line], whole)
+
+    def test_the_page_names_the_day_the_credits_ended(self):
+        self.marker(b"2026-12-09\n")
+        self.assertEqual(self.run_page()[1], "Muse credits: there is no Muse reading; the credits ended on 2026-12-09")
+
+    def test_a_marker_that_holds_no_day_is_said_and_its_text_is_not_printed(self):
+        for data in (b"SECRETWORD\n", b"2026-13-45\n", b"\xff\xfe"):
+            self.marker(data)
+            self.assertEqual(self.run_page()[1],
+                             "Muse credits: there is no Muse reading; the day the credits ended cannot be read", data)
+
+
 class GoalTests(goalsupport.GoalCase):
     def test_the_page_names_states_reasons_spend_pauses_and_what_waits(self):
         goal = self.approved(4, goal_budget=200)

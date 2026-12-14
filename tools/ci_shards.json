@@ -976,6 +976,10 @@
    "seconds": 20.8,
    "shard": 6
   },
+  "tests/test_fewer_asks.py": {
+   "seconds": 19.5,
+   "shard": 5
+  },
   "tests/test_fixed_date_tests.py": {
    "seconds": 19.5,
    "shard": 6
@@ -1180,6 +1184,10 @@
    "seconds": 19.5,
    "shard": 6
   },
+  "tests/test_muse_try_01.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/test_one_pull_request_at_a_time.py": {
    "seconds": 19.5,
    "shard": 6
@@ -1211,6 +1219,10 @@
   "tests/test_petition.py": {
    "seconds": 63.5,
    "shard": 5
+  },
+  "tests/test_plan_files.py": {
+   "seconds": 19.5,
+   "shard": 6
   },
   "tests/test_pr_base.py": {
    "seconds": 19.5,

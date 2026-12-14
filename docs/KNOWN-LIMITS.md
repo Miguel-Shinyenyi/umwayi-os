@@ -2614,7 +2614,7 @@ That file was outside the scope of this task, so it was not changed. A follow-up
 
 Also: the `agent check` line "key variables" of a Muse agent lists only the names muse.child_env removes. It does not list the OTHER_CREDENTIAL_ENV names that muse_env now drops as well.
 
-### 434. Two updates at the same instant can add the notes exclude line twice
+### 436. Two updates at the same instant can add the notes exclude line twice
 
 `_exclude_notes` in `umwayi/modelturn.py` reads `info/exclude` and then appends, with no lock. Repeated updates one after another add the line once. Two updates running at the same moment on one repository could both add it. Git treats the second line as harmless, and no other line is changed.
 
@@ -3066,6 +3066,21 @@ touch nothing on GitHub then.
 - The loop's main merge is one try for a head, as before. When it fails, the pull request waits for the owner.
 - None of this ran with a real helper.
 
+### 435. What fewer asks and the line in the notice do not cover
+
+- A notice is one way: the owner pastes the line in a terminal in the root. Nothing can be answered from the phone, on purpose: who knows the topic could then approve and answer.
+- The line is the short form. A notice may hold no slash, so it has no `cd` and no path, and it works only where `umwayi` runs as a command or the owner adds `python3 -m` before it.
+- A notice holds 300 characters. With many tasks or plans waiting, only the first lines fit; the rest are in the log.
+- The approve line has NAME twice: the owner still chooses the builder and the tester.
+- The panel answers a `leftover` wait only once for a task, only with nothing but the task's own branch in the way, and only with the owner's Yes rule for `panel_answer` and two judges that agree. Every other reason is as before.
+- A conflict row is closed when a guide next starts, not at the moment its pull request merges. Until then it is still listed.
+- Decision rows of other kinds (a platform that asks first, a start that failed for a cause that does not pass) are not closed by this.
+- A job of the CI that was cut off (cancelled or timed out) is rerun once. Cut off again, or a job outside the test shards that failed, is still for the owner. A whole run that GitHub marks cancelled is not looked at.
+- The stand-in of a silent judge is of the same helper. When that helper is down (not signed in, out of budget), the stand-in is silent too and the head waits a day, as before. Asking it costs one more run of the judge that did answer.
+- What umwayi reads in the tree for a plan's judges is evidence, not a gate: no plan is refused by code for its files. Measured on sixteen real plans, the line about a name defined elsewhere came up for three of five tasks known to list the wrong files and for six sound ones, so a judge has to weigh it. It reads Python names only (a function, a class, a constant in capitals), outside tests; a task about a doc, a json file or a shell script gets no such line, and neither does a plan whose words name no function. The owner's own approval of a plan does not show these lines yet.
+- `docs/goals.md` has room for about 19 more lines after the move of one section. It fills again; nothing moves a section out by itself.
+- None of this ran with a real helper, a real ntfy server or the real GitHub.
+
 ## Goal loop conflict fix try (G-0127)
 
 ### 407. The fix try of a conflict has little time and no tester
@@ -3116,9 +3131,45 @@ Also, `umwayi/muse.py` still holds the reason word `hook_file_missing` and the f
 - `umwayi goal stop` itself removes the clean worktrees of the goal it stops. The driver's worktree step runs after it and counts only what it removes itself, so the owner's message can say 0 worktrees removed although some were. Read in the code; no test runs both together.
 - A line of `.umwayi/trouble.log` that cannot be written (the file is at its size cap, or cannot be opened) is lost without a word.
 
+## deploy driver root care
+
+### 434. The root behind trouble word lives outside the shared kinds list
+
+The second stay behind in a row appends the fixed word root behind to
+the root trouble log with no queue row, so no uncommitted queue file
+can hold the next slice back. The shared kinds list has no word for a
+root behind, so the driver writes the line itself instead of going
+through the shared report helper. A later kinds entry for a root
+behind should replace the driver direct write and join the shared list.
+
+The streak is said once, at the second slice behind. A root that stays
+behind for a day says nothing more after that until a fast forward
+clears the streak. In a root where git does not ignore the logbook file
+the logbook entry is left out, and only the printed lines and the
+trouble word remain. The trouble log itself is under the state folder,
+which a root is expected to ignore; nothing checks that.
+
+## End review
+
+### 437. The day the credits ended on the review page is only the last one recorded
+
+The Muse line of `deploy/review.py` names the day in `.umwayi/muse-no-credits`. That file is not removed when a new reading is written, so the page can name a past day after credits were added. It also holds one day only, and per docs/muse-start-design.md only a panel run is read for the words that say the credits ended. "No day of ended credits is recorded" therefore does not show that credits are left.
+
+## Shadow mode, try 1
+
+### 438. Three faults that kept a task from the queue to a merged pull request with no person stepping in
+
+This try fixed three faults seen live on 2026-12-14, one test module proves each, and no older test was changed.
+
+- Q-0534: `checks_green` in `deploy/shadow.py` now counts only the newest run of each required check, read from the entries' detailsUrl run numbers. Stale SKIPPED jobs of a draft run no longer hide a green real run. A skipped run alone stays not green.
+- Q-0519: `tools/merge_main.py` now resolves a textual conflict on a `number:` line of a known-limits part by taking main's number, then lets the clash repair renumber this branch's own parts. A change past the number line still asks first.
+- Q-0533: the goal loop now fast-forwards the local task branch when the remote branch is strictly ahead of it, in the worktree when one holds the branch and clean, else by moving the ref. A diverged branch is never taken.
+
+Not covered: non-required checks still read each entry alone, so a stale FAILED non-required check of an older run still reads as not green. The fast-forward fetches the task branch on every loop pass while the tips differ.
+
 ## OpenCode models
 
-### 435. A switch with no known run id writes no logbook entry
+### 439. A switch with no known run id writes no logbook entry
 
 The switch entry needs a run id, so `mark_used_up` looks for the latest
 budget reservation of the agent and for the supervised run id. When neither
