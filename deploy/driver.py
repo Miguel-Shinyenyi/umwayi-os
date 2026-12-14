@@ -54,6 +54,7 @@ CLIPS_DIR = "story-videos"  # clips of the stories of pull requests, when the ow
 FIX_WANTED = "fix-wanted.json"  # pull request -> the goal, task and head of a fix try after two rejects that could not start yet
 MAX_FIX_STARTS = 3  # how often such a fix try is asked to start before it is left to the owner
 MERGE_ASKED = "merge-asked.json"
+CHECK_WORDS = ("ci_not_green", "checks_not_passed")  # refusals that end when the checks turn green at the same head
 MERGE_WAITS = "merge-wait.json"  # pull request -> the head the panel accepted and the time its veto window ends  # pull request number -> the head the merge step refused it at (see `merge_judged`)
 LANE_ENV = "UMWAYI_LANE"  # umwayi/goalloop.py: "plan" or "build"; the driver of a project with `lanes` names it
 MAX_PLAN_TRIES = 3  # how often one driver tries again to approve a plan both judges accepted and that still waits
@@ -1026,7 +1027,7 @@ class Driver:
                         if self.now() >= wait["at"]:
                             return True  # the veto window has passed: the merge is to be finished
                         continue         # inside the window: nothing to do yet, the slice goes on
-                    if asked.get(str(number)) != head:
+                    if not self.refused_here(number, head, asked):
                         return True
             for goal in state.plans or ():
                 if f"plan:{goal}" not in voted and self.seated(gs.read_goal(self.root, goal).get("guide")):
@@ -1054,7 +1055,25 @@ class Driver:
             pass
         return False
 
-    def merge_judged(self, merge=None, running=None, finish=None) -> int:
+    def refused_here(self, number, head, asked, green=None) -> bool:
+        """True when the merge step refused this pull request at this head and what it refused for still holds.
+
+        Seen live on 2026-12-14 (pull request 402): the step refused a head for `ci_not_green` while a failed shard was
+        being run again. The rerun passed at the same head, and the refusal was still remembered, so a green pull
+        request with two accepts was never merged. A refusal for the checks (CHECK_WORDS) is now forgotten once GitHub
+        says every check of the pull request ended well: one read of GitHub, no helper run, and the vote kept for the
+        head is used again. Any other refusal stands until the head moves, as before. GitHub not answering is "still
+        refused"."""
+        if head is None or asked.get(str(number)) != head:
+            return False
+        if asked.get(f"{number}:why") not in CHECK_WORDS:
+            return True
+        try:
+            return (green or shadow.ci_green_now)(str(self.root), number) is not True
+        except Exception:  # noqa: BLE001
+            return True
+
+    def merge_judged(self, merge=None, running=None, finish=None, green=None) -> int:
         """For a project whose file says `panel_merges`: ask the panel's merge step for each open pull request that has a
         shadow row. The step itself decides, and merges only with 20 matching rows of the class, the owner's Yes rule for
         `goal_merge` and no veto; two rejects start one fix try. One pull request after a slice, because the veto window
@@ -1089,8 +1108,8 @@ class Driver:
                     continue
                 head = panelstep._gh_head(str(self.root), number)
                 asked, waits = self._merge_asked(), self._merge_waits()
-                if head is not None and asked.get(str(number)) == head:
-                    continue  # refused at this very head before: not asked again until the head moves
+                if self.refused_here(number, head, asked, green):
+                    continue  # refused at this very head before: not asked again until the head or its checks change
                 kw = {} if self.post is None else {"post": self.post}
                 wait = waits.pop(str(number), None)
                 if wait is not None and head is not None and wait["head"] == head:
@@ -1112,8 +1131,10 @@ class Driver:
                     waits[str(number)] = {"head": result[1], "at": self.now() + panel.VETO_MINUTES * 60}
                 elif word == panelstep.MERGED:
                     asked.pop(str(number), None)
+                    asked.pop(f"{number}:why", None)
                 elif head is not None:
                     asked[str(number)] = head
+                    asked[f"{number}:why"] = why if isinstance(why, str) else ""
                 self._write_json(MERGE_WAITS, waits)
                 if word != panelstep.WAITING and (word == panelstep.MERGED or head is not None):
                     self._write_json(MERGE_ASKED, asked)

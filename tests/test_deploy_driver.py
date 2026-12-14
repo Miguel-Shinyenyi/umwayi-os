@@ -676,6 +676,52 @@ class ShadowTests(Case):
         self.assertEqual((go(), asked), (1, [7, 9, 7, 9]))
         self.assertNotIn("9", d._merge_asked())           # a merged pull request is not remembered as refused
 
+    def test_a_merge_refused_for_red_checks_is_asked_again_at_the_same_head_once_the_checks_are_green(self):
+        # pull request 402, 2026-12-14: refused for ci_not_green while a failed shard was run again; the rerun passed at
+        # the same head and nothing ever asked again, so a green pull request with two accepts stayed open
+        from deploy import panelstep
+        from umwayi import goalstate as gs
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True)
+        self.run_shadow(project)
+        asked, answer, green, reads = [], [(panelstep.REFUSED, "ci_not_green")], [False], []
+        d = self.driver(project)
+
+        def is_green(root, number):
+            reads.append(number)
+            return green[0]
+
+        def go():
+            with mock.patch.object(rootstate, "read", return_value=self.panel_state()), \
+                    mock.patch.object(gs, "read_goal", return_value={"builder": "b", "guide": "a"}):
+                return d.merge_judged(merge=lambda root, number, *a, **kw: asked.append(number) or answer[0], green=is_green)
+
+        self.assertEqual((go(), asked), (1, [7]))
+        self.assertEqual(d._merge_asked()["7:why"], "ci_not_green")
+        answer[0] = (panelstep.REFUSED, "guard_list")
+        self.assertEqual((go(), asked), (1, [7, 9]))        # the checks of 7 are still red: it is not asked, 9 is
+        self.assertEqual((go(), asked, reads), (0, [7, 9], [7, 7]))  # 9 was refused for another reason: GitHub is not read
+        green[0] = None                                      # GitHub does not answer: still refused
+        self.assertEqual((go(), asked), (0, [7, 9]))
+        green[0] = True                                      # the rerun passed, the head did not move
+        answer[0] = (panelstep.WAITING, self.heads.get(7, "h"))
+        self.assertEqual((go(), asked), (1, [7, 9, 7]))
+        self.assertEqual(d._merge_asked()["9"], self.heads.get(9, d._merge_asked()["9"]))  # the other refusal stands
+
+    def test_a_refusal_for_red_checks_that_turned_green_is_work_for_the_panel(self):
+        d = self.driver(dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True))
+        for why, green, stands in (("ci_not_green", False, True), ("ci_not_green", True, False), ("ci_not_green", None, True),
+                                   ("checks_not_passed", True, False), ("guard_list", True, True), ("", True, True)):
+            with self.subTest(why=why, green=green):
+                asked = {"7": "h1", "7:why": why}
+                self.assertIs(d.refused_here(7, "h1", asked, green=lambda root, number: green), stands)
+        self.assertFalse(d.refused_here(7, "h2", {"7": "h1", "7:why": "guard_list"}))   # the head moved
+        self.assertFalse(d.refused_here(7, None, {"7": "h1"}))
+        self.assertTrue(d.refused_here(7, "h1", {"7": "h1"}))                           # a file written before this change
+
+        def boom(root, number):
+            raise OSError("no gh")
+        self.assertTrue(d.refused_here(7, "h1", {"7": "h1", "7:why": "ci_not_green"}, green=boom))
+
     def test_the_panel_has_work_only_for_what_it_has_not_done_yet(self):
         # the owner, 2026-12-12: the loop does not sit out a slice while a green pull request waits for the panel
         from umwayi import goalstate as gs

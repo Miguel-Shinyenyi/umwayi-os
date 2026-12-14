@@ -2995,6 +2995,14 @@ touch nothing on GitHub then.
 - A fix try of an answered task gets the fix packet of its last failure. What the owner was asked, and answered, is not in it.
 - None of this ran with a real helper.
 
+### 424. What forgetting a refusal for red checks does not cover
+
+- Only the words `ci_not_green` and `checks_not_passed` are forgotten on green checks. A refusal for a conflict, a guard file or a split vote stands until the head moves, as before.
+- It costs one read of GitHub for such a pull request after each slice while its checks are red.
+- A `merge-asked.json` entry written before this change has no word, so it stands until the head moves.
+- A pull request whose task is not `in review` (it needs the owner, or it failed) is still not looked at by the merge step, whatever its checks say.
+- None of this ran with a real helper.
+
 ## Goal loop conflict fix try (G-0127)
 
 ### 407. The fix try of a conflict has little time and no tester
@@ -3035,6 +3043,6 @@ Also, `umwayi/muse.py` still holds the reason word `hook_file_missing` and the f
 
 ## Projects that run by themselves
 
-### 424. Stale goals are ordered by their id as text
+### 425. Stale goals are ordered by their id as text
 
 `deploy/driver.py` sorts stale goal ids as text, so `G-10000` comes before `G-9999`. This matters only once goal numbers reach five digits and more than 20 goals are stale in one slice: the 20 that are stopped first are then not the lowest numbers. The rest are stopped in a later slice.
