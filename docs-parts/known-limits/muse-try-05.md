@@ -17,6 +17,14 @@ Step 8 (2026-12-14): what the longer repair limit for a builder does not cover
 - The forgiven try is only the merge fix try counted in `_merge_open`. The CI fix try of the same head is not forgiven by this step.
 - No real helper ran to prove the 900 seconds. A fake clock stood in for the wait.
 
+Step 2 (2026-12-14): what the next fix try is told about the earlier tries
+
+- Only failed tries with a try number below the current one are told. A passed try leaves no line, and a try that never started still records nothing, as before.
+- A `check_failed` try is told the failing check commands of the fix packet, not the checks that failed in its own run. All tries of one task usually fail the same checks, so the current failing checks stand in for each of them.
+- An old `fix_try` event with no cause is told as `unknown`. The cap word `fix_cap` is never told as a cause.
+- A log that cannot be read tells the try nothing. The builder prompt is then the same as before this step.
+- No real helper ran to prove the block. Fake agents stood in for the builder, the tester and the check.
+
 Follow-up (2026-12-14): the older slow helper repair test runs past the new limit
 
 - `CiRepairTests.test_a_slow_helper_is_cut_off_counts_no_try_and_leaves_no_process` moves its fake clock past `REPAIR_BUILDER_S` through the constant and still proves the same three things: the try is cut off, it counts no try, and no process is left.
