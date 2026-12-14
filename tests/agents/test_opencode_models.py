@@ -233,6 +233,37 @@ class TheSwitchLogTests(unittest.TestCase):
         self.assertIn(B, entries[1].added)
         self.assertIn(C, entries[1].added)
 
+    def test_the_return_to_the_first_model_is_logged_as_a_switch(self):
+        """The reject of pull request 426: the story names the fall back to the first model, once every listed model is
+        used up for the day, as the switch that stayed silent. It is one more entry, from the last model to the first."""
+        root, day = self.make_root(), "2026-12-12"
+        self.seed_run(root, "a" * 16, day)
+        agent = self.agent()
+        for model in (A, B, C):
+            self.assertTrue(modelturn.mark_used_up(root, agent, model, day))
+        self.assertEqual(modelturn.model_now(root, agent, day), A)
+        entries = self.switches(root)
+        self.assertEqual(len(entries), 3)
+        self.assertIn(f"model switch from {C} to {A} ", entries[2].added)
+        self.assertIn(f"model switch from {B} to {C} ", entries[1].added)
+
+    def test_two_switches_under_one_run_id_are_two_entries(self):
+        """The tester's doubt on this task: the second switch was only tested after a new run id was written."""
+        root, day, run = self.make_root(), "2026-12-12", "a" * 16
+        self.seed_run(root, run, day)
+        agent = self.agent()
+        self.assertTrue(modelturn.mark_used_up(root, agent, A, day))
+        self.assertTrue(modelturn.mark_used_up(root, agent, B, day))
+        entries = self.switches(root)
+        self.assertEqual(len(entries), 2)
+        self.assertTrue(all(f"(run {run})" in e.added for e in entries), [e.added for e in entries])
+
+    def test_a_mark_that_changes_no_model_writes_no_entry(self):
+        root, day = self.make_root(), "2026-12-12"
+        self.seed_run(root, "a" * 16, day)
+        self.assertTrue(modelturn.mark_used_up(root, self.agent(), B, day))  # B is not the working model: A stays
+        self.assertEqual(self.switches(root), [])
+
 
 if __name__ == "__main__":
     unittest.main()

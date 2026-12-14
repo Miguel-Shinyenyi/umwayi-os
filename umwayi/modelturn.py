@@ -98,6 +98,10 @@ def mark_used_up(root, agent, model: str, today: str) -> bool:
     """Write down that `model` of `agent` said today that its usage limit is reached. Older days are dropped. False when
     it could not be written: the next run then tries that model again, and nothing else is lost."""
     try:
+        before = model_now(root, agent, today)  # the working model before this mark
+    except Exception:  # noqa: BLE001  then no switch is logged; the mark is still written
+        before = None
+    try:
         data = _used_up(root)
         mine = data.get(agent.name) if isinstance(data.get(agent.name), dict) else {}
         data[agent.name] = {m: d for m, d in mine.items() if d == today and m in (agent.model, *agent.models)}
@@ -112,7 +116,7 @@ def mark_used_up(root, agent, model: str, today: str) -> bool:
         return False
     try:
         after = model_now(root, agent, today)
-        if after != model:
+        if before == model and after != model:  # only the working model's limit moves the run to another model
             _log_model_switch(root, agent, model, after, today)
     except Exception:  # noqa: BLE001  the mark stands even when the switch cannot be logged
         pass
