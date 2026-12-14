@@ -1755,14 +1755,23 @@ def _publish_checked(ctx, goal, task, repo, own_only):
     own, own_state = None, None  # G-0056: a fixed task already has its pull request; its new tip goes there
     if shapes_ok and goalpr._origin_on_github(ctx.root, repo):  # one pull request at a time (owner, 2026-12-08): wait while any is open
         own = goalpr.own_number(ctx.root, goal, task)
-        busy = goalpr.open_numbers(repo)
+        split = goalpr.open_split(repo)  # one fresh answer: umwayi's own open pull requests, and those from outside
+        busy, outside_open = (None, ()) if split is None else split
         if busy is None:
             ctx.warn(f"{rules.ASK}: goal {goal} task {task}: the open pull requests of {repo} could not be read, so nothing was "
                      f"pushed: umwayi-os opens one pull request at a time. {PUBLISH_NO_PR}")
             return ASK
         # the task's own open pull request does not make it wait. Q-0355: with `open_pull_requests` above 1 in
         # umwayi.json, a pull request of another goal does not either, up to that number (`goalpr.slot`)
-        free, holder, _why = goalpr.slot(ctx.root, repo, goal, own=() if own is None else (own,), busy=busy)
+        # the owner, 2026-12-14: one pull request at a time, the outside builder's and umwayi's together. A task whose
+        # own pull request is open already opens nothing new, so its fix is pushed whatever else is open
+        outside = outside_open if own is None or own not in busy else ()
+        free, holder, _why = goalpr.slot(ctx.root, repo, goal, own=() if own is None else (own,), busy=busy, outside=outside)
+        if not free and _why == "outside":
+            ctx.warn(f"{rules.ASK}: goal {goal} task {task} waits: pull request #{holder} from outside is open on {repo}, and "
+                     f"one pull request is open at a time, umwayi's and the outside builder's together. Nothing was pushed. "
+                     f"Publish again after it is merged or closed. {PUBLISH_NO_PR}")
+            return ASK
         if not free:
             ctx.warn(f"{rules.ASK}: goal {goal} task {task} waits: pull request #{holder} is open on {repo}, and "
                      f"{goalpr.slot_words(ctx.root)}. Nothing was pushed. Publish again after it is merged or closed. {PUBLISH_NO_PR}")
