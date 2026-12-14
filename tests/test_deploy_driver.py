@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from deploy import driver, notify, projects as pj, rootstate
-from umwayi import budget, logbook, units
+from umwayi import budget, logbook, trouble, units
 
 FAKE = Path(__file__).resolve().parent / "data" / "fake_loop.py"
 PROJECT = pj.Project("toy", "hackathon", "https://github.com/someone/toy", "umwayi/", "umwayi-project-toy", "queue.md", 50,
@@ -1432,6 +1432,89 @@ class StaleGoalTests(Case):
             r = self.stale().run()
         self.assertEqual((r.exit, len(self.spawned)), (0, 1), self.out)
         self.assertTrue(any("stale goals could not be stopped" in line for line in self.out))
+
+    def troubles(self):
+        """The words of trouble.log. Each line is a date, a time and one fixed word, so no path, goal text or message."""
+        log = self.root / trouble.LOG_REL
+        if not log.exists():
+            return []
+        lines = log.read_text(encoding="ascii").splitlines()
+        for line in lines:
+            self.assertRegex(line, r"\A2026-12-11 \d\d:\d\d:\d\dZ [a-z_]+\Z")
+            self.assertIn(line.split()[-1], trouble.KINDS)
+        return [line.split()[-1] for line in lines]
+
+    def one_stale(self):
+        self.tasks = {("G-0001", "T-01"): "failed"}
+        self.created("G-0001", "2026-11-01")
+        self.modes("exit 0")
+
+    def assert_slice_started(self, r):
+        self.assertEqual((r.exit, r.reason, len(self.spawned)), (0, "loop_ended", 1), self.out)
+
+    def test_an_error_in_the_stop_step_is_one_line_in_trouble_log_and_the_slice_starts(self):
+        def boom(root, goal):
+            raise OSError("/a/secret/path: no process")
+
+        self.one_stale()
+        self.assert_slice_started(self.driver(goal_stop=boom).run())
+        self.assertEqual(self.troubles(), ["stale_stop_failed"])
+
+    def test_a_goal_stop_that_fails_and_a_goal_list_that_cannot_be_read_are_one_line_each(self):
+        self.one_stale()
+        self.driver(goal_stop=lambda root, goal: False).care_goals()
+        self.assertEqual(self.troubles(), ["stale_stop_failed"])
+        with mock.patch.object(driver.Driver, "stale_goals", side_effect=ValueError("/a/secret/path")):
+            self.stale().care_goals()
+        self.assertEqual(self.troubles(), ["stale_stop_failed"] * 2)
+
+    def test_a_stop_that_cannot_be_logged_is_one_line_in_trouble_log(self):
+        self.one_stale()
+        with mock.patch.object(logbook, "append", side_effect=OSError("/a/secret/path")):
+            self.assertEqual(self.stale().stop_stale(), ["G-0001"])
+        self.assertEqual(self.troubles(), ["stale_stop_failed"])
+
+    def test_an_error_in_the_worktree_step_is_one_line_in_trouble_log_and_the_slice_starts(self):
+        self.one_stale()
+        with mock.patch.object(driver.Driver, "clear_worktrees", side_effect=RuntimeError("/a/secret/path")):
+            self.assert_slice_started(self.stale().run())
+        self.assertEqual(self.troubles(), ["stale_worktree_failed"])
+
+    def test_a_git_call_that_fails_on_a_worktree_is_one_line_and_a_dirty_worktree_is_none(self):
+        from umwayi import goalgit as gg, goalstate as gs
+        (self.root / ".umwayi").mkdir()
+        path = Path(self.tmp.name) / "wt"
+        path.mkdir()
+        cases = (((1, ""), (0, ""), 1), ((0, ""), (1, ""), 1), ((0, " M file.txt\n"), (0, ""), 0))
+        expected = 0
+        for status, remove, lines in cases:
+            def git(where, *args):
+                code, out = status if args[0] == "status" else remove
+                return subprocess.CompletedProcess(args, code, out, "/a/secret/path")
+
+            with mock.patch.object(gs, "list_tasks", return_value=["T-01"]), \
+                    mock.patch.object(gg, "real_root", lambda root: root), \
+                    mock.patch.object(gg, "worktree_path", lambda root, goal, task: path):
+                self.assertEqual(self.driver(git=git).clear_worktrees(["G-0001"]), (0, 1))
+            expected += lines
+            self.assertEqual(self.troubles(), ["stale_worktree_failed"] * expected)
+
+    def test_an_error_in_the_notify_step_is_one_line_in_trouble_log_and_the_printed_line_stays(self):
+        self.one_stale()
+        with mock.patch.object(notify, "send", side_effect=RuntimeError("/a/secret/path")):
+            self.assert_slice_started(self.stale().run())
+        self.assertEqual(self.troubles(), ["stale_notify_failed"])
+        self.assertIn("Project toy: 1 stale goal(s) stopped, 0 worktree(s) removed.", self.out)
+        self.assertIn("Project toy: the owner could not be told.", self.out)
+
+    def test_a_message_the_server_does_not_take_is_one_line_and_no_topic_is_none(self):
+        self.one_stale()
+        self.stale(environ={}).care_goals()
+        self.assertEqual(self.troubles(), [])
+        self.tasks = {("G-0002", "T-01"): "failed"}  # G-0001 has an event of today now, so it is not stale again
+        self.created("G-0002", "2026-11-01")
+        self.stale(post=lambda url, data, headers: 500).care_goals()
+        self.assertEqual(self.troubles(), ["stale_notify_failed"])
 
     def test_the_stops_happen_before_the_loop_starts(self):
         self.tasks = {("G-0001", "T-01"): "failed"}
