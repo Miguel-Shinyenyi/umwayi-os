@@ -88,6 +88,28 @@ The G-0233 note asks whether the goal lock should be per goal and per project. T
 
 Planted fault: the queue orders tasks across two roots, so a merge in one project unblocks a task in another. The test builds two roots and asserts they keep separate positions.
 
+## Clearing a stale repair lock
+
+This section describes the code as it is today. It is not part of the window design.
+
+**Lock timeout: none.** The repair lock is an operating system file lock (`flock`) on `.umwayi/goal.repair.lock`. It does not expire. The system releases it when the umwayi process that holds it ends, also after a crash or a kill. The file stays on disk and that is normal: a file with no holder locks nothing.
+
+The nearest time limit is the repair try of the loop: 120 seconds (`REPAIR_S` in `umwayi/goalloop.py`). It cuts off the work of a try. It is not a timeout of the lock, and not every holder runs under it (`goal sync` also takes this lock).
+
+So a lock is "stale" only when a process that still runs holds it and makes no progress. The signs are a line that does not go away: `another umwayi goal repair holds the repair lock`, or `Main merge waits` or `Publish merge waits` with `a goal run or another goal command holds a goal lock`. The last two lines also appear for other goal locks, so check who holds this one.
+
+**Operator action: stop the process that holds the lock.**
+
+1. In the root, run `lsof .umwayi/goal.repair.lock`. It lists the processes that have the file open. No output means that no process holds the lock, so there is nothing to clear.
+2. Check that the listed process is an umwayi command that makes no progress. A repair that still works is not stale.
+3. Stop it: press Ctrl-C in its terminal, or run `kill <pid>`. Use `kill -9 <pid>` only if it does not end.
+4. Check that nothing it started is still running, such as the merge tool, a test or a helper. These run in their own process groups, do not hold the lock, and can outlive a killed parent.
+5. Run step 1 again. Then start the loop again if you stopped it.
+
+**Never delete the lock file.** The old process would keep its lock on the deleted file, the next repair would lock a new file, and two repairs could run at once.
+
+After the clear, read `queue.md`. If the loop ended during a fix try of a conflict, it does not start a second try. It adds a row and asks you.
+
 ## What this note does not prove
 
 - That a window of 2 raises throughput. It shows the owner's idle time shrinks only if builds are slower than reviews. A measured run with `review_window: 2` is needed first.
