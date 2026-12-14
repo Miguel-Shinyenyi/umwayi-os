@@ -1260,6 +1260,10 @@
    "seconds": 19.5,
    "shard": 5
   },
+  "tests/test_quick_before_publish.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/test_quickstart.py": {
    "seconds": 0.5,
    "shard": 5

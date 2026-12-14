@@ -2562,6 +2562,16 @@ A try that ran exits 0 whether it passed or failed; the printed line says which.
 - `tools/fixed_date_tests.py` is not run in CI. Its 18 findings of 2026-12-13 are places to look, not proven faults.
 - A panel vote with no answer from a judge is tried once a day for a head. On a day with no budget left, the pull request waits for the next day or for the owner's merge.
 
+### 424. What the quick tests before a publish do not cover
+
+- The list is the `quick` job of CI, at most 180 counted seconds of test files. A failure that only a full shard finds still reaches the pull request, and the CI step of the loop handles it there.
+- The list comes from `tools/ci_plan.py` of the task's own branch, as the merge tool and the tests do. A builder that changed that tool changes the list; the pull request's CI on GitHub is still the record.
+- The tool compares the branch with the `origin/main` the root last fetched. A list made on an old `origin/main` can name more files than CI will.
+- A worktree that is not clean, is not at the branch tip or cannot be made again runs nothing, and the push goes on. So does a tool that fails or runs too long.
+- A publish now takes up to a few minutes longer. A quick test file that does not end in the tool time limit counts as failed, as a listed one does.
+- `tools.ci_shards check` compares bytes. It does not say which entries are out of order.
+- None of this ran with a real helper.
+
 ## Agents
 
 ### 363. tests/agents/test_launch_env.py still expects other credentials to reach a cooperative helper

@@ -346,6 +346,7 @@
   "tests/test_queue.py": [],
   "tests/test_queue_first.py": [],
   "tests/test_queue_intent.py": [],
+  "tests/test_quick_before_publish.py": ["umwayi.json"],
   "tests/test_quickstart.py": ["README.md", "docs", "rules.yaml"],
   "tests/test_reopen.py": ["adapters", "rules.yaml"],
   "tests/test_repair_lock_scope.py": ["umwayi.json"],
