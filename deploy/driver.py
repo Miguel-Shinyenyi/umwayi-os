@@ -865,8 +865,9 @@ class Driver:
         """The owner's video line in the root's units.yaml (2026-12-12): after a slice, the story of one pull request in review that has
         no clip yet is made into a short video in the home's `story-videos` folder (`deploy/storyclip.py`: free, local,
         no helper run, measured against the owner's video parameters before it is handed over). One clip a slice, and a
-        pull request never waits for it. A pull request with no video script, or one that was tried before, is passed
-        over. Off unless units.yaml has a video line with mode on and caps above 0 (`units.video_gate`, estimate 0 UU:
+        pull request never waits for it. A pull request with no video script, or one whose clip was made or refused,
+        is passed over. A pull request that could not be read is tried once more on a later slice, and never a third
+        time. Off unless units.yaml has a video line with mode on and caps above 0 (`units.video_gate`, estimate 0 UU:
         a local render). One logbook entry, counts only. A failure here never
         changes how the slice ended. Returns how many clips were handed over."""
         if self.stop_asked():
@@ -881,11 +882,34 @@ class Driver:
             for (goal, task), number in sorted((state.pulls or {}).items(), key=lambda kv: kv[1]):
                 if (state.tasks or {}).get((goal, task)) != "in review":
                     continue
-                if (out / f"pr-{number}.mp4").exists() or (out / f"pr-{number}").exists():
+                if (out / f"pr-{number}.mp4").exists():
                     continue
-                (out / f"pr-{number}").mkdir(parents=True, exist_ok=True)  # tried once; not tried again by itself
-                got = (pull_of or storyclip.read_pull)(str(self.root), number)
-                if got is None or storyclip.scenes_of(got[0]) is None:
+                work = out / f"pr-{number}"
+                retry = False
+                if work.exists():
+                    marker = work / "read-failed"
+                    if not marker.exists():
+                        continue  # made, refused, or no script: final
+                    retry = True  # read failed once before: this is the one more try, never a third time
+                    try:
+                        marker.unlink()
+                    except OSError:
+                        pass
+                else:
+                    work.mkdir(parents=True, exist_ok=True)
+                    marker = work / "read-failed"
+                try:
+                    got = (pull_of or storyclip.read_pull)(str(self.root), number)
+                except Exception:  # noqa: BLE001  a failed read counts as a failed read, and is tried once more
+                    got = None
+                if got is None:
+                    if not retry:
+                        try:
+                            marker.write_text("the pull request could not be read once", encoding="utf-8")
+                        except OSError:
+                            pass
+                    continue
+                if storyclip.scenes_of(got[0]) is None:
                     continue
                 said = []
                 try:

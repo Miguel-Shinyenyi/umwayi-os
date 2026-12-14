@@ -286,6 +286,80 @@ class SwitchTests(unittest.TestCase):
             self.assertEqual(refused.make_clip(pull_of=pull, make=lambda *a, **kw: None), 0)  # not handed over: counted as none
             self.assertEqual(refused.make_clip(pull_of=lambda r, n: 1 / 0, make=make), 0)     # a pull request never waits for it
 
+    def retry_state(self):
+        return rootstate.RootState(False, 0, (), {("G-0001", "T-01"): "in review"}, (),
+                                   {("G-0001", "T-01"): 7})
+
+    def handing_make(self, made):
+        def make(number, text, out, link=None, say=print, blocked=()):
+            made.append((number, link))
+            say("video: on.")
+            return str(Path(out) / f"pr-{number}.mp4")
+        return make
+
+    def test_after_one_failed_read_the_next_make_clip_reads_the_same_pull_request_again(self):
+        reads, made = [], []
+        def pull(root, number):
+            reads.append(number)
+            if len(reads) == 1:
+                return None  # the first read failed
+            return (body(), LINK)
+        with mock.patch.object(rootstate, "read", return_value=self.retry_state()):
+            d = self.driver(True)
+            self.assertEqual(d.make_clip(pull_of=pull, make=self.handing_make(made)), 0)
+            self.assertEqual((reads, made), ([7], []))
+            self.assertEqual(d.make_clip(pull_of=pull, make=self.handing_make(made)), 1)
+            self.assertEqual((reads, made), ([7, 7], [(7, LINK)]))
+
+    def test_a_pull_request_whose_read_failed_twice_is_not_read_a_third_time(self):
+        reads = []
+        def pull(root, number):
+            reads.append(number)
+            return None
+        with mock.patch.object(rootstate, "read", return_value=self.retry_state()):
+            d = self.driver(True)
+            self.assertEqual(d.make_clip(pull_of=pull, make=self.handing_make([])), 0)
+            self.assertEqual(d.make_clip(pull_of=pull, make=self.handing_make([])), 0)
+            self.assertEqual(reads, [7, 7])
+            self.assertEqual(d.make_clip(pull_of=pull, make=self.handing_make([])), 0)
+            self.assertEqual(reads, [7, 7])  # never a third time
+
+    def test_no_script_made_or_refused_is_not_read_again(self):
+        with mock.patch.object(rootstate, "read", return_value=self.retry_state()):
+            d = self.driver(True)
+            self.assertEqual(d.make_clip(pull_of=lambda r, n: (body(video=False), LINK),
+                                         make=self.handing_make([])), 0)  # no video script
+            def boom(root, number):
+                raise AssertionError("a pull request with no script is final")
+            self.assertEqual(d.make_clip(pull_of=boom, make=self.handing_make([])), 0)
+        with mock.patch.object(rootstate, "read", return_value=self.retry_state()):
+            d = self.driver(True)
+            self.assertEqual(d.make_clip(pull_of=lambda r, n: (body(), LINK),
+                                         make=self.handing_make([])), 1)  # made
+            def boom(root, number):
+                raise AssertionError("a made clip is final")
+            self.assertEqual(d.make_clip(pull_of=boom, make=self.handing_make([])), 0)
+        with mock.patch.object(rootstate, "read", return_value=self.retry_state()):
+            d = self.driver(True)
+            self.assertEqual(d.make_clip(pull_of=lambda r, n: (body(), LINK),
+                                         make=lambda *a, **kw: None), 0)  # refused
+            def boom(root, number):
+                raise AssertionError("a refused clip is final")
+            self.assertEqual(d.make_clip(pull_of=boom, make=self.handing_make([])), 0)
+
+    def test_a_failed_read_returns_zero_without_raising(self):
+        def pull(root, number):
+            raise RuntimeError("GitHub could not be asked")
+        with mock.patch.object(rootstate, "read", return_value=self.retry_state()):
+            d = self.driver(True)
+            self.assertEqual(d.make_clip(pull_of=pull, make=self.handing_make([])), 0)
+            reads = []
+            def then_ok(root, number):
+                reads.append(number)
+                return (body(), LINK)
+            self.assertEqual(d.make_clip(pull_of=then_ok, make=self.handing_make([])), 1)  # tried once more
+            self.assertEqual(reads, [7])
+
 
 if __name__ == "__main__":
     unittest.main()
