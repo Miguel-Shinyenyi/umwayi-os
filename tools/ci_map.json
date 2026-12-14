@@ -274,6 +274,7 @@
   "tests/test_feedback.py": [".github", "README.md", "docs"],
   "tests/test_feedback_export.py": [],
   "tests/test_feedback_send.py": [],
+  "tests/test_fewer_asks.py": ["umwayi.json"],
   "tests/test_fixed_date_tests.py": [],
   "tests/test_frontier_practices.py": [".kiro", "docs", "guidance.yaml"],
   "tests/test_generated_files.py": ["docs", "tools"],

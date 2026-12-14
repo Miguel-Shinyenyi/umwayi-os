@@ -1,0 +1,156 @@
+"""Fewer asks reach the owner, and each ask carries the line that answers it (the owner, 2026-12-14).
+
+Seen live on 2026-12-14: of five decisions that waited for the owner, three should not have. A conflict row stayed
+open for hours after its pull request was merged. Two tasks waited as `leftover` with nothing in the way but their own
+branch, where yes was the only answer that made sense. And each notice said only that something waited: the owner
+opened the log to find the line to type.
+
+Three parts: the notice (deploy/notify.py), the conflict row of a settled task (umwayi/taskqueue.py, the close in
+umwayi/goalrun.py), and the leftover wait the panel may answer (umwayi/panel.py, deploy/panelstep.py).
+"""
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from deploy import notify, panelstep
+from tests.test_stale_rows_of_earlier_goals import StaleRowsTests
+from umwayi import goalgit, panel, taskqueue
+
+P = "Project self"
+
+
+def state(tasks=None, plans=()):
+    return SimpleNamespace(kill=False, owner_rows=(), tasks=dict(tasks or {}), plans=tuple(plans), pulls={}, spent_uu=0)
+
+
+def texts(old, new):
+    return [m.text for m in notify.events("self", "2026-12-14", old, new, 24000)]
+
+
+class NoticeTests(unittest.TestCase):
+    def test_a_task_that_needs_the_owner_carries_its_whole_line(self):
+        out = texts(state(), state({("G-0191", "T-02"): "needs owner"}))
+        self.assertEqual(out, [f"{P}: 1 task(s) needs you (G-0191 T-02). Paste: umwayi goal answer G-0191 T-02 yes"
+                               " Write no in place of yes to refuse."])
+
+    def test_two_tasks_carry_two_lines(self):
+        out = texts(state(), state({("G-0191", "T-02"): "needs owner", ("G-0194", "T-02"): "needs owner"}))
+        self.assertIn("Paste: umwayi goal answer G-0191 T-02 yes Next: umwayi goal answer G-0194 T-02 yes", out[0])
+
+    def test_a_plan_carries_the_show_and_the_approve_line(self):
+        out = texts(state(), state(plans=("G-0197",)))
+        self.assertEqual(out, [f"{P}: 1 plan(s) wait for your approval (G-0197). Paste: umwayi goal show G-0197"
+                               " Next: umwayi goal approve G-0197 --builder NAME --tester NAME"])
+
+    def test_a_failed_or_stopped_task_carries_no_line(self):
+        for word in ("failed", "stopped"):
+            with self.subTest(word=word):
+                out = texts(state(), state({("G-0001", "T-01"): word}))
+                self.assertEqual(len(out), 1)
+                self.assertNotIn("Paste", out[0])
+
+    def test_every_notice_is_safe_text_within_the_limit_however_many_wait(self):
+        many = {(f"G-{n:04d}", "T-01"): "needs owner" for n in range(1, 40)}
+        out = texts(state(), state(many, plans=tuple(f"G-{n:04d}" for n in range(50, 90))))
+        self.assertEqual(len(out), 2, "neither notice was dropped for its length")
+        for text in out:
+            self.assertTrue(notify.safe(text), text)
+            self.assertLessEqual(len(text), notify.MAX_TEXT)
+            self.assertIn("Paste: umwayi goal ", text)
+
+    def test_lines_are_added_whole_and_in_order_until_one_does_not_fit(self):
+        base = "x" * 250
+        self.assertEqual(notify.with_lines(base, ["a" * 30, "b" * 30]), base + " Paste: " + "a" * 30)
+        self.assertEqual(notify.with_lines(base, ["a" * 60, "b"]), base, "no later line jumps ahead of one that did not fit")
+        self.assertEqual(notify.with_lines(base, []), base)
+        self.assertEqual(notify.with_lines(base, None), base)
+
+    def test_a_line_that_is_not_safe_text_is_left_out(self):
+        for bad in ("cd /tmp", "a; b", "x\ny", 'say "hi"', "a|b", "$(x)", "`x`", ""):
+            with self.subTest(bad=bad):
+                self.assertEqual(notify.with_lines("Base.", [bad, "after"]), "Base.")
+
+    def test_no_notice_holds_a_slash(self):
+        out = texts(state(), state({("G-0191", "T-02"): "needs owner"}, plans=("G-0197",)))
+        self.assertFalse(any("/" in t for t in out))
+
+
+class ConflictRowTests(StaleRowsTests):
+    """The real `goal start`: a guide that starts closes the conflict rows of tasks that are settled."""
+
+    def conflict(self, task, number):
+        return taskqueue.add_conflict(self.root, "G-0001", task, number, next(iter(taskqueue.CONFLICT_WHY)), self.when)[0].id
+
+    def to_review(self, task):
+        self.move(task, "running", "start")
+        self.move(task, "in review", "checked")
+
+    def test_the_row_of_a_merged_task_is_closed_and_the_row_of_an_open_one_stays(self):
+        self.g_approved(tasks=2)
+        for task in ("T-01", "T-02"):
+            self.to_review(task)
+        done, waits = self.conflict("T-01", 407), self.conflict("T-02", 410)
+        self.move("T-01", "merged", "observed")
+        self.assertEqual(self.run_start(), 0, self.err)
+        self.assertEqual((self.status_of(done), self.status_of(waits)), ("closed", "open"))
+        said = self.closes_of(done)
+        self.assertEqual(len(said), 1)
+        self.assertIn("task T-01 of goal G-0001 is merged", said[0].added + said[0].checked)
+
+    def test_the_rows_are_found_by_their_whole_title_only(self):
+        self.g_approved(tasks=1)
+        row = self.conflict("T-01", 407)
+        other = self.seed("Goal G-0001 task T-01: pull request #407 conflicts with main, says a person")
+        task_row = self.seed("Goal G-0001 task T-01: pull request #407 conflicts with main", kind="task")
+        found = [(r.id, g, t) for r, g, t in taskqueue.conflict_rows(self.root)]
+        self.assertEqual(found, [(row, "G-0001", "T-01")])
+        self.assertNotIn(other, [f[0] for f in found])
+        self.assertNotIn(task_row, [f[0] for f in found])
+
+
+class LeftoverAnswerTests(unittest.TestCase):
+    def test_a_plain_leftover_wait_may_be_answered_once(self):
+        self.assertTrue(panel.may_answer("leftover", None, 0, True))
+        self.assertFalse(panel.may_answer("leftover", None, 1, True), "a second such wait goes to the owner")
+
+    def test_a_leftover_wait_that_is_not_plain_goes_to_the_owner(self):
+        for plain in (False, None, 1, "yes"):
+            with self.subTest(plain=plain):
+                self.assertFalse(panel.may_answer("leftover", None, 0, plain))
+        self.assertFalse(panel.may_answer("leftover"))
+
+    def test_the_other_reasons_are_as_before(self):
+        for reason in ("busy", "stale"):
+            self.assertTrue(panel.may_answer(reason))
+            self.assertTrue(panel.may_answer(reason, None, 3, False))
+        for reason in ("unclear", "config", "fix_cap", "dirty", "ask", None):
+            with self.subTest(reason=reason):
+                self.assertFalse(panel.may_answer(reason, None, 0, True), "plain opens nothing but leftover")
+
+    def plain(self, found):
+        with mock.patch.object(goalgit, "leftover", lambda root, goal, task: found):
+            return panelstep.plain_leftover(".", "G-0191", "T-02")
+
+    def test_only_the_tasks_own_branch_is_plain(self):
+        self.assertTrue(self.plain([("task-branch", "umwayi/g-0191-t-02")]))
+        self.assertTrue(self.plain([]))
+
+    def test_anything_else_that_is_left_over_is_not_plain(self):
+        for kind in ("folder", "registration", "unlisted", "cap", "other-task"):
+            with self.subTest(kind=kind):
+                self.assertFalse(self.plain([("task-branch", "umwayi/g-0191-t-02"), (kind, "x")]))
+
+    def test_what_cannot_be_read_is_not_plain(self):
+        def broken(root, goal, task):
+            raise OSError("no")
+        with mock.patch.object(goalgit, "leftover", broken):
+            self.assertFalse(panelstep.plain_leftover(".", "G-0191", "T-02"))
+        self.assertFalse(self.plain(None))
+        self.assertFalse(self.plain([("task-branch",)]))
+
+
+# the base class is imported for its helpers; its own tests run in their own file
+del StaleRowsTests
+
+if __name__ == "__main__":
+    unittest.main()

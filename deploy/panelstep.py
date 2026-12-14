@@ -646,6 +646,19 @@ def _answer_for(root, goal: str, task: str, word: str, out) -> bool:
         return False
 
 
+def plain_leftover(root, goal: str, task: str) -> bool:
+    """True when nothing of the task is left over but its own branch: no folder, no registered worktree, no unlisted
+    folder, no full cap, no other task's name (`goalgit.leftover`). Seen live on 2026-12-14 (G-0191 T-02, G-0194 T-02):
+    such a wait went to the owner four times, and yes was the only answer that made sense. Anything else that is
+    found, and anything that cannot be read, is False: the owner looks."""
+    from umwayi import goalgit
+    try:
+        found = goalgit.leftover(root, goal, task)
+        return all(kind == "task-branch" for kind, _what in found)
+    except Exception:  # noqa: BLE001  closed: what cannot be told is not plain
+        return False
+
+
 def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None,
            post=None, seed=None, shadow_file=None, auto=False, give=_answer_for, needed=panel.SHADOW_NEEDED) -> str:
     """The judges' vote on a task that needs an answer: `yes`, `no`, or `owner`. With `shadow_file` the vote is one
@@ -653,6 +666,8 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     reason is one of `panel.ANSWER_REASONS` (a retry: busy, stale), with 20 matching answer rows in shadow mode and a
     Yes of the owner's rules to `panel_answer`. Q-0317: also, once for a task, for the reason `ask` when a rule said No
     to a command that only reads (`panel.may_answer`); the answer starts the task again and the rule still says No.
+    The owner, 2026-12-14: also, once for a task, for the reason `leftover` when nothing is left over but the task's own
+    branch (`plain_leftover`).
     Any other reason (another rule, a budget, a guard file, a config, the fix cap) always goes to the owner."""
     when = when or time.strftime("%Y-%m-%d", time.gmtime())
     roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}", root=root)
@@ -681,7 +696,8 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
         # Q-0317: the votes this task had before this one (its own row was written above)
         earlier = max(0, sum(1 for r in every if isinstance(r, dict) and r.get("id") == f"answer:{goal}:{task}") - 1)
         word = "yes" if what == "approve" else "no"
-        if (panel.may_answer(reason, blocked, earlier) and panel.may_turn_on(rows, "answer", needed)[0]
+        plain = reason == panel.PLAIN_REASON and plain_leftover(root, goal, task)
+        if (panel.may_answer(reason, blocked, earlier, plain) and panel.may_turn_on(rows, "answer", needed)[0]
                 and give(root, goal, task, word, out)):
             out(f"Panel: both judges say {word} for goal {goal} task {task} ({reason}), and it is answered.")
             return "answered_" + word
