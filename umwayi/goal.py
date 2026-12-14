@@ -970,6 +970,10 @@ def answer(ctx, goal, task, word):
         t = gs.read_task(ctx.root, goal, task)
         if gr.resume_point(ctx.root, goal, task) is not None:  # G-0091
             ctx.say(queued, *resume_lines(t))
+        elif gr.answered_cap_point(ctx.root, goal, task) is not None:  # muse try 5, step 10: yes after the fix
+            # tries ran out, with work on its branch: the next start goes on from that branch (no builder runs),
+            # so the rerun lines and the leftover warning do not apply
+            ctx.say(queued, *resume_lines(t))
         else:
             ctx.say(queued, *rerun_lines(t),
                     "If the task's worktree or branch is still there, the next start stops as leftover until you remove it "

@@ -1699,6 +1699,40 @@ def resume_point(root, goal, task):
     return base, tip, path
 
 
+def answered_cap_point(root, goal, task):
+    """Muse try 5, step 10 (G-0210 T-02, G-0191 T-03, 2026-12-14): (BASE, the branch tip, the worktree) when a task the
+    owner answered yes after its fix tries ran out can go on from its own branch, else None. The task is queued by an
+    answer and holds work on its branch, its fix tries are used up, and its own worktree is still there: on that
+    branch, at the branch tip, clean, holding the recorded tip, with a commit after the base. No merge tool is needed:
+    `take_kept_work` merges main when the tool is there and goes on without it as before. A fix try is refused at the
+    cap, and a build from the start would find the branch in the way and stop as `leftover`, so the plain start goes
+    on from the branch instead (`take_kept_work`: main is merged, then the tester and the guide's check run, with no
+    builder). Tries left, a dirty tree, another branch, and anything that cannot be read are None: the task then takes
+    the path of any other task. Reads only."""
+    try:
+        t = gs.read_task(root, goal, task)
+        branch = gp.branch_name(goal, task)
+        base, tip = t.get("base") or "", t.get("tip") or ""
+        if (t["state"], t["reason"]) != ("queued", "answered") or t.get("branch") != branch:
+            return None
+        if not gf.holds_work(t) or not base or not tip or base == tip:
+            return None
+        events = goallog.read(fsutil.read_regular(gs.events_path(root, goal, task),
+                                                  goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
+        if gf.failed_tries(events) < gf.MAX_TRIES:
+            return None
+        path = gg.verify_tree(root, GIT.worktree_path(root, goal, task))
+        if not gg.on_branch(root, path, branch) or GIT.status(root, path):
+            return None
+        if GIT.head(root, path) != GIT.branch_tip(root, branch) or not gg.branch_has_tip(root, branch, tip):
+            return None
+        if GIT.count_ahead(root, path, base) < 1:
+            return None
+    except (UmwayiError, ValueError, OSError):
+        return None
+    return base, tip, path
+
+
 class _Run:
     """The state of one task through its runs: the builder, the scope check, the tester and the guide's check."""
 
@@ -2682,6 +2716,8 @@ class _Run:
         A stale task whose commit is kept has no builder run (G-0091, `take_kept_work`)."""
         self.count_mark = logbook_mark(self.root)  # W78 5(g): the counts of this task start here
         kept = resume_point(self.root, self.goal, self.task)
+        if kept is None:  # muse try 5, step 10: answered after the fix tries ran out, with work on its branch
+            kept = answered_cap_point(self.root, self.goal, self.task)
         lost = None if kept is not None else lost_point(self.root, self.goal, self.task)
         if kept is not None:
             self.take_kept_work(*kept)
