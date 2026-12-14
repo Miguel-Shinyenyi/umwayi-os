@@ -1,5 +1,5 @@
 date: 2026-12-14
-pr: none
+pr: 411
 what: a task that needs the owner is recorded as merged once its own pull request is merged; the state table has the move `needs owner` to `merged`
 tests: `tests/goal/test_merged_while_waiting.py` (6), one more in `tests/test_deploy_driver.py`, the table in `tests/goal/test_packet.py`.
 
