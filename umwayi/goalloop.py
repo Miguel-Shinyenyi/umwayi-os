@@ -168,6 +168,7 @@ class _State:
     def begin(self):
         self.prev, self.now, self.idle = self.now, [], False
         self.soon = False  # scan 9: this pass met a busy lock, so the wait after it is short
+        self.fail_open = False  # G-0149: the start gate of this pass sets it again before any task starts
         self.passes += 1
 
     def note(self, ctx, line):
@@ -1262,15 +1263,12 @@ def _held_back(ctx, st, every=False):
     try:
         found = goalci.start_block_of(ctx)
     except Exception:
-        st.fail_open = True  # the gate met an error, so a start below is a fail open one
+        # `GateUnreadable` or any other error of the gate: its own read cannot decide, so a start below is fail open.
+        st.fail_open = True
         return None  # as with an answer of GitHub that cannot be read
     if found is None:
-        try:
-            st.fail_open = bool(goalci.start_block_fail_open(ctx))
-        except Exception:
-            st.fail_open = True
+        st.fail_open = False  # readable answers hold nothing back, so a start below is not a fail open one
         return None
-    st.fail_open = False
     goal, number, head, cause = found
     if every:
         goalci.once(ctx.say, st.said, "start_held", number, head,
