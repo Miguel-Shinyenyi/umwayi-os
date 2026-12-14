@@ -305,6 +305,7 @@
   "tests/test_landlock_probe.py": [],
   "tests/test_lessons_as_checks.py": ["docs", "docs-parts"],
   "tests/test_lessons_map.py": ["docs"],
+  "tests/test_limit_number_clash.py": ["umwayi.json"],
   "tests/test_limits_numbers.py": ["docs", "docs-parts"],
   "tests/test_logbook.py": [],
   "tests/test_logbook_busy.py": [],
