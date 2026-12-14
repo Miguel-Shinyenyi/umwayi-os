@@ -275,6 +275,27 @@ def open_numbers(repo: str):
     return found
 
 
+def open_split(repo: str):
+    """One fresh answer of GitHub, never from the memo, as two sorted lists: (the numbers `open_numbers` gives, the
+    numbers of the open pull requests from outside), or None when it cannot be told. It decides whether a pull request
+    may be opened. The owner, 2026-12-14: one pull request at a time, the outside builder's and umwayi's together. The
+    repair steps (CI, conflict, ready) still look only at umwayi's own (`open_numbers`): an outside one is not theirs
+    to repair."""
+    gh = shutil.which("gh")
+    if not gh or not os.path.isabs(gh):
+        return None
+    try:
+        code, out = _gh(list_argv(gh, repo))
+        data = json.loads(out.decode("utf-8")) if code == 0 else None
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(data, list) or not all(isinstance(d, dict) and isinstance(d.get("number"), int)
+                                             and not isinstance(d.get("number"), bool) for d in data):
+        return None
+    return (sorted(d["number"] for d in data if not _outside(d.get("headRefName"))),
+            sorted(d["number"] for d in data if _outside(d.get("headRefName"))))
+
+
 # Q-0376: one pass of the goal loop asked GitHub for the same list four or five times, in the steps that only read
 # (ready, the conflict step, the CI step, the start gate). Between `memo_start` and `memo_end` the first answer that
 # could be read is used again. The loop starts it only AFTER its publish step and ends it before a task runs, and no
@@ -330,12 +351,14 @@ def goal_of_head(head):
     return m.group(1).upper() if m else None
 
 
-def slot(root, repo: str, goal: str, own=(), busy=None):
+def slot(root, repo: str, goal: str, own=(), busy=None, outside=()):
     """May `goal` open a pull request now? (True, None, None), or (False, the number that holds it back, `goal` or
     `limit`), or (None, None, None) when the open pull requests cannot be read. `own`: numbers that do not count (the
     task's own pull request). With a limit of 1 any other open pull request holds it back, as before. With more, a pull
     request of the same goal does (its tasks are stacked, the first goes first), one whose head names no goal counts
-    for every goal, and so does a full count."""
+    for every goal, and so does a full count. `outside`: the open pull requests from outside (`open_split`). Each
+    takes one place of the limit, so with a limit of 1 one of them holds every goal back (the word `outside`)."""
+    outside = [n for n in outside or () if n not in own]
     if busy is None:
         memo_end()  # Q-0376: the answer that lets a pull request be opened is never one read earlier in the pass
     limit = open_limit(root)
@@ -344,7 +367,9 @@ def slot(root, repo: str, goal: str, own=(), busy=None):
         if busy is None:
             return None, None, None
         others = [n for n in busy if n not in own]
-        return (False, others[0], "limit") if others else (True, None, None)
+        if others:
+            return False, others[0], "limit"
+        return (False, outside[0], "outside") if outside else (True, None, None)
     heads = open_heads(repo)
     if heads is None:
         return None, None, None
@@ -354,6 +379,8 @@ def slot(root, repo: str, goal: str, own=(), busy=None):
         return False, same[0], "goal"
     if len(others) >= limit:
         return False, others[0][0], "limit"
+    if outside and len(others) + len(outside) >= limit:
+        return False, outside[0], "outside"
     return True, None, None
 
 

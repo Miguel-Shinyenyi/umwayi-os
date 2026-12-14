@@ -2385,6 +2385,15 @@ When `gh pr create` gives no number and `goal publish` then finds an open pull r
 
 The lookup does not check that the pull request it finds is still a draft.
 
+### 431. What one pull request at a time does not cover
+
+- Only `goal publish` looks at pull requests from outside. The outside builder keeps its side by its own rule (it opens one only when none is open); nothing in the repository stops a person from opening a second.
+- Both sides read the list and then open. Two that read it in the same moment can both open one. Nothing holds a lock between the read and the open.
+- A pull request from outside that stays open holds back every publish of umwayi for as long as it is open. umwayi goes on building; the work waits in review, not published.
+- A task whose own pull request is open still pushes its fix while one from outside is open, so two can be open for that time.
+- The repair steps (CI, conflict, ready) and the panel do not look at a pull request from outside. Who opened it merges it.
+- None of this ran against GitHub: `gh` is a double in the tests.
+
 ## Sign-in
 
 ### 347. A token login is accepted on a measured shape, with no plan word to check
@@ -3077,3 +3086,9 @@ Also, `umwayi/muse.py` still holds the reason word `hook_file_missing` and the f
 ### 428. Stale goals are ordered by their id as text
 
 `deploy/driver.py` sorts stale goal ids as text, so `G-10000` comes before `G-9999`. This matters only once goal numbers reach five digits and more than 20 goals are stale in one slice: the 20 that are stopped first are then not the lowest numbers. The rest are stopped in a later slice.
+
+### 430. A stopped goal cannot be started again, and the stale stop can report too few removed worktrees
+
+- No command clears the stop of a goal, and a stopped task has no next state. A wrong stale goal stop is undone only by a new goal with the same text, which costs a new planning run and a new approval.
+- `umwayi goal stop` itself removes the clean worktrees of the goal it stops. The driver's worktree step runs after it and counts only what it removes itself, so the owner's message can say 0 worktrees removed although some were. Read in the code; no test runs both together.
+- A line of `.umwayi/trouble.log` that cannot be written (the file is at its size cap, or cannot be opened) is lost without a word.

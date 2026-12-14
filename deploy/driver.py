@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from deploy import notify, projects as pj, rootstate, safety, shadow
-from umwayi import fsutil, logbook
+from umwayi import fsutil, logbook, trouble
 
 TOOL = str(Path(__file__).resolve().parent.parent)
 STOP_FLAG = "STOP"
@@ -259,7 +259,8 @@ class Driver:
 
     def stop_old_plans(self) -> list:
         """Before the loop: stop at most MAX_OLD_PLANS old plans (`old_plans`) with umwayi's own `goal stop`, one logbook entry
-        each. A stop only makes things safer; the goal text stays, and the owner can start it again. An error is one
+        each. A stop only makes things safer. A stopped goal cannot be started again; its text stays, so the owner can
+        start a new goal with it. An error is one
         printed line and never keeps the slice from starting. Returns the ids that were stopped."""
         stopped = []
         try:
@@ -309,15 +310,22 @@ class Driver:
                 stale.append(g)
         return stale
 
+    def _trouble(self, word: str) -> None:
+        """One line of `.umwayi/trouble.log` for an error of the stale goal stop: a fixed word of `trouble.KINDS`, never
+        the error's own text. No queue row: an uncommitted queue.md would hold the root back at the next slice."""
+        trouble.report(self.root, word, self.today(), queue=False)
+
     def stop_stale(self) -> list:
         """Stop at most MAX_STOPS stale goals with umwayi's own `goal stop`, and no other goal command. Returns the
         ids that were stopped. A goal that cannot be stopped is left and the next one is tried."""
         stopped = []
         for goal in self.stale_goals()[:MAX_STOPS]:
             try:
-                if not self.goal_stop(str(self.root), goal):
-                    continue
+                done = self.goal_stop(str(self.root), goal)
             except Exception:  # noqa: BLE001
+                done = False
+            if not done:
+                self._trouble("stale_stop_failed")
                 continue
             stopped.append(goal)
             try:
@@ -327,7 +335,7 @@ class Driver:
                     "it was stopped with umwayi goal stop",
                     "Nothing else was changed by this entry."))
             except Exception:  # noqa: BLE001  the stop itself is already recorded by umwayi
-                pass
+                self._trouble("stale_stop_failed")
         return stopped
 
     def clear_worktrees(self, goals) -> tuple:
@@ -340,38 +348,51 @@ class Driver:
                 try:
                     path = gg.worktree_path(gg.real_root(self.root), goal, task)
                 except ValueError:
+                    self._trouble("stale_worktree_failed")
                     continue
                 if not os.path.lexists(path):
                     continue
                 status = self.git(str(path), "status", "--porcelain")
-                if status.returncode != 0 or status.stdout.strip():
+                if status.returncode != 0:
+                    self._trouble("stale_worktree_failed")
+                    kept += 1
+                elif status.stdout.strip():  # uncommitted work is kept: that is no error
                     kept += 1
                 elif self.git(str(self.root), "worktree", "remove", str(path)).returncode == 0:
                     removed += 1
                 else:
+                    self._trouble("stale_worktree_failed")
                     kept += 1
         return removed, kept
 
     def care_goals(self) -> None:
         """Before the loop: stop the stale goals, tell the owner in one line, remove the clean worktrees of the stopped goals.
-        An error in either step is one printed line and never keeps the slice from starting."""
+        An error in the stop, worktree or notify step is one line in trouble.log (`_trouble`) and never keeps the slice
+        from starting."""
         stopped, removed = [], 0
         try:
             stopped = self.stop_stale()
         except Exception:  # noqa: BLE001
+            self._trouble("stale_stop_failed")
             self.out(f"Project {self.p.id}: stale goals could not be stopped.")
         try:
             removed = self.clear_worktrees(stopped)[0] if stopped else 0
         except Exception:  # noqa: BLE001
+            self._trouble("stale_worktree_failed")
             self.out(f"Project {self.p.id}: worktrees of stopped goals could not be removed.")
         if not stopped:
             return
         self.out(f"Project {self.p.id}: {len(stopped)} stale goal(s) stopped, {removed} worktree(s) removed.")
         try:
             message = notify.stale(self.p.id, self.today(), stopped, removed)
-            if message is not None:
-                notify.send(message, self.environ, **({} if self.post is None else {"post": self.post}))
+            if message is None:
+                return
+            sent = notify.send(message, self.environ, **({} if self.post is None else {"post": self.post}))
+            failed = not sent and notify.has_topic(self.environ)  # with no topic set nothing is meant to be sent
         except Exception:  # noqa: BLE001
+            failed = True
+        if failed:
+            self._trouble("stale_notify_failed")
             self.out(f"Project {self.p.id}: the owner could not be told.")
 
     # ---- the loop child
