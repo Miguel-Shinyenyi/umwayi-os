@@ -953,6 +953,8 @@ def parse_entries(entries):
             if t is None or t.state != r.old:
                 raise bad
             t.prev, t.state, t.reason, t.seq = r.old, r.new, r.reason, t.seq + 1
+            if (r.old, r.new) == ("needs owner", "merged"):
+                t.deadline = None  # Q-0446: the merge ended the ask; no answer entry follows
             t.cause = next((d["word"] for name, d in r.facts if name == "cause"), None)
             t.blocked = next((_blocked_of_fact(d) for name, d in r.facts if name == "blocked"), None)
             for a in ("role", "agent", "base", "branch", "tip", "commit"):
@@ -1457,6 +1459,20 @@ def answer_approval(root, goal, task, answer, *, when, now):
     new, reason = ("queued", "answered") if answer == "yes" else ("stopped", "owner")
     change_state(root, goal, task, new, reason, when=when, now=now, pre=[approval_answered_entry(when, goal, task, answer)],
                  close_row=(a["row"], "Yes" if answer == "yes" else "No"))
+
+
+def merged_while_waiting(root, goal, task, commit, *, when, now):
+    """Q-0446: a task that needs the owner whose pull request was merged is merged. Seen live on 2026-12-14: G-0179 T-03
+    waited for the owner (`fix_cap`) and T-04 (`ask`), their pull requests 401 and 403 were repaired and merged, and both
+    tasks went on asking for an answer, which held the rest of the goal. The merge is the answer: one state entry
+    (`declared`, the commit), the ask is dropped from the task file and its queue row is closed as "Merged". No
+    `Approval answered` entry is written, because the owner did not answer. Raises GoalError for any other state."""
+    t = read_task(root, goal, task)
+    a = t["approval"]
+    if t["state"] != "needs owner" or not a:
+        raise GoalError("nothing waits for the owner here")
+    return change_state(root, goal, task, "merged", "declared", when=when, now=now, commit=commit,
+                        close_row=(a["row"], "Merged"))
 
 
 def _deny_task(root, goal, task, a, when, now):
