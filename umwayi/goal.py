@@ -418,6 +418,16 @@ def _mode_lines(ctx, goal, roles):
     return lines
 
 
+def _tree_lines(root, packets):
+    """The owner, 2026-12-14: what the files of each task hold, read by code (`umwayi/planfiles.py`), the same lines
+    the judges of a plan get (`deploy/panelstep.py`). Reading only: a tree that cannot be read prints nothing extra."""
+    from umwayi import planfiles
+    try:
+        return planfiles.facts(root, [(p.id, " ".join([p.goal, *p.checks]), p.files, p.context) for p in packets])
+    except Exception:  # noqa: BLE001  a plan is shown as before when the tree cannot be read
+        return {}
+
+
 def _print_show(ctx, goal, proposal=None, builder=None, tester=None):
     g = gs.read_goal(ctx.root, goal)
     if g["approved"]:
@@ -429,6 +439,8 @@ def _print_show(ctx, goal, proposal=None, builder=None, tester=None):
     ctx.say(f"Goal {goal}: {word}. Guide {g['guide']}. Plan budget {g['plan_budget_uu']} UU."
             + (f" Builder {g['builder']}, tester {g['tester']}, goal budget {g['goal_budget_uu']} UU." if g["approved"] else ""))
     per_task, tail = gpr.lines(proposal) if proposal is not None else ({}, "")
+    packets = [p for p, _t in _packets(ctx, goal)]
+    seen = _tree_lines(ctx.root, packets) if not g["approved"] else {}
     for p, t in _packets(ctx, goal):
         state = ("dropped" if t["dropped"] else t["state"]) if t else "proposed"
         own = gp.own_files(goal, p.id)
@@ -439,6 +451,8 @@ def _print_show(ctx, goal, proposal=None, builder=None, tester=None):
             ctx.say(f"    Check {i}: {c}")
         ctx.say("    Files: " + ", ".join(list(p.files) + list(own)) + " (the last two by right)",
                 "    Context: " + (", ".join(p.context) if p.context else "(none)"))
+        for line in seen.get(p.id, ()) if t is None else ():  # a plan that waits: what umwayi read, as judges see it
+            ctx.say(f"    read by umwayi in the tree: {line}")
         if proposal is not None:
             ctx.say(per_task[p.id])
     if proposal is not None:

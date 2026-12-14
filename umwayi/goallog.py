@@ -94,15 +94,25 @@ def _big(v):
 
 
 PANEL_KIND = "panel_reject"  # Q-0316: the panel sent the task's pull request back for a fix; fixed words and numbers only
-# The reject words of umwayi/panel.py CODES (all but `ok`). A judge's own line is never kept here: it is a helper's text.
+# The reject words of umwayi/panel.py CODES (all but `ok`). Q-0529: each rejecting judge's own line is kept too, with
+# its codes, so the fix try fixes what the judge named.
 PANEL_CODES = ("tests_missing", "tests_fail", "scope", "wrong_behaviour", "unsafe", "docs_missing", "unclear", "style",
                "not_the_goal")
+_PANEL_LINE = re.compile(r"[\x20-\x7e]{1,200}")
 
 
 def panel_codes(v):
     """True for the codes of a `panel_reject` event: a list of one or more different words of PANEL_CODES."""
     return (isinstance(v, list) and 1 <= len(v) <= len(PANEL_CODES) and all(isinstance(c, str) and c in PANEL_CODES for c in v)
             and len(set(v)) == len(v))
+
+
+def panel_lines(v):
+    """True for the judges' own lines of a `panel_reject` event: one or two entries, each the codes and the one line of
+    a judge who rejected. The line is the judge's own short printable sentence, as `panel.parse_verdict` reads it."""
+    return (isinstance(v, list) and 1 <= len(v) <= 2 and all(
+        isinstance(e, dict) and set(e) == {"codes", "line"} and panel_codes(e["codes"])
+        and isinstance(e["line"], str) and bool(_PANEL_LINE.fullmatch(e["line"])) for e in v))
 
 
 MAIN_MERGE_KIND = "main_merge"  # G-0081: how the goal loop ended the merge of main into a conflicting pull request
@@ -191,7 +201,7 @@ def failure_line(v):
 
 
 # kind -> {key: check} of the keys an event may have and need not: an event written before the key still reads.
-OPTIONAL_KEYS = {"state": {"error": state_error}}
+OPTIONAL_KEYS = {"state": {"error": state_error}, PANEL_KIND: {"lines": panel_lines}}
 
 
 def kind_spec(kind):

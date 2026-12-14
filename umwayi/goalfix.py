@@ -132,8 +132,8 @@ def ci_failure(events):
     return names
 
 
-# Q-0316: what a fix try is told for each reject word of the panel. Fixed text only: a judge's own line is a helper's
-# text and never reaches the builder.
+# Q-0316: what a fix try is told for each reject word of the panel. Fixed text only. Q-0529: each rejecting judge's own
+# line is told too, with its codes, so the fix try fixes what the judge named.
 PANEL_LEAD = ("The judges of the panel read the pull request of this task and sent it back. Change the work on the task "
               "branch so that none of the reasons below holds.")
 PANEL_SENTENCES = {
@@ -166,6 +166,21 @@ def panel_codes(events):
         elif kind == FIX_TRY_KIND and data.get("result") == "passed":
             codes = []
     return codes
+
+
+def panel_lines(events):
+    """Q-0529: each rejecting judge's own line and codes that still wait for a fix, or []. They come from the last
+    `panel_reject` event; a try that passed takes them away, as it takes the codes."""
+    lines = []
+    for e in events or ():
+        if not isinstance(e, dict) or not isinstance(e.get("data"), dict):
+            continue
+        kind, data = e.get("kind"), e["data"]
+        if kind == goallog.PANEL_KIND and goallog.panel_lines(data.get("lines")):
+            lines = [dict(entry) for entry in data["lines"]]
+        elif kind == FIX_TRY_KIND and data.get("result") == "passed":
+            lines = []
+    return lines
 
 
 def split_fixed(events):
@@ -220,6 +235,9 @@ def fix_packet(goal, record, events=(), try_n=COUNTED):
     panel = panel_codes(events) if state == "in review" else []
     if panel:
         fix["panel"] = panel  # Q-0316: the judges sent the pull request back; the builder is told their reject words
+    panel_ls = panel_lines(events) if state == "in review" else []
+    if panel_ls:
+        fix["panel_lines"] = panel_ls  # Q-0529: the builder is told each rejecting judge's own line too
     if not checks:
         if published:
             fix["publish"] = True  # the checks passed; what failed is the tests after publish merged main

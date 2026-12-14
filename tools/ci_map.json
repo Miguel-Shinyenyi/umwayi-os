@@ -328,6 +328,7 @@
   "tests/test_modal_projects.py": [],
   "tests/test_muse_route.py": [],
   "tests/test_muse_try_01.py": [],
+  "tests/test_muse_try_02.py": ["umwayi.json"],
   "tests/test_one_pull_request_at_a_time.py": [],
   "tests/test_owner_stop.py": ["adapters", "rules.yaml"],
   "tests/test_panel.py": ["umwayi.json"],
