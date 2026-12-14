@@ -6,7 +6,7 @@ from pathlib import Path
 
 from umwayi import cli
 
-NAMES = ("start", "next", "show", "approve", "run", "loop", "status", "answer", "merged", "stop", "report", "map",
+NAMES = ("start", "next", "show", "approve", "accept-plan", "run", "loop", "status", "answer", "merged", "stop", "report", "map",
          "publish", "fix", "sync")
 
 
