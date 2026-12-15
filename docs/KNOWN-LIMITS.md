@@ -3179,7 +3179,25 @@ What the repair does not cover
 - A kept branch is an ordinary branch the owner removes by hand. No sweep, reclaim, listing, removal or push counts it as a task branch, and `git branch -d` refuses a kept branch that holds unmerged work, so refused work stays until the owner decides.
 - The module-wide git-word guard forbids the word `branch` in any argument list, and the rename passes it: no list holds that word. No guard test was edited.
 
-### 450. What the code map does not know
+### 450. what the guide-turn pass, the failing-guide stop and the builder-refusal record do not cover
+
+A real run on 2026-12-15 showed three faults. The guide `u-guide2` (Claude Code) had its plan runs refused as `builder` 14 times in three hours (goals G-0263 to G-0280), each costing 15 to 100 UU, while the other guide `u-muse` was never asked. The owner changed the Claude default model and the guide ran out of its `max_turns: 12`; the cause of the failures is not fixed here, only what the loop did about it.
+
+Repair of step 9 (Q-0654, 2026-12-15): a refused plan is never approved, so the turn never moved and the same guide planned again. The turn now passes from the guide of the newest goal that started a planning run (any goal that has a guide and was made by `goal next`, planned or refused, newest by creation time), not only from the approved template. Model and effort still come from the rule that is there today. With one guide in the list nothing changes.
+
+Repair of step 9 (Q-0656, 2026-12-15): the plan lane made a goal every pass for a guide that always fails. The back-off (`PLAN_AGAIN_PASSES`, `plan_misses`) never engaged there, because the plan lane resets `planned` every pass, and a loop restart makes a new state. After the same guide fails the same way (a plan refused as `builder`, or the planning run failed) 3 times in a row, and every guide of the list has failed at least once since the last plan that was made, the plan lane plans nothing more in this loop run and says one line: which guides failed, how many times, and that the owner should look (`umwayi goal show GOAL` of the last refused goal and the logbook). The count is kept in the loop's state and also read from the goal records on a restart (the newest goals in a row that were refused as `builder`), so a restart does not forget it. A plan that is made clears it. Nothing is written to a file of the owner.
+
+Repair of the refusal (Q-0655, 2026-12-15): a plan refused as `builder` recorded the last Ask me first only when one was seen. It now also records the exit code of the guide's run and the number of requests it made, read from the settled report of the run in the logbook (never the helper's output), and the fixed word `max_turns` when the requests equal the guide agent's `max_turns`. The one refusal line the loop says for it gains the same words, for example "the guide used all 12 of its turns". The record keys are optional, so older goal records stay valid.
+
+What the repair does not cover
+
+- The turn passes only over goals made by `goal next` (their text names the queue row they were planned from). A goal started by hand never moves it. An unreadable goal record is skipped, so a corrupt record keeps the older turn.
+- The stop counts only plans refused as `builder` and failed planning runs. Any other refusal word breaks the row it belongs to. A failed run that leaves no goal record counts only in the loop's own state, so a restart forgets it.
+- A guide of the list that was never asked holds the lane open: until every guide of the list has failed at least once, planning goes on, so one unknown name in the list keeps the lane planning.
+- The requests count needs the settled entry of the guide's run in the logbook. A run that never settled records the exit code only, with no `max_turns` word.
+- `tests/test_muse_try_06.py` proves each repair (`Q0654GuideTurnTests`, `Q0654LoopTurnTests`, `Q0656PlanGiveUpTests`, `Q0655RefusedRunTests`). One older test changed because it pinned the replaced refusal line (`tests/goal/test_plan_refused_ask.py` now expects the exit code and the requests).
+
+### 451. What the code map does not know
 
 - A test found by name may not really cover the file. The `names` rung matches when a test file holds the full relative path, imports the file's module (the dotted path for Python, a quoted relative import that resolves to the file for JS and TS), or carries the file's base name with a test mark. A passing mention of the bare base name counts the same as a real import only when it is one of those: a bare stem in prose is no longer a match. The map never runs the tests and never parses them.
 - The `folder` rung is only nearness. Test files of the same folder are listed even when they cover a different file of that folder, and a test in another folder that covers the file is missed unless the text or the name matches. Only files whose own name carries a test mark count: helpers in test folders never appear.
@@ -3191,7 +3209,7 @@ What the repair does not cover
 - Twelve tests per file at most. A file many tests touch lists the first twelve, sorted, and `tests_total` holds the real count, so one popular file does not bloat the record.
 - Only the record is deterministic, not the clock. Two builds of the same tree give byte equal JSON apart from `made`, which always holds the build day.
 
-### 452. What the goal tree of a module does not hold
+### 453. What the goal tree of a module does not hold
 
 - Claims are names only. The tree never checks them against the files on disk: an area may name files that are not there, and `new` lists the claimed files that do not exist yet. Only the shape of each claim is checked (a relative folder or file path, no absolute path, no dot dot part, no backslash, no control character).
 - Inside is text only. A file is inside a folder claim that is a prefix of it, or equal to a file claim; a folder is inside a folder claim that is a prefix of it. There is no normalization past that, and no reading of the tree.
@@ -3200,7 +3218,7 @@ What the repair does not cover
 - Four levels, seven children, numeric order, file and count caps. A node deeper than 4 levels fails, a node with more than 7 children fails, and the nodes stay sorted by id in number order (1.2 before 1.10). A record over 400 nodes fails with the size word, and a record file over 2 MB fails on read and on write.
 - No command writes the tree yet. `umwayi tree show` reads only; nothing in this step creates or changes the record file.
 
-### 453. What the deterministic vet of a leaf does not cover
+### 454. What the deterministic vet of a leaf does not cover
 
 - Claims are names only. The vet compares the leaf area, new list and checks against the code map paths and marks; it never reads a file and never runs a check. A map that is stale or built from another root gives a wrong pass or a wrong refusal with no warning from this step.
 - Flags are not refusals. A leaf flagged ask or guarded still passes the exit code; the caller attaches the guard tests as checks. A leaf with only flags prints its words, not ok, yet the command still exits 0.
@@ -3212,7 +3230,7 @@ What the repair does not cover
 - A new file takes the mark of its place. A file in new is not in the map yet, so the vet reads the nearest folder above it that holds a mapped file; when every file under that folder needs the owner the new file is refused, and a mixed folder or no such folder passes this check.
 - No command writes. `umwayi tree vet` reads the tree and builds the map of the root and prints one line per draft or back leaf; a leaf in any other state gets no line.
 
-### 454. What the leaf integrity check does not cover
+### 455. What the leaf integrity check does not cover
 
 Step 12 (2026-12-15): integrity names what a leaf that changes code that already exists must keep holding. keep holds the test modules that cover the leaf claimed files that exist in the map, taken from each file tests list, with the always tests first. add holds the claimed files with no test found that are code. frozen holds every mapped test file not in the leaf own claims and not in always, minus the files freed by why. partial holds the claimed files where tests_total is larger than the listed tests. checks_line returns the keep list, the add list, the frozen rule and one fixed sentence when partial is not empty that says the map was cut and to build it with no cap, within a fixed byte cap, and allowed_test_changes returns the changed test files the record does not allow. `umwayi tree keep ID [--always PATH]` builds the map with no cap, passes the always paths, prints the counts and the prompt lines of one leaf and reads only. `codemap.build` takes max_tests (12 by default); max_tests=None holds the full sorted list for every file.
 
@@ -3222,7 +3240,7 @@ Step 12 (2026-12-15): integrity names what a leaf that changes code that already
 - The prompt lines hold within the cap by cutting frozen to a count first, then keep, then add. A cut keep line ends with a count of what was left out; the full record still comes back to the caller. The partial sentence is fixed and appears at most once.
 - The scope check is later work. allowed_test_changes only reports the changed paths that sit in frozen; nothing here stops a write, and the command takes no why, so freeing stays in the caller hands.
 
-### 455. What the leaf order of a goal tree does not cover
+### 456. What the leaf order of a goal tree does not cover
 
 Step 13 (2026-12-15): plan_order groups the draft, vetted and back leaves into waves from their claims and depends lines. Leaves with no claim in common and no depends path between them share a wave. Leaves that share a claim form a pair (earlier, later): the depends line sets the direction when there is one, else the lower id in number order (1.2 before 1.10). Waves are the layers of a topological order of the depends lines and the sharing order, each wave in id order, so a wave never holds two leaves that share a claim and never holds a leaf before a leaf it depends on that is also ordered. A leaf that shares a claim with a queued or building leaf is blocked by that leaf id and gets no wave. A leaf is also blocked when a leaf it depends on, directly or through a chain, has no wave before it. A depends on a queued or building leaf blocks it by that leaf id, and a depends on a blocked leaf blocks it by the nearest blocked leaf id. A depends on a done leaf never blocks. forecast names, per ordered leaf, the other ordered leaves it shares a claim with, and queue_order flattens the waves.
 
@@ -3232,7 +3250,7 @@ Step 13 (2026-12-15): plan_order groups the draft, vetted and back leaves into w
 - Two refusals only. A cycle through depends, or through the sharing order together with depends, is refused with the word cycle; an empty tree is refused with notree. Each refusal is one fixed line that names no path and no title.
 - No command writes. `umwayi tree order` reads the tree and prints the waves, the pairs, the blocked leaves and the free leaves; a missing tree prints one line.
 
-### 456. What the split of a goal node does not cover
+### 457. What the split of a goal node does not cover
 
 Step 9 (2026-12-15): goalsplit names when a node claims more than one pull request holds and asks the panel for children of one area each. too_large returns files when the mapped files under the claimed areas pass the file cap (20, the plan size cap for the files of a task) and areas when the claimed areas pass the area cap (2), else None, with the files check first. split_prompt sends the node aim and only the slice for the node own areas, with the map data tagged by a nonce and the answer shape before it. parse_split keeps at most 7 children, drops a child that claims outside the parent and counts it, and keeps only the parsed fields. split adds the children with the tree module and returns split, fits, deep or bad: a node at depth 4 that still does not fit is deep with no children added, and an answer with nothing usable is bad with no second call. split_all repeats to a fixed point and returns the deep node ids. No command is built here.
 
@@ -3242,7 +3260,7 @@ Step 9 (2026-12-15): goalsplit names when a node claims more than one pull reque
 - An echoed prompt never parses as an answer. Only lines after the last line holding the nonce are read, and with no nonce line every line is a candidate; lines that are not of the answer shape are skipped, not counted. The nonce is random per split call.
 - No retry and no write. A bad answer leaves the tree unchanged and the caller decides; split_all leaves a bad leaf alone. Children are added with the tree module, so its depth, width and claim rules still refuse, and nothing is written to disk.
 
-### 457. What the panel vote on a goal node does not cover
+### 458. What the panel vote on a goal node does not cover
 
 Step 10 (2026-12-15): goalvote lets two judges vote on one node of a goal tree. Each judge reads the node aim and only the slice for the node own areas, nonce-tagged as data, and answers accept or reject with one reason line in the panel verdict shape. Two accepts keep the node with its state unchanged; anything else removes the node with its children and keeps the reason. A text already dropped (title, aim and area, normalised and hashed) is removed at once with the word again: no judge is asked and no vote is spent. The vote row holds the node, the hash, each judge word, the rule word, the accept count and the fixed day; no path and no prompt text. The function reports the judge calls made: 2 for a fresh text, 0 for a seen one.
 
@@ -3250,6 +3268,15 @@ Step 10 (2026-12-15): goalvote lets two judges vote on one node of a goal tree. 
 - Depends lines that named a removed node are cut so the record stays valid. Dropping the root has no valid empty record, so the tree is returned unchanged and the caller treats kept False on the root as dropping the goal.
 - A double reject is the only fix; a split is again and a silence is owner, by the panel decide words. A judge that raises or answers nothing readable counts as no answer, never an accept.
 - Claims are names only. The vote never reads a file and never checks the map is fresh; a stale map judges the wrong files and no step here warns.
+
+### 459. What the current module of the main goal does not cover
+
+Step 4 (2026-12-15): the file names one current module under `Current module`, and each module of the file is a second level or deeper heading. `current_module` returns the name, or raises ModuleError with `none` (no line or an empty one) or `unknown` (not a heading of a module in the file). `ask` and the talk refuse before any helper runs when the module is bad, and `ask` drops rows of other modules, counted in one line. `module_root` says whether a tree record root title is the current module (`same`, `other`, `empty`).
+
+- Modules are headings only. A module is any second level or deeper heading outside the fixed parts, so a typo in a heading is a new module and a module written only in prose is not one. An `unknown` name stays refused even when a row or a tree names it.
+- Rows are matched by text only. A row is of a module when its title starts with the first word of the module name and a colon, or the whole module name sits in its title or text. A row of two modules counts as of the current one when it names the current one too.
+- Drops are silent past one line. A dropped row is counted in one line, but the answer that named it is otherwise kept as is, and rows already in the queue are never changed.
+- The root check reads no file. `module_root` compares the raw names without regard to case and writes nothing, so a stale file or a stale record gives a wrong word with no warning from this step.
 
 ## Goal loop fix publish (G-0090)
 
@@ -3672,7 +3699,7 @@ Not covered: a merge fix try whose code resolution leaves a generated file the r
 
 ## Shadow mode, try 7
 
-### 451. What the judge slice of the code map does not cover
+### 452. What the judge slice of the code map does not cover
 
 The plan context limit is the cap the repository already puts on what a guide may ask a builder to read first: the context of one task holds at most 12 files and 200 KB in all, and a plan over it is refused with the word context. On 2026-12-15 a plan was refused because its context held 417 KB, so it went back to the planner once with the refused task number, each context file with its size in KB, the total and the limit. A judge slice keeps at most one fourth of that cap, so the map view never crowds out the plan it helps judge.
 

@@ -5957,5 +5957,279 @@ class Q0639RefusedOrphanTests(RunCmdCase):
         self.assertFalse(any("git worktree remove" in line for line in self.said), self.said)
 
 
+from tests.goal import goalsupport as _goalsupport  # noqa: E402
+from tests.goal import test_loop_keeps_ready as _keeps  # noqa: E402
+
+
+class Q0654GuideTurnTests(cs.CmdCase):
+    """Fix 3 point 1 (Q-0654): a refused plan is never approved, so the turn passes from the guide of the newest
+    goal that started a planning run (made by `goal next`, planned or refused), not from the approved template."""
+
+    GUIDE2 = """  - name: claude-guide2
+    platform: claude-code
+    command: claude
+    workdir: {work}
+"""
+
+    def setUp(self):
+        super().setUp()
+        path = self.root / "agents.yaml"
+        path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + self.GUIDE2.replace("{work}", str(self.work)),
+                        encoding="utf-8")
+        self.template = self.g_approved(1)
+        self.g = gs.read_goal(self.root, self.template)
+
+    def turn(self, names):
+        return goalloop._guide_turn(self.ctx(), self.g, {goalloop.GUIDES_ENV: names})
+
+    def next_goal(self, guide, n, refused=True):
+        goal = gs.start_goal(self.root, f"Plan the queue task Q-000{n}: Do numbered piece of work {n}.", guide, 20,
+                             when=self.when, now=self.clock())
+        if refused:
+            gs.refuse_plan(self.root, goal, guide, "builder", when=self.when, now=self.clock())
+        else:
+            gs.record_plan(self.root, goal, gp.parse_plan(_goalsupport.plan_bytes(1)), guide, when=self.when,
+                           now=self.clock())
+        return goal
+
+    def test_a_refused_goal_moves_the_turn_to_the_other_guide(self):
+        self.next_goal("claude-guide", 1)
+        self.assertEqual(self.turn("claude-guide,claude-guide2"), ("claude-guide2", "", ""))
+
+    def test_the_turn_alternates_back_after_the_other_guide_fails(self):
+        self.next_goal("claude-guide", 1)
+        self.next_goal("claude-guide2", 2)
+        self.assertEqual(self.turn("claude-guide,claude-guide2"),
+                         ("claude-guide", self.g["guide_model"], self.g["guide_effort"]))
+
+    def test_a_waiting_plan_goal_moves_the_turn_too(self):
+        self.next_goal("claude-guide", 1, refused=False)
+        self.assertEqual(self.turn("claude-guide,claude-guide2"), ("claude-guide2", "", ""))
+
+    def test_a_list_of_one_guide_keeps_todays_turn(self):
+        self.next_goal("claude-guide", 1)
+        self.assertEqual(self.turn("claude-guide"),
+                         ("claude-guide", self.g["guide_model"], self.g["guide_effort"]))
+
+    def test_an_unreadable_goal_record_is_skipped(self):
+        self.next_goal("claude-guide", 1)
+        newest = self.next_goal("claude-guide2", 2)
+        (gs.goal_dir(self.root, newest) / "goal.json").write_text("broken", encoding="utf-8")
+        self.assertEqual(self.turn("claude-guide,claude-guide2"), ("claude-guide2", "", ""))
+
+    def test_with_no_started_goal_the_template_decides(self):
+        self.assertEqual(self.turn("claude-guide,claude-guide2"), ("claude-guide2", "", ""))
+
+
+class Q0654LoopTurnTests(_keeps.ReadyCase):
+    """The loop level: after a refused plan the next planned goal gets the other guide."""
+
+    GUIDE2 = Q0654GuideTurnTests.GUIDE2
+
+    def setUp(self):
+        super().setUp()
+        path = self.root / "agents.yaml"
+        path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + self.GUIDE2.replace("{work}", str(self.work)),
+                        encoding="utf-8")
+
+    def test_after_a_refusal_the_next_goal_gets_the_other_guide(self):
+        goal = self.g_ready(1)
+        self.task_row()
+        refuse = {"steps": [], "spend": 1, "exit": 2}
+        with mock.patch.object(goalloop, "PLAN_AGAIN_PASSES", 2), \
+                mock.patch.dict(os.environ, {goalloop.GUIDES_ENV: "claude-guide,claude-guide2"}):
+            self.run_loop(goal, passes=12, scripts=[refuse] * 12)
+        self.assertEqual([c[0] for c in self.calls], ["claude-guide2", "claude-guide"])
+
+
+class Q0656PlanGiveUpTests(loop_all.AllCase):
+    """Fix 3 point 2 (Q-0656): the plan-lane back-off (`PLAN_AGAIN_PASSES`, `plan_misses`) never engaged, because the
+    plan lane resets `planned` every pass and a loop restart makes a new state. After the same guide fails the same
+    way 3 times in a row, with every guide of the list failed since the last plan that was made, the plan lane plans
+    nothing more in this run and says one line."""
+
+    def run_plans(self, goal, passes, scripts):
+        c = self.ctx(scripts)
+        with contextlib.ExitStack() as stack:
+            for p in self.patches():
+                stack.enter_context(p)
+            stack.enter_context(mock.patch.dict(os.environ, {goalloop.LANE_ENV: "plan"}))
+            return goalloop.run_loop(c, goal, 1, passes, self.nap)
+
+    def add_row(self, title, rec=""):
+        return taskqueue.add(self.root, "task", title, rec, self.when)
+
+    def idle(self, rows=3):
+        goal = self.g_ready(1)
+        self.to_review(goal, "T-01")
+        self.publishing = False
+        for i in range(rows):
+            self.add_row(f"Small piece of work number {i}", "in deploy/driver.py")
+        return goal
+
+    def refuse(self, n):
+        return [{"steps": [], "spend": 1, "exit": 2} for _ in range(n)]
+
+    def test_three_builder_refusals_stop_the_plan_lane_with_one_line(self):
+        goal = self.idle()
+        with mock.patch.dict(os.environ, {goalloop.GUIDES_ENV: "claude-guide"}):
+            self.assertEqual(self.run_plans(goal, 5, self.refuse(5)), 0, self.err)
+        new = [g for g in gs.list_goals(self.root) if g != goal]
+        self.assertEqual(len(new), 3)
+        last = sorted(new)[-1]
+        lines = [line for line in self.out + self.err if "nothing more is planned in this run" in line]
+        self.assertEqual(len(lines), 1, self.out + self.err)
+        self.assertIn("claude-guide failed 3 times (refused as builder)", lines[0])
+        self.assertIn("since the last plan that was made", lines[0])
+        self.assertIn(f"umwayi goal show {last}", lines[0])
+        self.assertIn("and the logbook", lines[0])
+        self.assertIn("planning stopped after repeated failures", self.text())
+
+    def test_a_restart_reads_the_count_from_the_goal_records(self):
+        goal = self.idle()
+        for n in (1, 2, 3):
+            made = gs.start_goal(self.root, f"Plan the queue task Q-000{n}: Do numbered piece of work {n}.",
+                                 "claude-guide", 20, when=self.when, now=self.clock())
+            gs.refuse_plan(self.root, made, "claude-guide", "builder", when=self.when, now=self.clock())
+        with mock.patch.dict(os.environ, {goalloop.GUIDES_ENV: "claude-guide"}):
+            self.assertEqual(self.run_plans(goal, 2, self.refuse(2)), 0, self.err)
+        self.assertEqual([g for g in gs.list_goals(self.root) if g != goal and gs.read_goal(self.root, g)["plan"] is None
+                          and not gs.read_goal(self.root, g)["refused"]], [])
+        self.assertEqual(len([g for g in gs.list_goals(self.root) if g != goal]), 3)
+        lines = [line for line in self.out + self.err if "nothing more is planned in this run" in line]
+        self.assertEqual(len(lines), 1, self.out + self.err)
+        self.assertIn("claude-guide failed 3 times (refused as builder)", lines[0])
+
+    def test_a_plan_that_is_made_clears_the_count(self):
+        goal = self.idle()
+        st = goalloop._State()
+        c = self.ctx(self.refuse(1))
+        g = goalloop._recorded_planner(c, goal)
+        with mock.patch.dict(os.environ, {goalloop.GUIDES_ENV: "claude-guide"}):
+            self.assertFalse(goalloop._plan_give_up(c, st))  # seeds from the records: no refusal on record
+            st.plan_fail_hist = [("claude-guide", "builder")] * 2
+            self.assertFalse(goalloop._plan_give_up(c, st))  # only 2 in a row
+        made = [{"steps": [cs.plan_line(1)], "spend": 5}]
+        c = self.ctx(made)
+        self.assertEqual(goalloop._plan_once(c, goal, g, st), "made")
+        self.assertEqual(st.plan_fail_hist, [])
+
+    def test_a_guide_that_was_never_asked_holds_the_lane_open(self):
+        goal = self.idle(rows=4)
+        with mock.patch.dict(os.environ, {goalloop.GUIDES_ENV: "claude-guide,claude-guide2"}):
+            self.assertEqual(self.run_plans(goal, 5, self.refuse(5)), 0, self.err)
+        self.assertEqual(len([g for g in gs.list_goals(self.root) if g != goal]), 5)
+        self.assertFalse(any("nothing more is planned in this run" in line for line in self.out + self.err))
+
+    def test_alternating_failures_of_two_guides_stop_the_lane(self):
+        path = self.root / "agents.yaml"
+        path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n"
+                        + Q0654GuideTurnTests.GUIDE2.replace("{work}", str(self.work)), encoding="utf-8")
+        goal = self.idle(rows=4)
+        with mock.patch.dict(os.environ, {goalloop.GUIDES_ENV: "claude-guide,claude-guide2"}):
+            self.assertEqual(self.run_plans(goal, 6, self.refuse(6)), 0, self.err)
+        new = [g for g in gs.list_goals(self.root) if g != goal]
+        self.assertEqual(len(new), 5)
+        lines = [line for line in self.out + self.err if "nothing more is planned in this run" in line]
+        self.assertEqual(len(lines), 1, self.out + self.err)
+        self.assertIn("claude-guide2 failed 3 times (refused as builder)", lines[0])
+        self.assertIn("claude-guide failed 2 times (refused as builder)", lines[0])
+
+
+class Q0655RefusedRunTests(cs.CmdCase):
+    """Fix 3 point 3 (Q-0655): a plan refused as `builder` records the exit code of the guide's run and the number
+    of requests it made (read from the settled report in the logbook, never the helper's output), and the fixed word
+    `max_turns` when the requests equal the guide agent's `max_turns`. The loop's refusal line gains the same words."""
+
+    GUIDE_MAX = """  - name: claude-max
+    platform: claude-code
+    command: claude
+    workdir: {work}
+    max_turns: 12
+"""
+
+    def add_max_guide(self):
+        path = self.root / "agents.yaml"
+        path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + self.GUIDE_MAX.replace("{work}", str(self.work)),
+                        encoding="utf-8")
+
+    def refused_start(self, guide, scripts):
+        code = self.call("start", cs.GOAL_TEXT, guide, 20, scripts=scripts)
+        self.assertEqual(code, 2, self.err)
+        return gs.list_goals(self.root)[-1]
+
+    def test_exit_code_and_requests_are_recorded(self):
+        goal = self.refused_start("claude-guide", [{"steps": [], "spend": 5, "exit": 2}])
+        g = gs.read_goal(self.root, goal)
+        self.assertEqual((g["refused"], g.get(gs.REFUSED_EXIT_KEY), g.get(gs.REFUSED_REQUESTS_KEY)),
+                         ("builder", 2, 0))
+        self.assertNotIn(gs.REFUSED_MAX_TURNS_KEY, g)
+        self.assertIn("builder: exit code 2, 0 requests", self.err[0])
+        self.assertNotIn("used all", self.err[0])
+
+    def test_max_turns_word_and_sentence(self):
+        from umwayi import budget as _budget
+        self.add_max_guide()
+        real = _budget.settle_text
+
+        def settle(run, agent, platform, reserved, reading, report):
+            report = dict(report or {}, requests=12, models=["m"], accepted=1, refused={},
+                          by_type={"input": 1, "output": 1, "cache_read": 0, "cache_creation": 0})
+            return real(run, agent, platform, reserved, reading, report)
+
+        with mock.patch.object(_budget, "settle_text", side_effect=settle):
+            goal = self.refused_start("claude-max", [{"steps": [], "spend": 5, "exit": 2}])
+        g = gs.read_goal(self.root, goal)
+        self.assertEqual((g.get(gs.REFUSED_EXIT_KEY), g.get(gs.REFUSED_REQUESTS_KEY), g.get(gs.REFUSED_MAX_TURNS_KEY)),
+                         (2, 12, True))
+        self.assertIn("builder: exit code 2, 12 requests, max_turns", self.err[0])
+        self.assertIn("The guide used all 12 of its turns.", self.err[0])
+
+    def test_no_settle_leaves_requests_out(self):
+        goal = self.refused_start("claude-guide", [{"steps": [], "spend": None, "exit": 2}])
+        g = gs.read_goal(self.root, goal)
+        self.assertEqual(g.get(gs.REFUSED_EXIT_KEY), 2)
+        self.assertNotIn(gs.REFUSED_REQUESTS_KEY, g)
+        self.assertNotIn(gs.REFUSED_MAX_TURNS_KEY, g)
+        self.assertIn("builder: exit code 2", self.err[0])
+
+    def test_guide_run_requests_reads_the_newest_settle_of_the_agent(self):
+        from umwayi import budget as _budget
+        from umwayi import goalrun as _gr
+        from umwayi import units as _units
+        from umwayi import logbook as _logbook
+        mark = _gr.logbook_mark(self.root)
+
+        def plant(run, agent, requests):
+            _logbook.append(self.root, _budget.entry(
+                self.when, _budget.reserve_text(run, agent, "claude-code", 5 * _units.MICROS_PER_UU),
+                "test double", "nothing"))
+            _logbook.append(self.root, _budget.entry(
+                self.when, _budget.settle_text(run, agent, "claude-code", 5 * _units.MICROS_PER_UU,
+                                               _units.Reading("measured", 5 * _units.MICROS_PER_UU, "test"),
+                                               {"requests": requests, "models": [], "accepted": 1, "refused": {},
+                                                "by_type": {}}),
+                "test double", "nothing"))
+
+        plant("a" * 16, "claude-guide", 4)
+        plant("b" * 16, "other-guide", 9)
+        plant("c" * 16, "claude-guide", 12)
+        if mark is None:
+            mark = 0
+        self.assertEqual(_gr.guide_run_requests(self.root, _gr.run_mark(mark, frozenset()), "claude-guide"), 12)
+        self.assertEqual(_gr.guide_run_requests(self.root, _gr.run_mark(mark, frozenset()), "other-guide"), 9)
+        self.assertIsNone(_gr.guide_run_requests(self.root, _gr.run_mark(mark, frozenset()), "nobody"))
+        self.assertIsNone(_gr.guide_run_requests(self.root, None, "claude-guide"))
+
+    def test_bad_values_are_refused(self):
+        goal = gs.start_goal(self.root, "Build a small thing.", "claude-guide", 20, when=self.when, now=self.clock())
+        for kw in ({"exit_code": "x"}, {"exit_code": 2, "requests": -1}, {"exit_code": 2, "max_turns": "yes"},
+                   {"exit_code": 2, "requests": 3, "word": "unclear"}):
+            word = kw.pop("word", "builder")
+            with self.subTest(kw=kw):
+                with self.assertRaises(gs.GoalError):
+                    gs.refuse_plan(self.root, goal, "claude-guide", word, when=self.when, now=self.clock(), **kw)
+
+
 if __name__ == "__main__":
     unittest.main()
