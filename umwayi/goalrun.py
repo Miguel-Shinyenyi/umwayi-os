@@ -1356,14 +1356,13 @@ def block_recommendation(goal, task, b):
 
 
 def _cap_reading(u, platform, cap):
-    """What umwayi counts for one run of this platform, when the cap cannot cover it, else None. Claude Code is read
-    while it runs, so its cap always covers one run here; any other platform is refused by `agent run` when its
-    declared or worst-case reading is above the cap (W9.R15.5), so starting it is doomed (step 12, G-0212)."""
-    if platform == "claude-code":
-        return None
-    need = units.limit_micros(cap)
-    reading = units.reading(u, platform, None, True, need)
-    return reading if reading.micros > need else None
+    """What umwayi counts for one run of this platform, when the cap cannot cover it, else None. The decision is
+    `budget.cap_doomed_reading`: the narrow pre-check (step 12, G-0212) refuses a start only when `agent run`
+    (W9.R15.5) would surely refuse it, so it never weakens that guard. Only `budget.CAP_PLATFORMS` (kiro and muse)
+    are ever refused here. Platforms outside it (among them claude-code, read while it runs, and opencode, whose
+    start needs the agent's provider, model and route) are never refused here: the helper starts as before step 12
+    and `agent run` judges it when it starts."""
+    return budget.cap_doomed_reading(u, platform, units.limit_micros(cap))
 
 
 def cause_of_exit(code, saw_timeout=False, saw_budget=False, role="builder"):

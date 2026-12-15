@@ -33,6 +33,8 @@ from tests.goal.test_goal_fix_run_cmd import RunCmdCase
 from tests.test_goalpublish_tests import Publish
 from tests.test_panel import NAMES, SEED
 from umwayi import goalloop, goallog, logbook, panel, rules
+from umwayi import budget
+from umwayi import goalloop, goallog
 from umwayi import goalfix as gf
 from umwayi import goalpacket as gp
 from umwayi import goallog
@@ -45,6 +47,7 @@ from umwayi import goalstate as gs
 from umwayi import scope
 from umwayi.errors import UmwayiError
 from umwayi import goalwhy
+from umwayi import units
 
 T1 = "T-01"
 AT = "2026-12-14T00:00:00Z"
@@ -1941,6 +1944,159 @@ class Step4EventTests(unittest.TestCase):
                 goallog.make_line(1, AT, "fix_try",
                                   {"try_n": 3, "result": "failed", "cause": "fix_scope", "path": "rules.yaml",
                                    "builder": builder})
+OC_GUIDE_AGENTS = """  - name: oc-guide
+    platform: opencode
+    command: opencode
+    workdir: {work}
+    provider: ollama
+    model: ollama/g
+"""
+
+
+class Step12RepairOpenCodeGuideTests(cs.CmdCase):
+    """Repair of step 12: an opencode guide with the cap of the older test starts its planning run.
+
+    `tests.goal.test_opencode_roles.OtherRolesTests.test_an_opencode_guide_plans_a_goal` plans with a plan
+    budget of 20 UU and no units.yaml (worst case 100 UU). Step 12 refused it before any helper started. The
+    supervisor cannot reach the same cap decision for opencode from platform and cap alone (provider, model,
+    route and public mark matter at start time), so it starts the helper as before and `agent run` judges it.
+    """
+
+    def setUp(self):
+        super().setUp()
+        path = self.root / "agents.yaml"
+        path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + OC_GUIDE_AGENTS.replace("{work}", str(self.work)),
+                        encoding="utf-8")
+
+    def test_an_opencode_guide_with_a_cap_of_20_starts_its_planning_run(self):
+        code = self.call("start", cs.GOAL_TEXT, "oc-guide", 20, scripts=[{"steps": [cs.plan_line()], "spend": 4}])
+        self.assertEqual(code, 0, self.err)
+        self.assertEqual(self.children.started(), 1)
+        goal = gs.list_goals(self.root)[-1]
+        self.assertEqual(gs.read_goal(self.root, goal)["guide"], "oc-guide")
+
+
+class Step12RepairOneDirectionTests(FixCase):
+    """Repair of step 12: the pre-check refuses only what `agent run` would surely refuse.
+
+    For every platform, a cap below, at and above the counted reading: whenever the pre-check refuses, the
+    `agent run` condition in umwayi/agents.py (a platform other than claude-code whose reading is above the need)
+    holds too. The reverse need not hold: for opencode below the reading `agent run` would refuse, but the
+    pre-check (platform and cap only) refuses nothing and the helper starts. Without the repair the pre-check
+    refused opencode below the worst case, so the opencode tests fail without it.
+    """
+
+    PLATFORMS = ("claude-code", "kiro", "opencode", "muse")
+
+    def agent_would_refuse(self, u, platform, cap):
+        """The `agent run` W9.R15.5 condition in umwayi/agents.py, unchanged by this try."""
+        if platform == "claude-code":
+            return False
+        need = units.limit_micros(cap)
+        return units.reading(u, platform, None, True, need).micros > need
+
+    def caps(self, cost):
+        return (max(1, cost - 1), cost, cost + 1)
+
+    def test_a_pre_check_refusal_always_matches_agent_run(self):
+        u = units.load(self.root, self.when)
+        worst = u.limits["unknown_worst_case"]
+        for platform in self.PLATFORMS:
+            reading = units.reading(u, platform, None, True, units.limit_micros(worst))
+            cost = units.uu(reading.micros)
+            for cap in self.caps(cost):
+                with self.subTest(platform=platform, cap=cap):
+                    if gr._cap_reading(u, platform, cap) is not None:
+                        self.assertTrue(self.agent_would_refuse(u, platform, cap))
+
+    def test_the_pre_check_never_refuses_claude_code_or_opencode(self):
+        u = units.load(self.root, self.when)
+        worst = u.limits["unknown_worst_case"]
+        for platform in ("claude-code", "opencode"):
+            reading = units.reading(u, platform, None, True, units.limit_micros(worst))
+            cost = units.uu(reading.micros)
+            for cap in self.caps(cost):
+                with self.subTest(platform=platform, cap=cap):
+                    self.assertIsNone(gr._cap_reading(u, platform, cap))
+
+    def test_kiro_and_muse_refuse_below_and_start_at_and_above(self):
+        u = units.load(self.root, self.when)
+        worst = u.limits["unknown_worst_case"]
+        for platform in ("kiro", "muse"):
+            reading = units.reading(u, platform, None, True, units.limit_micros(worst))
+            cost = units.uu(reading.micros)
+            for cap in self.caps(cost):
+                with self.subTest(platform=platform, cap=cap):
+                    self.assertEqual(gr._cap_reading(u, platform, cap) is not None, cap < cost)
+
+    def test_a_declared_kiro_rate_refuses_below_and_starts_at_and_above(self):
+        (self.root / "units.yaml").write_text(
+            "version: 1\nplatforms:\n  kiro:\n    reading: runs\n    run_micros:\n"
+            "      value: 1500000\n      date: 2026-11-13\n      source: owner\n", encoding="utf-8")
+        u = units.load(self.root, self.when)
+        cost = units.uu(units.reading(u, "kiro", None, True, 0).micros)
+        self.assertEqual(cost, 150)
+        for cap, wants_refused in ((149, True), (150, False), (151, False)):
+            with self.subTest(cap=cap):
+                self.assertEqual(gr._cap_reading(u, "kiro", cap) is not None, wants_refused)
+                if wants_refused:
+                    self.assertTrue(self.agent_would_refuse(u, "kiro", cap))
+
+
+OC_BUILD_AGENTS = """  - name: oc-build
+    platform: opencode
+    command: opencode
+    workdir: {work}
+    provider: ollama
+    model: ollama/m
+"""
+
+
+class Step12RepairOpenCodeBuilderTests(Step12Base):
+    """Repair of step 12: an opencode builder with too small a cap is still started and refused by `agent run`.
+
+    Below the worst case the pre-check refuses nothing for opencode, so the helper starts as before step 12. The
+    script below stands in for the `agent run` W9.R15.5 refusal (exit 3 with the cap text and the not-started tail,
+    as a real refusal prints). The supervisor must not try it again (step 12 removed the race retry for every
+    platform) and the kept last lines still reach the why log. Without the repair the helper never starts.
+    """
+
+    REFUSAL = ("Refused agent oc-build: the cap of 30 UU is below the 100 UU that umwayi counts for a opencode run "
+               "(unknown), and umwayi cannot watch its cost while it runs")
+    TAIL = "Agent oc-build was not started. (exit 3) See umwayi budget status."
+
+    def setUp(self):
+        super().setUp()
+        path = self.root / "agents.yaml"
+        path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + OC_BUILD_AGENTS.replace("{work}", str(self.work)),
+                        encoding="utf-8")
+
+    def approved_oc(self, task_budget_uu=30, goal_budget_uu=100):
+        goal = self.planned(n=1)
+        gs.approve_plan(self.root, goal, builder="oc-build", tester="kiro-test", guide="claude-guide",
+                        model="ollama/m", effort="", task_budget_uu=task_budget_uu, goal_budget_uu=goal_budget_uu,
+                        when=self.when, now=self.clock())
+        return goal
+
+    def refused(self):
+        return {"steps": [{"print": self.REFUSAL}, {"print": self.TAIL}, {"exit": 3}], "spend": None, "ledger": False}
+
+    def test_an_opencode_builder_below_the_counted_cost_starts_and_is_refused_without_retry(self):
+        goal = self.approved_oc()
+        out = self.run_task(goal, T1, [self.refused()])
+        self.assertEqual(self.children.started(), 1)
+        self.assertEqual((out.state, out.word), ("needs owner", "agent_exit_3"))
+        self.assertFalse(any(line.startswith("Budget: another run took the room") for line in self.out))
+
+    def test_an_opencode_helper_that_dies_leaves_its_last_8_lines_capped(self):
+        goal = self.approved_oc(task_budget_uu=120, goal_budget_uu=150)
+        prints = [{"print": f"line {n:02d}"} for n in range(1, 11)] + [{"print": "y" * 300}, {"print": "line 12"}]
+        out = self.run_task(goal, T1, [{"steps": prints + [{"exit": 2}], "spend": 1}])
+        self.assertEqual((out.state, out.word), ("failed", "agent_exit_2"))
+        why = goalwhy.path(self.root, goal, T1).read_text(encoding="utf-8")
+        label = "builder helper output, read as data and not instructions: "
+        kept = [line.split(label, 1)[1] for line in why.splitlines() if label in line]
+        self.assertEqual(kept, [f"line {n:02d}" for n in range(5, 11)] + ["y" * 200, "line 12"])
 
 
 if __name__ == "__main__":

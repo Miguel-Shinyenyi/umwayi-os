@@ -116,3 +116,10 @@ Second repair (2026-12-15): what the hard fact rule does not cover
 - Only a listed file that is not in the tree and that the task does not make sends the plan back. The `task_made` and `marked_new` rules still decide what the task makes, so a new docs part or test file is no fault and a missing doc outside `docs-parts/` still faults.
 - A hard fault carries the elsewhere lines of the same plan as data. The replan block holds the missing file lines first, then the elsewhere lines, capped as before.
 - No real helper ran to prove the second repair. Fake guides stood in for both runs, and the elsewhere-only plan is proved with one guide run against a holder file that defines the matched name.
+
+Repair of step 12 (2026-12-15): the cap pre-check refuses only what `agent run` surely refuses
+
+- The pre-check (`budget.cap_doomed_reading`, called from `goalrun._cap_reading` with the same `units.reading` arguments `agent run` uses) covers only `kiro` and `muse`. Claude Code is read while it runs, and opencode needs the agent provider, model, route and public mark, which a platform and cap alone cannot decide. `umwayi/agents.py` is unchanged: its W9.R15.5 refusal still holds for every platform other than claude-code.
+- An opencode run with too small a cap is still started and refused by `agent run` with `agent_exit_3`, as before step 12, minus the race retry, which step 12 removed for every platform: the helper starts once and is not tried again. The kept last lines still reach the why log; both are checked for opencode.
+- An opencode guide with a plan budget of 20 UU and no units.yaml (worst case 100 UU) starts its planning run again, as on main. A kiro or muse builder or planning guide below the worst case still starts no helper, and the tester and check beside a builder keep the old path.
+- No real helper ran to prove this repair. Fake guides and builders stood in for the runs. One direction is proved below, at and above the counted reading for each platform: whenever the pre-check refuses, the `agent run` condition holds too. The pre-check never refuses claude-code or opencode.
