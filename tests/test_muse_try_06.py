@@ -58,6 +58,13 @@ def accept(nonce, line="Fine."):
 
 def reject(nonce, line="Too broad."):
     return verdict_line(nonce, "reject", ["unsafe"], line)
+import dataclasses
+from deploy import driver, rootstate
+from deploy import projects as pj
+PROJECT = pj.Project("toy", "hackathon", "https://github.com/someone/toy", "umwayi/", "umwayi-project-toy", "queue.md", 50,
+                     "0 */6 * * *", True, "MIT")
+def _row(pr):
+    return {"pr": pr, "class": "plan", "id": f"pr:{pr}"}
 
 
 class AmendStep1Tests(unittest.TestCase):
@@ -499,3 +506,157 @@ class AmendStep1Tests(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("owner's", r.stdout + r.stderr)
         self.assertEqual((self.root / "rules.yaml").read_text(encoding="utf-8"), RULES)
+
+
+class Q0582Tests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name) / "home"
+        self.home.mkdir(parents=True, exist_ok=True)
+        self.out = []
+        self.ci_runs = set()
+        self.heads = {}
+        from deploy import shadow as _sh
+        from deploy import panelstep as _ps
+        table = {"a": "claude-code", "b": "muse", "c": "opencode"}
+        for asked in (mock.patch.object(_sh, "ci_running", lambda root, number: number in self.ci_runs),
+                      mock.patch.object(_ps, "_gh_head", lambda root, number: self.heads.get(number, "h1")),
+                      mock.patch.object(_sh, "platforms_of", lambda root, names: [table.get(n) for n in names])):
+            asked.start()
+            self.addCleanup(asked.stop)
+
+    def driver(self, **kw):
+        args = dict(out=self.out.append, today=lambda: "2026-12-15", environ={})
+        args.update(kw)
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True)
+        return driver.Driver(project, self.home, 400, **args)
+
+    def state(self, tasks, pulls):
+        return rootstate.RootState(False, 0, (), dict(tasks), (), dict(pulls))
+
+    def seagoing(self, numbers=None):
+        from umwayi import goalstate as gs
+        numbers = dict(numbers or {})
+        go = mock.patch.object(gs, "builder_of", return_value="b")
+        go.start()
+        self.addCleanup(go.stop)
+        from umwayi import goalpr
+        own = mock.patch.object(goalpr, "own_number", lambda root, goal, task: numbers.get((goal, task)))
+        own.start()
+        self.addCleanup(own.stop)
+
+    def write_rows(self, rows):
+        (self.home / driver.SHADOW_FILE).write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    def test_failed_and_waiting_tasks_are_listed_beside_tasks_in_review(self):
+        d = self.driver()
+        state = self.state({("G-0001", "T-01"): "in review", ("G-0001", "T-02"): "needs owner",
+                            ("G-0001", "T-03"): "failed", ("G-0001", "T-04"): "failed",
+                            ("G-0001", "T-05"): "merged"},
+                           {("G-0001", "T-01"): 7})
+        numbers = {("G-0001", "T-02"): 8, ("G-0001", "T-03"): 9}  # T-04 never had a pull request
+        self.assertEqual(d.failed_pulls(state, lambda root, goal, task: numbers.get((goal, task))), {("G-0001", "T-03"): 9})
+        self.assertEqual(d.waiting_pulls(state, lambda root, goal, task: numbers.get((goal, task))), {("G-0001", "T-02"): 8})
+        self.assertEqual(d.merge_pulls(state, lambda root, goal, task: numbers.get((goal, task))),
+                         {("G-0001", "T-01"): 7, ("G-0001", "T-02"): 8, ("G-0001", "T-03"): 9})
+
+    def test_the_merge_step_asks_about_a_needs_owner_task_with_a_green_head(self):
+        from deploy import panelstep
+        self.seagoing({("G-0001", "T-02"): 8})
+        self.write_rows([_row(7), _row(8)])
+        state = self.state({("G-0001", "T-01"): "in review", ("G-0001", "T-02"): "needs owner"}, {("G-0001", "T-01"): 7})
+        d = self.driver()
+        asked = []
+
+        def go():
+            with mock.patch.object(rootstate, "read", return_value=state):
+                return d.merge_judged(merge=lambda root, number, *a, **kw: asked.append(number)
+                                      or (panelstep.REFUSED, "guard_list"))
+
+        self.assertEqual((go(), asked), (1, [7]))   # 7 is refused at this head: the next one is asked
+        self.assertEqual((go(), asked), (1, [7, 8]))  # the needs-owner task is asked too, at its green head
+        self.assertEqual((go(), asked), (0, [7, 8]))  # both refused or merged at their heads: nobody is asked again
+
+    def test_the_merge_step_asks_about_a_failed_task_with_a_green_head(self):
+        from deploy import panelstep
+        self.seagoing({("G-0001", "T-02"): 8})
+        self.write_rows([_row(8)])
+        state = self.state({("G-0001", "T-02"): "failed"}, {})
+        d = self.driver()
+        asked = []
+
+        def go():
+            with mock.patch.object(rootstate, "read", return_value=state):
+                return d.merge_judged(merge=lambda root, number, *a, **kw: asked.append(number)
+                                      or (panelstep.MERGED, "agree"))
+
+        self.assertEqual((go(), asked), (1, [8]))
+        self.assertNotIn("8", d._merge_asked())  # a merged pull request is not remembered as refused
+
+    def test_a_reject_on_a_lapsed_head_still_blocks_and_is_remembered(self):
+        from deploy import panelstep
+        self.seagoing({("G-0001", "T-02"): 8})
+        self.write_rows([_row(8)])
+        state = self.state({("G-0001", "T-02"): "needs owner"}, {})
+        d = self.driver()
+        asked = []
+
+        def go():
+            with mock.patch.object(rootstate, "read", return_value=state):
+                return d.merge_judged(merge=lambda root, number, *a, **kw: asked.append(number)
+                                      or (panelstep.REFUSED, "guard_list"))
+
+        self.assertEqual((go(), asked), (1, [8]))
+        self.assertEqual(d._merge_asked()["8"], "h1")
+        self.assertEqual((go(), asked), (0, [8]))  # refused at this very head: not asked again
+        self.heads[8] = "h2"  # a fix was pushed
+        self.assertEqual((go(), asked), (1, [8, 8]))
+
+    def test_the_panel_sees_a_lapsed_pull_request_it_has_not_judged(self):
+        self.seagoing({("G-0001", "T-02"): 8})
+        self.write_rows([_row(7), {"class": "answer", "id": "answer:G-0001:T-02"}])
+        (self.home / driver.MERGE_ASKED).write_text(json.dumps({"7": "h1", "7:why": "guard_list"}), encoding="utf-8")
+        state = self.state({("G-0001", "T-01"): "in review", ("G-0001", "T-02"): "needs owner"}, {("G-0001", "T-01"): 7})
+        d = self.driver()
+        with mock.patch.object(rootstate, "read", return_value=state):
+            self.assertTrue(d.panel_work())  # pull request 8 was never judged: the panel has work
+        state = self.state({("G-0001", "T-01"): "in review"}, {("G-0001", "T-01"): 7})
+        with mock.patch.object(rootstate, "read", return_value=state):
+            self.assertFalse(d.panel_work())  # 7 was refused at its head: nothing to do
+
+    def test_a_lapsed_head_the_panel_has_not_judged_gets_its_vote_first(self):
+        self.seagoing({("G-0001", "T-02"): 8})
+        self.write_rows([_row(7)])
+        state = self.state({("G-0001", "T-01"): "in review", ("G-0001", "T-02"): "failed"}, {("G-0001", "T-01"): 7})
+        d = self.driver()
+        judged = []
+        with mock.patch.object(rootstate, "read", return_value=state):
+            self.assertEqual(d.judge_new(judge=lambda *a, **kw: judged.append(a[1])), 1)
+        self.assertEqual(judged, [8])  # 7 has a row already; 8 is read now, before any merge ask
+
+    def test_a_lapsed_head_is_read_while_its_checks_run(self):
+        self.seagoing({("G-0001", "T-02"): 8})
+        self.ci_runs = {8}
+        state = self.state({("G-0001", "T-02"): "needs owner"}, {})
+        d = self.driver()
+        read = []
+        with mock.patch.object(rootstate, "read", return_value=state):
+            self.assertEqual(d.vote_early(early=lambda *a, **kw: read.append(a[1]) or "x"), 1)
+        self.assertEqual(read, [8])
+
+    def test_record_merged_reports_a_merged_pull_request_of_a_failed_task(self):
+        d = self.driver()
+        tasks = {("G-0001", "T-01"): "needs owner", ("G-0001", "T-02"): "failed"}
+        state = self.state(tasks, {})
+        numbers = {("G-0001", "T-01"): 7, ("G-0001", "T-02"): 8}
+        asked = []
+        with mock.patch.object(rootstate, "read", return_value=state):
+            n = d.record_merged(view=lambda root, number: {7: "a" * 40, 8: "b" * 40}.get(number),
+                                record=lambda root, goal, task, sha, out: asked.append((goal, task, sha)) or True,
+                                number_of=lambda root, goal, task: numbers.get((goal, task)))
+        self.assertEqual((n, asked), (2, [("G-0001", "T-01", "a" * 40), ("G-0001", "T-02", "b" * 40)]))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1168,8 +1168,9 @@ class Driver:
             seen, voted = {r.get("pr") for r in rows}, {r.get("id") for r in rows}
             state = rootstate.read(self.root, self.today())
             asked = self._merge_asked()
-            for (goal, task), number in sorted((state.pulls or {}).items(), key=lambda kv: kv[1]):
-                if (state.tasks or {}).get((goal, task)) != "in review" or not self.seated(gs.builder_of(self.root, goal, task)):
+            for (goal, task), number in sorted(self.merge_pulls(state).items(), key=lambda kv: kv[1]):
+                if (state.tasks or {}).get((goal, task), "in review") not in ("in review", "needs owner", "failed") \
+                        or not self.seated(gs.builder_of(self.root, goal, task)):
                     continue
                 running = shadow.ci_running(str(self.root), number)
                 if running is True and shadow.kept_says(self.home / shadow.VOTES, number,
@@ -1255,10 +1256,10 @@ class Driver:
             file = self.home / SHADOW_FILE
             seen = {r.get("pr") for r in shadow.read_rows(file)}
             state = rootstate.read(self.root, self.today())
-            pulls = state.pulls
+            pulls = self.merge_pulls(state)
             for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
                 builder = gs.builder_of(self.root, goal, task)
-                if (state.tasks or {}).get((goal, task), "in review") != "in review":
+                if (state.tasks or {}).get((goal, task), "in review") not in ("in review", "needs owner", "failed"):
                     continue  # merged or stopped already: nothing to ask
                 if not self.seated(builder):
                     continue
@@ -1321,6 +1322,32 @@ class Driver:
                 out[(goal, task)] = number
         return out
 
+    def failed_pulls(self, state, number_of=None) -> dict:
+        """Q-0582: (goal, task) -> the number of its own pull request, for each failed task that has one. A fix try
+        that failed ends the task, and a later push can still turn its head green; the merge step looks at it like at
+        any other head. Read only; a task whose number cannot be read is left out."""
+        from umwayi import goalpr
+        out = {}
+        for (goal, task), st in sorted((state.tasks or {}).items()):
+            if st != "failed":
+                continue
+            try:
+                number = (number_of or goalpr.own_number)(self.root, goal, task)
+            except Exception:  # noqa: BLE001
+                number = None
+            if isinstance(number, int) and not isinstance(number, bool) and number > 0:
+                out[(goal, task)] = number
+        return out
+
+    def merge_pulls(self, state, number_of=None) -> dict:
+        """Q-0582: every open pull request of a task of the root, whatever the state of the task: the pull requests of
+        tasks in review, then the own pull request of each task that needs the owner or failed. A task behind one of
+        these is no reason to pass its green head over. Read only."""
+        pulls = dict(state.pulls or {})
+        pulls.update(self.waiting_pulls(state, number_of))
+        pulls.update(self.failed_pulls(state, number_of))
+        return pulls
+
     def record_merged(self, view=None, record=None, number_of=None) -> int:
         """At every slice start, after the root took the main of origin (Q-0238, the owner, 2026-12-12): each task in
         review whose pull request GitHub says is merged is recorded as merged, with the merge commit. `goal merged` itself
@@ -1334,8 +1361,9 @@ class Driver:
             state = rootstate.read(self.root, self.today())
             pulls = dict(state.pulls or {})
             pulls.update(self.waiting_pulls(state, number_of))
+            pulls.update(self.failed_pulls(state, number_of))
             for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
-                if (state.tasks or {}).get((goal, task)) not in ("in review", "needs owner"):
+                if (state.tasks or {}).get((goal, task)) not in ("in review", "needs owner", "failed"):
                     continue
                 sha = (view or panelstep.merge_commit)(str(self.root), number)
                 if not sha:
@@ -1376,7 +1404,8 @@ class Driver:
         done = 0
         try:
             from umwayi import goalstate as gs
-            pulls = rootstate.read(self.root, self.today()).pulls  # the pull requests of the tasks in review
+            state = rootstate.read(self.root, self.today())
+            pulls = self.merge_pulls(state)  # every open pull request of a task, whatever its state (Q-0582)
             for (goal, task), number in sorted((pulls or {}).items(), key=lambda kv: kv[1]):
                 if done >= MAX_JUDGED:
                     continue
@@ -1401,7 +1430,7 @@ class Driver:
             from umwayi import goalstate as gs
             file = self.home / SHADOW_FILE
             seen = {r.get("pr") for r in shadow.read_rows(file)}
-            pulls = rootstate.read(self.root, self.today()).pulls
+            pulls = self.merge_pulls(rootstate.read(self.root, self.today()))
             for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
                 if number in seen or done >= MAX_JUDGED or self.checks_still_run(number, running):
                     continue
