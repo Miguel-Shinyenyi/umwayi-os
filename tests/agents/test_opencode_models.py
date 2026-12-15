@@ -175,6 +175,14 @@ class TheFileAndTheTurnTests(RunCase):
     def config_model(self):
         return json.loads(self.start_record()["config_content"])["model"]
 
+    def test_when_every_model_is_used_up_the_run_fails_once_for_each_and_says_so(self):
+        self.models(B)
+        r = self.run_run("Vote.", acp_spec={"limit_models": [A, B]})
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("no further model is left for today", r.stdout + r.stderr)
+        self.assertEqual(sorted(self.used_up()["o"]), [A, B])
+        self.assertEqual(len(self.prompts()), 2)
+
     def test_when_every_model_is_used_up_today_the_run_is_refused_before_it_starts(self):
         self.models(B)
         self.mark(self.today(), A, B)
