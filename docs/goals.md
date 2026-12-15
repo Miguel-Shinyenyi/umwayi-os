@@ -266,6 +266,7 @@ The loop gives a conflicting or CI failed pull request one repair try for a head
 - **One line:** `Loop: pull request #7 has a failed CI run on its head, so no new task starts until that is repaired.` (or `conflicts with main`), once for each head in one run of the loop. The loop then waits.
 - **Starts again:** on the first pass where GitHub shows neither. A run that is still going or was cancelled holds nothing back, so a task can start while a rerun or a new head is being checked.
 - **Holds nothing back:** no open published pull request of a task in review, more than one, an answer of GitHub that cannot be read, or [goal pull request mode](#one-pull-request-for-a-goal-g-0256).
+- **Fail open is counted:** when the gate cannot read GitHub or meets an error, the task starts and each such fail open start is counted in the trouble log with the word `repair_first_fail_open`.
 
 Test: `tests/test_loop_repair_first.py`, with GitHub faked.
 
