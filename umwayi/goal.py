@@ -1043,18 +1043,34 @@ def answer(ctx, goal, task, word):
             # muse try 6, step 14: yes after the fix tries ran out, with the branch left and no worktree. A branch
             # with work is made into a worktree again and goes on from its kept commit, so the rerun lines and the
             # leftover warning do not apply; a branch with no work is made into a worktree again too and the task
-            # builds from the start in it, so the rerun lines apply but no warning does.
+            # builds from the start in it, so the rerun lines apply but no warning does. Fix 2 adds the refused kind:
+            # a branch at a base main does not hold is renamed aside to a kept name and the task builds from the
+            # start, so the rerun lines and the kept-branch line apply but no warning does.
             orphan = gr.answered_orphan_point(ctx.root, goal, task)
             if orphan is not None and orphan[0] == "work":
                 ctx.say(queued, *resume_lines(t))
+            elif orphan is not None and orphan[0] == "refused":
+                ctx.say(queued, *rerun_lines(t),
+                        "The task's branch sits at a base main does not hold, so the next start renames the branch "
+                        "aside to a kept name (umwayi/kept/<goal>-<task>-<N>, never deleted) and builds from the "
+                        "start on a fresh branch from main.")
             elif orphan is not None:
                 ctx.say(queued, *rerun_lines(t),
                         "The task's branch holds no work, so the next start makes its worktree again from the "
                         "branch and builds from the start in it.")
             else:
-                ctx.say(queued, *rerun_lines(t),
-                        "If the task's worktree or branch is still there, the next start stops as leftover until you remove it "
-                        "with git worktree remove.")
+                try:
+                    leftover = gg.leftover(ctx.root, goal, task)
+                except (UmwayiError, ValueError, OSError):
+                    leftover = None
+                if leftover is not None and len(leftover) == 1 and leftover[0][0] == "task-branch":
+                    ctx.say(queued, *rerun_lines(t),
+                            f"If the branch {leftover[0][1]} is still there, the next start stops as leftover until "
+                            f"you remove it with git branch -d {leftover[0][1]}.")
+                else:
+                    ctx.say(queued, *rerun_lines(t),
+                            "If the task's worktree or branch is still there, the next start stops as leftover until you remove it "
+                            "with git worktree remove.")
     else:
         ctx.say(f"Goal {goal} task {task} is stopped. Its worktree stays until you remove it.")
     return OK

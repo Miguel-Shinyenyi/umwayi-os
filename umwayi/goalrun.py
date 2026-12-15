@@ -1423,7 +1423,9 @@ def _cap_reading(u, platform, cap):
     (W9.R15.5) would surely refuse it, so it never weakens that guard. Only `budget.CAP_PLATFORMS` (kiro and muse)
     are ever refused here. Platforms outside it (among them claude-code, read while it runs, and opencode, whose
     start needs the agent's provider, model and route) are never refused here: the helper starts as before step 12
-    and `agent run` judges it when it starts."""
+    and `agent run` judges it when it starts. The check is mode blind on purpose: in open mode (step 19, Q-0641) a
+    cap above 0 and below one run still counts as doomed here, and each caller passes it with the per-run cap
+    through `open_pass_doomed` instead of refusing it. The one switch is `budget.limited`, read by that helper."""
     return budget.cap_doomed_reading(u, platform, units.limit_micros(cap))
 
 
@@ -1960,15 +1962,16 @@ def answered_orphan_point(root, goal, task):
     """Muse try 6, step 14 (G-0210 T-02, G-0191 T-03, 2026-12-15): (kind, BASE, the recorded tip) when a task the owner
     answered yes after its fix tries ran out has its branch left with no worktree, else None. Kind is `work` when the
     branch holds work (a commit after the base, the recorded tip held: the worktree is made again from the branch and
-    the task goes on as in step 10) and `empty` when the branch tip is the base the record names and that base is on
-    main (no commit after it: the worktree is made again from that branch and the task builds from the start in it,
-    the same as building on a fresh one). The branch must be the only thing left: no worktree folder, no registration
-    of the path or the branch (so a branch checked out elsewhere is not touched), nothing else named. A branch past
-    the base that does not hold the recorded tip holds commits the record does not know, so it is None, and so is a
-    branch at a base that main does not hold (a reset to a base with refused work): a doubtful branch still asks as
-    before. Tries left, a missing base, and anything else unreadable are None: the task then takes the path of any
-    other task. Reads only; it changes nothing itself. The empty case needs no recorded tip: a branch at the base
-    holds no work whatever the tip says."""
+    the task goes on as in step 10), `empty` when the branch tip is the base the record names and that base is on main
+    (no commit after it: the worktree is made again from that branch and the task builds from the start in it, the
+    same as building on a fresh one), and `refused` when the branch tip is the base the record names and that base is
+    not on main (a reset to a base with refused work: on start the branch is renamed to a kept name and the task
+    builds from the start on a fresh branch from main). The branch must be the only thing left: no worktree folder,
+    no registration of the path or the branch (so a branch checked out elsewhere is not touched), nothing else named.
+    A branch past the base that does not hold the recorded tip holds commits the record does not know, so it is None.
+    Tries left, a missing base, and anything else unreadable are None: the task then takes the path of any other
+    task. Reads only; it changes nothing itself. The empty and refused cases need no recorded tip: a branch at the
+    base holds no work whatever the tip says."""
     try:
         t = gs.read_task(root, goal, task)
         branch = gp.branch_name(goal, task)
@@ -1993,7 +1996,7 @@ def answered_orphan_point(root, goal, task):
             return None
         if head == base:
             if not GIT.is_ancestor(root, base):
-                return None
+                return ("refused", base, tip)
             return ("empty", base, tip)
         if not tip or tip == base:
             return None
@@ -2435,12 +2438,19 @@ class _Run:
             self.finish("budget_said_ask")
         # step 12: a builder run `agent run` would refuse starts no helper. The tester and the check beside it keep
         # the old path: their small caps are their share of the task, and `agent run` judges them when they start.
+        # Fix 2 (Q-0641): in open mode a cap above 0 and below one run is a spent budget: the run starts with the
+        # per-run cap instead of refusing.
         if role == "builder":
             reading = _cap_reading(u, platform, cap)
             if reading is not None:
                 short = min((("task", acct.task_left(self.task)), ("goal", acct.goal_left()), ("day", day_left)),
                             key=lambda t: t[1])[0]
-                self.refuse_doomed_start(role, platform, cap, reading, short)
+                passed = open_pass_doomed(self, u, f"Goal {self.goal} task {self.task}", short, "task",
+                                          acct.task_left(self.task), acct.task_budgets.get(self.task),
+                                          acct.goal_left(), acct.goal_budget, day_left, per_run)
+                if passed is None:
+                    self.refuse_doomed_start(role, platform, cap, reading, short)
+                cap = passed
         return cap, goalbudget.run_ids(ledger)
 
     def refuse_doomed_start(self, role, platform, cap, reading, short):
@@ -3017,8 +3027,11 @@ class _Run:
         the way a fix try makes its worktree (`goalworktree.ensure`), and read step 10's point again. (BASE, the tip,
         the path) when the task can now go on from its branch, else None. With no work on the branch the worktree is
         still made again from it and the task builds from the start in it (`kept_tree`): the branch is empty, so
-        building on it is the same as building on a fresh one. One line says which."""
+        building on it is the same as building on a fresh one. One line says which. Fix 2 adds the `refused` kind:
+        the branch is renamed aside first (`remake_refused_branch`), then the task builds from the start."""
         kind, base, _tip = orphan
+        if kind == "refused":
+            return self.remake_refused_branch(base)
         err = goalworktree.ensure(self.root, self.goal, self.task)
         if err is not None:
             self.say(f"Goal {self.goal} task {self.task}: its worktree is gone and cannot be made again from its "
@@ -3041,6 +3054,29 @@ class _Run:
         self.say(f"Goal {self.goal} task {self.task}: its worktree is gone, so it is made again from its kept "
                  "branch. The commit is kept, so no builder runs. Main is merged next, then the checks.")
         return kept
+
+    def remake_refused_branch(self, base):
+        """Muse try 6, fix 2 (Q-0639, Q-0640, repair Q-0642): the branch of an answered task sits at its recorded
+        base while main does not hold that base (refused work). The branch is renamed to the first free kept name
+        `umwayi/kept/<goal>-<task>-<N>` in lower case with plumbing only (`goalgit.rename_kept`: `kept_create` makes
+        the kept name at the tip, then `kept_drop_old` drops the old name only while it still points at the same
+        tip; a failed drop removes the kept name again with the same form), one plain line says so and names both
+        branches, and the task then builds from the start on a fresh branch from main, as any first build (None
+        here, so `go_pipeline` calls `build`). The task's own branch name is free after the rename. Nothing of the
+        kept branch is lost: every commit stays reachable from some ref at every step, and no sweep, reclaim,
+        listing, removal or push counts a kept name as a task branch. A rename git refuses leaves the branch where
+        it is: None, so the task asks as today."""
+        try:
+            if GIT.branch_tip(self.root, self.branch) != base:
+                return None  # the branch moved under us; the build below stops as leftover, as today
+            kept = gg.first_free_kept(self.root, self.goal, self.task)
+            if not gg.rename_kept(self.root, self.branch, kept, base):
+                return None
+        except (UmwayiError, ValueError, OSError):
+            return None
+        self.say(f"Goal {self.goal} task {self.task}: its branch {self.branch} held refused work, so it is renamed "
+                 f"to {kept} and kept. The task builds from the start on a fresh branch from main.")
+        return None
 
     def go_pipeline(self):
         """queued to in review: the builder, the scope check, the tester, the guide's check (W9.R8). Returns an Outcome.
@@ -4330,11 +4366,18 @@ class _FixRun(_Run):
             self.finish("budget_said_ask")
         # step 12: a builder run `agent run` would refuse starts no helper (fix, merge and CI fix builders come
         # through here with role builder). The tester and the check of the try keep the old path, as for a task.
+        # Fix 2 (Q-0641): in open mode a cap above 0 and below one run is a spent budget: the run starts with the
+        # per-run cap instead of refusing.
         if role == "builder":
             reading = _cap_reading(u, platform, cap)
             if reading is not None:
                 short = min((("task", try_left), ("goal", goal_left), ("day", day_left)), key=lambda t: t[1])[0]
-                self.refuse_doomed_start(role, platform, cap, reading, short)
+                passed = open_pass_doomed(self, u, f"Goal {self.goal} task {self.task}", short, "fix", try_left,
+                                          self.fix_budget, goal_left, acct.goal_budget, day_left,
+                                          u.limits["per_run"])
+                if passed is None:
+                    self.refuse_doomed_start(role, platform, cap, reading, short)
+                cap = passed
         return cap, goalbudget.run_ids(ledger)
 
     def refuse_doomed_start(self, role, platform, cap, reading, short):
@@ -4839,9 +4882,14 @@ class _PlanRun(_Run):
         if cap < 1:
             self.finish("budget_said_ask")
         reading = _cap_reading(u, platform, cap)  # step 12: a run `agent run` would refuse starts no helper
-        if reading is not None:
-            self.refuse_doomed_start("guide", platform, cap, reading,
-                                    "plan" if plan_left <= day_left else "day")
+        if reading is not None:  # fix 2 (Q-0641): in open mode the same doomed cap starts with the per-run cap
+            short = "plan" if plan_left <= day_left else "day"
+            passed = open_pass_doomed(self, u, f"Goal {self.goal}", short, "plan", plan_left,
+                                      int(self.g["plan_budget_uu"]), plan_left, int(self.g["plan_budget_uu"]),
+                                      day_left, u.limits["per_run"])
+            if passed is None:
+                self.refuse_doomed_start("guide", platform, cap, reading, short)
+            cap = passed
         return cap, goalbudget.run_ids(ledger)
 
     def refuse_doomed_start(self, role, platform, cap, reading, short):
@@ -5049,7 +5097,13 @@ class _PlanRun(_Run):
             self.say(f"The plan budget left does not cover a second planning run, so {stands}.")
             return None, None
         reading = _cap_reading(u, platform, cap) if u is not None else None
-        if reading is not None:
+        if reading is not None:  # fix 2 (Q-0641): in open mode the same doomed cap runs again with the per-run cap
+            short = "plan" if plan_left <= day_left else "day"
+            if u is not None and open_pass_doomed(self, u, f"Goal {self.goal}", short, "plan", plan_left,
+                                                  int(self.g["plan_budget_uu"]), plan_left,
+                                                  int(self.g["plan_budget_uu"]), day_left,
+                                                  u.limits["per_run"]) is not None:
+                return u.limits["per_run"], goalbudget.run_ids(budget.read_ledger(self.root))
             self.say(f"Goal {self.goal}: the cap of {cap} UU is below the {units.uu(reading.micros)} UU that umwayi "
                      f"counts for one {platform} run, so no second planning run starts. The plan budget is short.")
             return None, None
@@ -5364,6 +5418,30 @@ def next_queued(root, goal):
     return None
 
 
+def _open_limit(why, own, own_left, own_budget, goal_left, goal_budget, day_left):
+    """Which limit the open mode line names for `why` (goal, day, or the run's own budget word), with its figure."""
+    if why == "goal":
+        return "goal", goal_left, goal_budget
+    if why == "day":
+        return "day", day_left, None
+    return own, own_left, own_budget
+
+
+def _say_open_pass(run, subject, limit, have, of, per_run):
+    """The shared open mode pass: one logbook line under `budget.OPEN_SOURCE` and one said line name the limit that
+    would have stopped the run, the figure, and that open mode let it pass with the per-run cap. Returns per_run.
+    A logbook that cannot be written ends the run as an unwritten record does."""
+    line = f"{subject}: " + budget.open_pass_text(limit, have, of, per_run)
+    with run.locked():
+        try:
+            logbook.append(run.root, budget.open_pass_entry(run.env.when(), line))
+        except UmwayiError:
+            run.say(RECORD_FAILED)
+            raise _Done(Outcome(2, "", "", "record")) from None
+    run.say(line)
+    return per_run
+
+
 def open_pass_cap(run, u, cap, why, subject, own, own_left, own_budget, goal_left, goal_budget, day_left,
                   per_run):
     """Muse try 6, step 19 (Q-0616): in open mode a spent counted budget starts the run with the per-run cap instead
@@ -5374,21 +5452,22 @@ def open_pass_cap(run, u, cap, why, subject, own, own_left, own_budget, goal_lef
     A logbook that cannot be written ends the run as an unwritten record does."""
     if budget.limited(u) or cap >= 1 or per_run < 1:
         return cap, why
-    if why == "goal":
-        limit, have, of = "goal", goal_left, goal_budget
-    elif why == "day":
-        limit, have, of = "day", day_left, None
-    else:
-        limit, have, of = own, own_left, own_budget
-    line = f"{subject}: " + budget.open_pass_text(limit, have, of, per_run)
-    with run.locked():
-        try:
-            logbook.append(run.root, budget.open_pass_entry(run.env.when(), line))
-        except UmwayiError:
-            run.say(RECORD_FAILED)
-            raise _Done(Outcome(2, "", "", "record")) from None
-    run.say(line)
-    return per_run, "ok"
+    return _say_open_pass(run, subject, *_open_limit(why, own, own_left, own_budget, goal_left,
+                                                     goal_budget, day_left), per_run), "ok"
+
+
+def open_pass_doomed(run, u, subject, why, own, own_left, own_budget, goal_left, goal_budget, day_left,
+                     per_run):
+    """Muse try 6, fix 2 (Q-0641): in open mode a cap above 0 and below what umwayi counts for one run of the
+    platform is treated the same as a spent budget: the run starts with the per-run cap, with the same open mode
+    line and logbook entry as for a spent budget. Returns the per-run cap, or None when the mode is capped (the
+    caller then refuses the doomed start as before) or the per-run cap does not fit. `why` is the short budget word
+    the refusal names, with the same mapping as `open_pass_cap`. The one switch is `budget.limited`; there is no
+    second copy of the rule."""
+    if budget.limited(u) or per_run < 1:
+        return None
+    return _say_open_pass(run, subject, *_open_limit(why, own, own_left, own_budget, goal_left,
+                                                     goal_budget, day_left), per_run)
 
 
 def budget_block(root, goal, task):
