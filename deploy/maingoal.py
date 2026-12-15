@@ -478,7 +478,7 @@ def _tree_talk(root, draft, names, when: str, run=None, read_line=input, out=pri
                nonce=lambda: secrets.token_hex(8)) -> bool:
     """The tree talk of step 14: the draft is the owner's idea, the panel proposes goals, agree writes the vetted tree."""
     from deploy import shadow
-    from umwayi import codemap, goaltree, goaltalk
+    from umwayi import codemap, goalagree, goaltree, goaltalk
     if not (tty or sys.stdin.isatty)():
         out("Ask me first: the goal tree is agreed by the owner at a terminal. Nothing was started.")
         return False
@@ -513,6 +513,28 @@ def _tree_talk(root, draft, names, when: str, run=None, read_line=input, out=pri
     for line in record.get("open_questions", ()):
         out(f"Open question: {line}")
     out(f"The tree is written after a talk of {record.get('rounds')} round(s).")
+    try:
+        from umwayi import logbook
+        target = Path(root) / FILE
+        if not target.exists() and not target.is_symlink():
+            from umwayi.fsutil import atomic_write
+            atomic_write(target, idea.encode("utf-8"))
+        def _log(line):
+            logbook.append(Path(root), logbook.Entry(shadow.log_today(root, when), "umwayi main goal",
+                                                     line,
+                                                     "the owner typed agree at a terminal; the tree was vetted leaf by leaf",
+                                                     "No task row was added and nothing was started by this entry."))
+        goalagree.agree_write(root, new_tree, record, when, _log)
+    except goalagree.AgreeError as error:
+        if error.word == "again":
+            out(f"{FILE} already holds this day with this hash. Nothing more was added.")
+            return True
+        out(f"No: {error}. {FILE} was not updated.")
+        return False
+    except Exception as error:  # noqa: BLE001  closed: a main goal that cannot be updated is not agreed
+        out(f"No: {error}. {FILE} was not updated.")
+        return False
+    out(f"{FILE} carries the dated part for {when}.")
     return True
 
 
