@@ -7,11 +7,14 @@ that is not Python and on a large made up record.
 
 import ast
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 from umwayi import codeslice
 from umwayi import goalpacket
+
+from tests.planted import add_rules_file, make_planted_project
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -20,25 +23,49 @@ def planted():
     return {
         "version": 1,
         "made": "2026-12-10",
+        "rules_as": None,
         "rules_file": True,
         "areas": [
             {"area": "db",
              "files": [{"path": "db/schema.sql", "lang": "sql", "bytes": 800,
-                        "lines": 40, "tests": [], "tests_how": "none"}],
-             "rules": "no"},
+                        "lines": 40, "tests": [], "tests_how": "none",
+                        "rules": "no"}]},
             {"area": "public",
              "files": [{"path": "public/index.html", "lang": "html", "bytes": 500,
-                        "lines": 20, "tests": [], "tests_how": "none"}],
-             "rules": "yes"},
+                        "lines": 20, "tests": [], "tests_how": "none",
+                        "rules": "yes"}]},
             {"area": "src",
              "files": [
                  {"path": "src/app.ts", "lang": "ts", "bytes": 2400,
-                  "lines": 120, "tests": ["src/app.test.ts"], "tests_how": "names"},
+                  "lines": 120, "tests": ["src/app.test.ts"], "tests_how": "names",
+                  "rules": "ask"},
                  {"path": "src/cart.ts", "lang": "ts", "bytes": 1800,
-                  "lines": 90, "tests": ["src/cart.test.ts"], "tests_how": "names"},
+                  "lines": 90, "tests": ["src/cart.test.ts"], "tests_how": "names",
+                  "rules": "ask"},
                  {"path": "src/cart.test.ts", "lang": "ts", "bytes": 900,
-                  "lines": 45, "tests": [], "tests_how": "none"}],
-             "rules": "ask"},
+                  "lines": 45, "tests": [], "tests_how": "none",
+                  "rules": "ask"}]},
+        ],
+        "skipped": [],
+    }
+
+
+def marked_record():
+    def entry(path, rules):
+        return {"path": path, "lang": "py", "bytes": 100, "lines": 10,
+                "tests": [], "tests_how": "none", "rules": rules}
+    return {
+        "version": 1,
+        "made": "2026-12-10",
+        "rules_as": "ann",
+        "rules_file": True,
+        "areas": [
+            {"area": "a",
+             "files": [entry("a/one.py", "yes")]},
+            {"area": "a/deep",
+             "files": [entry("a/deep/keep.py", "yes"),
+                       entry("a/deep/hold.py", "ask"),
+                       entry("a/deep/shut.py", "no")]},
         ],
         "skipped": [],
     }
@@ -70,8 +97,8 @@ class Step02SliceTests(unittest.TestCase):
         text, left_out = codeslice.slice_text(planted(), ["src"])
         self.assertIn("1 area, 3 files", text)
         self.assertIn("area src: 3 files", text)
-        self.assertIn("src/app.ts (ts, 120 lines, tests: src/app.test.ts, rules ask)", text)
-        self.assertIn("src/cart.test.ts (ts, 45 lines, no test found, rules ask)", text)
+        self.assertIn("src/app.ts (ts, 120 lines, tests: src/app.test.ts, asks first)", text)
+        self.assertIn("src/cart.test.ts (ts, 45 lines, no test found, asks first)", text)
         self.assertNotIn("db/schema.sql", text)
         self.assertNotIn("public/index.html", text)
         self.assertEqual(left_out, [])
@@ -80,7 +107,7 @@ class Step02SliceTests(unittest.TestCase):
         text, left_out = codeslice.slice_text(planted(), ["src/cart.ts"])
         self.assertIn("1 area, 1 file", text)
         self.assertIn("area src: 1 file", text)
-        self.assertIn("src/cart.ts (ts, 90 lines, tests: src/cart.test.ts, rules ask)", text)
+        self.assertIn("src/cart.ts (ts, 90 lines, tests: src/cart.test.ts, asks first)", text)
         self.assertNotIn("src/app.ts (", text)
         self.assertEqual(left_out, [])
 
@@ -88,7 +115,9 @@ class Step02SliceTests(unittest.TestCase):
         record = {"version": 1, "made": "2026-12-10", "rules_file": False,
                   "areas": [], "skipped": []}
         text, left_out = codeslice.slice_text(record, ["."])
-        self.assertEqual(text, "code map slice: 0 areas, 0 files (map 2026-12-10)")
+        self.assertEqual(text, "code map slice: 0 areas, 0 files "
+                               "(map 2026-12-10, no builder named: "
+                               "0 owner only, 0 asks first)")
         self.assertEqual(left_out, [])
 
     def test_the_same_input_gives_the_same_text(self):
@@ -105,6 +134,77 @@ class Step02SliceTests(unittest.TestCase):
         self.assertLess(text.index("area db:"), text.index("area public:"))
         self.assertLess(text.index("area public:"), text.index("area src:"))
         self.assertLess(text.index("src/app.ts"), text.index("src/cart.ts (ts"))
+
+
+class Step02FolderClaimTests(unittest.TestCase):
+    def test_a_claimed_folder_takes_the_areas_under_it(self):
+        text, left_out = codeslice.slice_text(marked_record(), ["a"])
+        self.assertIn("2 areas, 4 files", text)
+        self.assertIn("area a: 1 file", text)
+        self.assertIn("area a/deep: 3 files", text)
+        self.assertIn("a/one.py (", text)
+        self.assertIn("a/deep/shut.py (", text)
+        self.assertEqual(left_out, [])
+
+    def test_a_claim_with_a_closing_slash_means_the_same(self):
+        plain = codeslice.slice_text(marked_record(), ["a"])
+        slashed = codeslice.slice_text(marked_record(), ["a/"])
+        self.assertEqual(plain, slashed)
+
+    def test_a_file_claim_takes_only_that_file(self):
+        text, left_out = codeslice.slice_text(marked_record(), ["a/deep/shut.py"])
+        self.assertIn("1 area, 1 file", text)
+        self.assertIn("area a/deep: 1 file", text)
+        self.assertIn("a/deep/shut.py (py, 10 lines, no test found, owner only)", text)
+        self.assertNotIn("a/deep/keep.py (", text)
+        self.assertNotIn("a/deep/hold.py (", text)
+        self.assertEqual(left_out, [])
+
+
+class Step02RulesMarkTests(unittest.TestCase):
+    def test_file_lines_name_the_mark_in_plain_words(self):
+        text, _left_out = codeslice.slice_text(marked_record(), ["a/deep"])
+        shut = [line for line in text.split("\n") if line.startswith("a/deep/shut.py")]
+        hold = [line for line in text.split("\n") if line.startswith("a/deep/hold.py")]
+        keep = [line for line in text.split("\n") if line.startswith("a/deep/keep.py")]
+        self.assertEqual(len(shut), 1)
+        self.assertIn("owner only", shut[0])
+        self.assertEqual(len(hold), 1)
+        self.assertIn("asks first", hold[0])
+        self.assertEqual(len(keep), 1)
+        self.assertNotIn("owner only", keep[0])
+        self.assertNotIn("asks first", keep[0])
+
+    def test_a_folded_line_counts_its_no_and_ask_files(self):
+        text, left_out = codeslice.slice_text(marked_record(), ["."], limit=300)
+        self.assertIn("area a/deep: 3 files, 30 lines folded, 1 owner only, 1 asks first", text)
+        self.assertIn("area a/deep: 3 files folded", left_out)
+
+    def test_the_head_line_counts_the_marks_for_the_named_builder(self):
+        text, _left_out = codeslice.slice_text(marked_record(), ["a/deep"])
+        head = text.split("\n")[0]
+        self.assertIn("rules for ann", head)
+        self.assertIn("1 owner only", head)
+        self.assertIn("1 asks first", head)
+
+    def test_the_head_line_says_when_no_builder_is_named(self):
+        text, _left_out = codeslice.slice_text(planted(), ["src"])
+        head = text.split("\n")[0]
+        self.assertIn("no builder named", head)
+        self.assertIn("0 owner only", head)
+        self.assertIn("3 asks first", head)
+
+    def test_a_no_file_survives_a_cut_that_drops_other_lines(self):
+        text, left_out = codeslice.slice_text(marked_record(), ["a/deep"], limit=250)
+        self.assertLessEqual(byte_len(text), 250)
+        self.assertIn("a/deep/shut.py (py, 10 lines, no test found, owner only)", text)
+        self.assertNotIn("a/deep/keep.py (", text)
+        self.assertNotIn("a/deep/hold.py (", text)
+        self.assertEqual(left_out, ["file a/deep/keep.py left out",
+                                    "file a/deep/hold.py left out"])
+        head = text.split("\n")[0]
+        self.assertIn("1 owner only", head)
+        self.assertIn("1 asks first", head)
 
 
 class Step02LimitTests(unittest.TestCase):
@@ -209,13 +309,13 @@ class Step02ForGoalTests(unittest.TestCase):
         text, _left_out = codeslice.for_goal(
             planted(), {"folders": ["src"], "files": []})
         self.assertIn("area src: 3 files", text)
-        self.assertIn("src/app.ts (ts, 120 lines, tests: src/app.test.ts, rules ask)", text)
-        self.assertIn("src/cart.ts (ts, 90 lines, tests: src/cart.test.ts, rules ask)", text)
+        self.assertIn("src/app.ts (ts, 120 lines, tests: src/app.test.ts, asks first)", text)
+        self.assertIn("src/cart.ts (ts, 90 lines, tests: src/cart.test.ts, asks first)", text)
 
     def test_for_goal_shows_siblings_in_one_line_each(self):
         text, _left_out = codeslice.for_goal(
             planted(), {"folders": [], "files": ["src/cart.ts"]})
-        self.assertIn("src/cart.ts (ts, 90 lines, tests: src/cart.test.ts, rules ask)", text)
+        self.assertIn("src/cart.ts (ts, 90 lines, tests: src/cart.test.ts, asks first)", text)
         self.assertNotIn("src/app.ts (", text)
         self.assertIn("sibling db: 1 file, 40 lines", text)
         self.assertIn("sibling public: 1 file, 20 lines", text)
@@ -258,39 +358,34 @@ class Step02SourceTests(unittest.TestCase):
                 self.assertTrue(top in std or top == "umwayi", name)
 
 
+def planted_root(test):
+    tmp = tempfile.TemporaryDirectory()
+    test.addCleanup(tmp.cleanup)
+    return make_planted_project(Path(tmp.name) / "planted")
+
+
 class Step02LiveMapTests(unittest.TestCase):
-    def test_slice_a_folder_of_this_repository(self):
-        try:
-            import umwayi.codemap as codemap
-        except ImportError:
-            self.skipTest("step 1 is built in another worktree")
-        builder = None
-        for name in ("build_map", "build", "make_map", "map_project", "record", "scan"):
-            found = getattr(codemap, name, None)
-            if callable(found):
-                builder = found
-                break
-        if builder is None:
-            self.skipTest("the map builder names nothing this test knows")
-        try:
-            record = builder(str(REPO))
-        except TypeError:
-            try:
-                record = builder()
-            except Exception as exc:
-                self.skipTest("the map builder takes no known call: %s" % exc)
-        except Exception as exc:
-            self.skipTest("the map builder failed here: %s" % exc)
-        if not isinstance(record, dict) or not isinstance(record.get("areas"), list) or not record["areas"]:
-            self.skipTest("the map builder gave no areas")
-        first = record["areas"][0].get("area")
-        if not isinstance(first, str) or not first:
-            self.skipTest("the first area has no path")
-        text, left_out = codeslice.slice_text(record, [first])
-        self.assertLessEqual(byte_len(text), codeslice.DEFAULT_SLICE_LIMIT)
+    def test_slice_of_a_real_map_built_on_the_planted_project(self):
+        import umwayi.codemap as codemap
+        record = codemap.build(str(planted_root(self)))
+        self.assertTrue(record["areas"])
+        self.assertIsNone(record["rules_as"])
+        text, left_out = codeslice.slice_text(record, ["src"])
         self.assertTrue(text.startswith("code map slice:"))
-        if not left_out and "\n" not in first and "\r" not in first:
-            self.assertIn(first, text)
+        self.assertLessEqual(byte_len(text), codeslice.DEFAULT_SLICE_LIMIT)
+        self.assertIn("src/cart.ts", text)
+        self.assertNotIn("db/schema.sql", text)
+        self.assertIn("no builder named", text)
+        self.assertEqual(left_out, [])
+
+    def test_slice_of_a_real_map_shows_the_file_rules_marks(self):
+        import umwayi.codemap as codemap
+        root = planted_root(self)
+        add_rules_file(root)
+        record = codemap.build(str(root))
+        text, _left_out = codeslice.slice_text(record, ["db"])
+        self.assertIn("db/schema.sql", text)
+        self.assertIn("asks first", text)
 
 
 if __name__ == "__main__":
