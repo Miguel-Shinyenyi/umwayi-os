@@ -1,5 +1,5 @@
 date: 2026-12-15
-pr: none
+pr: 449
 what: Try 6 fix 2: in open mode a cap below one run starts with the per-run cap, and a yes on a refused branch renames it aside and rebuilds
 tests: python3 -m unittest tests.test_muse_try_06.Q0641OpenDoomedCapTests tests.test_muse_try_06.Q0639RefusedOrphanTests
 
