@@ -100,3 +100,12 @@ Step 4 (2026-12-15): what the other helper for a repeat does not cover
 - The rotated try gets the same prompt as the goal's builder would. Step 2, which tells the next try why the last one failed, is on another branch.
 - Only a known builder runs a rotated try. Known means an approved goal of the root names it as a builder (its own or a task turn). An agent only agents.yaml lists, such as a judge of the panel or a tester of another goal, never builds a fix try; a judge that built one would later judge its own work. With an unreadable source nothing rotates. The judges come from the logbook role entries of the goal.
 - No real helper ran. Fake child doubles stood in for the builders.
+
+Repair (2026-12-15): what the kept first plan does not cover
+
+- A false elsewhere fault still spends a second run. The clash tests failed on the name `one_line` (task words "one line" matched `umwayi/agents.py`), not on a missing file. The first plan now stands, but the second run still starts when the budget covers it.
+- A missing file outside `docs-parts/` and outside the tests still faults. A new code file under another folder, or a typo in any other path, sends the plan back as before.
+- A second run that ends valid still stands even with the same fault. Only an unusable second answer keeps the first plan.
+- A stop of the second run still stops the run. A kill, a signal, a log failure or an owner stop raises through the replan as before; only a worded refusal keeps the first plan.
+- The recorded plan spend now covers both runs. `plan_spent_uu` holds the first and the second run together, where step 5 held the second run alone.
+- No real helper ran to prove the repair. Fake guides stood in for both runs, and the short budget test uses a plan budget of 5 UU.

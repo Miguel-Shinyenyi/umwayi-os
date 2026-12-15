@@ -1178,6 +1178,98 @@ class Step5ReplanTests(CmdCase):
         self.assertEqual(self.recorded_files(), [["umwayi/holder.py", "umwayi/notes.md"]])
 
 
+class Step5RepairFaultsTests(unittest.TestCase):
+    """Repair (2026-12-15): a missing file the task makes is no fault. `faults` stays silent for a new docs part
+    or a new test file, any path, not only a Python file outside the tests. A missing doc outside `docs-parts/`
+    is still a fault, as before."""
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for rel, text in (("deploy/shadow.py", "def judge_prompt(number, nonce):\n    return ''\n"),
+                          ("umwayi/panel.py", "CODES = ('ok',)\n"),
+                          ("docs/design.md", "# design\n")):
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+    def test_a_new_docs_part_is_no_fault(self):
+        from umwayi import planfiles as pf
+
+        tasks = [("T-01", "Add one thing.", ["docs-parts/known-limits/G-0001-T-01.md"], ())]
+        self.assertEqual(pf.faults(self.root, tasks), {})
+
+    def test_a_new_test_file_is_no_fault(self):
+        from umwayi import planfiles as pf
+
+        tasks = [("T-01", "Add one thing.", ["tests/test_new_part.py"], ())]
+        self.assertEqual(pf.faults(self.root, tasks), {})
+
+    def test_a_missing_doc_outside_docs_parts_is_still_a_fault(self):
+        from umwayi import planfiles as pf
+
+        tasks = [("T-01", "Add one thing.", ["docs/missing.md"], ())]
+        self.assertIn("T-01", pf.faults(self.root, tasks))
+
+
+class Step5RepairReplanTests(CmdCase):
+    """Repair (2026-12-15): the second planning run can only improve the plan. When it does not end as a valid
+    plan the first valid plan stands, with one plain line; when the plan budget left does not cover a second run,
+    none starts."""
+
+    def plan_script(self, files, context=("umwayi/notes.md",)):
+        return {"steps": [{"result": "UMWAYI-PLAN",
+                            "body": {"tasks": [{"goal": "Do the numbered piece of work number 1 now.",
+                                               "context": list(context),
+                                               "checks": ["Check number 1 of the piece can be answered pass or fail."],
+                                               "size": 40, "files": list(files)}]}}], "spend": 5}
+
+    def faulty(self):
+        return self.plan_script(["docs/missing.md", "umwayi/notes.md"])
+
+    def start(self, scripts, goal="Build the thing the owner asked for, in small safe steps.", plan=20):
+        seen, real = [], gr.planning_prompt
+
+        def spy(*a, **k):
+            seen.append(real(*a, **k))
+            return seen[-1]
+
+        with mock.patch.object(gr, "planning_prompt", spy):
+            code = self.call("start", goal, "claude-guide", plan, scripts=scripts)
+        self.assertEqual(code, 0, self.err)
+        return seen
+
+    def recorded_files(self):
+        import json
+
+        plan = json.loads((gs.goal_dir(self.root, "G-0001") / "plan.json").read_text(encoding="utf-8"))
+        return [t["files"] for t in plan["tasks"]]
+
+    def test_a_second_run_that_is_unclear_keeps_the_first_plan(self):
+        body = self.faulty()["steps"][0]
+        unclear = {"steps": [{"result": "UMWAYI-PLAN", "nonce": "wrong", "body": body["body"]}], "spend": 5}
+        self.start([self.faulty(), unclear])
+        self.assertEqual(self.children.started(), 2)
+        self.assertEqual(self.recorded_files(), [["docs/missing.md", "umwayi/notes.md"]])
+        self.assertTrue(any("second answer was not usable" in line for line in self.out), self.out)
+
+    def test_a_second_run_with_no_answer_keeps_the_first_plan(self):
+        self.start([self.faulty()])
+        self.assertEqual(self.children.started(), 2)
+        self.assertEqual(self.recorded_files(), [["docs/missing.md", "umwayi/notes.md"]])
+        self.assertTrue(any("second answer was not usable" in line for line in self.out), self.out)
+
+    def test_a_short_plan_budget_starts_no_second_run(self):
+        self.start([self.faulty()], plan=5)
+        self.assertEqual(self.children.started(), 1)
+        self.assertEqual(self.recorded_files(), [["docs/missing.md", "umwayi/notes.md"]])
+        self.assertTrue(any("does not cover a second planning run" in line for line in self.out), self.out)
+
+
 MUSE_AGENTS = """  - name: muse-build
     platform: muse
     command: muse

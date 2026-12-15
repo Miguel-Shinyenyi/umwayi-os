@@ -109,6 +109,18 @@ def marked_new(path) -> bool:
             and "/tests/" not in "/" + path)
 
 
+def task_made(path) -> bool:
+    """True when a listed file that is not in the tree is one the task makes new: under `docs-parts/`, or a test
+    file (under `tests/` or named `test_*`). Tasks make limit and status parts and new tests; the plan check
+    (`goalpacket.layout_problem`) already refused a file in no existing folder, so a missing one here is a file to
+    make, not a wrong path. Wider than `marked_new`: any path, not only a Python file outside the tests."""
+    if not (isinstance(path, str) and bool(_PATH.fullmatch(path))) or path.endswith("/"):
+        return False
+    if path.startswith("docs-parts/"):
+        return True
+    return path.split("/", 1)[0] == "tests" or path.rsplit("/", 1)[-1].startswith("test_")
+
+
 def unmarked_missing(root, files) -> list:
     """The files entries of one task that are not in the tree and that the facts do not mark as made: entries the
     facts stay silent about (not a Python file outside the tests) that cannot be read. At most FAULT_MAX_FILES."""
@@ -127,7 +139,8 @@ def unmarked_missing(root, files) -> list:
 def faults(root, tasks, names=None) -> dict:
     """For each task `(id, text, files, context)`: the fixed fault lines that send the plan back to the planner once,
     or nothing. A line for each listed file to change that is not in the tree and nothing marks as new, and the
-    `elsewhere` line of each name of the task that is defined only in a file the task lists nowhere. Reads only."""
+    `elsewhere` line of each name of the task that is defined only in a file the task lists nowhere. A missing file
+    the task makes (`task_made`) is no fault. Reads only."""
     names = index(root) if names is None else names
     out = {}
     for task_id, text, files, context in tasks:
@@ -135,6 +148,8 @@ def faults(root, tasks, names=None) -> dict:
             continue
         lines = []
         for f in unmarked_missing(root, files):
+            if task_made(f):
+                continue  # the task makes it new: a missing docs part or test is no fault
             lines.append(f"{task_id} lists {f} to change, but it is not in the tree and nothing marks it as new: "
                          "correct the path to a file that is there.")
         text = text if isinstance(text, str) else ""

@@ -4456,21 +4456,64 @@ class _PlanRun(_Run):
 
     def replan_for_faults(self, res, nonce, argv, agent, platform, repo, feedback, sizes, places):
         """A valid plan whose tasks name files that are not there, or miss the files that hold what they name, goes
-        back to the planner once, with those facts as fixed lines. The second plan stands as the guide made it, even
-        with the same fault: it goes on to the judges with the facts, as before. Reads only; nothing is recorded."""
-        if not getattr(self, "packets", None):
+        back to the planner once, with those facts as fixed lines. The second run can only improve the plan: when it
+        does not end as a valid plan (unclear, no answer, a refusal, a helper error, a cut off, a budget that does
+        not cover it), the first valid plan stands and goes on to the judges with the facts, as before the replan.
+        The second run is not started when the plan budget left does not cover it. Reads only; nothing is recorded."""
+        first, first_res = getattr(self, "packets", None), res
+        if not first:
             return res, None
         lines = plan_fault_lines(self.worktree, self.packets)
         if not lines:
             return res, None
+        cap, before = self.replan_cap(agent, platform, res.spent_uu)
+        if cap is None:
+            return first_res, None  # the budget left does not cover a second run: the first plan stands
         self.say("The plan names a file that is not in the tree or misses the file that holds what it names. "
                  "Asking the guide once more with what was read.")
-        cap, before = self.step_budget("guide", agent, platform)
         argv = list(argv)
+        argv[argv.index("--cap-uu") + 1] = str(cap)
         argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
         prompt = planning_prompt(self.g["text"], nonce, repo, feedback + lines, sizes, places)
         res = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
-        return res, self.plan_word(res, nonce)
+        kept = {name: getattr(self, name, None) for name in
+                ("refused_context", "refused_protected", "refused_ask", "refused_size")}
+        word = self.plan_word(res, nonce)
+        if word is not None:
+            self.packets = first
+            for name, value in kept.items():
+                if value is None:
+                    try:
+                        delattr(self, name)
+                    except AttributeError:
+                        pass
+                else:
+                    setattr(self, name, value)
+            self.say("The guide's second answer was not usable, so the first valid plan stands.")
+            return dataclasses.replace(first_res, spent_uu=int(first_res.spent_uu or 0) + int(res.spent_uu or 0)), None
+        return dataclasses.replace(res, spent_uu=int(first_res.spent_uu or 0) + int(res.spent_uu or 0)), None
+
+    def replan_cap(self, agent, platform, spent_uu):
+        """(cap, before) for the one replan run, or (None, None) when the plan budget left does not cover it. The cap
+        is counted from what the first planning run spent, never from the whole plan budget twice. Like step 12, a
+        cap `agent run` would refuse starts no helper. Either way one plain line says the first valid plan stands."""
+        plan_left = int(self.g["plan_budget_uu"]) - int(spent_uu or 0)
+        try:
+            u = units.load(self.root, self.env.when())
+        except ConfigError:
+            u = None
+        ledger = budget.read_ledger(self.root)
+        day_left = goalbudget.day_left_uu(ledger, u, agent, platform, self.env.when()) if u is not None else 0
+        cap = goalbudget.cap(plan_left, plan_left, u.limits["per_run"] if u is not None else 0, day_left)
+        if cap < 1:
+            self.say("The plan budget left does not cover a second planning run, so the first valid plan stands.")
+            return None, None
+        reading = _cap_reading(u, platform, cap) if u is not None else None
+        if reading is not None:
+            self.say(f"Goal {self.goal}: the cap of {cap} UU is below the {units.uu(reading.micros)} UU that umwayi "
+                     f"counts for one {platform} run, so no second planning run starts. The plan budget is short.")
+            return None, None
+        return cap, goalbudget.run_ids(budget.read_ledger(self.root))
 
     def drop_plan_worktree(self):
         """The undo of our own step: the plan worktree goes when it is clean at BASE (goalgit.remove_unused, never
