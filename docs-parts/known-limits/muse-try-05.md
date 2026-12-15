@@ -1,6 +1,6 @@
 section: Goal loop
 title: What the own cause of a failed fix try does not cover
-number: 445
+number: 446
 
 - The next try is not told why the last one failed. The cause is only recorded and printed. The prompt of the next fix try is unchanged (steps 2 and 3 of this try are not built; step 4 is below).
 - Only the first out-of-scope path is recorded. A diff that breaks the fix scope in several places names one path.
