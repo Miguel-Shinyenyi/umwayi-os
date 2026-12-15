@@ -22,11 +22,13 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-15 | 436 | review page prints queue first ids in open order read only | tests.test_deploy_review |
+| 2026-12-15 | 435 | prove a stale repair lock does not block the next repair | python3 -B -m unittest tests.test_repair_lock_stale |
+| 2026-12-15 | 434 | The review queue design guide now says how an operator clears a stuck repair lock | `tests/test_docs.py` class `RepairLockGuideTests` (4 tests, all fail without the new guide section). |
+| 2026-12-15 | 433 | The driver tries a failed pull request read once more on a later slice and never a third time | python3 -m unittest tests.test_deploy_storyclip |
 | 2026-12-15 | 432 | Count each fail open start of the repair first gate in the trouble log | python3 -m unittest tests.test_loop_repair_first |
 | 2026-12-15 | 431 | New tests show a pull request head that moves inside the veto window is not merged on the old vote. | python3 -B -m unittest tests.test_q0272_veto_head, 5 tests, OK |
 | 2026-12-15 | see the pull request | Say which video parameters the storyclip audit measures in modal deploy docs | |
-| 2026-12-15 | see the pull request | review page prints queue first ids in open order read only | tests.test_deploy_review |
-| 2026-12-15 | see the pull request | The driver tries a failed pull request read once more and never a third time | python3 -m unittest tests.test_deploy_storyclip |
 | 2026-12-14 | 430 | the merge fix try resolves generated files and limit numbers by code and gives the builder only what is left, a try whose run came back with no builder is tried once more, and a clean leftover worktree of the same task is made again for a fix try | `tests/test_muse_try_04.py` (23). |
 | 2026-12-14 | 429 | A plan refused for context size now names the task, the context total in KB and the limit in KB | tests.goal.test_plan_context_refusal, test_packet and test_planted_words, 59 tests pass |
 | 2026-12-14 | 428 | task branches are merged with the root's own copy of the merge tool, a task in review that conflicts with main gets one fix try before the owner is asked, and a pull request body counts each check once | `tests/test_muse_try_03.py` (5). |
