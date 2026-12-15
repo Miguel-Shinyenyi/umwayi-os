@@ -138,5 +138,86 @@ class GoalTests(goalsupport.GoalCase):
         self.assertIn("NOT whole", "\n".join(said))
 
 
+class QueueFirstLineTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.ids = [taskqueue.add(self.root, "task", f"task {n}", "", DAY).id for n in range(1, 5)]
+
+    def page_lines(self):
+        said = []
+        code = review.main([str(self.root), "--day", DAY], out=said.append)
+        return code, said
+
+    def queue_first_lines(self, said):
+        return [line for line in said if line.startswith("Queue first:")]
+
+    def test_the_page_has_one_line_with_put_first_ids_in_open_tasks_order(self):
+        taskqueue.put_first(self.root, self.ids[2], DAY)
+        taskqueue.put_first(self.root, self.ids[3], DAY)
+        expected = [r.id for r in taskqueue.open_tasks(self.root)]
+        wanted = set(taskqueue.first_ids(self.root))
+        expected = [i for i in expected if i in wanted]
+        self.assertEqual(expected, [self.ids[3], self.ids[2]])
+        code, said = self.page_lines()
+        self.assertEqual(code, 0)
+        found = self.queue_first_lines(said)
+        self.assertEqual(len(found), 1, said)
+        self.assertEqual(found[0], "Queue first: " + ", ".join(expected))
+        for row_id in expected:
+            self.assertIn(row_id, found[0])
+
+    def test_a_put_first_row_that_is_closed_is_not_named(self):
+        taskqueue.put_first(self.root, self.ids[1], DAY)
+        taskqueue.close(self.root, self.ids[1], DAY)
+        code, said = self.page_lines()
+        self.assertEqual(code, 0)
+        found = self.queue_first_lines(said)
+        self.assertEqual(len(found), 1, said)
+        self.assertEqual(found[0], "Queue first: none")
+        self.assertNotIn(self.ids[1], found[0])
+
+    def test_the_line_says_none_when_no_row_is_put_first(self):
+        code, said = self.page_lines()
+        self.assertEqual(code, 0)
+        found = self.queue_first_lines(said)
+        self.assertEqual(len(found), 1, said)
+        self.assertEqual(found[0], "Queue first: none")
+
+    def test_the_line_says_none_when_the_first_file_is_missing_or_unreadable(self):
+        taskqueue.put_first(self.root, self.ids[0], DAY)
+        first_path = self.root / taskqueue.FIRST_FILE
+        self.assertTrue(first_path.exists())
+        first_path.unlink()
+        code, said = self.page_lines()
+        self.assertEqual(found_line(said), "Queue first: none")
+        self.assertEqual(code, 0)
+        first_path.parent.mkdir(parents=True, exist_ok=True)
+        for bad in ("not json", '{"a": 1}', '["x", 7, "Q-00"]'):
+            first_path.write_text(bad, encoding="utf-8")
+            code, said = self.page_lines()
+            self.assertEqual(code, 0, bad)
+            self.assertEqual(found_line(said), "Queue first: none", bad)
+
+    def test_the_page_exits_0_and_writes_no_file_when_rows_are_put_first(self):
+        taskqueue.put_first(self.root, self.ids[2], DAY)
+        taskqueue.put_first(self.root, self.ids[0], DAY)
+        before = tree(self.root)
+        said = []
+        self.assertEqual(review.main([str(self.root), "--day", DAY], out=said.append), 0)
+        self.assertEqual(tree(self.root), before)
+        self.assertEqual(len(self.queue_first_lines(said)), 1)
+
+    def test_the_docstring_names_the_queue_first_order(self):
+        self.assertIn("queue first order", (review.__doc__ or "").lower())
+
+
+def found_line(said):
+    found = [line for line in said if line.startswith("Queue first:")]
+    assert len(found) == 1, said
+    return found[0]
+
+
 if __name__ == "__main__":
     unittest.main()

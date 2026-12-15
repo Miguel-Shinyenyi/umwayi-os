@@ -5,7 +5,7 @@
 It prints, from the root's own records and nothing else: the logbook chain check, the tasks by state (and why each
 stopped, failed or waiting task is so, as its fixed reason word), the open pull requests umwayi recorded, the UU spent on
 the day against the cap, one Muse credits line (the age of the reading on that day, whether the weekly notice is due, and
-the day the credits ended), the usage limit pauses seen, and what waits for the owner. Ids, counts, dates and fixed words
+the day the credits ended), the usage limit pauses seen, the queue first order, and what waits for the owner. Ids, counts, dates and fixed words
 only: no helper output, no other file content, no secret. It writes nothing and starts nothing.
 
 Exit codes: 0 the page was printed and the chain is whole; 2 the logbook does not pass its check (the page still says
@@ -20,7 +20,7 @@ from datetime import date
 from pathlib import Path
 
 from deploy import rootstate
-from umwayi import credits, goalstate as gs, logbook, muse, usagepause
+from umwayi import credits, goalstate as gs, logbook, muse, taskqueue, usagepause
 from umwayi.errors import UmwayiError
 
 ORDER = ("merged", "in review", "running", "queued", "needs owner", "failed", "stopped")
@@ -100,6 +100,23 @@ def ended_words(root) -> str:
     return "no day of ended credits is recorded"
 
 
+def queue_first_ids(root) -> list | None:
+    """Ids of the open task rows the owner put first, in the order `taskqueue.open_tasks` takes them.
+
+    None when the queue cannot be read; [] when no row is put first or the queue first file is missing
+    or unreadable. Read only: it writes nothing."""
+    try:
+        ordered = taskqueue.open_tasks(root)
+    except (UmwayiError, OSError):
+        return None
+    try:
+        first = taskqueue.first_ids(root)
+    except (UmwayiError, OSError):
+        first = []
+    wanted = set(first or [])
+    return [r.id for r in ordered if r.id in wanted]
+
+
 def page(root, day: str, cap_uu: int | None = None) -> tuple:
     """(lines, chain is whole)."""
     root = Path(root)
@@ -129,6 +146,13 @@ def page(root, day: str, cap_uu: int | None = None) -> tuple:
     un = unmatched(root, day)
     lines.append("Check and run entries on the day that name no run: "
                  + ("not known" if un is None else f"{un[0]} of {un[1]}"))
+    first_ids = queue_first_ids(root)
+    if first_ids is None:
+        lines.append("Queue first: the queue cannot be read")
+    elif first_ids:
+        lines.append(f"Queue first: {', '.join(first_ids)}")
+    else:
+        lines.append("Queue first: none")
     waiting = []
     if s.kill:
         waiting.append("the kill switch is on")
