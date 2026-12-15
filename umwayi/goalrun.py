@@ -801,6 +801,7 @@ REFUSAL_HINTS = {
     RULED: "a task listed a file in a folder that the owner's rules refuse every builder to write (the tools folder is one): leave that file out, or plan the work without it",
     "goal": "a task goal was not one sentence of the allowed length",
     "checks": "a check was not one sentence of the allowed length, or a task had none or too many",
+    gp.UNRUNNABLE: "a check could only be answered by the task's own live run, such as the task reaching review: write a check that a test can answer",
     "size": "a task size was outside 15 to 90 minutes",
     "total": "the tasks were too many minutes in all",
     "count": "the plan did not have 1 to 8 tasks",
@@ -998,6 +999,8 @@ def _planning_text(goal_text, nonce, more=""):
         "counts as a second sentence, so never put a quoted sentence that ends in a full stop inside a goal or a check. "
         f"A plan with a goal or a check longer than {gp.TEXT_MAX} characters, shorter than {gp.TEXT_MIN} characters, or "
         "with two sentences, is refused.\n"
+        "A check that only the task's own live run could answer, such as the task reaches review or the task is merged, "
+        "is refused: write a check that a test can answer.\n"
         "umwayi adds two files to every task by right: docs-parts/status-log/G-NNNN-T-NN.md and "
         "docs-parts/known-limits/G-NNNN-T-NN.md, with the goal and task numbers filled in. Do not list them in the "
         "files. Never name them in a check that says no other file changed or that only some files changed.\n"
