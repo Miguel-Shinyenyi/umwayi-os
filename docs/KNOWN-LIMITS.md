@@ -2508,10 +2508,11 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 - The task's cost of the day and its fix tries are not changed.
 - None of this ran with a real helper.
 
-### 444. The repair lock has no timeout
+### 445. The repair lock has no timeout
 
 - A umwayi process that hangs while it holds `goal.repair.lock` holds it until someone stops it. The steps are in `docs/review-queue-design.md`, under "Clearing a stale repair lock".
-- Those steps come from reading the code. No one has run them against a hung repair, and no test covers them.
+- `RepairLockGuideTests` in `tests/test_docs.py` runs the `lsof` and `kill` steps against a process that holds the lock and only sleeps. No one has run them against a real hung repair, and Ctrl-C is not tried.
+- Those tests need `lsof` on the machine that runs them.
 
 ## Cloud runs (G-0170), found while building the Modal test app
 
@@ -3229,3 +3230,10 @@ This try fixed three faults seen live on 2026-12-14, and `tests/test_muse_try_04
 - Q-0544, G-0194 T-02: a failed task whose clean worktree was still there got no fix try (`worktree_leftover`). When the leftover is the registered worktree of the same task on its branch with no uncommitted change, the try removes it and makes it again, as for a missing worktree. Anything else is refused as before.
 
 Not covered: a merge fix try whose code resolution leaves a generated file the regenerate commands cannot rebuild still ends as a check failure, and the branch stays at its head. The loop retries a builder-less head only once.
+
+## Story video
+
+### 444. A read that failed before this change stays passed over
+
+- A work folder left behind by the older code for a failed read carries no `read-failed` marker, so the driver treats it as final and never tries it again.
+- Only fresh failed reads, marked from this change on, get the one more try.
