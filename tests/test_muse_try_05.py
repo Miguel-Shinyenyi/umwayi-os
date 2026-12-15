@@ -23,6 +23,7 @@ from tests import test_panelstep as ps_t
 
 from tests.goal import cmdsupport as cs
 from tests.goal import runsupport as rs
+from tests.goal import test_goal_loop_all as loop_all
 from tests.goal import test_goal_loop_repair as repair
 from tests.goal.test_blocked import DELETE, RULES, SHELL
 from tests.goal.test_fix_try_runner import fix_builder
@@ -189,6 +190,150 @@ class Step1PublishTests(Publish):
         self.assertEqual(code, 2)
         datas = [e["data"] for e in self.events(goal) if e["kind"] == gf.FIX_TRY_KIND]
         self.assertEqual(datas, [{"try_n": 1, "result": "failed", "cause": "check_failed"}])
+
+
+class Step10ResumeTests(RunCmdCase):
+    """Step 10 (2026-12-14, G-0210 T-02, G-0191 T-03): a task answered yes after its fix tries ran out goes on
+    from its own branch (no builder runs), instead of stopping as leftover. A dirty tree, another branch, or tries
+    left still asks as before."""
+
+    def capped_answered(self):
+        """A failed task, three failed fix tries, the cap, the owner's yes: queued (answered) with work on its branch."""
+        goal = self.failed_task()
+        for n in (1, 2):
+            out = self.failing_try(goal, n)
+            self.assertEqual((out.state, out.word), ("failed", "check_failed"), self.warned)
+        out = self.failing_try(goal, 3)
+        self.assertEqual((out.state, out.reason), ("needs owner", gf.CAP_CAUSE), self.warned)
+        self.assertEqual(self.answer(goal, "yes"), 0)
+        t = self.record(goal)
+        self.assertEqual((t["state"], t["reason"]), ("queued", "answered"))
+        self.assertTrue(gf.holds_work(t), "the record keeps the branch and its tip")
+        return goal
+
+    def start(self, goal, scripts):
+        self.make_env(scripts)
+        self.said, self.warned = [], []
+        return gl.run(self.ctx(), goal)
+
+    def answer(self, goal, word):
+        import dataclasses
+        self.make_env([])
+        self.said = []
+        return gl.answer(dataclasses.replace(self.ctx(), tty=lambda: True), goal, T1, word)
+
+    def test_the_point_names_base_tip_and_worktree(self):
+        goal = self.capped_answered()
+        point = gr.answered_cap_point(self.root, goal, T1)
+        self.assertIsNotNone(point)
+        base, tip, path = point
+        t = self.record(goal)
+        self.assertEqual((base, tip), (t["base"], t["tip"]))
+        self.assertEqual(path, gg.worktree_path(gg.real_root(self.root), goal, T1))
+
+    def test_the_task_goes_on_from_its_branch_with_no_builder(self):
+        goal = self.capped_answered()
+        tries_before = self.tries(goal)
+        code = self.start(goal, [{"steps": rs.tester_steps(), "spend": 1},
+                             {"steps": rs.check_steps(), "spend": 1}])
+        self.assertEqual(code, 0, self.warned)
+        self.assertEqual(self.task_state(goal), ("in review", "checked"), self.warned)
+        self.assertEqual(self.builders_started(), 0, "no builder runs: the work on the branch is kept")
+        self.assertEqual(self.tries(goal), tries_before, "no fix try is counted")
+
+    def test_failing_checks_fail_again_not_as_leftover(self):
+        goal = self.capped_answered()
+        code = self.start(goal, [{"steps": rs.tester_steps(("fail",)), "spend": 1}])
+        self.assertEqual(code, 2, self.warned)
+        self.assertEqual(self.task_state(goal), ("failed", "tests"), self.warned)
+
+    def test_a_dirty_tree_still_asks(self):
+        goal = self.capped_answered()
+        path = Path(gg.worktree_path(gg.real_root(self.root), goal, T1))
+        (path / "dirty.txt").write_text("uncommitted\n", encoding="utf-8")
+        self.assertIsNone(gr.answered_cap_point(self.root, goal, T1))
+        self.assertEqual(self.start(goal, []), 3, self.warned)
+        self.assertEqual(self.task_state(goal), ("needs owner", "leftover"), self.warned)
+
+    def test_another_branch_still_asks(self):
+        goal = self.capped_answered()
+        path = Path(gg.worktree_path(gg.real_root(self.root), goal, T1))
+        rs.git(path, "checkout", "-q", "-b", "umwayi/other")
+        self.assertIsNone(gr.answered_cap_point(self.root, goal, T1))
+        self.assertEqual(self.start(goal, []), 3, self.warned)
+        self.assertEqual(self.task_state(goal), ("needs owner", "leftover"), self.warned)
+
+    def test_tries_left_still_stop_as_leftover(self):
+        goal = self.approved(n=1)
+        self.make_env([{"steps": rs.builder_steps(goal, T1), "spend": 2},
+                       {"steps": rs.tester_steps(("unclear",)), "spend": 1}])
+        self.said, self.warned = [], []
+        out = gr.run_task(self.env, goal, T1)
+        self.assertEqual((out.state, out.reason), ("needs owner", "unclear"))
+        self.assertEqual(self.answer(goal, "yes"), 0)
+        self.assertIsNone(gr.answered_cap_point(self.root, goal, T1), "tries are left")
+        self.assertEqual(self.start(goal, []), 3, self.warned)
+        self.assertEqual(self.task_state(goal), ("needs owner", "leftover"), self.warned)
+
+    def test_answer_yes_after_the_cap_says_go_on_not_rerun(self):
+        goal = self.capped_answered()
+        text = "\n".join(self.said)
+        self.assertIn("go on from the kept commit", text)
+        self.assertNotIn("starts the task over", text)
+        self.assertNotIn("leftover", text)
+
+    def test_the_capped_task_holds_no_goal_back(self):
+        goal = self.capped_answered()
+        self.assertEqual(goalloop._holder_goals(self.ctx()), set())
+
+
+class Step10NamingTests(cs.CmdCase):
+    """Step 10: a pass that starts nothing names each queued task and what it waits for, once per task and state."""
+
+    def test_busy_tasks_are_named_once_while_nothing_starts(self):
+        goal = self.g_approved(tasks=2)
+        with gs.task_lock(self.root, goal, "T-01"), gs.task_lock(self.root, goal, "T-02"):
+            code = goalloop.run_loop(self.ctx([]), goal, 1, 2, lambda s: None)
+        self.assertEqual(code, 0, self.err)
+        self.assertEqual(sum("no task can start now" in line for line in self.out), 1, self.out)
+        for task in ("T-01", "T-02"):
+            named = [line for line in self.out
+                     if f"goal {goal} task {task} is queued" in line and "another run holds it" in line]
+            self.assertEqual(len(named), 1, self.out)
+
+    def test_a_held_task_is_named_with_its_fix_try(self):
+        goal = self.g_approved()
+        self.call("run", goal, scripts=[{"steps": rs.builder_steps(goal, T1), "spend": 2},
+                                        {"steps": rs.tester_steps(("unclear",)), "spend": 1}])
+        self.assertEqual(self.task_state(goal), ("needs owner", "unclear"), self.out + self.err)
+        self.assertEqual(self.call("answer", goal, T1, "yes"), 0, self.out + self.err)
+        ctx = self.ctx([])
+        self.assertEqual(goalloop._holder_goals(ctx), {goal})
+        self.assertEqual(goalloop._queued_waits(ctx, {goal}, set(), set()),
+                         [f"goal {goal} task T-01 is queued (answered) and waits: "
+                          "its fix try on its own branch comes first."])
+class Step10RepairWaitTests(loop_all.AllCase):
+    """Repair (2026-12-15): the two-waiting line already says why, so no queued wait line is added there.
+
+    The extra `_queued_waits` call made `held_lines` two lines and broke
+    `tests.goal.test_loop_one_waiting`. The merge-wait branch still names waits.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.open_prs = [7]
+
+    def test_two_waiting_tasks_say_one_line_and_name_no_queued_wait(self):
+        goal = self.g_ready(3)
+        self.to_review(goal, "T-01")
+        self.to_review(goal, "T-02")
+        self.assertEqual(self.loop(goal, passes=1), 0, self.err)
+        self.assertEqual(self.started, [])
+        held = [line for line in self.out if "wait to be published" in line]
+        self.assertEqual(held, [
+            f"Loop: 2 finished tasks wait to be published (goal {goal} task T-01, goal {goal} task T-02). "
+            "No new task starts while two or more wait."])
+        self.assertEqual([line for line in self.out if "is queued" in line], [])
 
 
 class Step8RepairBuilderTests(unittest.TestCase):

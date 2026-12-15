@@ -1435,8 +1435,6 @@ def _pass_steps(ctx, goal, st):
         st.idle = not worked
         st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task starts while two "
                      "or more wait.")
-        for line in _queued_waits(ctx, held, halted, full):
-            st.note(ctx, line)
         _keep_ready(ctx, goal, st)
         return None
     if pick is None:

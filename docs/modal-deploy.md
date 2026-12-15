@@ -58,6 +58,8 @@ The aim: umwayi-os runs away from the laptop, several independent projects side 
 - **A clean leftover worktree is remade for the fix try (Q-0544, G-0194 T-02, 2026-12-14).** A failed task whose worktree was still registered, on its branch and with no uncommitted change got no fix try (`worktree_leftover`), and the goal halted. The try now removes that worktree and makes it again, as for a missing one. A dirty tree, a tree on another branch and a removal git refuses are still refused as before.
 - **A pass that starts nothing names what each queued task waits for (2026-12-14, G-0210 T-02, G-0191 T-03, muse try 5 step 10).** The loop printed `Loop: no task can start now. Waiting for a merge.` for hours while two answered tasks with work on their branches could not start, and named neither. Such a pass now names each queued task and what it waits for (the holder's fix try, the owner, a busy task lock, the publish backlog), once per task and state. A branch-holding task whose fix tries ran out also holds its goal back no longer: no fix try can start for it, so the plain start goes on from its branch instead of never being picked. Tests: `tests/test_muse_try_05.py` (`Step10NamingTests`).
 
+Repair (2026-12-15): the pass that waits on two finished tasks keeps its single line. It names no queued wait there because that line already names the tasks and the reason. The merge wait pass still names each queued task. Tests: `tests/test_muse_try_05.py` (`Step10RepairWaitTests`).
+
 **The Linux ideas this copies** (the owner's design reminder, 2026-12-11):
 
 | Linux idea | The part here | What is copied | What is not |
