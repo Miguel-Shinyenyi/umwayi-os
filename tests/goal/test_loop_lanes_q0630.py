@@ -111,6 +111,23 @@ class RestartKeepsPlanLaneTests(Case):
         drains = [line for line in self.out if "Loop: asked to end after the work in hand" in line]
         self.assertEqual(len(drains), 1, self.out)
 
+    def test_restartable_build_exit_after_warmup_keeps_plan_lane(self):
+        self.modes("restart", "drain", "exit 0")
+        d = self.lanes(slice_s=400)
+        d.spawn = self.spawn_in_order
+        with mock.patch.object(driver, "PLAN_END_AFTER_S", 0):
+            r = d.run()
+        self.assertEqual(r.exit, 0, self.out)
+        self.assertEqual(r.restarts, 1, self.out)
+        self.assertEqual(len(self.spawned), 3, self.out)
+        self.assertEqual(self.lane_words(), ["build", "plan", "build"], self.out)
+        text = "\n".join(self.out)
+        self.assertIn("main moved. The loop is started again", text)
+        self.assertLess(text.index("main moved. The loop is started again"),
+                        text.index("every build loop ended"), text)
+        drains = [line for line in self.out if "Loop: asked to end after the work in hand" in line]
+        self.assertEqual(len(drains), 1, self.out)
+
     def test_all_build_loops_ended_still_asks_plan_lane_to_end(self):
         self.modes("exit 0", "drain")
         d = self.lanes(slice_s=400)

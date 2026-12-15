@@ -540,18 +540,6 @@ class Driver:
             while any(k[0].poll() is None for k in kids):
                 self.sleep(1)
                 tick += 1
-                # Every build loop ended: the plan lane is asked to end after the work in hand, and so the slice ends. Not in
-                # its first seconds (a loop that has not started up yet would be ended by the signal, not asked), and
-                # again each second until it has ended.
-                if (lanes and tick >= PLAN_END_AFTER_S and kids[-1][0].poll() is None
-                        and all(k[0].poll() is not None for k in kids[:-1])):
-                    if not plan_asked:
-                        plan_asked = True
-                        self.out(f"Project {self.p.id}: every build loop ended. The plan lane is asked to end after the work in hand.")
-                    try:
-                        kids[-1][0].send_signal(signal.SIGUSR1)
-                    except (ProcessLookupError, PermissionError):
-                        pass
                 if why is None:
                     if self.stop_asked():
                         why = "stop_flag"
@@ -602,6 +590,20 @@ class Driver:
                         self.out(f"Project {self.p.id}: main moved. The loop is started again ({len(recent)} of "
                                  f"{MAX_RESTARTS} in the last hour).")
                         kids[i] = self._start(envs[i])
+                # Every build loop ended: the plan lane is asked to end after the work in hand, and so the slice ends.
+                # This runs after the restarts above, so a build loop that only exited to start again after main moved
+                # never ends the plan lane: only genuine completion of every build loop asks it to end. Not in its
+                # first seconds (a loop that has not started up yet would be ended by the signal, not asked), and again
+                # each second until it has ended.
+                if (lanes and tick >= PLAN_END_AFTER_S and kids[-1][0].poll() is None
+                        and all(k[0].poll() is not None for k in kids[:-1])):
+                    if not plan_asked:
+                        plan_asked = True
+                        self.out(f"Project {self.p.id}: every build loop ended. The plan lane is asked to end after the work in hand.")
+                    try:
+                        kids[-1][0].send_signal(signal.SIGUSR1)
+                    except (ProcessLookupError, PermissionError):
+                        pass
         finally:
             for proc, _tail, reader in kids:
                 if proc.poll() is None:
