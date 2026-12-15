@@ -314,6 +314,76 @@ def no_credits(output) -> bool:
     return False
 
 
+NO_CREDITS_WORDS_FILE = ".umwayi/muse-no-credits-words"  # holds the words of the first Muse answer that named the credits
+NO_CREDITS_WORDS_MAX = 600  # characters of the event that are kept
+_WORDS_BEFORE = 200  # of these, at most this many stand before the first fixed phrase
+
+
+def _strings(value):
+    """Every text value inside a decoded JSON value."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (dict, list)):
+        for inner in value.values() if isinstance(value, dict) else value:
+            yield from _strings(inner)
+
+
+def no_credits_words(output) -> str | None:
+    """The words of the first event that makes `no_credits` true, as JSON text of its payload, at most NO_CREDITS_WORDS_MAX
+    characters around the first fixed phrase. None when `no_credits` is false. An event of a run's start or input is never
+    taken, and a text of 8 characters or more from such an event is removed from the words first, so a failure that
+    echoes the prompt does not keep it. When the phrase stood only in such an echo, the event gives no words."""
+    if not no_credits(output):
+        return None
+    events = []
+    for line in output.split("\n"):
+        if not line.startswith("{"):
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(d, dict) and isinstance(d.get("payload_type"), str):
+            events.append(d)
+
+    def given(kind: str) -> bool:
+        return "started" in kind or "input" in kind
+
+    echoed = set()
+    for d in events:
+        if given(d["payload_type"]):
+            echoed.update(json.dumps(s)[1:-1] for s in _strings(d.get("payload")) if len(s) >= 8)
+    for d in events:
+        kind = d["payload_type"]
+        if given(kind) or not ("error" in kind or "failed" in kind or kind == "run.terminal.completed"):
+            continue
+        text = json.dumps(d.get("payload"))
+        for said in sorted(echoed, key=len, reverse=True):  # the longest first, so a part never hides the whole
+            text = text.replace(said, "(removed)")
+        low = text.lower()
+        found = [at for at in (low.find(word) for word in _NO_CREDIT_WORDS) if at >= 0]
+        if found:
+            start = max(0, min(found) - _WORDS_BEFORE)
+            return text[start:start + NO_CREDITS_WORDS_MAX]
+    return None
+
+
+def keep_no_credits_words(root, output) -> bool:
+    """Keep the words of `no_credits_words` in NO_CREDITS_WORDS_FILE, so that a real message can be pinned in a test. Only
+    the first capture is kept: a file, or a link, that is already there is never replaced. False when nothing was
+    written: no words, no state folder, a state folder that is a link, or the file could not be made. Never raises."""
+    try:
+        words = no_credits_words(output)
+        path = Path(root) / NO_CREDITS_WORDS_FILE
+        if words is None or path.parent.is_symlink() or not path.parent.is_dir():
+            return False
+        with open(path, "x", encoding="utf-8") as f:
+            f.write(words + "\n")
+        return True
+    except (OSError, ValueError, RecursionError):
+        return False
+
+
 def mark_no_credits(root, today: str) -> bool:
     """Write down that Muse had no usage credits today. False when it could not be written."""
     try:
