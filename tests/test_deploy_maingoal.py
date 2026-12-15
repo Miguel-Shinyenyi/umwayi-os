@@ -92,7 +92,8 @@ class AnswerTests(Case):
             self.assertIsNone(maingoal.parse(f"{maingoal.TAG} n1 {bad}", "n1"), bad)
 
     def test_what_is_left_becomes_task_rows_once(self):
-        self.write()
+        goal = GOAL.replace("## Context\n\nNotes.\n", "## Context\n\nNotes.\n\n## Current module\n\nSite\n\n## Site\n\nThe site work.\n")
+        self.write(goal)
         run = guide({"there": False, "left": [{"title": "Add the page", "what": "Build index.html. Check: it opens."},
                                               {"title": "A bad | title", "what": "the queue refuses a pipe"}]})
         answer = maingoal.ask(self.root, "g", WHEN, run=run, out=self.out.append)
@@ -109,7 +110,8 @@ class AnswerTests(Case):
         self.assertEqual(self.titles(), [])
 
     def test_there_adds_nothing_and_no_answer_adds_nothing(self):
-        self.write()
+        goal = GOAL.replace("## Context\n\nNotes.\n", "## Context\n\nNotes.\n\n## Current module\n\nSite\n\n## Site\n\nThe site work.\n")
+        self.write(goal)
         self.assertTrue(maingoal.ask(self.root, "g", WHEN, run=guide({"there": True, "left": []}), out=self.out.append).there)
         self.assertIn("we are there", self.out[-1])
         self.assertIsNone(maingoal.ask(self.root, "g", WHEN, run=lambda *a: "no tagged line", out=self.out.append))
@@ -161,10 +163,12 @@ class TalkTests(Case):
         self.assertIsNone(maingoal.agreed([v("yes"), v("yes")]))
 
     def test_the_file_is_written_only_when_the_panel_and_the_owner_agree(self):
+        goal = GOAL.replace("## Context\n\nNotes.\n", "## Context\n\nNotes.\n\n## Current module\n\nSite\n\n## Site\n\nThe site work.\n")
+        self.draft.write_text(goal, encoding="utf-8")
         ok, run = self.go({"a": "yes", "b": "partly", "c": "no"}, ["agree"])
         self.assertTrue(ok)
         text = self.written()
-        self.assertTrue(text.startswith(GOAL.rstrip("\n")))
+        self.assertTrue(text.startswith(goal.rstrip("\n")))
         self.assertIn(maingoal.SAID_HEAD, text)
         self.assertIn("The panel's verdict: partly.", text)
         self.assertIn("- c: no. c thinks no", text)
@@ -173,12 +177,14 @@ class TalkTests(Case):
         self.assertTrue(any("asks you: who is it for?" in line for line in self.out))
 
     def test_a_reply_of_the_owner_is_read_by_the_panel_in_the_next_round_and_the_draft_is_read_again(self):
+        goal = GOAL.replace("## Context\n\nNotes.\n", "## Context\n\nNotes.\n\n## Current module\n\nSite\n\n## Site\n\nThe site work.\n")
+        self.draft.write_text(goal, encoding="utf-8")
         typed = iter(["It is for small shops.", "agree"])
 
         def read_line(_p):
             line = next(typed)
             if line != "agree":
-                self.draft.write_text(GOAL + "\nFor small shops.\n", encoding="utf-8")  # the owner also changes the draft
+                self.draft.write_text(goal + "\nFor small shops.\n", encoding="utf-8")  # the owner also changes the draft
             return line
 
         run = member({"a": ["no", "yes"], "b": ["no", "yes"], "c": ["partly", "yes"]})
@@ -191,6 +197,8 @@ class TalkTests(Case):
         self.assertIn("verdict: yes", self.written())
 
     def test_no_agreement_no_file(self):
+        goal = GOAL.replace("## Context\n\nNotes.\n", "## Context\n\nNotes.\n\n## Current module\n\nSite\n\n## Site\n\nThe site work.\n")
+        self.draft.write_text(goal, encoding="utf-8")
         self.assertEqual(self.go({"a": "no", "b": "no", "c": "yes"}, ["agree"])[0], False)   # the panel says no
         self.assertEqual(self.go({"a": "yes", "b": "yes", "c": None}, ["agree"])[0], False)  # a member is missing
         self.assertEqual(self.go({"a": "yes", "b": "yes", "c": "yes"}, ["stop"])[0], False)  # the owner does not agree
@@ -236,7 +244,8 @@ class DriverTests(Case):
         self.assertFalse(self.driver().ask_main_goal(run=guide({"there": True, "left": []})))
 
     def test_the_guide_is_asked_when_the_queue_runs_low_and_never_the_same_question_twice(self):
-        self.write()
+        goal = GOAL.replace("## Context\n\nNotes.\n", "## Context\n\nNotes.\n\n## Current module\n\nSite\n\n## Site\n\nThe site work.\n")
+        self.write(goal)
         self.a_goal()
         d = self.driver()
         run = guide({"there": False, "left": [{"title": "One", "what": "w"}, {"title": "Two", "what": "w"}]})
@@ -248,17 +257,18 @@ class DriverTests(Case):
         self.assertTrue(d.ask_main_goal(run=run))   # the queue ran dry: asked again; the guide names nothing new
         self.assertEqual(self.titles(), [])
         self.assertFalse(d.ask_main_goal(run=run))  # nothing changed since: the same question is not asked twice
-        self.write(GOAL + "\nThe owner adds: it also needs a second page.\n")
+        self.write(goal + "\nThe owner adds: it also needs a second page.\n")
         self.assertTrue(d.ask_main_goal(run=run))   # the main goal grew: asked again
         self.assertEqual(len(run.prompts), 3)
 
     def test_at_most_a_few_questions_a_day_and_a_file_out_of_shape_is_said(self):
-        self.write()
+        goal = GOAL.replace("## Context\n\nNotes.\n", "## Context\n\nNotes.\n\n## Current module\n\nSite\n\n## Site\n\nThe site work.\n")
+        self.write(goal)
         self.a_goal()
         d = self.driver()
         run = guide({"there": True, "left": []})
         for n in range(maingoal.MAX_ASKS_A_DAY + 2):
-            self.write(GOAL + f"\nline {n}\n")
+            self.write(goal + f"\nline {n}\n")
             d.ask_main_goal(run=run)
         self.assertEqual(len(run.prompts), maingoal.MAX_ASKS_A_DAY)
         self.write("no shape")

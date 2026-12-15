@@ -30,6 +30,12 @@ changes no file but `queue.md` and the logbook. Every row it adds still needs a 
 gate of a task. `main-goal.md` itself is the owner's: a plan or a pull request that changes it goes to the owner
 (`umwayi/panel.py`, the never list). Cooperative: nothing here stops a helper; the gates of a task do.
 
+The current module (Muse try 7, step 4). The file names one current module under `## Current module`, and each
+module of the file is a second level or deeper heading. `current_module` reads the name, or raises ModuleError
+with `none` or `unknown`. `ask` and the talk refuse before any helper runs when the module is bad, and `ask`
+drops rows of other modules, counted in one line. `module_root` says whether a tree record's root title is the
+current module (`same`, `other`, `empty`).
+
 Exit codes: 0 done, 2 the file is missing or not in shape or the guide gave no answer, 64 usage. Standard library only.
 """
 from __future__ import annotations
@@ -64,6 +70,25 @@ _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 
 class MainGoalError(Exception):
     """main-goal.md is missing or not in shape. One fixed line, never the file's text."""
+
+
+MODULE_LINES = {
+    "none": "refused: the main goal names no current module",
+    "unknown": "refused: the current module is not a module of the main goal",
+}
+_MODULE_RESERVED = ("where this ends", "context", "what the panel said", "current module")
+
+
+class ModuleError(MainGoalError):
+    """The current module of main-goal.md: missing or not a module of the file. One fixed word."""
+
+    def __init__(self, word):
+        super().__init__(MODULE_LINES[word])
+        self.word = word
+
+
+def _refuse_module(word):
+    raise ModuleError(word)
 
 
 @dataclass(frozen=True)
@@ -160,6 +185,79 @@ def key(root) -> str | None:
     return hashlib.sha256(json.dumps([text, open_t, closed_t]).encode("utf-8")).hexdigest()[:16]
 
 
+def modules(text) -> list:
+    """The modules of the file: each second level or deeper heading that is not one of the fixed parts
+    (`Where this ends`, `Context`, `What the panel said`, `Current module`), in file order."""
+    out = []
+    for line in (text or "").splitlines():
+        m = re.match(r"\s*(#{2,6})\s+(.*?)\s*$", line)
+        if m and m.group(2).strip() and m.group(2).strip().lower() not in _MODULE_RESERVED:
+            out.append(m.group(2).strip())
+    return out
+
+
+def _current_name(text):
+    """The raw name on the first line that is not empty under `## Current module`, or None."""
+    lines = (text or "").splitlines()
+    for i, line in enumerate(lines):
+        if re.match(r"\s*#{1,6}\s*current\s+module\s*$", line, re.IGNORECASE) is None:
+            continue
+        for later in lines[i + 1:]:
+            if re.match(r"\s*#{1,6}(\s|$)", later):
+                return None
+            name = later.strip().strip("`\"'")
+            if name:
+                return name
+        return None
+    return None
+
+
+def current_module(text) -> str:
+    """The current module the file names under `## Current module`. Raises ModuleError with the word `none`
+    when the line is missing or empty, or `unknown` when the name is not a heading of a module in the file.
+    One fixed line each, never a path."""
+    name = _current_name(text)
+    if not name:
+        _refuse_module("none")
+    if name.lower() not in {m.lower() for m in modules(text)}:
+        _refuse_module("unknown")
+    return name
+
+
+def _module_mark(module) -> str:
+    """How a row title marks the module: the first word of the module name and a colon."""
+    return f"{module.split()[0]}:"
+
+
+def _row_of_module(title, what, module) -> bool:
+    """True when the named row is of the module: its title starts with the first word of the module name
+    and a colon, or the whole module name sits in its title or text, without regard to case."""
+    lowered = module.lower()
+    if (title or "").lower().startswith(_module_mark(module).lower()):
+        return True
+    return lowered in f"{title or ''}\n{what or ''}".lower()
+
+
+def module_root(tree_record, text) -> str:
+    """Whether the tree record's root node title is the file's current module: `same`, `other` or `empty`
+    (empty when the file names no current module). Pure: it reads no file and writes none."""
+    name = _current_name(text)
+    if not name:
+        return "empty"
+    title = None
+    try:
+        nodes = tree_record.get("nodes") if isinstance(tree_record, dict) else None
+        for item in nodes or []:
+            if isinstance(item, dict) and item.get("parent") is None:
+                title = item.get("title")
+                break
+    except Exception:  # noqa: BLE001  a record out of shape is simply not the current module
+        title = None
+    if isinstance(title, str) and title.strip().lower() == name.strip().lower():
+        return "same"
+    return "other"
+
+
 def plannable(root) -> int:
     """How many open task rows `goal next` could plan from: the rows that do not ask the owner to decide."""
     from umwayi import taskqueue
@@ -171,11 +269,15 @@ def plannable(root) -> int:
 def ask(root, guide: str, when: str, run=None, out=print, nonce=lambda: secrets.token_hex(8)) -> Answer | None:
     """Ask the guide once and add what is left as task rows. Returns the answer, or None when there was none. A row
     whose title is already in the queue, open or closed, is not added again; a title or text the queue refuses is
-    passed over. One logbook entry says what was asked and what came of it."""
+    passed over. The current module is read first: a missing one or one that is not a module of the file raises
+    ModuleError before the guide runs. A row of another module is dropped and counted in one line. One logbook
+    entry says what was asked and what came of it."""
     from deploy import shadow
     from umwayi import logbook, taskqueue
     from umwayi.errors import UmwayiError
     text = read(root)
+    module = current_module(text)  # refused here, before the guide runs, so a bad module spends nothing
+    others = [m for m in modules(text) if m.lower() != module.lower()]
     open_t, closed_t = _titles(root)
     n = nonce()
     answer = parse((run or shadow._agent_run)(str(root), guide, prompt(text, open_t, closed_t, n)), n)
@@ -183,7 +285,12 @@ def ask(root, guide: str, when: str, run=None, out=print, nonce=lambda: secrets.
         out(f"Main goal: the guide {guide} gave no answer that could be read. Nothing was added.")
         return None
     known, added = set(open_t) | set(closed_t), []
+    dropped = 0
     for title, what in answer.left:
+        if any(_row_of_module(title, what, other) for other in others) \
+                and not _row_of_module(title, what, module):
+            dropped += 1  # a row of another module: dropped, never added, never changed
+            continue
         title = (ROW_PREFIX + title)[:taskqueue.MAX_TITLE]
         if title in known:
             continue
@@ -206,6 +313,8 @@ def ask(root, guide: str, when: str, run=None, out=print, nonce=lambda: secrets.
         out(f"Main goal: the guide {guide} says we are there. Read {FILE}: add what comes next, or the work ends here.")
     else:
         out(f"Main goal: not there yet. {len(added)} task row(s) added ({', '.join(added) or 'none new'}).")
+    if dropped:
+        out(f"Main goal: {dropped} named row(s) outside the current module were dropped.")
     return answer
 
 
@@ -295,7 +404,9 @@ def with_verdict(text: str, names, views, verdict: str, when: str) -> str:
 def talk(root, draft, names, when: str, run=None, read_line=input, out=print, tty=None,
          nonce=lambda: secrets.token_hex(8)) -> bool:
     """The talk between the owner and the panel about a draft (see the module text). True when main-goal.md was written.
-    It needs a person at a terminal: the owner's `agree` is the owner's own word, never a file's or a helper's."""
+    It needs a person at a terminal: the owner's `agree` is the owner's own word, never a file's or a helper's.
+    The draft's current module is read each round: a missing one or one that is not a module of the draft raises
+    ModuleError before the members read."""
     from deploy import shadow
     from umwayi import logbook
     from umwayi.fsutil import atomic_write
@@ -305,6 +416,7 @@ def talk(root, draft, names, when: str, run=None, read_line=input, out=print, tt
     draft, said = Path(draft), []
     for round_n in range(1, MAX_ROUNDS + 1):
         text = _draft(draft)  # read again each round: the owner may have changed it
+        current_module(text)  # refused here, before the members read, so a bad module spends nothing
         out(f"Round {round_n} of at most {MAX_ROUNDS}: the three panel members read the draft.")
         views = []
         for name in names:
