@@ -1678,6 +1678,10 @@ class RoleResult:
     unchecked: int = 0  # W78 step 8 (W41 C2): tool calls the platform reported and no hook checked, as the agent's own entry counts them
 
 
+# Muse try 6, step 2 (Q-0553): a task the owner stopped, or a task in needs owner for any reason, still holds every
+# later task of its goal. A task the system stopped or gave up on ((state, reason) below, or a failed task with no fix
+# try left) holds a later queued task only when they share a plan file. Anything unreadable holds, as before.
+SYSTEM_PAST_STATES = (("stopped", "signal"), ("stopped", "supervisor"), ("failed", "budget"))
 STACK_STATES = ("merged", "in review")  # G-0037: an earlier task in one of these lets a queued task start
 
 
@@ -1693,20 +1697,104 @@ def _again_if_unlisted(make):
     return make()
 
 
+def _read_task(root, goal, task):
+    """gs.read_task, or None when the task file cannot be read. Q-0553: an unreadable task holds the tasks behind it;
+    the loop says so once, instead of ending on the record."""
+    try:
+        return gs.read_task(root, goal, task)
+    except (UmwayiError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def plan_files(root, goal, task):
+    """The plan files of a task (its packet's `files`), or None when the task or its packet cannot be read."""
+    t = _read_task(root, goal, task)
+    if t is None:
+        return None
+    try:
+        return set(gp.packet_from_dict(t["packet"]).files)
+    except (UmwayiError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def system_given_up(root, goal, t):
+    """True when a terminal task was stopped or given up by the system, never by the owner: a stopped task the system
+    stopped, or a failed task for budget or with no fix try left. A task in needs owner, for any reason, is False:
+    it holds the later tasks of its goal. Anything else, and anything unreadable, is False."""
+    state, reason = t["state"], t["reason"]
+    if (state, reason) in SYSTEM_PAST_STATES:
+        return True
+    if state == "failed":
+        try:
+            events = goallog.read(fsutil.read_regular(gs.events_path(root, goal, t["id"]),
+                                                      goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
+        except (UmwayiError, OSError, ValueError):
+            return False
+        try:
+            return gf.failed_tries(events) >= gf.MAX_TRIES
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return False
+    return False
+
+
+def start_past(root, goal, task):
+    """Muse try 6, step 2 (Q-0553): may queued `task` start past the earlier terminal tasks of its goal? (True, the ids
+    it starts past) when every earlier task is dropped, merged, in review, or given up by the system with no plan file
+    in common with this one. (False, (word, blocker, state, reason)) otherwise: `order` for an earlier queued,
+    running, or needs owner task, `owner` for an earlier task the owner stopped, `overlap` for a shared plan file
+    with a task the system stopped, `unreadable` when a record or packet cannot be read. A task the owner stopped,
+    and any task in needs owner, always hold."""
+    try:
+        ids = gs.list_tasks(root, goal)
+    except UmwayiError:
+        return False, ("unreadable", task, "", "")
+    mine = plan_files(root, goal, task)
+    if mine is None:
+        return False, ("unreadable", task, "", "")
+    skipped = []
+    for earlier in ids:
+        if earlier >= task:
+            break
+        e = _read_task(root, goal, earlier)
+        if e is None:
+            return False, ("unreadable", earlier, "", "")
+        if e["dropped"] or e["state"] in STACK_STATES:
+            continue
+        if e["state"] in ("queued", "running"):
+            return False, ("order", earlier, e["state"], e["reason"])
+        if e["state"] not in ("failed", "stopped"):
+            return False, ("order", earlier, e["state"], e["reason"])
+        if (e["state"], e["reason"]) == ("stopped", "owner") or not system_given_up(root, goal, e):
+            return False, ("owner", earlier, e["state"], e["reason"])
+        theirs = plan_files(root, goal, earlier)
+        if theirs is None:
+            return False, ("unreadable", earlier, e["state"], e["reason"])
+        if mine & theirs:
+            return False, ("overlap", earlier, e["state"], e["reason"])
+        skipped.append(earlier)
+    return True, skipped
+
+
 def stack_base_task(root, goal, task):
     """G-0037, stacked tasks: may `task` start, and on what? Reads the task files of the earlier tasks (a dropped one is
     skipped). False when an earlier task is in any state but merged or in review (queued, running, needs owner, failed,
-    stopped): the task stays queued. Else the id of the latest earlier task in review, whose branch tip is the base, or
-    None when every earlier task is merged: the base is `main`, as before."""
+    stopped): the task stays queued. Muse try 6, step 2 (Q-0553): an earlier task the system stopped or gave up on holds
+    only when it shares a plan file with this one (`start_past`); a task the owner stopped, or in needs owner, always
+    holds. Else the id of
+    the latest earlier task in review, whose branch tip is the base, or None when every earlier task is merged: the base
+    is `main`, as before."""
+    ok, _info = start_past(root, goal, task)
+    if not ok:
+        return False
     on = None
     for earlier in gs.list_tasks(root, goal):
         if earlier >= task:
             break
-        e = gs.read_task(root, goal, earlier)
+        e = _read_task(root, goal, earlier)
+        if e is None:
+            return False
         if e["dropped"]:
             continue
-        if e["state"] not in STACK_STATES:
-            return False
         if e["state"] == "in review":
             on = earlier
     return on
@@ -4879,12 +4967,26 @@ def sweep_stopped(env):
 
 def next_queued(root, goal):
     """G-0052 T-02 (refill): the queued task that `supervise` would start for `goal`, or None when it would start nothing
-    (the first task that is not dropped, merged or in review is not queued, or none is left). Reads the task files only."""
+    (the first task that is not dropped, merged or in review is not queued, or none is left). Muse try 6, step 2
+    (Q-0553): a later queued task starts past earlier tasks the system stopped or gave up on when they share no plan
+    file (`start_past`); a task the owner stopped, or in needs owner, still holds everything behind it. Reads the task
+    files only."""
+    blockers = []
     for task in gs.list_tasks(root, goal):
-        t = gs.read_task(root, goal, task)
+        t = _read_task(root, goal, task)
+        if t is None:
+            return None  # Q-0553: a plan that cannot be read holds the tasks behind it
         if t["dropped"] or t["state"] in ("merged", "in review"):
             continue
-        return task if t["state"] == "queued" else None
+        if t["state"] == "queued":
+            if not blockers:
+                return task
+            ok, _info = start_past(root, goal, task)
+            return task if ok else None
+        if t["state"] in ("failed", "stopped"):
+            blockers.append(t)
+            continue
+        return None
     return None
 
 
@@ -4960,16 +5062,34 @@ def _pick_task(env, goal):
         if not g["approved"] or g["stopped"]:
             return Outcome(2, "stopped" if g["stopped"] else "plan", g["stopped"] or "", "not_runnable")
         review = None  # G-0037: a task in review no longer holds the next one; it is stacked on it
+        blockers = []  # Muse try 6, step 2 (Q-0553): earlier terminal tasks a later queued task may start past
         for task in gs.list_tasks(env.root, goal):
-            t = gs.read_task(env.root, goal, task)
+            t = _read_task(env.root, goal, task)
+            if t is None:
+                if blockers:
+                    first = blockers[0]
+                    return Outcome(EXIT_OF_STATE.get(first["state"], 2), first["state"], first["reason"], "waiting")
+                return Outcome(2, "", "", "waiting")  # Q-0553: a plan that cannot be read holds the run
             if t["dropped"] or t["state"] == "merged":
                 continue
             if t["state"] == "in review":
                 review = review or t
                 continue
             if t["state"] == "queued":
-                return task
+                if not blockers:
+                    return task
+                ok, _info = start_past(env.root, goal, task)
+                if ok:
+                    return task
+                first = blockers[0]
+                return Outcome(EXIT_OF_STATE.get(first["state"], 2), first["state"], first["reason"], "waiting")
+            if t["state"] in ("failed", "stopped"):
+                blockers.append(t)
+                continue
             return Outcome(EXIT_OF_STATE.get(t["state"], 2), t["state"], t["reason"], "waiting")
+        if blockers:
+            first = blockers[0]
+            return Outcome(EXIT_OF_STATE.get(first["state"], 2), first["state"], first["reason"], "waiting")
         if review is not None:
             return Outcome(0, "in review", review["reason"], "waiting")
         return Outcome(0, "merged", "", "all_merged")

@@ -59,3 +59,13 @@ Step 9 (Q-0469, 2026-12-15): before the panel's merge the head must hold the tip
 - The change comparison is byte exact. A merge that shifts hunk line numbers the judges never saw still counts as changed, so the panel votes again; that is the safe side.
 - A silence never carries. Only a kept vote in which both judges gave a verdict is copied to the new head; a silent head is asked again by its own rule.
 - No real helper ran and no real pull request merged. Every new check uses temp git repos, made-up verdict texts, a fake merge step and fake GitHub heads.
+
+What a stopped task that frees its goal does not cover
+
+Step 2 (Q-0553, 2026-12-15): a task the system stopped or gave up on (stopped signal or supervisor, failed for budget or with no fix try left) no longer holds a later queued task of the same goal when their plan files do not overlap. A task the owner stopped, or in needs owner for any reason, still holds the whole goal.
+
+- A shared listed file holds, even a shared notes file. The check compares the packet `files` lists only, never context: two tasks that list the same file free nothing, even when that file is a notes file every plan lists. The fake guide used in the loop tests lists `umwayi/notes.md` in every task, so those fixtures free nothing without an edit.
+- Failed means for good. A failed task with a fix try left still holds its goal: the loop's own retry runs first. Only a failed budget, or MAX_TRIES failed fix tries, counts as given up. An unreadable task file or event log holds too; the loop says the plan cannot be read instead of ending on the record.
+- A task in needs owner holds everywhere. Nothing starts past an ask, in `goal run` or the loop; a goal that waits for the owner waits at the gate as before. The freed line is said by the loop only.
+- No leapfrogging. A queued task that cannot start past the blockers stops the search: a later queued task behind it does not jump the queue, even when its own files are disjoint.
+- No real helper ran. Every new check moves task records by hand and uses a fake supervisor.

@@ -935,6 +935,28 @@ def _mark_ready(ctx, st):
                  "look at it yourself.")
 
 
+def _halt_why(ctx, goal, kept):
+    """Muse try 6, step 2 (Q-0553): why a goal with a failed or stopped task stays halted. Names the owner stop, or the
+    first queued task and the blocker that holds it (a shared plan file, an unreadable plan, or an earlier task that
+    still holds). Fixed words and recorded names only."""
+    for t in kept:
+        if t["state"] != "queued":
+            continue
+        ok, info = gr.start_past(ctx.root, goal, t["id"])
+        if ok:
+            continue  # a later task starts past the blockers: the goal is not held by this one
+        word, blocker, state, reason = info
+        if (state, reason) == ("stopped", "owner"):
+            return f"The owner stopped task {blocker}."
+        if word == "overlap":
+            return (f"Task {t['id']} shares a plan file with task {blocker} ({state} {reason}), "
+                    "which the system stopped.")
+        if word == "unreadable":
+            return f"The plan of task {blocker} cannot be read."
+        return f"Task {t['id']} waits behind task {blocker} ({state} {reason})."
+    return "Nothing queued can start past it."
+
+
 def _end(ctx, goal):
     """Step 5: None, or (exit code, line) when the loop has nothing more to do for this goal."""
     try:
@@ -947,8 +969,10 @@ def _end(ctx, goal):
     kept = [t for t in kept if not t["dropped"]]
     for t in kept:
         if t["state"] in ("failed", "stopped"):
-            return NO, (f"No: goal {goal} task {t['id']} is {t['state']}. The goal loop ends and starts nothing more. "
-                        f"Read it with: umwayi goal report {goal}")
+            if any(u["state"] == "queued" and gr.start_past(ctx.root, goal, u["id"])[0] for u in kept):
+                return None  # Muse try 6, step 2 (Q-0553): a later queued task starts past it
+            return NO, (f"No: goal {goal} task {t['id']} is {t['state']} ({t['reason']}). {_halt_why(ctx, goal, kept)} "
+                        f"The goal loop ends and starts nothing more. Read it with: umwayi goal report {goal}")
     if kept and all(t["state"] == "merged" for t in kept):
         return OK, f"Goal {goal} is done: every task is merged. The goal loop ends."
     return None
@@ -973,13 +997,19 @@ def _end_all(ctx, st):
                 continue
             bad = next((t for t in kept if t["state"] in ("failed", "stopped")), None)
             if bad is not None:
-                halted[goal] = bad
+                # Muse try 6, step 2 (Q-0553): a later queued task that shares no plan file with any stopped task
+                # starts past it, so the goal is not halted; a task the owner stopped holds the whole goal.
+                if any(u["state"] == "queued" and gr.start_past(ctx.root, goal, u["id"])[0] for u in kept):
+                    bad = None
+                else:
+                    halted[goal] = (bad, kept)
             if any(t["state"] == "needs owner" for t in kept) or (bad is None and any(t["state"] != "merged" for t in kept)):
                 remains = True
     except UmwayiError:
         return (NO, "No: the records of a goal cannot be read. The goal loop ends."), set()
-    for goal, t in halted.items():
-        st.note(ctx, f"Loop: goal {goal} task {t['id']} is {t['state']}, so goal {goal} is halted. Nothing more of it starts. "
+    for goal, (t, kept) in halted.items():
+        st.note(ctx, f"Loop: goal {goal} task {t['id']} is {t['state']} ({t['reason']}), so goal {goal} is halted. "
+                     f"{_halt_why(ctx, goal, kept)} Nothing more of it starts. "
                      f"Read it with: umwayi goal report {goal}")
     if remains:
         return None, set(halted)
@@ -1314,7 +1344,7 @@ def _queued_waits(ctx, held, halted, full):
                     lines.append(f"{where} behind goal {goal} task {holder}: "
                                  "the fix try of the answered task comes first.")
             elif goal in halted:
-                lines.append(f"{where}: goal {goal} waits for the owner.")
+                lines.append(f"{where}: {_halt_why(ctx, goal, kept)}")
             elif blocked is not None:
                 lines.append(f"{where}: it would pass its {blocked} budget.")
             elif not gs.task_free(ctx.root, goal, tid):
@@ -1322,6 +1352,26 @@ def _queued_waits(ctx, held, halted, full):
             else:
                 lines.append(f"{where} for its turn.")
     return lines
+
+
+def _note_past(ctx, st, goal, task):
+    """Muse try 6, step 2 (Q-0553): when the picked task starts past tasks the system stopped, one line says so, with
+    each skipped task and the reason it ended. Said through `st.note`, so once. Fixed words and recorded names only."""
+    try:
+        ok, skipped = gr.start_past(ctx.root, goal, task)
+    except UmwayiError:
+        return
+    if not ok or not skipped:
+        return
+    past = []
+    for blocker in skipped:
+        try:
+            b = gs.read_task(ctx.root, goal, blocker)
+            past.append(f"task {blocker} ({b['state']} {b['reason']})")
+        except UmwayiError:
+            past.append(f"task {blocker}")
+    st.note(ctx, f"Loop: goal {goal} task {task} starts past {', '.join(past)}, which the system stopped or gave up on. "
+                 "Their plan files do not overlap.")
 
 
 def _held_back(ctx, st, every=False):
@@ -1454,6 +1504,7 @@ def _pass_steps(ctx, goal, st):
         st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task of "
                      f"{'that goal' if len(full) == 1 else 'those goals'} starts; another goal goes on.")
     picked_goal, task = pick
+    _note_past(ctx, st, picked_goal, task)
     goalpr.memo_end()  # a task may run from here on, and it takes long
     taken = goalsync.take_main(ctx.root)
     st.note(ctx, f"Loop: before goal {picked_goal} task {task}, {taken.line}")

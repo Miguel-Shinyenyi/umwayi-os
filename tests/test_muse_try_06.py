@@ -1596,5 +1596,180 @@ class Q0469Tests(unittest.TestCase):
         self.assertEqual(got, (panelstep.REFUSED, panelstep.NUMBER_TAKEN))
 
 
+from umwayi import goalloop, goalpacket as gp, goalrun as gr, goalstate as gs
+
+
+from tests.goal import goalsupport
+
+
+from tests.goal import test_goal_loop_all as loop_all
+
+
+class Q0553Step2UnitTests(goalsupport.GoalCase):
+    """Step 2 only (Q-0553): a task the owner stopped, or in needs owner, holds every later task; a task the system
+    stopped or gave up on frees a later queued task with no plan file in common. Reads the task records only."""
+
+    def stop(self, goal, task, reason):
+        self.move(goal, task, "running", "start")
+        self.move(goal, task, "stopped", reason)
+
+    def test_an_owner_stop_holds_a_disjoint_later_task(self):
+        goal = self.approved(2)
+        self.stop(goal, "T-01", "owner")
+        self.assertIsNone(gr.next_queued(self.root, goal))
+        self.assertEqual(gr.start_past(self.root, goal, "T-02"), (False, ("owner", "T-01", "stopped", "owner")))
+        self.assertIs(gr.stack_base_task(self.root, goal, "T-02"), False)
+
+    def test_a_signal_stop_frees_a_disjoint_later_task(self):
+        goal = self.approved(2)
+        self.stop(goal, "T-01", "signal")
+        self.assertEqual(gr.next_queued(self.root, goal), "T-02")
+        self.assertEqual(gr.start_past(self.root, goal, "T-02"), (True, ["T-01"]))
+        self.assertIsNone(gr.stack_base_task(self.root, goal, "T-02"))
+
+    def test_a_supervisor_stop_frees_a_disjoint_later_task(self):
+        goal = self.approved(2)
+        self.stop(goal, "T-01", "supervisor")
+        self.assertEqual(gr.next_queued(self.root, goal), "T-02")
+        self.assertEqual(gr.start_past(self.root, goal, "T-02"), (True, ["T-01"]))
+
+    def test_a_failed_budget_frees_a_disjoint_later_task(self):
+        goal = self.approved(2)
+        self.move(goal, "T-01", "running", "start")
+        self.move(goal, "T-01", "failed", "budget")
+        self.assertEqual(gr.next_queued(self.root, goal), "T-02")
+        self.assertEqual(gr.start_past(self.root, goal, "T-02"), (True, ["T-01"]))
+
+    def test_a_failed_task_with_tries_left_still_holds(self):
+        goal = self.approved(2)
+        self.move(goal, "T-01", "running", "start")
+        self.move(goal, "T-01", "failed", "builder")
+        self.assertIsNone(gr.next_queued(self.root, goal))
+        self.assertIs(gr.stack_base_task(self.root, goal, "T-02"), False)
+        self.assertEqual(gr.start_past(self.root, goal, "T-02")[0], False)
+
+    def test_a_failed_task_with_no_try_left_is_for_good(self):
+        goal = self.approved(2)
+        self.move(goal, "T-01", "running", "start")
+        self.move(goal, "T-01", "failed", "builder")
+        path = gs.events_path(self.root, goal, "T-01")
+        with open(path, "ab") as f:
+            for n in (3, 4):
+                f.write(goallog.make_line(n, "2026-12-14T10:00:00Z", "fix_try",
+                                          {"try_n": n - 2, "result": "failed",
+                                           "cause": "agent_exit_nonzero"}) + b"\n")
+        self.assertIsNone(gr.next_queued(self.root, goal))  # two failed tries still hold
+        with open(path, "ab") as f:
+            f.write(goallog.make_line(5, "2026-12-14T10:00:00Z", "fix_try",
+                                      {"try_n": 3, "result": "failed", "cause": "agent_exit_nonzero"}) + b"\n")
+        self.assertEqual(gr.next_queued(self.root, goal), "T-02")  # the third one gives up
+        self.assertEqual(gr.start_past(self.root, goal, "T-02"), (True, ["T-01"]))
+
+    def overlapping_goal(self):
+        goal = gs.start_goal(self.root, "Build two small pieces.", "claude-guide", 20, when=self.when,
+                             now=self.clock())
+        packets = gp.parse_plan(json.dumps({"tasks": [
+            {"goal": "Do the first piece.", "context": [], "checks": ["Check one."],
+             "size": 40, "files": ["umwayi/same.py"]},
+            {"goal": "Do the second piece.", "context": [], "checks": ["Check two."],
+             "size": 40, "files": ["umwayi/same.py"]}]}).encode())
+        gs.record_plan(self.root, goal, packets, "claude-guide", when=self.when, now=self.clock())
+        gs.approve_plan(self.root, goal, builder="claude-build", tester="kiro-test", guide="claude-guide",
+                        model="sonnet", effort="high", task_budget_uu=30, goal_budget_uu=100, per_day=500,
+                        when=self.when, now=self.clock())
+        return goal
+
+    def test_a_shared_plan_file_holds_despite_a_system_stop(self):
+        goal = self.overlapping_goal()
+        self.stop(goal, "T-01", "signal")
+        self.assertIsNone(gr.next_queued(self.root, goal))
+        self.assertEqual(gr.start_past(self.root, goal, "T-02"),
+                         (False, ("overlap", "T-01", "stopped", "signal")))
+        self.assertIs(gr.stack_base_task(self.root, goal, "T-02"), False)
+
+    def test_an_unreadable_plan_holds_despite_a_system_stop(self):
+        goal = self.approved(2)
+        self.stop(goal, "T-01", "signal")
+        path = gs.goal_dir(self.root, goal) / "T-01.json"
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        obj["packet"]["files"] = "not-a-list"
+        path.write_text(json.dumps(obj), encoding="utf-8")
+        self.assertIsNone(gr.next_queued(self.root, goal))
+        self.assertEqual(gr.start_past(self.root, goal, "T-02"),
+                         (False, ("unreadable", "T-01", "", "")))
+
+
+class Q0553Step2LoopTests(loop_all.AllCase):
+    """Step 2 only (Q-0553) at loop level: a system-stopped task frees its goal's next task with one line; a task the
+    owner stopped keeps its goal halted with the owner's name on the line."""
+
+    def disjoint(self, goal):
+        """Give T-02 files with nothing in common with T-01: the fake guide lists umwayi/notes.md in every task's
+        files, which rightly counts as a shared plan file."""
+        path = gs.goal_dir(self.root, goal) / "T-02.json"
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        obj["packet"]["files"] = ["umwayi/piece2.py"]
+        path.write_text(json.dumps(obj), encoding="utf-8")
+
+    def test_a_signal_stopped_goal_starts_its_next_task_and_says_so(self):
+        goal = self.g_ready(2)
+        self.disjoint(goal)
+        self.move(goal, "T-01", "running", "start")
+        self.move(goal, "T-01", "stopped", "signal")
+        self.assertEqual(self.loop_all(), 2)
+        self.assertEqual(self.started, [(goal, "T-02")])
+        self.assertTrue(any(f"task T-02 starts past task T-01 (stopped signal)" in line for line in self.out),
+                        self.out)
+        self.assertTrue(any("do not overlap" in line for line in self.out), self.out)
+
+    def test_an_owner_stopped_goal_stays_halted_and_names_the_owner_stop(self):
+        goal = self.g_ready(2)
+        self.move(goal, "T-01", "running", "start")
+        self.move(goal, "T-01", "stopped", "owner")
+        self.assertEqual(self.loop_all(), 2)
+        self.assertEqual(self.started, [])
+        self.assertIn(f"only halted goals remain ({goal})", self.text())
+        self.assertIn(f"The owner stopped task T-01.", self.text())
+        self.assertIn(f"goal {goal} is halted", self.text())
+
+    def test_a_failed_task_with_tries_left_still_halts_its_goal(self):
+        goal = self.g_ready(2)
+        self.move(goal, "T-01", "running", "start")
+        self.move(goal, "T-01", "failed", "builder")
+        self.assertEqual(self.loop_all(), 2)
+        self.assertEqual(self.started, [])
+        self.assertIn("waits behind task T-01 (failed builder)", self.text())
+
+    def test_a_needs_owner_ask_still_holds_a_disjoint_later_task(self):
+        goal = self.g_ready(2)
+        self.disjoint(goal)
+        self.move(goal, "T-01", "needs owner", "ask")
+        self.assertEqual(self.loop_all(passes=3), 0)
+        self.assertEqual(self.started, [])
+        self.assertEqual(self.states(goal), ["needs owner", "queued"])
+        self.assertIn(f"Waiting for you: goal {goal} task T-01 needs you (ask). Nothing more of goal {goal} "
+                      "starts until you answer; the other goals go on.", self.text())
+
+    def test_a_shared_file_keeps_a_system_stopped_goal_halted(self):
+        goal = self.g_ready(2)
+        path = gs.goal_dir(self.root, goal) / "T-02.json"
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        obj["packet"]["files"] = ["umwayi/piece1.py", "umwayi/notes.md"]
+        path.write_text(json.dumps(obj), encoding="utf-8")
+        self.move(goal, "T-01", "running", "start")
+        self.move(goal, "T-01", "stopped", "signal")
+        self.assertEqual(self.loop_all(), 2)
+        self.assertEqual(self.started, [])
+        self.assertIn("shares a plan file with task T-01 (stopped signal)", self.text())
+
+    def test_a_single_goal_loop_starts_past_a_signal_stop(self):
+        goal = self.g_ready(2)
+        self.disjoint(goal)
+        self.move(goal, "T-01", "running", "start")
+        self.move(goal, "T-01", "stopped", "signal")
+        self.assertEqual(self.loop(goal, passes=3), 2)
+        self.assertEqual(self.started, [(goal, "T-02")])
+
+
 if __name__ == "__main__":
     unittest.main()
