@@ -69,3 +69,15 @@ Step 2 (Q-0553, 2026-12-15): a task the system stopped or gave up on (stopped si
 - A task in needs owner holds everywhere. Nothing starts past an ask, in `goal run` or the loop; a goal that waits for the owner waits at the gate as before. The freed line is said by the loop only.
 - No leapfrogging. A queued task that cannot start past the blockers stops the search: a later queued task behind it does not jump the queue, even when its own files are disjoint.
 - No real helper ran. Every new check moves task records by hand and uses a fake supervisor.
+
+What a new merge of main when main has moved does not cover
+
+Step 8 (Q-0477, 2026-12-15): the one try is per pair of head and tip of `origin/main`, not per head. When main has moved since the newest record, a new merge may run through the same merge tool and fix try, at most `MAIN_MERGE_MAX` (3) times per pull request and day.
+
+- An old record stops every pair. A `main_merge` record without a tip names no pair, so the loop refuses as before and runs no extra fetch; only records written with a tip allow a retry at a new tip.
+- A refusal after the owner was asked stays refused. When the records hold `asked` for the head, the loop keeps pointing at the queue row even after main moves; the retry needs a head with no ask on it.
+- A loop that ended during its try asks first when main stands still. When the tip is unchanged or unreadable, or the day cap is reached, the unfinished-try path asks the owner as before instead of retrying.
+- The extra fetch reads only. It fetches `origin/main` and reads its tip, the same fetch the merge itself runs; a failed fetch refuses as before and starts no retry.
+- The in-memory held set still stops repeats in one run. A pass that already tried the pair says the old line again; only a fetch that shows a new tip drops the held key for a retry.
+- No real helper ran for the pair rules. Every new record-level check uses made-up tips and hand-written records; the loop-level checks run the real merge tool and fix try with fake helpers against a local bare origin.
+- The CI fix-try gate is unchanged. `goalci` still blocks a fix try after any main merge of the head; the merge queue behavior belongs to step 9.

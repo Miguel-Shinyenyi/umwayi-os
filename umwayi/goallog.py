@@ -248,8 +248,15 @@ def failure_line(v):
                               and ci_line(v[len(_CI_LINE):].split(", ")) == v)
 
 
+def _merge_main(v):
+    """True for the tip of origin/main a main merge tried against (muse try 6, step 8): a commit name only."""
+    return isinstance(v, str) and bool(_HEX40.fullmatch(v))
+
+
 # kind -> {key: check} of the keys an event may have and need not: an event written before the key still reads.
 OPTIONAL_KEYS = {"state": {"error": state_error}, PANEL_KIND: {"lines": panel_lines},
+                 # muse try 6, step 8: a main merge names the tip of origin/main it tried against
+                 MAIN_MERGE_KIND: {"main": _merge_main},
                  # a failed fix try carries its own cause, and for `fix_scope` the out-of-scope path, for a block the
                  # fixed words of the block (never the text of the call), and for a rotated try the builder's name
                  "fix_try": {"cause": _fix_try_cause, "path": _fix_try_path, "blocked": _fix_try_blocked,

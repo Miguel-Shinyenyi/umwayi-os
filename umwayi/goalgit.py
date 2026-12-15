@@ -95,6 +95,7 @@ COMMANDS = {
     "has_main": ("root", ("rev-parse", "--verify", "--quiet", "refs/heads/main"), False),
     "base": ("root", ("rev-parse", "refs/heads/main"), False),
     "has_origin_main": ("root", ("rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"), False),
+    "origin_main_tip": ("root", ("rev-parse", "--verify", "refs/remotes/origin/main"), False),
     "behind_origin": ("root", ("rev-list", "--count", "refs/heads/main..refs/remotes/origin/main"), False),
     "branch_exists": ("root", ("rev-parse", "--verify", "--quiet", "refs/heads/{BRANCH}"), False),
     "worktree_list": ("root", ("worktree", "list", "--porcelain", "-z"), False),
@@ -463,6 +464,17 @@ def _ancestor(name: str, root, **params) -> bool:
     if r.code not in (0, 1):
         raise Refused("config")
     return r.code == 0
+
+
+def origin_main_tip(root):
+    """The tip of `refs/remotes/origin/main` as of the last fetch, or None when it cannot be read. Reads only; umwayi
+    never fetches here (muse try 6, step 8: the loop fetches before it compares, as the merge itself does)."""
+    try:
+        r = run_git("origin_main_tip", root)
+    except (GitError, ValueError):
+        return None
+    sha = r.text()
+    return sha if r.ok and _SHA.fullmatch(sha) is not None else None
 
 
 def branch_behind_origin(root, branch: str) -> bool:

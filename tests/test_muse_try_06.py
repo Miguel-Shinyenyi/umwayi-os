@@ -1771,5 +1771,146 @@ class Q0553Step2LoopTests(loop_all.AllCase):
         self.assertEqual(self.started, [(goal, "T-02")])
 
 
+from umwayi import goalloop, goalstate as gs
+
+
+from tests.goal import runsupport as rs
+
+
+from tests.goal import test_goal_loop_conflict as conflict
+
+
+class MainMergePairRecordsTests(unittest.TestCase):
+    """Muse try 6, step 8 (Q-0477, 2026-12-15), records: the one merge of main is per pair of head and tip of
+    main, not per head. A record without a tip still stops every pair; a record of another tip does not."""
+
+    HEAD = "c" * 40
+    OTHER = "d" * 40
+    M1 = "a" * 40
+    M2 = "b" * 40
+
+    def log(self, *events):
+        tmp = tempfile.mkdtemp()
+        path = gs.events_path(tmp, "G-0001", "T-01")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        writer = goallog.Writer(path, lambda: 1700000000).open()
+        for kind, data in events:
+            writer.append(kind, data)
+        return tmp
+
+    def tried(self, head, main=None):
+        data = {"result": "try", "pr": 7, "head": head}
+        if main is not None:
+            data["main"] = main
+        return ("main_merge", data)
+
+    def ctx(self, root):
+        import types
+
+        return types.SimpleNamespace(root=root, now=1700000000)
+
+    def test_the_same_pair_still_blocks(self):
+        root = self.log(self.tried(self.HEAD, self.M1))
+        self.assertEqual(goalloop._merge_open(self.ctx(root), "G-0001", "T-01", self.HEAD, self.M1), ["try"])
+
+    def test_a_moved_main_is_a_new_pair(self):
+        root = self.log(self.tried(self.HEAD, self.M1))
+        self.assertEqual(goalloop._merge_open(self.ctx(root), "G-0001", "T-01", self.HEAD, self.M2), [])
+
+    def test_a_record_without_a_tip_stops_every_pair(self):
+        root = self.log(self.tried(self.HEAD))
+        self.assertEqual(goalloop._merge_open(self.ctx(root), "G-0001", "T-01", self.HEAD, self.M2), ["try"])
+
+    def test_head_scoped_reads_are_unchanged(self):
+        root = self.log(self.tried(self.HEAD, self.M1))
+        self.assertEqual(goalloop._merge_open(self.ctx(root), "G-0001", "T-01", self.HEAD), ["try"])
+        self.assertEqual(goalloop._merge_done(self.ctx(root), "G-0001", "T-01", self.HEAD), ["try"])
+
+    def test_a_pushed_pair_does_not_block_the_next_tip(self):
+        root = self.log(("main_merge", {"result": "pushed", "pr": 7, "head": self.HEAD, "main": self.M1}))
+        self.assertEqual(goalloop._merge_open(self.ctx(root), "G-0001", "T-01", self.HEAD, self.M1), ["pushed"])
+        self.assertEqual(goalloop._merge_open(self.ctx(root), "G-0001", "T-01", self.HEAD, self.M2), [])
+
+    def test_a_bad_tip_is_not_a_record(self):
+        with self.assertRaises(ValueError):
+            goallog.make_line(1, "2026-12-15T00:00:00Z", goallog.MAIN_MERGE_KIND,
+                              {"result": "try", "pr": 7, "head": self.HEAD, "main": "nope"})
+
+    def test_the_cap_counts_only_today_tries_of_the_pull_request(self):
+        old = self.log(self.tried(self.HEAD, self.M1))
+        import time
+
+        now = int(time.time())
+        path = gs.events_path(old, "G-0001", "T-01")
+        writer = goallog.Writer(path, lambda: now).open()
+        for head in (self.HEAD, self.OTHER, "e" * 40):
+            writer.append(goallog.MAIN_MERGE_KIND, {"result": "try", "pr": 7, "head": head, "main": self.M1})
+        writer.append(goallog.MAIN_MERGE_KIND, {"result": "asked", "pr": 7, "head": self.HEAD, "main": self.M1})
+        writer.append(goallog.MAIN_MERGE_KIND, {"result": "try", "pr": 8, "head": self.HEAD, "main": self.M1})
+        import types
+
+        ctx = types.SimpleNamespace(root=old, now=now)
+        self.assertEqual(goalloop._merge_tries_today(ctx, "G-0001", "T-01", 7), 3)
+        self.assertEqual(goalloop.MAIN_MERGE_MAX, 3)
+
+    def test_origin_main_tip_is_none_outside_a_repo(self):
+        from umwayi import goalgit as gg
+
+        self.assertIsNone(gg.origin_main_tip(tempfile.mkdtemp()))
+
+
+class MainMergePerPairLoopTests(conflict.Case):
+    """Muse try 6, step 8 (Q-0477, 2026-12-15), loop: when main has moved since the last try, a new merge of
+    main may run through the same merge tool and fix try, at most three times per pull request and day."""
+
+    ours = "first, changed by the task\nfrom the task\nlast\n"
+    theirs = {"lines.txt": "first, changed by main\nlast\n"}
+
+    def move_main_again(self, text):
+        other = self.root.parent / "other"
+        self.write(other, "lines.txt", text)
+        rs.git(other, "add", "lines.txt")
+        rs.git(other, "-c", "user.name=other", "-c", "user.email=o@example.invalid", "-c", "commit.gpgsign=false",
+               "commit", "-q", "-m", "main moves again")
+        rs.git(other, "push", "-q", "origin", "main")
+        return rs.git(other, "rev-parse", "HEAD")
+
+    def text(self):
+        return "\n".join(self.out) + "\n" + "\n".join(self.err)
+
+    def test_a_moved_main_runs_a_new_merge_after_an_unfinished_try(self):
+        goalloop._merge_record(self.ctx(), self.goal, "T-01", "try", conflict.PR, self.head, self.main)
+        main2 = self.move_main_again("first, changed by main again\nlast\n")
+        self.assertNotEqual(main2, self.main)
+        self.assertEqual(self.loop(passes=1, helpers=1), 0, self.err)
+        self.assertEqual(self.order, ["tool"])  # the merge tool ran again: no such run without the step
+        pairs = [(r, m) for r, m, _at in goalloop._merge_entries(self.ctx(), self.goal, "T-01", self.head)]
+        self.assertIn(("try", main2), pairs)
+
+    def test_the_same_tip_of_main_asks_instead_of_a_new_try(self):
+        goalloop._merge_record(self.ctx(), self.goal, "T-01", "try", conflict.PR, self.head, self.main)
+        self.assertEqual(self.loop(passes=1, helpers=0), 0, self.err)
+        self.assertEqual(self.order, [])
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_a_record_without_a_tip_stops_every_pair_and_fetches_nothing(self):
+        goalloop._merge_record(self.ctx(), self.goal, "T-01", "try", conflict.PR, self.head)
+        main2 = self.move_main_again("first, changed by main again\nlast\n")
+        self.assertNotEqual(main2, self.main)
+        before = rs.git(self.root, "rev-parse", "refs/remotes/origin/main")
+        self.assertEqual(self.loop(passes=1, helpers=0), 0, self.err)
+        self.assertEqual(self.order, [])
+        self.assertEqual(len(self.rows()), 1)
+        self.assertEqual(rs.git(self.root, "rev-parse", "refs/remotes/origin/main"), before)
+
+    def test_three_tries_in_a_day_stop_a_fourth(self):
+        for head in ("d" * 40, "e" * 40, "f" * 40):
+            goalloop._merge_record(self.ctx(), self.goal, "T-01", "try", conflict.PR, head, self.main)
+        self.assertEqual(self.loop(passes=1, helpers=0), 0, self.err)
+        self.assertEqual(self.order, [])
+        self.assertEqual(self.rows(), [])
+        self.assertIn("3 main merge tries today", self.text())
+
+
 if __name__ == "__main__":
     unittest.main()

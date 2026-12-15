@@ -133,6 +133,7 @@ MAX_WAITING = 1  # G-0132: the most finished, unpublished tasks of one goal besi
 MAX_WAITING_ALL = 4
 SOON_S, SOON_SPREAD = 2, 7  # scan 9: the short wait after a busy lock is 2 to 8 seconds, by the process id
 PUBLISH_WAIT_MAX = 32   # scan 8: the longest wait, in passes, before a task that could not be published is tried again
+MAIN_MERGE_MAX = 3  # muse try 6, step 8: the most merges of main tried for one pull request in one day
 RETRY_BUSY_MAX = 6      # scan 7: how often a fix retry that met a busy lock is asked for again (2, 4 ... 64 passes apart)
 PLAN_AGAIN_PASSES = 10  # scan 11: passes after a call of `goal next` before the need for a plan is looked at again
 PLAN_AGAIN_MAX = 120    # the longest such wait, in passes
@@ -484,20 +485,76 @@ def _publish_goal(ctx, st, repo, goal, busy):
         st.note(ctx, f"Goal publish: goal {goal} was not published ({word}).")
 
 
-def _merge_done(ctx, goal, task, head):
-    """The result words already recorded for this head of the pull request, or None when the event log cannot be read."""
+def _merge_entries(ctx, goal, task, head):
+    """(result, main, at) of every recorded main merge of this head, or None when the event log cannot be read. `main`
+    is the tip of origin/main the try ran against, or None for a record written before step 8 named it."""
     path = gs.events_path(ctx.root, goal, task)
     try:
         data = fsutil.read_regular(path, goallog.MAX_LOG + goallog.MAX_LINE + 1) if path.exists() else b""
     except OSError:
         return None
-    return [e["data"]["result"] for e in goallog.read(data)[0]
+    return [(e["data"]["result"], e["data"].get("main"), e["at"]) for e in goallog.read(data)[0]
             if e["kind"] == goallog.MAIN_MERGE_KIND and e["data"]["head"] == head]
 
 
-def _merge_record(ctx, goal, task, result, number, head):
+def _merge_done(ctx, goal, task, head):
+    """The result words already recorded for this head of the pull request, or None when the event log cannot be read."""
+    entries = _merge_entries(ctx, goal, task, head)
+    return None if entries is None else [result for result, _main, _at in entries]
+
+
+def _merge_record(ctx, goal, task, result, number, head, main=None):
+    data = {"result": result, "pr": number, "head": head}
+    if isinstance(main, str) and re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", main):
+        data["main"] = main
     goallog.Writer(gs.events_path(ctx.root, goal, task), lambda: ctx.now).open().append(
-        goallog.MAIN_MERGE_KIND, {"result": result, "pr": number, "head": head})
+        goallog.MAIN_MERGE_KIND, data)
+
+
+def _merge_tries_today(ctx, goal, task, number):
+    """How many main merge tries this pull request already has today (the UTC day of the loop's clock). 0 when the
+    event log cannot be read or holds none."""
+    from datetime import datetime, timezone
+    try:
+        today = datetime.fromtimestamp(int(ctx.now), timezone.utc).strftime("%Y-%m-%d")
+    except (OverflowError, OSError, TypeError, ValueError):
+        return 0
+    path = gs.events_path(ctx.root, goal, task)
+    try:
+        data = fsutil.read_regular(path, goallog.MAX_LOG + goallog.MAX_LINE + 1) if path.exists() else b""
+    except OSError:
+        return 0
+    return sum(1 for e in goallog.read(data)[0]
+               if e["kind"] == goallog.MAIN_MERGE_KIND and e["data"].get("result") == "try"
+               and e["data"].get("pr") == number and isinstance(e.get("at"), str)
+               and e["at"][:10] == today)
+
+
+def _fresh_main_tip(ctx):
+    """Fetch origin/main and return its tip, or None when it cannot be read. The one extra fetch of step 8: the merge
+    itself fetches too, so this only learns whether main moved since the recorded try."""
+    from umwayi import goalgit as gg
+    try:
+        if goalpush._git(goalpush.fetch_argv(gg.real_root(ctx.root), gh=goalpush._gh_path()), home=True)[0] != 0:
+            return None
+    except (UmwayiError, OSError, ValueError):
+        return None
+    return gg.origin_main_tip(ctx.root)
+
+
+def _retry_pair(ctx, goal, task, number, head):
+    """The tip of origin/main when main moved since the newest recorded merge of this head and today's cap allows
+    one more try (step 8: the one try is per pair of head and tip of main), else None. A record without a tip stops
+    every pair, as before; an unreadable tip and a reached cap stop too."""
+    entries = _merge_entries(ctx, goal, task, head) or []
+    if not entries or any(pair is None for _result, pair, _at in entries):
+        return None
+    if _merge_tries_today(ctx, goal, task, number) >= MAIN_MERGE_MAX:
+        return None
+    main = _fresh_main_tip(ctx)
+    if main is None or main == entries[-1][1]:
+        return None
+    return main
 
 
 def _merge_try_ran(ctx, goal, task, head):
@@ -549,10 +606,19 @@ def _merge_try_ran(ctx, goal, task, head):
     return True
 
 
-def _merge_open(ctx, goal, task, head):
+def _merge_open(ctx, goal, task, head, main=None):
     """The recorded results that still stop a new try of this head: `_merge_done`, unless its only try ran back to
-    `in review` with no builder start (muse try 4), when nothing stops it. None when the log cannot be read."""
-    done = _merge_done(ctx, goal, task, head)
+    `in review` with no builder start (muse try 4), when nothing stops it. None when the log cannot be read. With
+    `main` (step 8), only the pair of this head and that tip of origin/main stops a try: a record without a tip
+    still stops every pair, but a record of another tip does not. A moved main is a new pair, not a second try."""
+    entries = _merge_entries(ctx, goal, task, head)
+    if entries is None:
+        return None
+    if main is not None and not any(pair is None for _result, pair, _at in entries):
+        entries = [(result, pair, at) for result, pair, at in entries if pair == main]
+        if not entries:
+            return []
+    done = [result for result, _pair, _at in entries]
     if done and "asked" in done and not _merge_try_ran(ctx, goal, task, head):
         return []
     return done
@@ -598,11 +664,12 @@ def _conflict(ctx, st):
 def _fix_conflict(ctx, goal, task, repo, number, head, sleep):
     """G-0127: the one fix try after `merge_open` said `conflict`. Returns the word for the loop: `pushed`,
     `unrecorded`, `kill`, `stopped`, `owner` (the run itself asked the owner) or `conflict` (the try failed or could not
-    start, so the loop asks the owner)."""
+    start, so the loop asks the owner). The `try` names the tip of origin/main it runs against (step 8), read after
+    the fetch the merge just did; when it cannot be read the record names no tip, as before."""
     if kill.stopped(kill.state(ctx.root)):
         return "kill"
     with gr.waited_goal_lock(ctx.root, sleep):
-        _merge_record(ctx, goal, task, "try", number, head)  # first: never a second try of this head
+        _merge_record(ctx, goal, task, "try", number, head, gr.gg.origin_main_tip(ctx.root))
     env = dataclasses.replace(ctx.env(), out=lambda text: None)
 
     def publish(new):
@@ -619,9 +686,11 @@ def _fix_conflict(ctx, goal, task, repo, number, head, sleep):
 
 
 def _ask_conflict(ctx, goal, task, number, head, word, sleep):
+    """The `asked` names the tip of origin/main read now (step 8), so a later pass tells a new tip from this one.
+    When it cannot be read the record names no tip, as before."""
     with gr.waited_goal_lock(ctx.root, sleep):
         row, _added = taskqueue.add_conflict(ctx.root, goal, task, number, word, ctx.when)
-        _merge_record(ctx, goal, task, "asked", number, head)
+        _merge_record(ctx, goal, task, "asked", number, head, gr.gg.origin_main_tip(ctx.root))
     ctx.warn(f"{rules.ASK}: pull request #{number} conflicts with main ({word}). Nothing was published. "
              f"See {row.id} in the queue.")
 
@@ -679,23 +748,51 @@ def _bring_up(ctx, st, at, ran):
         return
     key = ("main", goal, task, head)
     tried = f"Main merge: pull request #{number} already had its one try for this head, so it is not tried again."
+    capped = (f"Main merge: pull request #{number} already had {MAIN_MERGE_MAX} main merge tries today, so no new "
+              "try starts today.")
+    main = None  # step 8: the tip the retry runs against, once a moved main allowed it; else the records read it
     if key in st.held:
-        why("main_tried", tried, number, head)
-        return
+        main = _retry_pair(ctx, goal, task, number, head)  # a moved main is a new pair, not the tried one
+        asked_done = _merge_done(ctx, goal, task, head)
+        if main is not None and asked_done is not None and "asked" in asked_done:
+            main = None  # the owner was already asked for this head: the queue row answers, not a new try
+        if main is None:
+            if asked_done is not None and "asked" in asked_done:
+                why("main_tried", f"Main merge: pull request #{number} still conflicts with main. It waits for you "
+                                  "(see the queue).", number, head)
+            else:
+                why("main_tried", tried, number, head)
+            return
+        st.held.discard(key)
     done = _merge_done(ctx, goal, task, head)
     sleep = ctx.env().sleep
     if done == ["try"]:  # G-0127: a loop ended during its fix try; under the repair lock no try is going
         with gr.repair_lock(ctx.root):
-            if _merge_done(ctx, goal, task, head) == ["try"]:
+            if _merge_done(ctx, goal, task, head) != ["try"]:
+                return
+            main = _retry_pair(ctx, goal, task, number, head)
+            if main is None:
                 _ask_conflict(ctx, goal, task, number, head, "conflict", sleep)
-        return
+                return
+            # Else main moved since that unfinished try: fall through to a new try at the new pair instead of
+            # asking the owner about the old one.
     if done is None:
         why("main_events", f"Main merge waits: the event log of goal {goal} task {task} cannot be read.", number, head)
         return
-    if _merge_open(ctx, goal, task, head):
+    if main is None and _merge_open(ctx, goal, task, head):
         done = _merge_done(ctx, goal, task, head)
-        why("main_tried", f"Main merge: pull request #{number} still conflicts with main. It waits for you (see the queue)."
-            if "asked" in done else tried, number, head)
+        if "asked" in done:
+            why("main_tried", f"Main merge: pull request #{number} still conflicts with main. It waits for you (see the queue).",
+                number, head)
+            return
+        # Step 8: the one try is per pair of head and tip of main, not per head. When main moved since the
+        # newest record, fall through to a new try at the new pair.
+        main = _retry_pair(ctx, goal, task, number, head)
+        if main is None:
+            why("main_tried", tried, number, head)
+            return
+    if _merge_tries_today(ctx, goal, task, number) >= MAIN_MERGE_MAX:
+        why("main_capped", capped, number, head)
         return
     gh = shutil.which("gh")
     runs = goalci.read_runs(gh, repo, head)
@@ -710,11 +807,11 @@ def _bring_up(ctx, st, at, ran):
         st.note(ctx, f"Main merge: the fix try of pull request #{number} waits until no goal run holds the run lock.")
         return
     with _repair_locks(ctx, goal, task) as alone:
-        if _merge_open(ctx, goal, task, head) != []:  # another loop was there before the lock was ours
+        if _merge_open(ctx, goal, task, head, main) != []:  # another loop was there before the lock was ours
             why("main_taken", f"Main merge: the record of pull request #{number} changed before this loop could try it, so "
                               "nothing was done.", number, head)
             return
-        st.held.add(key)  # one try for this head, however it ends
+        st.held.add(key)  # one try for this pair, however it ends (a moved main is a new pair)
         with gr.time_limit(REPAIR_S):
             word = goalpush.merge_open(ctx.root, goal, task, repo, head, when=ctx.when)
             if word not in (goalpush.PUSHED, "unrecorded", "kill") and gr.time_left() == 0:
@@ -733,14 +830,14 @@ def _bring_up(ctx, st, at, ran):
             st.note(ctx, f"Main merge: the fix try of pull request #{number} waits until no goal run holds the run lock.")
         elif word == "owner":
             with gr.waited_goal_lock(ctx.root, sleep):
-                _merge_record(ctx, goal, task, "asked", number, head)
+                _merge_record(ctx, goal, task, "asked", number, head, gr.gg.origin_main_tip(ctx.root))
             ctx.warn(f"{rules.ASK}: the fix try of pull request #{number} stopped and needs you. Nothing was published.")
         elif word == "timeout":
             ctx.warn(f"Main merge: the repair try of pull request #{number} was cut off after {limit} seconds. Nothing "
                      "was published and this loop does not try it again.")
         elif word == goalpush.PUSHED:
             with gr.waited_goal_lock(ctx.root, sleep):
-                _merge_record(ctx, goal, task, "pushed", number, head)
+                _merge_record(ctx, goal, task, "pushed", number, head, gr.gg.origin_main_tip(ctx.root))
             ctx.say(f"Main merge: main is merged into {branch}, its checks passed and pull request #{number} was updated.")
         elif word in taskqueue.CONFLICT_WHY:
             _ask_conflict(ctx, goal, task, number, head, word, sleep)
