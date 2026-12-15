@@ -276,6 +276,46 @@
       ]
     },
     {
+      "name": "scan",
+      "path": [
+        "scan"
+      ],
+      "help": "a periodic scan for deprecated code and harmful rules or guards (muse try 6, step 15): report, queue rows and amendment proposals; code only, no helper",
+      "line": "a periodic scan for deprecated code and harmful rules or guards (muse try 6, step 15): report, queue rows and amendment proposals",
+      "children": [
+        {
+          "name": "run",
+          "path": [
+            "scan",
+            "run"
+          ],
+          "help": "scan the root and write one report .umwayi/scans/S-NNNN.json plus a logbook entry, queue rows and amendment proposals (code only)",
+          "line": "scan the root and write one report .umwayi/scans/S-NNNN.json plus a logbook entry, queue rows and amendment proposals (code only)",
+          "children": []
+        },
+        {
+          "name": "show",
+          "path": [
+            "scan",
+            "show"
+          ],
+          "help": "print the newest or the named report for a reader who is not an engineer (changes nothing)",
+          "line": "print the newest or the named report for a reader who is not an engineer (changes nothing)",
+          "children": []
+        },
+        {
+          "name": "keep",
+          "path": [
+            "scan",
+            "keep"
+          ],
+          "help": "the owner marks a key as kept: never reported or queued again (needs a terminal)",
+          "line": "the owner marks a key as kept: never reported or queued again (needs a terminal)",
+          "children": []
+        }
+      ]
+    },
+    {
       "name": "autonomy",
       "path": [
         "autonomy"
