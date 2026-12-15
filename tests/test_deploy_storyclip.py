@@ -408,6 +408,40 @@ class SwitchTests(unittest.TestCase):
             self.assertEqual(reads2, [])
             self.assertEqual(made2, [])
 
+    def test_failed_read_retries_on_later_slice_with_new_driver(self):
+        root = self.root(UNITS.format(mode="on", per_video=50))
+        def fresh():
+            self.said = []
+            return driver.Driver(self.parse(), root.parent, out=self.said.append, today=lambda: "2026-12-12",
+                                 sleep=lambda s: None)
+        reads, made = [], []
+        def fail_once(home, number):
+            reads.append(number)
+            return None
+        with mock.patch.object(rootstate, "read", return_value=self.retry_state()):
+            self.assertEqual(fresh().make_clip(pull_of=fail_once, make=self.handing_make(made)), 0)
+            self.assertEqual((reads, made), ([7], []))
+            def ok_next(home, number):
+                reads.append(number)
+                return (body(), LINK)
+            self.assertEqual(fresh().make_clip(pull_of=ok_next, make=self.handing_make(made)), 1)
+            self.assertEqual((reads, made), ([7, 7], [(7, LINK)]))
+        root2 = self.root(UNITS.format(mode="on", per_video=50))
+        def fresh2():
+            self.said = []
+            return driver.Driver(self.parse(), root2.parent, out=self.said.append, today=lambda: "2026-12-12",
+                                 sleep=lambda s: None)
+        reads2 = []
+        def always_fail(home, number):
+            reads2.append(number)
+            return None
+        with mock.patch.object(rootstate, "read", return_value=self.retry_state()):
+            self.assertEqual(fresh2().make_clip(pull_of=always_fail, make=self.handing_make([])), 0)
+            self.assertEqual(fresh2().make_clip(pull_of=always_fail, make=self.handing_make([])), 0)
+            self.assertEqual(reads2, [7, 7])
+            self.assertEqual(fresh2().make_clip(pull_of=always_fail, make=self.handing_make([])), 0)
+            self.assertEqual(reads2, [7, 7])
+
 
 if __name__ == "__main__":
     unittest.main()
