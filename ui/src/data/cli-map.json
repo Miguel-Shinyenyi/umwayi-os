@@ -362,6 +362,16 @@
           "help": "vet every draft or back leaf against the code map of the root, one line per leaf (changes nothing)",
           "line": "vet every draft or back leaf against the code map of the root, one line per leaf (changes nothing)",
           "children": []
+        },
+        {
+          "name": "order",
+          "path": [
+            "tree",
+            "order"
+          ],
+          "help": "order the draft, vetted and back leaves by claims and depends lines: waves, pairs and blocked leaves (changes nothing)",
+          "line": "order the draft, vetted and back leaves by claims and depends lines: waves, pairs and blocked leaves (changes nothing)",
+          "children": []
         }
       ]
     },
