@@ -1312,6 +1312,10 @@
    "seconds": 19.5,
    "shard": 5
   },
+  "tests/test_q0277_status_state.py": {
+   "seconds": 19.5,
+   "shard": 6
+  },
   "tests/test_queue.py": {
    "seconds": 3.6,
    "shard": 5

@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-15 | 441 | test that a check entry with both status and state has one defined verdict (Q-0277) | tests/test_q0277_status_state.py, 7 tests passed |
 | 2026-12-15 | 440 | regression test that green previews with a missing required check are never green (Q-0277) | tests/test_q0277_missing_required.py, 6 tests passed |
 | 2026-12-15 | 439 | add a test that the repair lock of one root does not stop a repair in a second root | python3 -B -m unittest tests.test_repair_lock_two_roots, 1 test, passed |
 | 2026-12-15 | 438 | Muse Code try 5: fix tries record and pass on why they failed, a repeat goes to another builder, a faulty plan goes back once, repairs with a builder get 900 seconds, answered tasks go on from their branch, one clock for logbook dates, no doomed helper start | python3 -m unittest tests.test_muse_try_05 |
