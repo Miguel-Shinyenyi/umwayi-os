@@ -326,6 +326,7 @@
   "tests/test_merge_main_files.py": ["tools"],
   "tests/test_miniyaml.py": [],
   "tests/test_modal_app.py": [],
+  "tests/test_modal_deploy_video_vp.py": ["docs"],
   "tests/test_modal_projects.py": [],
   "tests/test_muse_route.py": [],
   "tests/test_muse_try_01.py": [],

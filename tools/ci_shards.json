@@ -1180,6 +1180,10 @@
    "seconds": 19.5,
    "shard": 5
   },
+  "tests/test_modal_deploy_video_vp.py": {
+   "seconds": 19.5,
+   "shard": 6
+  },
   "tests/test_modal_projects.py": {
    "seconds": 19.5,
    "shard": 2
