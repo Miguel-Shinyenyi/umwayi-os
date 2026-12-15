@@ -1,6 +1,6 @@
 section: Goal loop
 title: What the deterministic vet of a leaf does not cover
-number: 452
+number: 453
 
 - Claims are names only. The vet compares the leaf area, new list and checks against the code map paths and marks; it never reads a file and never runs a check. A map that is stale or built from another root gives a wrong pass or a wrong refusal with no warning from this step.
 - Flags are not refusals. A leaf flagged ask or guarded still passes the exit code; the caller attaches the guard tests as checks. A leaf with only flags prints its words, not ok, yet the command still exits 0.

@@ -335,6 +335,7 @@ def build_parser() -> argparse.ArgumentParser:
     tkp = trsub.add_parser("keep", help="print the keep, add and frozen counts and the prompt lines of one leaf (changes nothing)")
     tkp.add_argument("node_id", help="the leaf id, for example 1.1")
     tkp.add_argument("--always", action="append", default=[], help="a test file that runs on every change (repeat)")
+    trsub.add_parser("order", help="order the draft, vetted and back leaves by claims and depends lines: waves, pairs and blocked leaves (changes nothing)")
 
     au = sub.add_parser("autonomy", help="graded autonomy (layer 13): the owner's record, the score per class and "
                                          "autonomy.yaml; off by default")
@@ -906,6 +907,8 @@ def _cmd_tree(args, out) -> int:
             return _cmd_tree_vet(args, out)
         if getattr(args, "tree_command", None) == "keep":
             return _cmd_tree_keep(args, out)
+        if getattr(args, "tree_command", None) == "order":
+            return _cmd_tree_order(args, out)
         record = _goaltree.read(Path(args.root))
         if record is None:
             out.write("No tree yet.\n")
@@ -994,6 +997,58 @@ def _cmd_tree_keep(args, out) -> int:
     except (Exception, KeyboardInterrupt) as e:
         try:
             sys.stderr.write("umwayi: tree keep: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_tree_order(args, out) -> int:
+    """Muse try 7, step 13: `umwayi tree order`. Reads the tree, prints the waves, the pairs and the
+    blocked leaves, and exits 0, or 2 when the order has a cycle. Reads only; changes no state."""
+    from umwayi import goaltree as _goaltree
+    from umwayi import goalorder as _goalorder
+    try:
+        record = _goaltree.read(Path(args.root))
+        if record is None:
+            out.write("No tree yet.\n")
+            return 0
+        plan = _goalorder.plan_order(record)
+        out.write("waves:\n")
+        if plan["waves"]:
+            for pos, wave in enumerate(plan["waves"], 1):
+                out.write(f"{pos}: " + ", ".join(wave) + "\n")
+        else:
+            out.write("none\n")
+        out.write("pairs:\n")
+        if plan["pairs"]:
+            for first, second in plan["pairs"]:
+                out.write(f"{first} before {second}\n")
+        else:
+            out.write("none\n")
+        out.write("blocked:\n")
+        if plan["blocked"]:
+            for leaf_id in sorted(plan["blocked"], key=lambda lid: tuple(int(p) for p in lid.split("."))):
+                out.write(f"{leaf_id} waits for " + ", ".join(plan["blocked"][leaf_id]) + "\n")
+        else:
+            out.write("none\n")
+        if plan["free"]:
+            out.write("free: " + ", ".join(plan["free"]) + "\n")
+        else:
+            out.write("free: none\n")
+        return 0
+    except _goalorder.OrderError as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return 2
+    except _goaltree.TreeError as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return 2
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: tree order: stopped by an unexpected error "
                              f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
         except Exception:
             pass

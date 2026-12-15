@@ -372,6 +372,16 @@
           "help": "print the keep, add and frozen counts and the prompt lines of one leaf (changes nothing)",
           "line": "print the keep, add and frozen counts and the prompt lines of one leaf (changes nothing)",
           "children": []
+        },
+        {
+          "name": "order",
+          "path": [
+            "tree",
+            "order"
+          ],
+          "help": "order the draft, vetted and back leaves by claims and depends lines: waves, pairs and blocked leaves (changes nothing)",
+          "line": "order the draft, vetted and back leaves by claims and depends lines: waves, pairs and blocked leaves (changes nothing)",
+          "children": []
         }
       ]
     },
