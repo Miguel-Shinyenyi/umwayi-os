@@ -12,7 +12,8 @@ from umwayi import goalstate as gs
 from umwayi import logbook
 
 ASK = {"type": "tool_execute_bash", "command": "curl"}
-WORDS = "builder: last Ask me first: action type tool_execute_bash, command word curl"
+WORDS = ("builder: last Ask me first: action type tool_execute_bash, command word curl, exit code 2, "
+         "0 requests")
 
 
 def line(goal, words):
@@ -57,7 +58,8 @@ class PlanRefusedAskTests(cs.CmdCase):
 
     def test_an_ask_that_is_not_a_shell_call_has_no_command_word(self):
         goal = self.refused_start({"hook": UNMATCHED})
-        self.assertEqual(self.err, [line(goal, "builder: last Ask me first: action type tool_other")])
+        self.assertEqual(self.err, [line(goal, "builder: last Ask me first: action type tool_other, "
+                                                 "exit code 2, 0 requests")])
         self.assertEqual(gs.read_goal(self.root, goal)[gs.REFUSED_ASK_KEY], {"type": "tool_other"})
 
     def test_with_no_ask_in_this_run_the_line_is_as_before_even_after_an_older_ask(self):
@@ -66,7 +68,7 @@ class PlanRefusedAskTests(cs.CmdCase):
         for steps in ((), ({"hook": DELETE},)):  # no block at all, and a No only
             with self.subTest(steps=steps):
                 goal = self.refused_start(*steps)
-                self.assertEqual(self.err, [line(goal, "builder")])
+                self.assertEqual(self.err, [line(goal, "builder: exit code 2, 0 requests")])
                 self.assertNotIn(gs.REFUSED_ASK_KEY, gs.read_goal(self.root, goal))
                 self.assertNotIn("Last Ask me first", self.entry(goal).checked)
 

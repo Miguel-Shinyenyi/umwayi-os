@@ -273,7 +273,15 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
                 tail = (f"The kept plan waits; run umwayi goal accept-plan {goal} to put it up for approval at its cost.")
         except UmwayiError:
             pass
-        ctx.warn(f"No: the plan of goal {goal} was refused ({word}). {tail}")
+        try:
+            g = gs.read_goal(ctx.root, goal)
+            turns = (f" The guide used all {g[gs.REFUSED_REQUESTS_KEY]} of its turns."
+                     if g.get(gs.REFUSED_MAX_TURNS_KEY) is True
+                     and isinstance(g.get(gs.REFUSED_REQUESTS_KEY), int)
+                     and not isinstance(g.get(gs.REFUSED_REQUESTS_KEY), bool) else "")
+        except UmwayiError:
+            turns = ""
+        ctx.warn(f"No: the plan of goal {goal} was refused ({word}).{turns} {tail}")
     return o.exit
 
 
@@ -1256,7 +1264,10 @@ def _refused_words(g, ctx=None):
         return "budget"
     a = g.get(gs.REFUSED_ASK_KEY)
     if a:
-        return f"{g['refused']}: {gs.refused_ask_words(a)}"
+        return f"{g['refused']}: {gs.refused_ask_words(a)}{gs.refused_run_words(g)}"
+    if g.get("refused") == "builder":
+        extra = gs.refused_run_words(g)
+        return f"builder: {extra[2:]}" if extra else "builder"
     c = g.get(gs.REFUSED_CONTEXT_KEY)
     if c:
         return f"{g['refused']}: {gs.refused_context_words(c)}{_private_note(ctx, c)}"

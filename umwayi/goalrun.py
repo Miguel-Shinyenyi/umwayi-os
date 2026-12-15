@@ -1409,6 +1409,34 @@ def block_since(root, mark, only=None):
     return gs.block_words(found.group("rule"), found.group("answer"), found.group("type"), ids, found.group("word"))
 
 
+def guide_run_requests(root, mark, agent):
+    """How many requests the guide run after `mark` made, read from the settled report of the run (the logbook
+    `Settled run ... requests N` line of `umwayi budget`), or None. Only the added line is read, never the helper's
+    output; the newest settle of that agent wins. A logbook that cannot be read, or a run with no settle, is None."""
+    if mark is None:
+        return None
+    try:
+        entries = logbook.read_checked(root)
+    except UmwayiError:
+        return None
+    found = None
+    for e in own_entries(entries, mark):
+        if getattr(e, "source", None) != budget.SOURCE:
+            continue
+        m = budget._SETTLE.match(getattr(e, "added", "") or "")
+        if m and m.group(2) == agent:
+            found = int(m.group(12))  # groups: 2 agent, 12 requests (see budget.parse_ledger)
+    return found
+
+
+def guide_max_turns(root, agent):
+    """The guide agent's `max_turns` from agents.yaml, or None when it has none or cannot be read."""
+    try:
+        return agents.find(agents.load(root), agent).max_turns
+    except (UmwayiError, OSError, ValueError, AttributeError):
+        return None
+
+
 def block_recommendation(goal, task, b):
     """The text of the one queue row of a blocked builder: what it asked (the action type) and which rule answered."""
     return (f"The builder of goal {goal} task {task} asked for action type {b['type']}, and {gs.block_sentence(b)}. "
@@ -4962,7 +4990,10 @@ class _PlanRun(_Run):
                                context=getattr(self, "refused_context", None),
                                protected=getattr(self, "refused_protected", None), ask=getattr(self, "refused_ask", None),
                                kept=getattr(self, "packets", None) if word == "budget" else None,
-                               size=getattr(self, "refused_size", None))
+                               size=getattr(self, "refused_size", None),
+                               exit_code=getattr(self, "refused_exit", None),
+                               requests=getattr(self, "refused_requests", None),
+                               max_turns=getattr(self, "refused_max_turns", None))
             if word != "readonly":  # W55a: a refused plan removes its worktree; a changed one stays as evidence
                 self.drop_plan_worktree()
             raise _Done(Outcome(2, "plan", "", word))
@@ -5000,7 +5031,8 @@ class _PlanRun(_Run):
         if word == "context" and getattr(self, "refused_size", None) is not None:
             self.say("The guide's second plan is still too large, so the plan is refused.")
             return dataclasses.replace(res, spent_uu=spent), word
-        for name in ("refused_context", "refused_protected", "refused_ask"):
+        for name in ("refused_context", "refused_protected", "refused_ask", "refused_exit", "refused_requests",
+                     "refused_max_turns"):
             try:
                 delattr(self, name)
             except AttributeError:
@@ -5056,7 +5088,8 @@ class _PlanRun(_Run):
         prompt = planning_prompt(self.g["text"], nonce, repo, feedback + lines, sizes, places)
         res = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
         kept = {name: getattr(self, name, None) for name in
-                ("refused_context", "refused_protected", "refused_ask", "refused_size")}
+                ("refused_context", "refused_protected", "refused_ask", "refused_size", "refused_exit",
+                 "refused_requests", "refused_max_turns")}
         word = self.plan_word(res, nonce)
         if word is not None:
             self.packets = first
@@ -5160,6 +5193,12 @@ class _PlanRun(_Run):
             b = block_since(self.root, run_mark(self.guide_mark, getattr(self, "my_runs", ())), only="Ask me first")  # G-0095: a later No does not replace it
             if b is not None:
                 self.refused_ask = {k: b[k] for k in ("type", "command") if k in b}
+            agent = self.agent_of("guide")  # muse try 6, fix 3 (Q-0655): the exit code, the requests and max_turns
+            self.refused_exit = res.code if isinstance(res.code, int) and not isinstance(res.code, bool) else None
+            self.refused_requests = guide_run_requests(self.root, run_mark(self.guide_mark, getattr(self, "my_runs", ())),
+                                                       agent)
+            most = guide_max_turns(self.root, agent)
+            self.refused_max_turns = True if (most is not None and self.refused_requests == most) else None
             return "builder"
         parsed = gp.parse_result_line(res.reader.tagged_text(), "UMWAYI-PLAN", nonce, gp.MAX_PLAN_BYTES)
         if not parsed.ok:
