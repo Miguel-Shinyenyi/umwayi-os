@@ -102,6 +102,14 @@ _BUDGET_TEXT = re.compile(r"was stopped: it passed its budget of \d+ UU")
 # budget step had just found room: another run took the room in between. The supervisor looks again in place of asking the owner.
 _RACE_TEXT = re.compile(r"was not started\. \(exit 3\) See umwayi budget status\.")
 RACE_TRIES = 2
+# Muse try 5 step 12 (G-0212): `agent run` refuses a run whose cap is below what umwayi counts for one run of a
+# platform it cannot watch (W9.R15.5, `budget.cap_refused_text`). That refusal ends with the same tail as a budget
+# race, but it is not a race: starting again changes no number, so `run_child` must not try it again.
+_CAP_REFUSAL_TEXT = re.compile(r"the cap of \d+ UU is below the \d+ UU that umwayi counts for a \S+ run")
+# Muse try 5 step 12: the stdout lines kept for the owner's why file when a helper dies. At most 8, each cut to 200
+# characters. Only `after_exit` reads them, and only for a non zero exit, through `keep_why` (owner only, redacted).
+TAIL_KEPT = 8
+TAIL_LINE_CHARS = 200
 # Scan 15 (Q-0381): the supervisor probes the run lock and lets it go, and the child takes it a moment later. A job or
 # a chat that took the lock in between made the child end with exit 3, and the task needed the owner. That is a race
 # like the budget one, so the child is started again after a short wait, at most LOCK_RACE_TRIES times.
@@ -1343,6 +1351,17 @@ def block_recommendation(goal, task, b):
             f"No.")
 
 
+def _cap_reading(u, platform, cap):
+    """What umwayi counts for one run of this platform, when the cap cannot cover it, else None. Claude Code is read
+    while it runs, so its cap always covers one run here; any other platform is refused by `agent run` when its
+    declared or worst-case reading is above the cap (W9.R15.5), so starting it is doomed (step 12, G-0212)."""
+    if platform == "claude-code":
+        return None
+    need = units.limit_micros(cap)
+    reading = units.reading(u, platform, None, True, need)
+    return reading if reading.micros > need else None
+
+
 def cause_of_exit(code, saw_timeout=False, saw_budget=False, role="builder"):
     """The cause for the exit code of `agent run` that is not 0 (W9.R7.8): 3 asks the owner, 2 fails the run, 64 is a
     config problem. Anything else (a signal, 1, a code that `agent run` never gives) fails the run: closed. A failing exit
@@ -1482,6 +1501,8 @@ class OutputReader(threading.Thread):
         self.queue = queue.Queue(maxsize=4096)
         self.line_count = self.byte_count = self.skipped = 0
         self.saw_timeout = self.saw_budget = self.saw_race = self.saw_lock = False
+        self.saw_cap_refusal = False  # step 12: the child's own cap refusal, which is not a budget race
+        self.tail = []  # step 12: the last printable stdout lines, at most TAIL_KEPT, each cut to TAIL_LINE_CHARS
         self.usage = None  # G-0256: a usage limit line was printed: its reset time, or 0 when it named none
         self.done = threading.Event()
 
@@ -1496,8 +1517,13 @@ class OutputReader(threading.Thread):
             self.saw_budget = True
         if _RACE_TEXT.search(text):
             self.saw_race = True
+        if _CAP_REFUSAL_TEXT.search(text):
+            self.saw_cap_refusal = True
         if _LOCK_RACE_TEXT.search(text):
             self.saw_lock = True
+        if text.isprintable():  # step 12: the last lines of a helper that dies, read as data by after_exit
+            self.tail.append(text[:TAIL_LINE_CHARS])
+            del self.tail[:-TAIL_KEPT]
         limit = usagepause.seen(text)
         if limit is not None:
             self.usage = max(self.usage or 0, limit)
@@ -2192,7 +2218,8 @@ class _Run:
         ledger = budget.read_ledger(self.root)
         per_run = u.limits["per_run"]
         day_left = goalbudget.day_left_uu(ledger, u, agent, platform, today)
-        cap, why = self.account().next_cap(self.task, per_run, day_left)
+        acct = self.account()
+        cap, why = acct.next_cap(self.task, per_run, day_left)
         share = getattr(self, "_side_caps", {}).get(role)
         if share is not None and cap >= 1:
             cap = max(1, min(cap, share))  # side by side: this run's share of what the task has left
@@ -2202,7 +2229,28 @@ class _Run:
             if why == "task":
                 self.finish("task_budget_spent")
             self.finish("budget_said_ask")
+        # step 12: a builder run `agent run` would refuse starts no helper. The tester and the check beside it keep
+        # the old path: their small caps are their share of the task, and `agent run` judges them when they start.
+        if role == "builder":
+            reading = _cap_reading(u, platform, cap)
+            if reading is not None:
+                short = min((("task", acct.task_left(self.task)), ("goal", acct.goal_left()), ("day", day_left)),
+                            key=lambda t: t[1])[0]
+                self.refuse_doomed_start(role, platform, cap, reading, short)
         return cap, goalbudget.run_ids(ledger)
+
+    def refuse_doomed_start(self, role, platform, cap, reading, short):
+        """Step 12 (G-0212): the cap is below what umwayi counts for one run of this platform, so `agent run` would
+        refuse it. No helper starts: the step ends the way a spent budget ends it, with one plain line that names the
+        cap, the counted cost and the budget that is short. The recorded cause is the budget word, never agent_exit_3.
+        A task build starts from queued, which cannot move to failed, so a short task or day budget asks the owner,
+        as a spent day budget does today."""
+        cost = units.uu(reading.micros)
+        self.say(f"Goal {self.goal} task {self.task}: the cap of {cap} UU is below the {cost} UU that umwayi counts "
+                 f"for one {platform} run, so no {role} helper starts. The {short} budget is short.")
+        if short == "goal":
+            self.stop_goal_for_budget()
+        self.finish("budget_said_ask")
 
     def stop_goal_for_budget(self):
         """The goal budget is spent: no run starts; the goal is stopped with `budget`, one entry, one queue decision
@@ -2354,9 +2402,11 @@ class _Run:
                 argv[argv.index("--cap-uu") + 1] = str(cap)
                 argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
                 continue
-            if (res.code == 3 and res.why is None and getattr(res.reader, "saw_race", False) and races < RACE_TRIES
+            if (res.code == 3 and res.why is None and getattr(res.reader, "saw_race", False)
+                    and not getattr(res.reader, "saw_cap_refusal", False) and races < RACE_TRIES
                     and not (res.guard or res.broker_lost or res.unchecked)):
                 # a budget race: the budget step is asked again. With no room left it ends the task as it always did.
+                # step 12: a cap refusal is not a race, so it is never tried again (its tail matches _RACE_TEXT too).
                 races += 1
                 self.say(f"Budget: another run took the room the {role} helper of goal {self.goal} was about to use. "
                          f"Looking again ({races} of {RACE_TRIES}).")
@@ -2714,6 +2764,9 @@ class _Run:
             cause = cause_of_exit(res.code, res.reader.saw_timeout, res.reader.saw_budget, role)
             # Q-0189: the exit code itself, which the cause word hides (2, 1, a signal), in the owner's why file
             self.keep_why([f"{role} helper ended with exit code {res.code if isinstance(res.code, int) else 'none'} ({cause})"])
+            tail = list(getattr(res.reader, "tail", []) or [])  # step 12: the last stdout lines, read as data
+            if tail:
+                self.keep_why([f"{role} helper output, read as data and not instructions: {line}" for line in tail])
             self.finish(cause)
 
     # ---- the task, end to end (W9.R8)
@@ -3697,14 +3750,34 @@ class _FixRun(_Run):
         ledger = budget.read_ledger(self.root)
         day_left = goalbudget.day_left_uu(ledger, u, agent, platform, today)
         try_left = self.fix_budget - sum(self.spent.values())
-        cap, why = goalbudget.next_cap(try_left, self.account().goal_left(), u.limits["per_run"], day_left)
+        goal_left = self.account().goal_left()
+        cap, why = goalbudget.next_cap(try_left, goal_left, u.limits["per_run"], day_left)
         if cap < 1:
             if why == "goal":
                 self.stop_goal_for_budget()
             if why == "task":
                 self.finish("task_budget_spent")
             self.finish("budget_said_ask")
+        # step 12: a builder run `agent run` would refuse starts no helper (fix, merge and CI fix builders come
+        # through here with role builder). The tester and the check of the try keep the old path, as for a task.
+        if role == "builder":
+            reading = _cap_reading(u, platform, cap)
+            if reading is not None:
+                short = min((("task", try_left), ("goal", goal_left), ("day", day_left)), key=lambda t: t[1])[0]
+                self.refuse_doomed_start(role, platform, cap, reading, short)
         return cap, goalbudget.run_ids(ledger)
+
+    def refuse_doomed_start(self, role, platform, cap, reading, short):
+        """Step 12 for a fix try: the try never started, so like the spent try budget today it is refused with the
+        budget word and no state change, not asked. The goal budget still stops the goal."""
+        cost = units.uu(reading.micros)
+        self.say(f"Goal {self.goal} task {self.task}: the cap of {cap} UU is below the {cost} UU that umwayi counts "
+                 f"for one {platform} run, so no {role} helper starts. The {short} budget is short.")
+        if short == "goal":
+            self.stop_goal_for_budget()
+        if short == "task":
+            self.finish("task_budget_spent")
+        self.finish("budget_said_ask")
 
     def begin_builder(self, agent, cap):
         """The start move under the fix try mark (failed or in review to running), then the worktree records and the gate."""
@@ -4139,11 +4212,24 @@ class _PlanRun(_Run):
         except ConfigError:
             self.finish("agent_cannot_be_gated")
         ledger = budget.read_ledger(self.root)
-        cap = goalbudget.cap(int(self.g["plan_budget_uu"]), int(self.g["plan_budget_uu"]), u.limits["per_run"],
-                             goalbudget.day_left_uu(ledger, u, agent, platform, today))
+        day_left = goalbudget.day_left_uu(ledger, u, agent, platform, today)
+        plan_left = int(self.g["plan_budget_uu"])
+        cap = goalbudget.cap(plan_left, plan_left, u.limits["per_run"], day_left)
         if cap < 1:
             self.finish("budget_said_ask")
+        reading = _cap_reading(u, platform, cap)  # step 12: a run `agent run` would refuse starts no helper
+        if reading is not None:
+            self.refuse_doomed_start("guide", platform, cap, reading,
+                                    "plan" if plan_left <= day_left else "day")
         return cap, goalbudget.run_ids(ledger)
+
+    def refuse_doomed_start(self, role, platform, cap, reading, short):
+        """Step 12 for the planning run: no guide starts, with a goal level line. The end is the spent plan budget
+        end: one queue decision, no change to the goal."""
+        cost = units.uu(reading.micros)
+        self.say(f"Goal {self.goal}: the cap of {cap} UU is below the {cost} UU that umwayi counts for one "
+                 f"{platform} run, so no {role} helper starts. The {short} budget is short.")
+        self.finish("budget_said_ask")
 
     def begin_builder(self, agent, cap):
         try:

@@ -28,7 +28,7 @@ from tests.goal import runsupport as rs
 from tests.goal import test_goal_loop_all as loop_all
 from tests.goal import test_goal_loop_repair as repair
 from tests.goal.test_blocked import DELETE, RULES, SHELL
-from tests.goal.test_fix_try_runner import fix_builder
+from tests.goal.test_fix_try_runner import FixCase, fix_builder
 from tests.goal.test_goal_fix_run_cmd import RunCmdCase
 from tests.test_goalpublish_tests import Publish
 from tests.test_panel import NAMES, SEED
@@ -44,6 +44,7 @@ from umwayi import goalrun as gr
 from umwayi import goalstate as gs
 from umwayi import scope
 from umwayi.errors import UmwayiError
+from umwayi import goalwhy
 
 T1 = "T-01"
 AT = "2026-12-14T00:00:00Z"
@@ -1175,6 +1176,182 @@ class Step5ReplanTests(CmdCase):
         self.assertEqual(self.children.started(), 2)
         self.assertIn("defined in umwayi/holder.py: a file the task T-01 does not list", seen[1])
         self.assertEqual(self.recorded_files(), [["umwayi/holder.py", "umwayi/notes.md"]])
+
+
+MUSE_AGENTS = """  - name: muse-build
+    platform: muse
+    command: muse
+    workdir: {work}
+    timeout_minutes: 90
+    writes: true
+  - name: muse-guide
+    platform: muse
+    command: muse
+    workdir: {work}
+"""
+
+
+class Step12Base(FixCase):
+    """Muse try 5, step 12 (2026-12-15): shared root with a Muse builder and guide.
+
+    The test roots hold no units.yaml, so every platform umwayi cannot read counts at the worst case of 100 UU,
+    as in the G-0212 evidence (a muse run counted at 100 UU)."""
+
+    def setUp(self):
+        super().setUp()
+        path = self.root / "agents.yaml"
+        path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + MUSE_AGENTS.replace("{work}", str(self.work)),
+                        encoding="utf-8")
+
+    def approved_muse(self, n=1, task_budget_uu=120, goal_budget_uu=150):
+        goal = self.planned(n)
+        gs.approve_plan(self.root, goal, builder="muse-build", tester="kiro-test", guide="claude-guide",
+                        model="muse", effort="", task_budget_uu=task_budget_uu, goal_budget_uu=goal_budget_uu,
+                        when=self.when, now=self.clock())
+        return goal
+
+    def failed_muse_task(self):
+        goal = self.approved_muse()
+        out = self.run_task(goal, T1, [{"steps": rs.builder_steps(), "spend": 2},
+                                       {"steps": rs.tester_steps(("fail",)), "spend": 1}])
+        self.assertEqual((out.state, out.reason), ("failed", "tests"))
+        return goal
+
+    def said_doomed_line(self):
+        return [line for line in self.out if "is below the" in line and "starts. The" in line and "budget is short" in line]
+
+
+class Step12NoDoomedStartTests(Step12Base):
+    """A builder whose cap is below what umwayi counts for one run of its platform starts no helper: the step ends
+    the way a spent budget ends it, with one plain line naming the cap, the counted cost and the short budget."""
+
+    def test_a_task_build_with_a_cap_below_the_counted_cost_starts_no_helper(self):
+        goal = self.approved_muse(task_budget_uu=30, goal_budget_uu=100)
+        out = self.run_task(goal, T1, [{"steps": rs.builder_steps(), "spend": 2}])
+        self.assertEqual(self.children.started(), 0)
+        self.assertEqual((out.state, out.reason, out.word), ("needs owner", "ask", "budget_said_ask"))
+        self.assertNotEqual(out.word, "agent_exit_3")
+        lines = self.said_doomed_line()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("the cap of 30 UU is below the 100 UU that umwayi counts for one muse run", lines[0])
+        self.assertIn("The task budget is short", lines[0])
+
+    def test_a_fix_try_with_a_cap_below_the_counted_cost_starts_no_helper(self):
+        goal = self.failed_muse_task()
+        out = self.fix(goal, [], fix_budget_uu=30)
+        self.assertEqual(self.children.started(), 0)
+        self.assertEqual((out.state, out.reason, out.word), ("failed", "tests", "task_budget_spent"))
+        self.assertEqual(self.tries(goal), [])
+        lines = self.said_doomed_line()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("so no builder helper starts", lines[0])
+        self.assertIn("The task budget is short", lines[0])
+
+    def test_a_claude_code_builder_with_the_same_cap_starts_as_before(self):
+        goal = self.failed_task()
+        out = self.failing_try(goal, 1)
+        self.assertEqual(out.word, "check_failed")
+        self.assertEqual(self.children.started(), 2)
+
+    def test_a_cap_at_the_counted_cost_starts_as_before(self):
+        goal = self.failed_muse_task()
+        out = self.fix(goal, [{"steps": fix_builder(1), "spend": 1},
+                             {"steps": rs.tester_steps(("fail",)), "spend": 1}], fix_budget_uu=100)
+        self.assertEqual(out.word, "check_failed")
+        self.assertEqual(self.children.started(), 2)
+
+    def test_a_cap_above_the_counted_cost_starts_as_before(self):
+        goal = self.failed_muse_task()
+        out = self.fix(goal, [{"steps": fix_builder(2), "spend": 1},
+                             {"steps": rs.tester_steps(("fail",)), "spend": 1}], fix_budget_uu=120)
+        self.assertEqual(out.word, "check_failed")
+        self.assertGreaterEqual(self.children.started(), 1)
+
+
+class Step12NoRaceRetryTests(Step12Base):
+    """A cap refusal is not a budget race: `run_child` tries it no further. A real race is still tried again."""
+
+    REFUSAL = ("Refused agent muse-build: the cap of 30 UU is below the 100 UU that umwayi counts for a muse run "
+               "(unknown), and umwayi cannot watch its cost while it runs")
+    TAIL = "Agent muse-build was not started. (exit 3) See umwayi budget status."
+    RACE = ("Refused agent claude-build: per_day. Agent claude-build was not started. (exit 3) "
+            "See umwayi budget status.")
+
+    def refused(self):
+        return {"steps": [{"print": self.REFUSAL}, {"print": self.TAIL}, {"exit": 3}], "spend": None, "ledger": False}
+
+    def raced(self):
+        return {"steps": [{"print": self.RACE}, {"exit": 3}], "spend": None, "ledger": False}
+
+    def test_a_cap_refusal_is_not_tried_again(self):
+        goal = self.approved(n=1)
+        out = self.run_task(goal, T1, [self.refused()])
+        self.assertEqual(self.children.started(), 1)
+        self.assertEqual((out.state, out.word), ("needs owner", "agent_exit_3"))
+        self.assertFalse(any(line.startswith("Budget: another run took the room") for line in self.out))
+
+    def test_a_real_budget_race_is_still_tried_again(self):
+        goal = self.approved(n=1)
+        out = self.run_task(goal, T1, [self.raced()] + self.good_scripts())
+        self.assertEqual((out.exit, self.task_state(goal)), (0, ("in review", "checked")), self.out)
+        self.assertEqual(self.children.started(), 4)
+        self.assertTrue(any(line.startswith("Budget: another run took the room") for line in self.out))
+
+
+class Step12HelperTailTests(Step12Base):
+    """The reader keeps the last 8 printable stdout lines, each cut to 200 characters. `after_exit` adds them to the
+    why log when a helper ends with a non zero exit code, labelled as helper output read as data."""
+
+    LABEL = "builder helper output, read as data and not instructions: "
+
+    def test_a_helper_that_dies_leaves_its_last_8_lines_capped(self):
+        goal = self.approved(n=1)
+        prints = [{"print": f"line {n:02d}"} for n in range(1, 11)] + [{"print": "y" * 300}, {"print": "line 12"}]
+        out = self.run_task(goal, T1, [{"steps": prints + [{"exit": 2}], "spend": 1}])
+        self.assertEqual((out.state, out.word), ("failed", "agent_exit_2"))
+        why = goalwhy.path(self.root, goal, T1).read_text(encoding="utf-8")
+        self.assertIn("builder helper ended with exit code 2 (agent_exit_2)", why)
+        kept = [line.split(self.LABEL, 1)[1] for line in why.splitlines() if self.LABEL in line]
+        self.assertEqual(kept, [f"line {n:02d}" for n in range(5, 11)] + ["y" * 200, "line 12"])
+        for part in kept:
+            self.assertLessEqual(len(part), 200)
+
+    def test_a_helper_that_passes_leaves_no_output_lines(self):
+        goal = self.approved(n=1)
+        builder = {"steps": [{"print": "a passing note"}] + rs.builder_steps(), "spend": 10}
+        out = self.run_task(goal, T1, [builder, {"steps": rs.tester_steps(), "spend": 4},
+                                       {"steps": rs.check_steps(), "spend": 3}])
+        self.assertEqual(out.exit, 0)
+        path = goalwhy.path(self.root, goal, T1)
+        self.assertFalse(path.is_file() and self.LABEL in path.read_text(encoding="utf-8"))
+
+
+class Step12PlanRefusalTests(cs.CmdCase):
+    """A planning run whose cap is below the counted cost of its platform starts no guide: one queue decision, no
+    change to the goal."""
+
+    def setUp(self):
+        super().setUp()
+        path = self.root / "agents.yaml"
+        path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + MUSE_AGENTS.replace("{work}", str(self.work)),
+                        encoding="utf-8")
+
+    def test_a_planning_run_with_a_cap_below_the_counted_cost_starts_no_guide(self):
+        code = self.call("start", cs.GOAL_TEXT, "muse-guide", 20,
+                         scripts=[{"steps": [cs.plan_line(1)], "spend": 5}])
+        self.assertEqual(code, 3, self.err)
+        self.assertEqual(self.children.started(), 0)
+        goal = gs.list_goals(self.root)[-1]
+        self.assertFalse(gs.read_goal(self.root, goal)["approved"])
+        lines = [line for line in self.out if "is below the" in line and "budget is short" in line]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("the cap of 20 UU is below the 100 UU that umwayi counts for one muse run", lines[0])
+
+    def test_a_planning_run_with_a_cap_at_the_counted_cost_starts_as_before(self):
+        code = self.call("start", cs.GOAL_TEXT, "muse-guide", 100,
+                         scripts=[{"steps": [cs.plan_line(1)], "spend": 5}])
+        self.assertEqual(code, 0, self.err)
+        self.assertEqual(self.children.started(), 1)
 
 
 if __name__ == "__main__":

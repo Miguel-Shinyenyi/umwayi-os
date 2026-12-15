@@ -67,3 +67,11 @@ Step 11 (2026-12-15): what the one clock for logbook dates does not cover
 - The vote file day, the day budgets, the state reads, the credit notes, the proof rows and the trouble log keep their own UTC dates. Only logbook entries and gate asks go through the one clock.
 - The plain message on an unwritten gate entry carries the reason the rules gave, not the lock or disk error itself. A No whose entry cannot be written is still no merge, and it is looked at again like a Yes.
 - No real helper ran. A planted logbook entry stood in for the local date, and a locked logbook stood in for the failed write.
+
+Step 12 (2026-12-15): a helper umwayi would refuse for its cap is not started
+
+- A builder (task build, fix try, merge fix try, CI fix try) or planning guide whose cap is below what umwayi counts for one run of its platform starts no helper, except on claude-code, which umwayi reads while it runs. The step ends the way a spent budget ends it: a task build asks the owner (`budget_said_ask`), a fix try is refused with the budget word and no state change, a spent goal budget stops the goal, and one plain line names the cap, the counted cost and the short budget (task, goal or day). The recorded cause is the budget word, never `agent_exit_3`.
+- A cap refusal is not a budget race: `run_child` tries it no further. A real budget race is still tried again, and the run lock race is unchanged.
+- The reader keeps the last 8 printable stdout lines, each cut to 200 characters. `after_exit` adds them to the why log when a helper ends with a non zero exit code, labelled as helper output read as data. An exit 0 leaves none. The why log redacts every line as before (`goalwhy.write` through `feedback.redact`), so no new redaction was added.
+- The tester and the check beside a builder keep the old path: their small caps are their share of the task, and `agent run` judges them when they start. A planning guide that dies leaves nothing new in the why log: the plan run refuses the plan with its own word and never calls `after_exit`.
+- No real helper ran to prove any of this. Fake agents stood in for the builder, the tester, the check and the guide.
