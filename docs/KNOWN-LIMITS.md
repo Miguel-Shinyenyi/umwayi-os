@@ -2937,6 +2937,14 @@ Second repair (2026-12-15): what the hard fact rule does not cover
 - A hard fault carries the elsewhere lines of the same plan as data. The replan block holds the missing file lines first, then the elsewhere lines, capped as before.
 - No real helper ran to prove the second repair. Fake guides stood in for both runs, and the elsewhere-only plan is proved with one guide run against a holder file that defines the matched name.
 
+Step 13 (2026-12-15): what the missing test repair does not cover
+
+- The tester and guide block is fixed text built from the recorded panel codes only. It names no judge text and no plan check text, so a renamed plan check is still read by the same block.
+- The open scope case after `tests_missing` is still add only for test files the plan does not list. A removed line, a deleted file and a skip line still fail the try, and only a new test file is covered, never an edit of an existing test file.
+- The regenerate step runs only the CI shard and map commands from the generated list, and only after a recorded `tests_missing` reject. Any other generated file is left for the merge tool, and a failing command ends the try as a check failure.
+- The number restore runs the repo number tool and commits the status part with the rebuilt status log, and it never pushes. The publish step pushes after it, as when the pull request was opened.
+- No real helper ran to prove any of this. Fake builders, testers and checks stood in for the helpers, and a fake number tool stood in for the pull request number step.
+
 Repair of step 12 (2026-12-15): the cap pre-check refuses only what `agent run` surely refuses
 
 - The pre-check (`budget.cap_doomed_reading`, called from `goalrun._cap_reading` with the same `units.reading` arguments `agent run` uses) covers only `kiro` and `muse`. Claude Code is read while it runs, and opencode needs the agent provider, model, route and public mark, which a platform and cap alone cannot decide. `umwayi/agents.py` is unchanged: its W9.R15.5 refusal still holds for every platform other than claude-code.
