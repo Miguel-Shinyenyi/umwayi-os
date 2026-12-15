@@ -72,6 +72,9 @@ from deploy import driver, panelstep, rootstate, shadow
 from tests.test_panel import NAMES, SEED, fake_platforms
 
 
+from umwayi import goalgit as gg  # noqa: E402
+
+
 class AmendStep1Tests(unittest.TestCase):
     """Step 1 only: the amendment proposal, evidence, vote, veto, apply, repeal and floor revert."""
 

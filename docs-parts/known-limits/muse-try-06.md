@@ -144,9 +144,6 @@ Step 16 (Q-0595, 2026-12-15): `MUSE_API_KEY` leaves the container and the doc, a
 - The snapshot keeps the sign-in place because it holds the whole home, modes included. Nothing filters dotfiles; a test pins the round trip of `.config/muse/auth.json` at mode 0600.
 - No real `muse` ran. Every new check uses a fake `muse` script with a made exit code, a made environment, and a planted credential name; the real launcher was read only for the path name, and no credential was opened, read or run for real.
 
-section: Goal loop
-title: What an answered task with a leftover branch does not cover
-number: 450
 
 Step 14 (Q-0593, 2026-12-15): on the start of a task queued by an answer, when its own branch exists with no worktree of it registered and nothing else holding the branch, the worktree is made again from the branch with work on it and the task goes on with no builder, and an empty branch is removed and the task builds from the start.
 
