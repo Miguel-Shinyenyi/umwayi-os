@@ -118,6 +118,12 @@ WRITES = tuple(name for name, (_, _, writes) in COMMANDS.items() if writes)
 FIX_COMMANDS = {
     "worktree_add_existing": ("root", ("worktree", "add", "{PATH}", "{BRANCH}"), True),
 }
+# The one write that removes a task branch (muse try 6, step 14): `branch -d` of the task's own branch only, when it
+# holds no work. `-d` and never `-D`, so git itself refuses a branch with commits nothing else holds. The branch name
+# comes from the goal and task ids, never from a caller. Kept apart from COMMANDS for the same reason as FIX_COMMANDS.
+BRANCH_COMMANDS = {
+    "branch_delete": ("root", ("branch", "-d", "{BRANCH}"), True),
+}
 # The reads of `goal publish`. G-0043 T-02: does the task branch hold origin/main, and does it still hold the
 # reviewed tip after the merge tool ran. G-0093 T-01: the commits after the reviewed tip (id, parents, author,
 # committer, whole message) and the files one of them changed, with no replace ref and no hidden submodule. Reads only.
@@ -181,13 +187,15 @@ def spawn_env(home: bool = False, environ=None) -> dict:
 
 
 def _command(name: str) -> tuple:
-    """The entry of `COMMANDS`, `FIX_COMMANDS`, `PUBLISH_COMMANDS`, `STOPPED_COMMANDS`, `RESUME_COMMANDS` or `FIX_TEST_COMMANDS` for `name`.
+    """The entry of `COMMANDS`, `FIX_COMMANDS`, `BRANCH_COMMANDS`, `PUBLISH_COMMANDS`, `STOPPED_COMMANDS`, `RESUME_COMMANDS` or `FIX_TEST_COMMANDS` for `name`.
     ValueError for any other name."""
     if isinstance(name, str):
         if name in COMMANDS:
             return COMMANDS[name]
         if name in FIX_COMMANDS:
             return FIX_COMMANDS[name]
+        if name in BRANCH_COMMANDS:
+            return BRANCH_COMMANDS[name]
         if name in PUBLISH_COMMANDS:
             return PUBLISH_COMMANDS[name]
         if name in STOPPED_COMMANDS:
@@ -932,6 +940,23 @@ def reclaim(root, goal: str, task: str, tip: str) -> Removal:
     if not (isinstance(tip, str) and _SHA.fullmatch(tip)):
         raise ValueError("bad tip")
     return _remove_clean(root, goal, task, tip)
+
+
+def remove_task_branch(root, goal: str, task: str, at: str) -> bool:
+    """Remove the task's own branch when it still points at `at` (muse try 6, step 14): `branch -d`, never `-D`, so a
+    branch that holds commits `at` does not name is refused by git itself and stays. The branch name comes from the
+    goal and task ids, never from a caller. True only when git removed it; a missing branch, a moved branch, a refusal
+    by git, or a branch checked out in a worktree is False, so the caller asks the owner as before. Never force."""
+    _ids(goal, task)
+    if not (isinstance(at, str) and _SHA.fullmatch(at)):
+        raise ValueError("bad BASE")
+    branch = task_branch(goal, task)
+    try:
+        if _branch_tip(root, branch) != at:
+            return False
+        return run_git("branch_delete", root, BRANCH=branch).ok
+    except (GitError, Refused, ValueError):
+        return False
 
 
 def remove_plan(root, goal: str, base: str | None = None) -> Removal:

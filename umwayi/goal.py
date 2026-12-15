@@ -1011,9 +1011,21 @@ def answer(ctx, goal, task, word):
             # so the rerun lines and the leftover warning do not apply
             ctx.say(queued, *resume_lines(t))
         else:
-            ctx.say(queued, *rerun_lines(t),
-                    "If the task's worktree or branch is still there, the next start stops as leftover until you remove it "
-                    "with git worktree remove.")
+            # muse try 6, step 14: yes after the fix tries ran out, with the branch left and no worktree. A branch
+            # with work is made into a worktree again and goes on from its kept commit, so the rerun lines and the
+            # leftover warning do not apply; an empty branch is removed and the task builds from the start, so the
+            # rerun lines apply but no warning does.
+            orphan = gr.answered_orphan_point(ctx.root, goal, task)
+            if orphan is not None and orphan[0] == "work":
+                ctx.say(queued, *resume_lines(t))
+            elif orphan is not None:
+                ctx.say(queued, *rerun_lines(t),
+                        "The task's branch holds no work, so the next start removes the empty branch and builds "
+                        "from the start.")
+            else:
+                ctx.say(queued, *rerun_lines(t),
+                        "If the task's worktree or branch is still there, the next start stops as leftover until you remove it "
+                        "with git worktree remove.")
     else:
         ctx.say(f"Goal {goal} task {task} is stopped. Its worktree stays until you remove it.")
     return OK

@@ -1955,6 +1955,51 @@ def answered_cap_point(root, goal, task):
     return base, tip, path
 
 
+def answered_orphan_point(root, goal, task):
+    """Muse try 6, step 14 (G-0210 T-02, G-0191 T-03, 2026-12-15): (kind, BASE, the recorded tip) when a task the owner
+    answered yes after its fix tries ran out has its branch left with no worktree, else None. Kind is `work` when the
+    branch holds work (a commit after the base, the recorded tip held: the worktree is made again from the branch and
+    the task goes on as in step 10) and `empty` when the branch tip is the base the record names (no commit after it:
+    the empty branch is removed and the task builds from the start). The branch must be the only thing left: no
+    worktree folder, no registration of the path or the branch (so a branch checked out elsewhere is not touched),
+    nothing else named. A branch past the base that does not hold the recorded tip holds commits the record does not
+    know, so it is None. Tries left, a missing base, and anything else unreadable are None: the task then takes the
+    path of any other task. Reads only; it changes nothing itself. The empty case needs no recorded tip: a branch at
+    the base holds no work whatever the tip says, and the delete itself (`branch -d`, never force) still refuses a
+    base with unmerged work, so that branch stays and asks as today."""
+    try:
+        t = gs.read_task(root, goal, task)
+        branch = gp.branch_name(goal, task)
+        base, tip = t.get("base") or "", t.get("tip") or ""
+        if (t["state"], t["reason"]) != ("queued", "answered") or not base:
+            return None
+        if (t.get("branch") or "") not in ("", branch):
+            return None
+        events = goallog.read(fsutil.read_regular(gs.events_path(root, goal, task),
+                                                  goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
+        if gf.failed_tries(events) < gf.MAX_TRIES:
+            return None
+        if os.path.lexists(gg.worktree_path(gg.real_root(root), goal, task)):
+            return None
+        found = gg.leftover(root, goal, task)
+        if ("task-branch", branch) not in found:
+            return None
+        if [f for f in found if f != ("task-branch", branch)]:
+            return None
+        head = GIT.branch_tip(root, branch)
+        if head is None:
+            return None
+        if head == base:
+            return ("empty", base, tip)
+        if not tip or tip == base:
+            return None
+        if not gg.branch_has_tip(root, branch, tip):
+            return None
+        return ("work", base, tip)
+    except (UmwayiError, ValueError, OSError):
+        return None
+
+
 class _Run:
     """The state of one task through its runs: the builder, the scope check, the tester and the guide's check."""
 
@@ -2960,6 +3005,35 @@ class _Run:
         self.scope_check()
         self.step_kill()
 
+    def remake_orphan_worktree(self, orphan):
+        """Muse try 6, step 14: make the worktree again from the kept branch of an answered task (kind `work`), the
+        way a fix try makes its worktree (`goalworktree.ensure`), and read step 10's point again. (BASE, the tip, the
+        path) when the task can now go on from its branch, else None: the task then builds from the start and its
+        branch stops it as leftover, as today. One line says which."""
+        _kind, _base, _tip = orphan
+        err = goalworktree.ensure(self.root, self.goal, self.task)
+        if err is not None:
+            self.say(f"Goal {self.goal} task {self.task}: its worktree is gone and cannot be made again from its "
+                     f"branch ({err}), so the task builds from the start and stops as leftover until you remove it.")
+            return None
+        kept = answered_cap_point(self.root, self.goal, self.task)
+        if kept is None:  # the branch moved under us; the build below stops as leftover, as today
+            self.say(f"Goal {self.goal} task {self.task}: its branch changed while the worktree was made again, so "
+                     "the task builds from the start and stops as leftover until you remove it.")
+            return None
+        self.say(f"Goal {self.goal} task {self.task}: its worktree is gone, so it is made again from its kept "
+                 "branch. The commit is kept, so no builder runs. Main is merged next, then the checks.")
+        return kept
+
+    def remove_orphan_branch(self, orphan):
+        """Muse try 6, step 14: remove the empty branch of an answered task (kind `empty`) with the checked command
+        that removes a task branch (`branch -d`, never force). One line says so when it is gone; when it stays, the
+        build below stops as leftover, as today."""
+        _kind, base, _tip = orphan
+        if gg.remove_task_branch(self.root, self.goal, self.task, base):
+            self.say(f"Goal {self.goal} task {self.task}: its branch holds no work, so the empty branch is removed "
+                     "and the task builds from the start.")
+
     def go_pipeline(self):
         """queued to in review: the builder, the scope check, the tester, the guide's check (W9.R8). Returns an Outcome.
         A stale task whose commit is kept has no builder run (G-0091, `take_kept_work`)."""
@@ -2977,7 +3051,19 @@ class _Run:
                 self.kept_tree = (lost[1], lost[3])
                 self.say(f"Goal {self.goal} task {self.task}: its supervisor ended while the builder ran. The builder "
                          "goes on in the worktree it left.")
-            self.build()
+                self.build()
+            else:
+                orphan = answered_orphan_point(self.root, self.goal, self.task)
+                if orphan is not None and orphan[0] == "work":
+                    kept = self.remake_orphan_worktree(orphan)
+                else:
+                    kept = None
+                if kept is not None:
+                    self.take_kept_work(*kept)
+                else:
+                    if orphan is not None and orphan[0] == "empty":
+                        self.remove_orphan_branch(orphan)
+                    self.build()
         self.merge_main()
         self.review()
         if self.tip_moved():

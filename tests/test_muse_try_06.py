@@ -2827,5 +2827,262 @@ class Q0595SnapshotTests(unittest.TestCase):
         self.assertEqual(os.stat(place).st_mode & 0o777, 0o600)
 
 
+from umwayi import amend, goallog, logbook, panel, rules
+
+
+from tests.goal.test_goal_fix_run_cmd import RunCmdCase
+
+
+from umwayi import goalfix as gf
+
+
+from umwayi import goalworktree
+
+
+class Q0593Step14OrphanBranchTests(RunCmdCase):
+    """Step 14 only (Q-0593): an answered task whose branch is left with no worktree goes on.
+
+    With work on the branch the worktree is made again from the branch, the way a fix try makes its worktree, and
+    the task goes on with no builder; with no work the empty branch is removed and the task builds from the start.
+    A reset branch, a branch checked out elsewhere, tries left, or anything unreadable still asks as before. Never
+    force, and never a delete of a branch that holds work."""
+
+    T1 = "T-01"
+    BRANCH = "umwayi/g-0001-t-01"
+
+    def capped_unanswered(self):
+        """A failed task and three failed fix tries: needs owner (fix_cap), with work on its branch."""
+        goal = self.failed_task()
+        for n in (1, 2):
+            out = self.failing_try(goal, n)
+            self.assertEqual((out.state, out.word), ("failed", "check_failed"), self.warned)
+        out = self.failing_try(goal, 3)
+        self.assertEqual((out.state, out.reason), ("needs owner", "fix_cap"), self.warned)
+        return goal
+
+    def capped_answered(self):
+        """capped_unanswered plus the owner's yes: queued (answered) with work on its branch."""
+        goal = self.capped_unanswered()
+        self.assertEqual(self.answer(goal, "yes"), 0, self.warned)
+        t = self.record(goal)
+        self.assertEqual((t["state"], t["reason"]), ("queued", "answered"))
+        self.assertTrue(gf.holds_work(t), "the record keeps the branch and its tip")
+        return goal
+
+    def empty_unanswered(self):
+        """Like capped_unanswered but nothing was ever committed: the builder exits without a commit, so the branch
+        is still at the base it was made from and the record keeps no branch or tip."""
+        goal = self.approved(n=1)
+        out = self.run_task(goal, self.T1, [{"steps": [{"exit": 0}], "spend": 2}])
+        self.assertEqual((out.state, out.reason), ("failed", "outcome"), self.warned)
+        for _n in (1, 2):
+            out = self.fix(goal, [{"steps": [{"exit": 0}], "spend": 1}])
+            self.assertEqual(out.state, "failed", self.warned)
+        out = self.fix(goal, [{"steps": [{"exit": 0}], "spend": 1}])
+        self.assertEqual((out.state, out.reason), ("needs owner", "fix_cap"), self.warned)
+        t = self.record(goal)
+        self.assertEqual(t.get("branch"), "")
+        self.assertEqual(t.get("tip"), "")
+        self.assertEqual(self.branch_tip(), t["base"], "no commit after the base")
+        return goal
+
+    def empty_answered(self):
+        """empty_unanswered plus the owner's yes, with the worktree already gone."""
+        goal = self.empty_unanswered()
+        self.assertEqual(self.answer(goal, "yes"), 0, self.warned)
+        t = self.record(goal)
+        self.assertEqual((t["state"], t["reason"]), ("queued", "answered"))
+        self.unhouse(goal)
+        return goal
+
+    def start(self, goal, scripts):
+        self.make_env(scripts)
+        self.said, self.warned = [], []
+        return gl.run(self.ctx(), goal)
+
+    def answer(self, goal, word):
+        self.make_env([])
+        self.said = []
+        return gl.answer(dataclasses.replace(self.ctx(), tty=lambda: True), goal, self.T1, word)
+
+    def unhouse(self, goal):
+        """Take the task's worktree away: the step starts from the worktree already gone, so the fixture removes it
+        with force (a failed try leaves untracked notes behind). The branch and the records are untouched."""
+        path = gg.worktree_path(gg.real_root(self.root), goal, self.T1)
+        rs.git(self.root, "worktree", "remove", "--force", path)
+        rs.git(self.root, "worktree", "prune")
+        self.assertFalse(os.path.lexists(path))
+        return path
+
+    def branch_tip(self):
+        return rs.git(self.root, "rev-parse", self.BRANCH).strip()
+
+    # ---- the point: what it names -------------------------------------------------
+
+    def test_a_branch_with_work_and_no_worktree_is_work(self):
+        goal = self.capped_answered()
+        t = self.record(goal)
+        self.unhouse(goal)
+        self.assertEqual(gr.answered_orphan_point(self.root, goal, self.T1), ("work", t["base"], t["tip"]))
+
+    def test_an_empty_branch_is_empty_with_no_recorded_tip(self):
+        goal = self.empty_answered()
+        t = self.record(goal)
+        self.assertEqual(t.get("tip"), "")
+        self.assertEqual(self.branch_tip(), t["base"])
+        self.assertEqual(gr.answered_orphan_point(self.root, goal, self.T1), ("empty", t["base"], ""))
+
+    def test_a_worktree_that_is_still_there_is_not_an_orphan(self):
+        goal = self.capped_answered()
+        self.assertIsNone(gr.answered_orphan_point(self.root, goal, self.T1))
+
+    def test_tries_left_are_not_an_orphan(self):
+        goal = self.approved(n=1)
+        self.make_env([{"steps": rs.builder_steps(), "spend": 2},
+                       {"steps": rs.tester_steps(("unclear",)), "spend": 1}])
+        self.said, self.warned = [], []
+        out = gr.run_task(self.env, goal, self.T1)
+        self.assertEqual((out.state, out.reason), ("needs owner", "unclear"))
+        self.assertEqual(self.answer(goal, "yes"), 0)
+        self.unhouse(goal)
+        self.assertIsNone(gr.answered_orphan_point(self.root, goal, self.T1), "tries are left")
+
+    def test_a_branch_reset_to_an_unmerged_base_is_empty_but_stays(self):
+        goal = self.capped_answered()
+        t = self.record(goal)
+        self.unhouse(goal)
+        rs.git(self.root, "update-ref", "refs/heads/" + self.BRANCH, t["base"])
+        self.assertEqual(gr.answered_orphan_point(self.root, goal, self.T1), ("empty", t["base"], t["tip"]))
+        self.assertFalse(gg.remove_task_branch(self.root, goal, self.T1, t["base"]),
+                         "the base holds refused work: -d refuses and the branch stays")
+
+    def test_a_branch_ahead_of_an_empty_record_is_not_an_orphan(self):
+        goal = self.empty_answered()
+        t = self.record(goal)
+        (self.root / "extra.txt").write_text("branch work the record does not know\n", encoding="utf-8")
+        rs.git(self.root, "add", "extra.txt")
+        rs.git(self.root, "commit", "-q", "-m", "unknown commit")
+        rs.git(self.root, "update-ref", "refs/heads/" + self.BRANCH, "refs/heads/main")
+        self.assertNotEqual(self.branch_tip(), t["base"])
+        self.assertIsNone(gr.answered_orphan_point(self.root, goal, self.T1))
+
+    def test_a_branch_checked_out_elsewhere_is_not_an_orphan(self):
+        goal = self.capped_answered()
+        self.unhouse(goal)
+        elsewhere = str(self.root) + "-elsewhere"
+        self.addCleanup(shutil.rmtree, elsewhere, True)
+        rs.git(self.root, "worktree", "add", elsewhere, self.BRANCH)
+        try:
+            self.assertIsNone(gr.answered_orphan_point(self.root, goal, self.T1))
+        finally:
+            rs.git(self.root, "worktree", "remove", elsewhere)
+
+    def test_a_task_that_was_never_answered_is_not_an_orphan(self):
+        goal = self.failed_task()
+        self.unhouse(goal)
+        self.assertIsNone(gr.answered_orphan_point(self.root, goal, self.T1))
+
+    # ---- the delete command: checked, never force ----------------------------------
+
+    def test_the_branch_delete_command_is_pinned(self):
+        self.assertEqual(gg.BRANCH_COMMANDS,
+                         {"branch_delete": ("root", ("branch", "-d", "{BRANCH}"), True)})
+        self.assertNotIn("branch_delete", gg.COMMANDS)
+        self.assertNotIn("-D", gg.BRANCH_COMMANDS["branch_delete"][1])
+
+    def test_remove_task_branch_removes_only_its_empty_branch_at_its_tip(self):
+        goal = self.empty_answered()
+        t = self.record(goal)
+        self.assertTrue(gg.remove_task_branch(self.root, goal, self.T1, t["base"]))
+        self.assertFalse(rs.git(self.root, "rev-parse", "--verify", "--quiet",
+                                "refs/heads/" + self.BRANCH, check=False))
+
+    def test_remove_task_branch_refuses_a_branch_with_work(self):
+        goal = self.capped_answered()
+        t = self.record(goal)
+        self.unhouse(goal)
+        self.assertFalse(gg.remove_task_branch(self.root, goal, self.T1, t["tip"]))
+        self.assertFalse(gg.remove_task_branch(self.root, goal, self.T1, t["base"]))
+        self.assertEqual(self.branch_tip(), t["tip"], "a branch that holds work stays")
+
+    def test_remove_task_branch_refuses_a_moved_or_missing_branch(self):
+        goal = self.empty_answered()
+        t = self.record(goal)
+        self.assertFalse(gg.remove_task_branch(self.root, goal, self.T1, "0" * 40))
+        rs.git(self.root, "branch", "-d", self.BRANCH)
+        self.assertFalse(gg.remove_task_branch(self.root, goal, self.T1, t["base"]))
+        with self.assertRaises(ValueError):
+            gg.remove_task_branch(self.root, "nope", self.T1, t["base"])
+        with self.assertRaises(ValueError):
+            gg.remove_task_branch(self.root, goal, self.T1, "not-a-sha")
+
+    # ---- the start: work goes on, empty builds over ---------------------------------
+
+    def test_a_branch_with_work_goes_on_with_no_builder(self):
+        goal = self.capped_answered()
+        tries_before = self.tries(goal)
+        self.unhouse(goal)
+        code = self.start(goal, [{"steps": rs.tester_steps(), "spend": 1},
+                               {"steps": rs.check_steps(), "spend": 1}])
+        self.assertEqual(code, 0, self.warned)
+        self.assertEqual(self.task_state(goal), ("in review", "checked"), self.warned)
+        self.assertEqual(self.builders_started(), 0, "no builder runs: the work on the branch is kept")
+        self.assertEqual(self.tries(goal), tries_before, "no fix try is counted")
+        self.assertTrue(any("made again from its kept branch" in line for line in self.said), self.said)
+
+    def test_an_empty_branch_is_removed_and_the_task_builds_from_the_start(self):
+        goal = self.empty_answered()
+        base = self.record(goal)["base"]
+        code = self.start(goal, [{"steps": rs.builder_steps(), "spend": 2},
+                                {"steps": rs.tester_steps(), "spend": 1},
+                                {"steps": rs.check_steps(), "spend": 1}])
+        self.assertEqual(code, 0, self.warned)
+        self.assertEqual(self.task_state(goal), ("in review", "checked"), self.warned)
+        self.assertEqual(self.builders_started(), 1, "the task builds from the start")
+        self.assertNotEqual(self.branch_tip(), base, "the start remade the branch and committed new work on it")
+        self.assertTrue(any("empty branch is removed" in line for line in self.said), self.said)
+
+    def test_a_reset_branch_still_asks_as_leftover(self):
+        goal = self.capped_answered()
+        t = self.record(goal)
+        self.unhouse(goal)
+        rs.git(self.root, "update-ref", "refs/heads/" + self.BRANCH, t["base"])
+        self.assertEqual(self.start(goal, []), 3, self.warned)
+        self.assertEqual(self.task_state(goal), ("needs owner", "leftover"), self.warned)
+        self.assertEqual(self.branch_tip(), t["base"], "a branch the record does not know stays")
+
+    def test_an_elsewhere_branch_still_asks_as_leftover(self):
+        goal = self.capped_answered()
+        self.unhouse(goal)
+        elsewhere = str(self.root) + "-elsewhere"
+        self.addCleanup(shutil.rmtree, elsewhere, True)
+        rs.git(self.root, "worktree", "add", elsewhere, self.BRANCH)
+        try:
+            self.assertEqual(self.start(goal, []), 3, self.warned)
+            self.assertEqual(self.task_state(goal), ("needs owner", "leftover"), self.warned)
+        finally:
+            rs.git(self.root, "worktree", "remove", elsewhere)
+
+    # ---- the answer: what yes means -------------------------------------------------
+
+    def test_answer_yes_after_the_cap_with_no_worktree_says_go_on(self):
+        goal = self.capped_unanswered()
+        self.unhouse(goal)
+        self.assertEqual(self.answer(goal, "yes"), 0, self.warned)
+        text = "\n".join(self.said)
+        self.assertIn("go on from the kept commit", text)
+        self.assertNotIn("starts the task over", text)
+        self.assertNotIn("leftover", text)
+
+    def test_answer_yes_for_an_empty_branch_says_it_builds_from_the_start(self):
+        goal = self.empty_unanswered()
+        self.unhouse(goal)
+        self.assertEqual(self.answer(goal, "yes"), 0, self.warned)
+        text = "\n".join(self.said)
+        self.assertIn("starts the task over", text)
+        self.assertIn("removes the empty branch", text)
+        self.assertNotIn("leftover", text)
+
+
 if __name__ == "__main__":
     unittest.main()
