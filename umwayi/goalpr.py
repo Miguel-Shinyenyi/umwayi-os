@@ -391,6 +391,14 @@ def goal_of_head(head):
     return m.group(1).upper() if m else None
 
 
+def task_of_head(head):
+    """`T-02` for the head branch `umwayi/g-0179-t-02`, None for the goal
+    branch `umwayi/g-0179` (the goal's pull request has no single task), else
+    None. Reads only; the widths match `goal_of_head`."""
+    m = re.fullmatch(r"umwayi/g-[0-9]{4}-t-([0-9]{2})", head) if isinstance(head, str) else None
+    return ("T-" + m.group(1)) if m else None
+
+
 def slot(root, repo: str, goal: str, own=(), busy=None, outside=()):
     """May `goal` open a pull request now? (True, None, None), or (False, the number that holds it back, `goal` or
     `limit`), or (None, None, None) when the open pull requests cannot be read. `own`: numbers that do not count (the

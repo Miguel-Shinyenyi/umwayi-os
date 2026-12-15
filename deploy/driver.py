@@ -1167,12 +1167,13 @@ class Driver:
         except (OSError, ValueError):
             return {}
 
-    def start_wanted_fix(self, start=None, head_of=None) -> int:
+    def start_wanted_fix(self, start=None, head_of=None, goal_start=None) -> int:
         """The fix try after two rejects that could not start when the judges voted, because a task was being built and
         a fix try needs the root to itself. It is asked to start again here, with no new vote, while the pull request
         still has the head that was rejected and its task is still in review. After MAX_FIX_STARTS it is left to the
         owner and said. Returns how many started. Q-0506: one pull request that cannot even be looked at is left for
-        the next pass with its type named, and the others are still tried."""
+        the next pass with its type named, and the others are still tried. Muse try 6, step 18: a goal pull request
+        starts its fix try on the goal branch; the owning task is read back from its reject event."""
         wanted, done = self.fix_wanted(), 0
         if not wanted:
             return 0
@@ -1181,8 +1182,18 @@ class Driver:
         head_of = head_of or panelstep._gh_head
         for number, w in sorted(wanted.items()):
             try:
-                still = (state.tasks or {}).get((w["goal"], w["task"]), "in review") == "in review" \
-                    and head_of(str(self.root), int(number)) == w["head"]
+                if w.get("goal_fix"):
+                    from umwayi import goalcombine as _gc
+
+                    tasks = _gc.goal_pull_tasks(str(self.root), w["goal"], int(number))
+                    owner = _gc.reject_owner(str(self.root), w["goal"], tasks, int(number), w["head"]) if tasks \
+                        else w["task"]
+                    still = bool(tasks) and (state.tasks or {}).get((w["goal"], owner), "in review") == "in review" \
+                        and head_of(str(self.root), int(number)) == w["head"]
+                else:
+                    owner = None
+                    still = (state.tasks or {}).get((w["goal"], w["task"]), "in review") == "in review" \
+                        and head_of(str(self.root), int(number)) == w["head"]
             except Exception as e:  # noqa: BLE001
                 self.out(f"Project {self.p.id}: the panel's work on pull request #{number} met "
                          f"{type(e).__name__}. It is left for the next pass.")
@@ -1190,9 +1201,18 @@ class Driver:
             if not still:
                 wanted.pop(number)
                 continue
-            left = (start or panelstep.fix_after_reject)(str(self.root), w["goal"], w["task"], w["head"], self.out)
+            if w.get("goal_fix"):
+                if goal_start is not None:
+                    left = goal_start(str(self.root), w["goal"], owner, w["head"], self.out, number=int(number))
+                else:
+                    from umwayi import goalcombine as _gc
+
+                    left = _gc.start_goal_fix(str(self.root), w["goal"], owner, w["head"], when=self.today(),
+                                              number=int(number))
+            else:
+                left = (start or panelstep.fix_after_reject)(str(self.root), w["goal"], w["task"], w["head"], self.out)
             if left not in ("not_started", panelstep.BLOCKED):
-                self.out(f"Project {self.p.id}: the fix try of goal {w['goal']} task {w['task']} after the reject of pull "
+                self.out(f"Project {self.p.id}: the fix try of goal {w['goal']} task {owner or w['task']} after the reject of pull "
                          f"request #{number} ended as {left}.")
                 wanted.pop(number)
                 done += 1
@@ -1243,8 +1263,18 @@ class Driver:
                     heads[number] = panelstep._gh_head(str(self.root), number)
                 return heads[number]
 
-            for (goal, task), number in sorted(self.merge_pulls(state).items(), key=lambda kv: kv[1]):
-                if (state.tasks or {}).get((goal, task), "in review") not in ("in review", "needs owner", "failed") \
+            for (goal, task), number in sorted(self.loop_pulls(state).items(), key=lambda kv: kv[1]):
+                if task is None:
+                    # muse try 6, step 18: the goal's pull request counts as the loop's own work to do
+                    from umwayi import goalcombine as _gc
+
+                    goal_tasks = _gc.goal_pull_tasks(str(self.root), goal, number)
+                    if not goal_tasks or all((state.tasks or {}).get((goal, t), "in review")
+                                             not in ("in review", "needs owner", "failed") for t in goal_tasks) \
+                            or not self.seated(_gc.panel_goal_builder(str(self.root), goal, goal_tasks)):
+                        continue
+                elif (state.tasks or {}).get((goal, task), "in review") not in ("in review", "needs owner",
+                                                                                "failed") \
                         or not self.seated(gs.builder_of(self.root, goal, task)):
                     continue
                 running = shadow.ci_running(str(self.root), number)
@@ -1348,13 +1378,27 @@ class Driver:
             file = self.home / SHADOW_FILE
             seen = {r.get("pr") for r in shadow.read_rows(file)}
             state = rootstate.read(self.root, self.today())
-            pulls = self.merge_pulls(state)
+            pulls = self.loop_pulls(state)
             asked, waits = self._merge_asked(), self._merge_waits()
             for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
                 try:
-                    builder = gs.builder_of(self.root, goal, task)
-                    if (state.tasks or {}).get((goal, task), "in review") not in ("in review", "needs owner", "failed"):
-                        continue  # merged or stopped already: nothing to ask
+                    if task is None:
+                        # muse try 6, step 18: the goal's pull request is the loop's own, with no single task
+                        from umwayi import goalcombine as _gc
+
+                        goal_tasks = _gc.goal_pull_tasks(str(self.root), goal, number)
+                        if not goal_tasks:
+                            continue
+                        builder = _gc.panel_goal_builder(str(self.root), goal, goal_tasks)
+                        live = [(state.tasks or {}).get((goal, t), "in review") for t in goal_tasks]
+                        if all(s not in ("in review", "needs owner", "failed") for s in live):
+                            continue  # every combined task merged or stopped already: nothing to ask
+                    else:
+                        goal_tasks = None
+                        builder = gs.builder_of(self.root, goal, task)
+                        if (state.tasks or {}).get((goal, task), "in review") not in ("in review", "needs owner",
+                                                                                      "failed"):
+                            continue  # merged or stopped already: nothing to ask
                     if not self.seated(builder):
                         continue
                     sent_back = self.kept_not_accepted(number, head_of=head_of)  # read while the checks ran
@@ -1407,7 +1451,12 @@ class Driver:
                             self.out(line)
                     if isinstance(why, str) and why.startswith(panelstep.FIX_WAITS) and head is not None:
                         wanted = self.fix_wanted()  # started later, with no new vote, when no task is being built
-                        wanted[str(number)] = {"goal": goal, "task": task, "head": head, "tries": 0}
+                        if task is None:
+                            # the goal's pull request: the owning task is read back from its reject event
+                            wanted[str(number)] = {"goal": goal, "task": goal_tasks[-1], "head": head, "tries": 0,
+                                                   "goal_fix": "1"}
+                        else:
+                            wanted[str(number)] = {"goal": goal, "task": task, "head": head, "tries": 0}
                         self._write_json(FIX_WANTED, wanted)
                     if word == panelstep.WAITING and isinstance(result[1], str):
                         waits[str(number)] = {"head": result[1], "at": self.now() + panel.VETO_MINUTES * 60}
@@ -1552,6 +1601,14 @@ class Driver:
         pulls.update(self.failed_pulls(state, number_of))
         return pulls
 
+    def loop_pulls(self, state, number_of=None) -> dict:
+        """Muse try 6, step 18: the loop's own pull requests with a goal pull request as the loop's own everywhere.
+        A combined goal whose tasks share one number is one entry with no single task, `{(goal, None): number}`;
+        every other pull request stays `(goal, task)`. Read only."""
+        from umwayi import goalcombine as _gc
+
+        return _gc.loop_goal_pulls(str(self.root), self.merge_pulls(state, number_of))
+
     def record_merged(self, view=None, record=None, number_of=None) -> int:
         """At every slice start, after the root took the main of origin (Q-0238, the owner, 2026-12-12): each task in
         review whose pull request GitHub says is merged is recorded as merged, with the merge commit. `goal merged` itself
@@ -1609,17 +1666,28 @@ class Driver:
         day_left = not self.over_cap()  # Q-0479: a silent vote is read again only while the day's budget lasts
         try:
             from umwayi import goalstate as gs
+            from umwayi import goalcombine as _gc
             state = rootstate.read(self.root, self.today())
-            pulls = self.merge_pulls(state)  # every open pull request of a task, whatever its state (Q-0582)
+            pulls = self.loop_pulls(state)  # every open pull request of a task, whatever its state (Q-0582)
             for (goal, task), number in sorted((pulls or {}).items(), key=lambda kv: kv[1]):
                 if done >= MAX_JUDGED:
                     continue
-                builder = gs.builder_of(self.root, goal, task)
+                if task is None:
+                    # muse try 6, step 18: the goal's pull request is read early once, with all tasks' files
+                    goal_tasks = _gc.goal_pull_tasks(str(self.root), goal, number)
+                    if not goal_tasks:
+                        continue
+                    builder = _gc.panel_goal_builder(str(self.root), goal, goal_tasks)
+                    scope = _gc.combined_scope_files(str(self.root), goal, goal_tasks)
+                else:
+                    goal_tasks, builder = None, gs.builder_of(self.root, goal, task)
+                    scope = None
                 if not self.seated(builder) or (running or shadow.ci_running)(str(self.root), number) is not True:
                     continue  # the checks have ended (or cannot be read): the usual steps take it
                 if early is None:
                     read = shadow.judge_early(str(self.root), number, builder, list(self.p.panel),
-                                              self.home / shadow.VOTES, out=self.out, day_left=day_left)
+                                              self.home / shadow.VOTES, out=self.out, day_left=day_left,
+                                              plan_files=scope)
                 else:
                     read = early(str(self.root), number, builder, list(self.p.panel),
                                  self.home / shadow.VOTES, out=self.out)

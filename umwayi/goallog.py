@@ -254,7 +254,11 @@ def _merge_main(v):
 
 
 # kind -> {key: check} of the keys an event may have and need not: an event written before the key still reads.
+# muse try 6, step 18: the verdicts of the combined-tip recheck read as the tester's (and the guide's) verdicts do,
+# marked with `"combined": True`, so a reader can tell the combined run from the task's own runs.
+_COMBINED_MARK = {"combined": lambda v: v is True}
 OPTIONAL_KEYS = {"state": {"error": state_error}, PANEL_KIND: {"lines": panel_lines},
+                 "check_result": _COMBINED_MARK, "guide_check": _COMBINED_MARK,
                  # muse try 6, step 8: a main merge names the tip of origin/main it tried against
                  MAIN_MERGE_KIND: {"main": _merge_main},
                  # a failed fix try carries its own cause, and for `fix_scope` the out-of-scope path, for a block the

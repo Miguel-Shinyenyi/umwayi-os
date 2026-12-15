@@ -565,7 +565,8 @@ def _combine(ctx, st):
         sleep = ctx.env().sleep
         try:
             with gr.waited_goal_lock(ctx.root, sleep):
-                word, second, third = goalcombine.publish(ctx.root, goal, repo, when=ctx.when, main_tip=main)
+                word, second, third = goalcombine.publish(ctx.root, goal, repo, when=ctx.when, main_tip=main,
+                                                          env=ctx.env(), say=ctx.say)
         except gs.GoalLockBusy:
             goalci.once(ctx.say, st.said, "combine_lock", goal, "",
                         "Combine waits: another goal run or command holds a goal lock.")
@@ -581,7 +582,12 @@ def _combine(ctx, st):
             goalci.once(ctx.say, st.said, "combine_conflict", goal, second,
                         goalcombine.describe_conflict(goal, tasks, second, third))
             st.idle = False
-        elif word in ("gh", "open_failed", "failed", "unrecorded"):
+        elif word == "ask":
+            # point 4: the fix cap asked the owner with the one line already; the goal waits for the owner now
+            goalci.once(ctx.say, st.said, "combine_ask", goal, "",
+                        f"Goal combine: goal {goal} waits for the owner (the fix cap on the combined tip).")
+        elif word in ("gh", "open_failed", "failed", "unrecorded", "worktree", "unfixed", "unlogged", "tester_failed",
+                      "guide_failed", "fix_failed"):
             st.note(ctx, f"Goal combine: goal {goal} was not published ({word}).")
 
 
@@ -795,6 +801,133 @@ def _ask_conflict(ctx, goal, task, number, head, word, sleep):
              f"See {row.id} in the queue.")
 
 
+def _bring_up_goal(ctx, st, repo, open_now, mine, at, ran) -> bool:
+    """Step 8 for a combined goal's pull request: bring the goal branch up to date when GitHub says it conflicts.
+    A clean merge runs through plumbing only, then the point-4 checks run again on the new tip and the goal branch is
+    pushed; a real conflict asks the owner, as the combine itself does. The tries are counted on the last combined
+    task, one try per pair of head and tip of main. True when a goal pull request was looked at."""
+    def why(cause, line, number=None, head=None):
+        goalci.once(ctx.say, st.said, cause, number, head, line)
+
+    goals = sorted({goal for goal, _task, _number, _branch in mine})
+    for goal in goals:
+        try:
+            tasks = goalcombine.goal_pull_tasks(ctx.root, goal)
+        except (UmwayiError, OSError):
+            continue
+        if len(tasks) < 2:
+            continue
+        number = goalcombine.goal_pull_number(ctx.root, goal)
+        if number not in (open_now or ()):
+            continue
+        task, branch = tasks[-1], goalcombine.branch(goal)
+        at[0] = number
+        answer, head = goalpr.merge_answer(repo, number, branch)
+        at[1] = head
+        if answer == "mergeable":
+            if head is None or not goalpush.limit_number_clash(ctx.root, head, goalpush.limits_parts_of(ctx.root,
+                                                                                                          head)):
+                return True
+            why("main_number", f"Main merge: a known limit of pull request #{number} has a number that main also has. "
+                               "Main is merged into it, which gives it the next free number.", number, head)
+            answer = "conflicting"
+        if answer != "conflicting":
+            cause = {"unknown": "GitHub does not yet say whether it can be merged",
+                     "elsewhere": f"GitHub does not show it open on {branch}",
+                     "unreadable": "the answer of GitHub on whether it can be merged could not be read"}[answer]
+            why("main_" + answer, f"Main merge waits: pull request #{number}: {cause}.", number, head)
+            return True
+        key = ("main", goal, task, head)
+        tried = f"Main merge: pull request #{number} already had its one try for this head, so it is not tried again."
+        capped = (f"Main merge: pull request #{number} already had {MAIN_MERGE_MAX} main merge tries today, so no new "
+                  "try starts today.")
+        main = None  # step 8: the tip the retry runs against, once a moved main allowed it; else the records read it
+        if key in st.held:
+            main = _retry_pair(ctx, goal, task, number, head)
+            asked_done = _merge_done(ctx, goal, task, head)
+            if main is not None and asked_done is not None and "asked" in asked_done:
+                main = None  # the owner was already asked for this head: the queue row answers, not a new try
+            if main is None:
+                if asked_done is not None and "asked" in asked_done:
+                    why("main_tried", f"Main merge: pull request #{number} still conflicts with main. It waits for you "
+                                      "(see the queue).", number, head)
+                else:
+                    why("main_tried", tried, number, head)
+                return True
+            st.held.discard(key)
+        done = _merge_done(ctx, goal, task, head)
+        if done is None:
+            why("main_events", f"Main merge waits: the event log of goal {goal} task {task} cannot be read.",
+                number, head)
+            return True
+        if main is None and _merge_open(ctx, goal, task, head):
+            done = _merge_done(ctx, goal, task, head)
+            if "asked" in done:
+                why("main_tried", f"Main merge: pull request #{number} still conflicts with main. It waits for you (see the queue).",
+                    number, head)
+                return True
+            main = _retry_pair(ctx, goal, task, number, head)
+            if main is None:
+                why("main_tried", tried, number, head)
+                return True
+        if _merge_tries_today(ctx, goal, task, number) >= MAIN_MERGE_MAX:
+            why("main_capped", capped, number, head)
+            return True
+        gh = shutil.which("gh")
+        runs = goalci.read_runs(gh, repo, head)
+        if runs is None:
+            why("main_runs", f"Main merge waits: the CI runs of pull request #{number} could not be read.", number,
+                head)
+            return True
+        if any(r["status"] != "completed" for r in runs):
+            why("main_going", f"Main merge waits: a CI run of pull request #{number} is not finished.", number, head)
+            return True
+        try:
+            with _repair_locks(ctx, goal, task):
+                if _merge_open(ctx, goal, task, head, main) != []:
+                    why("main_taken", f"Main merge: the record of pull request #{number} changed before this loop could try it, so "
+                                      "nothing was done.", number, head)
+                    return True
+                st.held.add(key)  # one try for this pair, however it ends (a moved main is a new pair)
+                main_tip = _fresh_main_tip(ctx)
+                if main_tip is None:
+                    why("main_tip", f"Main merge waits: the tip of origin/main could not be read, so pull request "
+                                    f"#{number} was not brought up.", number, head)
+                    return True
+                word = goalcombine.merge_main(ctx.root, goal, main_tip)
+                if word[0] == "ok":
+                    with gr.waited_goal_lock(ctx.root, ctx.env().sleep):
+                        _merge_record(ctx, goal, task, "try", number, head, main_tip)
+                    loop = goalcombine.recheck_loop(ctx.root, goal, tasks, word[1], when=ctx.when, env=ctx.env(),
+                                                    say=ctx.say)
+                    if loop[0] != "ok":
+                        # the cap already said its one line and asked the owner; any other word is said here
+                        if loop[0] != "cap":
+                            ctx.say(f"Main merge: pull request #{number} conflicts with main, but nothing was "
+                                    f"published ({loop[1]}).")
+                        return True
+                    if not goalcombine.push_goal(ctx.root, goal, loop[1], task, when=ctx.when):
+                        ctx.say(f"Main merge: pull request #{number} was merged with main and its checks passed, but "
+                                "it was not pushed. Nothing was published.")
+                        return True
+                    ran.append(True)
+                    with gr.waited_goal_lock(ctx.root, ctx.env().sleep):
+                        _merge_record(ctx, goal, task, "pushed", number, head, main_tip)
+                    ctx.say(f"Main merge: main is merged into {branch}, its checks passed and pull request #{number} "
+                            "was updated.")
+                    return True
+                if word[0] == "conflict":
+                    _ask_conflict(ctx, goal, task, number, head, "conflict", ctx.env().sleep)
+                    return True
+                ctx.say(f"Main merge: pull request #{number} conflicts with main, but nothing was published ({word[1]}).")
+                return True
+        except gs.GoalLockBusy:
+            why("main_lock", f"Main merge waits: another goal run or another goal command holds a goal lock.",
+                number, head)
+            return True
+    return False
+
+
 def _bring_up(ctx, st, at, ran):
     def why(cause, line, number=None, head=None):
         goalci.once(ctx.say, st.said, cause, number, head, line)
@@ -822,6 +955,9 @@ def _bring_up(ctx, st, at, ran):
     if not mine:
         why("main_not_open", f"Main merge waits: pull request {published} of a task in review is not open on {repo}.", published)
         return
+    if _bring_up_goal(ctx, st, repo, open_now, mine, at, ran):
+        return  # a combined goal's pull request is brought up on the goal branch, not on a task branch
+    mine = [m for m in mine if not _is_goal_entry(ctx, m)]
     mine = goalci.one_of(ctx.root, "main", mine)
     if len(mine) != 1:
         why("main_two", f"Main merge waits: more than one published pull request is open ({goalci.numbers(mine)}), so main is "
@@ -1105,6 +1241,59 @@ def _ready(ctx, st):
         st.note(ctx, "Ready waits: a record could not be written or read, so nothing more was done.")
 
 
+def _is_goal_entry(ctx, entry) -> bool:
+    """True when a published entry is one task of a combined goal's pull request: those are marked ready, merged and
+    repaired on the goal branch, never on a task branch. Reads only."""
+    goal, _task, number, _branch = entry
+    try:
+        return bool(goalcombine.is_combined(gs.read_goal(ctx.root, goal))
+                    and number == goalcombine.goal_pull_number(ctx.root, goal))
+    except (UmwayiError, OSError):
+        return False
+
+
+def _mark_ready_goal(ctx, st, repo, open_now) -> bool:
+    """Mark the one open combined goal pull request ready on its goal branch, once, so CI starts. True when one was
+    looked at (marked or refused for this loop), else False. A task left out of the combine is not touched."""
+    try:
+        views = gs.view(ctx.root)
+    except (UmwayiError, OSError):
+        return False
+    for goal in sorted(views):
+        try:
+            tasks = goalcombine.goal_pull_tasks(ctx.root, goal)
+        except (UmwayiError, OSError):
+            continue
+        if len(tasks) < 2:
+            continue
+        number = goalcombine.goal_pull_number(ctx.root, goal)
+        if number not in (open_now or ()):
+            continue
+        task = tasks[-1]
+        if goalpr.ready_tried(ctx.root, goal, task, number):
+            return True
+        key = ("ready", goal, task, number)
+        if key in st.held:
+            return True  # the rule refused in this loop; a restarted loop asks again
+        try:
+            word = goalcombine.mark_goal_ready(ctx.root, goal, number, repo, when=ctx.when)
+        except (UmwayiError, OSError):
+            st.note(ctx, "Ready waits: a record could not be written or read, so nothing more was done.")
+            return True
+        if word == "marked":
+            ctx.say(f"Ready: pull request #{number} of goal {goal} was marked ready, so that CI starts. Only you "
+                    "merge it.")
+        elif word in ("no", "ask", "unlogged"):
+            st.held.add(key)
+            ctx.warn(f"Ready: the goal_publish rule did not say Yes ({word}), so pull request #{number} of goal "
+                     f"{goal} stays a draft.")
+        elif word in ("failed", "unrecorded"):
+            ctx.warn(f"Ready: marking pull request #{number} of goal {goal} ready was tried and not confirmed "
+                     f"({word}). It is not tried again; look at it yourself.")
+        return True
+    return False
+
+
 def _mark_ready(ctx, st):
     if kill.stopped(kill.state(ctx.root)):
         return
@@ -1113,7 +1302,13 @@ def _mark_ready(ctx, st):
     if all(goalpr.ready_tried(ctx.root, goal, task, number) for goal, task, number, _branch in mine):
         return
     open_now = goalpr.open_numbers(repo)
-    mine = [m for m in mine if m[2] in (open_now or ()) and not goalpr.ready_tried(ctx.root, m[0], m[1], m[2])]
+    if _mark_ready_goal(ctx, st, repo, open_now):
+        return
+    mine = [m for m in mine if m[2] in (open_now or ()) and not goalpr.ready_tried(ctx.root, m[0], m[1], m[2])
+            and not _is_goal_entry(ctx, m)]
+    if _mark_ready_goal(ctx, st, repo, open_now):
+        return  # a combined goal's pull request is marked ready on the goal branch, not on a task branch
+    mine = [m for m in mine if not _is_goal_entry(ctx, m)]
     mine = goalci.one_of(ctx.root, "ready", mine)
     if len(mine) != 1:
         return

@@ -315,7 +315,7 @@ def carry_vote(root, votes_file, number: int, head, builder: str, names, draw=No
 
 def merge(root, number: int, builder: str, names, goal: str, task: str, *, shadow_file=shadow.RESULTS, run=shadow._agent_run,
           gh=shadow._gh, head_of=_gh_head, do_merge=_gh_merge, sleep=time.sleep, veto_s=panel.VETO_MINUTES * 60,
-          when=None, out=print, environ=None, post=None, seed=None, start_fix=False, run_fix=None,
+          when=None, out=print, environ=None, post=None, seed=None, start_fix=False, run_fix=None, goal_fix=None,
           needed=panel.SHADOW_NEEDED, defer=False, fix_waits=False, votes_file=None, draw=None, day_left=None) -> tuple:
     """(MERGED or REFUSED, the fixed word of why). See the module text for the order. With `start_fix`, two rejects start
     one fix try of the task (`fix_after_reject`). With `fix_waits` too, a fix try that could not start (a task is being
@@ -339,6 +339,20 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     head = head_of(root, number)
     if facts is None or head is None:
         return stop("unreadable", tell=True)
+    goal_tasks = None
+    if task is None:
+        # point 6 (muse try 6, step 18): the goal's pull request, on the goal branch `umwayi/g-NNNN`, with no
+        # single task. The panel votes once on it; Owner stop: yes on its body is handled as for a task pull
+        # request of the loop (it is the loop's own pull request, not an outside one).
+        from umwayi import goalcombine as _gc
+
+        goal_tasks = _gc.goal_pull_tasks(root, goal, number)
+        if not goal_tasks:
+            return stop("no_goal_pull", tell=True)
+        try:
+            builder = _gc.panel_goal_builder(root, goal, goal_tasks)
+        except (UmwayiError, OSError, KeyError):
+            return stop("no_goal_pull", tell=True)
     if facts.get("merged"):
         return stop("already_merged")
     never = panel.never_delegated(facts["paths"])
@@ -378,10 +392,17 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         out(f"Panel: the vote on pull request #{number} was kept for an older head and the change against main is "
             "unchanged apart from the merge of main. No judge was asked again.")
     at = facts.get("head") if facts.get("head") == head else None
+    if goal_tasks is None:
+        scope = _task_plan_files(root, goal, task)
+    else:
+        # point 6: the one vote carries the plan files of ALL the combined tasks as its scope
+        from umwayi import goalcombine as _gc
+
+        scope = _gc.combined_scope_files(root, goal, goal_tasks)
     roles, first, second, round_n, _seed, kept = shadow.vote_at(root, number, builder, names, diff, at, votes_file, run,
                                                                 seed, draw=draw, day_left=day_left,
                                                                 diff_paths=facts.get("paths"),
-                                                                plan_files=_task_plan_files(root, goal, task))
+                                                                plan_files=scope)
     if kept:
         out(f"Panel: the vote on pull request #{number} was kept for this head. No judge was asked again.")
     conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
@@ -390,13 +411,28 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     shadow.log_vote(root, f"pull request #{number} (merge step)", roles, first, second, round_n, result, when)
     codes, rejects = reject_codes(first, second)
     split = result == panel.OWNER and rejects == 1 and round_n == 2 and first is not None and second is not None
-    if result == panel.FIX or (split and start_fix and split_may_fix(root, goal, task)):
+    split_task = task if goal_tasks is None else goal_tasks[-1]
+    if result == panel.FIX or (split and start_fix and split_may_fix(root, goal, split_task)):
         said = "both judges reject" if result == panel.FIX else "the judges split on"
         if start_fix:  # back to the builder as a fix try; not the owner's problem yet
-            left = fix_after_reject(root, goal, task, head, out, run_fix, number=number, codes=codes, rejects=rejects,
-                                    lines=reject_lines(first, second))
-            out(f"Panel: {said} pull request #{number} ({word}). A fix try of goal {goal} task {task} "
-                f"{'ended as ' + left if left != 'not_started' else 'did not start'}.")
+            if goal_tasks is None:
+                left = fix_after_reject(root, goal, task, head, out, run_fix, number=number, codes=codes,
+                                        rejects=rejects, lines=reject_lines(first, second))
+                out(f"Panel: {said} pull request #{number} ({word}). A fix try of goal {goal} task {task} "
+                    f"{'ended as ' + left if left != 'not_started' else 'did not start'}.")
+            else:
+                # point 6: the fix try goes to the task whose plan holds the file the reject names (else the
+                # last task), by that task's builder, on the goal branch. After the fix the point-4 checks run
+                # again and the new head is voted on.
+                from umwayi import goalcombine as _gc
+
+                owner = _gc.fix_owner_for_reject(root, goal, goal_tasks,
+                                                 _gc.reject_file(reject_lines(first, second)))
+                left = (goal_fix or _gc.start_goal_fix)(root, goal, owner, head, when=when, env=None, number=number,
+                                                        codes=codes, lines=reject_lines(first, second),
+                                                        run_fix=run_fix)
+                out(f"Panel: {said} pull request #{number} ({word}). A fix try of goal {goal} task {owner} "
+                    f"{'ended as ' + left if left != 'not_started' else 'did not start'}.")
             if fix_waits and left in ("not_started", BLOCKED):
                 return stop(f"{FIX_WAITS}{word}")
         return stop(f"fix:{word}")
@@ -442,6 +478,9 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         return stop("head_moved", tell=True)
     if not do_merge(root, number, head):
         return stop("merge_failed", tell=True)
+    # point 6: a merged goal pull request is recorded like a task pull request, at the next slice start: every
+    # combined task carries the one number, so the driver's merge lane records each of them in one pass, and a
+    # task left out of the combine keeps its own state.
     same = " (one is of the builder's helper)" if roles.same_helper else ""
     out(f"Panel: pull request #{number} ({cls}) was merged at the head that was judged. Judges: {roles.judges[0]}, "
         f"{roles.judges[1]}{same}. Builder: {roles.builder}.")

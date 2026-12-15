@@ -69,7 +69,7 @@ PROJECT = pj.Project("toy", "hackathon", "https://github.com/someone/toy", "umwa
 def _row(pr):
     return {"pr": pr, "class": "plan", "id": f"pr:{pr}"}
 from deploy import driver, panelstep, rootstate, shadow
-from tests.test_panel import NAMES, SEED, fake_platforms
+from tests.test_panel import NAMES, SEED, fake_platforms, line
 
 
 import shutil  # noqa: E402
@@ -4844,8 +4844,15 @@ class Q0604OnePrTests(goalsupport.GoalCase):
     def test_publish_opens_one_pull_request_with_the_same_number(self):
         goal = self.combined_goal(2)
         calls = []
-        branch_tips = {"umwayi/g-0001-t-01": "a" * 40, "umwayi/g-0001-t-02": "b" * 40}
+        branch_tips = {"umwayi/g-0001-t-01": "a" * 40, "umwayi/g-0001-t-02": "b" * 40,
+                       "umwayi/g-0001": "e" * 40}
         made = []
+
+        def tester(task, checks, tip, branch, worktree):
+            return ([(n + 1, "pass", "") for n in range(len(checks))], 0, None)
+
+        def guide(tasks, checks, verdicts, tip, branch, worktree):
+            return ("accept", 0, None)
 
         def run(name, **params):
             calls.append((name, params))
@@ -4862,6 +4869,8 @@ class Q0604OnePrTests(goalsupport.GoalCase):
             if name == "merge_commit":
                 made.append(params["TIP"])
                 return 0, "d" * 39 + str(len(made))
+            if name in ("goal_worktree", "worktree_remove"):
+                return 0, ""
             return 0, ""
 
         pushed = []
@@ -4879,7 +4888,8 @@ class Q0604OnePrTests(goalsupport.GoalCase):
                 mock.patch("umwayi.goalpr._origin_on_github", return_value=True):
             word, number, tasks = goalcombine.publish(
                 self.root, goal, "o/n", when=self.when, main_tip="a" * 40, run=run,
-                gh_run=lambda argv: (0, b"https://github.com/o/n/pull/7\n"))
+                gh_run=lambda argv: (0, b"https://github.com/o/n/pull/7\n"),
+                run_tester=tester, run_guide=guide)
         self.assertEqual((word, number, tasks), ("pushed", 7, ["T-01", "T-02"]))
         self.assertEqual(goalpr.own_number(self.root, goal, "T-01"), 7)
         self.assertEqual(goalpr.own_number(self.root, goal, "T-02"), 7)
@@ -4908,6 +4918,484 @@ class Q0604OnePrTests(goalsupport.GoalCase):
                          gs.read_goal(self.root, mine)["goal_budget_uu"])
         self.assertEqual(gs.read_task(self.root, plain, "T-01")["packet"]["budget_uu"],
                          gs.read_task(self.root, mine, "T-01")["packet"]["budget_uu"])
+
+
+class Q0604RecheckTests(goalsupport.GoalCase):
+    """Muse try 6, step 18, point 4: the combined-tip recheck. Fake helpers, a fake GitHub and temp git roots: the
+    tester runs every acceptance check of every combined task once more on the combined tip, a check that passed alone
+    and fails combined starts a fix try of the owning task's builder on the goal branch, and the fix cap ends in the
+    one owner line."""
+
+    def reviewed(self, goal, task):
+        self.move(goal, task, "running", "start")
+        self.move(goal, task, "in review", "checked")
+
+    def combined_goal(self, n=2):
+        (Path(self.root) / "autonomy.yaml").write_text("pr_per_goal: true\n", encoding="utf-8")
+        goal = self.approved(n)
+        path = gs.goal_dir(self.root, goal) / "goal.json"
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        obj["pr_mode"] = "goal"
+        gs.write_goal(self.root, goal, obj)
+        for i in range(1, n + 1):
+            self.reviewed(goal, f"T-{i:02d}")
+        return goal
+
+    def git_fake(self, tips, calls):
+        made = []
+
+        def run(name, **params):
+            calls.append((name, params))
+            if name == "goal_exists":
+                return 1, ""
+            if name == "branch_tip":
+                return 0, tips[params["BRANCH"]]
+            if name == "merge_base":
+                return 0, "c" * 40
+            if name == "combine_tree":
+                return 0, "e" * 40
+            if name == "merge_commit":
+                made.append(params["TIP"])
+                return 0, "d" * 39 + str(len(made))
+            if name in ("goal_worktree", "worktree_remove"):
+                return 0, ""
+            return 0, ""
+        return run
+
+    def gh_fake(self, out):
+        def gh_run(argv):
+            out.append(argv)
+            return 0, b"https://github.com/o/n/pull/7\n"
+        return gh_run
+
+    def publish_with(self, goal, tester, guide, start_fix=None, said=None, tips=None):
+        from unittest import mock
+
+        tips = tips or {"umwayi/g-0001-t-01": "a" * 40, "umwayi/g-0001-t-02": "b" * 40,
+                        "umwayi/g-0001": "e" * 40}
+        calls, gh_out, pushed = [], [], []
+
+        def fake_push(root, when, g, task, argv):
+            pushed.append(argv)
+            return gpush.PUSHED
+
+        with mock.patch("umwayi.goalgit.real_root", return_value=str(self.root)), \
+                mock.patch("umwayi.goalpush._gh_path", return_value="/fake/gh"), \
+                mock.patch("umwayi.goalpush._origin_is", return_value=True), \
+                mock.patch("umwayi.goalpublish.decide", return_value="yes"), \
+                mock.patch("umwayi.goalpush._push_logged", side_effect=fake_push), \
+                mock.patch("umwayi.goalbranch._open_numbers", return_value=[]), \
+                mock.patch("umwayi.goalpr._origin_on_github", return_value=True):
+            word, number, tasks = goalcombine.publish(
+                self.root, goal, "o/n", when=self.when, main_tip="a" * 40, run=self.git_fake(tips, calls),
+                gh_run=self.gh_fake(gh_out), run_tester=tester, run_guide=guide,
+                start_fix=start_fix, say=(said.append if said is not None else None))
+        return word, number, tasks, calls, pushed
+
+    def test_all_pass_runs_each_tasks_checks_on_the_goal_branch_and_opens_the_pull_request(self):
+        from umwayi import goalpr
+
+        goal = self.combined_goal(2)
+        seen = []
+
+        def tester(task, checks, tip, branch, worktree):
+            seen.append((task, tuple(checks), tip, branch))
+            return ([(n + 1, "pass", "") for n in range(len(checks))], 0, None)
+
+        def guide(tasks, checks, verdicts, tip, branch, worktree):
+            seen.append(("guide", tuple(tasks), tip, branch))
+            return ("accept", 0, None)
+
+        word, number, tasks, _calls, pushed = self.publish_with(goal, tester, guide)
+        self.assertEqual((word, number, tasks), ("pushed", 7, ["T-01", "T-02"]))
+        self.assertEqual(goalpr.own_number(self.root, goal, "T-01"), 7)
+        self.assertEqual(goalpr.own_number(self.root, goal, "T-02"), 7)
+        runs = [s for s in seen if s[0] != "guide"]
+        self.assertEqual([(task, branch) for task, _checks, _tip, branch in runs],
+                         [("T-01", "umwayi/g-0001"), ("T-02", "umwayi/g-0001")])
+        self.assertEqual([checks for _task, checks, _tip, _branch in runs],
+                         [tuple(goalcombine.task_checks(self.root, goal, "T-01")),
+                          tuple(goalcombine.task_checks(self.root, goal, "T-02"))])
+        self.assertEqual({tip for _task, _checks, tip, _branch in runs}, {"d" * 39 + "2"})  # the combined tip
+        self.assertEqual(seen[-1][0], "guide")
+        self.assertEqual(seen[-1][1], ("T-01", "T-02"))
+        self.assertTrue(any("d" * 39 + "2" in str(argv) for argv in pushed))  # the combined tip is pushed
+
+    def test_a_check_failing_only_combined_starts_a_fix_try_on_the_goal_branch_and_reruns(self):
+        goal = self.combined_goal(2)
+        check = goalcombine.task_checks(self.root, goal, "T-01")[0]
+        calls, fixed = [], []
+
+        def tester(task, checks, tip, branch, worktree):
+            calls.append(task)
+            if task == "T-01" and calls.count("T-01") == 1:
+                return ([(1, "fail", "boom")], 0, None)
+            return ([(n + 1, "pass", "") for n in range(len(checks))], 0, None)
+
+        def guide(tasks, checks, verdicts, tip, branch, worktree):
+            return ("accept", 0, None)
+
+        def fix(env, goal_, task, tip, branch, why):
+            fixed.append((task, tip, branch, why))
+            return ("passed", "f" * 40)
+
+        word, number, tasks, _git, pushed = self.publish_with(goal, tester, guide, start_fix=fix)
+        self.assertEqual((word, number, tasks), ("pushed", 7, ["T-01", "T-02"]))
+        self.assertEqual(len(fixed), 1)
+        task, tip, branch, why = fixed[0]
+        self.assertEqual((task, branch), ("T-01", "umwayi/g-0001"))
+        self.assertIn(check, why)
+        self.assertIn("T-02", why)
+        self.assertIn("passed on the task's own branch", why)
+        self.assertIn("combined tip", why)
+        self.assertEqual(calls.count("T-01"), 2)  # the checks of all tasks ran again after the fix
+        self.assertEqual(calls.count("T-02"), 1)
+        self.assertTrue(any("f" * 40 in str(argv) for argv in pushed))  # the new head is what is pushed
+
+    def test_the_fix_cap_ends_in_the_one_owner_line(self):
+        from umwayi import taskqueue
+
+        goal = self.combined_goal(2)
+        check = goalcombine.task_checks(self.root, goal, "T-01")[0]
+        said = []
+
+        def tester(task, checks, tip, branch, worktree):
+            return ([(1, "fail", "boom")], 0, None) if task == "T-01" else ([(1, "pass", "")], 0, None)
+
+        def guide(tasks, checks, verdicts, tip, branch, worktree):
+            return ("accept", 0, None)
+
+        word, number, tasks, _git, _pushed = self.publish_with(
+            goal, tester, guide, start_fix=lambda *a: ("cap", None), said=said)
+        self.assertEqual((word, number), ("ask", None))
+        self.assertEqual(len(said), 1)
+        self.assertIn("T-01", said[0])
+        self.assertIn(check, said[0])
+        rows = [r for r in taskqueue.list_rows(self.root, status="open", kind="decision")
+                if "T-01" in r.title and check in r.title]
+        self.assertEqual(len(rows), 1)
+
+    def test_combined_verdicts_are_recorded_marked(self):
+        from umwayi import goal as gl
+
+        goal = self.combined_goal(2)
+        env = gl.make_ctx(str(self.root)).env()
+        run = goalcombine._CombinedTester(env, goal, "T-01", "a" * 40, str(self.root))
+        run.record_event("check_result", {"n": 1, "verdict": "pass"})
+        events = goalcombine._task_events(self.root, goal, "T-01")
+        marked = [e for e in events if e.get("kind") == "check_result" and e.get("data", {}).get("combined") is True]
+        self.assertEqual(len(marked), 1)
+        self.assertEqual((marked[0]["data"]["n"], marked[0]["data"]["verdict"]), (1, "pass"))
+        run.record_event("guide_check", {"verdict": "accept", "why": "none", "checks": [1]})
+        events = goalcombine._task_events(self.root, goal, "T-01")
+        marked = [e for e in events if e.get("kind") == "guide_check" and e.get("data", {}).get("combined") is True]
+        self.assertEqual(len(marked), 1)
+
+    def test_the_open_mode_call_site_is_marked_while_step_19_is_absent(self):
+        from umwayi import budget
+
+        self.assertEqual(goalcombine.OPEN_MODE_CALL_SITE, "budget.limited")
+        self.assertFalse(hasattr(budget, "limited"))
+        self.assertFalse(goalcombine._open_mode(self.root))
+
+    def test_start_combined_fix_refuses_at_the_cap(self):
+        goal = self.combined_goal(2)
+        check = goalcombine.task_checks(self.root, goal, "T-01")[0]
+        path = gs.events_path(self.root, goal, "T-01")
+        writer = goallog.Writer(path, self.clock).open()
+        for i in (1, 2, 3):
+            writer.append("fix_try", {"try_n": i, "result": "failed", "cause": "check_failed"})
+        word, tip = goalcombine.start_combined_fix(self.root, goal, "T-01", check, "a" * 40, ["T-02"],
+                                                   when=self.when)
+        self.assertEqual((word, tip), ("cap", None))
+
+    def test_the_fix_prompt_and_the_cap_line_name_the_task_and_the_check(self):
+        why = goalcombine.combined_fix_why("G-0001", "T-01", "Check 1", "a" * 40, ["T-02", "T-03"])
+        for part in ("T-01", "Check 1", "a" * 12, "T-02", "T-03", "goal branch"):
+            self.assertIn(part, why)
+        cap = goalcombine.combined_cap_line("G-0001", "T-01", "Check 1")
+        self.assertIn("T-01", cap)
+        self.assertIn("Check 1", cap)
+
+
+class Q0604GoalVoteTests(goalsupport.GoalCase):
+    """Muse try 6, step 18, point 6: one vote, one merge. Fake helpers, a fake GitHub and temp git roots: the panel
+    finds the goal pull request of a goal branch, votes once with all the tasks' files as the scope, accepts through
+    the same merge step, gate and veto window, routes a reject to the owning task's builder (else the last task), and
+    records every combined task merged in one pass while a left-out task keeps its own state. With no switch a three
+    task goal still makes three pull requests and the panel treats them as before."""
+
+    def reviewed(self, goal, task):
+        self.move(goal, task, "running", "start")
+        self.move(goal, task, "in review", "checked")
+
+    def combined_goal(self, n=2):
+        (Path(self.root) / "autonomy.yaml").write_text("pr_per_goal: true\n", encoding="utf-8")
+        goal = self.approved(n)
+        path = gs.goal_dir(self.root, goal) / "goal.json"
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        obj["pr_mode"] = "goal"
+        gs.write_goal(self.root, goal, obj)
+        for i in range(1, n + 1):
+            self.reviewed(goal, f"T-{i:02d}")
+        return goal
+
+    def record(self, goal, tasks, number):
+        self.assertTrue(goalcombine.record_number(self.root, goal, tasks, number, when=self.when))
+
+    def votes_setup(self, goal, tasks, tip):
+        (self.root / "rules.yaml").write_text(
+            "rules:\n"
+            "  - id: goal_merge\n    title: the panel may\n    text: Allowed.\n    verdict: yes\n"
+            "    matchers:\n      type: goal_merge\n",
+            encoding="utf-8")
+        facts = {"paths": ["umwayi/piece1.py", "umwayi/piece2.py"], "merged": False, "mergeable": True,
+                 "ci_green": True, "diff": "+ one added line\n", "head": tip,
+                 "body": "Owner stop: yes. Only you merge it.\n"}
+        heads = [tip, tip]
+        shadow_file = self.root.parent / "goal-vote-shadow.jsonl"
+        with open(shadow_file, "a", encoding="utf-8") as f:
+            for i in range(1, 21):
+                f.write(json.dumps(panel.shadow_row(1000 + i, "code", "merge", True)) + "\n")
+        return facts, heads, shadow_file
+
+    def goal_merge(self, goal, tasks, number, tip, facts, heads, shadow_file, said, answers, posts=None, **kw):
+        from unittest import mock
+
+        asked = []
+        captured = {}
+        if posts is None:
+            posts = []
+
+        def judge(root, agent, prompt):
+            nonce = prompt.rsplit("Nonce: ", 1)[1].strip()
+            asked.append(agent)
+            verdict, codes, text = answers.get(agent, ("accept", ["ok"], "fine"))
+            return line(nonce, verdict, codes, text)
+
+        real_vote_at = shadow.vote_at
+
+        def spy(*a, **k):
+            captured["plan_files"] = k.get("plan_files")
+            return real_vote_at(*a, **k)
+
+        args = dict(shadow_file=str(shadow_file), run=judge, gh=lambda r, n: facts,
+                    head_of=lambda r, n: heads.pop(0) if heads else None,
+                    do_merge=lambda r, n, h: True, sleep=lambda s: None, veto_s=3, when=self.when,
+                    out=said.append, environ={"NTFY_TOPIC": "t" * 20},
+                    post=lambda u, d, h: posts.append(d.decode()) or 200, seed=SEED,
+                    defer=True, votes_file=None)
+        args.update(kw)
+        with mock.patch.object(shadow, "platforms_of", fake_platforms), \
+                mock.patch.object(shadow, "vote_at", spy):
+            got = panelstep.merge(self.root, number, "claude-build", NAMES, goal, None, **args)
+        return got, asked, captured
+
+    def test_task_of_head_names_the_task_only_on_a_task_branch(self):
+        from umwayi import goalpr
+
+        self.assertEqual(goalpr.task_of_head("umwayi/g-0001-t-02"), "T-02")
+        self.assertIsNone(goalpr.task_of_head("umwayi/g-0001"))
+        self.assertIsNone(goalpr.task_of_head("main"))
+        self.assertEqual(goalpr.goal_of_head("umwayi/g-0001"), "G-0001")
+
+    def test_goal_pull_tasks_scope_and_reject_routing(self):
+        goal = self.combined_goal(3)
+        self.assertEqual(goalcombine.goal_pull_tasks(self.root, goal, 7), [])
+        self.record(goal, ["T-01", "T-02", "T-03"], 7)
+        self.assertEqual(goalcombine.goal_pull_tasks(self.root, goal, 7), ["T-01", "T-02", "T-03"])
+        self.assertEqual(goalcombine.goal_pull_number(self.root, goal), 7)
+        self.assertEqual(goalcombine.combined_scope_files(self.root, goal, ["T-01", "T-02", "T-03"]),
+                         ["umwayi/piece1.py", "tests/goal/test_piece1.py", "umwayi/piece2.py",
+                          "tests/goal/test_piece2.py", "umwayi/piece3.py", "tests/goal/test_piece3.py"])
+        self.assertEqual(goalcombine.fix_owner_for_reject(self.root, goal, ["T-01", "T-02", "T-03"],
+                                                          "umwayi/piece2.py"), "T-02")
+        self.assertEqual(goalcombine.fix_owner_for_reject(self.root, goal, ["T-01", "T-02", "T-03"],
+                                                          "umwayi/nowhere.py"), "T-03")
+        self.assertEqual(goalcombine.reject_file([{"codes": ["scope"], "line": "Change umwayi/piece2.py now."}]),
+                         "umwayi/piece2.py")
+        self.assertEqual(goalcombine.panel_goal_builder(self.root, goal, ["T-01", "T-02", "T-03"]), "claude-build")
+
+    def test_loop_goal_pulls_finds_a_goal_branch_once_and_leaves_task_pulls(self):
+        goal = self.combined_goal(2)
+        self.record(goal, ["T-01", "T-02"], 7)
+        other = self.approved(2)
+        self.assertTrue(goalcombine.record_number(self.root, other, ["T-01"], 9, when=self.when))
+        pulls = {(goal, "T-01"): 7, (goal, "T-02"): 7, (other, "T-01"): 9}
+        self.assertEqual(goalcombine.loop_goal_pulls(self.root, pulls),
+                         {(goal, None): 7, (other, "T-01"): 9})
+
+    def test_panel_votes_once_with_all_tasks_files_and_defers_the_same_window(self):
+        goal = self.combined_goal(2)
+        self.record(goal, ["T-01", "T-02"], 7)
+        tip = "e" * 40
+        facts, heads, shadow_file = self.votes_setup(goal, ["T-01", "T-02"], tip)
+        said, posts = [], []
+        got, asked, captured = self.goal_merge(goal, ["T-01", "T-02"], 7, tip, facts, heads, shadow_file, said,
+                                               {"muse-code": ("accept", ["ok"], "fine"),
+                                                "opencode": ("accept", ["ok"], "fine")}, posts=posts)
+        self.assertEqual(got, (panelstep.WAITING, tip))
+        self.assertEqual(sorted(asked), ["muse-code", "opencode"])  # one vote: both judges ran once
+        self.assertEqual(captured.get("plan_files"),
+                         ["umwayi/piece1.py", "tests/goal/test_piece1.py", "umwayi/piece2.py",
+                          "tests/goal/test_piece2.py"])
+        self.assertTrue(any("merges in" in post for post in posts))  # the same veto window, told as for a task
+
+    def test_accept_merges_through_the_same_veto_window_and_finish(self):
+        goal = self.combined_goal(2)
+        self.record(goal, ["T-01", "T-02"], 7)
+        tip = "e" * 40
+        facts, heads, shadow_file = self.votes_setup(goal, ["T-01", "T-02"], tip)
+        said = []
+        got, _asked, _captured = self.goal_merge(goal, ["T-01", "T-02"], 7, tip, facts, heads, shadow_file, said,
+                                                 {"muse-code": ("accept", ["ok"], "fine"),
+                                                  "opencode": ("accept", ["ok"], "fine")})
+        self.assertEqual(got, (panelstep.WAITING, tip))
+        merged = []
+        out, post = [], []
+        word = panelstep.finish(self.root, 7, tip, gh=lambda r, n: dict(facts),
+                                head_of=lambda r, n: tip, do_merge=lambda r, n, h: merged.append((n, h)) or True,
+                                out=out.append, environ={"NTFY_TOPIC": "t" * 20},
+                                post=lambda u, d, h: post.append(d.decode()) or 200)
+        self.assertEqual(word, (panelstep.MERGED, "agree"))
+        self.assertEqual(merged, [(7, tip)])
+        (self.root / "STOP-MERGE").write_text("stop now\n", encoding="utf-8")
+        out2 = []
+        self.assertEqual(panelstep.finish(self.root, 7, tip, gh=lambda r, n: dict(facts),
+                                          head_of=lambda r, n: tip, do_merge=lambda r, n, h: True,
+                                          out=out2.append)[0], panelstep.REFUSED)
+
+    def test_a_reject_naming_a_task_two_file_routes_to_task_two(self):
+        goal = self.combined_goal(3)
+        self.record(goal, ["T-01", "T-02", "T-03"], 7)
+        tip = "e" * 40
+        facts, heads, shadow_file = self.votes_setup(goal, ["T-01", "T-02", "T-03"], tip)
+        said, routed = [], []
+        answers = {"muse-code": ("reject", ["tests_missing"], "Change umwayi/piece2.py now."),
+                   "opencode": ("reject", ["tests_missing"], "Change umwayi/piece2.py now.")}
+
+        def fix(root, goal_, task, head, **kw):
+            routed.append((task, kw.get("run_fix")))
+            return "in review"
+
+        got, _asked, _captured = self.goal_merge(goal, ["T-01", "T-02", "T-03"], 7, tip, facts, heads,
+                                                    shadow_file, said, answers, goal_fix=fix, start_fix=True)
+        self.assertEqual(got[0], "not_merged")
+        self.assertEqual([task for task, _fix in routed], ["T-02"])
+        self.assertTrue(any("T-02" in line for line in said))
+
+    def test_a_reject_naming_no_task_file_routes_to_the_last_task(self):
+        goal = self.combined_goal(3)
+        self.record(goal, ["T-01", "T-02", "T-03"], 7)
+        tip = "e" * 40
+        facts, heads, shadow_file = self.votes_setup(goal, ["T-01", "T-02", "T-03"], tip)
+        said, routed = [], []
+        answers = {"muse-code": ("reject", ["tests_missing"], "Change umwayi/nowhere.py now."),
+                   "opencode": ("reject", ["tests_missing"], "Change umwayi/nowhere.py now.")}
+
+        def fix(root, goal_, task, head, **kw):
+            routed.append((task, kw.get("run_fix")))
+            return "in review"
+
+        got, _asked, _captured = self.goal_merge(goal, ["T-01", "T-02", "T-03"], 7, tip, facts, heads,
+                                                    shadow_file, said, answers, goal_fix=fix, start_fix=True)
+        self.assertEqual(got[0], "not_merged")
+        self.assertEqual([task for task, _fix in routed], ["T-03"])
+        self.assertTrue(any("T-03" in line for line in said))
+
+    def test_after_the_fix_the_point_four_checks_run_again_on_the_new_head(self):
+        from unittest import mock
+
+        goal = self.combined_goal(3)
+        self.record(goal, ["T-01", "T-02", "T-03"], 7)
+        seen = []
+
+        def fix(env, goal_, task, head, branch, prompt):
+            seen.append(("fix", task, branch))
+            self.assertEqual(branch, "umwayi/g-0001")
+            return ("passed", "f" * 40)
+
+        def push(argv):
+            seen.append(("push", argv))
+            return True
+
+        def recheck(root, goal_, tasks, tip, **kw):
+            seen.append(("recheck", tuple(tasks), tip))
+            return ("ok", tip)
+
+        with mock.patch("umwayi.goalpush._gh_path", return_value="/fake/gh"):
+            state = goalcombine.start_goal_fix(self.root, goal, "T-02", "e" * 40, when=self.when, number=7,
+                                               codes=["tests_missing"],
+                                               lines=[{"codes": ["tests_missing"],
+                                                       "line": "Change umwayi/piece2.py now."}],
+                                               run_fix=fix, push=push, recheck=recheck)
+        self.assertEqual(state, "in review")
+        self.assertEqual([kind for kind, *_rest in seen], ["fix", "push", "recheck"])
+        self.assertEqual(seen[2][1], ("T-01", "T-02", "T-03"))
+        self.assertEqual(seen[2][2], "f" * 40)
+
+    def test_merge_records_every_combined_task_and_leaves_a_left_out_task(self):
+        goal = self.approved(3)
+        for i in (1, 2):
+            self.move(goal, f"T-0{i}", "running", "start")
+            self.move(goal, f"T-0{i}", "in review", "checked")
+        (Path(self.root) / "autonomy.yaml").write_text("pr_per_goal: true\n", encoding="utf-8")
+        gs.write_goal(self.root, goal, dict(gs.read_goal(self.root, goal), pr_mode="goal"))
+        self.record(goal, ["T-01", "T-02"], 7)
+        recorded = []
+
+        def record(root, goal_, task, commit, out):
+            recorded.append((task, commit))
+            return True
+
+        d = self.loop_driver()
+        self.assertEqual(d.record_merged(view=lambda r, n: "m" * 40, record=record), 2)
+        self.assertEqual(sorted(task for task, _commit in recorded), ["T-01", "T-02"])
+
+    def loop_driver(self):
+        import dataclasses
+
+        from deploy import driver
+
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True)
+        home = Path(self.root).parent / "driver-home"
+        home.mkdir(parents=True, exist_ok=True)
+        d = driver.Driver(project, home, 400, out=lambda s: None, today=lambda: "2026-12-15", environ={})
+        d.root = Path(self.root)
+        return d
+
+    def test_merge_judged_asks_a_goal_pull_request_once_with_no_single_task(self):
+        goal = self.combined_goal(2)
+        self.record(goal, ["T-01", "T-02"], 7)
+        d = self.loop_driver()
+        (d.home / driver.SHADOW_FILE).write_text(json.dumps(_row(7)) + "\n", encoding="utf-8")
+        asked = []
+
+        def fake_merge(root, number, builder, names, goal_, task, **kw):
+            asked.append((number, builder, goal_, task))
+            return panelstep.REFUSED, "checks_running"
+
+        with mock.patch.object(rootstate, "read", return_value=rootstate.RootState(
+                False, 0, (), {(goal, "T-01"): "in review", (goal, "T-02"): "in review"},
+                (), {(goal, "T-01"): 7, (goal, "T-02"): 7})), \
+                mock.patch.object(gs, "read_goal", return_value={"pr_mode": "goal"}), \
+                mock.patch.object(gs, "builder_of", return_value="claude-build"), \
+                mock.patch.object(driver.Driver, "seated", return_value=True), \
+                mock.patch.object(driver.Driver, "panel_ok", return_value=True), \
+                mock.patch.object(panelstep, "_gh_head", return_value=None):
+            d.merge_judged(merge=fake_merge)
+        self.assertEqual(len(asked), 1)
+        number, _builder, goal_, task = asked[0]
+        self.assertEqual((number, goal_, task), (7, goal, None))
+
+    def test_with_no_switch_a_three_task_goal_keeps_three_pull_requests(self):
+        goal = self.approved(3)
+        pulls = {(goal, "T-01"): 7, (goal, "T-02"): 8, (goal, "T-03"): 9}
+        self.assertEqual(goalcombine.loop_goal_pulls(self.root, pulls), pulls)
+        self.assertIsNone(goalcombine.goal_pull_number(self.root, goal))
+        from umwayi import goalpr
+
+        self.assertEqual(goalpr.task_of_head("umwayi/g-0001-t-01"), "T-01")
 
 
 if __name__ == "__main__":

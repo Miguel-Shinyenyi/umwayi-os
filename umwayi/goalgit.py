@@ -172,8 +172,15 @@ FIX_TEST_COMMANDS = {
 # message, and update-ref moves only the goal branch, creating it only when it is absent (the old value of zeros
 # refuses a branch that is already there) and otherwise only when it still holds the tip the merge started from:
 # never a rebase, never a force push. {GOALBRANCH} is umwayi/g-NNNN, from the goal id only; {GOAL} and {TASK} name
-# the merge commit, from the ids only. Kept apart from COMMANDS for the same reason as FIX_COMMANDS.
+# the merge commit, from the ids only. The recheck (point 4) and the fix (points 4 and 6) run in a worktree of the
+# goal branch at the plan path (`goal_worktree`, like the fix try's own write but on the goal branch); it is removed
+# with the existing `worktree_remove` when the recheck is done. Kept apart from COMMANDS for the same reason as
+# FIX_COMMANDS.
 COMBINE_COMMANDS = {
+    "goal_worktree": ("root", ("worktree", "add", "{PATH}", "{GOALBRANCH}"), True),
+    "goal_tip": ("root", ("rev-parse", "--verify", "refs/heads/{GOALBRANCH}"), False),
+    "goal_main_commit": ("root", ("commit-tree", "{SHA}", "-p", "{TIP}", "-p", "{BASE}",
+                                  "-m", "Merge origin/main into {GOALBRANCH}"), True),
     "goal_exists": ("root", ("rev-parse", "--verify", "--quiet", "refs/heads/{GOALBRANCH}"), False),
     "goal_create": ("root", ("update-ref", "refs/heads/{GOALBRANCH}", "{TIP}",
                              "0000000000000000000000000000000000000000"), True),

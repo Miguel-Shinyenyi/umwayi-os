@@ -874,13 +874,14 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
 
 
 def judge_early(root: str, number: int, builder: str, names, votes_file, run=_agent_run, gh=_gh, out=print,
-                day_left=None) -> str | None:
+                day_left=None, plan_files=None) -> str | None:
     """Read a pull request while its checks still run: both judges vote on the diff at the head it has now and the vote
     is kept. Nothing is merged, no shadow row is written and the owner is not told: the usual steps do that when the
     checks have ended, with this vote and no new one. Two rejects (or a split) do not wait for the checks: the merge
     step is asked at once and sends the work back. Returns what the vote decides, or None when nothing was voted (a
     vote is already kept at this head, or the pull request could not be read). With `day_left` (Q-0479) a silent vote
-    at this head is voted on again instead of standing, naming the silent judge."""
+    at this head is voted on again instead of standing, naming the silent judge. With `plan_files` (muse try 6,
+    step 18) a scope reject of a goal pull request must name a file of all the combined tasks' plan files."""
     facts = gh(root, number)
     head, diff = (facts or {}).get("head"), (facts or {}).get("diff")
     if not head or facts.get("merged") or not isinstance(diff, str) or not diff.strip() or len(diff) > MAX_DIFF_CHARS:
@@ -890,7 +891,8 @@ def judge_early(root: str, number: int, builder: str, names, votes_file, run=_ag
     try:
         _roles, first, second, round_n, _seed, _kept = vote_at(root, number, builder, names, diff, head, votes_file,
                                                                run, day_left=day_left,
-                                                               diff_paths=(facts or {}).get("paths"), plan_files=[])
+                                                               diff_paths=(facts or {}).get("paths"),
+                                                               plan_files=[] if plan_files is None else plan_files)
     except panel.PanelError:
         return None
     if not (isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict)):
