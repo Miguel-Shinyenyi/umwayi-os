@@ -42,7 +42,7 @@ Rules that follow:
 
 Muse's own sandbox and approvals belong to Muse. umwayi checks that they are on where it can, and says so where it cannot. The current hook and read only behavior is described in [the trust note](muse-trust-and-hook.md). In short:
 
-- A read only Muse run needs no hook file. Every Muse run is read only unless the agent has `writes: true`: it starts with its shell, its file writes and its web tools off.
+- Muse runs start read only with no hook file. Every Muse run is read only unless the agent has `writes: true`: it starts with its shell, its file writes and its web tools off.
 - umwayi itself writes `.muse/hooks.json` only for a run of an agent with `writes: true`. Its `PreToolUse` hook asks the umwayi rules gate before a tool call. The start trusts the folder (`--trust-workspace`), which also loads that folder's own skills and rules into Muse. A run has nobody to ask, so Ask me first is a No.
 - After a writing run umwayi takes the hook file away. The run counts only when the gate was asked at least once and the file is still the one umwayi wrote. Nothing is undone.
 - Because I found no way to confirm the sandbox, it is treated as unconfirmed. umwayi refuses `--disable-approval`, and the route runs with Muse's default approvals.
