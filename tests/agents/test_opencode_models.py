@@ -155,6 +155,26 @@ class TheFileAndTheTurnTests(RunCase):
         self.assertNotIn(modelturn.NOTES_FILE, shown)        # the notes file is kept out of git
         modelturn._exclude_notes(str(self.tmp))              # not a git tree: nothing happens
 
+    def mark(self, day, *models):
+        import datetime
+        day = day or datetime.date.today().isoformat()
+        folder = self.root / kill.STATE_DIR
+        folder.mkdir(exist_ok=True)
+        folder.joinpath(modelturn.MODELS_USED_UP).write_text(
+            json.dumps({"o": {m: day for m in models}}), encoding="utf-8")
+        return day
+
+    def today(self):
+        import datetime
+        return datetime.date.today().isoformat()
+
+    def yesterday(self):
+        import datetime
+        return (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+
+    def config_model(self):
+        return json.loads(self.start_record()["config_content"])["model"]
+
     def test_when_every_model_is_used_up_the_run_fails_once_for_each_and_says_so(self):
         self.models(B)
         r = self.run_run("Vote.", acp_spec={"limit_models": [A, B]})
@@ -162,6 +182,39 @@ class TheFileAndTheTurnTests(RunCase):
         self.assertIn("no further model is left for today", r.stdout + r.stderr)
         self.assertEqual(sorted(self.used_up()["o"]), [A, B])
         self.assertEqual(len(self.prompts()), 2)
+
+    def test_when_every_model_is_used_up_today_the_run_is_refused_before_it_starts(self):
+        self.models(B)
+        self.mark(self.today(), A, B)
+        r = self.run_run("Vote.", acp_spec={"turns": [[{"chunk": "never"}]]})
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("used-up", r.stdout + r.stderr)
+        self.assertIn("Nothing was started", r.stdout + r.stderr)
+        self.assertEqual(self.prompts(), [])
+
+    def test_a_refused_run_adds_no_reserve_entry_to_the_budget_ledger(self):
+        from umwayi import budget
+        self.models(B)
+        self.mark(self.today(), A, B)
+        r = self.run_run("Vote.", acp_spec={"turns": [[{"chunk": "never"}]]})
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertEqual(budget.read_ledger(self.root).reserves, {})
+
+    def test_marks_from_the_day_before_do_not_refuse_the_run(self):
+        self.models(B)
+        self.mark(self.yesterday(), A, B)
+        r = self.run_run("Vote.", acp_spec={"turns": [[{"chunk": "first"}]]})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.prompts()), 1)
+        self.assertEqual(self.config_model(), A)
+
+    def test_one_model_left_runs_on_that_model(self):
+        self.models(B)
+        self.mark(self.today(), A)
+        r = self.run_run("Vote.", acp_spec={"turns": [[{"chunk": "second"}]]})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.prompts()), 1)
+        self.assertEqual(self.config_model(), B)
 
     def test_an_agent_with_no_further_models_fails_as_before_and_names_the_limit(self):
         self.write_agent(model=A)

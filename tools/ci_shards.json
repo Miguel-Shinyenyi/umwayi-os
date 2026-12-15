@@ -1312,6 +1312,14 @@
    "seconds": 19.5,
    "shard": 3
   },
+  "tests/test_q0277_missing_required.py": {
+   "seconds": 19.5,
+   "shard": 5
+  },
+  "tests/test_q0277_status_state.py": {
+   "seconds": 19.5,
+   "shard": 6
+  },
   "tests/test_queue.py": {
    "seconds": 3.6,
    "shard": 5
@@ -1347,6 +1355,10 @@
   "tests/test_repair_lock_stale.py": {
    "seconds": 19.5,
    "shard": 5
+  },
+  "tests/test_repair_lock_two_roots.py": {
+   "seconds": 19.5,
+   "shard": 6
   },
   "tests/test_routing.py": {
    "seconds": 0.4,
@@ -1415,6 +1427,10 @@
   "tests/test_site_package.py": {
    "seconds": 1.9,
    "shard": 2
+  },
+  "tests/test_skipped_required_check.py": {
+   "seconds": 19.5,
+   "shard": 1
   },
   "tests/test_stale_rows_of_earlier_goals.py": {
    "seconds": 19.5,

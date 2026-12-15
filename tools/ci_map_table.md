@@ -249,6 +249,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_reopen.py` | `adapters`, `rules.yaml` |
 | `tests/test_repair_lock_scope.py` | `umwayi.json` |
 | `tests/test_repair_lock_stale.py` | `umwayi.json` |
+| `tests/test_repair_lock_two_roots.py` | `umwayi.json` |
 | `tests/test_routing.py` | `.github`, `.kiro`, `docs`, `jobs.yaml`, `schedule.example.yaml`, `workflows` |
 | `tests/test_rulelog.py` | `rules.yaml` |
 | `tests/test_rules.py` | `rules.yaml` |
@@ -264,6 +265,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_shadow_report.py` | `umwayi.json` |
 | `tests/test_site_assets.py` | `adapters`, `site`, `ui`, `ui/dist` |
 | `tests/test_site_package.py` | `site`, `ui` |
+| `tests/test_skipped_required_check.py` | `docs` |
 | `tests/test_stale_rows_of_earlier_goals.py` | `umwayi.json` |
 | `tests/test_stale_statements.py` | `README.md` |
 | `tests/test_stalls.py` | `jobs.yaml`, `schedule.example.yaml`, `workflows` |

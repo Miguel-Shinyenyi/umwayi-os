@@ -33,13 +33,15 @@ It runs every rule, prints one line per rule (`N pass`, `N fail: REASON` or `N c
 
 | # | rule | reads | passes when | exit if not met | planted fault |
 | --- | --- | --- | --- | --- | --- |
-| 1 | the `result` check is green on the head | the PR's head SHA and its check runs (API) | one check run named `result`, `status` completed, `conclusion` success, on exactly the head SHA | 2 failed or cancelled; 3 queued, in progress or missing | accept a green `result` of an older SHA |
+| 1 | the `result` check is green on the head | the PR's head SHA and its check runs (API) | the newest check run named `result` on exactly the head SHA has `status` completed and `conclusion` success; skipped is not success | 2 failed, cancelled, skipped or neutral; 3 queued, in progress or missing | accept a green `result` of an older SHA |
 | 2 | mergeable and clean | the PR (API): `state`, `draft`, `mergeable`, `mergeable_state` | open, not a draft, `mergeable` true, `mergeable_state` `clean` | 2 closed, a draft, `dirty` or `mergeable` false; 3 `null` or `unknown` | treat `unknown` as clean |
 | 3 | the branch contains main | main's SHA (API) and the compare of main with the head (API) | `behind_by` is 0 against main's current SHA | 2 behind; 3 unreadable | compare with the PR's base SHA |
 | 4 | changed paths are inside the allowlist | the changed paths (git) and `tools/merge_ready.json` | each path matches an `allowed` pattern; a path that matches a `protected` pattern also has an owner flag for its blob at the head | 2, with the count and each path | match `docs/` against `docsx/a.md` |
 | 5 | no em dash | each added or changed file at the head (git, UTF-8), and the PR title and body (API) | no U+2014 in any of them | 2, with the path and line number, or "title" or "body", never the line | read only the diff lines, or the body only |
 | 6 | the PR body has its sections and no attribution | the PR body (API) and the PR's commit messages (git) | every heading of `sections` is a `##` line, once. No line says "Generated with" Claude or Claude Code, in any case; the template's own line `Made with umwayi-os` (W51) is allowed. No commit has a `Co-Authored-By:` trailer naming Claude | 2, with the missing heading or the kind of line | find a heading inside a sentence; a case-sensitive match |
 | 7 | limits parts are numbered by the build, not by hand | each `docs-parts/known-limits/*.md` the PR adds (git) and main's parts at the head's merge base | with its `number:` line taken out, `goaldocs` gives the part exactly the number it has | 2, with the part's id | trust any number that is not taken |
+
+**A skipped check is not green.** If the newest `result` run on the head is skipped, rule 1 fails with exit 2. The last line is then never `merge-ready: pass`. A neutral conclusion is treated the same way. A draft run leaves a skipped `result` on the head, so only the newest run (the highest check run id) counts: a later success replaces an earlier skip, and a later skip replaces an earlier success. The command does not wait for a newer run; run it again when that run has ended. Rule 1 reads no other check. A skipped `test` or `node` job is judged by `result`, which fails when a planned job was skipped.
 
 Rules 1 and 2 need the network, and so does reading the PR body for rules 5 and 6. Rules 3 to 7 also read git. Every rule runs, also after an earlier one failed, so the report is whole.
 
@@ -122,6 +124,8 @@ All use recorded JSON replies and a temporary git repo, so no test uses the netw
 | --- | --- | --- |
 | 1 | `test_result_must_be_green_on_the_head_sha` | accept a green `result` of an older SHA |
 | 1 | `test_a_running_result_is_3` | treat `in_progress` as green |
+| 1 | `test_a_skipped_result_is_2` | treat `skipped` as green |
+| 1 | `test_only_the_newest_result_run_counts` | let an older success hide a newer skip |
 | 2 | `test_unknown_mergeable_state_is_3` | treat `unknown` as clean |
 | 2 | `test_a_draft_or_closed_pr_fails` | accept a draft |
 | 3 | `test_a_branch_behind_main_fails` | compare with the base SHA |
@@ -156,6 +160,7 @@ This section describes how umwayi-os is built today, and goes when that setup go
 | --- | --- | --- |
 | 2026-11-16 | Rewritten for the runtime: one command run by the supervisor or the owner, seven rules as the owner listed them, rule 7 checks that the build gave the number, the build-time facts moved to a temporary section | The owner's task of Nov 16: umwayi-os runs by itself and never assumes an outside guide. |
 | 2026-11-16 | Design note only. Unreadable data is exit 3. The owner flag is a signed record. The tool only reads | W63, the owner's point of Nov 16. |
+| 2026-12-15 | A skipped or neutral `result` is not green (exit 2). Only the newest `result` run on the head counts | A skipped job ran no check. A draft run leaves a skipped `result` beside the real run. |
 
 ## Open questions
 

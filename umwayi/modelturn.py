@@ -40,6 +40,17 @@ def model_now(root, agent, today: str) -> str | None:
     return agent.model
 
 
+def all_used_up(root, agent, today: str) -> bool:
+    """True when every model of the agent is marked used up today. Reads only."""
+    try:
+        marked = _used_up(root).get(agent.name)
+        marked = marked if isinstance(marked, dict) else {}
+        models = [m for m in (agent.model, *agent.models) if isinstance(m, str) and m]
+        return bool(models) and all(marked.get(m) == today for m in models)
+    except Exception:  # noqa: BLE001  unreadable state never refuses a run
+        return False
+
+
 def _switch_run_ids(root, agent_name: str) -> tuple:
     """(the latest budget run id of the agent or None, the supervised run id or None). Reads only, never raises."""
     bud, sup = None, None
