@@ -320,6 +320,14 @@ def build_parser() -> argparse.ArgumentParser:
                                                  "characters)")
     snk.add_argument("--date", type=_date_arg, help="date YYYY-MM-DD (default: today, from the system clock)")
 
+    mp = sub.add_parser("map", help="the code map of the project (muse try 7, step 1): the file map that leads "
+                                    "planning; code only, no helper")
+    mpsub = mp.add_subparsers(dest="map_command", parser_class=_Parser)
+    mpb = mpsub.add_parser("build", help="walk the tracked files and write .umwayi/code-map.json (code only)")
+    mpb.add_argument("--test-map", help="a JSON file inside the project that maps source files to test files")
+    mps = mpsub.add_parser("show", help="print the areas of .umwayi/code-map.json, or one area (changes nothing)")
+    mps.add_argument("folder", nargs="?", help="one area, for example src (default: every area)")
+
     au = sub.add_parser("autonomy", help="graded autonomy (layer 13): the owner's record, the score per class and "
                                          "autonomy.yaml; off by default")
     ausub = au.add_subparsers(dest="autonomy_command", parser_class=_Parser)
@@ -844,6 +852,38 @@ def _cmd_scan(args, out) -> int:
     except (Exception, KeyboardInterrupt) as e:
         try:
             sys.stderr.write(f"umwayi: scan {getattr(args, 'scan_command', '?')}: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_map(args, out) -> int:
+    """Muse try 7, step 1: `umwayi map build|show`. Build walks the tracked files with code only; show reads."""
+    from umwayi import codemap as _codemap
+    try:
+        root = Path(args.root)
+        if args.map_command == "build":
+            record = _codemap.build(root, test_map=args.test_map)
+            path = _codemap.record_path(root)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            from umwayi.fsutil import atomic_write
+            atomic_write(path, (json.dumps(record, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+            files = sum(len(a.get("files", [])) for a in record["areas"])
+            out.write(f"Wrote .umwayi/code-map.json: {len(record['areas'])} areas, {files} files, "
+                      f"{len(record['skipped'])} skipped.\n")
+            return 0
+        out.write("\n".join(_codemap.show_lines(root, args.folder)) + "\n")
+        return 0
+    except _codemap.CodemapError as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return 2
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write(f"umwayi: map {getattr(args, 'map_command', '?')}: stopped by an unexpected error "
                              f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
         except Exception:
             pass
@@ -1592,6 +1632,8 @@ def main(argv: list[str] | None = None, out=None) -> int:
             return _cmd_amend(args, out)
         if args.command == "scan" and getattr(args, "scan_command", None):
             return _cmd_scan(args, out)
+        if args.command == "map" and getattr(args, "map_command", None):
+            return _cmd_map(args, out)
         if args.command == "decision" and getattr(args, "decision_command", None) == "reopen":
             r = decisions.reopen(Path(args.root), args.target, args.reason, args.by, args.date or _today())
             out.write("\n".join(decisions.render(r)) + "\n")

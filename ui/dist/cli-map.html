@@ -71,6 +71,12 @@
           <li data-path="scan keep"><span class="row"><span class="name">keep</span><span class="what">the owner marks a key as kept: never reported or queued again (needs a terminal)</span></span></li>
         </ul>
       </details></li>
+      <li data-path="map"><details><summary class="row"><span class="name">map</span><span class="what">the code map of the project (muse try 7, step 1): the file map that leads planning</span></summary>
+        <ul>
+          <li data-path="map build"><span class="row"><span class="name">build</span><span class="what">walk the tracked files and write .umwayi/code-map.json (code only)</span></span></li>
+          <li data-path="map show"><span class="row"><span class="name">show</span><span class="what">print the areas of .umwayi/code-map.json, or one area (changes nothing)</span></span></li>
+        </ul>
+      </details></li>
       <li data-path="autonomy"><details><summary class="row"><span class="name">autonomy</span><span class="what">graded autonomy (layer 13): the owner's record, the score per class and autonomy.yaml</span></summary>
         <ul>
           <li data-path="autonomy status"><span class="row"><span class="name">status</span><span class="what">per class: the counts, the score, the thresholds and the first gate that holds it (changes nothing)</span></span></li>
@@ -237,7 +243,7 @@
     </ul>
   </nav>
   <footer>
-    <p>30 groups and 97 commands.</p>
+    <p>31 groups and 99 commands.</p>
     <p>Made from the command line when the page was built. To refresh it, run <code>python ui/tools/cli_map.py</code> and then <code>node build.mjs</code> in <code>ui</code>.</p>
   </footer>
 </main>

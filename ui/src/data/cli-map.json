@@ -306,6 +306,36 @@
       ]
     },
     {
+      "name": "map",
+      "path": [
+        "map"
+      ],
+      "help": "the code map of the project (muse try 7, step 1): the file map that leads planning; code only, no helper",
+      "line": "the code map of the project (muse try 7, step 1): the file map that leads planning",
+      "children": [
+        {
+          "name": "build",
+          "path": [
+            "map",
+            "build"
+          ],
+          "help": "walk the tracked files and write .umwayi/code-map.json (code only)",
+          "line": "walk the tracked files and write .umwayi/code-map.json (code only)",
+          "children": []
+        },
+        {
+          "name": "show",
+          "path": [
+            "map",
+            "show"
+          ],
+          "help": "print the areas of .umwayi/code-map.json, or one area (changes nothing)",
+          "line": "print the areas of .umwayi/code-map.json, or one area (changes nothing)",
+          "children": []
+        }
+      ]
+    },
+    {
       "name": "autonomy",
       "path": [
         "autonomy"
