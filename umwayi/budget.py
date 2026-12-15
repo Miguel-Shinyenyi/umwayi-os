@@ -290,6 +290,28 @@ def cap_refused_text(agent: str, platform: str, cap_uu: int, reading: units.Read
             f"counts for a {platform} run ({reading.tag}), and umwayi cannot watch its cost while it runs")
 
 
+# Platforms the supervisor's cap pre-check may refuse (muse try 5, repair of step 12). Only kiro and muse: for
+# them a platform and a cap decide what `agent run` (W9.R15.5) would refuse. Claude Code is read while it runs, so
+# its cap always covers one run here. OpenCode is left out: its start depends on the agent's provider, model and
+# route and on the owner's public mark, which the pre-check (platform and cap only) cannot evaluate the way
+# `agent run` does at start time. For such a case the supervisor starts the helper as before step 12 and
+# `agent run` judges it when it starts.
+CAP_PLATFORMS = ("kiro", "muse")
+
+
+def cap_doomed_reading(u: units.Units, platform: str, need_micros: int):
+    """What umwayi counts for one run of this platform, when the cap cannot cover it, else None. The supervisor's
+    narrow pre-check (step 12): it refuses only what it knows `agent run` would surely refuse. It calls
+    `units.reading` with the same arguments `agent run` uses (report None, started True, the reservation), but only
+    for platforms in `CAP_PLATFORMS`; every other platform returns None. Pure: reads nothing, writes nothing.
+    `need_micros` is the reservation for the run (`units.limit_micros(cap)` in the supervisor, the same value as
+    `budget.fit(...).need` in `agent run`)."""
+    if platform not in CAP_PLATFORMS:
+        return None
+    reading = units.reading(u, platform, None, True, need_micros)
+    return reading if reading.micros > need_micros else None
+
+
 def reserve_text(run: str, agent: str, platform: str, micros: int) -> str:
     return f"Reserved run {run} for agent {agent} ({platform}): {micros} micros ({units.uu(micros)} UU)"
 

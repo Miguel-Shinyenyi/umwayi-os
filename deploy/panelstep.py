@@ -62,7 +62,7 @@ def draw(root, goal: str, task: str, names, seed=None, when=None, out=print) -> 
     if shadow.panel_problem(root, names):
         raise panel.PanelError(shadow.PANEL_TEXT)
     roles = panel.draw(seed, names, f"{goal} {task}")
-    logbook.append(Path(root), panel.role_entry(when or time.strftime("%Y-%m-%d", time.gmtime()), goal, task, seed, roles))
+    logbook.append(Path(root), panel.role_entry(shadow.log_today(root, when), goal, task, seed, roles))
     out(f"Panel roles for goal {goal} task {task}: builder {roles.builder}; judges {roles.judges[0]} and {roles.judges[1]}. "
         "The entry is in the logbook. Nothing was started.")
     out(f"To use them, a person approves with: umwayi goal approve {goal} --builder {roles.builder} --tester "
@@ -74,6 +74,9 @@ FIX_WAITS = "fix_waits:"  # the word of a merge step whose fix try after two rej
 
 
 BLOCKED = "blocked"  # a fix try that started, did not pass and left the task in review at the head that was rejected
+
+
+GATE_NOT_LOGGED = "gate_not_logged"  # the merge ask's logbook entry could not be written: said plainly, not a refusal
 
 
 def reject_codes(first, second) -> tuple:
@@ -181,7 +184,7 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     through here. Once the owner's rule said Yes and the owner was told, it returns (WAITING, the head that was
     judged). The caller keeps the time, goes on with other work, and calls `finish` when the window has passed."""
     root = str(root)
-    when = when or time.strftime("%Y-%m-%d", time.gmtime())
+    when = shadow.log_today(root, when)
 
     def stop(word, tell=False):
         out(f"Panel: pull request #{number} was not merged ({word}).")
@@ -241,10 +244,15 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     if not panel.may_turn_on(list(latest.values()), cls, needed)[0]:
         return stop("shadow_not_enough")
     try:
-        answer, logged = panel.ask_merge(root, goal, task, number, cls, when)
+        answer, logged, why_gate = panel.ask_merge_full(root, goal, task, number, cls, when)
     except (panel.PanelError, UmwayiError):
         return stop("gate_error", tell=True)
-    if answer != rules.YES or logged is not True:
+    if logged is not True:
+        out(f"Panel: pull request #{number} was not merged ({GATE_NOT_LOGGED}); "
+            f"the logbook entry of the merge ask could not be written: {why_gate} "
+            "Nothing was merged. It is looked at again on the next pass.")
+        return REFUSED, GATE_NOT_LOGGED
+    if answer != rules.YES:
         return stop("gate_asks")
     _tell(f"{number}:veto", f"Panel: both judges accept pull request #{number} ({cls}). It merges in {veto_s // 60} "
           "minutes unless you say stop.", environ, post)
@@ -309,8 +317,8 @@ def _ask(root, action_type: str, goal: str, task: str | None, when: str) -> bool
     if task:
         action["task"] = task
     try:
-        decision, logged = rules.check_and_log(json.dumps(action), Path(root) / "rules.yaml", Path(root), when,
-                                               kill_state=kill.state(Path(root)))
+        decision, logged = rules.check_and_log(json.dumps(action), Path(root) / "rules.yaml", Path(root),
+                                               shadow.log_today(root, when), kill_state=kill.state(Path(root)))
     except UmwayiError:
         return False
     return decision.answer == rules.YES and logged is True
@@ -603,7 +611,7 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
     shadow row. It approves nothing itself unless `auto`: then two accepts approve the plan with no terminal when the
     plan names no file of the never list, shadow mode has 20 matching plan rows, and the owner's rules answer Yes to
     `panel_approve` (asked by `goal approve` itself). `builder` is the agent that is not to judge: the plan's guide."""
-    when = when or time.strftime("%Y-%m-%d", time.gmtime())
+    when = shadow.log_today(root, when)
     roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"plan {goal}", root=root)
     try:
         data = _plan_text(root, goal)
@@ -726,7 +734,7 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     branch (`plain_leftover`). Q-0530: also, once for a task, for the reason `unclear` when the tester's recorded
     verdicts all passed (`tester_all_passed`).
     Any other reason (another rule, a budget, a guard file, a config, the fix cap) always goes to the owner."""
-    when = when or time.strftime("%Y-%m-%d", time.gmtime())
+    when = shadow.log_today(root, when)
     roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}", root=root)
     try:
         data = _task_text(root, goal, task)
