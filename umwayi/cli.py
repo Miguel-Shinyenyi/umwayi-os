@@ -310,6 +310,22 @@ def build_parser() -> argparse.ArgumentParser:
     arp.add_argument("id", help="the amendment id, for example A-0001")
     arp.add_argument("--date", type=_date_arg, help="date YYYY-MM-DD (default: today, from the system clock)")
 
+    sn = sub.add_parser("scan", help="a periodic scan for deprecated code and harmful rules or guards (muse try 6, "
+                                    "step 15): report, queue rows and amendment proposals; code only, no helper")
+    snsub = sn.add_subparsers(dest="scan_command", parser_class=_Parser)
+    snr = snsub.add_parser("run", help="scan the root and write one report .umwayi/scans/S-NNNN.json plus a logbook "
+                                      "entry, queue rows and amendment proposals (code only)")
+    snr.add_argument("--date", type=_date_arg, help="date YYYY-MM-DD (default: today, from the system clock)")
+    snh = snsub.add_parser("show", help="print the newest or the named report for a reader who is not an engineer "
+                                      "(changes nothing)")
+    snh.add_argument("id", nargs="?", help="the scan id, for example S-0001 (default: the newest)")
+    snk = snsub.add_parser("keep", help="the owner marks a key as kept: never reported or queued again "
+                                       "(needs a terminal)")
+    snk.add_argument("key", help="the finding key, for example unused-module:umwayi/foo.py")
+    snk.add_argument("--why", required=True, help="why it is kept on purpose (one line, no | character, up to 200 "
+                                                 "characters)")
+    snk.add_argument("--date", type=_date_arg, help="date YYYY-MM-DD (default: today, from the system clock)")
+
     au = sub.add_parser("autonomy", help="graded autonomy (layer 13): the owner's record, the score per class and "
                                          "autonomy.yaml; off by default")
     ausub = au.add_subparsers(dest="autonomy_command", parser_class=_Parser)
@@ -797,6 +813,51 @@ def _cmd_amend(args, out) -> int:
     except (Exception, KeyboardInterrupt) as e:
         try:
             sys.stderr.write(f"umwayi: amend {getattr(args, 'amend_command', '?')}: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_scan(args, out) -> int:
+    """Muse try 6, step 15: `umwayi scan run|show|keep`. Run scans with code only; keep needs the owner's terminal."""
+    from umwayi import scan as _scan
+    try:
+        root = Path(args.root)
+        cmd = args.scan_command
+        if cmd == "run":
+            report = _scan.run(root, today=args.date or _today(), out=out)
+            if report.get("fixes"):
+                out.write(f"Scan {report['id']} found {len(report.get('findings', []))} findings and queued "
+                          f"{len(report.get('rows_added', []))} rows.\n")
+            else:
+                out.write(f"Scan {report['id']} found {len(report.get('findings', []))} findings; it only "
+                          "reports, so it queued and filed nothing. It would queue "
+                          f"{len(report.get('would_queue', []))} rows and file "
+                          f"{len(report.get('would_propose', []))} proposals once the owner turns scan_fixes "
+                          "on.\n")
+            for miss in report.get("missed", []):
+                out.write(f"The scan did not reach {miss}; the next scan tries again.\n")
+            return 0
+        if cmd == "show":
+            out.write("\n".join(_scan.show_lines(root, args.id)) + "\n")
+            return 0
+        terminal = _owner_terminal()
+        if not terminal:  # not the 8-space shape the owner-stop oracle mutates: it must neuter queue answer first
+            out.write("refused: umwayi scan keep is the owner's, at the owner's terminal. Nothing was changed.\n")
+            return 2
+        _scan.keep(root, args.key, args.why, "owner", args.date or _today())
+        out.write(f"Scan keeps {args.key} on purpose. It is never reported or queued again.\n")
+        return 0
+    except _scan.ScanError as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return 2
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write(f"umwayi: scan {getattr(args, 'scan_command', '?')}: stopped by an unexpected error "
                              f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
         except Exception:
             pass
@@ -1543,6 +1604,8 @@ def main(argv: list[str] | None = None, out=None) -> int:
             return 0
         if args.command == "amend" and getattr(args, "amend_command", None):
             return _cmd_amend(args, out)
+        if args.command == "scan" and getattr(args, "scan_command", None):
+            return _cmd_scan(args, out)
         if args.command == "decision" and getattr(args, "decision_command", None) == "reopen":
             r = decisions.reopen(Path(args.root), args.target, args.reason, args.by, args.date or _today())
             out.write("\n".join(decisions.render(r)) + "\n")

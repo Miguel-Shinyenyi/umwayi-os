@@ -635,6 +635,7 @@ class Driver:
         self.judge_new()
         self.merge_judged()
         self.vote_waiting()
+        self.maybe_scan()  # muse try 6, step 15: at most one scan a day, in an idle pass only, code only
         return result
 
     # ---- the review lane
@@ -781,6 +782,16 @@ class Driver:
             return True
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the main goal could not be asked about.")
+            return False
+
+    def maybe_scan(self) -> bool:
+        """Muse try 6, step 15: the scan runs at most once per day and project, in an idle pass (no task
+        running, no pull request waiting on it), the way the driver runs its other daily work. Code only:
+        the scan starts no helper and spends no UU. Never raises, never stops the slice."""
+        try:
+            from umwayi import scan as _scan
+            return bool(_scan.maybe_scan(self.root, self.home, self.today(), self.out))
+        except Exception:  # noqa: BLE001  a scan that cannot start waits for a later pass
             return False
 
     def keep(self, pause_s: int = KEEP_PAUSE_S, rounds=None) -> Result:

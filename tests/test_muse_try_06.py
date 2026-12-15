@@ -3445,5 +3445,623 @@ class Q0600BodyTests(unittest.TestCase):
         self.assertEqual(len(gr.GIT.changed_between(root, base, tip)), 4)
 
 
+from umwayi.errors import UmwayiError
+
+
+import re as _re
+
+
+from umwayi import scan as _scan
+
+
+from umwayi.cli import main as _cli_main
+
+
+class ScanBase(unittest.TestCase):
+    """One made root per test: rules.yaml, code dirs, an empty shard assignment. Nothing real is touched."""
+
+    TODAY = "2026-12-15"
+    AT = "2026-12-14T10:00:00Z"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="umwayi-scan-")
+        self.root = Path(self._tmp.name)
+        (self.root / "rules.yaml").write_text(RULES, encoding="utf-8")
+        (self.root / "umwayi").mkdir()
+        (self.root / "tests").mkdir()
+        (self.root / "tests" / "__init__.py").write_text("", encoding="utf-8")
+        (self.root / "tools").mkdir()
+        (self.root / "tools" / "ci_shards.json").write_text(json.dumps({"shards": 1, "files": {}}),
+                                                           encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def write(self, rel, text):
+        p = self.root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        return p
+
+    def event(self, goal, task, n, at, kind, data, state="failed", reason="agent_timeout"):
+        d = self.root / ".umwayi" / "goals" / goal
+        d.mkdir(parents=True, exist_ok=True)
+        with open(d / f"{task}.events.jsonl", "ab") as f:
+            f.write(goallog.make_line(n, at, kind, data) + b"\n")
+        (d / f"{task}.json").write_text(json.dumps({"id": task, "state": state, "reason": reason}),
+                                        encoding="utf-8")
+
+    def blocked(self, goal, task, rid="ok-read", n=1, at=AT, state="failed", reason="agent_timeout"):
+        self.event(goal, task, n, at, "fix_try",
+                   {"try_n": n, "result": "failed", "cause": "agent_timeout",
+                    "blocked": {"rule": rid, "answer": "Ask me first", "type": "tool_read_file"}},
+                   state=state, reason=reason)
+
+    def scan_now(self, **kw):
+        kw.setdefault("today", self.TODAY)
+        return _scan.run(self.root, **kw)
+
+    def fixes(self):
+        """The owner turns scan fixes on for this root: rows queue and proposals file."""
+        self.write("autonomy.yaml", "scan_fixes: true\n")
+
+    def rows(self):
+        try:
+            return taskqueue.list_rows(self.root)
+        except UmwayiError:
+            return []
+
+    def logbook_text(self):
+        return (self.root / "LOGBOOK.md").read_text(encoding="utf-8")
+
+
+class ScanRunTests(ScanBase):
+    """Point 1: one command and one schedule. A report plus a logbook entry, code only, with plain limits."""
+
+    def test_run_writes_a_report_and_a_logbook_entry(self):
+        report = self.scan_now()
+        self.assertEqual(report["id"], "S-0001")
+        path = self.root / ".umwayi" / "scans" / "S-0001.json"
+        self.assertTrue(path.is_file())
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["id"], "S-0001")
+        self.assertIn("Scan S-0001 found", self.logbook_text())
+        self.assertEqual(report["days"], _scan.SCAN_DAYS)
+
+    def test_by_default_the_scan_only_reports_and_queues_and_files_nothing(self):
+        self.write("umwayi/lonely_r1.py", "def lonely_fn_r1():\n    return 1\n")
+        report = self.scan_now()
+        self.assertFalse(report["fixes"])
+        self.assertEqual(report["rows_added"], [])
+        self.assertEqual(report["amendments"], [])
+        self.assertIn("unused-module:umwayi/lonely_r1.py", report["would_queue"])
+        self.assertFalse((self.root / "queue.md").exists())
+        lines = _scan.show_lines(self.root)
+        self.assertTrue(any("only reports" in line and "queued and filed nothing" in line
+                            for line in lines), lines)
+        self.assertTrue(any("would queue a row for unused-module:umwayi/lonely_r1.py" in line
+                            for line in lines), lines)
+        self.assertTrue(any("scan_fixes" in line for line in report["limits"]), report["limits"])
+
+    def test_with_scan_fixes_on_rows_queue_and_the_report_says_so(self):
+        self.fixes()
+        self.write("umwayi/lonely_r2.py", "def lonely_fn_r2():\n    return 1\n")
+        report = self.scan_now()
+        self.assertTrue(report["fixes"])
+        self.assertEqual(len(report["rows_added"]), 2)
+        self.assertEqual(report["would_queue"], ["unused-def:umwayi/lonely_r2.py:lonely_fn_r2",
+                                                 "unused-module:umwayi/lonely_r2.py"])
+        lines = _scan.show_lines(self.root)
+        self.assertTrue(any("new queue rows" in line for line in lines), lines)
+
+    def test_show_prints_the_newest_and_the_named_report_in_plain_words(self):
+        self.write("umwayi/lonely_q1.py", "def lonely_fn_q1():\n    return 1\n")
+        first = self.scan_now()
+        self.write("umwayi/lonely_q2.py", "def lonely_fn_q2():\n    return 2\n")
+        second = self.scan_now()
+        self.assertEqual(second["id"], "S-0002")
+        lines = _scan.show_lines(self.root)
+        self.assertTrue(any("S-0002" in line and "findings" in line for line in lines), lines)
+        self.assertTrue(all("{" not in line and "}" not in line for line in lines), lines)
+        named = _scan.show_lines(self.root, first["id"])
+        self.assertTrue(any(first["id"] in line for line in named), named)
+        with self.assertRaises(_scan.ScanError):
+            _scan.show_lines(self.root, "S-9999")
+
+    def test_the_scan_starts_no_helper(self):
+        import subprocess
+        real = subprocess.Popen
+        subprocess.Popen = lambda *a, **k: (_ for _ in ()).throw(AssertionError("a helper was started"))
+        try:
+            self.write("umwayi/lonely_q3.py", "def lonely_fn_q3():\n    return 3\n")
+            self.scan_now()
+        finally:
+            subprocess.Popen = real
+
+    def test_the_scan_writes_nothing_outside_its_own_places(self):
+        before = {p.relative_to(self.root).as_posix() for p in sorted(self.root.rglob("*")) if p.is_file()}
+        self.scan_now()
+        after = {p.relative_to(self.root).as_posix() for p in sorted(self.root.rglob("*")) if p.is_file()}
+        allowed = {".umwayi/scans/S-0001.json", ".umwayi/scans/state.json", "LOGBOOK.md",
+                   ".umwayi/logbook.sha256", ".umwayi/logbook.lock"}
+        self.assertLessEqual(after - before, allowed, after - before)
+
+    def test_a_spent_budget_is_said_plainly(self):
+        report = self.scan_now(deadline_s=0, max_files=0)
+        self.assertTrue(report["missed"], report)
+        lines = _scan.show_lines(self.root)
+        self.assertTrue(any("did not reach" in line for line in lines), lines)
+
+    def test_the_driver_scans_at_most_once_a_day_and_only_when_idle(self):
+        home = self.root / "home"
+        with mock.patch.object(_scan, "idle_now", return_value=True):
+            self.assertTrue(_scan.maybe_scan(self.root, home, self.TODAY, out=lambda line: None))
+            self.assertTrue((home / "scan-day.json").is_file())
+            self.assertFalse(_scan.maybe_scan(self.root, home, self.TODAY, out=lambda line: None))
+            self.assertTrue(_scan.maybe_scan(self.root, home, "2026-12-16", out=lambda line: None))
+        with mock.patch.object(_scan, "idle_now", return_value=False):
+            self.assertFalse(_scan.maybe_scan(self.root, self.root / "home2", "2026-12-17",
+                                             out=lambda line: None))
+        with mock.patch.object(_scan, "idle_now", return_value=None):
+            self.assertFalse(_scan.maybe_scan(self.root, self.root / "home3", "2026-12-18",
+                                             out=lambda line: None))
+
+    def test_the_driver_hook_calls_the_scan(self):
+        from deploy import driver as _driver
+        got = {}
+
+        def fake(root, home, today, out):
+            got.update(root=root, home=home, today=today)
+            return True
+
+        with mock.patch.object(_scan, "maybe_scan", side_effect=fake):
+            d = object.__new__(_driver.Driver)
+            d.root, d.home, d.out = str(self.root), str(self.root / "home"), lambda line: None
+            d.today = lambda: self.TODAY
+            self.assertTrue(d.maybe_scan())
+        self.assertEqual(got["today"], self.TODAY)
+
+    def test_scan_show_runs_through_the_command_line(self):
+        import io as _io
+        self.scan_now()
+        out = _io.StringIO()
+        self.assertEqual(_cli_main(["--root", str(self.root), "scan", "show"], out=out), 0)
+        self.assertIn("S-0001", out.getvalue())
+
+
+class ScanDeprecatedTests(ScanBase):
+    """Point 2: deprecated code, found by a MARKER in the named thing's own comment or docstring line, each
+    finding with its line."""
+
+    def test_an_unimported_module_is_found_and_an_imported_one_is_not(self):
+        self.write("umwayi/lonely_a.py", "VALUE_A = 1\n")
+        self.write("umwayi/base_a.py", "VALUE_B = 2\n")
+        self.write("umwayi/user_a.py", "from umwayi.base_a import VALUE_B\n\nprint(VALUE_B)\n")
+        report = self.scan_now()
+        keys = {f["key"] for f in report["findings"]}
+        self.assertIn("unused-module:umwayi/lonely_a.py", keys)
+        self.assertNotIn("unused-module:umwayi/base_a.py", keys)
+        lonely = next(f for f in report["findings"] if f["key"] == "unused-module:umwayi/lonely_a.py")
+        self.assertEqual((lonely["rule"], lonely["named_in"]), ("a", 0))
+
+    def test_a_function_named_by_its_own_test_is_used_and_a_function_named_nowhere_is_found(self):
+        self.write("umwayi/only_b.py", "def only_here_b():\n    return 1\n")
+        self.write("tests/test_only_b.py", "from umwayi.only_b import only_here_b\n\n\ndef test_it():\n"
+                                            "    assert only_here_b() == 1\n")
+        self.write("umwayi/nowhere_b.py", "def nowhere_fn_b():\n    return 1\n")
+        self.write("umwayi/used_b.py", "def shared_b():\n    return 2\n")
+        self.write("umwayi/caller_b.py", "from umwayi.used_b import shared_b\n\n\ndef use_shared_b():\n"
+                                         "    return shared_b()\n")
+        report = self.scan_now()
+        keys = {f["key"] for f in report["findings"]}
+        self.assertNotIn("unused-def:umwayi/only_b.py:only_here_b", keys)
+        self.assertIn("unused-def:umwayi/nowhere_b.py:nowhere_fn_b", keys)
+        self.assertNotIn("unused-def:umwayi/used_b.py:shared_b", keys)
+
+    def test_a_deprecated_word_with_a_passed_date_is_found_and_a_future_one_is_not(self):
+        self.write("umwayi/past_c.py", '"""Legacy shim, remove after 2020-01-01."""\n\n\ndef past_fn():\n    return 1\n')
+        self.write("umwayi/future_c.py", '"""Temporary shim, remove after 2099-01-01."""\n\n\ndef future_fn():\n    return 2\n')
+        report = self.scan_now()
+        keys = {f["key"] for f in report["findings"]}
+        self.assertIn("deprecated:umwayi/past_c.py:past_c", keys)
+        self.assertFalse(any(k.startswith("deprecated:umwayi/future_c") for k in keys), keys)
+        past = next(f for f in report["findings"] if f["key"] == "deprecated:umwayi/past_c.py:past_c")
+        self.assertEqual(past["rule"], "c")
+
+    def test_plain_prose_about_old_things_is_not_deprecated(self):
+        self.write("umwayi/prose_c.py", '"""Reads the old rows until the new ones arrive (2020-01-01)."""\n\n\n'
+                                        "def prose_fn():\n    return 3\n")
+        self.write("umwayi/until_c.py", '"""Kept until 2020-01-01, then remove."""\n\n\ndef until_fn():\n    return 4\n')
+        report = self.scan_now()
+        keys = {f["key"] for f in report["findings"]}
+        self.assertFalse(any(k.startswith("deprecated:umwayi/prose_c") for k in keys), keys)
+        self.assertIn("deprecated:umwayi/until_c.py:until_c", keys)
+
+    def test_a_marker_in_the_named_things_own_comment_is_found_with_its_line(self):
+        self.write("umwayi/mark_c.py", "# Deprecated: use new_mark_fn instead.\n"
+                                       "def mark_fn():\n    return 1\n")
+        self.write("umwayi/markdoc_c.py", '"""Temporary: will go away."""\n\n\ndef markdoc_fn():\n    return 2\n')
+        report = self.scan_now()
+        keys = {f["key"] for f in report["findings"]}
+        self.assertIn("deprecated:umwayi/mark_c.py:mark_fn", keys)
+        self.assertIn("deprecated:umwayi/markdoc_c.py:markdoc_c", keys)
+        found = next(f for f in report["findings"] if f["key"] == "deprecated:umwayi/mark_c.py:mark_fn")
+        self.assertEqual(found["line"], 1)
+        self.assertIn("Deprecated: use new_mark_fn instead.", found["detail"])
+        doc_found = next(f for f in report["findings"] if f["key"] == "deprecated:umwayi/markdoc_c.py:markdoc_c")
+        self.assertEqual(doc_found["line"], 1)
+
+    def test_a_word_list_a_string_a_regex_and_a_variable_name_are_not_markers(self):
+        self.write("umwayi/words_c.py", 'WORDS = ("deprecated", "legacy", "temporary")\n\n\n'
+                                        'NOTE = "call legacy_shim at startup"\n\n\n'
+                                        'RX = "deprecated\\\\s*:"\n\n\n'
+                                        'deprecated = 1\n\n\n'
+                                        'def words_fn():\n    return (WORDS, NOTE, RX, deprecated)\n')
+        report = self.scan_now()
+        keys = {f["key"] for f in report["findings"]}
+        self.assertFalse(any(k.startswith("deprecated:umwayi/words_c") for k in keys), keys)
+
+    def test_the_scan_never_reports_itself_or_its_own_words(self):
+        self.write("umwayi/scan.py", '"""Deprecated: the scan word list lives here."""\n\n\n'
+                                     'WORDS = ("deprecated", "legacy")\n')
+        self.write("umwayi/other_c.py", '"""Deprecated: the other module says so itself."""\n\n\n'
+                                        "def other_fn():\n    return 1\n")
+        report = self.scan_now()
+        keys = {f["key"] for f in report["findings"]}
+        self.assertFalse(any(k.startswith("deprecated:umwayi/scan.py") for k in keys), keys)
+        self.assertIn("deprecated:umwayi/other_c.py:other_c", keys)
+
+    def test_a_setting_no_example_doc_or_test_sets_is_found(self):
+        self.write("umwayi/switch_d.py", "import os\n\n\ndef read_it():\n    return os.getenv('UMWAYI_MADE_SWITCH')\n")
+        report = self.scan_now()
+        keys = {f["key"] for f in report["findings"]}
+        self.assertIn("unset-switch:UMWAYI_MADE_SWITCH", keys)
+        self.write("autonomy.example.yaml", "# UMWAYI_MADE_SWITCH: true\n")
+        again = self.scan_now()
+        self.assertNotIn("unset-switch:UMWAYI_MADE_SWITCH", {f["key"] for f in again["findings"]})
+
+    def test_a_test_file_in_no_shard_is_found(self):
+        self.write("tests/test_nosuch_shard.py", "def test_nothing():\n    assert True\n")
+        report = self.scan_now()
+        self.assertIn("unsharded-test:tests/test_nosuch_shard.py", {f["key"] for f in report["findings"]})
+        assign = json.loads((self.root / "tools" / "ci_shards.json").read_text(encoding="utf-8"))
+        assign["files"]["tests/test_nosuch_shard.py"] = {"shard": 1, "seconds": 0.1}
+        (self.root / "tools" / "ci_shards.json").write_text(json.dumps(assign), encoding="utf-8")
+        again = self.scan_now()
+        self.assertNotIn("unsharded-test:tests/test_nosuch_shard.py", {f["key"] for f in again["findings"]})
+
+
+class ScanHarmTests(ScanBase):
+    """Point 3: harm, counted from the records, never judged by a helper."""
+
+    def three_blocks(self):
+        self.blocked("G-0001", "T-01", at="2026-12-14T10:00:00Z", state="failed")
+        self.blocked("G-0001", "T-02", at="2026-12-13T10:00:00Z", state="needs owner", reason="fix_cap")
+        self.blocked("G-0002", "T-01", at="2026-12-12T10:00:00Z", state="in review", reason="checked")
+
+    def test_a_rule_blocked_three_times_on_two_tasks_is_a_harm_candidate(self):
+        self.three_blocks()
+        findings, evidence, step1 = _scan.find_harm(self.root, _scan.Budget(), self.TODAY)
+        self.assertTrue(step1)
+        harm = next(f for f in findings if f["key"] == "rule-harm:ok-read")
+        self.assertEqual(evidence["rule-harm:ok-read"]["harms"], 3)
+        self.assertEqual(evidence["rule-harm:ok-read"]["tasks"], 3)
+        self.assertIn("no real catch", harm["detail"])
+        report = self.scan_now()
+        self.assertIn("rule-harm:ok-read", {f["key"] for f in report["findings"]})
+
+    def test_an_owner_no_is_a_real_catch(self):
+        self.three_blocks()
+        self.event("G-0002", "T-01", 2, self.AT, "approval_answered", {"kind": "task", "answer": "no"})
+        findings, _evidence, _step1 = _scan.find_harm(self.root, _scan.Budget(), self.TODAY)
+        self.assertNotIn("rule-harm:ok-read", {f["key"] for f in findings})
+
+    def test_a_never_file_in_the_blocked_call_is_a_real_catch(self):
+        self.blocked("G-0001", "T-01", state="failed")
+        self.blocked("G-0002", "T-01", state="failed")
+        self.event("G-0003", "T-01", 1, self.AT, "fix_try",
+                   {"try_n": 1, "result": "failed", "cause": "fix_scope", "path": "umwayi/watched.py"},
+                   state="failed")
+        self.event("G-0003", "T-01", 2, self.AT, "fix_try",
+                   {"try_n": 2, "result": "failed", "cause": "tool_blocked_by_rule",
+                    "blocked": {"rule": "ok-read", "answer": "No", "type": "tool_read_file"}}, state="failed")
+        findings, _evidence, _step1 = _scan.find_harm(self.root, _scan.Budget(), self.TODAY)
+        self.assertNotIn("rule-harm:ok-read", {f["key"] for f in findings})
+
+    def test_a_helper_or_a_file_cannot_raise_the_count_by_writing_text(self):
+        self.three_blocks()
+        before = _scan.find_harm(self.root, _scan.Budget(), self.TODAY)[1]["rule-harm:ok-read"]
+        self.write("docs/made-note.md", "## 2026-12-14\nBlocked: rule ok-read G-0009 T-09 did harm.\n")
+        self.event("G-0009", "T-09", 1, self.AT, "output", {"lines": 1, "bytes": 20, "skipped": 0})
+        self.write("tests/test_made_claim.py", "WORD = 'Blocked: rule ok-read'\n\n\ndef test_claim():\n"
+                                                "    assert 'rule ok-read' in WORD\n")
+        after = _scan.find_harm(self.root, _scan.Budget(), self.TODAY)[1]["rule-harm:ok-read"]
+        self.assertEqual((before["harms"], before["tasks"]), (after["harms"], after["tasks"]))
+        self.assertEqual((after["harms"], after["tasks"]), (3, 3))
+
+    def test_a_queue_title_saying_blocked_raises_no_count(self):
+        from umwayi import taskqueue
+        self.three_blocks()
+        before = _scan.find_harm(self.root, _scan.Budget(), self.TODAY)[1]["rule-harm:ok-read"]
+        taskqueue.add(self.root, "task", "Blocked: rule ok-read needs a look [G-0009 T-09]",
+                      "A queue title is free text, never evidence.", self.TODAY)
+        after = _scan.find_harm(self.root, _scan.Budget(), self.TODAY)[1]["rule-harm:ok-read"]
+        self.assertEqual((before["harms"], before["tasks"]), (after["harms"], after["tasks"]))
+        self.assertEqual((after["harms"], after["tasks"]), (3, 3))
+
+    def test_a_guard_blocked_three_times_on_two_tasks_is_a_harm_candidate(self):
+        for goal, task in (("G-0001", "T-01"), ("G-0001", "T-02"), ("G-0002", "T-01")):
+            self.event(goal, task, 1, self.AT, "stopped", {"reason": "repair_time"}, state="failed")
+        findings, _evidence, _step1 = _scan.find_harm(self.root, _scan.Budget(), self.TODAY)
+        self.assertIn("guard-harm:REPAIR_S", {f["key"] for f in findings})
+
+    def test_a_check_that_failed_every_time_and_a_cause_that_never_passed(self):
+        for n, (goal, task) in enumerate((("G-0001", "T-01"), ("G-0002", "T-01")), start=1):
+            self.event(goal, task, n, self.AT, "guide_check",
+                       {"verdict": "reject", "why": "checks", "checks": [1]}, state="failed")
+            self.event(goal, task, n + 2, self.AT, "fix_try",
+                       {"try_n": 1, "result": "failed", "cause": "agent_timeout"}, state="failed")
+        findings, _evidence, _step1 = _scan.find_harm(self.root, _scan.Budget(), self.TODAY)
+        keys = {f["key"] for f in findings}
+        self.assertIn("check-harm:guide_check:checks", keys)
+        self.assertIn("fix-cause-harm:agent_timeout", keys)
+
+    def test_an_accepted_check_and_a_passed_cause_are_no_harm(self):
+        self.event("G-0001", "T-01", 1, self.AT, "guide_check",
+                   {"verdict": "accept", "why": "checks", "checks": [1]}, state="merged", reason="observed")
+        self.event("G-0002", "T-01", 1, self.AT, "guide_check",
+                   {"verdict": "reject", "why": "checks", "checks": [2]}, state="failed")
+        self.event("G-0002", "T-01", 2, self.AT, "fix_try",
+                   {"try_n": 1, "result": "failed", "cause": "agent_timeout"}, state="failed")
+        self.event("G-0003", "T-01", 1, self.AT, "fix_try",
+                   {"try_n": 1, "result": "failed", "cause": "agent_timeout"}, state="merged", reason="observed")
+        self.event("G-0003", "T-01", 2, self.AT, "fix_try", {"try_n": 1, "result": "passed"},
+                   state="merged", reason="observed")
+        findings, _evidence, _step1 = _scan.find_harm(self.root, _scan.Budget(), self.TODAY)
+        keys = {f["key"] for f in findings}
+        self.assertNotIn("check-harm:guide_check:checks", keys)
+        self.assertNotIn("fix-cause-harm:agent_timeout", keys)
+
+
+class ScanFixTests(ScanBase):
+    """Point 4: what becomes of a finding when the owner turns scan_fixes on. One queue row per finding, at
+    most five; a rule or guard harm becomes an amendment proposal instead, in shadow. With the switch off
+    nothing queues and nothing files."""
+
+    def test_a_row_names_the_scan_prefix_the_key_and_the_proof(self):
+        self.fixes()
+        self.write("umwayi/gone_e.py", "def gone_fn_e():\n    return 1\n")
+        report = self.scan_now()
+        self.assertEqual(len(report["rows_added"]), 2)
+        row = next(r for r in self.rows() if "[unused-module:umwayi/gone_e.py]" in r.title)
+        self.assertTrue(row.title.startswith("Scan:"))
+        self.assertIn("umwayi/gone_e.py", row.recommendation)
+        self.assertIn("no longer reports unused-module:umwayi/gone_e.py", row.recommendation)
+        self.assertIn("tests of the code around it pass", row.recommendation)
+
+    def test_at_most_five_new_rows_per_scan_and_no_second_row(self):
+        self.fixes()
+        for n in range(7):
+            self.write(f"umwayi/spare_{n}.py", f"def spare_fn_{n}():\n    return {n}\n")
+        first = self.scan_now()
+        self.assertEqual(len(first["rows_added"]), 5)
+        second = self.scan_now()
+        self.assertEqual(len(second["rows_added"]), 5)
+        third = self.scan_now()
+        self.assertEqual(len(third["rows_added"]), 4)
+        fourth = self.scan_now()
+        self.assertEqual(fourth["rows_added"], [])
+        seen = []
+        for r in self.rows():
+            m = _re.search(r"\[(unused-[a-z]+:[^\]]+)\]", r.title)
+            if m:
+                seen.append(m.group(1))
+        self.assertEqual(len(seen), len(set(seen)), seen)
+
+    def test_a_rule_harm_becomes_an_amendment_proposal_and_changes_no_rule(self):
+        self.fixes()
+        self.blocked("G-0001", "T-01", state="failed")
+        self.blocked("G-0001", "T-02", state="failed")
+        self.blocked("G-0002", "T-01", state="failed")
+        before = (self.root / "rules.yaml").read_bytes()
+        report = self.scan_now()
+        self.assertEqual((self.root / "rules.yaml").read_bytes(), before)
+        self.assertEqual(len(report["amendments"]), 1)
+        record = amend.show(self.root, report["amendments"][0])
+        self.assertEqual((record["target_kind"], record["target"], record["by"]), ("rule", "ok-read", "scan"))
+        self.assertNotIn("rule-harm", " ".join(r.title for r in self.rows()))
+        self.assertIn("rule-harm:ok-read", {f["key"] for f in report["findings"]})
+        again = self.scan_now()
+        self.assertEqual(again["amendments"], [])
+
+    def test_a_guard_harm_becomes_an_amendment_proposal(self):
+        self.fixes()
+        for goal, task in (("G-0001", "T-01"), ("G-0001", "T-02"), ("G-0002", "T-01")):
+            self.event(goal, task, 1, self.AT, "stopped", {"reason": "repair_time"}, state="failed")
+        report = self.scan_now()
+        targets = [amend.show(self.root, aid)["target"] for aid in report["amendments"]]
+        self.assertIn("REPAIR_S", targets)
+        self.assertTrue(all(amend.show(self.root, aid)["target_kind"] == "guard" for aid in report["amendments"]))
+        self.assertNotIn("guard-harm", " ".join(r.title for r in self.rows()))
+
+    def test_the_panel_tells_a_guard_request_from_a_quiet_weakening(self):
+        self.assertTrue(amend.pr_names_amendment("Some words\nAmendment: A-0001\nMore words", "A-0001"))
+        self.assertFalse(amend.pr_names_amendment("Some words\nMore words", "A-0001"))
+        self.assertFalse(amend.pr_names_amendment("Amendment: A-0002", "A-0001"))
+
+
+class ScanLoopTests(ScanBase):
+    """Point 5: the scan closes its own loop. Gone keys close rows; still-there keys are said once; twice
+    failed keys are left for the owner with no third goal."""
+
+    def packet_task(self, goal, task, files, state="failed"):
+        d = self.root / ".umwayi" / "goals" / goal
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{task}.json").write_text(json.dumps({"id": task, "state": state, "reason": "agent_timeout",
+                                                    "packet": {"files": files}}), encoding="utf-8")
+
+    def test_a_key_that_is_gone_closes_its_row_and_names_the_pull_request(self):
+        self.fixes()
+        self.write("umwayi/temp_f.py", "def temp_fn_f():\n    return 1\n")
+        first = self.scan_now()
+        self.assertEqual(len(first["rows_added"]), 2)
+        self.event("G-0009", "T-01", 1, self.AT, "fix_publish",
+                   {"pr": 42, "tip": "a" * 40}, state="merged", reason="observed")
+        (self.root / "umwayi" / "temp_f.py").unlink()
+        second = self.scan_now()
+        gone = [r for r in self.rows() if r.id in first["rows_added"]]
+        self.assertTrue(gone)
+        for row in gone:
+            self.assertEqual(row.status, "closed", row)
+        self.assertIn("pull request #42", self.logbook_text())
+        self.assertIn("unused-module:umwayi/temp_f.py", second.get("closed", []))
+
+    def test_a_key_still_there_after_its_goal_merged_is_said_once(self):
+        self.fixes()
+        self.write("umwayi/stay_g.py", "def stay_fn_g():\n    return 1\n")
+        self.scan_now()
+        self.packet_task("G-0009", "T-01", ["umwayi/stay_g.py"], state="merged")
+        self.scan_now()
+        line = "The scan still reports unused-module:umwayi/stay_g.py after its goal merged"
+        self.assertEqual(self.logbook_text().count(line), 1)
+        self.scan_now()
+        self.assertEqual(self.logbook_text().count(line), 1)
+        row = next(r for r in self.rows() if "[unused-module:umwayi/stay_g.py]" in r.title)
+        self.assertEqual(row.status, "open")
+
+    def test_two_failed_goals_for_a_key_start_no_third(self):
+        self.fixes()
+        self.write("umwayi/cursed_h.py", "def cursed_fn_h():\n    return 1\n")
+        self.scan_now()
+        self.packet_task("G-0001", "T-01", ["umwayi/cursed_h.py"], state="failed")
+        self.packet_task("G-0002", "T-01", ["umwayi/cursed_h.py"], state="failed")
+        second = self.scan_now()
+        self.assertIn("unused-module:umwayi/cursed_h.py", second.get("no_third", []))
+        third = self.scan_now()
+        self.assertEqual(third["rows_added"], [])
+        lines = _scan.show_lines(self.root)
+        self.assertTrue(any("left for the owner" in line and "unused-module:umwayi/cursed_h.py" in line
+                            for line in lines), lines)
+
+
+class ScanKeepTests(ScanBase):
+    """Point 6: kept on purpose. A kept key is never reported or queued again and shows in `scan show`."""
+
+    def test_a_kept_key_is_silent_and_shows(self):
+        self.write("umwayi/kept_i.py", "def kept_fn_i():\n    return 1\n")
+        _scan.keep(self.root, "unused-module:umwayi/kept_i.py", "used by a later plan", "owner", self.TODAY)
+        _scan.keep(self.root, "unused-def:umwayi/kept_i.py:kept_fn_i", "used by a later plan", "owner", self.TODAY)
+        report = self.scan_now()
+        keys = {f["key"] for f in report["findings"]}
+        self.assertNotIn("unused-module:umwayi/kept_i.py", keys)
+        self.assertNotIn("unused-def:umwayi/kept_i.py:kept_fn_i", keys)
+        self.assertEqual(report["rows_added"], [])
+        self.assertIn("unused-module:umwayi/kept_i.py", report["kept_skipped"])
+        lines = _scan.show_lines(self.root)
+        self.assertTrue(any("kept on purpose" in line and "unused-module:umwayi/kept_i.py" in line
+                            for line in lines), lines)
+        with self.assertRaises(_scan.ScanError):
+            _scan.keep(self.root, "not a key!", "why", "owner", self.TODAY)
+
+
+class ScanNeverTests(ScanBase):
+    """Point 7: never a finding. The never list, owner files, guard lists, watched, workflows, safety files,
+    secrets, the journal, generated files and third party code."""
+
+    def test_the_never_list_is_pinned(self):
+        self.assertEqual(_scan.NEVER_FILES, ("rules.yaml", "autonomy.yaml", "guidance.yaml", "units.yaml",
+                                             "agents.yaml", "main-goal.md", "queue.md", "LOGBOOK.md",
+                                             "umwayi/watched.py", "umwayi/blocklist.py", "umwayi/seatbelt.py",
+                                             "umwayi/enforce.py", "umwayi/kill.py"))
+        self.assertEqual(_scan.NEVER_DIRS, (".umwayi", "workflows", ".github", "node_modules", ".venv", "site",
+                                            "adapters", "ui/dist", "__pycache__"))
+
+    def test_never_places_yield_no_finding(self):
+        self.write("umwayi/watched.py", '"""Temporary watcher, remove after 2020-01-01."""\n\n\ndef watched_old():\n'
+                                        "    return 1\n")
+        self.write("workflows/made.yaml", "name: made workflow calling watched_old\n")
+        self.write("umwayi/old_secret.py", "TOKEN_VALUE = 1\n")
+        self.write("main-goal.md", "A main goal naming watched_old.\n")
+        report = self.scan_now()
+        self.assertEqual(report["findings"], [])
+
+    def test_evidence_about_a_rule_proposes_only_through_step_1(self):
+        self.fixes()
+        self.blocked("G-0001", "T-01", state="failed")
+        self.blocked("G-0001", "T-02", state="failed")
+        self.blocked("G-0002", "T-01", state="failed")
+        report = self.scan_now()
+        self.assertIn("rule-harm:ok-read", {f["key"] for f in report["findings"]})
+        self.assertEqual(len(report["amendments"]), 1)
+        self.assertFalse(any("rule-harm" in r.title for r in self.rows()))
+
+
+class ScanHonestTests(ScanBase):
+    """Point 8: honest limits. Strings, entry points and doc commands count as used; every unused finding
+    says the guess is a guess."""
+
+    def test_names_in_cli_workflows_and_strings_are_used(self):
+        self.write("umwayi/cli.py", "COMMANDS = ('entry_fn_j',)\n")
+        self.write("umwayi/entry_j.py", "def entry_fn_j():\n    return 1\n")
+        self.write("workflows/made_j.yaml", "run: workflow_fn_j\n")
+        self.write("umwayi/flow_j.py", "def workflow_fn_j():\n    return 2\n")
+        self.write("umwayi/str_j.py", "NOTE = 'call string_fn_j at startup'\n\n\ndef string_fn_j():\n    return 3\n")
+        self.write("umwayi/truly_k.py", "def truly_alone_k():\n    return 4\n")
+        report = self.scan_now()
+        keys = {f["key"] for f in report["findings"]}
+        self.assertNotIn("unused-def:umwayi/entry_j.py:entry_fn_j", keys)
+        self.assertNotIn("unused-def:umwayi/flow_j.py:workflow_fn_j", keys)
+        self.assertNotIn("unused-def:umwayi/str_j.py:string_fn_j", keys)
+        self.assertIn("unused-def:umwayi/truly_k.py:truly_alone_k", keys)
+
+    def test_every_unused_finding_says_it_is_a_guess(self):
+        self.write("umwayi/guess_l.py", "def guess_fn_l():\n    return 1\n")
+        report = self.scan_now()
+        unused = [f for f in report["findings"] if f["kind"] in ("unused-module", "unused-def")]
+        self.assertTrue(unused)
+        for f in unused:
+            self.assertIn("guess", f["detail"].lower(), f)
+        self.assertTrue(any("guess" in line.lower() for line in report["limits"]), report["limits"])
+
+    def test_every_way_a_name_is_reached_counts_as_used(self):
+        self.write("umwayi/reached_m.py",
+                   "def via_getattr_m():\n    return 1\n\n\n"
+                   "def via_dispatch_m():\n    return 2\n\n\n"
+                   "def listed_m():\n    return 3\n\n\n"
+                   "__all__ = ['listed_m']\n")
+        self.write("umwayi/caller_m.py",
+                   "import umwayi.reached_m as _rm\n\n\n"
+                   "HANDLERS = {'go': _rm.via_dispatch_m}\n\n\n"
+                   "def run():\n"
+                   "    return getattr(_rm, 'via_getattr_m')()() if False else HANDLERS['go']()\n")
+        self.write("docs/reached_m.md", "The doc names via_getattr_m and via_dispatch_m.\n")
+        self.write("umwayi/decorated_m.py",
+                   "REGISTRY = {}\n\n\n"
+                   "def register(fn):\n"
+                   "    REGISTRY[fn.__name__] = fn\n"
+                   "    return fn\n\n\n"
+                   "@register\n"
+                   "def decorated_fn_m():\n    return 4\n")
+        self.write("umwayi/priv_m.py",
+                   "def _priv_fn_m():\n    return 5\n\n\n"
+                   "def test_helper_m():\n    return 6\n\n\n"
+                   "def TestHelper_m():\n    return 7\n\n\n"
+                   "def __dunder_m__():\n    return 8\n")
+        self.write("umwayi/selfuse_m.py",
+                   "def helper_m():\n    return 9\n\n\n"
+                   "def driver_m():\n    return helper_m()\n")
+        report = self.scan_now()
+        keys = {f["key"] for f in report["findings"]}
+        for name in ("via_getattr_m", "via_dispatch_m", "listed_m", "decorated_fn_m",
+                     "_priv_fn_m", "test_helper_m", "TestHelper_m", "__dunder_m__", "helper_m"):
+            self.assertFalse(any(k.endswith(":" + name) for k in keys), (name, keys))
+
+    def test_a_substring_is_not_a_use(self):
+        self.write("umwayi/substr_m.py", "def run_scan():\n    return 1\n")
+        self.write("umwayi/other_substr_m.py", "run_scanx = 1\n")
+        report = self.scan_now()
+        keys = {f["key"] for f in report["findings"]}
+        self.assertIn("unused-def:umwayi/substr_m.py:run_scan", keys)
+
+
 if __name__ == "__main__":
     unittest.main()

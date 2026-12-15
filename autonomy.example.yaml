@@ -13,3 +13,4 @@ cooldown_days: 30       # after a rejected or reverted outcome (1 to 3650)
 max_moves_per_day: 5    # moves of one class on one logbook day (1 to 1000)
 # amend_apply: true      # muse try 6, step 1: an accepted amendment is applied after the veto wait; off means shadow
 # merge_outside_prs: true  # muse try 6, step 5: the panel may ask the merge step about an accepted outside pull request; off means shadow only
+# scan_fixes: true  # muse try 6, step 15: the periodic scan queues rows and files proposals; off means it only reports
