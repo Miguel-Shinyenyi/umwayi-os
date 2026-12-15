@@ -45,6 +45,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-15 | see the pull request | Muse Code try 7, step 11: the deterministic vet of a leaf, with one line per leaf on the tree command | python3 -m unittest tests.test_muse_try_07_vet |
 | 2026-12-15 | see the pull request | Muse Code try 7, step 3: the tree of goals of the current module, read and checked by code with no helper | python3 -m unittest tests.test_muse_try_07_tree |
 | 2026-12-15 | see the pull request | Muse Code try 7, step 5: the are-we-there check of the main goal, with proof in the project | python3 -m unittest tests.test_muse_try_07_there |
+| 2026-12-15 | see the pull request | Muse Code try 7, step 14: the terminal talk that turns an idea into a vetted tree | python3 -m unittest tests.test_muse_try_07_talk |
 | 2026-12-15 | see the pull request | Muse Code try 7, step 9: split a goal node that is too large for one pull request, with children of one area each | python3 -m unittest tests.test_muse_try_07_split |
 | 2026-12-15 | see the pull request | Muse Code try 7, step 2: the judge for a goal reads only the slice of the code map its goal is about, cut to a share of the plan context cap | python3 -m unittest tests.test_muse_try_07_slice |
 | 2026-12-15 | see the pull request | Muse Code try 7, step 7: the proven system register, one row per area of the code map | python3 -m unittest tests.test_muse_try_07_proven |

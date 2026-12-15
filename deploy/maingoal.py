@@ -402,11 +402,14 @@ def with_verdict(text: str, names, views, verdict: str, when: str) -> str:
 
 
 def talk(root, draft, names, when: str, run=None, read_line=input, out=print, tty=None,
-         nonce=lambda: secrets.token_hex(8)) -> bool:
+         nonce=lambda: secrets.token_hex(8), tree=False) -> bool:
     """The talk between the owner and the panel about a draft (see the module text). True when main-goal.md was written.
     It needs a person at a terminal: the owner's `agree` is the owner's own word, never a file's or a helper's.
     The draft's current module is read each round: a missing one or one that is not a module of the draft raises
-    ModuleError before the members read."""
+    ModuleError before the members read. With tree=True the talk is instead about the goal tree of the project:
+    the draft is the owner's idea, the panel proposes goals, and agree writes the vetted tree."""
+    if tree:
+        return _tree_talk(root, draft, names, when, run=run, read_line=read_line, out=out, tty=tty, nonce=nonce)
     from deploy import shadow
     from umwayi import logbook
     from umwayi.fsutil import atomic_write
@@ -469,6 +472,48 @@ def talk(root, draft, names, when: str, run=None, read_line=input, out=print, tt
         said.append(f"the owner (round {round_n}): {line}")
     out(f"The talk reached {MAX_ROUNDS} rounds with no agreement. {FILE} was not written.")
     return False
+
+
+def _tree_talk(root, draft, names, when: str, run=None, read_line=input, out=print, tty=None,
+               nonce=lambda: secrets.token_hex(8)) -> bool:
+    """The tree talk of step 14: the draft is the owner's idea, the panel proposes goals, agree writes the vetted tree."""
+    from deploy import shadow
+    from umwayi import codemap, goaltree, goaltalk
+    if not (tty or sys.stdin.isatty)():
+        out("Ask me first: the goal tree is agreed by the owner at a terminal. Nothing was started.")
+        return False
+    idea = _draft(draft)
+    try:
+        tree = goaltree.read(root)
+    except Exception:  # noqa: BLE001  closed: a tree out of shape cannot be talked over
+        tree = None
+    if tree is None:
+        out("No tree yet: grow one with the tree command first. Nothing was written.")
+        return False
+    try:
+        code_map = codemap.build(root)
+    except Exception as error:  # noqa: BLE001  closed: without a map the panel cannot answer
+        out(f"No: {error}. Nothing was written.")
+        return False
+    roots = [item for item in tree["nodes"] if item.get("parent") is None]
+    folders = list(roots[0].get("area", ())) if len(roots) == 1 else []
+    agent = run or shadow._agent_run
+    ask = lambda prompt: agent(str(root), names[0], prompt)  # noqa: E731  one member answers each round
+    new_tree, record = goaltalk.run_talk(idea, tree, code_map, ask, read_line, out,
+                                         max_rounds=MAX_ROUNDS, slice_folders=folders,
+                                         nonce=nonce)
+    if record.get("outcome") != "agreed":
+        out(f"The talk ended ({record.get('outcome')}). The tree was not changed.")
+        return False
+    try:
+        goaltree.write(root, new_tree)
+    except Exception as error:  # noqa: BLE001  closed: a tree that cannot be written is not agreed
+        out(f"No: {error}. Nothing was written.")
+        return False
+    for line in record.get("open_questions", ()):
+        out(f"Open question: {line}")
+    out(f"The tree is written after a talk of {record.get('rounds')} round(s).")
+    return True
 
 
 def _draft(path: Path) -> str:
