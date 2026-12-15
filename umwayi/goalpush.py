@@ -917,6 +917,58 @@ def _check_merge(root, when: str, goal: str, task: str, path: str, new: str):
     return "unlogged" if word is None and not recorded else word
 
 
+def restore_fix_number(root, goal: str, task: str, number: int) -> bool:
+    """Muse try 5 step 13 (2026-12-15, Q-0579): when a fix is pushed to an open pull request (fix_publish), the
+    status part of the task must say the number of that pull request. A fix builder that wrote it back to `pr: none`
+    is set to the number again the way `number_pr` wrote it when the pull request was opened: the repo's own number
+    tool runs in the task's worktree and its commit holds the status part and the rebuilt status log. True when the
+    part now holds the number (already or by this commit), False otherwise. Reads and writes only the task's worktree
+    and branch; never pushes."""
+    from umwayi import goalcommit  # late: only a published fix needs it
+    try:
+        if not (isinstance(number, int) and not isinstance(number, bool) and 0 < number < 10_000_000):
+            return False
+        branch = gp.branch_name(goal, task)
+        path = gg.worktree_path(gg.real_root(root), goal, task)
+    except (UmwayiError, ValueError, TypeError):
+        return False
+    made = not os.path.lexists(path)
+    if made:
+        try:
+            if goalworktree.ensure(root, goal, task) is not None:
+                return False
+        except (gg.GitError, gg.Refused, gg.PathRefused, UmwayiError, OSError, ValueError):
+            return False
+    try:
+        try:
+            gg.verify_tree(root, path)
+        except (gg.GitError, gg.Refused, gg.PathRefused, UmwayiError, OSError, ValueError):
+            return False
+        if not _has_pr_number_tool(path):
+            return False
+        try:
+            old = gg.run_git("branch_exists", root, BRANCH=branch).text()
+        except (gg.GitError, gg.Refused):
+            return False
+        try:
+            if gg.dirty(root, goal, task, tip=old) is not None:
+                return False
+        except (gg.GitError, gg.Refused, gg.PathRefused):
+            return False
+        if _pr_number_tool(path, _tool_environ(), number) != 0:
+            return False
+        made_commit = goalcommit.commit_number(root, path, branch, number)
+        if made_commit is None:
+            return True
+        return made_commit is True
+    finally:
+        if made:
+            try:
+                goalworktree.remove(root, goal, task)
+            except (gg.GitError, gg.Refused, gg.PathRefused, UmwayiError, OSError):
+                pass
+
+
 def number_pr(root, goal: str, task: str, repo: str, number: int, *, when: str) -> str:
     """After a pull request opened for this task: write its number into the task's status part, commit it as the supervisor and push
     it as a fast-forward of the same branch, so no one has to run `tools.pr_number` by hand (owner, 2026-12-09). Returns one fixed word.

@@ -643,6 +643,8 @@ def _publish_fix(ctx, say, held, said, repo, goal, task, number, branch, head, t
                 goallog.FIX_PUBLISH_KIND, {"pr": number, "tip": tip})
         say(f"CI: a fix try of goal {goal} task {task} passed. Publishing it to pull request #{number}.")
         try:
+            from umwayi import goalpush  # late: only a published fix restores its number
+            goalpush.restore_fix_number(ctx.root, goal, task, number)
             code = gl.publish(ctx, goal, task, repo, own_only=True)
         except UmwayiError:
             code = gl.NO

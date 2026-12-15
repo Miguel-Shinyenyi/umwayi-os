@@ -2169,5 +2169,328 @@ class Step12RepairOpenCodeBuilderTests(Step12Base):
         self.assertEqual(kept, [f"line {n:02d}" for n in range(5, 11)] + ["y" * 200, "line 12"])
 
 
+NEW_VIDEO_TEST = ("import unittest\n\n\nclass VideoVp(unittest.TestCase):\n"
+                  "    def test_video_flag(self):\n        self.assertTrue(True)\n")
+STATUS_AFTER_CUTOFF = "date: 2026-12-15\npr: none\nwhat: Did the piece.\ntests: none\n"
+
+
+class Step13TestsMissingBlockTests(RunCmdCase):
+    """Step 13 (2026-12-15, G-0217 T-03, pull request 437): the tester and the guide of a fix try after a
+    tests_missing reject are told what the panel asked for.
+
+    A fix try after a recorded tests_missing reject whose plan says no file under tests is changed, and whose builder
+    adds a new test file, passes the scope check and can end in review. Its tester prompt and its guide prompt hold the
+    one fixed block built by code from the recorded panel codes. Without the tests_missing code nothing changes."""
+
+    def doc_goal(self):
+        tasks = [{"goal": "Update the deploy doc for the video flag now.", "context": [],
+                  "checks": ["No file under deploy, umwayi or tests is changed."], "size": 40,
+                  "files": ["docs/modal-deploy.md"]}]
+        goal = self.started()
+        gs.record_plan(self.root, goal, gp.parse_plan(json.dumps({"tasks": tasks}).encode()),
+                       "claude-guide", when=self.when, now=self.clock())
+        gs.approve_plan(self.root, goal, builder="claude-build", tester="kiro-test", guide="claude-guide",
+                        model="sonnet", effort="high", task_budget_uu=30, goal_budget_uu=100, keep=None, per_day=500,
+                        when=self.when, now=self.clock())
+        return goal
+
+    def to_review(self, goal):
+        out = self.run_task(goal, T1, [{"steps": rs.builder_steps(files={"docs/modal-deploy.md": "doc\n"}), "spend": 2},
+                                       {"steps": rs.tester_steps(), "spend": 1},
+                                       {"steps": rs.check_steps(), "spend": 1}])
+        self.assertEqual(out.state, "in review")
+        return goal
+
+    def reject(self, goal, codes):
+        goallog.Writer(gs.events_path(self.root, goal, T1), lambda: int(self.clock())).open().append(
+            goallog.PANEL_KIND, {"pr": 437, "head": "a" * 40, "codes": codes, "rejects": 2})
+
+    def test_the_block_is_only_after_the_recorded_word(self):
+        self.assertEqual(gr.tests_missing_block(["tests_missing"]), [gr.TESTS_MISSING_NOTE])
+        self.assertEqual(gr.tests_missing_block(["scope", "unclear"]), [])
+        self.assertEqual(gr.tests_missing_block([]), [])
+        self.assertEqual(gr.tests_missing_block(None), [])
+        self.assertIn("tests_missing", gr.TESTS_MISSING_NOTE)
+        self.assertIn("a new test file added by this fix is asked for", gr.TESTS_MISSING_NOTE)
+        self.assertNotIn("\n", gr.TESTS_MISSING_NOTE)
+        self.assertNotIn("—", gr.TESTS_MISSING_NOTE)
+
+    def test_the_tester_and_guide_prompts_hold_the_block_only_when_open(self):
+        from types import SimpleNamespace
+        packet = SimpleNamespace(goal="Update the deploy doc.", checks=("No file under tests is changed.",),
+                                 files=("docs/modal-deploy.md",))
+        tester_open = gr.tester_prompt(packet, "umwayi/g-0001-t-01", "a" * 40, "n" * 16, tests_open=True)
+        tester_shut = gr.tester_prompt(packet, "umwayi/g-0001-t-01", "a" * 40, "n" * 16)
+        self.assertIn(gr.TESTS_MISSING_NOTE, tester_open)
+        self.assertNotIn(gr.TESTS_MISSING_NOTE, tester_shut)
+        check_open = gr.check_prompt(packet, "umwayi/g-0001-t-01", "a" * 40, 1, None, "n" * 16, tests_open=True)
+        check_shut = gr.check_prompt(packet, "umwayi/g-0001-t-01", "a" * 40, 1, None, "n" * 16)
+        self.assertIn(gr.TESTS_MISSING_NOTE, check_open)
+        self.assertNotIn(gr.TESTS_MISSING_NOTE, check_shut)
+        verdicts = ((1, "pass", "Looked at check 1 closely."),)
+        final_open = gr.check_prompt(packet, "umwayi/g-0001-t-01", "a" * 40, 1, verdicts, "n" * 16, final=True,
+                                     tests_open=True)
+        self.assertIn(gr.TESTS_MISSING_NOTE, final_open)
+
+    def test_a_fix_try_with_a_new_test_file_passes_and_both_prompts_hold_the_block(self):
+        goal = self.to_review(self.doc_goal())
+        self.reject(goal, ["tests_missing"])
+        seen = {}
+        real_tester, real_check = gr.tester_prompt, gr.check_prompt
+
+        def tester_spy(*a, **k):
+            seen["tester"] = real_tester(*a, **k)
+            return seen["tester"]
+
+        def check_spy(*a, **k):
+            seen["check"] = real_check(*a, **k)
+            return seen["check"]
+
+        files = {"docs/modal-deploy.md": "doc\nflag\n",
+                 "tests/test_modal_deploy_video_vp.py": NEW_VIDEO_TEST}
+        with mock.patch.object(gr, "tester_prompt", tester_spy), \
+                mock.patch.object(gr, "check_prompt", check_spy):
+            out = self.fix(goal, [{"steps": fix_builder(1, files=files), "spend": 1},
+                                  {"steps": rs.tester_steps(), "spend": 1},
+                                  {"steps": rs.check_steps(), "spend": 1}])
+        self.assertEqual((out.state, out.reason, out.word), ("in review", "checked", "in_review"))
+        self.assertIn(gr.TESTS_MISSING_NOTE, seen["tester"])
+        self.assertIn(gr.TESTS_MISSING_NOTE, seen["check"])
+
+    def test_without_the_word_the_prompts_hold_no_block(self):
+        goal = self.to_review(self.doc_goal())
+        self.reject(goal, ["scope"])
+        seen = {}
+        real_tester, real_check = gr.tester_prompt, gr.check_prompt
+
+        def tester_spy(*a, **k):
+            seen["tester"] = real_tester(*a, **k)
+            return seen["tester"]
+
+        def check_spy(*a, **k):
+            seen["check"] = real_check(*a, **k)
+            return seen["check"]
+
+        with mock.patch.object(gr, "tester_prompt", tester_spy), \
+                mock.patch.object(gr, "check_prompt", check_spy):
+            out = self.fix(goal, [{"steps": fix_builder(1, files={"docs/modal-deploy.md": "doc\nflag\n"}),
+                                   "spend": 1},
+                                  {"steps": rs.tester_steps(), "spend": 1},
+                                  {"steps": rs.check_steps(), "spend": 1}])
+        self.assertEqual(out.state, "in review")
+        self.assertNotIn(gr.TESTS_MISSING_NOTE, seen["tester"])
+        self.assertNotIn(gr.TESTS_MISSING_NOTE, seen["check"])
+
+    def test_the_fix_builder_prompt_keeps_the_pr_line(self):
+        from types import SimpleNamespace
+        packet = SimpleNamespace(goal="Update the deploy doc.", checks=("No file under tests is changed.",),
+                                 files=("docs/modal-deploy.md",), context=())
+        for fix in ({"try_n": 1}, {"try_n": 2, "panel": ["tests_missing"]}):
+            text = gr.fix_builder_prompt(packet, fix, "G-0001", T1, "umwayi/g-0001-t-01", "2026-12-15", "n" * 16)
+            self.assertIn("Keep the pr line of your status file as it is.", text)
+
+
+class Step13ScopeStaysClosedTests(RunCmdCase):
+    """Step 13 point 2 and the never-weaken rule: the open case after tests_missing is only a new test file with added
+    lines. An edit of an existing test file the plan does not list is still refused, and a workflow, rules, budget or
+    guard file stays closed even after tests_missing."""
+
+    def doc_goal(self):
+        tasks = [{"goal": "Update the deploy doc for the video flag now.", "context": [],
+                  "checks": ["No file under deploy, umwayi or tests is changed."], "size": 40,
+                  "files": ["docs/modal-deploy.md"]}]
+        goal = self.started()
+        gs.record_plan(self.root, goal, gp.parse_plan(json.dumps({"tasks": tasks}).encode()),
+                       "claude-guide", when=self.when, now=self.clock())
+        gs.approve_plan(self.root, goal, builder="claude-build", tester="kiro-test", guide="claude-guide",
+                        model="sonnet", effort="high", task_budget_uu=30, goal_budget_uu=100, keep=None, per_day=500,
+                        when=self.when, now=self.clock())
+        return goal
+
+    def to_review(self, goal):
+        out = self.run_task(goal, T1, [{"steps": rs.builder_steps(goal, T1,
+                                                                  files={"docs/modal-deploy.md": "doc\n"}), "spend": 2},
+                                       {"steps": rs.tester_steps(), "spend": 1},
+                                       {"steps": rs.check_steps(), "spend": 1}])
+        self.assertEqual(out.state, "in review")
+        return goal
+
+    def reject(self, goal, codes):
+        goallog.Writer(gs.events_path(self.root, goal, T1), lambda: int(self.clock())).open().append(
+            goallog.PANEL_KIND, {"pr": 437, "head": "a" * 40, "codes": codes, "rejects": 2})
+
+    def scope_try(self, goal, files):
+        steps = [{"write": p, "text": t} for p, t in files.items()]
+        steps += [{"write": f"docs-parts/status-log/{goal}-{T1}.md", "text": rs.STATUS_PART},
+                  {"git": ["add", "-A"]}, {"git": ["commit", "-q", "-m", "work"]}, {"exit": 0}]
+        return self.fix(goal, [{"steps": steps, "spend": 1},
+                               {"steps": rs.tester_steps(), "spend": 1},
+                               {"steps": rs.check_steps(), "spend": 1}])
+
+    def test_an_edit_of_an_existing_test_file_not_listed_is_still_refused(self):
+        goal = self.to_review(self.doc_goal())
+        self.reject(goal, ["tests_missing"])
+        first = self.scope_try(goal, {"docs/modal-deploy.md": "doc\nflag\n",
+                                      "tests/test_modal_deploy_video_vp.py": NEW_VIDEO_TEST})
+        self.assertEqual(first.state, "in review")
+        self.reject(goal, ["tests_missing"])
+        weaker = NEW_VIDEO_TEST.replace("self.assertTrue(True)", "pass")
+        out = self.scope_try(goal, {"docs/modal-deploy.md": "doc\nflag\n",
+                                    "tests/test_modal_deploy_video_vp.py": weaker})
+        self.assertEqual((out.state, out.word), ("failed", "fix_scope"))
+
+    def test_a_workflow_rules_budget_or_guard_file_stays_closed_after_the_word(self):
+        for path in ("workflows/fix.yaml", "rules.yaml", "units.yaml", "agents.yaml", "tools/merge_main.py"):
+            with self.subTest(path=path):
+                goal = self.to_review(self.doc_goal())
+                self.reject(goal, ["tests_missing"])
+                out = self.scope_try(goal, {"docs/modal-deploy.md": "doc\nflag\n",
+                                            "tests/test_modal_deploy_video_vp.py": NEW_VIDEO_TEST,
+                                            path: "x = 1\n"})
+                self.assertEqual(out.word, "fix_scope")
+
+    def test_the_write_scope_opens_tests_only_after_the_word(self):
+        goal = self.to_review(self.doc_goal())
+        self.make_env([])
+        packet = gp.packet_from_dict(self.record(goal)["packet"])
+        own = gp.own_files(goal, T1)
+        run = gr._FixRun(self.env, goal, T1)
+        run.worktree = str(self.root)
+        doc = scope.load(run.write_scope("builder", "claude-code", packet.files, own))
+        self.assertTrue(scope.violates(doc, {"type": "tool_write", "path": "tests/test_new.py"}))
+        self.reject(goal, ["tests_missing"])
+        run = gr._FixRun(self.env, goal, T1)
+        run.worktree = str(self.root)
+        doc = scope.load(run.write_scope("builder", "claude-code", packet.files, own))
+        self.assertFalse(scope.violates(doc, {"type": "tool_write", "path": "tests/test_new.py"}))
+
+
+class Step13RegenTests(RunCmdCase):
+    """Step 13 point 3: after such a fix the generated files are made again, so the new test file is in a CI shard
+    and in the CI map. The fix try runs the same regenerate step a merge of main uses before the tester runs."""
+
+    REGEN_SCRIPT = ("import json, os\n"
+                    "root = os.getcwd()\n"
+                    "found = sorted(f[:-3].replace(os.sep, '.') for f in os.listdir(os.path.join(root, 'tests'))\n"
+                    "               if f.startswith('test_') and f.endswith('.py'))\n"
+                    "mods = ['tests.' + f for f in found]\n"
+                    "shards = {'shards': [{'name': 's0', 'tests': mods}]}\n"
+                    "open(os.path.join(root, 'tools', 'ci_shards.json'), 'w').write(json.dumps(shards))\n"
+                    "cmap = {'python': {m: [] for m in mods}}\n"
+                    "open(os.path.join(root, 'tools', 'ci_map.json'), 'w').write(json.dumps(cmap))\n")
+
+    def plant_generated(self):
+        (self.root / "tools").mkdir(exist_ok=True)
+        (self.root / "tests").mkdir(exist_ok=True)
+        (self.root / "tools" / "regen_shards.py").write_text(self.REGEN_SCRIPT, encoding="utf-8")
+        (self.root / "tools" / "ci_shards.json").write_text("{}", encoding="utf-8")
+        (self.root / "tools" / "ci_map.json").write_text("{}", encoding="utf-8")
+        (self.root / "tools" / "ci_map_table.md").write_text("table\n", encoding="utf-8")
+        entries = {"files": [
+            {"path": "tools/ci_shards.json",
+             "regenerate": [{"argv": ["python", "tools/regen_shards.py"]}]},
+            {"path": "tools/ci_map.json",
+             "regenerate": [{"argv": ["python", "tools/regen_shards.py"]}]},
+            {"path": "tools/ci_map_table.md",
+             "regenerate": [{"argv": ["python", "tools/regen_shards.py"]}]}]}
+        (self.root / "tools" / "generated_files.json").write_text(json.dumps(entries), encoding="utf-8")
+        rs.git(self.root, "add", "tools", "tests")
+        rs.git(self.root, "commit", "-q", "-m", "generated")
+
+    def doc_goal(self):
+        tasks = [{"goal": "Update the deploy doc for the video flag now.", "context": [],
+                  "checks": ["No file under deploy, umwayi or tests is changed."], "size": 40,
+                  "files": ["docs/modal-deploy.md"]}]
+        goal = self.started()
+        gs.record_plan(self.root, goal, gp.parse_plan(json.dumps({"tasks": tasks}).encode()),
+                       "claude-guide", when=self.when, now=self.clock())
+        gs.approve_plan(self.root, goal, builder="claude-build", tester="kiro-test", guide="claude-guide",
+                        model="sonnet", effort="high", task_budget_uu=30, goal_budget_uu=100, keep=None, per_day=500,
+                        when=self.when, now=self.clock())
+        return goal
+
+    def test_the_new_test_file_is_in_the_ci_shard_after_the_fix(self):
+        self.plant_generated()
+        goal = self.doc_goal()
+        out = self.run_task(goal, T1, [{"steps": rs.builder_steps(files={"docs/modal-deploy.md": "doc\n"}), "spend": 2},
+                                       {"steps": rs.tester_steps(), "spend": 1},
+                                       {"steps": rs.check_steps(), "spend": 1}])
+        self.assertEqual(out.state, "in review")
+        goallog.Writer(gs.events_path(self.root, goal, T1), lambda: int(self.clock())).open().append(
+            goallog.PANEL_KIND, {"pr": 437, "head": "a" * 40, "codes": ["tests_missing"], "rejects": 2})
+        files = {"docs/modal-deploy.md": "doc\nflag\n",
+                 "tests/test_modal_deploy_video_vp.py": NEW_VIDEO_TEST}
+        out = self.fix(goal, [{"steps": fix_builder(1, files=files), "spend": 1},
+                              {"steps": rs.tester_steps(), "spend": 1},
+                              {"steps": rs.check_steps(), "spend": 1}])
+        self.assertEqual((out.state, out.word), ("in review", "in_review"))
+        branch = gp.branch_name(goal, T1)
+        shards = rs.git(self.root, "show", f"{branch}:tools/ci_shards.json")
+        self.assertIn("test_modal_deploy_video_vp", shards)
+
+
+class Step13PrNumberTests(RunCmdCase):
+    """Step 13 point 4 (queue row Q-0579): when a fix is pushed to an open pull request (fix_publish), the status
+    part says the number of that pull request. A fix builder that wrote it back to `pr: none` is set to the number
+    again the way it was written when the pull request was opened, and the tests.test_pr_numbers style check passes."""
+
+    def doc_goal(self):
+        tasks = [{"goal": "Update the deploy doc for the video flag now.", "context": [],
+                  "checks": ["No file under deploy, umwayi or tests is changed."], "size": 40,
+                  "files": ["docs/modal-deploy.md"]}]
+        goal = self.started()
+        gs.record_plan(self.root, goal, gp.parse_plan(json.dumps({"tasks": tasks}).encode()),
+                       "claude-guide", when=self.when, now=self.clock())
+        gs.approve_plan(self.root, goal, builder="claude-build", tester="kiro-test", guide="claude-guide",
+                        model="sonnet", effort="high", task_budget_uu=30, goal_budget_uu=100, keep=None, per_day=500,
+                        when=self.when, now=self.clock())
+        return goal
+
+    def to_review_with_number(self, goal, number=437):
+        out = self.run_task(goal, T1, [{"steps": rs.builder_steps(files={"docs/modal-deploy.md": "doc\n"},
+                                                                  status=STATUS_AFTER_CUTOFF), "spend": 2},
+                                       {"steps": rs.tester_steps(), "spend": 1},
+                                       {"steps": rs.check_steps(), "spend": 1}])
+        self.assertEqual(out.state, "in review")
+        branch = gp.branch_name(goal, T1)
+        part = f"docs-parts/status-log/{goal}-{T1}.md"
+        path = gg.worktree_path(gg.real_root(str(self.root)), goal, T1)
+        return branch, part, path
+
+    def test_a_status_part_written_back_to_none_is_numbered_again_at_fix_publish(self):
+        from unittest import mock
+        from tools import pr_number
+        from umwayi import goalpush
+        goal = self.doc_goal()
+        out = self.run_task(goal, T1, [{"steps": rs.builder_steps(files={"docs/modal-deploy.md": "doc\n"},
+                                                                  status=STATUS_AFTER_CUTOFF), "spend": 2},
+                                       {"steps": rs.tester_steps(), "spend": 1},
+                                       {"steps": rs.check_steps(), "spend": 1}])
+        self.assertEqual(out.state, "in review")
+        branch = gp.branch_name(goal, T1)
+        part = f"docs-parts/status-log/{goal}-{T1}.md"
+        key = branch + ":" + part
+        shown = rs.git(self.root, "show", key)
+        self.assertIn("pr: none", shown)
+        self.assertEqual(pr_number.unnumbered(self.root), [])
+
+        def fake_tool(worktree, environ, number):
+            root = Path(worktree)
+            changed = pr_number.set_number(root, [part], number)
+            (root / "docs" / "status-log.md").write_text("rebuilt\n", encoding="utf-8")
+            return 0 if changed else 1
+
+        with mock.patch.object(goalpush, "_pr_number_tool", fake_tool), \
+                mock.patch.object(goalpush, "_has_pr_number_tool", lambda path: True):
+            self.assertTrue(goalpush.restore_fix_number(str(self.root), goal, T1, 437))
+        shown = rs.git(self.root, "show", key)
+        self.assertIn("pr: 437", shown)
+        self.assertNotIn("pr: none", shown)
+        tree = rs.git(self.root, "show", key)
+        self.assertIn("pr: 437", tree)
+        rebuilt = rs.git(self.root, "show", branch + ":docs/status-log.md")
+        self.assertIn("rebuilt", rebuilt)
+
+
 if __name__ == "__main__":
     unittest.main()
