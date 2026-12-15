@@ -2375,5 +2375,173 @@ class Q0590PlanOwnerReasonTests(goalsupport.GoalCase):
         self.assertIn("(approve_refused)", self.posts[-1])
 
 
+import contextlib
+
+
+import os
+
+
+from tests.goal import cmdsupport as cs
+
+
+from umwayi import goal as gl
+
+
+from umwayi import taskqueue
+
+
+class Q0554Step3Tests(loop_all.AllCase):
+    """Step 3 only (Q-0554, 2026-12-15): when a pass ends with no task started and no pull request open, the plan
+    lane starts goals from the next open queue task rows until three plans or goals with a runnable task exist.
+    Only rows of the module the root's main-goal.md names when it names one; every plan spends the recorded plan
+    budget through the same `goal next`, so no budget number changes."""
+
+    def run_plans(self, goal, passes, scripts, lane=None):
+        c = self.ctx(scripts)
+        with contextlib.ExitStack() as stack:
+            for p in self.patches():
+                stack.enter_context(p)
+            if lane is not None:
+                stack.enter_context(mock.patch.dict(os.environ, {goalloop.LANE_ENV: lane}))
+            return goalloop.run_loop(c, goal, 1, passes, self.nap)
+
+    def add_row(self, title, rec=""):
+        return taskqueue.add(self.root, "task", title, rec, self.when)
+
+    def waiting_plans(self):
+        return [g for g in gs.list_goals(self.root)
+                if (lambda r: r["plan"] is not None and r["plan"]["answer"] is None
+                    and not r["approved"] and not r["stopped"])(gs.read_goal(self.root, g))]
+
+    def test_max_ready_plans_defaults_to_three(self):
+        self.assertEqual(goalloop.MAX_READY_PLANS, 3)
+        self.assertEqual(goalloop._max_ready_plans({}), 3)
+        self.assertEqual(goalloop._max_ready_plans({"UMWAYI_MAX_READY_PLANS": "2"}), 2)
+        self.assertEqual(goalloop._max_ready_plans({"UMWAYI_MAX_READY_PLANS": "none"}), 3)
+        self.assertEqual(goalloop._max_ready_plans({"UMWAYI_MAX_READY_PLANS": "0"}), 3)
+
+    def test_main_module_reads_the_module_line(self):
+        self.assertIsNone(gl._main_module(self.root))
+        (self.root / "main-goal.md").write_text("# Main goal\n\nModule: deploy\n", encoding="utf-8")
+        self.assertEqual(gl._main_module(self.root), "deploy")
+        (self.root / "main-goal.md").write_text("# Main goal\n\nNo module here.\n", encoding="utf-8")
+        self.assertIsNone(gl._main_module(self.root))
+
+    def test_row_of_module_matches_title_or_recommendation(self):
+        row = self.add_row("Fix the deploy slice", "in deploy/driver.py")
+        self.assertTrue(gl._row_of_module(row, "deploy"))
+        other = self.add_row("Fix the loop", "in umwayi/goalloop.py")
+        self.assertFalse(gl._row_of_module(other, "deploy"))
+
+    def test_ready_counts_waiting_plans_and_runnable_goals(self):
+        goal = self.g_ready(1)
+        c = self.ctx()
+        self.assertEqual((goalloop._waiting_plan_count(c), goalloop._runnable_goal_count(c),
+                          goalloop._ready_total(c)), (0, 1, 1))
+        self.move(goal, "T-01", "needs owner", "ask")
+        self.assertEqual((goalloop._waiting_plan_count(c), goalloop._runnable_goal_count(c),
+                          goalloop._ready_total(c)), (0, 0, 0))
+
+    def idle_goal(self):
+        goal = self.g_ready(1)
+        self.to_review(goal, "T-01")
+        self.publishing = False
+        return goal
+
+    def plan_scripts(self, n):
+        return [{"steps": [cs.plan_line(1)], "spend": 5} for _ in range(n)]
+
+    def test_plan_lane_starts_three_goals_from_three_rows(self):
+        goal = self.idle_goal()
+        ids = [self.add_row(title, "in deploy/driver.py").id for title in
+               ("Fix the deploy slice start", "Tune the deploy lane waits", "Watch the deploy slice end")]
+        self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(3), lane="plan"), 0, self.err)
+        new = [g for g in gs.list_goals(self.root) if g != goal]
+        self.assertEqual(len(new), 3)
+        self.assertEqual(len(self.waiting_plans()), 3)
+        texts = [gs.read_goal(self.root, g)["text"] for g in new]
+        self.assertTrue(any(ids[0] in t for t in texts), texts)
+        self.assertTrue(any(ids[2] in t for t in texts), texts)
+
+    def test_stops_at_three_with_five_rows(self):
+        goal = self.idle_goal()
+        ids = [self.add_row(f"Small piece of work number {i}", "in deploy/driver.py").id for i in range(5)]
+        self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(3), lane="plan"), 0, self.err)
+        new = [g for g in gs.list_goals(self.root) if g != goal]
+        self.assertEqual(len(new), 3)
+        self.assertEqual(len(self.waiting_plans()), 3)
+        open_ids = [r.id for r in taskqueue.open_tasks(self.root)]
+        self.assertIn(ids[-1], open_ids)
+
+    def test_an_open_pull_request_stops_extra_plans_but_keeps_one(self):
+        goal = self.idle_goal()
+        for i in range(3):
+            self.add_row(f"Small piece of work number {i}", "in deploy/driver.py")
+        self.open_prs = [7]
+        self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(3), lane="plan"), 0, self.err)
+        new = [g for g in gs.list_goals(self.root) if g != goal]
+        self.assertEqual(len(new), 1)
+        self.assertEqual(len(self.waiting_plans()), 1)
+
+    def test_module_line_scopes_the_rows(self):
+        goal = self.idle_goal()
+        (self.root / "main-goal.md").write_text("# Main goal\n\nWork on the deploy lane.\n\nModule: deploy\n",
+                                                encoding="utf-8")
+        self.add_row("Fix the deploy slice start", "in deploy/driver.py")
+        self.add_row("Tune the deploy lane waits", "in deploy/driver.py")
+        skipped_id = self.add_row("Fix the umwayi loop idle", "in umwayi/goalloop.py").id
+        self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(3), lane="plan"), 0, self.err)
+        new = [g for g in gs.list_goals(self.root) if g != goal]
+        self.assertEqual(len(new), 2)
+        texts = [gs.read_goal(self.root, g)["text"] for g in new]
+        self.assertTrue(all(skipped_id not in t for t in texts), texts)
+        self.assertTrue(any("no open queue task row of module deploy is left to plan" in line for line in self.out),
+                        self.out)
+
+    def test_without_a_module_line_the_oldest_rows_are_planned(self):
+        goal = self.idle_goal()
+        first = self.add_row("First piece of work", "in deploy/driver.py").id
+        second = self.add_row("Second piece of work", "in deploy/driver.py").id
+        self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(2), lane="plan"), 0, self.err)
+        new = [g for g in gs.list_goals(self.root) if g != goal]
+        self.assertEqual(len(new), 2)
+        texts = [gs.read_goal(self.root, g)["text"] for g in new]
+        self.assertTrue(any(first in t for t in texts), texts)
+        self.assertTrue(any(second in t for t in texts), texts)
+
+    def test_a_queued_task_counts_so_two_plans_are_enough(self):
+        goal = self.g_ready(1)  # T-01 stays queued: the goal already has a runnable task
+        self.publishing = False
+        for i in range(3):
+            self.add_row(f"Small piece of work number {i}", "in deploy/driver.py")
+        self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(3), lane="plan"), 0, self.err)
+        new = [g for g in gs.list_goals(self.root) if g != goal]
+        self.assertEqual(len(new), 2)
+        self.assertEqual(len(self.waiting_plans()), 2)
+
+    def test_an_approved_goal_with_queued_tasks_holds_its_share(self):
+        goal = self.idle_goal()
+        for i in range(4):
+            self.add_row(f"Small piece of work number {i}", "in deploy/driver.py")
+        self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(3), lane="plan"), 0, self.err)
+        planned = [g for g in gs.list_goals(self.root) if g != goal]
+        self.assertEqual(len(planned), 3)
+        self.assertEqual(self.call("approve", planned[0], builder="claude-build", tester="kiro-test",
+                                   model="sonnet", effort="high", task_budget_uu=30, goal_budget_uu=100), 0, self.err)
+        self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(2), lane="plan"), 0, self.err)
+        self.assertEqual([g for g in gs.list_goals(self.root) if g != goal], planned)
+
+    def test_a_refused_plan_stops_the_fill_and_is_said_once(self):
+        goal = self.idle_goal()
+        for i in range(3):
+            self.add_row(f"Small piece of work number {i}", "in deploy/driver.py")
+        scripts = [self.plan_scripts(1)[0], {"steps": [], "spend": 1, "exit": 2}]
+        self.assertEqual(self.run_plans(goalloop.ALL, 3, scripts, lane="plan"), 0, self.err)
+        new = [g for g in gs.list_goals(self.root) if g != goal]
+        self.assertEqual(len(new), 2)
+        said = [line for line in self.out + self.err if line.startswith("Loop: no plan was made.")]
+        self.assertEqual(len(said), 1, self.out + self.err)
+
+
 if __name__ == "__main__":
     unittest.main()

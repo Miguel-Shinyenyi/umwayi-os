@@ -295,10 +295,37 @@ def _row_goals(ctx) -> dict:
     return found
 
 
+def _main_module(root) -> str | None:
+    """Muse try 6, step 3 (Q-0554): the module the root's main goal names, if it names one.
+
+    A `Module: <name>` line in `main-goal.md` scopes planning to rows of that module (the plan lane plans only their
+    rows). The name is one token (letters, digits and `_` `.` `-` `/`, for example `deploy`); a missing or unreadable
+    file, or no such line, means no module, so every row may be planned."""
+    try:
+        text = Path(root, "main-goal.md").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    for line in text.splitlines():
+        m = re.match(r"\s*[Mm]odule\s*:\s*(.+?)\s*$", line)
+        if not m:
+            continue
+        name = m.group(1).strip("`\"'").rstrip("/").strip()
+        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.\-/]*", name):
+            return name
+    return None
+
+
+def _row_of_module(row, module) -> bool:
+    """Muse try 6, step 3 (Q-0554): True when the queue row is of the module: the module name is named in its title
+    or recommendation. A plain case-insensitive match: a row that only hints at the module still counts."""
+    return module.lower() in f"{row.title}\n{row.recommendation}".lower()
+
+
 def _next_row(ctx):
     """The open task row `goal next` plans from, or None (the owner, 2026-12-12: no duplicate work, and no row planned
     over and over). Oldest first. A gap row that asks the owner to decide (`taskqueue.asks_the_owner`) is passed over:
-    it is a question, and a plan made from it is refused as not the goal. For each other row the goals already planned
+    it is a question, and a plan made from it is refused as not the goal. A row that is not of the module the root's
+    main goal names (muse try 6, step 3) is passed over too. For each other row the goals already planned
     from it are looked at:
 
     * a goal of it is merged, or its guide answered `covered` (the repository already does it): the row is closed
@@ -310,7 +337,12 @@ def _next_row(ctx):
       for the owner; it is never planned a third time by itself."""
     planned = _row_goals(ctx)
     asks = 0
+    module = _main_module(ctx.root)
+    off_module = 0
     for row in taskqueue.open_tasks(ctx.root):
+        if module is not None and not _row_of_module(row, module):
+            off_module += 1  # muse try 6, step 3: not of the module the main goal names: nothing to plan from
+            continue
         if taskqueue.asks_the_owner(row.title):
             asks += 1  # a question for the owner (a known limit, a fix cap, a failed task): nothing to plan from
             continue
@@ -341,9 +373,13 @@ def _next_row(ctx):
             continue
         if asks:
             ctx.say(f"{asks} older queue row(s) ask you to decide about a gap and were passed over: nothing is planned from them.")
+        if off_module:
+            ctx.say(f"{off_module} open queue row(s) are not of module {module}: nothing is planned from them.")
         return row
     if asks:
         ctx.say(f"{asks} open queue row(s) ask you to decide about a gap: nothing is planned from them.")
+    if off_module:
+        ctx.say(f"{off_module} open queue row(s) are not of module {module}: nothing is planned from them.")
     return None
 
 
