@@ -3104,14 +3104,16 @@ class Q0593Step14OrphanBranchTests(RunCmdCase):
         self.unhouse(goal)
         self.assertIsNone(gr.answered_orphan_point(self.root, goal, self.T1), "tries are left")
 
-    def test_a_branch_reset_to_a_base_off_main_is_not_an_orphan(self):
+    def test_a_branch_reset_to_a_base_off_main_is_refused(self):
+        # Muse try 6, fix 2 (Q-0639, Q-0640): a branch at its recorded base while main does not hold that base is no
+        # longer a doubtful None; it is the refused kind, renamed aside on start. (This test replaced the older
+        # not-an-orphan expectation for the same state.)
         goal = self.capped_answered()
         t = self.record(goal)
         self.unhouse(goal)
         rs.git(self.root, "update-ref", "refs/heads/" + self.BRANCH, t["base"])
         self.assertEqual(self.branch_tip(), t["base"])
-        self.assertIsNone(gr.answered_orphan_point(self.root, goal, self.T1),
-                          "the base holds refused work off main: a doubtful branch asks as before")
+        self.assertEqual(gr.answered_orphan_point(self.root, goal, self.T1), ("refused", t["base"], t["tip"]))
 
     def test_a_branch_ahead_of_an_empty_record_is_not_an_orphan(self):
         goal = self.empty_answered()
@@ -3179,14 +3181,27 @@ class Q0593Step14OrphanBranchTests(RunCmdCase):
         self.assertNotEqual(self.branch_tip(), base, "the builder committed new work on the kept branch")
         self.assertTrue(any("which holds no work" in line for line in self.said), self.said)
 
-    def test_a_reset_branch_still_asks_as_leftover(self):
+    def test_a_reset_branch_is_renamed_aside_and_rebuilt(self):
+        # Muse try 6, fix 2 (Q-0639, Q-0640): the refused branch is renamed to a kept name and the task builds from
+        # the start on a fresh branch from main. (This test replaced the older still-asks-as-leftover expectation
+        # for the same state.)
         goal = self.capped_answered()
         t = self.record(goal)
         self.unhouse(goal)
         rs.git(self.root, "update-ref", "refs/heads/" + self.BRANCH, t["base"])
-        self.assertEqual(self.start(goal, []), 3, self.warned)
-        self.assertEqual(self.task_state(goal), ("needs owner", "leftover"), self.warned)
-        self.assertEqual(self.branch_tip(), t["base"], "a branch the record does not know stays")
+        refused = t["base"]
+        code = self.start(goal, [{"steps": rs.builder_steps(), "spend": 2},
+                               {"steps": rs.tester_steps(), "spend": 1},
+                               {"steps": rs.check_steps(), "spend": 1}])
+        self.assertEqual(code, 0, self.warned)
+        self.assertEqual(self.task_state(goal), ("in review", "checked"), self.warned)
+        self.assertEqual(self.builders_started(), 1, "the task builds from the start")
+        kept = "umwayi/kept/g-0001-t-01-1"
+        self.assertEqual(rs.git(self.root, "rev-parse", "refs/heads/" + kept).strip(), refused,
+                        "every refused commit stays reachable from the kept branch")
+        self.assertEqual(self.record(goal)["tip"], self.branch_tip(), "the task rebuilt its own branch")
+        self.assertNotEqual(self.branch_tip(), refused, "the rebuilt branch holds the new work, not the refused one")
+        self.assertTrue(any(self.BRANCH in line and kept in line for line in self.said), self.said)
 
     def test_an_elsewhere_branch_still_asks_as_leftover(self):
         goal = self.capped_answered()
@@ -5611,6 +5626,335 @@ class Q0604GoalVoteTests(goalsupport.GoalCase):
         from umwayi import goalpr
 
         self.assertEqual(goalpr.task_of_head("umwayi/g-0001-t-01"), "T-01")
+
+
+class Q0641OpenDoomedCapTests(_goalsupport19.GoalCase):
+    """Fix 2 point 1 (Q-0641): in open mode a cap above 0 and below what umwayi counts for one run of the platform is
+    a spent budget: the first build and the fix try start with the per-run cap, with the same open mode line and
+    logbook entry as for a spent budget. In capped mode the doomed start refuses as before. Real case: goal G-0212
+    task T-02, 30 UU of the goal budget left, one muse run counting 100 UU."""
+
+    def _write_units(self, mode):
+        (self.root / "units.yaml").write_text(_open_units(mode), encoding="utf-8")
+
+    def _raise_task_budget(self, goal, uu):
+        path = gs.goal_dir(self.root, goal) / "T-01.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["packet"]["budget_uu"] = uu
+        path.write_text(json.dumps(data, sort_keys=True, indent=1) + "\n", encoding="utf-8")
+
+    def _run_of(self, goal, task="T-01"):
+        lines = []
+        env = _gr19.Env(self.root, clock=self.clock, out=lines.append)
+        return _gr19._Run(env, goal, task), lines
+
+    def test_open_first_build_with_goal_short_starts_with_per_run(self):
+        goal = self.approved(n=1, goal_budget=50)
+        self._raise_task_budget(goal, 200)
+        self._write_units("open")
+        run, lines = self._run_of(goal)
+        cap, _before = run.step_budget("builder", "muse-build", "muse")
+        self.assertEqual(cap, 100)
+        self.assertTrue(any("goal budget is spent (30 UU left" in line and "mode is open" in line
+                           for line in lines), lines)
+        self.assertTrue(any(e.source == _budget19.OPEN_SOURCE for e in self.entries()))
+
+    def test_capped_first_build_with_goal_short_refuses_as_before(self):
+        goal = self.approved(n=1, goal_budget=50)
+        self._raise_task_budget(goal, 200)
+        self._write_units("capped")
+        run, _lines = self._run_of(goal)
+        with self.assertRaises(_gr19._Done) as got:
+            run.step_budget("builder", "muse-build", "muse")
+        out = got.exception.outcome
+        self.assertEqual((out.exit, out.state, out.reason, out.word),
+                         (2, "stopped", "budget", "goal_budget_spent"))
+        self.assertTrue(_gs19.read_goal(self.root, goal)["stopped"])
+
+    def test_open_fix_try_with_goal_short_starts_with_per_run(self):
+        goal = self.approved(n=1, goal_budget=80)
+        self._raise_task_budget(goal, 200)
+        self._write_units("open")
+        self.move(goal, "T-01", "running", "start", role="builder", agent="muse-build", spent_uu=30)
+        writer = goallog.Writer(_gs19.events_path(self.root, goal, "T-01"), self.clock).open()
+        writer.append("check_result", {"n": 1, "verdict": "fail"})
+        self.move(goal, "T-01", "failed", "tester", spent_uu=30)
+        lines = []
+        env = _gr19.Env(self.root, clock=self.clock, out=lines.append)
+        fix = _gr19._FixRun(env, goal, "T-01")
+        cap, _before = fix.step_budget("builder", "muse-build", "muse")
+        self.assertEqual(cap, 100)
+        self.assertTrue(any("goal budget is spent (30 UU left" in line and "mode is open" in line
+                           for line in lines), lines)
+        self.assertTrue(any(e.source == _budget19.OPEN_SOURCE for e in self.entries()))
+        self.assertFalse(_gs19.read_goal(self.root, goal)["stopped"])
+
+    def test_capped_fix_try_with_goal_short_refuses_as_before(self):
+        goal = self.approved(n=1, goal_budget=80)
+        self._raise_task_budget(goal, 200)
+        self._write_units("capped")
+        self.move(goal, "T-01", "running", "start", role="builder", agent="muse-build", spent_uu=30)
+        writer = goallog.Writer(_gs19.events_path(self.root, goal, "T-01"), self.clock).open()
+        writer.append("check_result", {"n": 1, "verdict": "fail"})
+        self.move(goal, "T-01", "failed", "tester", spent_uu=30)
+        lines = []
+        env = _gr19.Env(self.root, clock=self.clock, out=lines.append)
+        fix = _gr19._FixRun(env, goal, "T-01")
+        with self.assertRaises(_gr19._Done) as got:
+            fix.step_budget("builder", "muse-build", "muse")
+        out = got.exception.outcome
+        self.assertEqual((out.exit, out.state, out.reason, out.word),
+                         (2, "stopped", "budget", "goal_budget_spent"))
+        self.assertTrue(_gs19.read_goal(self.root, goal)["stopped"])
+
+
+class Q0639RefusedOrphanTests(RunCmdCase):
+    """Fix 2 point 2 (Q-0639, Q-0640): a yes on a task whose branch sits at a base main does not hold.
+
+    With real git in a temporary repository: the refused kind is detected beside work and empty; on start the branch
+    is renamed to umwayi/kept/<goal>-<task>-<N> in lower case (every commit stays reachable, never deleted, never a
+    leftover, never pushed) and the task builds from the start on a fresh branch from main; a second refused case
+    takes N = 2; a rename failure asks as before; a branch checked out elsewhere is not touched."""
+
+    T1 = "T-01"
+    BRANCH = "umwayi/g-0001-t-01"
+    KEPT_1 = "umwayi/kept/g-0001-t-01-1"
+    KEPT_2 = "umwayi/kept/g-0001-t-01-2"
+
+    def capped_unanswered(self):
+        goal = self.failed_task()
+        for n in (1, 2):
+            out = self.failing_try(goal, n)
+            self.assertEqual((out.state, out.word), ("failed", "check_failed"), self.warned)
+        out = self.failing_try(goal, 3)
+        self.assertEqual((out.state, out.reason), ("needs owner", gf.CAP_CAUSE), self.warned)
+        return goal
+
+    def empty_unanswered(self):
+        goal = self.approved(n=1)
+        out = self.run_task(goal, self.T1, [{"steps": [{"exit": 0}], "spend": 2}])
+        self.assertEqual((out.state, out.reason), ("failed", "outcome"), self.warned)
+        for _n in (1, 2):
+            out = self.fix(goal, [{"steps": [{"exit": 0}], "spend": 1}])
+            self.assertEqual(out.state, "failed", self.warned)
+        out = self.fix(goal, [{"steps": [{"exit": 0}], "spend": 1}])
+        self.assertEqual((out.state, out.reason), ("needs owner", "fix_cap"), self.warned)
+        return goal
+
+    def refused_answered(self):
+        goal = self.capped_unanswered()
+        self.assertEqual(self.answer(goal, "yes"), 0, self.warned)
+        t = self.record(goal)
+        self.assertEqual((t["state"], t["reason"]), ("queued", "answered"))
+        self.unhouse(goal)
+        rs.git(self.root, "update-ref", "refs/heads/" + self.BRANCH, t["base"])
+        self.assertEqual(self.branch_tip(), t["base"])
+        return goal
+
+    def start(self, goal, scripts):
+        self.make_env(scripts)
+        self.said, self.warned = [], []
+        return gl.run(self.ctx(), goal)
+
+    def answer(self, goal, word):
+        self.make_env([])
+        self.said = []
+        return gl.answer(dataclasses.replace(self.ctx(), tty=lambda: True), goal, self.T1, word)
+
+    def unhouse(self, goal):
+        path = gg.worktree_path(gg.real_root(self.root), goal, self.T1)
+        rs.git(self.root, "worktree", "remove", "--force", path)
+        rs.git(self.root, "worktree", "prune")
+        self.assertFalse(os.path.lexists(path))
+
+    def branch_tip(self):
+        return rs.git(self.root, "rev-parse", self.BRANCH).strip()
+
+    def kept_tip(self, kept):
+        return rs.git(self.root, "rev-parse", "refs/heads/" + kept).strip()
+
+    # ---- the three kinds, with real git -------------------------------------------------
+
+    def test_the_three_kinds_are_detected(self):
+        goal = self.capped_unanswered()
+        self.assertEqual(self.answer(goal, "yes"), 0, self.warned)
+        t = self.record(goal)
+        self.unhouse(goal)
+        self.assertEqual(gr.answered_orphan_point(self.root, goal, self.T1), ("work", t["base"], t["tip"]))
+        rs.git(self.root, "update-ref", "refs/heads/" + self.BRANCH, t["base"])
+        self.assertEqual(gr.answered_orphan_point(self.root, goal, self.T1), ("refused", t["base"], t["tip"]))
+        goal2 = self.empty_unanswered()
+        self.assertEqual(self.answer(goal2, "yes"), 0, self.warned)
+        t2 = self.record(goal2)
+        self.unhouse(goal2)
+        branch2 = "umwayi/" + goal2.lower() + "-t-01"
+        self.assertEqual(rs.git(self.root, "rev-parse", branch2).strip(), t2["base"])
+        self.assertEqual(gr.answered_orphan_point(self.root, goal2, self.T1), ("empty", t2["base"], ""))
+
+    # ---- the rename, with real git --------------------------------------------------------
+
+    def test_the_rename_lists_hold_only_update_ref(self):
+        tip = "a" * 40
+        self.assertEqual(gg.argv_for("kept_create", "/tmp/x", KEPT=self.KEPT_1, TIP=tip),
+                        ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C", "/tmp/x",
+                         "update-ref", "refs/heads/" + self.KEPT_1, tip,
+                         "0000000000000000000000000000000000000000"])
+        self.assertEqual(gg.argv_for("kept_drop_old", "/tmp/x", BRANCH=self.BRANCH, TIP=tip),
+                        ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C", "/tmp/x",
+                         "update-ref", "-d", "refs/heads/" + self.BRANCH, tip])
+        self.assertEqual(gg.argv_for("kept_undo", "/tmp/x", KEPT=self.KEPT_1, TIP=tip),
+                        ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C", "/tmp/x",
+                         "update-ref", "-d", "refs/heads/" + self.KEPT_1, tip])
+        with self.assertRaises(ValueError):
+            gg.argv_for("kept_create", "/tmp/x", KEPT=self.BRANCH, TIP=tip)
+        with self.assertRaises(ValueError):
+            gg.argv_for("kept_drop_old", "/tmp/x", BRANCH=self.BRANCH, TIP="xyz")
+        with self.assertRaises(ValueError):
+            gg.argv_for("branch_rename", "/tmp/x", BRANCH=self.BRANCH, KEPT=self.KEPT_1)
+        for name, (_, words, _) in gg.KEPT_COMMANDS.items():
+            for w in words:
+                self.assertNotEqual(w, "branch", f"{name} holds the word 'branch'")
+
+    def test_the_rename_frees_the_task_name_and_keeps_every_commit(self):
+        goal = self.refused_answered()
+        refused = self.record(goal)["base"]
+        before = rs.git(self.root, "rev-list", "--count", self.BRANCH).strip()
+        self.assertEqual(gg.first_free_kept(self.root, "G-0001", self.T1), self.KEPT_1)
+        self.assertTrue(gg.rename_kept(self.root, self.BRANCH, self.KEPT_1, refused))
+        self.assertEqual(self.kept_tip(self.KEPT_1), refused)
+        self.assertEqual(rs.git(self.root, "rev-list", "--count", self.KEPT_1).strip(), before,
+                        "every refused commit stays reachable from the kept branch")
+        self.assertFalse(rs.git(self.root, "rev-parse", "--verify", "--quiet",
+                                "refs/heads/" + self.BRANCH, check=False),
+                        "the task name is free after the rename")
+        self.assertEqual(gg.leftover(self.root, goal, self.T1), [],
+                        "a kept branch is never counted as a leftover of the task")
+
+    def test_a_failed_create_changes_nothing_and_loses_no_commit(self):
+        goal = self.refused_answered()
+        refused = self.record(goal)["base"]
+        main = rs.git(self.root, "rev-parse", "refs/heads/main").strip()
+        rs.git(self.root, "update-ref", "refs/heads/" + self.KEPT_1, main)
+        before = rs.git(self.root, "rev-list", "--all", "--count").strip()
+        self.assertFalse(gg.rename_kept(self.root, self.BRANCH, self.KEPT_1, refused))
+        self.assertEqual(self.branch_tip(), refused, "the old branch still stands at the tip")
+        self.assertEqual(self.kept_tip(self.KEPT_1), main, "the taken kept name is untouched")
+        self.assertEqual(rs.git(self.root, "rev-list", "--all", "--count").strip(), before,
+                        "no commit is left reachable from no ref")
+
+    def test_a_failed_drop_rolls_the_kept_name_back_and_loses_no_commit(self):
+        goal = self.refused_answered()
+        refused = self.record(goal)["base"]
+        before = rs.git(self.root, "rev-list", "--all", "--count").strip()
+        real = gg.run_git
+
+        def through(name, root, **kw):
+            if name == "kept_drop_old":
+                return gg.GitResult(1, b"")
+            return real(name, root, **kw)
+
+        with mock.patch.object(gg, "run_git", side_effect=through):
+            self.assertFalse(gg.rename_kept(self.root, self.BRANCH, self.KEPT_1, refused))
+        self.assertEqual(self.branch_tip(), refused, "the old branch still stands at the tip")
+        self.assertFalse(rs.git(self.root, "rev-parse", "--verify", "--quiet",
+                                "refs/heads/" + self.KEPT_1, check=False),
+                        "the kept name is removed again after the failed drop")
+        self.assertEqual(rs.git(self.root, "rev-list", "--all", "--count").strip(), before,
+                        "no commit is left reachable from no ref")
+
+    # ---- the start: renamed aside, rebuilt from the start ----------------------------------
+
+    def test_a_refused_start_renames_and_builds_from_the_start(self):
+        goal = self.refused_answered()
+        refused = self.record(goal)["base"]
+        code = self.start(goal, [{"steps": rs.builder_steps(), "spend": 2},
+                               {"steps": rs.tester_steps(), "spend": 1},
+                               {"steps": rs.check_steps(), "spend": 1}])
+        self.assertEqual(code, 0, self.warned)
+        self.assertEqual(self.task_state(goal), ("in review", "checked"), self.warned)
+        self.assertEqual(self.builders_started(), 1, "the task builds from the start")
+        self.assertEqual(self.kept_tip(self.KEPT_1), refused,
+                        "every refused commit stays reachable from the kept branch")
+        self.assertEqual(self.branch_tip(), self.record(goal)["tip"], "the task rebuilt its own branch")
+        self.assertNotEqual(self.branch_tip(), refused, "the rebuilt branch holds the new work")
+        self.assertTrue(any(self.BRANCH in line and self.KEPT_1 in line for line in self.said), self.said)
+        self.assertNotIn(self.KEPT_1, [text for _kind, text in gg.leftover(self.root, goal, self.T1)],
+                        "a kept branch is never counted as a leftover of the task")
+
+    def test_a_second_refused_case_takes_n_2(self):
+        goal = self.refused_answered()
+        refused = self.record(goal)["base"]
+        main = rs.git(self.root, "rev-parse", "refs/heads/main").strip()
+        rs.git(self.root, "branch", self.KEPT_1, main)
+        self.assertEqual(gg.first_free_kept(self.root, "G-0001", self.T1), self.KEPT_2)
+        code = self.start(goal, [{"steps": rs.builder_steps(), "spend": 2},
+                               {"steps": rs.tester_steps(), "spend": 1},
+                               {"steps": rs.check_steps(), "spend": 1}])
+        self.assertEqual(code, 0, self.warned)
+        self.assertEqual(self.kept_tip(self.KEPT_1), main, "the first kept branch is untouched")
+        self.assertEqual(self.kept_tip(self.KEPT_2), refused)
+
+    def test_a_rename_failure_asks_as_before(self):
+        goal = self.refused_answered()
+        refused = self.record(goal)["base"]
+        with mock.patch.object(gg, "rename_kept", return_value=False):
+            self.assertEqual(self.start(goal, []), 3, self.warned)
+        self.assertEqual(self.task_state(goal), ("needs owner", "leftover"), self.warned)
+        self.assertEqual(self.branch_tip(), refused, "a branch a rename refused stays where it is")
+        self.assertFalse(rs.git(self.root, "rev-parse", "--verify", "--quiet",
+                                "refs/heads/" + self.KEPT_1, check=False),
+                        "no kept branch is made when the rename fails")
+
+    def test_a_branch_checked_out_elsewhere_is_not_touched(self):
+        goal = self.refused_answered()
+        refused = self.record(goal)["base"]
+        elsewhere = str(self.root) + "-elsewhere"
+        self.addCleanup(shutil.rmtree, elsewhere, True)
+        rs.git(self.root, "worktree", "add", elsewhere, self.BRANCH)
+        try:
+            self.assertIsNone(gr.answered_orphan_point(self.root, goal, self.T1))
+            self.assertEqual(self.start(goal, []), 3, self.warned)
+            self.assertEqual(self.task_state(goal), ("needs owner", "leftover"), self.warned)
+        finally:
+            rs.git(self.root, "worktree", "remove", elsewhere)
+        self.assertEqual(self.branch_tip(), refused)
+        self.assertFalse(rs.git(self.root, "rev-parse", "--verify", "--quiet",
+                                "refs/heads/" + self.KEPT_1, check=False))
+
+    # ---- the answer -----------------------------------------------------------------------
+
+    def test_answer_yes_for_a_refused_branch_says_it_is_renamed_aside(self):
+        goal = self.capped_unanswered()
+        t = self.record(goal)
+        self.unhouse(goal)
+        rs.git(self.root, "update-ref", "refs/heads/" + self.BRANCH, t["base"])
+        self.assertEqual(self.answer(goal, "yes"), 0, self.warned)
+        text = "\n".join(self.said)
+        self.assertIn("starts the task over", text)
+        self.assertIn("renames the branch aside", text)
+        self.assertIn("fresh branch from main", text)
+        self.assertNotIn("leftover", text)
+
+    def test_answer_yes_with_only_a_branch_left_names_the_branch(self):
+        goal = self.approved(n=1)
+        self.make_env([{"steps": rs.builder_steps(), "spend": 2},
+                       {"steps": rs.tester_steps(("unclear",)), "spend": 1}])
+        self.said, self.warned = [], []
+        out = gr.run_task(self.env, goal, self.T1)
+        self.assertEqual((out.state, out.reason), ("needs owner", "unclear"))
+        self.unhouse(goal)
+        self.assertEqual(self.answer(goal, "yes"), 0, self.warned)
+        text = "\n".join(self.said)
+        self.assertIn(f"git branch -d {self.BRANCH}", text)
+        self.assertNotIn("git worktree remove", text)
+
+    def test_a_branch_only_leftover_names_the_branch(self):
+        goal = self.approved(n=1)
+        rs.git(self.root, "branch", self.BRANCH)
+        self.assertEqual(self.start(goal, []), 3, self.warned)
+        self.assertEqual(self.task_state(goal), ("needs owner", "leftover"), self.warned)
+        self.assertTrue(any(f"git branch -d {self.BRANCH}" in line for line in self.said), self.said)
+        self.assertFalse(any("git worktree remove" in line for line in self.said), self.said)
 
 
 if __name__ == "__main__":

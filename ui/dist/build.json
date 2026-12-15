@@ -9,7 +9,7 @@
     "src/cli-map.css": "fc0bd7559dc2ce068eda1b8b71148fadf65ee06f17f46ac68fca8617696c3d6c",
     "src/cli-map.html": "4b9c5118993af58d85195f4ad969f2da78fe0b48e0fba0e43072f4f8492ccf31",
     "src/data/checks.js": "53ac4f145740baf00144ce4097b660a1101959b2976f9ba33eec7df4291f5321",
-    "src/data/cli-map.json": "980ef43a235e47d3a68704ecf85de3091d9abb9763b37bb2966339c15b14d761",
+    "src/data/cli-map.json": "b729acc8a45c943910ec8f136861a281126a1780b6374712ec0b87b364d9f820",
     "src/data/counts.js": "f76b331dd5957d53a0dafc05cd8a29ffd5128804286c49c86d40998c7cd9a6fb",
     "src/data/home.js": "ecd32380a6108b7648174e24dd339912df071d2e68d3f0ff372897951756c622",
     "src/data/notes.js": "78cd0bf540a5062660651fbdf9d2ddaf88e480729ef3519be7bf6e0790b22fc6",
@@ -94,6 +94,6 @@
     "src/world/water.js": "f07ccc53e245ae33f076bf0ce8198f2f7dee4b5194197c5bbdc896d2f01380da"
   },
   "page": "69f8708cb85b4cad5e7e257ad10798bf922c79a9b981be28023b591748839a45",
-  "cliMapPage": "e6a1491bcc9eff99c0b3892683d72aafe0f9cfa9f173e071cfc693640447c86b",
+  "cliMapPage": "4270eed5c707556a314b77778c3d4f8b767b6124befad2950c5ff1a6324b8a04",
   "goalMapPage": "f46894f4f30a7c2653b9e1c992c231dda516b262b45f0981768e09538c471f77"
 }

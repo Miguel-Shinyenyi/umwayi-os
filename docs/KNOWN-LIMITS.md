@@ -3165,7 +3165,21 @@ What the repair does not cover
 - The per-pass line names the row only when a plan was made. Otherwise it names the owner-waiting count, the ready count of at most three (and the module when one is named), and what came of the planning.
 - No real helper ran. Every new check uses a fake guide (`plan_line`), made task records and hand-written logbook vote entries; the budget refusals use the real budget readers with spent ledgers.
 
-### 449. What the code map does not know
+### 449. what the open-budget doomed-cap pass and the refused-branch rename do not cover
+
+Repair of step 19 (Q-0641, 2026-12-15): in open mode a cap above 0 and below what umwayi counts for one run of the platform is treated the same as a spent budget. The first build, the fix try, the planning run and the replan start with the per-run cap, with the same open mode line and logbook entry as for a spent budget. In capped mode the doomed start refuses as before, through the same refusal lines. The one switch is `budget.limited`; `_cap_reading` stays mode blind on purpose and every caller passes the doomed cap through `open_pass_doomed`.
+
+Repair of step 14 (Q-0639, Q-0640, 2026-12-15, repair Q-0642): a task the owner answered yes whose branch sits with no worktree at its recorded base while main does not hold that base is the refused kind. On start the branch is renamed to the first free kept name `umwayi/kept/<goal>-<task>-<N>` in lower case with plumbing only (`update-ref`: `kept_create` makes the kept name at the tip and fails when that name is taken, then `kept_drop_old` drops the old name only while it still points at the same tip), one plain line says so and names both branches, and the task builds from the start on a fresh branch from main. If the drop fails, the kept name is removed again only with the same guarded form and the branch still stands, and the task asks as before. When only a branch is left over, the leftover line names the branch and says `git branch -d`, not `git worktree remove`.
+
+What the repair does not cover
+
+- The pass still caps at the per-run cap. When even the per-run cap is below what umwayi counts for one run, the helper starts with the per-run cap anyway and `agent run` judges it as today, exactly as for a spent budget in open mode.
+- The pass needs what a spent budget needs. An unreadable units file still gates the run, and a logbook that cannot be written still ends it as an unwritten record.
+- The rename needs git to answer and the branch to be still. A branch checked out elsewhere, a branch that moved after the answer, tries left, or unreadable records ask as before, and no kept branch is made when the rename fails. A kept name is taken only by an existing kept branch; nothing else can take one because no check here builds that name except the rename.
+- A kept branch is an ordinary branch the owner removes by hand. No sweep, reclaim, listing, removal or push counts it as a task branch, and `git branch -d` refuses a kept branch that holds unmerged work, so refused work stays until the owner decides.
+- The module-wide git-word guard forbids the word `branch` in any argument list, and the rename passes it: no list holds that word. No guard test was edited.
+
+### 450. What the code map does not know
 
 - A test found by name may not really cover the file. The `names` rung matches when a test file holds the full relative path, imports the file's module (the dotted path for Python, a quoted relative import that resolves to the file for JS and TS), or carries the file's base name with a test mark. A passing mention of the bare base name counts the same as a real import only when it is one of those: a bare stem in prose is no longer a match. The map never runs the tests and never parses them.
 - The `folder` rung is only nearness. Test files of the same folder are listed even when they cover a different file of that folder, and a test in another folder that covers the file is missed unless the text or the name matches. Only files whose own name carries a test mark count: helpers in test folders never appear.
@@ -3177,7 +3191,7 @@ What the repair does not cover
 - Twelve tests per file at most. A file many tests touch lists the first twelve, sorted, and `tests_total` holds the real count, so one popular file does not bloat the record.
 - Only the record is deterministic, not the clock. Two builds of the same tree give byte equal JSON apart from `made`, which always holds the build day.
 
-### 451. What the goal tree of a module does not hold
+### 452. What the goal tree of a module does not hold
 
 - Claims are names only. The tree never checks them against the files on disk: an area may name files that are not there, and `new` lists the claimed files that do not exist yet. Only the shape of each claim is checked (a relative folder or file path, no absolute path, no dot dot part, no backslash, no control character).
 - Inside is text only. A file is inside a folder claim that is a prefix of it, or equal to a file claim; a folder is inside a folder claim that is a prefix of it. There is no normalization past that, and no reading of the tree.
@@ -3186,7 +3200,7 @@ What the repair does not cover
 - Four levels, seven children, numeric order, file and count caps. A node deeper than 4 levels fails, a node with more than 7 children fails, and the nodes stay sorted by id in number order (1.2 before 1.10). A record over 400 nodes fails with the size word, and a record file over 2 MB fails on read and on write.
 - No command writes the tree yet. `umwayi tree show` reads only; nothing in this step creates or changes the record file.
 
-### 452. What the deterministic vet of a leaf does not cover
+### 453. What the deterministic vet of a leaf does not cover
 
 - Claims are names only. The vet compares the leaf area, new list and checks against the code map paths and marks; it never reads a file and never runs a check. A map that is stale or built from another root gives a wrong pass or a wrong refusal with no warning from this step.
 - Flags are not refusals. A leaf flagged ask or guarded still passes the exit code; the caller attaches the guard tests as checks. A leaf with only flags prints its words, not ok, yet the command still exits 0.
@@ -3198,7 +3212,7 @@ What the repair does not cover
 - A new file takes the mark of its place. A file in new is not in the map yet, so the vet reads the nearest folder above it that holds a mapped file; when every file under that folder needs the owner the new file is refused, and a mixed folder or no such folder passes this check.
 - No command writes. `umwayi tree vet` reads the tree and builds the map of the root and prints one line per draft or back leaf; a leaf in any other state gets no line.
 
-### 453. What the leaf integrity check does not cover
+### 454. What the leaf integrity check does not cover
 
 Step 12 (2026-12-15): integrity names what a leaf that changes code that already exists must keep holding. keep holds the test modules that cover the leaf claimed files that exist in the map, taken from each file tests list, with the always tests first. add holds the claimed files with no test found that are code. frozen holds every mapped test file not in the leaf own claims and not in always, minus the files freed by why. partial holds the claimed files where tests_total is larger than the listed tests. checks_line returns the keep list, the add list, the frozen rule and one fixed sentence when partial is not empty that says the map was cut and to build it with no cap, within a fixed byte cap, and allowed_test_changes returns the changed test files the record does not allow. `umwayi tree keep ID [--always PATH]` builds the map with no cap, passes the always paths, prints the counts and the prompt lines of one leaf and reads only. `codemap.build` takes max_tests (12 by default); max_tests=None holds the full sorted list for every file.
 
@@ -3207,6 +3221,16 @@ Step 12 (2026-12-15): integrity names what a leaf that changes code that already
 - frozen is every mapped test file not claimed and not in always, so a covering test that stays green is still frozen until the leaf frees it with why. why and always work by path string only; they never check that the reason matches the change. An always path that is not a test file of the map is refused with the always word.
 - The prompt lines hold within the cap by cutting frozen to a count first, then keep, then add. A cut keep line ends with a count of what was left out; the full record still comes back to the caller. The partial sentence is fixed and appears at most once.
 - The scope check is later work. allowed_test_changes only reports the changed paths that sit in frozen; nothing here stops a write, and the command takes no why, so freeing stays in the caller hands.
+
+### 455. What the leaf order of a goal tree does not cover
+
+Step 13 (2026-12-15): plan_order groups the draft, vetted and back leaves into waves from their claims and depends lines. Leaves with no claim in common and no depends path between them share a wave. Leaves that share a claim form a pair (earlier, later): the depends line sets the direction when there is one, else the lower id in number order (1.2 before 1.10). Waves are the layers of a topological order of the depends lines and the sharing order, each wave in id order, so a wave never holds two leaves that share a claim and never holds a leaf before a leaf it depends on that is also ordered. A leaf that shares a claim with a queued or building leaf is blocked by that leaf id and gets no wave. A leaf is also blocked when a leaf it depends on, directly or through a chain, has no wave before it. A depends on a queued or building leaf blocks it by that leaf id, and a depends on a blocked leaf blocks it by the nearest blocked leaf id. A depends on a done leaf never blocks. forecast names, per ordered leaf, the other ordered leaves it shares a claim with, and queue_order flattens the waves.
+
+- Claims are names only. The order compares claim text with the vet overlap check; it never reads a file and never checks the map, so a claim that names nothing still orders.
+- Pairs see ordered leaves only. A claim shared with a node that has children is not a pair, and a depends line excuses nothing: it sets the direction of the pair instead. A done leaf neither blocks nor joins the waves.
+- Blocked leaves get no wave and no direction. A blocked leaf still appears in pairs, but the waves order only the leaves that are free to run.
+- Two refusals only. A cycle through depends, or through the sharing order together with depends, is refused with the word cycle; an empty tree is refused with notree. Each refusal is one fixed line that names no path and no title.
+- No command writes. `umwayi tree order` reads the tree and prints the waves, the pairs, the blocked leaves and the free leaves; a missing tree prints one line.
 
 ## Goal loop fix publish (G-0090)
 
@@ -3629,7 +3653,7 @@ Not covered: a merge fix try whose code resolution leaves a generated file the r
 
 ## Shadow mode, try 7
 
-### 450. What the judge slice of the code map does not cover
+### 451. What the judge slice of the code map does not cover
 
 The plan context limit is the cap the repository already puts on what a guide may ask a builder to read first: the context of one task holds at most 12 files and 200 KB in all, and a plan over it is refused with the word context. On 2026-12-15 a plan was refused because its context held 417 KB, so it went back to the planner once with the refused task number, each context file with its size in KB, the total and the limit. A judge slice keeps at most one fourth of that cap, so the map view never crowds out the plan it helps judge.
 
