@@ -11,7 +11,9 @@ that needs the owner with the reason `fix_cap` gets no fix packet: the owner dec
 
 The try number is read from the task's fix try events: `fix_try` events with the data {"try_n": N, "result": WORD},
 where WORD is `failed` or `passed`. A failed try also carries its own cause word, and for `fix_scope` the out-of-scope
-path, for a block the fixed words of the block; the count reads only the results. The try of a task is its failed
+path, for a block the fixed words of the block, and for a try that ran with another helper that helper's name;
+the count reads only the results. `repeat_cause` reads the shared cause and detail of the last two failed tries
+when both failed the same repeatable way, so the third try can go to another helper. The try of a task is its failed
 tries plus 1, so a task with no such events is on try 1. A task with MAX_TRIES failed tries is refused with the
 cause `fix_cap`.
 
@@ -46,8 +48,13 @@ FIX_VERDICTS = ("fail", "unclear")
 FIX_TRY_KIND = "fix_try"
 FIX_TRY_RESULTS = ("failed", "passed")
 # A `fix_try` event holds exactly `try_n` and `result`, and a failed one may also hold its own cause word, and for
-# `fix_scope` the out-of-scope path, for a block the fixed words of the block. Any other key is not a fix try event.
-FIX_TRY_OPTIONAL = ("cause", "path", "blocked")
+# `fix_scope` the out-of-scope path, for a block the fixed words of the block. A try that ran with a builder other
+# than the goal's (muse try 5, step 4) also holds that builder's name. Any other key is not a fix try event.
+FIX_TRY_OPTIONAL = ("cause", "path", "blocked", "builder")
+# The causes whose third try goes to another helper (muse try 5, step 4): the same check may pass with another fix,
+# so `check_failed` keeps its builder. `tool_blocked_by_rule` is goalrun.BLOCKED_CAUSE, repeated here because
+# goalrun reads this module and not the other way round.
+REPEAT_CAUSES = ("fix_scope", "tool_blocked_by_rule")
 CAP_CAUSE = "fix_cap"
 FINISH_TEXT = "No check failed, so the work of the task is not finished: finish it on the task branch."
 COUNTED = object()  # the default try: read from the task's fix try events
@@ -86,9 +93,10 @@ def bad_checks(events, count):
 
 def try_results(events):
     """The results of the fix tries of a task, in order: `failed` or `passed` for each `fix_try` event of the fixed
-    shape. A failed try that carries its own cause (and for `fix_scope` the path, for a block the fixed words) counts
-    like one without them; any other key is not a fix try event. Any other event or a bad one is left out.
-    `goal status` shows the count; `goal fix --run` compares the list before and after its one try."""
+    shape. A failed try that carries its own cause (and for `fix_scope` the path, for a block the fixed words, for a
+    rotated try the builder's name) counts like one without them; any other key is not a fix try event. Any other
+    event or a bad one is left out. `goal status` shows the count; `goal fix --run` compares the list before and
+    after its one try."""
     out = []
     for e in events or ():
         if not isinstance(e, dict) or e.get("kind") != FIX_TRY_KIND or not isinstance(e.get("data"), dict):
@@ -117,6 +125,7 @@ def last_cause(events):
     return out
 
 
+<<<<<<< HEAD
 # Muse try 5, step 2 (2026-12-14): what the next fix try is told about the earlier tries of its task. One
 # short block of fixed words and recorded names, labelled as data. Never helper text: the check commands come from
 # the task packet, the paths and block words from the recorded `fix_try` events, the files from the packet.
@@ -135,12 +144,23 @@ def earlier_failures(events, try_n):
     event with none. `info` is the recorded out-of-scope path for `fix_scope`, a copy of the recorded fixed words
     of the block for `tool_blocked_by_rule`, else None. Copies, never the events themselves."""
     out = []
+=======
+def repeat_cause(events):
+    """The shared cause and detail of the last two failed fix tries, when both failed the same repeatable way:
+    {"cause": "fix_scope", "path": P} or {"cause": "tool_blocked_by_rule", "blocked": B}. None for anything else:
+    fewer than two failed tries, other causes or details, a cause that is not a repeat (`check_failed` still gets
+    its third try with the same builder), a try with no own cause, or a detail that is missing or unreadable. Only
+    events of the fixed shape count, as in `try_results`. The third try of such a repeat goes to another helper
+    (muse try 5, step 4)."""
+    pairs = []
+>>>>>>> 8fb2824d (Muse try 5, step 4: a fix try that repeats the same failure goes to another builder)
     for e in events or ():
         if not isinstance(e, dict) or e.get("kind") != FIX_TRY_KIND or not isinstance(e.get("data"), dict):
             continue
         data = e["data"]
         if not ({"try_n", "result"} <= set(data) <= {"try_n", "result", *FIX_TRY_OPTIONAL}):
             continue
+<<<<<<< HEAD
         n = data["try_n"]
         if not (_whole(n) and _whole(try_n) and 1 <= n < try_n and data["result"] == "failed"):
             continue
@@ -226,6 +246,23 @@ def history_lines(past, failing, commands, files):
     while sum(len(line) for line in lines) > HISTORY_BLOCK_MAX and len(lines) > 2:
         del lines[1]
     return lines
+=======
+        if not (_whole(data["try_n"]) and data["try_n"] >= 1 and data["result"] == "failed"):
+            continue
+        cause = data.get("cause")
+        if cause == "fix_scope":
+            detail = data.get("path")
+            pairs.append((cause, detail) if isinstance(detail, str) and detail else None)
+        elif cause == "tool_blocked_by_rule":
+            detail = data.get("blocked")
+            pairs.append((cause, dict(detail)) if isinstance(detail, dict) and detail else None)
+        else:
+            pairs.append(None)
+    if len(pairs) >= 2 and pairs[-1] is not None and pairs[-1] == pairs[-2]:
+        cause, detail = pairs[-1]
+        return {"cause": cause, ("path" if cause == "fix_scope" else "blocked"): detail}
+    return None
+>>>>>>> 8fb2824d (Muse try 5, step 4: a fix try that repeats the same failure goes to another builder)
 
 
 def failed_tries(events):

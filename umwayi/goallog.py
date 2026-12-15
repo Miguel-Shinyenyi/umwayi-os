@@ -88,6 +88,15 @@ def _fix_try_blocked(v):
     return True
 
 
+_BUILDER_RX = re.compile(r"^[a-z][a-z0-9-]{0,31}$")  # an agent name, as in agents.py: never anything else
+
+
+def _fix_try_builder(v):
+    """True for the name of the builder that ran a rotated fix try (muse try 5, step 4): an agent name only. A try
+    that ran with the goal's own builder holds no such key, as before."""
+    return isinstance(v, str) and bool(_BUILDER_RX.fullmatch(v))
+
+
 def _guide_why(v):
     return v == NO_WHY or v in CHECK_WHYS
 
@@ -234,8 +243,9 @@ def failure_line(v):
 # kind -> {key: check} of the keys an event may have and need not: an event written before the key still reads.
 OPTIONAL_KEYS = {"state": {"error": state_error}, PANEL_KIND: {"lines": panel_lines},
                  # a failed fix try carries its own cause, and for `fix_scope` the out-of-scope path, for a block the
-                 # fixed words of the block (never the text of the call)
-                 "fix_try": {"cause": _fix_try_cause, "path": _fix_try_path, "blocked": _fix_try_blocked}}
+                 # fixed words of the block (never the text of the call), and for a rotated try the builder's name
+                 "fix_try": {"cause": _fix_try_cause, "path": _fix_try_path, "blocked": _fix_try_blocked,
+                             "builder": _fix_try_builder}}
 
 
 def kind_spec(kind):

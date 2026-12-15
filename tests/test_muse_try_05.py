@@ -1354,5 +1354,410 @@ class Step12PlanRefusalTests(cs.CmdCase):
         self.assertEqual(self.children.started(), 1)
 
 
+class Step4RepeatCauseTests(unittest.TestCase):
+    """Step 4 (2026-12-15): the shared cause and detail of the last two failed fix tries."""
+
+    BLOCKED = {"rule": "kiro-no-delete", "answer": "No", "type": "tool_delete_file"}
+    SHELL_BLOCKED = {"rule": "kiro-ask-shell", "answer": "Ask me first", "type": "tool_execute_bash",
+                     "command": "curl"}
+
+    def failed(self, n, **data):
+        return ev(gf.FIX_TRY_KIND, try_n=n, result="failed", **data)
+
+    def test_no_repeat_with_fewer_than_two_failed_tries(self):
+        self.assertIsNone(gf.repeat_cause([]))
+        self.assertIsNone(gf.repeat_cause([self.failed(1, cause="fix_scope", path="rules.yaml")]))
+
+    def test_no_repeat_when_a_try_has_no_own_cause(self):
+        events = [self.failed(1, cause="fix_scope", path="rules.yaml"), self.failed(2)]
+        self.assertIsNone(gf.repeat_cause(events))
+
+    def test_no_repeat_for_check_failed_twice(self):
+        events = [self.failed(1, cause="check_failed"), self.failed(2, cause="check_failed")]
+        self.assertIsNone(gf.repeat_cause(events))
+
+    def test_no_repeat_for_mixed_causes(self):
+        events = [self.failed(1, cause="fix_scope", path="rules.yaml"),
+                  self.failed(2, cause="tool_blocked_by_rule", blocked=dict(self.BLOCKED))]
+        self.assertIsNone(gf.repeat_cause(events))
+
+    def test_no_repeat_for_other_causes(self):
+        events = [self.failed(1, cause="agent_exit_nonzero"), self.failed(2, cause="agent_exit_nonzero")]
+        self.assertIsNone(gf.repeat_cause(events))
+
+    def test_no_repeat_for_fix_cap(self):
+        events = [self.failed(1, cause="fix_cap"), self.failed(2, cause="fix_cap")]
+        self.assertIsNone(gf.repeat_cause(events))
+
+    def test_no_repeat_when_the_paths_differ(self):
+        events = [self.failed(1, cause="fix_scope", path="rules.yaml"),
+                  self.failed(2, cause="fix_scope", path="units.yaml")]
+        self.assertIsNone(gf.repeat_cause(events))
+
+    def test_no_repeat_when_the_blocks_differ(self):
+        events = [self.failed(1, cause="tool_blocked_by_rule", blocked=dict(self.BLOCKED)),
+                  self.failed(2, cause="tool_blocked_by_rule", blocked=dict(self.SHELL_BLOCKED))]
+        self.assertIsNone(gf.repeat_cause(events))
+
+    def test_no_repeat_when_the_detail_is_missing(self):
+        events = [self.failed(1, cause="fix_scope", path="rules.yaml"), self.failed(2, cause="fix_scope")]
+        self.assertIsNone(gf.repeat_cause(events))
+
+    def test_no_repeat_when_a_passed_try_is_last(self):
+        events = [self.failed(1, cause="fix_scope", path="rules.yaml"),
+                  ev(gf.FIX_TRY_KIND, try_n=2, result="passed")]
+        self.assertIsNone(gf.repeat_cause(events))
+
+    def test_a_repeat_needs_the_last_two_failed_tries_only(self):
+        events = [self.failed(1, cause="check_failed"),
+                  self.failed(2, cause="fix_scope", path="rules.yaml"),
+                  self.failed(3, cause="fix_scope", path="rules.yaml")]
+        self.assertEqual(gf.repeat_cause(events), {"cause": "fix_scope", "path": "rules.yaml"})
+
+    def test_fix_scope_twice_on_the_same_path_repeats(self):
+        events = [self.failed(1, cause="fix_scope", path="rules.yaml"),
+                  self.failed(2, cause="fix_scope", path="rules.yaml")]
+        self.assertEqual(gf.repeat_cause(events), {"cause": "fix_scope", "path": "rules.yaml"})
+
+    def test_a_block_twice_with_the_same_words_repeats(self):
+        events = [self.failed(1, cause="tool_blocked_by_rule", blocked=dict(self.BLOCKED)),
+                  self.failed(2, cause="tool_blocked_by_rule", blocked=dict(self.BLOCKED))]
+        self.assertEqual(gf.repeat_cause(events),
+                         {"cause": "tool_blocked_by_rule", "blocked": dict(self.BLOCKED)})
+
+    def test_a_block_twice_with_the_same_command_word_repeats(self):
+        events = [self.failed(1, cause="tool_blocked_by_rule", blocked=dict(self.SHELL_BLOCKED)),
+                  self.failed(2, cause="tool_blocked_by_rule", blocked=dict(self.SHELL_BLOCKED))]
+        self.assertEqual(gf.repeat_cause(events),
+                         {"cause": "tool_blocked_by_rule", "blocked": dict(self.SHELL_BLOCKED)})
+
+    def test_bad_events_are_left_out(self):
+        events = [self.failed(1, cause="fix_scope", path="rules.yaml", extra=1),
+                  self.failed(1, cause="fix_scope", path="rules.yaml"),
+                  self.failed(2, cause="fix_scope", path="rules.yaml"),
+                  ev("check_result", n=1, verdict="fail")]
+        self.assertEqual(gf.repeat_cause(events), {"cause": "fix_scope", "path": "rules.yaml"})
+
+    def test_a_stamped_builder_still_counts_and_repeats(self):
+        events = [self.failed(1, cause="fix_scope", path="rules.yaml"),
+                  self.failed(2, cause="fix_scope", path="rules.yaml", builder="kiro-test")]
+        self.assertEqual(gf.repeat_cause(events), {"cause": "fix_scope", "path": "rules.yaml"})
+        self.assertEqual(gf.try_results(events), ["failed", "failed"])
+        self.assertEqual(gf.try_count(events), 3)
+
+
+@dataclasses.dataclass(frozen=True)
+class _Agent:
+    """One agent of agents.yaml for the step 4 order tests: the name, the platform and whether it writes."""
+
+    name: str
+    platform: str
+    writes: bool = False
+
+
+class Step4NextBuilderTests(unittest.TestCase):
+    """Step 4 (2026-12-15), repaired: the next builder is the next known one in the owner's order, of another
+    platform first. Known means an approved goal of the root names it as a builder; an agent only agents.yaml
+    lists is never picked."""
+
+    def test_the_next_one_in_order_runs(self):
+        agents = [_Agent("a-build", "claude-code", False), _Agent("b-test", "kiro", False)]
+        self.assertEqual(gr.next_fix_builder(agents, "a-build", ("a-build",), ("a-build", "b-test")), "b-test")
+
+    def test_the_order_wraps_round(self):
+        agents = [_Agent("a-build", "claude-code", False), _Agent("b-test", "claude-code", False)]
+        self.assertEqual(gr.next_fix_builder(agents, "b-test", ("b-test",), ("a-build", "b-test")), "a-build")
+
+    def test_another_platform_comes_first(self):
+        agents = [_Agent("a-build", "claude-code", False), _Agent("b-same", "claude-code", False),
+                  _Agent("c-other", "kiro", False)]
+        self.assertEqual(gr.next_fix_builder(agents, "a-build", ("a-build",), ("a-build", "b-same", "c-other")),
+                         "c-other")
+
+    def test_the_same_platform_runs_when_it_is_all_there_is(self):
+        agents = [_Agent("a-build", "claude-code", False), _Agent("b-same", "claude-code", False)]
+        self.assertEqual(gr.next_fix_builder(agents, "a-build", ("a-build",), ("a-build", "b-same")), "b-same")
+
+    def test_the_tester_and_the_guide_are_avoided(self):
+        agents = [_Agent("a-build", "claude-code", False), _Agent("b-test", "kiro", False)]
+        self.assertIsNone(gr.next_fix_builder(agents, "a-build", ("a-build", "b-test", "a-guide"),
+                                              ("a-build", "b-test")))
+
+    def test_no_other_builder_leaves_the_goal_builder(self):
+        agents = [_Agent("only", "claude-code", False)]
+        self.assertIsNone(gr.next_fix_builder(agents, "only", ("only",), ("only",)))
+
+    def test_a_muse_agent_that_cannot_write_may_not_build(self):
+        agents = [_Agent("a-build", "claude-code", False), _Agent("m-read", "muse", False)]
+        self.assertIsNone(gr.next_fix_builder(agents, "a-build", ("a-build",), ("a-build", "m-read")))
+
+    def test_a_muse_agent_that_writes_may_build(self):
+        agents = [_Agent("a-build", "claude-code", False), _Agent("m-write", "muse", True)]
+        self.assertEqual(gr.next_fix_builder(agents, "a-build", ("a-build",), ("a-build", "m-write")), "m-write")
+
+    def test_an_unknown_last_builder_starts_at_the_first_name(self):
+        agents = [_Agent("a-build", "claude-code", False), _Agent("b-test", "kiro", False)]
+        self.assertEqual(gr.next_fix_builder(agents, "gone", (), ("a-build", "b-test")), "a-build")
+
+    def test_no_agents_means_no_other_builder(self):
+        self.assertIsNone(gr.next_fix_builder([], "a-build", ("a-build",), ("a-build",)))
+        self.assertIsNone(gr.next_fix_builder(None, "a-build", ("a-build",), ("a-build",)))
+
+    def test_an_agent_only_agents_yaml_lists_is_never_picked(self):
+        agents = [_Agent("a-build", "claude-code", False), _Agent("j-judge", "kiro", False)]
+        self.assertIsNone(gr.next_fix_builder(agents, "a-build", ("a-build",), ("a-build",)))
+
+    def test_a_judge_with_no_known_build_is_never_picked_as_the_only_other(self):
+        agents = [_Agent("a-build", "claude-code", False), _Agent("j-judge", "kiro", False)]
+        self.assertIsNone(gr.next_fix_builder(agents, "a-build", ("a-build", "a-guide"), ("a-build",)))
+
+    def test_a_known_builder_of_another_platform_is_picked_over_an_unknown_one(self):
+        agents = [_Agent("a-build", "claude-code", False), _Agent("b-same", "claude-code", False),
+                  _Agent("c-other", "kiro", False)]
+        self.assertEqual(gr.next_fix_builder(agents, "a-build", ("a-build",), ("a-build", "c-other")), "c-other")
+
+    def test_an_avoided_judge_is_never_picked_even_when_known(self):
+        agents = [_Agent("a-build", "claude-code", False), _Agent("j-judge", "kiro", False)]
+        self.assertIsNone(gr.next_fix_builder(agents, "a-build", ("a-build", "j-judge"), ("a-build", "j-judge")))
+
+    def test_an_unreadable_source_rotates_nothing(self):
+        agents = [_Agent("a-build", "claude-code", False), _Agent("b-test", "kiro", False)]
+        self.assertIsNone(gr.next_fix_builder(agents, "a-build", ("a-build",), None))
+        self.assertIsNone(gr.next_fix_builder(agents, "a-build", (), None))
+
+    def test_no_known_builder_rotates_nothing(self):
+        agents = [_Agent("a-build", "claude-code", False), _Agent("b-test", "kiro", False)]
+        self.assertIsNone(gr.next_fix_builder(agents, "a-build", ("a-build",), ()))
+
+
+class Step4RotationTests(RunCmdCase):
+    """Step 4 (2026-12-15), repaired: the third try of a repeat goes to another known helper; the try keeps its
+    cap and budget. Known means an approved goal of the root names it as a builder."""
+
+    def setUp(self):
+        super().setUp()
+        # A fourth agent that holds no role of the goal: the rotation may not take the tester or the guide.
+        p = self.root / "agents.yaml"
+        p.write_text(p.read_text(encoding="utf-8")
+                     + "  - name: kiro-build2\n"
+                       "    platform: kiro\n"
+                       "    command: kiro-cli\n"
+                     f"    workdir: {self.work}\n"
+                       "    trust_tools: [read_file]\n", encoding="utf-8")
+    def make_known(self, builder, tester="kiro-test"):
+        """Approve one more single-task goal with `builder`, so the repair knows it as a builder."""
+        goal = self.planned(n=1)
+        gs.approve_plan(self.root, goal, builder=builder, tester=tester, guide="claude-guide", model="sonnet",
+                        effort="high", task_budget_uu=30, goal_budget_uu=50, per_day=500, when=self.when,
+                        now=self.clock())
+        return goal
+
+    def failed_task(self):
+        # The repair only rotates to a known builder, so an approved goal names kiro-build2 as its builder. After
+        # the failed task: the fake builders write their status part for G-0001 by default, so the failed goal
+        # keeps that number.
+        goal = super().failed_task()
+        self.make_known("kiro-build2")
+        return goal
+
+    def datas(self, goal):
+        return [e["data"] for e in self.events(goal) if e["kind"] == gf.FIX_TRY_KIND]
+
+    def run_try(self, goal, scripts, ran, **kw):
+        """One fix try with `scripts`, appending the agent the try started as builder (argv[5], as the spawn
+        seam reads it) or None when it started nothing. Each try replaces the child double, so the calls of one
+        try are read before the next try starts."""
+        out = self.fix(goal, scripts, **kw)
+        ran.append(self.children.calls[0][0][5] if self.children.calls else None)
+        return out
+
+    def blocked_try(self, goal, ran):
+        (self.root / "rules.yaml").write_text(RULES, encoding="utf-8")
+        return self.run_try(goal, [{"steps": [{"hook": DELETE, "exit_if_blocked": 2}], "spend": 1}], ran)
+
+    def test_the_third_blocked_try_runs_with_another_builder_and_still_reaches_the_cap(self):
+        goal = self.failed_task()
+        ran = []
+        outs = [self.blocked_try(goal, ran) for _ in range(gf.MAX_TRIES)]
+        self.assertEqual([o.state for o in outs[:-1]], ["failed"] * (gf.MAX_TRIES - 1))
+        self.assertEqual((outs[-1].state, outs[-1].reason), ("needs owner", gf.CAP_CAUSE))
+        self.assertEqual(ran, ["claude-build", "claude-build", "kiro-build2"])
+        self.assertEqual(self.tries(goal), [(1, "failed"), (2, "failed"), (3, "failed")])
+        self.assertEqual(self.datas(goal)[-1]["builder"], "kiro-build2")
+        self.assertNotIn("builder", self.datas(goal)[0])
+        self.assertNotIn("builder", self.datas(goal)[1])
+
+    def test_the_third_fix_scope_try_on_the_same_path_runs_with_another_builder(self):
+        goal = self.failed_task()
+        ran = []
+        for n in (1, 2):
+            # Fresh content each try: the scope check reads each try's own diff, so the repeat must touch the
+            # same out-of-scope path again.
+            files = {"umwayi/piece1.py": f"x = {10 + n}\n", "rules.yaml": f"rules: [{n}]\n"}
+            out = self.run_try(goal, [{"steps": fix_builder(n, files=files), "spend": 1},
+                                      {"steps": rs.tester_steps(), "spend": 1},
+                                      {"steps": rs.check_steps(), "spend": 1}], ran)
+            self.assertEqual(out.word, "fix_scope")
+        out = self.run_try(goal, [{"steps": fix_builder(3), "spend": 1},
+                                  {"steps": rs.tester_steps(), "spend": 1},
+                                  {"steps": rs.check_steps(), "spend": 1}], ran)
+        self.assertEqual(out.state, "in review")
+        self.assertEqual(ran, ["claude-build", "claude-build", "kiro-build2"])
+        self.assertEqual(self.datas(goal)[-1], {"try_n": 3, "result": "passed", "builder": "kiro-build2"})
+        self.assertEqual([d.get("path") for d in self.datas(goal)[:2]], ["rules.yaml"] * 2)
+
+    def test_three_check_failures_keep_the_same_builder(self):
+        goal = self.failed_task()
+        ran = []
+        for n in (1, 2, 3):
+            self.run_try(goal, [{"steps": fix_builder(n), "spend": 1},
+                               {"steps": rs.tester_steps(("fail",)), "spend": 1}], ran)
+        self.assertEqual(ran, ["claude-build"] * 3)
+        for data in self.datas(goal):
+            self.assertNotIn("builder", data)
+
+    def test_a_repeat_with_one_builder_keeps_the_same_builder(self):
+        goal = self.failed_task()
+        (self.root / "agents.yaml").write_text(
+            "agents:\n"
+            "  - name: claude-build\n"
+            "    platform: claude-code\n"
+            "    command: claude\n"
+            f"    workdir: {self.work}\n", encoding="utf-8")
+        ran = []
+        outs = [self.blocked_try(goal, ran) for _ in range(gf.MAX_TRIES)]
+        self.assertEqual((outs[-1].state, outs[-1].reason), ("needs owner", gf.CAP_CAUSE))
+        self.assertEqual(ran, ["claude-build"] * 3)
+        for data in self.datas(goal):
+            self.assertNotIn("builder", data)
+
+    def test_a_rotated_try_that_passes_names_its_builder(self):
+        goal = self.failed_task()
+        ran = []
+        for _ in range(2):
+            out = self.blocked_try(goal, ran)
+            self.assertEqual(out.word, "tool_blocked_by_rule")
+        out = self.run_try(goal, [{"steps": fix_builder(3), "spend": 1}, {"steps": rs.tester_steps(), "spend": 1},
+                                  {"steps": rs.check_steps(), "spend": 1}], ran)
+        self.assertEqual(out.state, "in review")
+        self.assertEqual(ran, ["claude-build", "claude-build", "kiro-build2"])
+        self.assertEqual(self.datas(goal)[-1], {"try_n": 3, "result": "passed", "builder": "kiro-build2"})
+
+    def test_a_judge_that_may_build_but_never_built_gets_no_try(self):
+        p = self.root / "agents.yaml"
+        p.write_text(p.read_text(encoding="utf-8")
+                     + "  - name: kiro-judge\n"
+                       "    platform: kiro\n"
+                       "    command: kiro-cli\n"
+                     f"    workdir: {self.work}\n"
+                       "    trust_tools: [read_file]\n", encoding="utf-8")
+        goal = self.failed_task()
+        ran = []
+        for _ in range(2):
+            out = self.blocked_try(goal, ran)
+            self.assertEqual(out.word, "tool_blocked_by_rule")
+        out = self.run_try(goal, [{"steps": fix_builder(3), "spend": 1}, {"steps": rs.tester_steps(), "spend": 1},
+                                  {"steps": rs.check_steps(), "spend": 1}], ran)
+        self.assertEqual(out.state, "in review")
+        self.assertNotIn("kiro-judge", ran)
+        self.assertEqual(ran, ["claude-build", "claude-build", "kiro-build2"])
+
+    def test_a_known_builder_that_judges_this_goal_gets_no_try(self):
+        goal = self.failed_task()
+        logbook.append(self.root, panel.role_entry(
+            self.when, goal, T1, "ab" * 16, panel.Roles("claude-build", ("kiro-build2", "kiro-test"), False)))
+        ran = []
+        for _ in range(2):
+            out = self.blocked_try(goal, ran)
+            self.assertEqual(out.word, "tool_blocked_by_rule")
+        out = self.run_try(goal, [{"steps": fix_builder(3), "spend": 1}, {"steps": rs.tester_steps(), "spend": 1},
+                                  {"steps": rs.check_steps(), "spend": 1}], ran)
+        self.assertEqual(ran, ["claude-build"] * 3)
+        for data in self.datas(goal):
+            self.assertNotIn("builder", data)
+
+    def test_an_unreadable_builder_source_keeps_the_goal_builder(self):
+        goal = self.failed_task()
+        ran = []
+        with mock.patch.object(gr, "_known_builder_names", return_value=None):
+            for _ in range(2):
+                out = self.blocked_try(goal, ran)
+                self.assertEqual(out.word, "tool_blocked_by_rule")
+            out = self.run_try(goal, [{"steps": fix_builder(3), "spend": 1},
+                                      {"steps": rs.tester_steps(), "spend": 1},
+                                      {"steps": rs.check_steps(), "spend": 1}], ran)
+        self.assertEqual(ran, ["claude-build"] * 3)
+        for data in self.datas(goal):
+            self.assertNotIn("builder", data)
+
+
+class Step4KnownBuilderTests(RunCmdCase):
+    """Step 4 repair (2026-12-15): the known builders are what approved goals name, and the judges come from the
+    logbook role entries of the goal."""
+
+    def test_approved_goals_name_their_builders(self):
+        goal = self.failed_task()
+        self.assertEqual(gr._known_builder_names(self.root), ["claude-build"])
+        other = self.planned(n=1)
+        gs.approve_plan(self.root, other, builder="kiro-test", tester="claude-build", guide="claude-guide",
+                        model="sonnet", effort="high", task_budget_uu=30, goal_budget_uu=50, per_day=500,
+                        when=self.when, now=self.clock())
+        self.assertEqual(gr._known_builder_names(self.root), ["claude-build", "kiro-test"])
+        self.assertIn(goal, gs.list_goals(self.root))
+
+    def test_a_task_turn_builder_is_known(self):
+        goal = self.planned(n=1)
+        gs.approve_plan(self.root, goal, builder="claude-build", tester="kiro-test", guide="claude-guide",
+                        model="sonnet", effort="high", task_budget_uu=30, goal_budget_uu=50, per_day=500,
+                        when=self.when, now=self.clock(),
+                        turns={T1: {"builder": "kiro-test", "tester": "claude-build", "model": "sonnet",
+                                    "effort": "high", "tester_model": "", "tester_effort": ""}})
+        self.assertEqual(gr._known_builder_names(self.root), ["claude-build", "kiro-test"])
+
+    def test_an_unapproved_goal_names_no_builder(self):
+        self.planned(n=1)
+        self.assertEqual(gr._known_builder_names(self.root), [])
+
+    def test_an_unreadable_source_gives_none(self):
+        self.failed_task()
+        with mock.patch.object(gs, "list_goals", side_effect=UmwayiError("locked")):
+            self.assertIsNone(gr._known_builder_names(self.root))
+
+    def test_judges_come_from_this_goals_role_entries(self):
+        goal = self.failed_task()
+        logbook.append(self.root, panel.role_entry(
+            self.when, goal, T1, "ab" * 16, panel.Roles("claude-build", ("kiro-test", "claude-guide"), False)))
+        self.assertEqual(gr._goal_judge_names(self.root, goal), {"kiro-test", "claude-guide"})
+
+    def test_another_goals_judges_are_not_this_goals(self):
+        goal = self.failed_task()
+        other = self.planned(n=1)
+        logbook.append(self.root, panel.role_entry(
+            self.when, other, T1, "ab" * 16, panel.Roles("claude-build", ("kiro-test", "claude-guide"), False)))
+        self.assertEqual(gr._goal_judge_names(self.root, goal), set())
+
+    def test_no_role_entry_means_no_judges(self):
+        goal = self.failed_task()
+        self.assertEqual(gr._goal_judge_names(self.root, goal), set())
+
+
+class Step4EventTests(unittest.TestCase):
+    """Step 4 (2026-12-15): the `fix_try` event may name the builder that ran the try, and nothing else new."""
+
+    def test_make_line_round_trips_the_builder_name(self):
+        data = {"try_n": 3, "result": "failed", "cause": "fix_scope", "path": "rules.yaml", "builder": "kiro-build2"}
+        events, skipped = goallog.read(line("fix_try", data))
+        self.assertEqual((skipped, len(events)), ([], 1))
+        self.assertEqual(events[0]["data"], data)
+        self.assertTrue(goallog.is_real(events[0]))
+
+    def test_make_line_still_rejects_a_bad_builder_name(self):
+        for builder in ("", "Not A Name!", "a/b", "x" * 33, "../up", 3, None):
+            with self.subTest(builder=builder), self.assertRaises(ValueError):
+                goallog.make_line(1, AT, "fix_try",
+                                  {"try_n": 3, "result": "failed", "cause": "fix_scope", "path": "rules.yaml",
+                                   "builder": builder})
+
+
 if __name__ == "__main__":
     unittest.main()

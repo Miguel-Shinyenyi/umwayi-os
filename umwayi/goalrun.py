@@ -60,7 +60,7 @@ from pathlib import Path
 
 from umwayi import agents, budget, fsutil, goalbudget, goaldocs, goalfix as gf, goalgit as gg, goallog, goalpacket as gp
 from umwayi import goalstate as gs, goalwatch as gw, goalwhy, goalworktree
-from umwayi import enforce, kill, logbook, rules, runlock, taskqueue, units, usagepause, watched
+from umwayi import enforce, kill, logbook, panel, rules, runlock, taskqueue, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 try:
@@ -3471,6 +3471,104 @@ def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", ru
     return head + "\n".join(lines) + "\n"
 
 
+# step 4 (muse try 5): the platforms whose agents may build a fix try. `agent run` starts all of them (a Muse run
+# is `muse exec`); a Muse agent without `writes: true` starts read only and can build nothing (`goal approve`
+# refuses it as builder), so it is left out.
+_FIX_BUILDER_PLATFORMS = ("claude-code", "kiro", "opencode")
+
+
+def _may_build_fix(agent) -> bool:
+    """True when the agent may build a fix try: a platform `agent run` starts, and for Muse one that writes."""
+    if getattr(agent, "platform", None) == "muse":
+        return getattr(agent, "writes", False) is True
+    return getattr(agent, "platform", None) in _FIX_BUILDER_PLATFORMS
+
+
+def _known_builder_names(root):
+    """The agents some approved goal of this root names as a builder: each approved goal's own builder and the
+    builder of each of its tasks (the turns of `deploy.panelstep.task_turns`, written at approval). In the order
+    first named, each once. None when that source cannot be read (then nothing rotates). No deploy import: the
+    panel's own project list (deploy/projects.py, held by the driver) is not readable here, so the approved goals
+    stand in for it. An agent agents.yaml lists that never built such a goal (a judge of the panel, a tester of
+    another goal) is no known builder."""
+    try:
+        goals = gs.list_goals(root)
+    except (UmwayiError, OSError, ValueError):
+        return None
+    names = []
+    for name in goals or ():
+        try:
+            g = gs.read_goal(root, name)
+        except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+            continue
+        if not isinstance(g, dict) or not g.get("approved"):
+            continue
+        builders = [g.get("builder")]
+        try:
+            tasks = gs.list_tasks(root, name)
+        except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+            tasks = []
+        for task in tasks or ():
+            try:
+                builders.append(gs.task_roles(g, gs.read_task(root, name, task)).get("builder"))
+            except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+                continue
+        for b in builders:
+            if isinstance(b, str) and b and b not in names:
+                names.append(b)
+    return names
+
+
+_ROLE_LINE = re.compile(r"Panel roles for goal (\S+) task (\S+): builder \S+; judges (\S+), (\S+);")
+
+
+def _goal_judge_names(root, goal):
+    """The judges the panel drew for the tasks of this goal, from its logbook role entries
+    (`umwayi.panel.role_entry`, source `umwayi panel`). A set, empty when there are none or the logbook cannot
+    be read. A judge that builds a fix try would later judge its own work on the pull request."""
+    try:
+        entries = logbook.read_checked(root)
+    except (UmwayiError, OSError, ValueError):
+        return set()
+    out = set()
+    for e in entries or ():
+        if getattr(e, "source", "") != panel.SOURCE:
+            continue
+        m = _ROLE_LINE.search(getattr(e, "added", "") or "")
+        if m and m.group(1) == goal:
+            out.update([m.group(3), m.group(4)])
+    return out
+
+
+def next_fix_builder(all_agents, last, avoid=(), known=None):
+    """The builder of the next fix try after `last`: the first known builder after it in the owner's order that
+    may build and is not avoided, of a different platform than `last` when there is one, else the first that may
+    build. `all_agents` are the agents of agents.yaml in file order; `avoid` holds the goal's tester, guide and
+    judges and the builders that already ran; `known` holds the known builders of the root (`_known_builder_names`).
+    Never picked only because agents.yaml lists it: None when `known` cannot be read (None) or names no other
+    builder. Then the goal's builder runs, as before. Pure: the panel turns its builders the same way
+    (deploy.panelstep.next_builders), from the project's own list."""
+    if not known:
+        return None
+    fame = set(known)
+    ordered = [a for a in all_agents or ()
+               if _may_build_fix(a) and isinstance(getattr(a, "name", None), str) and a.name in fame]
+    names = [a.name for a in ordered]
+    by_name = {a.name: a for a in ordered}
+    if not names:
+        return None
+    left_out = set(avoid or ())
+    start = (names.index(last) + 1) % len(names) if last in names else 0
+    turn = [n for n in names[start:] + names[:start] if n not in left_out]
+    if not turn:
+        return None
+    last_platform = by_name[last].platform if last in by_name else None
+    for n in turn:
+        if last_platform is not None and by_name[n].platform != last_platform:
+            return n
+    return turn[0]
+
+
 class _FixRun(_Run):
     """One fix try of one task (G-0047). Refusals before the start move change no state."""
 
@@ -3513,6 +3611,65 @@ class _FixRun(_Run):
         self.drop_made_tree()
         state, _reason = gp.reason_for(cause)
         raise _Done(Outcome(3 if state == "needs owner" else 2, self.t["state"], self.t["reason"], cause))
+
+    def agent_of(self, role):
+        if role == "builder":
+            other = self.rotated_builder()
+            if other is not None:
+                return other
+        return super().agent_of(role)
+
+    def read_fix_events(self):
+        """The task's fix try events read fresh, [] when the log cannot be read: then nothing rotates."""
+        path = gs.events_path(self.root, self.goal, self.task)
+        try:
+            if os.path.islink(path) or not os.path.lexists(path):
+                return []
+            return goallog.read(fsutil.read_regular(path, goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
+        except OSError:
+            return []
+
+    def rotated_builder(self):
+        """The builder of this fix try when it goes to another helper, else None. The last two failed tries share a
+        repeatable cause and detail (goalfix.repeat_cause) and some other known builder may build: the next one in
+        the owner's order, of another platform when there is one. A known builder is an agent some approved goal of
+        this root names as a builder (`_known_builder_names`); never one only agents.yaml lists. The try keeps its
+        number, its cap and its budget; only the helper changes. None with no repeat, with an unreadable source, or
+        with no other known builder: the goal's builder runs, as before. Read once per try: the events do not
+        change under it."""
+        if "_rotated_builder" not in self.__dict__:
+            self.__dict__["_rotated_builder"] = self._pick_rotated_builder()
+        return self.__dict__["_rotated_builder"]
+
+    def _pick_rotated_builder(self):
+        events = self.read_fix_events()
+        if gf.repeat_cause(events) is None:
+            return None
+        try:
+            all_agents = agents.load(self.root)
+        except UmwayiError:
+            return None
+        seen = []
+        for e in events:
+            if isinstance(e, dict) and e.get("kind") == gf.FIX_TRY_KIND and isinstance(e.get("data"), dict):
+                b = e["data"].get("builder")
+                if isinstance(b, str) and b not in seen:
+                    seen.append(b)
+        known = _known_builder_names(self.root)
+        if not known:
+            return None
+        goal_builder = self.g.get("builder")
+        last = seen[-1] if seen else goal_builder
+        avoid = (set(seen) | {self.g.get(k) for k in ("builder", "tester", "guide")}
+                 | _goal_judge_names(self.root, self.goal))
+        return next_fix_builder(all_agents, last, avoid, known)
+
+    def stamp_builder(self, data):
+        """Name the builder that ran this try in its `fix_try` event when it is not the goal's own, so a reader sees
+        the change of helper (muse try 5, step 4). A try with the goal's builder holds no such key, as before."""
+        if self.agent_of("builder") != self.g.get("builder"):
+            data["builder"] = self.agent_of("builder")
+        return data
 
     def cut(self):
         """G-0114: the time limit passed. No `fix_try` event, so no try is counted. A started task goes back to
@@ -3609,7 +3766,7 @@ class _FixRun(_Run):
                 data["path"] = scope_path
             if own == BLOCKED_CAUSE and b is not None:
                 data["blocked"] = dict(b)
-            self.record_event(gf.FIX_TRY_KIND, data)
+            self.record_event(gf.FIX_TRY_KIND, self.stamp_builder(data))
             if self.try_n >= gf.MAX_TRIES:
                 cap = True
                 new, reason = gp.reason_for(gf.CAP_CAUSE)
@@ -3633,7 +3790,7 @@ class _FixRun(_Run):
             data = {"try_n": self.try_n, "result": "failed", "cause": BLOCKED_CAUSE}
             if b is not None:
                 data["blocked"] = dict(b)
-            self.record_event(gf.FIX_TRY_KIND, data)
+            self.record_event(gf.FIX_TRY_KIND, self.stamp_builder(data))
             if self.try_n >= gf.MAX_TRIES:
                 cap = True
                 new, reason = gp.reason_for(gf.CAP_CAUSE)
@@ -3881,7 +4038,7 @@ class _FixRun(_Run):
         self.record_provenance()
         # the event comes before the move, as for a failed try: the state change writes its own event to the same log
         self.try_done = True
-        self.record_event(gf.FIX_TRY_KIND, {"try_n": self.try_n, "result": "passed"})
+        self.record_event(gf.FIX_TRY_KIND, self.stamp_builder({"try_n": self.try_n, "result": "passed"}))
         self.move("in review", "checked", branch=self.branch, tip=self.tip, facts=facts, not_done="nodiff")
         self.release_worktree()
         return Outcome(0, "in review", "checked", "in_review")
@@ -4020,7 +4177,7 @@ class _MergeRun(_FixRun):
             if word not in ("pushed", "unrecorded"):
                 self.finish("check_failed")
             self.try_done = True
-            self.record_event(gf.FIX_TRY_KIND, {"try_n": self.try_n, "result": "passed"})
+            self.record_event(gf.FIX_TRY_KIND, self.stamp_builder({"try_n": self.try_n, "result": "passed"}))
             self.move("in review", "checked", branch=self.branch, tip=self.reviewed, not_done="nodiff",
                       facts=[("spent", {"a": str(self.spent_total()), "b": str(self.fix_budget)})])
             return Outcome(0, "in review", "checked", word)

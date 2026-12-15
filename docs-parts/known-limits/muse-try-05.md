@@ -2,7 +2,7 @@ section: Goal loop
 title: What the own cause of a failed fix try does not cover
 number: 445
 
-- The next try is not told why the last one failed. The cause is only recorded and printed. The prompt of the next fix try is unchanged (steps 2 to 4 of this try are not built).
+- The next try is not told why the last one failed. The cause is only recorded and printed. The prompt of the next fix try is unchanged (steps 2 and 3 of this try are not built; step 4 is below).
 - Only the first out-of-scope path is recorded. A diff that breaks the fix scope in several places names one path.
 - The own cause of a try that never started is not recorded. A refusal before the start writes no `fix_try` event, as before.
 - Old event logs have `fix_try` events with no cause. For those the cap message prints `fix_cap`, as before.
@@ -90,3 +90,13 @@ Step 10, the repair (2026-12-15): what the single line repair for two waiting ta
 - The merge wait pass still names each queued task. It names the holder fix try, the owner, a busy lock, or the publish backlog once per task and state.
 - A pass that cannot read its records still says only that the view cannot be read. The naming adds nothing there.
 - No real helper ran for this repair. The fakes stood in for the wait.
+
+Step 4 (2026-12-15): what the other helper for a repeat does not cover
+
+- Only a repeat of the same cause and detail rotates, and only `fix_scope` on the same path or `tool_blocked_by_rule` with the same fixed words. Two `check_failed` tries keep the same builder for the third try, as before.
+- The rotated builder is never the task's tester, guide or judge. When no other known builder may build, the goal's builder runs the third try, as before.
+- What may build is read statically: a platform `agent run` starts, and for Muse Code one that writes. The normal start steps still gate the other builder; one that cannot be gated ends the try as before.
+- The builder's name is recorded only on a try that ran with another helper. Tries with the goal's builder hold no such key, as before, and old logs without it still count.
+- The rotated try gets the same prompt as the goal's builder would. Step 2, which tells the next try why the last one failed, is on another branch.
+- Only a known builder runs a rotated try. Known means an approved goal of the root names it as a builder (its own or a task turn). An agent only agents.yaml lists, such as a judge of the panel or a tester of another goal, never builds a fix try; a judge that built one would later judge its own work. With an unreadable source nothing rotates. The judges come from the logbook role entries of the goal.
+- No real helper ran. Fake child doubles stood in for the builders.
