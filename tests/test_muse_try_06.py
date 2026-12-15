@@ -72,6 +72,7 @@ from deploy import driver, panelstep, rootstate, shadow
 from tests.test_panel import NAMES, SEED, fake_platforms
 
 
+import shutil  # noqa: E402
 from umwayi import goalgit as gg  # noqa: E402
 
 
