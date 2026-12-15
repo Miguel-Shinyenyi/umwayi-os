@@ -5215,7 +5215,8 @@ def run_plan(env, goal):
     """The planning run of `goal start` (W9.R5.1): the guide is started once in the plan worktree with the planning
     prompt. On success the plan is recorded as a proposal (plan.json, the entry, the approval request, one queue row)
     and the Outcome has exit 0; a refused plan is exit 2 with its word and the goal stays in `plan` with no packets
-    (no retry) and its worktree is removed unless the guide changed it (W55a); a rule, the kill switch, the run lock
+    (a plan over the context size limit, and a plan with a hard fault, are first sent back to the guide once, in the same run;
+    no other retry) and its worktree is removed unless the guide changed it (W55a); a rule, the kill switch, the run lock
     or a worktree problem is exit 3 and changes nothing. A recorded plan's worktree is removed at once (Q-0157).
 
     G-0120: the caller holds the plan lock and not the goal lock; the run takes the goal lock for each record write."""
