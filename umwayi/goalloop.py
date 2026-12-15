@@ -44,7 +44,9 @@ The loop repeats passes until it is stopped. Each pass does these steps, in this
      the pass that finds every task merged, before the loop ends. The loop never approves the plan (`_keep_ready`).
    (Muse try 6, step 3, Q-0554) when a pass ends with no task started and no pull request open, the plan lane starts
    goals from the next open queue task rows until three plans or runnable goals exist (`_fill_ready`), only rows of
-   the module the root's `main-goal.md` names when it names one, within the plan budget that exists.
+   the module the root's `main-goal.md` names when it names one, within the plan budget that exists. The repair
+   (2026-12-15): a plan the panel sent to the owner no longer counts as kept and no longer stops the planning; the
+   lane still holds while a plan waits for the panel, and plans nothing new once five plans wait for the owner.
 
 (G-0135) A pass that is about to wait first updates `main` again (`goalsync.take_main_idle`: nothing while a helper, a
 publish or a repair is going). When `main` moved, here or before an earlier start of this loop, the loop says one line and
@@ -97,7 +99,7 @@ import sys
 import threading
 import time
 
-from umwayi import budget, fsutil, goal as gl, goalci, goalcombine, goalconflict, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs
+from umwayi import budget, fsutil, goal as gl, goalci, goalcombine, goalconflict, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, logbook
 from umwayi import goalbranch, goalsync, guidance, kill, rules, taskqueue, trouble, units
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
@@ -128,6 +130,7 @@ def _drain_signal():
 MIN_QUEUED = 2  # G-0134: with fewer approved tasks waiting to be built, the loop asks for one plan
 MAX_READY_PLANS = 3  # muse try 6, step 3 (Q-0554): the plan lane keeps this many plans, or goals with a runnable task
 READY_PLANS_ENV = "UMWAYI_MAX_READY_PLANS"  # a whole number of 1 or more changes the count above; anything else keeps it
+MAX_OWNER_PLANS = 5  # the step 3 repair (2026-12-15): at most this many plans that wait for the owner may exist; at that number the lane plans nothing new
 MAX_COVERED = 3  # planning runs in one loop run when the guide keeps finding its queue task already done
 _NO_ROW = "queue.md has no open task row"  # how `goal next` starts its refusal when there is nothing to plan
 MAX_WAITING = 1  # G-0132: the most finished, unpublished tasks of one goal beside which a new task of it still starts
@@ -1463,25 +1466,95 @@ def _after(ctx, o, every_goal=None):
     return NO, f"No: a task ended as {o.state or 'failed'} ({o.word or 'unknown'}). The goal loop ends."
 
 
-def _plan_waits(ctx):
-    """True when a goal has a plan that the owner has not answered."""
-    for goal in gs.list_goals(ctx.root):
-        g = gs.read_goal(ctx.root, goal)
+def _waiting_plan_goals(ctx):
+    """The goals with a plan the owner has not answered: a plan is recorded, no answer yet, not approved, not
+    stopped. Reads only; a goal whose record cannot be read is left out."""
+    try:
+        names = gs.list_goals(ctx.root)
+    except UmwayiError:
+        return []
+    found = []
+    for name in names:
+        try:
+            g = gs.read_goal(ctx.root, name)
+        except UmwayiError:
+            continue
         if g["plan"] is not None and g["plan"]["answer"] is None and not g["approved"] and not g["stopped"]:
+            found.append(name)
+    return found
+
+
+# A plan vote entry ends "; result owner (why)" since step 12 of try 6, and "; result owner" before it. Both are read:
+# the plan of G-0241 was sent to the owner by the older form and held the lane on 2026-12-15.
+_OWNER_RESULT = re.compile(r"; result (owner|approve)( \(|$)")
+
+
+def _plan_owner_sent(entries, goal):
+    """True when these logbook entries say the panel sent the plan of `goal` to the owner: a vote on the plan of
+    this goal with result `owner` or `approve` (step 12 of this try records the reason word with the result, so a
+    plan the panel has not judged yet has neither), or a retried-approval wait note for it. Reads only."""
+    vote = f"Panel vote on the plan of goal {goal}:"
+    wait = f"Panel plan wait for goal {goal} ("
+    for e in entries:
+        if e.added.startswith(vote) and _OWNER_RESULT.search(e.added):
+            return True
+        if e.added.startswith(wait):
             return True
     return False
 
 
+def _split_waiting(ctx):
+    """(goals whose plan still waits for the panel, goals whose plan waits for the owner). A plan the panel sent
+    to the owner waits on a person instead: it neither counts as the kept plan nor stops a new planning run. A
+    logbook that cannot be read keeps every waiting plan on the panel side, as today. Reads only."""
+    waiting = _waiting_plan_goals(ctx)
+    if not waiting:
+        return [], []
+    try:
+        entries = logbook.read_checked(ctx.root)
+    except (UmwayiError, OSError):
+        return waiting, []
+    owner = [g for g in waiting if _plan_owner_sent(entries, g)]
+    return [g for g in waiting if g not in owner], owner
+
+
+def _owner_waiting_goals(ctx):
+    """The waiting-plan goals whose plan the panel sent to the owner. At most MAX_OWNER_PLANS of them may exist:
+    at that number the lane plans nothing new. Reads only."""
+    return _split_waiting(ctx)[1]
+
+
+def _owner_waiting_count(ctx):
+    """How many plans wait for the owner. Reads only."""
+    return len(_owner_waiting_goals(ctx))
+
+
+def _plan_waits(ctx):
+    """True when a goal has a plan that still waits for the panel. A plan the panel sent to the owner waits on a
+    person instead and does not hold the lane."""
+    return _waiting_plan_count(ctx) > 0
+
+
 def _queued_count(ctx):
-    """The approved tasks that wait to be built. A goal with a failed or stopped task builds nothing, so it counts none."""
+    """The approved tasks that wait to be built and may start. Each queued task of an approved goal that is not
+    stopped counts, except one that waits behind a task of its own goal that the owner stopped or that needs the
+    owner (`gr.start_past`, the halting rule of step 2; a task whose turn comes behind queued or running siblings
+    still counts). A goal over budget builds nothing and counts none, as before."""
     n = 0
     for goal in gs.list_goals(ctx.root):
         kept = _tasks_of_open_goal(ctx, goal)
-        if kept is None or any(t["state"] in ("failed", "stopped", "needs owner") for t in kept):
+        if kept is None:
             continue
         if _over_budget(ctx, goal) is not None:
             continue  # scan 2 (Q-0368): its next task cannot start, so the goal builds nothing and counts none
-        n += sum(1 for t in kept if t["state"] == "queued")
+        for t in kept:
+            if t["state"] != "queued":
+                continue
+            ok, info = gr.start_past(ctx.root, goal, t["id"])
+            if ok:
+                n += 1
+            elif info[0] == "order" and info[2] in ("queued", "running"):
+                n += 1  # its turn comes after its siblings: still work in hand
     return n
 
 
@@ -1518,27 +1591,17 @@ def _max_ready_plans(environ=None):
 
 
 def _waiting_plan_count(ctx):
-    """Muse try 6, step 3 (Q-0554): how many goals hold a plan the owner has not answered. Reads only."""
-    try:
-        names = gs.list_goals(ctx.root)
-    except UmwayiError:
-        return 0
-    n = 0
-    for name in names:
-        try:
-            g = gs.read_goal(ctx.root, name)
-        except UmwayiError:
-            continue
-        if g["plan"] is not None and g["plan"]["answer"] is None and not g["approved"] and not g["stopped"]:
-            n += 1
-    return n
+    """Muse try 6, step 3 (Q-0554), repair (2026-12-15): how many goals hold a plan that still waits for the panel.
+    A plan the panel sent to the owner waits on a person instead: it counts in `_owner_waiting_count` and neither
+    counts here nor holds the lane. Reads only."""
+    return len(_split_waiting(ctx)[0])
 
 
 def _runnable_goal_count(ctx):
     """Muse try 6, step 3 (Q-0554): how many approved goals that are not stopped hold a queued task that may start:
     none of their tasks waits for the owner (that holds the whole goal), and the next queued task is free and within
-    budget. A failed or stopped sibling does not disqualify the goal: step 2 lets a later task start past it. Reads
-    only."""
+    budget. A failed or stopped sibling does not disqualify the goal: step 2 lets a later task start past it, and the
+    repair (2026-12-15) counts the goal only when that start-past holds. Reads only."""
     try:
         names = gs.list_goals(ctx.root)
     except UmwayiError:
@@ -1560,6 +1623,8 @@ def _runnable_goal_count(ctx):
             task = gr.next_queued(ctx.root, name)
             if task is None or not gs.task_free(ctx.root, name, task):
                 continue
+            if not gr.start_past(ctx.root, name, task)[0]:
+                continue  # the step 3 repair: behind the owner, or behind a stop it shares files with, it cannot start yet
         except UmwayiError:
             continue
         n += 1
@@ -1567,7 +1632,9 @@ def _runnable_goal_count(ctx):
 
 
 def _ready_total(ctx):
-    """Muse try 6, step 3 (Q-0554): the plans that wait for approval plus the goals with a runnable task."""
+    """Muse try 6, step 3 (Q-0554), repair (2026-12-15): the plans that still wait for the panel plus the goals with
+    a runnable task. Plans that wait for the owner are bounded on their own (`MAX_OWNER_PLANS`) and count nothing
+    here."""
     return _waiting_plan_count(ctx) + _runnable_goal_count(ctx)
 
 
@@ -1648,6 +1715,8 @@ def _wants_plan(ctx, goal):
     """The goal record to plan with, or None when no planning run may start now."""
     if _halt(ctx, goal):
         return None
+    if _owner_waiting_count(ctx) >= MAX_OWNER_PLANS:
+        return None  # the step 3 repair: too many plans wait for the owner; `_keep_ready` says so in one line
     quiet = dataclasses.replace(ctx, out=lambda line: None)  # the pass says its own lines about halted goals
     end, halted = _end_all(quiet, _State()) if goal == ALL else (_end(ctx, goal), set())
     # Q-0322 (the third run with lanes, 2026-12-13): one goal with a stopped task was the only approved goal left, so
@@ -1693,8 +1762,11 @@ def _refused_to_retry(ctx):
 def _wants_extra_plan(ctx, goal):
     """Muse try 6, step 3 (Q-0554): the goal record to plan one more goal with, or None. The same halt, end, owner
     gate and run-lock checks as `_wants_plan`, but a waiting plan or queued tasks never stop it: the fill counts
-    them instead (`_ready_total`) and stops when enough plans or runnable goals exist. Reads only."""
+    them instead (`_ready_total`) and stops when enough plans or runnable goals exist. At most MAX_OWNER_PLANS plans
+    that wait for the owner may exist: at that number nothing is planned. Reads only."""
     if _halt(ctx, goal):
+        return None
+    if _owner_waiting_count(ctx) >= MAX_OWNER_PLANS:
         return None
     quiet = dataclasses.replace(ctx, out=lambda line: None)  # the pass says its own lines about halted goals
     end, halted = _end_all(quiet, _State()) if goal == ALL else (_end(ctx, goal), set())
@@ -1744,9 +1816,11 @@ def _plan_once(ctx, goal, g, st):
         said, warned = [], []
         held = dataclasses.replace(ctx, now=ctx.env().now(), out=said.append, err=warned.append)
         again = _refused_to_retry(ctx)
+        row = None
         if again is None:
             try:
-                if _peek_row(ctx) is None:
+                row = _peek_row(ctx)
+                if row is None:
                     return "nothing"  # no row left to plan from: no `goal next` call goes out for it
             except UmwayiError:
                 pass  # not merely no row (records unreadable): the real call below says it, exactly as before
@@ -1780,6 +1854,8 @@ def _plan_once(ctx, goal, g, st):
         ctx.warn(*warned)
         what = f"the plan of goal {new[-1]}" if new else "a new plan"
         ctx.say(f"Loop: {what} waits for your approval. The loop does not approve it.")
+        if row is not None and new:
+            ctx.say(f"Loop: goal {new[-1]} was planned from queue row {row.id} ({row.title}).")
         st.plan_misses = 0
         return "made"
     return "nothing"
@@ -1790,10 +1866,17 @@ def _keep_ready(ctx, goal, st):
     held until it ends: a plan shows them all, a refusal shows one line only. No open task row says nothing.
 
     What the attempt did: `made` (a plan now waits), `nothing` (no plan was wanted, or no row was left), `failed`
-    (the planning run failed) or `skipped` (this lane, or the wait between attempts, plans nothing now). Muse try 6,
-    step 3 (Q-0554) starts more goals after it (`_fill_ready`)."""
+    (the planning run failed), `capped` (at most MAX_OWNER_PLANS plans that wait for the owner exist, so nothing is
+    planned and one line says so) or `skipped` (this lane, or the wait between attempts, plans nothing now). Muse
+    try 6, step 3 (Q-0554) starts more goals after it (`_fill_ready`)."""
     if lane() == BUILD_LANE:  # a build lane never plans: the plan lane of its project does
         return "skipped"
+    owner = _owner_waiting_goals(ctx)
+    if len(owner) >= MAX_OWNER_PLANS:  # the step 3 repair: plans without end while nobody answers help nobody
+        first = sorted(owner)[0]
+        st.note(ctx, f"Loop: {len(owner)} plans wait for the owner (at most {MAX_OWNER_PLANS} may wait), so nothing "
+                     f"is planned. Show one with: umwayi goal show {first} (then umwayi goal approve {first} ...).")
+        return "capped"
     if st.planned:
         # Scan 11 (Q-0377): it was once in a loop run, so a busy plan lock or one refusal ended planning until the loop
         # was started again. The need is looked at again (level triggered, as a reconcile loop), after a wait that
@@ -1815,8 +1898,9 @@ def _keep_ready(ctx, goal, st):
 def _fill_ready(ctx, goal, st, prior):
     """Muse try 6, step 3 (Q-0554): after the single kept plan, start goals from the next open queue task rows until
     MAX_READY_PLANS plans or goals with a runnable task exist. Only right after `_keep_ready` made a fresh plan
-    (`prior` is `made`, never `nothing`, `failed` or `skipped`): while a plan waits, or anything else stops the keep,
-    the keep's own gates stay authoritative and no second guess plans. Only when no pull request is open, and when no
+    (`prior` is `made`, never `nothing`, `failed`, `capped` or `skipped`): while a plan waits for the panel, or
+    anything else stops the keep, the keep's own gates stay authoritative and no second guess plans. A plan that
+    waits for the owner neither counts here nor stops the fill. Only when no pull request is open, and when no
     planning failure is outstanding (`plan_misses`, so a failing guide is not run every pass). Each extra plan spends
     the recorded plan budget through the same `goal next` as the first: no budget number changes, and only rows of
     the module the root's `main-goal.md` names when it names one."""
@@ -1973,15 +2057,33 @@ def _held_back(ctx, st, every=False):
     return goal
 
 
+def _lane_line(ctx, prior):
+    """One line that says what the plan lane did in this pass and why: how many plans wait for the owner, how many
+    are ready of at most MAX_READY_PLANS (and of which module, when one is named), and what came of the planning.
+    Which row a made plan came from is said where it was made (`_plan_once`). Reads only."""
+    owner = _owner_waiting_count(ctx)
+    ready, most = _ready_total(ctx), _max_ready_plans()
+    module = gl._main_module(ctx.root)
+    where = f" of module {module}" if module else ""
+    did = {"made": "a plan was made", "nothing": "nothing was planned",
+           "failed": "the planning run failed", "skipped": "planning waits"}.get(prior, "nothing was planned")
+    plans = "plan waits" if owner == 1 else "plans wait"
+    return (f"Loop: plan lane: {owner} {plans} for the owner, {ready} of at most {most} ready{where}; {did}.")
+
+
 def _plan_pass(ctx, goal, st):
     """One pass of the plan lane: it keeps a plan ready and does nothing else. It starts no task, publishes nothing,
     repairs nothing and records no merge: those are the build lane's. It asks for a plan in every pass in which the
-    queue is low and no plan waits (`_wants_plan`), also while a task is being built, then waits."""
+    queue is low and no plan waits for the panel (`_wants_plan`, also while a task is being built), then waits. A
+    plan that waits for the owner neither counts nor stops the planning."""
     st.note(ctx, "Loop: this is the plan lane. It keeps a plan ready and builds nothing.")
     st.planned = False  # each pass may plan: `_wants_plan` says no while a plan waits or enough tasks are queued
     try:
         # Muse try 6, step 3 (Q-0554): then more, until enough plans or runnable goals exist.
-        _fill_ready(ctx, goal, st, _keep_ready(ctx, goal, st))
+        prior = _keep_ready(ctx, goal, st)
+        _fill_ready(ctx, goal, st, prior)
+        if prior != "capped":  # the cap says its own line; every other pass says what the lane did and why
+            st.note(ctx, _lane_line(ctx, prior))
     except gs.GoalLockBusy:
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
     st.idle = True
