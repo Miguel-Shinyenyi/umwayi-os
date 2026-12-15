@@ -3475,6 +3475,9 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
     # Notes for the model that takes over (the owner, 2026-12-12). In a task's worktree the working model is asked to keep
     # its own notes; when a model is stopped, umwayi writes what the folder holds and hands it, with those notes, to the next.
     today, lines, note = str(clock())[:10], [], ""
+    if modelturn.all_used_up(root, agent, today):
+        return Result(2, [f"Agent {agent.name}: every model is used up for today "
+                          f"({modelturn.ALL_USED_UP}). A new run is refused before it starts until tomorrow."])
     ask = modelturn.NOTES_ASK if workdir is not None else ""
     if ask:
         modelturn._exclude_notes(agent.workdir)

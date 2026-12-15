@@ -163,6 +163,59 @@ class TheFileAndTheTurnTests(RunCase):
         self.assertEqual(sorted(self.used_up()["o"]), [A, B])
         self.assertEqual(len(self.prompts()), 2)
 
+    def test_a_run_is_refused_before_it_starts_when_every_model_is_used_up_today(self):
+        import datetime
+        self.models(B)
+        [agent] = agents.load(self.root)
+        today = datetime.date.today().isoformat()
+        (self.root / kill.STATE_DIR).mkdir(exist_ok=True)
+        self.assertTrue(modelturn.mark_used_up(self.root, agent, A, today))
+        self.assertTrue(modelturn.mark_used_up(self.root, agent, B, today))
+        before = [e for e in self.entries() if e.source == "umwayi budget" and "Reserved run" in e.added]
+        r = self.run_run("Vote.", acp_spec={"turns": [[{"chunk": "never"}]]})
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.prompts(), [])
+        after = [e for e in self.entries() if e.source == "umwayi budget" and "Reserved run" in e.added]
+        self.assertEqual(after, before)
+        self.assertNotIn("100 UU", "\n".join(e.added for e in after[len(before):]))
+        lines = [ln for ln in (r.stdout + r.stderr).splitlines() if "o" in ln and modelturn.ALL_USED_UP in ln]
+        self.assertTrue(lines, r.stdout + r.stderr)
+        self.assertNotIn(" ", modelturn.ALL_USED_UP)
+
+    def test_a_run_on_the_next_day_is_not_refused_and_uses_the_first_model(self):
+        import datetime
+        self.models(B)
+        [agent] = agents.load(self.root)
+        yesterday = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+        (self.root / kill.STATE_DIR).mkdir(exist_ok=True)
+        self.assertTrue(modelturn.mark_used_up(self.root, agent, A, yesterday))
+        self.assertTrue(modelturn.mark_used_up(self.root, agent, B, yesterday))
+        self.assertFalse(modelturn.all_used_up(self.root, agent, datetime.date.today().isoformat()))
+        r = self.run_run("Vote.", acp_spec={"turns": [[{"chunk": "next day"}]]})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.prompts()), 1)
+        self.assertEqual(json.loads(self.start_record()["config_content"])["model"], A)
+
+    def test_a_run_is_not_refused_when_the_file_is_unreadable_or_one_model_is_free(self):
+        import datetime
+        self.models(B)
+        [agent] = agents.load(self.root)
+        today = datetime.date.today().isoformat()
+        (self.root / kill.STATE_DIR).mkdir(exist_ok=True)
+        self.assertTrue(modelturn.mark_used_up(self.root, agent, A, today))
+        r = self.run_run("Vote.", acp_spec={"turns": [[{"chunk": "second"}]]})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.prompts()), 1)
+        self.assertNotIn(modelturn.ALL_USED_UP, r.stdout + r.stderr)
+        self.setUp()
+        self.models(B)
+        (self.root / kill.STATE_DIR).mkdir(exist_ok=True)
+        (self.root / kill.STATE_DIR / modelturn.MODELS_USED_UP).write_text("not json", encoding="utf-8")
+        r = self.run_run("Vote.", acp_spec={"turns": [[{"chunk": "readable"}]]})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.prompts()), 1)
+        self.assertNotIn(modelturn.ALL_USED_UP, r.stdout + r.stderr)
+
     def test_an_agent_with_no_further_models_fails_as_before_and_names_the_limit(self):
         self.write_agent(model=A)
         r = self.run_run("Vote.", acp_spec={"limit_models": [A]})

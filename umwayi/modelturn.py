@@ -29,6 +29,21 @@ def _used_up(root) -> dict:
         return {}
 
 
+ALL_USED_UP = "all_used_up"
+
+
+def all_used_up(root, agent, today: str) -> bool:
+    """True when every model of the agent is marked used up for today. False when the file is missing,
+    unreadable, or any model is not marked for today. Reads only, never raises."""
+    try:
+        marked = _used_up(root).get(agent.name)
+        if not isinstance(marked, dict):
+            return False
+        return all(marked.get(m) == today for m in (agent.model, *agent.models))
+    except Exception:  # noqa: BLE001  unreadable state never refuses a run
+        return False
+
+
 def model_now(root, agent, today: str) -> str | None:
     """The model an OpenCode agent uses now: the first of `model` and `models` that did not say today that its usage
     limit is reached. When every one said so, the first again (a limit may have been lifted since)."""
