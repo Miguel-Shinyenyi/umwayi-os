@@ -331,6 +331,7 @@ def build_parser() -> argparse.ArgumentParser:
     tr = sub.add_parser("tree", help="the goal tree of the project (muse try 7, step 3): the tree of goals of the current module; code only, no helper")
     trsub = tr.add_subparsers(dest="tree_command", parser_class=_Parser)
     trsub.add_parser("show", help="print the tree of .umwayi/goal-tree.json, indented, one line per node (changes nothing)")
+    trsub.add_parser("status", help="print the tree with states and claimed areas, then the leaf counts (changes nothing)")
     trsub.add_parser("vet", help="vet every draft or back leaf against the code map of the root, one line per leaf (changes nothing)")
     tkp = trsub.add_parser("keep", help="print the keep, add and frozen counts and the prompt lines of one leaf (changes nothing)")
     tkp.add_argument("node_id", help="the leaf id, for example 1.1")
@@ -909,6 +910,8 @@ def _cmd_tree(args, out) -> int:
             return _cmd_tree_keep(args, out)
         if getattr(args, "tree_command", None) == "order":
             return _cmd_tree_order(args, out)
+        if getattr(args, "tree_command", None) == "status":
+            return _cmd_tree_status(args, out)
         record = _goaltree.read(Path(args.root))
         if record is None:
             out.write("No tree yet.\n")
@@ -1049,6 +1052,36 @@ def _cmd_tree_order(args, out) -> int:
     except (Exception, KeyboardInterrupt) as e:
         try:
             sys.stderr.write("umwayi: tree order: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_tree_status(args, out) -> int:
+    """Muse try 7, step 19: `umwayi tree status`. Reads the tree and builds the map of the root, prints the
+    view lines with states and claimed areas, then the one status line. Reads only; changes no state."""
+    from umwayi import codemap as _codemap
+    from umwayi import goaltree as _goaltree
+    from umwayi import goalview as _goalview
+    try:
+        record = _goaltree.read(Path(args.root))
+        if record is None:
+            out.write("No tree yet.\n")
+            return 0
+        code_map = _codemap.build(Path(args.root))
+        out.write("\n".join(_goalview.view_lines(record, code_map)) + "\n")
+        out.write(_goalview.status_line(record) + "\n")
+        return 0
+    except (_goaltree.TreeError, _codemap.CodemapError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return 2
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: tree status: stopped by an unexpected error "
                              f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
         except Exception:
             pass

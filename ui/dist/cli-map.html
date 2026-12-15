@@ -80,6 +80,7 @@
       <li data-path="tree"><details><summary class="row"><span class="name">tree</span><span class="what">the goal tree of the project (muse try 7, step 3): the tree of goals of the current module</span></summary>
         <ul>
           <li data-path="tree show"><span class="row"><span class="name">show</span><span class="what">print the tree of .umwayi/goal-tree.json, indented, one line per node (changes nothing)</span></span></li>
+          <li data-path="tree status"><span class="row"><span class="name">status</span><span class="what">print the tree with states and claimed areas, then the leaf counts (changes nothing)</span></span></li>
           <li data-path="tree vet"><span class="row"><span class="name">vet</span><span class="what">vet every draft or back leaf against the code map of the root, one line per leaf (changes nothing)</span></span></li>
           <li data-path="tree keep"><span class="row"><span class="name">keep</span><span class="what">print the keep, add and frozen counts and the prompt lines of one leaf (changes nothing)</span></span></li>
           <li data-path="tree order"><span class="row"><span class="name">order</span><span class="what">order the draft, vetted and back leaves by claims and depends lines: waves, pairs and blocked leaves (changes nothing)</span></span></li>
@@ -251,7 +252,7 @@
     </ul>
   </nav>
   <footer>
-    <p>32 groups and 103 commands.</p>
+    <p>32 groups and 104 commands.</p>
     <p>Made from the command line when the page was built. To refresh it, run <code>python ui/tools/cli_map.py</code> and then <code>node build.mjs</code> in <code>ui</code>.</p>
   </footer>
 </main>

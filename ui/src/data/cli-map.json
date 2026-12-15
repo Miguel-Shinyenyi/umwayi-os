@@ -354,6 +354,16 @@
           "children": []
         },
         {
+          "name": "status",
+          "path": [
+            "tree",
+            "status"
+          ],
+          "help": "print the tree with states and claimed areas, then the leaf counts (changes nothing)",
+          "line": "print the tree with states and claimed areas, then the leaf counts (changes nothing)",
+          "children": []
+        },
+        {
           "name": "vet",
           "path": [
             "tree",
