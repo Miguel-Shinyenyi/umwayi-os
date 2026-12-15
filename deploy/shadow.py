@@ -211,6 +211,7 @@ def _agent_run(root: str, agent: str, prompt: str) -> str:
     if p.returncode != 0:
         if muse.no_credits(p.stdout):  # the owner, 2026-12-12: credits that ended stop Muse for the day and the owner is told
             muse.mark_no_credits(root, time.strftime("%Y-%m-%d", time.gmtime()))
+            muse.keep_no_credits_words(root, p.stdout)  # the first real words are kept, to be pinned in a test
         return ""
     answer = muse.final_text(p.stdout)
     return p.stdout if answer is None else answer

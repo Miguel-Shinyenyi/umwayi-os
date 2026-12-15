@@ -165,7 +165,7 @@ class RealMapTests(unittest.TestCase):
         self.assertGreaterEqual(len(kiro), 3)  # the other .kiro mentions are Kiro's own home folder in temporary roots
         self.assertEqual(sorted(f for f, t in py.items() if "*" in t),
                          ["tests/adapters/test_claude_code.py", "tests/agents/test_claude_acp_package.py",
-                          "tests/test_builder_rules.py"])  # W57: it uses the hook harness of test_claude_code
+                          "tests/test_builder_rules.py", "tests/test_muse_route.py"])  # W57: it uses the hook harness of test_claude_code; test_muse_route.py is starred because the CI map says so
 
     def test_node_tests_that_read_outside_their_package(self):
         node = DATA["node"]
