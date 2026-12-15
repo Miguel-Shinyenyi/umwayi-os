@@ -19,9 +19,10 @@ project is named here.
 from __future__ import annotations
 
 import copy
+import re
 import secrets
 
-from umwayi import codeslice, goalvet
+from umwayi import codeslice, goaledit, goalvet
 from umwayi import goaltree as _tree
 
 TAG = "UMWAYI-GOAL-TALK"
@@ -185,9 +186,25 @@ def parse_answer(text, nonce: str, code_map=None):
             "nodes": tuple(nodes[:MAX_NODES])}
 
 
+_ID_RE = re.compile(r"[1-9][0-9]*(?:\.[1-9][0-9]*)*")
+
+
 def _parse_node(tail: str):
-    """One node line to a record, or None when title, aim, area or checks fail."""
+    """One node line to a record, or None when title, aim, area or checks fail.
+
+    A sixth part of the shape `id <node id>` carries the id of the existing
+    node the proposal changes; it is read only by a talk on an existing tree.
+    """
     parts = [part.strip() for part in tail.split("|")]
+    extra_id = None
+    if len(parts) == 6:
+        head, _, ident = parts[5].partition(" ")
+        if head.strip().lower() != "id" or not ident.strip():
+            return None
+        if _ID_RE.fullmatch(ident.strip()) is None:
+            return None
+        extra_id = ident.strip()
+        parts = parts[:5]
     if len(parts) != 5:
         return None
     title, aim, area, checks, clear = parts
@@ -202,8 +219,11 @@ def _parse_node(tail: str):
     if not run or len(run) > 12:
         return None
     word = clear.strip().lower()
-    return {"title": title, "aim": aim, "area": areas, "checks": run,
+    item = {"title": title, "aim": aim, "area": areas, "checks": run,
             "clear": CLEAR_YES if word == CLEAR_YES else CLEAR_NO}
+    if extra_id is not None:
+        item["id"] = extra_id
+    return item
 
 
 def _short(answer) -> list:
@@ -376,8 +396,70 @@ def _set_vetted(tree, node_id):
     return made
 
 
+def _owner_ids(line) -> list:
+    """The node id an owner `change <id> ...` line names, or none."""
+    words = line.strip().split(None, 2)
+    if len(words) >= 2 and words[0].lower() == "change":
+        probe = words[1].strip()
+        if _ID_RE.fullmatch(probe) is not None:
+            return [probe]
+    return []
+
+
+def _named_ids(current, owner_lines) -> list:
+    """The node ids the owner text named in the last round, in tree order.
+
+    Takes the ids carried by the latest panel answer nodes, plus the ids
+    typed as `change <id> ...` in the owner lines of that round.
+    """
+    found: dict = {}
+    if isinstance(current, dict):
+        for item in current.get("nodes", ()):
+            if not isinstance(item, dict):
+                continue
+            node_id = item.get("id")
+            if isinstance(node_id, str) and _ID_RE.fullmatch(node_id) is not None:
+                found.setdefault(node_id, tuple(int(p) for p in node_id.split(".")))
+    for line in owner_lines or ():
+        if not isinstance(line, str):
+            continue
+        for node_id in _owner_ids(line):
+            found.setdefault(node_id, tuple(int(p) for p in node_id.split(".")))
+    return sorted(found, key=lambda node_id: found[node_id])
+
+
+def _agree_existing(fresh, current, rounds, owner_lines, out):
+    """Agree on a tree that exists: (new tree, record).
+
+    Only the named nodes may change: each clear yes proposal that carries an
+    id is applied to that node, and a proposal outside the named set is
+    dropped and counted. The agree-time vetting loop is skipped, so a changed
+    leaf stays in draft for a later vet and every other node keeps its bytes.
+    """
+    named_ids = _named_ids(current, owner_lines)
+    changes = []
+    dropped = 0
+    for item in current.get("nodes", ()):
+        if not isinstance(item, dict) or item.get("clear") != CLEAR_YES:
+            continue
+        node_id = item.get("id")
+        if isinstance(node_id, str) and node_id in named_ids:
+            changes.append({"id": node_id, "title": item["title"], "aim": item["aim"],
+                            "area": list(item.get("area", ())),
+                            "checks": list(item.get("checks", ()))})
+        else:
+            dropped += 1
+            out("a proposed goal outside the named set is left out.")
+    made, result = goaledit.apply_change(copy.deepcopy(fresh), changes)
+    for change in result.get("waiting", ()):
+        out("goal %s waits: the node is not ready for the change." % change.get("id"))
+    return made, {"outcome": "agreed", "rounds": rounds,
+                  "open_questions": _asked(current), "named": named_ids,
+                  "dropped": dropped, "waiting": result.get("waiting", [])}
+
+
 def run_talk(idea, tree, *args, max_rounds=6, judge=None, code_map=None,
-             slice_folders=(), nonce=None, **kw):
+             slice_folders=(), nonce=None, existing=False, **kw):
     """Talk the idea over: ((new tree, record)).
 
     `ask(prompt)` is the panel, `read_line()` the owner, `out(line)` the
@@ -388,7 +470,15 @@ def run_talk(idea, tree, *args, max_rounds=6, judge=None, code_map=None,
     and returns the vetted tree, stop ends the talk. Rounds are capped; an
     unreadable owner line counts as stop and the owner text is bounded. Without
     agree the tree is returned unchanged. The record holds outcome (one of
-    agreed, stopped, rounds), rounds and open_questions.
+    agreed, stopped, rounds), rounds, open_questions, and named (the node ids
+    the owner text named in the last round).
+
+    existing=True talks on a tree that exists: on agree only the named nodes
+    may change and every other node keeps its bytes; a proposed node outside
+    the named set is dropped and counted in dropped, and changes that wait
+    ride in waiting. The agree-time vetting loop is skipped, so a changed leaf
+    stays in draft for a later vet. The default False keeps the old build of
+    new children with the vetting loop.
     """
     pos_map = args[0] if args and not callable(args[0]) else None
     ask, read_line, out = _parties(args, kw)
@@ -406,8 +496,10 @@ def run_talk(idea, tree, *args, max_rounds=6, judge=None, code_map=None,
     base = {"said": [], "nonce": nonce}
     current = None
     rounds = 0
+    round_lines: list = []
     while rounds < limit:
         rounds += 1
+        round_lines = []
         mark = _round_nonce(base["nonce"], rounds)
         shown = copy.deepcopy(fresh)
         if isinstance(shown, dict):
@@ -416,7 +508,8 @@ def run_talk(idea, tree, *args, max_rounds=6, judge=None, code_map=None,
             prompt = talk_prompt(idea, shown, code_map, folders, mark)
         except Exception:  # noqa: BLE001  closed: a prompt that cannot be built ends the talk
             return copy.deepcopy(tree), {"outcome": "stopped", "rounds": rounds,
-                                         "open_questions": []}
+                                         "open_questions": [],
+                                         "named": _named_ids(current, round_lines)}
         try:
             answer = parse_answer(ask(prompt), mark, code_map)
         except Exception:  # noqa: BLE001  closed: a panel that fails says nothing this round
@@ -432,25 +525,32 @@ def run_talk(idea, tree, *args, max_rounds=6, judge=None, code_map=None,
             line = read_line("> " if callable(read_line) else "")
         except Exception:  # noqa: BLE001  closed: an unreadable owner line counts as stop
             line = None
+        round_lines = [] if not isinstance(line, str) else [line]
         if not isinstance(line, str):
             return copy.deepcopy(tree), {"outcome": "stopped", "rounds": rounds,
-                                         "open_questions": _asked(current)}
+                                         "open_questions": _asked(current),
+                                         "named": _named_ids(current, round_lines)}
         order, _, rest = line.strip().partition(" ")
         word = line.strip().lower()
         if word == "stop" or not line.strip():
             return copy.deepcopy(tree), {"outcome": "stopped", "rounds": rounds,
-                                         "open_questions": _asked(current)}
+                                         "open_questions": _asked(current),
+                                         "named": _named_ids(current, round_lines)}
         if word == "agree":
             if current is None:
                 out("there is no panel answer to agree with.")
                 return copy.deepcopy(tree), {"outcome": "stopped", "rounds": rounds,
-                                             "open_questions": []}
+                                             "open_questions": [], "named": []}
+            if existing:
+                return _agree_existing(fresh, current, rounds, round_lines, out)
             candidate = _propose(fresh, current, out)
             if candidate is None:
                 return copy.deepcopy(tree), {"outcome": "stopped", "rounds": rounds,
-                                             "open_questions": _asked(current)}
+                                             "open_questions": _asked(current),
+                                             "named": _named_ids(current, round_lines)}
             done, asked = _finish(candidate, current, code_map, judge, read_line, out)
-            return done, {"outcome": "agreed", "rounds": rounds, "open_questions": asked}
+            return done, {"outcome": "agreed", "rounds": rounds, "open_questions": asked,
+                          "named": _named_ids(current, round_lines)}
         if order.lower() == "change":
             said = _one_line(rest)
             if said:
@@ -460,7 +560,8 @@ def run_talk(idea, tree, *args, max_rounds=6, judge=None, code_map=None,
         if said:
             base["said"].append("the owner (round %d): %s" % (rounds, said))
     return copy.deepcopy(tree), {"outcome": "rounds", "rounds": rounds,
-                                 "open_questions": _asked(current)}
+                                 "open_questions": _asked(current),
+                                 "named": _named_ids(current, round_lines)}
 
 
 def _parties(args, kw):
