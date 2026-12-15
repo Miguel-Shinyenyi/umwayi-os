@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-15 | 448 | Align muse route design note with trust note on read only runs | |
 | 2026-12-15 | 447 | Align muse real check note with trust note on read only runs | |
 | 2026-12-15 | 446 | Try 6 fix 1: a plan the panel sent to the owner no longer stops the plan lane, a queued task counts as work in hand only when it can start, and at most 5 plans may wait for the owner | python3 -m unittest tests.test_muse_try_06.Q0554RepairOwnerWaitTests |
 | 2026-12-15 | 445 | Muse Code try 6: a task the system gave up on steps aside, three ready plans for the current module, a green pull request is recorded merged, a silent judge is asked again, the panel merges only at main's tip, a periodic scan, Muse on Modal by its stored sign-in, one pull request per goal and an open budget mode, both off until the owner turns them on | python3 -m unittest tests.test_muse_try_06 |
@@ -38,7 +39,6 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-15 | 433 | The driver tries a failed pull request read once more on a later slice and never a third time | python3 -m unittest tests.test_deploy_storyclip |
 | 2026-12-15 | 432 | Count each fail open start of the repair first gate in the trouble log | python3 -m unittest tests.test_loop_repair_first |
 | 2026-12-15 | 431 | New tests show a pull request head that moves inside the veto window is not merged on the old vote. | python3 -B -m unittest tests.test_q0272_veto_head, 5 tests, OK |
-| 2026-12-15 | see the pull request | Align muse route design note with trust note on read only runs | |
 | 2026-12-14 | 430 | the merge fix try resolves generated files and limit numbers by code and gives the builder only what is left, a try whose run came back with no builder is tried once more, and a clean leftover worktree of the same task is made again for a fix try | `tests/test_muse_try_04.py` (23). |
 | 2026-12-14 | 429 | A plan refused for context size now names the task, the context total in KB and the limit in KB | tests.goal.test_plan_context_refusal, test_packet and test_planted_words, 59 tests pass |
 | 2026-12-14 | 428 | task branches are merged with the root's own copy of the merge tool, a task in review that conflicts with main gets one fix try before the owner is asked, and a pull request body counts each check once | `tests/test_muse_try_03.py` (5). |
