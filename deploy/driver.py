@@ -861,12 +861,23 @@ class Driver:
             return "the panel has something to do"
         return None
 
+    def _video_state(self) -> tuple:
+        """(settled, failed_once): pull request numbers this driver already settled (made, refused, no script, or read
+        failed twice) and ones read exactly once with no answer. Memory only, next to the files in the home's
+        story-videos folder that carry the same facts across slices."""
+        if getattr(self, "_video_settled", None) is None:
+            self._video_settled = set()
+        if getattr(self, "_video_once", None) is None:
+            self._video_once = set()
+        return self._video_settled, self._video_once
+
     def make_clip(self, pull_of=None, make=None) -> int:
         """The owner's video line in the root's units.yaml (2026-12-12): after a slice, the story of one pull request in review that has
         no clip yet is made into a short video in the home's `story-videos` folder (`deploy/storyclip.py`: free, local,
         no helper run, measured against the owner's video parameters before it is handed over). One clip a slice, and a
-        pull request never waits for it. A pull request with no video script, or one that was tried before, is passed
-        over. Off unless units.yaml has a video line with mode on and caps above 0 (`units.video_gate`, estimate 0 UU:
+        pull request never waits for it. A pull request with no video script, or one whose clip was made or refused,
+        is passed over. A pull request that could not be read is tried once more on a later slice, and never a third
+        time. Off unless units.yaml has a video line with mode on and caps above 0 (`units.video_gate`, estimate 0 UU:
         a local render). One logbook entry, counts only. A failure here never
         changes how the slice ended. Returns how many clips were handed over."""
         if self.stop_asked():
@@ -878,14 +889,45 @@ class Driver:
                 return 0
             out = self.home / CLIPS_DIR
             state = rootstate.read(self.root, self.today())
+            settled, once = self._video_state()
             for (goal, task), number in sorted((state.pulls or {}).items(), key=lambda kv: kv[1]):
                 if (state.tasks or {}).get((goal, task)) != "in review":
                     continue
-                if (out / f"pr-{number}.mp4").exists() or (out / f"pr-{number}").exists():
+                if number in settled:
+                    continue  # settled before: made, refused, no script, or read failed twice
+                if (out / f"pr-{number}.mp4").exists():
+                    settled.add(number)
                     continue
-                (out / f"pr-{number}").mkdir(parents=True, exist_ok=True)  # tried once; not tried again by itself
-                got = (pull_of or storyclip.read_pull)(str(self.root), number)
-                if got is None or storyclip.scenes_of(got[0]) is None:
+                work = out / f"pr-{number}"
+                marker = work / "read-failed"
+                if work.exists() and not marker.exists():
+                    settled.add(number)
+                    continue  # made, refused, or no script: final
+                retry = number in once or marker.exists()
+                if retry:  # read failed once before: this is the one more try, never a third time
+                    once.discard(number)
+                    try:
+                        marker.unlink()
+                    except OSError:
+                        pass
+                else:
+                    work.mkdir(parents=True, exist_ok=True)
+                try:
+                    got = (pull_of or storyclip.read_pull)(str(self.root), number)
+                except Exception:  # noqa: BLE001  a failed read counts as a failed read, and is tried once more
+                    got = None
+                if got is None:
+                    if retry:
+                        settled.add(number)  # read failed twice: never a third time
+                    else:
+                        once.add(number)
+                        try:
+                            marker.write_text("the pull request could not be read once", encoding="utf-8")
+                        except OSError:
+                            pass
+                    continue
+                if storyclip.scenes_of(got[0]) is None:
+                    settled.add(number)
                     continue
                 said = []
                 try:
@@ -893,7 +935,10 @@ class Driver:
                     blocked = tuple(blocklist.words(self.environ) or ())
                 except Exception:  # noqa: BLE001
                     blocked = ()
-                clip = (make or storyclip.make)(number, got[0], out, link=got[1], say=said.append, blocked=blocked)
+                try:
+                    clip = (make or storyclip.make)(number, got[0], out, link=got[1], say=said.append, blocked=blocked)
+                finally:
+                    settled.add(number)  # made or refused: final either way, never read again
                 for line in said:
                     self.out(f"Project {self.p.id}: {line}")
                 try:
