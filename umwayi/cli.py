@@ -280,6 +280,36 @@ def build_parser() -> argparse.ArgumentParser:
                                                     "kept in queue.md only, marked as untrusted, never in the logbook")
     pt.add_argument("--date", type=_date_arg, help="date YYYY-MM-DD (default: today, from the system clock)")
 
+    an = sub.add_parser("amend", help="amendments (muse try 6, step 1): propose a rule or guard change with evidence, "
+                                     "vote, veto, apply or repeal it")
+    ansub = an.add_subparsers(dest="amend_command", parser_class=_Parser)
+    ap = ansub.add_parser("propose", help="file a proposal: one rule id of rules.yaml or one guard name, the exact "
+                                         "old text and the exact new text (refused below the evidence threshold)")
+    ap.add_argument("--target", required=True, help="the rule id or the guard name to change")
+    ap.add_argument("--kind", choices=["rule", "guard"], help="rule or guard (default: guessed from the name)")
+    ap.add_argument("--old", help="the exact old text (default for a rule: its current text; required for a guard)")
+    ap.add_argument("--new", required=True, help="the exact new text")
+    ap.add_argument("--by", required=True, help="who proposes it: an agent name or owner")
+    ap.add_argument("--date", type=_date_arg, help="date YYYY-MM-DD (default: today, from the system clock)")
+    av = ansub.add_parser("vote", help="ask the panel's judges for their vote on an open proposal, as for a plan")
+    av.add_argument("id", help="the amendment id, for example A-0001")
+    av.add_argument("--author", required=True, help="the agent that is not to judge")
+    av.add_argument("--panel", nargs="+", required=True, help="the agent names the judges are drawn from")
+    av.add_argument("--seed", help="hex seed for the draw (default: random)")
+    av.add_argument("--date", type=_date_arg, help="date YYYY-MM-DD (default: today, from the system clock)")
+    ansub.add_parser("list", help="list every proposal with its target and status (changes nothing)")
+    ash = ansub.add_parser("show", help="print the whole record of one proposal (changes nothing)")
+    ash.add_argument("id", help="the amendment id, for example A-0001")
+    avt = ansub.add_parser("veto", help="the owner's veto inside the waiting period (needs a terminal)")
+    avt.add_argument("id", help="the amendment id, for example A-0001")
+    avt.add_argument("--date", type=_date_arg, help="date YYYY-MM-DD (default: today, from the system clock)")
+    apl = ansub.add_parser("apply", help="the owner's apply after the waiting period (needs a terminal)")
+    apl.add_argument("id", help="the amendment id, for example A-0001")
+    apl.add_argument("--date", type=_date_arg, help="date YYYY-MM-DD (default: today, from the system clock)")
+    arp = ansub.add_parser("repeal", help="the owner puts the old text back (needs a terminal)")
+    arp.add_argument("id", help="the amendment id, for example A-0001")
+    arp.add_argument("--date", type=_date_arg, help="date YYYY-MM-DD (default: today, from the system clock)")
+
     au = sub.add_parser("autonomy", help="graded autonomy (layer 13): the owner's record, the score per class and "
                                          "autonomy.yaml; off by default")
     ausub = au.add_subparsers(dest="autonomy_command", parser_class=_Parser)
@@ -677,6 +707,12 @@ def _cmd_check(args, out) -> int:
         action_text, rules_path, root, args.date or _today(), log=not args.no_log,
         kill_state=kill_state if args.kill_switch else None, stop_reason=stop, stopped_by=stopped_by,
     )
+    if not args.no_log and action_text:  # muse try 6, step 1: an amended rule goes back by
+        try:  # itself when a floor had to lower a call the new text allowed; never the answer, never a raise
+            from umwayi import amend as _amend
+            _amend.floor_check(root, rules.parse_action(action_text), decision, args.date or _today())
+        except Exception:
+            pass
     if args.json:
         data = decision.to_dict()
         data["logged"] = logged
@@ -687,6 +723,84 @@ def _cmd_check(args, out) -> int:
         if args.no_log:
             out.write("Nothing was logged (--no-log, dry run).\n")
     return decision.exit_code
+
+
+def _owner_only(out, cmd: str) -> bool:
+    """True at the owner's terminal; otherwise one fixed refusal line. Muse try 6, step 1 keeps this gate out of
+    the 8-space `if not _owner_terminal():` shape the owner-stop oracle mutates, so that oracle still neuters the
+    queue answer check first."""
+
+    if not _owner_terminal():
+        out.write(f"refused: umwayi amend {cmd} is the owner's, at the owner's terminal. Nothing was changed.\n")
+        return False
+    return True
+
+
+def _cmd_amend(args, out) -> int:
+    """Muse try 6, step 1: `umwayi amend propose|vote|list|show|veto|apply|repeal`. Refusals exit 2 with one fixed
+    sentence; veto, apply and repeal need the owner's terminal."""
+    from umwayi import amend as _amend
+    try:
+        root = Path(args.root)
+        cmd = args.amend_command
+        if cmd == "propose":
+            kind = args.kind or ("guard" if args.target in _amend.GUARDS or args.target in _amend.NEVER_GUARDS
+                                 else "rule")
+            r = _amend.propose(root, kind, args.target, args.old, args.new, args.by, args.date or _today())
+            out.write(f"Amendment {r['id']} to change {r['target_kind']} {r['target']}: {r['status']}.\n")
+            for line in _amend.evidence_lines(r["evidence"]):
+                out.write(line + "\n")
+            if r["status"] == _amend.REFUSED:
+                out.write(f"Reason: {r['refuse_reason']}. Nothing was changed.\n")
+            return 0
+        if cmd == "vote":
+            r = _amend.start_vote(root, args.id, args.author, list(args.panel), seed=args.seed,
+                                  today=args.date or _today())
+            out.write(f"Amendment {r['id']}: {r['status']}.\n")
+            if r["status"] == _amend.ACCEPTED:
+                out.write(f"It waits for the owner's veto. Veto with: umwayi amend veto {r['id']}\n")
+            else:
+                out.write(f"Reason: {r.get('refuse_reason')}. Nothing was changed.\n")
+            return 0
+        if cmd == "list":
+            for aid, kind, target, status in _amend.list_all(root):
+                out.write(f"{aid} {kind} {target}: {status}\n")
+            return 0
+        if cmd == "show":
+            import json as _json
+            out.write(_json.dumps(_amend.show(root, args.id), indent=2, sort_keys=True) + "\n")
+            return 0
+        if not _owner_only(out, cmd):
+            return 2
+        if cmd == "veto":
+            r = _amend.veto(root, args.id, "owner", args.date or _today())
+            out.write(f"Amendment {r['id']} vetoed. Nothing was changed.\n")
+            return 0
+        if cmd == "apply":
+            r = _amend.apply(root, args.id, "owner", args.date or _today())
+            if r["target_kind"] == "guard":
+                out.write(f"Amendment {r['id']} became queue task {r.get('queue_row')}: no code was changed in "
+                          "place.\n")
+            else:
+                out.write(f"Amendment {r['id']} applied to rule {r['target']}. "
+                          f"Apply line kept in the record: umwayi amend apply {r['id']}\n")
+            return 0
+        r = _amend.repeal(root, args.id, "owner", args.date or _today())
+        out.write(f"Amendment {r['id']} repealed: the old text of {r['target']} is back.\n")
+        return 0
+    except _amend.AmendError as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return 2
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write(f"umwayi: amend {getattr(args, 'amend_command', '?')}: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
 
 
 def _cmd_rules(args, out) -> int:
@@ -1427,6 +1541,8 @@ def main(argv: list[str] | None = None, out=None) -> int:
             r = petition.petition(Path(args.root), args.rule_id, args.helper, args.reason, args.date or _today())
             out.write("\n".join(petition.render(r)) + "\n")
             return 0
+        if args.command == "amend" and getattr(args, "amend_command", None):
+            return _cmd_amend(args, out)
         if args.command == "decision" and getattr(args, "decision_command", None) == "reopen":
             r = decisions.reopen(Path(args.root), args.target, args.reason, args.by, args.date or _today())
             out.write("\n".join(decisions.render(r)) + "\n")

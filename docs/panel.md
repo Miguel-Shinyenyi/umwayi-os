@@ -163,6 +163,10 @@ A pull request that goes to the owner for a reason outside the vote (the never l
 - **The panel's approve and answer never ran with a real judge.** No Yes rule for `panel_approve` or `panel_answer` exists, and no row is settled, so today the panel only votes.
 - **Shared blind spots.** Two judges that agree are not proof. Shadow mode is how that is measured before anything is turned on.
 
+### Amendments
+
+A rule in `rules.yaml` or a named guard of the code (`umwayi/amend.py`, registry `GUARDS`) changes only through a proposal with evidence counted by code (Blocked lines and block facts with the rule id, or the guard's mapped cause words, at least 3 harms on 2 tasks in 14 days), a unanimous vote of judges of at least two platforms through the panel code that exists, a 3600 second wait with the owner's veto (`STOP-AMEND` stops all amendments), and a record with a review date 14 days ahead for a Yes rule; a fixed never list (secrets, money, the kill switch, the owner stop, the amendment module itself, `umwayi/watched.py` and more) is refused at once and only the owner changes those. An accepted amendment stays in shadow unless the owner's `autonomy.yaml` holds `amend_apply: true`; a rule amendment replaces exactly the old text after `rules validate`, and a guard amendment becomes a queue task whose pull request must name it as `Amendment: A-NNNN`, which is how the panel tells it from a change that weakens a guard without one. The loop does not apply due amendments yet, and no judge has voted on a real proposal.
+
 ## Decisions log
 
 - 2026-12-11 (owner, Q-0080): build the panel. `goal_merge` stays Ask me first until the owner writes a Yes rule per class, and only after 20 matching pull requests in shadow mode.

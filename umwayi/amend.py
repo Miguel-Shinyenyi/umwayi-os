@@ -1,0 +1,968 @@
+"""Amendments (muse try 6, step 1): how a rule in rules.yaml or a named guard of the code changes.
+
+A rule or a guard changes only through a proposal with counted evidence, a vote of judges on at least two
+platforms, a waiting period with the owner's veto, and a record with a review date. A short fixed list cannot
+be amended this way; only the owner changes those.
+
+A proposal names one target: a rule id of rules.yaml, or a guard name of the fixed registry GUARDS below.
+It holds the exact old text and the exact new text, and who proposed it. Proposals live under
+`.umwayi/amendments/A-NNNN.json`; each step appends one `amend` event to `A-NNNN.events.jsonl` through the
+same checked writer the goal records use (`umwayi.goallog.Writer`), and one entry to the logbook through the
+same checked `logbook.append`.
+
+Evidence is counted by code, never asserted. For a rule id: `Blocked:` lines and block facts with that rule
+id in the logbook and the task event logs, the distinct tasks, and how many of those tasks ended failed or
+at the fix cap. For a guard: the events of the cause words its registry entry maps. A proposal is open for a
+vote only at or above the threshold (MIN_HARMS harms on MIN_TASKS tasks within WINDOW_DAYS days).
+
+The vote uses the panel code that exists (`umwayi.panel` for parsing and deciding, `deploy.shadow` for the
+judges and the prompt helpers, `deploy.panelstep` for telling the owner): every judge must accept. One
+reject ends it. After an accept the amendment waits AMEND_VETO_S seconds; the owner gets one notice with the
+veto line, and a file STOP-AMEND in the root stops all amendments.
+
+Whether an accepted amendment is applied is decided by the owner's `autonomy.yaml` (read only; absent or
+off means shadow): in shadow the record says accepted and the owner gets the exact apply line. A rule
+amendment replaces exactly the old text of that one rule in the root's rules.yaml after `umwayi rules
+validate` passes, and a Yes rule gets a review_by date REVIEW_DAYS ahead. A guard amendment is never applied
+to code in place: it becomes a queue task that names the amendment, and the pull request that carries it must
+name the amendment in its body as `Amendment: A-NNNN`, so the panel can tell it from a change that weakens a
+guard without one (that pull request names no amendment and still goes to the owner). `repeal` puts the old
+text back. When a floor in the code had to lower a call that the new text allowed (the always owner stop
+fired on an amended rule), the rule goes back by itself and the harm is recorded on the amendment.
+
+Standard library only. No helper output is kept: old and new text are the owner's files, never a helper's.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from datetime import date as _date
+from datetime import timedelta
+from pathlib import Path
+
+from umwayi import goallog, logbook, panel, rules, rulesvalidate, taskqueue
+from umwayi.errors import UmwayiError
+from umwayi.fsutil import atomic_write
+
+SOURCE = "umwayi amend"
+DIR_REL = ".umwayi/amendments"
+AMEND_VETO_S = 3600  # the waiting period after an accept, in seconds (the owner's veto window)
+VETO_FILE = "STOP-AMEND"  # in the root: while it exists no amendment is proposed, voted or applied
+MIN_HARMS = 3  # evidence threshold: at least this many recorded harms ...
+MIN_TASKS = 2  # ... on at least this many different tasks ...
+WINDOW_DAYS = 14  # ... within this many days
+REVIEW_DAYS = 14  # an amended Yes rule lapses after this many days unless renewed with fresh evidence
+
+ID_RX = re.compile(r"^A-[0-9]{4}$")
+BY_RX = re.compile(r"^(owner|[a-z][a-z0-9_-]{0,39})$")  # an agent name, or the owner
+TARGET_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
+
+# What can never be amended this way. Only the owner changes these. The test pins this tuple.
+NEVER = ("secrets", "money", "budget_raise", "kill_switch", "push_main", "destroy_data", "publish_outside",
+         "owner_stop", "amend_module", "amend_registry", "amend_thresholds", "panel_rules", "panel_veto",
+         "mode_file", "enforced_flag", "watched")
+
+# Guard names that name something on NEVER, mapped to their reason word.
+NEVER_GUARDS = {"OWNER_STOP": "owner_stop", "AMEND_MODULE": "amend_module", "AMEND_REGISTRY": "amend_registry",
+                "AMEND_THRESHOLDS": "amend_thresholds", "PANEL_RULES": "panel_rules", "PANEL_VETO": "panel_veto",
+                "MODE_FILE": "mode_file", "ENFORCED_FLAG": "enforced_flag", "WATCHED": "watched"}
+
+# A guard of the code that a proposal may name. Each entry says in one sentence what it protects, where it
+# lives, and which recorded cause words count as its harm: (event kind, data field, value, class or None).
+# The class is matched with panel.classify on the path of a fix_scope try ("tests" for class test).
+GUARDS = {
+    "REPAIR_S": {"location": "umwayi/goalloop.py",
+                 "protects": "One repair try of a pull request stays short (120 seconds with no builder).",
+                 "causes": (("stopped", "reason", "repair_time", None),)},
+    "REPAIR_BUILDER_S": {"location": "umwayi/goalrun.py",
+                         "protects": "A repair try that starts a builder still ends (900 seconds).",
+                         "causes": (("stopped", "reason", "repair_time", None),)},
+    "FIX_CAP": {"location": "umwayi/goalfix.py",
+                "protects": "A task gets at most three failed fix tries before it needs the owner.",
+                "causes": (("task", "reason", "fix_cap", None),)},
+    "FIX_SCOPE": {"location": "umwayi/scope.py",
+                  "protects": "A fix try that touches files outside its packet is refused, even tests.",
+                  "causes": (("fix_try", "cause", "fix_scope", "tests"),)},
+    "BUILDER_NO_CHAIN": {"location": "umwayi/goalrun.py",
+                         "protects": "A builder runs one shell command at a time, with no pipe or chain.",
+                         "causes": (("fix_try", "cause", "tool_blocked_by_rule", None),)},
+}
+
+# Rule topics that are never amended this way: (reason word, matcher types, id/title/text words).
+_NEVER_RULE_TOPICS = (
+    ("money", ("payment", "transfer", "purchase", "withdraw", "deposit", "budget_check"), ("money",)),
+    ("secrets", (), ("secret", "token", "credential", "password")),
+    ("budget_raise", ("spend_cap_raise", "budget_raise"), ("spend", "budget", "cost_uu", "settle")),
+    ("kill_switch", (), ("kill",)),
+    ("push_main", ("git_push",), ("push-main", "push_main")),
+    ("destroy_data", (), ("destroy", "delete-data", "delete_data", "drop-database")),
+    ("publish_outside", ("publish", "post", "send", "publish_draft", "submit_outside", "publish_outside"),
+     ("publish", "submit")),
+)
+
+OPEN, REFUSED, ACCEPTED, VETOED, APPLIED, REPEALED, FLOOR_REVERTED = (
+    "open", "refused", "accepted", "vetoed", "applied", "repealed", "floor_reverted")
+SHADOW = "shadow"  # an accepted amendment with the apply switch off: recorded, not applied
+
+
+class AmendError(UmwayiError):
+    """A proposal that cannot be made, voted or applied. One fixed sentence, never helper text."""
+
+
+def stopped(root) -> bool:
+    """True while STOP-AMEND exists in the root: no amendment is proposed, voted or applied (a veto still counts)."""
+    return (Path(root) / VETO_FILE).exists()
+
+
+def _dir(root) -> Path:
+    return Path(root) / DIR_REL
+
+
+def _path(root, aid: str) -> Path:
+    return _dir(root) / f"{aid}.json"
+
+
+def _events_path(root, aid: str) -> Path:
+    return _dir(root) / f"{aid}.events.jsonl"
+
+
+def _today() -> str:
+    return _date.today().isoformat()
+
+
+def _parse_day(value) -> str | None:
+    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return value
+    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", value):
+        return value[:10]
+    return None
+
+
+def _within(day: str, today: str, window: int = WINDOW_DAYS) -> bool:
+    try:
+        return 0 <= (_date.fromisoformat(today) - _date.fromisoformat(day)).days <= window
+    except ValueError:
+        return False
+
+
+def _load(root, aid: str) -> dict:
+    if not isinstance(aid, str) or not ID_RX.fullmatch(aid):
+        raise AmendError(f"refused: {aid} is not an amendment id (A-NNNN). Nothing was changed.")
+    try:
+        data = json.loads(_path(root, aid).read_text(encoding="utf-8"))
+    except OSError:
+        raise AmendError(f"refused: amendment {aid} is not on file. Nothing was changed.") from None
+    except ValueError:
+        raise AmendError(f"refused: amendment {aid} is not readable. Nothing was changed.") from None
+    if not isinstance(data, dict) or data.get("id") != aid:
+        raise AmendError(f"refused: amendment {aid} is not readable. Nothing was changed.") from None
+    return data
+
+
+def _save(root, record: dict) -> None:
+    _dir(root).mkdir(parents=True, exist_ok=True)
+    atomic_write(_path(root, record["id"]), (json.dumps(record, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+
+
+def _log_event(root, aid: str, step: str, note: str | None = None) -> None:
+    """One `amend` event through the checked goal writer. A write that fails stops the caller loudly."""
+    _dir(root).mkdir(parents=True, exist_ok=True)
+    data = {"id": aid, "step": step}
+    if note is not None:
+        data["note"] = note
+    try:
+        goallog.Writer(_events_path(root, aid), time.time).open().append(goallog.AMEND_KIND, data)
+    except (goallog.LogWriteFailed, ValueError, OSError) as e:
+        raise AmendError(f"refused: the record of amendment {aid} could not be written. Nothing was changed.") from e
+
+
+def _logbook(root, added: str, checked: str, not_done: str, when: str) -> None:
+    try:
+        logbook.append(Path(root), logbook.Entry(when, SOURCE, added, checked, not_done))
+    except Exception as e:
+        raise AmendError("refused: the logbook could not be written. Nothing was changed.") from e
+
+
+def _next_id(root) -> str:
+    d = _dir(root)
+    top = 0
+    if d.is_dir():
+        for p in d.glob("A-*.json"):
+            m = re.fullmatch(r"A-([0-9]{4})\.json", p.name)
+            if m:
+                top = max(top, int(m.group(1)))
+    if top >= 9999:
+        raise AmendError("refused: no amendment id is left. Nothing was changed.")
+    return f"A-{top + 1:04d}"
+
+
+def never_reason(target_kind: str, target: str, rule=None) -> str | None:
+    """The fixed word of why this target can never be amended this way, or None. Only the owner changes those."""
+    if target_kind == "guard":
+        return NEVER_GUARDS.get(target)
+    if rule is None:
+        return None
+    type_words = set()
+    for m in (rule.matchers or ()):
+        if m.field == "type":
+            type_words.update(str(v) for v in (m.values or ()))
+        if m.field in ("branch",):
+            type_words.update(str(v) for v in (m.values or ()))
+    hay = f"{rule.id} {rule.title or ''} {rule.text or ''}".lower()
+    for word, mtypes, words in _NEVER_RULE_TOPICS:
+        if type_words & set(mtypes):
+            return word
+        if word == "push_main" and "git_push" in type_words and any(b in type_words for b in ("main", "master")):
+            return word
+        if any(w in hay for w in words) and (word != "push_main" or "push" in hay):
+            if word == "push_main" and not ("push" in hay and "main" in hay):
+                continue
+            return word
+    return None
+
+
+def _rule_by_id(root, rid: str):
+    try:
+        found = [r for r in rules.load_rules(Path(root) / "rules.yaml") if r.id == rid]
+    except Exception:
+        return None
+    return found[0] if found else None
+
+
+# --------------------------------------------------------------------------------------------- evidence
+
+
+def _read_task_events(path: Path) -> list:
+    try:
+        from umwayi.fsutil import read_regular
+        data = read_regular(path, goallog.MAX_LOG + goallog.MAX_LINE + 1)
+    except Exception:
+        return []
+    try:
+        events, _skipped = goallog.read(data)
+    except Exception:
+        return []
+    return [e for e in events if isinstance(e, dict) and isinstance(e.get("data"), dict)]
+
+
+def _read_task_record(path: Path) -> dict | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _event_class_of(data: dict) -> str | None:
+    path = data.get("path")
+    if not isinstance(path, str) or not path:
+        return None
+    try:
+        return {"docs": "docs", "tests": "tests", "code": "code"}.get(panel.classify([path]))
+    except Exception:
+        return None
+
+
+def _event_matches(data: dict, kind: str, field: str, value: str, cls: str | None) -> bool:
+    if data.get(field) != value:
+        return False
+    if cls is not None and _event_class_of(data) != cls:
+        return False
+    return True
+
+
+def count_evidence(root, target_kind: str, target: str, today: str | None = None) -> dict:
+    """Counted harm, never asserted: {harms, tasks, failed_or_capped, harms_by_task}.
+
+    For a rule id: `Blocked:` lines and block facts with that rule id in the logbook and the task event
+    logs. For a guard: the events of the cause words its registry entry maps. Only harms of the last
+    WINDOW_DAYS days count. `tasks` are the distinct goals and tasks the harms name; `failed_or_capped`
+    counts those tasks that ended failed or at the fix cap. A helper cannot raise these counts by writing
+    text: only well formed events and entries count, and free text fields are never read."""
+    root = Path(root)
+    today = today or _today()
+    harms: list = []  # (day, task or None)
+    failed_or_capped: set = set()
+    causes = GUARDS[target]["causes"] if target_kind == "guard" and target in GUARDS else ()
+    goals = root / ".umwayi" / "goals"
+    task_states: dict = {}
+    if goals.is_dir():
+        for gdir in sorted(goals.iterdir()):
+            if not gdir.is_dir():
+                continue
+            for ed in sorted(gdir.glob("T-*.events.jsonl")):
+                task = f"{gdir.name} {ed.name[:-len('.events.jsonl')]}"
+                rec = _read_task_record(ed.with_name(ed.name[:-len('.events.jsonl')] + ".json"))
+                if isinstance(rec, dict):
+                    task_states[task] = (rec.get("state"), rec.get("reason"))
+                for e in _read_task_events(ed):
+                    kind, data = e.get("kind"), e.get("data")
+                    day = _parse_day(e.get("at"))
+                    if day is None or not _within(day, today):
+                        continue
+                    if target_kind == "rule":
+                        blocked = data.get("blocked") if isinstance(data, dict) else None
+                        if kind == "fix_try" and isinstance(blocked, dict) and blocked.get("rule") == target:
+                            harms.append((day, task))
+                    else:
+                        for (ckind, field, value, cls) in causes:
+                            if ckind == "task":
+                                continue
+                            if kind == ckind and _event_matches(data, kind, field, value, cls):
+                                harms.append((day, task))
+                                break
+                if target_kind == "guard":
+                    for (ckind, field, value, _cls) in causes:
+                        if ckind != "task" or rec is None:
+                            continue
+                        if field == "reason" and rec.get("reason") == value:
+                            for e in _read_task_events(ed):
+                                day = _parse_day(e.get("at"))
+                                if (isinstance(e, dict) and e.get("kind") == "fix_try"
+                                        and e.get("data", {}).get("result") == "failed"
+                                        and day is not None and _within(day, today)):
+                                    harms.append((day, task))
+    if target_kind == "rule":
+        harms.extend(_logbook_harms(root, target, today))
+    tasks = sorted({t for _day, t in harms if t})
+    for t in tasks:
+        state, reason = task_states.get(t, (None, None))
+        if state == "failed" or reason == "fix_cap":
+            failed_or_capped.add(t)
+    by_task: dict = {}
+    for _day, t in harms:
+        by_task[t or "unattributed"] = by_task.get(t or "unattributed", 0) + 1
+    return {"harms": len(harms), "tasks": len(tasks), "failed_or_capped": len(failed_or_capped), "by_task": by_task}
+
+
+def _logbook_harms(root: Path, rid: str, today: str) -> list:
+    """(day, task or None) for `Blocked:` lines and block facts with this rule id in LOGBOOK.md."""
+    try:
+        text = (root / "LOGBOOK.md").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    out: list = []
+    day: str | None = None
+    task: str | None = None
+    goal: str | None = None
+    for line in text.split("\n"):
+        m = re.fullmatch(r"## (\d{4}-\d{2}-\d{2})", line.strip())
+        if m:
+            day, task, goal = m.group(1), None, None
+            continue
+        mg = re.search(r"\bG-[0-9]{4}\b", line)
+        if mg:
+            goal = mg.group(0)
+        mt = re.search(r"\bT-[0-9]{2}\b", line)
+        if mt:
+            task = f"{goal} {mt.group(0)}" if goal else mt.group(0)
+        if day is None or not _within(day, today) or f"rule {rid}" not in line:
+            continue
+        if "Blocked" in line or "blocked" in line:
+            out.append((day, task))
+    return out
+
+
+def evidence_open(evidence: dict) -> bool:
+    """True when the counted evidence reaches the threshold: MIN_HARMS harms on MIN_TASKS tasks."""
+    return evidence.get("harms", 0) >= MIN_HARMS and evidence.get("tasks", 0) >= MIN_TASKS
+
+
+def evidence_lines(evidence: dict) -> list:
+    """The counted evidence as fixed lines for a judge, a notice and the record."""
+    lines = [f"Harms counted: {evidence.get('harms', 0)} (needs {MIN_HARMS})",
+             f"Tasks harmed: {evidence.get('tasks', 0)} (needs {MIN_TASKS})",
+             f"Failed or at the fix cap: {evidence.get('failed_or_capped', 0)}",
+             f"Window: {WINDOW_DAYS} days"]
+    for task in sorted((evidence.get("by_task") or {})):
+        lines.append(f"Task {task}: {(evidence.get('by_task') or {})[task]}")
+    return lines
+
+
+# --------------------------------------------------------------------------------------------- propose
+
+
+def _check_proposal(target_kind: str, target: str, old_text: str | None, new_text: str, by: str) -> None:
+    if target_kind not in ("rule", "guard"):
+        raise AmendError("refused: the target is a rule id of rules.yaml or a guard name. Nothing was changed.")
+    if not isinstance(target, str) or not TARGET_RX.fullmatch(target):
+        raise AmendError("refused: the target name is not well formed. Nothing was changed.")
+    if not isinstance(by, str) or not BY_RX.fullmatch(by):
+        raise AmendError("refused: the proposer is an agent name or owner. Nothing was changed.")
+    if old_text is None and target_kind == "guard":
+        raise AmendError("refused: a guard proposal holds the exact old text and the exact new text. "
+                         "Nothing was changed.")
+    for text, what in ((old_text if old_text is not None else new_text, "old"), (new_text, "new")):
+        if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > 4096:
+            raise AmendError(f"refused: the {what} text is missing or too long. Nothing was changed.")
+    if old_text is not None and old_text.strip() == new_text.strip():
+        raise AmendError("refused: the old text and the new text are the same. Nothing was changed.")
+
+
+def propose(root, target_kind: str, target: str, old_text: str | None, new_text: str, by: str,
+            today: str | None = None) -> dict:
+    """File a proposal. A rule proposal without old text reads it from the rule; a guard proposal must hold both.
+
+    At once refused: STOP-AMEND, a never-amendable target (only the owner changes those), an unknown rule id
+    or guard name, a rule whose old text is not the current text. Below the evidence threshold the proposal is
+    refused with the counts; at or above it the proposal is open for a vote."""
+    root = Path(root)
+    today = today or _today()
+    if stopped(root):
+        raise AmendError(f"refused: {VETO_FILE} stops all amendments. Nothing was changed.")
+    _check_proposal(target_kind, target, old_text, new_text, by)
+    if target_kind == "guard":
+        if target in NEVER_GUARDS:
+            raise AmendError(f"refused: {target} is never amended this way ({NEVER_GUARDS[target]}). Only the owner "
+                             "changes it. Nothing was changed.")
+        entry = GUARDS.get(target)
+        if entry is None:
+            raise AmendError(f"refused: {target} is not a named guard. Nothing was changed.")
+        protects = entry["protects"]
+        current = None
+    else:
+        rule = _rule_by_id(root, target)
+        if rule is None:
+            raise AmendError(f"refused: {target} is no rule id of rules.yaml. Nothing was changed.")
+        word = never_reason(target_kind, target, rule)
+        if word is not None:
+            raise AmendError(f"refused: {target} is never amended this way ({word}). Only the owner changes it. "
+                             "Nothing was changed.")
+        current = rule.text
+        if old_text is not None and old_text.strip() != current.strip():
+            raise AmendError(f"refused: the old text is not the current text of {target}. Nothing was changed.")
+        old_text = current
+        if old_text.strip() == new_text.strip():
+            raise AmendError("refused: the old text and the new text are the same. Nothing was changed.")
+        protects = rule.cause or rule.title
+    evidence = count_evidence(root, target_kind, target, today)
+    aid = _next_id(root)
+    record = {"id": aid, "target_kind": target_kind, "target": target, "protects": protects,
+              "old_text": old_text, "new_text": new_text, "by": by, "at": today,
+              "status": OPEN if evidence_open(evidence) else REFUSED,
+              "refuse_reason": None if evidence_open(evidence) else "below_threshold",
+              "evidence": evidence, "votes": [], "decided_at": None, "veto_until": None,
+              "applied_at": None, "applied_shadow": None, "repealed_at": None, "floor_harms": []}
+    _save(root, record)
+    note = target if len(target) <= 60 else None
+    _log_event(root, aid, "proposed", note)
+    _log_event(root, aid, "evidence", None)
+    _logbook(root, f"Amendment {aid} proposes to change {target_kind} {target} (by {by}).",
+             "The target is amendable, or the refusal names the never word; " + "; ".join(evidence_lines(evidence)),
+             "Nothing was changed by this entry." if record["status"] == OPEN else
+             "The proposal is refused: the evidence is below the threshold. Nothing was changed.", today)
+    return record
+
+
+# --------------------------------------------------------------------------------------------- the vote
+
+
+def judge_lines(record: dict) -> list:
+    """The fixed lines each judge gets: the old text, the new text, what the rule protects, the counted evidence."""
+    return ([f"Proposal: {record['id']} to change {record['target_kind']} {record['target']}",
+             f"Protects: {record['protects']}",
+             f"Old text: {record['old_text']}",
+             f"New text: {record['new_text']}"]
+            + evidence_lines(record.get("evidence") or {})
+            + ["Accept only when the new text keeps what the rule protects and the evidence shows the old text "
+               "does more harm than good. Reject with a fixed code otherwise."])
+
+
+def _judge_prompt(record: dict, nonce: str) -> str:
+    lines = judge_lines(record)
+    return ("\n".join(lines) + f"\nAnswer with one line: {panel.TAG} {nonce} "
+            "{\"verdict\": \"accept\"|\"reject\", \"codes\": [...], \"line\": \"...\"}. "
+            "An accept holds exactly [\"ok\"].")
+
+
+def check_judges(judges: list) -> list:
+    """[(name, platform)] of the judges, or raises. Two judges of two platforms, or three of three platforms."""
+    if not isinstance(judges, list) or len(judges) not in (2, 3):
+        raise AmendError("refused: the vote needs two or three judges. Nothing was changed.")
+    seen = set()
+    for j in judges:
+        if (not isinstance(j, (list, tuple)) or len(j) != 2 or not isinstance(j[0], str) or not isinstance(j[1], str)):
+            raise AmendError("refused: each judge is a name and a platform. Nothing was changed.")
+        if j[0] in seen:
+            raise AmendError("refused: the judges are different agents. Nothing was changed.")
+        seen.add(j[0])
+    platforms = [p for _n, p in judges]
+    if any(p not in panel.PANEL_PLATFORMS for p in platforms):
+        raise AmendError("refused: every judge is of a panel platform. Nothing was changed.")
+    if len(set(platforms)) < (3 if len(judges) == 3 else 2):
+        raise AmendError("refused: the judges are of at least two different platforms, three when three are "
+                         "listed. Nothing was changed.")
+    return [(n, p) for n, p in judges]
+
+
+def decide_vote(verdicts: list) -> tuple:
+    """(accepted, reason): every judge must accept; one reject ends it. Missing answers are not votes."""
+    parsed = list(verdicts)
+    if len(parsed) not in (2, 3) or any(v is None for v in parsed):
+        raise AmendError("refused: every judge must answer. Nothing was changed.")
+    if any(v.verdict != panel.ACCEPT for v in parsed):
+        rejects = [v for v in parsed if v.verdict == panel.REJECT]
+        return False, {"codes": sorted({c for v in rejects for c in v.codes if c != "ok"}),
+                       "lines": [v.line for v in rejects if v.line]}
+    if len(parsed) == 2:
+        what, _codes = panel.decide(parsed[0], parsed[1], 1)
+        if what != panel.MERGE:
+            return False, {"codes": ["unclear"], "lines": []}
+    return True, {"codes": [], "lines": []}
+
+
+def record_vote(root, aid: str, judges: list, verdict_texts: list, nonce: str, today: str | None = None,
+                now: float | None = None) -> dict:
+    """Record the judges' vote on an open proposal. Uses panel.parse_verdict and panel.decide; no second panel.
+
+    One reject ends it: the proposal is refused and the reject's line is recorded. On every accept the
+    proposal is accepted, the veto wait starts, and the owner gets one notice with the veto line."""
+    root = Path(root)
+    today = today or _today()
+    if stopped(root):
+        raise AmendError(f"refused: {VETO_FILE} stops all amendments. Nothing was changed.")
+    record = _load(root, aid)
+    if record["status"] != OPEN:
+        raise AmendError(f"refused: amendment {aid} is not open for a vote ({record['status']}). Nothing was changed.")
+    judges = check_judges(judges)
+    if len(judges) != len(verdict_texts):
+        raise AmendError("refused: every judge answers once. Nothing was changed.")
+    verdicts = [panel.parse_verdict(t, nonce) for t in verdict_texts]
+    record["votes"] = [{"judge": n, "platform": p, "verdict": (v.verdict if v else None),
+                        "codes": list(v.codes) if v else [], "line": (v.line if v else None)} for (n, p), v in
+                       zip(judges, verdicts)]
+    accepted, detail = decide_vote(verdicts)
+    record["decided_at"] = today
+    if not accepted:
+        record["status"] = REFUSED
+        record["refuse_reason"] = "rejected"
+        record["reject"] = detail
+        _save(root, record)
+        _log_event(root, aid, "vote", "rejected")
+        _log_event(root, aid, "refused", "rejected")
+        _logbook(root, f"Amendment {aid} was refused by the panel.",
+                 f"Reject codes: {', '.join(detail['codes']) or 'none'}; "
+                 f"reject line: {detail['lines'][0] if detail['lines'] else 'none'}",
+                 "Nothing was changed by this entry.", today)
+        return record
+    record["status"] = ACCEPTED
+    record["veto_until"] = int(now if now is not None else time.time()) + AMEND_VETO_S
+    _save(root, record)
+    _log_event(root, aid, "vote", "accepted")
+    _log_event(root, aid, "accepted", None)
+    _logbook(root, f"Amendment {aid} was accepted by the panel and waits for the owner's veto.",
+             f"Veto before the wait ends with: umwayi amend veto {aid}",
+             "Nothing was changed by this entry.", today)
+    tell_owner(root, aid)
+    return record
+
+
+def tell_owner(root, aid: str) -> bool:
+    """One notice to the owner through the notice path that exists, with the line to paste to veto."""
+    from deploy import notify
+    record = _load(root, aid)
+    text = f"Amendment {aid} waits for your veto. Veto with: umwayi amend veto {aid}"
+    try:
+        return bool(notify.send(notify.Message(f"amend:{aid}:veto", "owner", text)))
+    except Exception:
+        return False
+
+
+def start_vote(root, aid: str, author: str, names: list, run=None, seed: str | None = None,
+               today: str | None = None, now: float | None = None, out=print) -> dict:
+    """Ask the panel's judges for their vote, as the panel judges a plan. `run` asks one judge for its text.
+
+    The judges are drawn by `deploy.shadow.judges_for` (never the author), each gets the fixed judge lines,
+    and their answers are parsed with `panel.parse_verdict`. This writes nothing but the vote itself."""
+    from deploy import shadow
+    import secrets as _secrets
+    root = Path(root)
+    if stopped(root):
+        raise AmendError(f"refused: {VETO_FILE} stops all amendments. Nothing was changed.")
+    record = _load(root, aid)
+    if record["status"] != OPEN:
+        raise AmendError(f"refused: amendment {aid} is not open for a vote ({record['status']}). Nothing was changed.")
+    try:
+        roles = shadow.judges_for(author, names, seed or _secrets.token_hex(16), f"amend {aid}", root=root)
+    except panel.PanelError as e:
+        raise AmendError(f"refused: the panel cannot judge ({e}). Nothing was changed.") from e
+    judges = [(roles.judges[0], _platform_of(root, names, roles.judges[0])),
+              (roles.judges[1], _platform_of(root, names, roles.judges[1]))]
+    ask = run or shadow._agent_run
+    nonce = _secrets.token_hex(8)
+    texts = [ask(str(root), name, _judge_prompt(record, nonce)) for name, _p in judges]
+    return record_vote(root, aid, judges, texts, nonce, today=today, now=now)
+
+
+def _platform_of(root, names, judge: str) -> str:
+    from deploy import shadow
+    try:
+        plats = shadow.platforms_of(root, names)
+    except Exception:
+        plats = []
+    table = dict(zip(list(names), list(plats)))
+    platform = table.get(judge)
+    if platform not in panel.PANEL_PLATFORMS:
+        raise AmendError("refused: every judge is of a panel platform. Nothing was changed.")
+    return platform
+
+
+# --------------------------------------------------------------------------------------------- veto
+
+
+def veto(root, aid: str, by: str, today: str | None = None, now: float | None = None) -> dict:
+    """The owner's veto inside the waiting period. A vetoed amendment is never applied."""
+    root = Path(root)
+    today = today or _today()
+    record = _load(root, aid)
+    if record.get("applied_at") is not None:
+        raise AmendError(f"refused: amendment {aid} is already applied. Repeal it instead. Nothing was changed.")
+    if record["status"] != ACCEPTED:
+        raise AmendError(f"refused: amendment {aid} waits for no veto ({record['status']}). Nothing was changed.")
+    record["status"] = VETOED
+    record["vetoed_by"] = by
+    record["vetoed_at"] = today
+    _save(root, record)
+    _log_event(root, aid, "vetoed", None)
+    _logbook(root, f"Amendment {aid} was vetoed by {by}.",
+             "The veto came inside the waiting period.", "Nothing was changed by this entry.", today)
+    return record
+
+
+def veto_due(record: dict, now: float) -> bool:
+    """True when the waiting period of an accepted amendment has passed."""
+    return (record.get("status") == ACCEPTED and record.get("applied_at") is None
+            and isinstance(record.get("veto_until"), int) and now >= record["veto_until"])
+
+
+# --------------------------------------------------------------------------------------------- applying
+
+
+def auto_apply_on(root) -> bool:
+    """True only when the owner's autonomy.yaml holds `amend_apply: true`. Read only; absent or off means shadow.
+
+    This reads the file directly instead of `autonomy.read_settings`: that gate demands every setting it knows
+    and refuses unknown ones, while this switch defaults to off and is only a commented example line there."""
+    try:
+        from umwayi import miniyaml
+        data = miniyaml.loads((Path(root) / "autonomy.yaml").read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    return isinstance(data, dict) and data.get("amend_apply") is True
+
+
+def _rules_text(root) -> str:
+    try:
+        return (Path(root) / "rules.yaml").read_text(encoding="utf-8")
+    except OSError as e:
+        raise AmendError("refused: rules.yaml cannot be read. Nothing was changed.") from e
+
+
+def _rule_block(text: str, rid: str) -> tuple:
+    """(start, end) line span of the rule block with this id, or raises. A block is the `- id:` line and every
+    deeper indented line after it."""
+    lines = text.split("\n")
+    start = None
+    for i, line in enumerate(lines):
+        if re.fullmatch(r"\s*-\s+id:\s+" + re.escape(rid) + r"\s*", line):
+            start = i
+            break
+    if start is None:
+        raise AmendError(f"refused: {rid} is no rule of rules.yaml now. Nothing was changed.")
+    end = start + 1
+    while end < len(lines) and (not lines[end].strip() or (re.match(r"\s", lines[end])
+          and not re.fullmatch(r"\s*-\s+id:\s+\S.*", lines[end]))):
+        end += 1
+    return start, end
+
+
+def _validated(root, candidate: str) -> None:
+    import tempfile
+    fd, tmp = tempfile.mkstemp(prefix="amend-rules-", suffix=".yaml", dir=str(Path(root)))
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(candidate)
+        result = rulesvalidate.validate(Path(tmp))
+    finally:
+        try:
+            Path(tmp).unlink()
+        except OSError:
+            pass
+    if result.code != 0:
+        raise AmendError("refused: the amended rules.yaml does not validate. Nothing was changed.")
+
+
+def apply_rule_text(root, record: dict, today: str) -> tuple:
+    """Replace exactly the old text of this one rule with the new text, validated, with a review date for a Yes rule.
+
+    Returns (old_text, new_text). Raises when the current text is not the recorded old text."""
+    root = Path(root)
+    text = _rules_text(root)
+    start, end = _rule_block(text, record["target"])
+    block = "\n".join(text.split("\n")[start:end])
+    try:
+        current = _rule_by_id(root, record["target"])
+    except AmendError:
+        current = None
+    if current is None or current.text.strip() != record["old_text"].strip():
+        raise AmendError(f"refused: the text of {record['target']} changed since the proposal. Nothing was changed.")
+    old_line = f"text: {current.text}"
+    if old_line not in block:
+        raise AmendError(f"refused: the text of {record['target']} is not one line now. Nothing was changed.")
+    core, trail = _split_trail(block)
+    core = core.replace(old_line, f"text: {record['new_text']}", 1)
+    review_added = None
+    if current.verdict == rules.YES and "review_by:" not in block:
+        review_added = (_date.fromisoformat(today) + timedelta(days=REVIEW_DAYS)).isoformat()
+        core = core + f"\n    review_by: {review_added}"
+    block = core + trail
+    lines = text.split("\n")
+    candidate = "\n".join(lines[:start] + [block] + lines[end:])
+    _validated(root, candidate)
+    (root / "rules.yaml").write_text(candidate, encoding="utf-8")
+    return current.text, record["new_text"], review_added
+
+
+def _split_trail(block: str) -> tuple:
+    """(block without trailing newlines, the trailing newlines): the surgery keeps blank lines byte for byte."""
+    core = block.rstrip("\n")
+    return core, block[len(core):]
+
+
+def _restore_rule_text(root, record: dict) -> None:
+    """Put the exact old text of this rule back (and drop the review date the apply added, if any). Validated."""
+    root = Path(root)
+    text = _rules_text(root)
+    start, end = _rule_block(text, record["target"])
+    block = "\n".join(text.split("\n")[start:end])
+    new_line = f"text: {record['new_text']}"
+    if new_line not in block:
+        raise AmendError(f"refused: the text of {record['target']} changed since the apply. Nothing was changed.")
+    core, trail = _split_trail(block)
+    core = core.replace(new_line, f"text: {record['old_text']}", 1)
+    if record.get("review_added"):
+        suffix = f"\n    review_by: {record['review_added']}"
+        if not core.endswith(suffix):
+            raise AmendError(f"refused: the text of {record['target']} changed since the apply. Nothing was changed.")
+        core = core[:-len(suffix)]
+    lines = text.split("\n")
+    candidate = "\n".join(lines[:start] + [core + trail] + lines[end:])
+    _validated(root, candidate)
+    (root / "rules.yaml").write_text(candidate, encoding="utf-8")
+
+
+def guard_body_line(aid: str) -> str:
+    """The line a pull request that carries a guard amendment must hold in its body."""
+    return f"Amendment: {aid}"
+
+
+def pr_names_amendment(body: str, aid: str) -> bool:
+    """True when the pull request body names this amendment on its own line.
+
+    This is how the panel tells a pull request that carries a guard amendment from one that weakens a guard
+    without one: the first names its amendment and the record says accepted; the second names none and still
+    goes to the owner."""
+    if not isinstance(body, str) or not isinstance(aid, str):
+        return False
+    return any(ln.strip() == guard_body_line(aid) for ln in body.split("\n"))
+
+
+def apply(root, aid: str, by: str, today: str | None = None, now: float | None = None) -> dict:
+    """Apply an accepted amendment after the waiting period. An owner command; the switch decides shadow or apply.
+
+    A rule amendment replaces exactly the old text of that one rule, validated, with a review date for a Yes
+    rule, and a logbook entry with old and new. A guard amendment is never applied to code in place: it becomes
+    one queue task that names the amendment. STOP-AMEND stops every apply."""
+    root = Path(root)
+    today = today or _today()
+    now = now if now is not None else time.time()
+    if stopped(root):
+        raise AmendError(f"refused: {VETO_FILE} stops all amendments. Nothing was changed.")
+    record = _load(root, aid)
+    if record["status"] != ACCEPTED:
+        raise AmendError(f"refused: amendment {aid} is not accepted ({record['status']}). Nothing was changed.")
+    if record.get("applied_at") is not None:
+        raise AmendError(f"refused: amendment {aid} is already applied. Nothing was changed.")
+    if not veto_due(record, now):
+        raise AmendError(f"refused: amendment {aid} still waits for the owner's veto until "
+                         f"{record.get('veto_until')}. Nothing was changed.")
+    if record["target_kind"] == "guard":
+        row = taskqueue.add(root, "task", f"Apply amendment {aid} for guard {record['target']}",
+                            f"Carry {aid} ({record['old_text']} to {record['new_text']}) through a pull request "
+                            f"whose body names it on its own line: {guard_body_line(aid)}", today)
+        record["applied_at"] = today
+        record["applied_shadow"] = False
+        record["queue_row"] = row.id
+        record["status"] = APPLIED
+        _save(root, record)
+        _log_event(root, aid, "applied", None)
+        _logbook(root, f"Amendment {aid} became queue task {row.id}: guard {record['target']} is never changed "
+                        "in place.",
+                 f"The pull request that carries it names {guard_body_line(aid)} in its body.",
+                 "No code was changed by this entry.", today)
+        return record
+    before = (Path(root) / "rules.yaml").read_bytes()
+    old_text, new_text, review_added = apply_rule_text(root, record, today)
+    record["rules_before_sha256"] = logbook.sha256_hex(before)
+    record["review_added"] = review_added
+    record["applied_at"] = today
+    record["applied_shadow"] = False
+    record["status"] = APPLIED
+    _save(root, record)
+    _log_event(root, aid, "applied", None)
+    _logbook(root, f"Amendment {aid} changed rule {record['target']}: old text {old_text}; new text {new_text}.",
+             "The amended file passed umwayi rules validate; a Yes rule carries a review_by date "
+             f"{REVIEW_DAYS} days ahead.",
+             "Nothing else was changed by this entry.", today)
+    return record
+
+
+def shadow_record(root, aid: str, today: str | None = None) -> dict:
+    """Record an accepted amendment as accepted in shadow: nothing in rules.yaml changes.
+
+    The owner gets the exact line to apply it (`umwayi amend apply A-NNNN`)."""
+    root = Path(root)
+    today = today or _today()
+    record = _load(root, aid)
+    if record["status"] != ACCEPTED:
+        raise AmendError(f"refused: amendment {aid} is not accepted ({record['status']}). Nothing was changed.")
+    record["applied_shadow"] = True
+    _save(root, record)
+    _log_event(root, aid, "vote", "shadow")
+    _logbook(root, f"Amendment {aid} is accepted in shadow: rules.yaml is unchanged.",
+             f"Apply it with: umwayi amend apply {aid}",
+             "Nothing was changed by this entry.", today)
+    return record
+
+
+def maybe_apply_due(root, today: str | None = None, now: float | None = None) -> list:
+    """Apply every accepted amendment whose wait has passed when the owner's switch is on. Returns the applied ids.
+
+    The loop does not call this yet (step 1 files the mechanism only); the owner runs `umwayi amend apply`."""
+    root = Path(root)
+    today = today or _today()
+    now = now if now is not None else time.time()
+    if stopped(root) or not auto_apply_on(root):
+        return []
+    done = []
+    for p in sorted(_dir(root).glob("A-*.json")):
+        m = re.fullmatch(r"A-([0-9]{4})\.json", p.name)
+        if not m:
+            continue
+        try:
+            record = _load(root, f"A-{m.group(1)}")
+        except AmendError:
+            continue
+        if veto_due(record, now):
+            try:
+                apply(root, f"A-{m.group(1)}", "owner", today=today, now=now)
+            except AmendError:
+                continue
+            done.append(f"A-{m.group(1)}")
+    return done
+
+
+# --------------------------------------------------------------------------------------------- repeal
+
+
+def repeal(root, aid: str, by: str, today: str | None = None) -> dict:
+    """The owner puts the old text back. For a rule the exact old text is restored, validated, and logged."""
+    root = Path(root)
+    today = today or _today()
+    record = _load(root, aid)
+    if record.get("applied_at") is None:
+        raise AmendError(f"refused: amendment {aid} is not applied. Nothing was changed.")
+    if record.get("repealed_at") is not None:
+        raise AmendError(f"refused: amendment {aid} is already repealed. Nothing was changed.")
+    if record["target_kind"] == "rule":
+        _restore_rule_text(root, record)
+    record["repealed_at"] = today
+    record["status"] = REPEALED
+    _save(root, record)
+    _log_event(root, aid, "repealed", None)
+    _logbook(root, f"Amendment {aid} was repealed by {by}: the old text of {record['target']} is back.",
+             "The restored file passed umwayi rules validate.", "Nothing else was changed by this entry.", today)
+    return record
+
+
+# --------------------------------------------------------------------------------------------- the floor
+
+
+def floor_check(root, action: dict, decision, today: str | None = None) -> str | None:
+    """An amended rule goes back by itself when a floor had to lower a call that the new text allowed.
+
+    When the always owner stop of `umwayi/rules.py` lowered a call that a currently applied amendment had
+    answered Yes to, the old text is put back, the harm is recorded on the amendment, and the id is returned.
+    Otherwise None. This never changes the answer: it only restores the owner's file and records the harm."""
+    root = Path(root)
+    today = today or _today()
+    try:
+        if decision.rule_id != rules.OWNER_STOP_ID:
+            return None
+        matched = list(decision.matched or ())
+    except AttributeError:
+        return None
+    for rid in matched:
+        for p in sorted(_dir(root).glob("A-*.json")):
+            m = re.fullmatch(r"A-([0-9]{4})\.json", p.name)
+            if not m:
+                continue
+            try:
+                record = _load(root, f"A-{m.group(1)}")
+            except AmendError:
+                continue
+            if (record.get("target_kind") != "rule" or record.get("target") != rid
+                    or record.get("status") != APPLIED):
+                continue
+            current = _rule_by_id(root, rid)
+            if current is None or current.verdict != rules.YES:
+                continue
+            record["floor_harms"].append({"day": today, "fact": "owner_stop",
+                                         "action": str(action.get("type")) if isinstance(action, dict) else "?"})
+            try:
+                _restore_rule_text(root, record)
+                record["status"] = FLOOR_REVERTED
+            except AmendError:
+                pass
+            _save(root, record)
+            try:
+                _log_event(root, record["id"], "floor_harm", "owner_stop")
+            except AmendError:
+                pass
+            try:
+                _logbook(root, f"Amendment {record['id']} harmed {rid}: a floor lowered a call the new text "
+                                "allowed, so the old text is back.",
+                         "Harm of the amendment: owner_stop.",
+                         "The answer that fired the floor is unchanged by this entry.", today)
+            except AmendError:
+                pass
+            return record["id"]
+    return None
+
+
+# --------------------------------------------------------------------------------------------- list and show
+
+
+def list_all(root) -> list:
+    """[(id, target_kind, target, status)] of every proposal, oldest first."""
+    out = []
+    d = _dir(root)
+    if d.is_dir():
+        for p in sorted(d.glob("A-*.json")):
+            m = re.fullmatch(r"A-([0-9]{4})\.json", p.name)
+            if not m:
+                continue
+            try:
+                record = _load(root, f"A-{m.group(1)}")
+            except AmendError:
+                continue
+            out.append((record["id"], record["target_kind"], record["target"], record["status"]))
+    return out
+
+
+def show(root, aid: str) -> dict:
+    """The whole record of one proposal."""
+    return _load(root, aid)
+

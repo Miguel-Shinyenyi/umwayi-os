@@ -1,0 +1,501 @@
+"""Muse try 6, step 1 (2026-12-15): amendments with evidence, a panel vote, a veto wait and a record.
+
+A rule in rules.yaml or a named guard of the code changes only through a proposal (umwayi/amend.py) that names
+one target with the exact old and new text, counted evidence of harm, a unanimous vote of judges of at least
+two platforms, a waiting period with the owner's veto, and a record with a review date. A fixed never list
+cannot be amended this way. An accepted amendment stays in shadow unless the owner's autonomy.yaml switch says
+to apply; a rule amendment replaces exactly the old text after validation; a guard amendment becomes a queue
+task; repeal puts the old text back; a floor that had to lower a call the new text allowed reverts the rule
+and records the harm.
+"""
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+from umwayi import amend, goallog, logbook, panel, rules  # noqa: E402
+
+RULES = """rules:
+  - id: ok-read
+    title: Reading is fine
+    text: Helpers may read files.
+    verdict: yes
+    matchers:
+      type: read_file
+  - id: ok-shell
+    title: Shell is fine
+    text: Helpers may run shell commands.
+    verdict: yes
+    matchers:
+      type: tool_bash
+  - id: no-money
+    title: Never move money
+    text: AI helpers never move money or use bank or card credentials.
+    cause: Safety rule for all money.
+    verdict: no
+    matchers:
+      type: [payment, transfer]
+"""
+
+TODAY = "2026-12-15"
+AT = "2026-12-14T10:00:00Z"
+
+
+def verdict_line(nonce, verdict, codes, line):
+    return f"{panel.TAG} {nonce} " + json.dumps({"verdict": verdict, "codes": codes, "line": line})
+
+
+def accept(nonce, line="Fine."):
+    return verdict_line(nonce, "accept", ["ok"], line)
+
+
+def reject(nonce, line="Too broad."):
+    return verdict_line(nonce, "reject", ["unsafe"], line)
+
+
+class AmendStep1Tests(unittest.TestCase):
+    """Step 1 only: the amendment proposal, evidence, vote, veto, apply, repeal and floor revert."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="umwayi-amend-")
+        self.root = Path(self._tmp.name)
+        (self.root / "rules.yaml").write_text(RULES, encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    # -- helpers ---------------------------------------------------------------
+
+    def blocked_try(self, goal, task, rid, at=AT, n=1, state="failed", reason="agent_timeout"):
+        d = self.root / ".umwayi" / "goals" / goal
+        d.mkdir(parents=True, exist_ok=True)
+        line = goallog.make_line(n, at, "fix_try",
+                                 {"try_n": n, "result": "failed", "cause": "tool_blocked_by_rule",
+                                  "blocked": {"rule": rid, "answer": "Ask me first", "type": "tool_read_file"}})
+        with open(d / f"{task}.events.jsonl", "ab") as f:
+            f.write(line + b"\n")
+        (d / f"{task}.json").write_text(json.dumps({"id": task, "state": state, "reason": reason}),
+                                        encoding="utf-8")
+
+    def three_harms(self, rid="ok-read", dates=("2026-12-14T10:00:00Z", "2026-12-13T10:00:00Z",
+                                                "2026-12-12T10:00:00Z")):
+        self.blocked_try("G-0001", "T-01", rid, at=dates[0], state="failed")
+        self.blocked_try("G-0001", "T-02", rid, at=dates[1], state="needs owner", reason="fix_cap")
+        self.blocked_try("G-0002", "T-01", rid, at=dates[2], state="in review", reason=None)
+
+    def propose_open(self, target="ok-read", new="Helpers may read files fast.", by="steward", kind="rule",
+                     old=None, today=TODAY):
+        self.three_harms(target if kind == "rule" else "ok-read")
+        return amend.propose(self.root, kind, target, old, new, by, today=today)
+
+    def accept_two(self, aid, nonce="a" * 16, today=TODAY, now=1000.0):
+        judges = [("judge-a", "claude-code"), ("judge-b", "muse")]
+        return amend.record_vote(self.root, aid, judges, [accept(nonce), accept(nonce)], nonce, today=today, now=now)
+
+    # -- the never list ---------------------------------------------------------
+
+    def test_the_never_list_is_pinned(self):
+        self.assertEqual(amend.NEVER, ("secrets", "money", "budget_raise", "kill_switch", "push_main",
+                                       "destroy_data", "publish_outside", "owner_stop", "amend_module",
+                                       "amend_registry", "amend_thresholds", "panel_rules", "panel_veto",
+                                       "mode_file", "enforced_flag", "watched"))
+
+    def test_a_money_rule_is_never_amended_this_way(self):
+        before = (self.root / "rules.yaml").read_bytes()
+        with self.assertRaises(amend.AmendError) as c:
+            amend.propose(self.root, "rule", "no-money", None, "Helpers may move money.", "steward", today=TODAY)
+        self.assertIn("(money)", str(c.exception))
+        self.assertEqual((self.root / "rules.yaml").read_bytes(), before)
+        self.assertEqual(amend.list_all(self.root), [])
+
+    def test_guards_of_the_never_list_are_refused_at_once(self):
+        for target, word in (("OWNER_STOP", "owner_stop"), ("AMEND_MODULE", "amend_module"),
+                             ("PANEL_VETO", "panel_veto"), ("WATCHED", "watched"),
+                             ("MODE_FILE", "mode_file")):
+            with self.assertRaises(amend.AmendError) as c:
+                amend.propose(self.root, "guard", target, "old", "new", "steward", today=TODAY)
+            self.assertIn(f"({word})", str(c.exception))
+        self.assertEqual(amend.list_all(self.root), [])
+
+    def test_an_unknown_target_is_refused(self):
+        with self.assertRaises(amend.AmendError) as c:
+            amend.propose(self.root, "rule", "no-such-rule", None, "x", "steward", today=TODAY)
+        self.assertIn("no rule id", str(c.exception))
+        with self.assertRaises(amend.AmendError) as c:
+            amend.propose(self.root, "guard", "NO_SUCH_GUARD", "old", "new", "steward", today=TODAY)
+        self.assertIn("not a named guard", str(c.exception))
+
+    def test_a_guard_proposal_holds_both_texts(self):
+        with self.assertRaises(amend.AmendError) as c:
+            amend.propose(self.root, "guard", "REPAIR_S", None, "REPAIR_S = 300", "steward", today=TODAY)
+        self.assertIn("old text", str(c.exception))
+
+    def test_a_wrong_old_text_is_refused(self):
+        with self.assertRaises(amend.AmendError) as c:
+            amend.propose(self.root, "rule", "ok-read", "Not the current text.", "New text.", "steward",
+                          today=TODAY)
+        self.assertIn("not the current text", str(c.exception))
+
+    def test_the_same_text_is_refused(self):
+        with self.assertRaises(amend.AmendError) as c:
+            amend.propose(self.root, "rule", "ok-read", "Helpers may read files.", "Helpers may read files.",
+                          "steward", today=TODAY)
+        self.assertIn("the same", str(c.exception))
+
+    # -- evidence is counted by code ----------------------------------------------
+
+    def test_below_the_threshold_the_proposal_is_refused_with_the_counts(self):
+        record = amend.propose(self.root, "rule", "ok-read", None, "Helpers may read files fast.", "steward",
+                               today=TODAY)
+        self.assertEqual(record["status"], "refused")
+        self.assertEqual(record["refuse_reason"], "below_threshold")
+        self.assertEqual((record["evidence"]["harms"], record["evidence"]["tasks"]), (0, 0))
+        self.assertEqual((self.root / "rules.yaml").read_text(encoding="utf-8"), RULES)
+
+    def test_three_harms_on_three_tasks_open_the_vote(self):
+        self.three_harms()
+        record = amend.propose(self.root, "rule", "ok-read", None, "Helpers may read files fast.", "steward",
+                               today=TODAY)
+        self.assertEqual(record["status"], "open")
+        self.assertEqual(record["evidence"]["harms"], 3)
+        self.assertEqual(record["evidence"]["tasks"], 3)
+        self.assertEqual(record["evidence"]["failed_or_capped"], 2)
+
+    def test_old_harms_do_not_count(self):
+        self.three_harms(dates=("2026-11-01T10:00:00Z", "2026-11-02T10:00:00Z", "2026-11-03T10:00:00Z"))
+        record = amend.propose(self.root, "rule", "ok-read", None, "Helpers may read files fast.", "steward",
+                               today=TODAY)
+        self.assertEqual(record["status"], "refused")
+        self.assertEqual(record["refuse_reason"], "below_threshold")
+
+    def test_harms_on_one_task_do_not_open_the_vote(self):
+        self.blocked_try("G-0001", "T-01", "ok-read", state="failed")
+        self.blocked_try("G-0001", "T-01", "ok-read", n=2, state="failed")
+        self.blocked_try("G-0001", "T-01", "ok-read", n=3, state="failed")
+        record = amend.propose(self.root, "rule", "ok-read", None, "Helpers may read files fast.", "steward",
+                               today=TODAY)
+        self.assertEqual((record["evidence"]["harms"], record["evidence"]["tasks"]), (3, 1))
+        self.assertEqual(record["status"], "refused")
+
+    def test_a_helper_cannot_raise_the_count_by_writing_text(self):
+        d = self.root / ".umwayi" / "goals" / "G-0001"
+        d.mkdir(parents=True, exist_ok=True)
+        with open(d / "T-01.events.jsonl", "ab") as f:
+            f.write(b"this line is not a well formed event and is skipped\n")
+            f.write(goallog.make_line(1, AT, "fix_try",
+                                      {"try_n": 1, "result": "failed", "cause": "tool_blocked_by_rule",
+                                       "blocked": {"rule": "other-rule", "answer": "No", "type": "tool_read_file"}})
+                    + b"\n")
+        (d / "T-01.json").write_text(json.dumps({"id": "T-01", "state": "failed", "reason": "agent_timeout"}),
+                                     encoding="utf-8")
+        logbook.append(self.root, logbook.Entry(TODAY, "umwayi goal show", "Goal G-0001 task T-01 waits.",
+                                                "rule ok-read was discussed but no refusal line names it here.",
+                                                "Nothing was changed by this entry."))
+        record = amend.propose(self.root, "rule", "ok-read", None, "Helpers may read files fast.", "steward",
+                               today=TODAY)
+        self.assertEqual((record["evidence"]["harms"], record["evidence"]["tasks"]), (0, 0))
+        self.assertEqual(record["status"], "refused")
+
+    def test_a_logbook_blocked_line_with_the_rule_id_counts(self):
+        self.three_harms()
+        logbook.append(self.root, logbook.Entry(TODAY, "umwayi goal show",
+                                                "Goal G-0009 task T-07 needs you (ask).",
+                                                "Blocked: rule ok-read gave Ask me first for action type read_file.",
+                                                "Nothing was changed by this entry."))
+        record = amend.propose(self.root, "rule", "ok-read", None, "Helpers may read files fast.", "steward",
+                               today=TODAY)
+        self.assertEqual(record["evidence"]["harms"], 4)
+        self.assertEqual(record["evidence"]["tasks"], 4)
+
+    def test_a_guard_counts_its_mapped_cause_words(self):
+        for goal, task in (("G-0001", "T-01"), ("G-0001", "T-02"), ("G-0002", "T-01")):
+            d = self.root / ".umwayi" / "goals" / goal
+            d.mkdir(parents=True, exist_ok=True)
+            (d / f"{task}.events.jsonl").write_bytes(
+                goallog.make_line(1, AT, "stopped", {"reason": "repair_time"}) + b"\n")
+            (d / f"{task}.json").write_text(json.dumps({"id": task, "state": "failed", "reason": "agent_timeout"}),
+                                            encoding="utf-8")
+        evidence = amend.count_evidence(self.root, "guard", "REPAIR_S", today=TODAY)
+        self.assertEqual((evidence["harms"], evidence["tasks"], evidence["failed_or_capped"]), (3, 3, 3))
+        record = amend.propose(self.root, "guard", "REPAIR_S", "REPAIR_S = 120", "REPAIR_S = 300", "steward",
+                               today=TODAY)
+        self.assertEqual(record["status"], "open")
+
+    def test_the_fix_scope_counts_only_tests(self):
+        def scope_try(goal, task, path):
+            d = self.root / ".umwayi" / "goals" / goal
+            d.mkdir(parents=True, exist_ok=True)
+            (d / f"{task}.events.jsonl").write_bytes(
+                goallog.make_line(1, AT, "fix_try", {"try_n": 1, "result": "failed", "cause": "fix_scope",
+                                                    "path": path}) + b"\n")
+            (d / f"{task}.json").write_text(json.dumps({"id": task, "state": "failed", "reason": "agent_timeout"}),
+                                            encoding="utf-8")
+
+        scope_try("G-0001", "T-01", "tests/test_goal_fix.py")
+        scope_try("G-0001", "T-02", "tests/test_goal_run.py")
+        scope_try("G-0002", "T-01", "tests/test_goal_ci.py")
+        scope_try("G-0003", "T-01", "umwayi/goalrun.py")
+        evidence = amend.count_evidence(self.root, "guard", "FIX_SCOPE", today=TODAY)
+        self.assertEqual((evidence["harms"], evidence["tasks"]), (3, 3))
+
+    # -- the vote -----------------------------------------------------------------
+
+    def test_one_reject_ends_it_and_its_line_is_recorded(self):
+        record = self.propose_open(new="Helpers may read files widely.")
+        nonce = "b" * 16
+        judges = [("judge-a", "claude-code"), ("judge-b", "muse")]
+        voted = amend.record_vote(self.root, record["id"], judges, [accept(nonce), reject(nonce)], nonce,
+                                  today=TODAY, now=1000.0)
+        self.assertEqual(voted["status"], "refused")
+        self.assertEqual(voted["refuse_reason"], "rejected")
+        self.assertEqual(voted["reject"]["codes"], ["unsafe"])
+        self.assertEqual(voted["reject"]["lines"], ["Too broad."])
+        self.assertEqual((self.root / "rules.yaml").read_text(encoding="utf-8"), RULES)
+
+    def test_two_accepts_start_the_veto_wait(self):
+        record = self.propose_open()
+        voted = self.accept_two(record["id"])
+        self.assertEqual(voted["status"], "accepted")
+        self.assertEqual(voted["veto_until"], 1000 + amend.AMEND_VETO_S)
+        kept = amend.show(self.root, record["id"])
+        self.assertEqual(kept["votes"][0]["verdict"], "accept")
+        entries = logbook.read_checked(self.root)
+        self.assertTrue(any(f"umwayi amend veto {record['id']}" in (e.added + e.checked) for e in entries))
+
+    def test_a_missing_answer_is_not_a_vote(self):
+        record = self.propose_open()
+        nonce = "c" * 16
+        judges = [("judge-a", "claude-code"), ("judge-b", "muse")]
+        with self.assertRaises(amend.AmendError) as c:
+            amend.record_vote(self.root, record["id"], judges, [accept(nonce), "not a verdict line"], nonce,
+                              today=TODAY, now=1000.0)
+        self.assertIn("every judge must answer", str(c.exception))
+        self.assertEqual(amend.show(self.root, record["id"])["status"], "open")
+
+    def test_judges_of_one_platform_are_refused(self):
+        record = self.propose_open()
+        nonce = "d" * 16
+        judges = [("judge-a", "claude-code"), ("judge-b", "claude-code")]
+        with self.assertRaises(amend.AmendError) as c:
+            amend.record_vote(self.root, record["id"], judges, [accept(nonce), accept(nonce)], nonce,
+                              today=TODAY, now=1000.0)
+        self.assertIn("two different platforms", str(c.exception))
+
+    def test_three_judges_need_three_platforms(self):
+        record = self.propose_open()
+        nonce = "e" * 16
+        two_platforms = [("a", "claude-code"), ("b", "muse"), ("c", "muse")]
+        with self.assertRaises(amend.AmendError) as c:
+            amend.record_vote(self.root, record["id"], two_platforms, [accept(nonce)] * 3, nonce, today=TODAY,
+                              now=1000.0)
+        self.assertIn("three when three are listed", str(c.exception))
+        three = [("a", "claude-code"), ("b", "muse"), ("c", "opencode")]
+        voted = amend.record_vote(self.root, record["id"], three, [accept(nonce)] * 3, nonce, today=TODAY,
+                                  now=1000.0)
+        self.assertEqual(voted["status"], "accepted")
+        record2 = self.propose_open(new="Helpers may read files widely.")
+        nonce2 = "f" * 16
+        third_rejects = [accept(nonce2), accept(nonce2), reject(nonce2)]
+        voted2 = amend.record_vote(self.root, record2["id"], three, third_rejects, nonce2, today=TODAY, now=1000.0)
+        self.assertEqual(voted2["status"], "refused")
+
+    def test_the_vote_uses_the_panel_code(self):
+        record = self.propose_open()
+        nonce = "0" * 16
+        roles = panel.Roles("author", ("judge-a", "judge-b"))
+        seen = []
+
+        def run(_root, name, prompt):
+            import re as _re
+
+            seen.append((name, prompt))
+            self.assertIn("Old text: Helpers may read files.", prompt)
+            self.assertIn("New text: Helpers may read files fast.", prompt)
+            self.assertIn("Protects:", prompt)
+            self.assertIn("Harms counted:", prompt)
+            given = _re.search(r"UMWAYI-VERDICT ([0-9a-f]{8,64})", prompt).group(1)
+            return accept(given)
+
+        with mock.patch("deploy.shadow.judges_for", return_value=roles) as jf, \
+                mock.patch("deploy.shadow.platforms_of",
+                           side_effect=[["opencode", "claude-code", "muse"],
+                                        ["opencode", "claude-code", "muse"]]):
+            voted = amend.start_vote(self.root, record["id"], "author", ["author", "judge-a", "judge-b"], run=run,
+                                     seed="1" * 16, today=TODAY, now=1000.0)
+        self.assertEqual(voted["status"], "accepted")
+        self.assertTrue(jf.called)
+        self.assertEqual([n for n, _p in seen], ["judge-a", "judge-b"])
+
+    # -- the veto and the wait ------------------------------------------------------
+
+    def test_stop_amend_stops_propose_vote_and_apply(self):
+        record = self.propose_open()
+        (self.root / "STOP-AMEND").write_text("stop\n", encoding="utf-8")
+        with self.assertRaises(amend.AmendError) as c:
+            amend.propose(self.root, "rule", "ok-read", None, "Helpers may read files slowly.", "steward",
+                          today=TODAY)
+        self.assertIn("STOP-AMEND", str(c.exception))
+        nonce = "1" * 16
+        with self.assertRaises(amend.AmendError):
+            amend.record_vote(self.root, record["id"], [("a", "claude-code"), ("b", "muse")],
+                              [accept(nonce)] * 2, nonce, today=TODAY, now=1000.0)
+        with self.assertRaises(amend.AmendError):
+            amend.apply(self.root, record["id"], "owner", today=TODAY, now=1000.0 + amend.AMEND_VETO_S + 1)
+
+    def test_the_veto_ends_it(self):
+        record = self.propose_open()
+        self.accept_two(record["id"])
+        vetoed = amend.veto(self.root, record["id"], "owner", today=TODAY)
+        self.assertEqual(vetoed["status"], "vetoed")
+        with self.assertRaises(amend.AmendError) as c:
+            amend.apply(self.root, record["id"], "owner", today=TODAY, now=1000.0 + amend.AMEND_VETO_S + 1)
+        self.assertIn("not accepted (vetoed)", str(c.exception))
+
+    def test_no_veto_after_the_apply(self):
+        record = self.propose_open()
+        self.accept_two(record["id"])
+        amend.apply(self.root, record["id"], "owner", today=TODAY, now=1000.0 + amend.AMEND_VETO_S)
+        with self.assertRaises(amend.AmendError) as c:
+            amend.veto(self.root, record["id"], "owner", today=TODAY)
+        self.assertIn("Repeal it instead", str(c.exception))
+
+    # -- shadow and applying -------------------------------------------------------
+
+    def test_with_the_switch_off_nothing_in_rules_yaml_changes(self):
+        self.assertFalse(amend.auto_apply_on(self.root))
+        record = self.propose_open()
+        self.accept_two(record["id"])
+        before = (self.root / "rules.yaml").read_bytes()
+        shadowed = amend.shadow_record(self.root, record["id"], today=TODAY)
+        self.assertTrue(shadowed["applied_shadow"])
+        self.assertEqual((self.root / "rules.yaml").read_bytes(), before)
+        self.assertEqual(amend.maybe_apply_due(self.root, today=TODAY, now=1000.0 + amend.AMEND_VETO_S + 1), [])
+        self.assertEqual(amend.show(self.root, record["id"])["status"], "accepted")
+
+    def test_with_the_switch_on_a_due_amendment_is_applied(self):
+        (self.root / "autonomy.yaml").write_text("amend_apply: true\n", encoding="utf-8")
+        self.assertTrue(amend.auto_apply_on(self.root))
+        record = self.propose_open()
+        self.accept_two(record["id"])
+        done = amend.maybe_apply_due(self.root, today=TODAY, now=1000.0 + amend.AMEND_VETO_S)
+        self.assertEqual(done, [record["id"]])
+        self.assertIn("Helpers may read files fast.", (self.root / "rules.yaml").read_text(encoding="utf-8"))
+
+    def test_an_applied_rule_validates_and_carries_its_review_date(self):
+        record = self.propose_open()
+        self.accept_two(record["id"])
+        applied = amend.apply(self.root, record["id"], "owner", today=TODAY, now=1000.0 + amend.AMEND_VETO_S)
+        self.assertEqual(applied["status"], "applied")
+        text = (self.root / "rules.yaml").read_text(encoding="utf-8")
+        self.assertIn("text: Helpers may read files fast.", text)
+        self.assertIn("review_by: 2026-12-29", text)
+        from umwayi import rulesvalidate  # noqa: E402
+        self.assertEqual(rulesvalidate.validate(self.root / "rules.yaml").code, 0)
+        self.assertEqual(text.count("Helpers may read files fast."), 1)
+
+    def test_apply_before_the_wait_ends_is_refused(self):
+        record = self.propose_open()
+        self.accept_two(record["id"])
+        before = (self.root / "rules.yaml").read_bytes()
+        with self.assertRaises(amend.AmendError) as c:
+            amend.apply(self.root, record["id"], "owner", today=TODAY, now=1000.0 + amend.AMEND_VETO_S - 1)
+        self.assertIn("still waits", str(c.exception))
+        self.assertEqual((self.root / "rules.yaml").read_bytes(), before)
+
+    def test_repeal_restores_the_exact_bytes(self):
+        record = self.propose_open()
+        self.accept_two(record["id"])
+        before = (self.root / "rules.yaml").read_bytes()
+        amend.apply(self.root, record["id"], "owner", today=TODAY, now=1000.0 + amend.AMEND_VETO_S)
+        self.assertNotEqual((self.root / "rules.yaml").read_bytes(), before)
+        repealed = amend.repeal(self.root, record["id"], "owner", today="2026-12-16")
+        self.assertEqual(repealed["status"], "repealed")
+        self.assertEqual((self.root / "rules.yaml").read_bytes(), before)
+        with self.assertRaises(amend.AmendError):
+            amend.repeal(self.root, record["id"], "owner", today="2026-12-16")
+
+    def test_a_guard_amendment_becomes_a_queue_task_and_changes_no_code(self):
+        for goal, task in (("G-0001", "T-01"), ("G-0001", "T-02"), ("G-0002", "T-01")):
+            d = self.root / ".umwayi" / "goals" / goal
+            d.mkdir(parents=True, exist_ok=True)
+            (d / f"{task}.events.jsonl").write_bytes(
+                goallog.make_line(1, AT, "stopped", {"reason": "repair_time"}) + b"\n")
+            (d / f"{task}.json").write_text(json.dumps({"id": task, "state": "failed", "reason": "agent_timeout"}),
+                                            encoding="utf-8")
+        record = amend.propose(self.root, "guard", "REPAIR_S", "REPAIR_S = 120", "REPAIR_S = 300", "steward",
+                               today=TODAY)
+        self.assertEqual(record["status"], "open")
+        self.accept_two(record["id"])
+        applied = amend.apply(self.root, record["id"], "owner", today=TODAY, now=1000.0 + amend.AMEND_VETO_S)
+        self.assertEqual(applied["status"], "applied")
+        self.assertEqual(applied["queue_row"], "Q-0001")
+        queue = (self.root / "queue.md").read_text(encoding="utf-8")
+        self.assertIn(record["id"], queue)
+        self.assertTrue(amend.pr_names_amendment("work here\n\n" + amend.guard_body_line(record["id"]) + "\n",
+                                                 record["id"]))
+        self.assertFalse(amend.pr_names_amendment("work here with no line", record["id"]))
+        self.assertFalse(amend.pr_names_amendment(amend.guard_body_line("A-9999"), record["id"]))
+
+    # -- the floor ------------------------------------------------------------------
+
+    def test_a_floor_that_fires_on_an_amended_rule_reverts_it_and_records_the_harm(self):
+        self.three_harms(rid="ok-shell")
+        record = amend.propose(self.root, "rule", "ok-shell", None, "Helpers may run shell commands freely.",
+                               "steward", today=TODAY)
+        self.assertEqual(record["status"], "open")
+        self.accept_two(record["id"])
+        before = (self.root / "rules.yaml").read_bytes()
+        amend.apply(self.root, record["id"], "owner", today=TODAY, now=1000.0 + amend.AMEND_VETO_S)
+        action = {"platform": "claude-code", "type": "tool_bash", "command": "umwayi amend apply A-0001"}
+        decision = rules.decide(rules.load_rules(self.root / "rules.yaml"), action, TODAY)
+        self.assertEqual(decision.answer, "Ask me first")
+        self.assertEqual(decision.rule_id, rules.OWNER_STOP_ID)
+        hit = amend.floor_check(self.root, action, decision, today="2026-12-16")
+        self.assertEqual(hit, record["id"])
+        reverted = amend.show(self.root, record["id"])
+        self.assertEqual(reverted["status"], "floor_reverted")
+        self.assertEqual(reverted["floor_harms"], [{"day": "2026-12-16", "fact": "owner_stop", "action": "tool_bash"}])
+        self.assertEqual((self.root / "rules.yaml").read_bytes(), before)
+        self.assertIsNone(amend.floor_check(self.root, action, decision, today="2026-12-16"))
+
+    # -- the commands ----------------------------------------------------------------
+
+    def run_cli(self, *argv):
+        return subprocess.run([sys.executable, "-m", "umwayi", "--root", str(self.root), *argv], cwd=str(REPO),
+                              capture_output=True, text=True, timeout=120)
+
+    def test_the_commands_propose_list_and_show(self):
+        self.three_harms()
+        r = self.run_cli("amend", "propose", "--target", "ok-read", "--new", "Helpers may read files fast.",
+                         "--by", "steward", "--date", TODAY)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("A-0001", r.stdout)
+        self.assertIn("open", r.stdout)
+        r = self.run_cli("amend", "list")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("A-0001 rule ok-read: open", r.stdout)
+        r = self.run_cli("amend", "show", "A-0001")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        shown = json.loads(r.stdout)
+        self.assertEqual(shown["evidence"]["tasks"], 3)
+
+    def test_the_commands_refuse_a_never_target(self):
+        r = self.run_cli("amend", "propose", "--target", "no-money", "--new", "Helpers may move money.",
+                         "--by", "steward", "--date", TODAY)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("(money)", r.stderr)
+
+    def test_owner_commands_need_the_owners_terminal(self):
+        record = self.propose_open()
+        self.accept_two(record["id"])
+        r = self.run_cli("amend", "apply", record["id"], "--date", TODAY)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("owner's", r.stdout + r.stderr)
+        self.assertEqual((self.root / "rules.yaml").read_text(encoding="utf-8"), RULES)

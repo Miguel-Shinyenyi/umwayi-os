@@ -334,6 +334,7 @@
   "tests/test_muse_try_03.py": ["umwayi.json"],
   "tests/test_muse_try_04.py": ["umwayi.json"],
   "tests/test_muse_try_05.py": ["docs", "umwayi.json"],
+  "tests/test_muse_try_06.py": [],
   "tests/test_one_pull_request_at_a_time.py": [],
   "tests/test_owner_stop.py": ["adapters", "rules.yaml"],
   "tests/test_panel.py": ["umwayi.json"],
