@@ -39,3 +39,13 @@ Step 6 (Q-0478, 2026-12-15): while a check of the head still runs and none has f
 - A draft waits. A draft's skipped jobs read as still to come (`checks_not_started`), so a draft with no failure waits instead of refusing; the merge still needs green checks at the same head, which a draft never has.
 - `merge-asked.json` keeps no `checks_running` word. The wait is kept in `merge-checks-said.json` instead; a `not_green_now` refusal of `finish` still records and still tells the owner.
 - No real helper ran. Every new check uses made-up check lists, a fake merge step, and a fake GitHub head.
+
+What asking a silent judge again does not cover
+
+Step 7 (Q-0479, 2026-12-15): a missing answer is not a vote; with day budget left the same judges vote again on the next pass, a second silence reseats each silent judge to the next panel member of another platform, at most two more asks per head and day.
+
+- The budget check reads the day's spend at the moment of the ask. A pass that starts under the cap can still run out mid-pass; the asks already kept stand, and the next pass asks no more.
+- The reseat only looks at the panel list as named in the projects file. A list with no member of another platform than the silent judge and the answering judge leaves the seat as it was, and the same judges are asked again within the two-ask bound.
+- A hand-edited votes row never seats anyone. Rows that fail the shape check are passed over for the retry and for the standing silence; at most one fresh vote goes out over such rows, and once a sound row is kept the bound holds again.
+- The owner still hears once when the silence stands. While an ask is left the merge step stays silent; only the standing silence goes to the owner, with the word `unclear`.
+- No real helper ran. Every new check uses made-up verdict texts, a fake judge run, and a fake merge step; the two-ask bound was shown by counting rows and runs.

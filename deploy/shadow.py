@@ -517,6 +517,9 @@ def keep_vote(file, number: int, head: str, seed: str, roles: panel.Roles, first
         return False
     row = {"pr": number, "head": head, "seed": seed, "round": round_n, "builder": roles.builder, "day": today or _today(),
            "judges": list(roles.judges), "same_helper": bool(roles.same_helper), "votes": panel.votes_of(roles, first, second)}
+    silent = [agent for agent, v in zip(roles.judges, (first, second)) if not isinstance(v, panel.Verdict)]
+    if silent:
+        row["silent"] = silent  # Q-0479: the record says which judge was silent
     try:
         with open(file, "a", encoding="utf-8") as f:
             f.write(json.dumps(row, sort_keys=True) + "\n")
@@ -612,15 +615,139 @@ def stand_in(root, builder: str, names, roles: panel.Roles, silent: str):
     return None
 
 
+SILENT_ASKS_PER_DAY = 3  # Q-0479: one initial vote and at most two more asks per head and day
+
+
+def _head_rows_today(file, number, head, today=None) -> list:
+    """The kept rows for this pull request at this head written today, oldest first."""
+    day = today or _today()
+    return [r for r in _vote_rows(file) if r.get("pr") == number and r.get("head") == head and r.get("day") == day]
+
+
+def row_silent(r) -> list:
+    """The judges of a kept row that gave no well formed verdict, in judge order."""
+    votes, judges = r.get("votes"), r.get("judges")
+    if not isinstance(votes, list) or not isinstance(judges, list) or len(votes) != len(judges):
+        return []
+    return [j for j, v in zip(judges, votes) if _kept_verdict(v) is None and isinstance(j, str)]
+
+
+def retry_due(file, number, head, day_left, today=None) -> bool:
+    """True when a silent vote is kept at this head today and one more ask is still allowed: the day's budget is left
+    (`day_left`) and fewer than two more asks went out for this head today. A missing answer is not a vote, so with
+    budget left the judges vote again instead of the silence standing till tomorrow."""
+    if day_left is not True or file is None or not (isinstance(head, str) and _HEAD.fullmatch(head)):
+        return False
+    rows = _head_rows_today(file, number, head, today)
+    return bool(rows) and len(rows) < SILENT_ASKS_PER_DAY and bool(row_silent(rows[-1]))
+
+
+def reseat_next(root, builder, names, roles: panel.Roles, silent: str):
+    """The next member of the panel's list that can sit in for a judge that stayed silent, or None. It is of another
+    platform than the silent judge and than the judge that answered, so the vote stays one of two different helpers;
+    it is not the author, not a seated judge and not an agent that writes. None when there is no such member."""
+    try:
+        order = list(names)
+        plats = platforms_of(root, order)
+        writers = writers_of(root, order)
+        seated = [j for j in roles.judges if j != silent]
+        closed = {plats[order.index(j)] for j in seated if j in order}
+        mine = plats[order.index(silent)]
+        start = order.index(silent) + 1
+        for pos in range(len(order)):
+            name = order[(start + pos) % len(order)]
+            if name in (silent, builder, *seated) or name in writers:
+                continue
+            plat = plats[order.index(name)]
+            if plat is None or plat == mine or plat in closed:
+                continue
+            return name
+    except Exception:  # noqa: BLE001  closed: with no seat the vote is as it was
+        return None
+    return None
+
+
+def _reseated(root, builder, names, roles: panel.Roles, silent: list):
+    """`roles` with every silent seat given to the next judge of another platform. A seat with no such judge stays."""
+    judges = list(roles.judges)
+    for pos, name in enumerate(judges):
+        if name in silent:
+            seat = reseat_next(root, builder, names, panel.Roles(roles.builder, tuple(judges)), name)
+            if seat is not None:
+                judges[pos] = seat
+    return panel.Roles(roles.builder, tuple(judges), roles.same_helper)
+
+
+def _sound_row(r) -> bool:
+    """A kept row whose roles read back: a builder, two different judge names, two votes, round 1 or 2 and a seed."""
+    judges, votes = r.get("judges"), r.get("votes")
+    return isinstance(r.get("builder"), str) and isinstance(judges, list) and len(judges) == 2 \
+        and all(isinstance(j, str) for j in judges) and len(set(judges)) == 2 and r.get("builder") not in judges \
+        and isinstance(votes, list) and len(votes) == 2 and r.get("round") in (1, 2) \
+        and isinstance(r.get("seed"), str)
+
+
+def _silent_row(file, number, head):
+    """The newest silent row at this head today that is still in shape, or None. Whatever seated its judges (a
+    same-helper stand-in, a reseat), the retry goes on from the row itself: a fresh draw by seed cannot reproduce it."""
+    rows = [r for r in _head_rows_today(file, number, head) if _sound_row(r) and row_silent(r)]
+    return rows[-1] if rows else None
+
+
+def _kept_from_today(file, number, head):
+    """The newest sound row at this head today as a kept vote, or None when no row is in shape."""
+    rows = [r for r in _head_rows_today(file, number, head) if _sound_row(r)]
+    if not rows:
+        return None
+    r = rows[-1]
+    votes = r.get("votes")
+    roles = panel.Roles(r["builder"], tuple(r["judges"]), bool(r.get("same_helper")))
+    return roles, _kept_verdict(votes[0]), _kept_verdict(votes[1]), r["round"], r["seed"], True
+
+
+def _vote_retry(root, number, votes_file, head, roles, seed, silent, run, diff, builder, names):
+    """One more ask after a silent vote (Q-0479): with the same judges after one silence, with each silent seat
+    reseated to the next judge of another platform after two. The vote is kept like any other. (..., False)."""
+    if len(_head_rows_today(votes_file, number, head)) >= 2:
+        roles = _reseated(root, builder, names, roles, silent)
+    first, second, round_n = vote(root, number, roles, run, diff=diff)
+    if votes_file is not None and head:
+        keep_vote(votes_file, number, head, seed, roles, first, second, round_n)
+    return roles, first, second, round_n, seed, False
+
+
 def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, votes_file=None, run=_agent_run, seed=None,
-            draw=None):
+            draw=None, day_left=None):
     """(roles, first, second, round, seed, kept): the vote on this pull request at this head. With a votes file and a
     head, a vote kept at that head is read and no judge runs (`kept` is True); else both judges are asked and what they
-    said is kept. PanelError as `judges_for` (`draw` for a pull request opened from outside)."""
+    said is kept. PanelError as `judges_for` (`draw` for a pull request opened from outside). With `day_left` (Q-0479)
+    a silent kept vote at this head is voted on again instead of standing: once more with the same judges, then with
+    each silent seat reseated to the next judge of another platform. At most two more asks per head and day; without
+    budget, or past that, the silence stands as before."""
     draw = draw or judges_for
     got = kept_vote(votes_file, number, head, builder, names, root, draw=draw)
     if got is not None:
+        roles, first, second, round_n, seed = got
+        if isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict):
+            return (*got, True)
+        if retry_due(votes_file, number, head, day_left):
+            silent = [roles.judges[pos] for pos, v in enumerate((first, second))
+                      if not isinstance(v, panel.Verdict)]
+            return _vote_retry(root, number, votes_file, head, roles, seed, silent, run, diff, builder, names)
         return (*got, True)
+    if votes_file is not None and head:
+        if retry_due(votes_file, number, head, day_left):
+            r = _silent_row(votes_file, number, head)
+            if r is not None:
+                roles = panel.Roles(r["builder"], tuple(r["judges"]), bool(r.get("same_helper")))
+                return _vote_retry(root, number, votes_file, head, roles, r["seed"], row_silent(r), run, diff,
+                                   builder, names)
+        rows = _head_rows_today(votes_file, number, head)
+        if rows and _sound_row(rows[-1]) and row_silent(rows[-1]):
+            # the silence stands: no budget left, or no asks left today. No judge runs again.
+            kept = _kept_from_today(votes_file, number, head)
+            if kept is not None:
+                return kept
     seed = seed or secrets.token_hex(16)
     roles = draw(builder, names, seed, f"pr {number}", root=root)
     first, second, round_n = vote(root, number, roles, run, diff=diff)
@@ -637,26 +764,35 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
     return roles, first, second, round_n, seed, False
 
 
-def judge_early(root: str, number: int, builder: str, names, votes_file, run=_agent_run, gh=_gh, out=print) -> str | None:
+def judge_early(root: str, number: int, builder: str, names, votes_file, run=_agent_run, gh=_gh, out=print,
+                day_left=None) -> str | None:
     """Read a pull request while its checks still run: both judges vote on the diff at the head it has now and the vote
     is kept. Nothing is merged, no shadow row is written and the owner is not told: the usual steps do that when the
     checks have ended, with this vote and no new one. Two rejects (or a split) do not wait for the checks: the merge
     step is asked at once and sends the work back. Returns what the vote decides, or None when nothing was voted (a
-    vote is already kept at this head, or the pull request could not be read)."""
+    vote is already kept at this head, or the pull request could not be read). With `day_left` (Q-0479) a silent vote
+    at this head is voted on again instead of standing, naming the silent judge."""
     facts = gh(root, number)
     head, diff = (facts or {}).get("head"), (facts or {}).get("diff")
     if not head or facts.get("merged") or not isinstance(diff, str) or not diff.strip() or len(diff) > MAX_DIFF_CHARS:
         return None
-    if kept_says(votes_file, number, head) is not None:
+    if kept_says(votes_file, number, head) is not None and not retry_due(votes_file, number, head, day_left):
         return None
     try:
-        _roles, first, second, round_n, _seed, _kept = vote_at(root, number, builder, names, diff, head, votes_file, run)
+        _roles, first, second, round_n, _seed, _kept = vote_at(root, number, builder, names, diff, head, votes_file,
+                                                               run, day_left=day_left)
     except panel.PanelError:
         return None
     if not (isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict)):
-        out(f"Panel: pull request #{number} was read while its checks run, and a judge gave no answer (a helper that "
-            "did not start, for example when the day's budget is spent, or an answer that could not be read). This "
-            "head is not asked about again today. Nothing was merged.")
+        missing = ", ".join(agent for agent, v in zip(_roles.judges, (first, second))
+                            if not isinstance(v, panel.Verdict)) or "unknown"
+        if retry_due(votes_file, number, head, day_left):
+            out(f"Panel: pull request #{number} was read while its checks run, and a judge gave no answer (silent: "
+                f"{missing}). The same judges are asked again on the next pass. Nothing was merged.")
+        else:
+            out(f"Panel: pull request #{number} was read while its checks run, and a judge gave no answer (silent: "
+                f"{missing}; a helper that did not start, for example when the day's budget is spent, or an answer "
+                "that could not be read). This head is not asked about again today. Nothing was merged.")
         return None
     what, codes = panel.decide(first, second, round_n)
     what = panel.OWNER if what == panel.AGAIN else what
@@ -681,7 +817,7 @@ def vote(root: str, number: int, roles: panel.Roles, run=_agent_run, nonce=lambd
 
 
 def judge(root: str, number: int, builder: str, names, file=RESULTS, seed=None, run=_agent_run, gh=_gh, out=print,
-          environ=None, post=None, votes_file=None) -> dict | None:
+          environ=None, post=None, votes_file=None, day_left=None) -> dict | None:
     facts = gh(root, number)
     if facts is None:
         out(f"No: pull request #{number} could not be read. Nothing was judged.")
@@ -696,7 +832,7 @@ def judge(root: str, number: int, builder: str, names, file=RESULTS, seed=None, 
         first, second, round_n, result, word = None, None, 1, panel.OWNER, "too_large"
     else:
         roles, first, second, round_n, seed, kept = vote_at(root, number, builder, names, diff, facts.get("head"),
-                                                              votes_file, run, seed)
+                                                              votes_file, run, seed, day_left=day_left)
         if kept:
             out(f"Shadow: the vote on pull request #{number} was kept for this head. No judge was asked again.")
         conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
@@ -812,7 +948,7 @@ def judges_for_outside(author, names, seed: str, key: str, root) -> panel.Roles:
 
 
 def judge_outside(root, number: int, names, file=RESULTS, seed=None, run=_agent_run, gh=_gh, out=print,
-                  environ=None, post=None, votes_file=None, who=None) -> dict | None:
+                  environ=None, post=None, votes_file=None, who=None, day_left=None) -> dict | None:
     """One shadow vote on a pull request that is not of a task. The vote and the `would merge` line go to the shadow
     file; nothing is merged here, ever (merging one is the driver's merge lane, behind the owner's switch). A pull
     request whose body starts with `Owner stop: yes` is never voted on here: the driver sends it to the owner."""
@@ -839,7 +975,8 @@ def judge_outside(root, number: int, names, file=RESULTS, seed=None, run=_agent_
         first, second, round_n, result, word = None, None, 1, panel.OWNER, "too_large"
     else:
         roles, first, second, round_n, seed, kept = vote_at(root, number, builder, names, diff, facts.get("head"),
-                                                           votes_file, run, seed, draw=judges_for_outside)
+                                                           votes_file, run, seed, draw=judges_for_outside,
+                                                           day_left=day_left)
         if kept:
             out(f"Shadow: the vote on pull request #{number} was kept for this head. No judge was asked again.")
         conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],

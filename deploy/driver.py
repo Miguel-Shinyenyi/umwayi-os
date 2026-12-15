@@ -1225,7 +1225,7 @@ class Driver:
             pass
         return False
 
-    def refused_here(self, number, head, asked, green=None) -> bool:
+    def refused_here(self, number, head, asked, green=None, day_left=None) -> bool:
         """True when the merge step refused this pull request at this head and what it refused for still holds.
 
         Seen live on 2026-12-14 (pull request 402): the step refused a head for `ci_not_green` while a failed shard was
@@ -1237,6 +1237,8 @@ class Driver:
         if head is None or asked.get(str(number)) != head:
             return False
         if asked.get(f"{number}:why") not in CHECK_WORDS:
+            if day_left is True and shadow.retry_due(self.home / shadow.VOTES, number, head, True):
+                return False  # Q-0479: a silent vote with asks left is voted on again, not stood by
             return True
         try:
             return (green or shadow.ci_green_now)(str(self.root), number) is not True
@@ -1280,7 +1282,8 @@ class Driver:
                     continue
                 head = panelstep._gh_head(str(self.root), number)
                 asked, waits = self._merge_asked(), self._merge_waits()
-                if self.refused_here(number, head, asked, green):
+                day_left = not self.over_cap()  # Q-0479: a silent vote is asked again only while the budget lasts
+                if self.refused_here(number, head, asked, green, day_left=day_left):
                     continue  # refused at this very head before: not asked again until the head or its checks change
                 kw = {} if self.post is None else {"post": self.post}
                 # Q-0478: said at this head already that it waits for its checks: the step stays silent this pass.
@@ -1301,7 +1304,7 @@ class Driver:
                     result = (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel), goal, task,
                                                         shadow_file=file, out=step_out, environ=self.environ, start_fix=True,
                                                         needed=self.p.panel_after, defer=True, fix_waits=True,
-                                                        votes_file=self.home / shadow.VOTES, **kw)
+                                                        votes_file=self.home / shadow.VOTES, day_left=day_left, **kw)
                 word = result[0] if isinstance(result, tuple) and result else None
                 why = result[1] if isinstance(result, tuple) and len(result) > 1 else None
                 if why == panelstep.CHECKS_RUNNING and head is not None:
@@ -1365,7 +1368,8 @@ class Driver:
                 if latest[number].get("panel") != panel.MERGE or not latest[number].get("would_merge"):
                     continue  # only an accepted outside vote may merge
                 head = head_of(str(self.root), number)
-                if self.refused_here(number, head, asked, green):
+                day_left = not self.over_cap()  # Q-0479: a silent vote is asked again only while the budget lasts
+                if self.refused_here(number, head, asked, green, day_left=day_left):
                     continue
                 if self.checks_still_run(number, running):
                     continue
@@ -1381,7 +1385,7 @@ class Driver:
                                                        list(self.p.panel), "outside", f"pr-{number}",
                                                        shadow_file=file, out=self.out, environ=self.environ,
                                                        start_fix=False, needed=self.p.panel_after, defer=True,
-                                                       votes_file=self.home / shadow.VOTES,
+                                                       votes_file=self.home / shadow.VOTES, day_left=day_left,
                                                        draw=shadow.judges_for_outside, **kw)
                 word = result[0] if isinstance(result, tuple) and result else None
                 why = result[1] if isinstance(result, tuple) and len(result) > 1 else None
@@ -1499,6 +1503,7 @@ class Driver:
         if len(getattr(self.p, "panel", ())) < shadow.panel.MIN_PANEL or self.stop_asked() or self.over_cap() or not self.panel_ok():
             return 0
         done = 0
+        day_left = not self.over_cap()  # Q-0479: a silent vote is read again only while the day's budget lasts
         try:
             from umwayi import goalstate as gs
             state = rootstate.read(self.root, self.today())
@@ -1509,8 +1514,13 @@ class Driver:
                 builder = gs.builder_of(self.root, goal, task)
                 if not self.seated(builder) or (running or shadow.ci_running)(str(self.root), number) is not True:
                     continue  # the checks have ended (or cannot be read): the usual steps take it
-                if (early or shadow.judge_early)(str(self.root), number, builder, list(self.p.panel),
-                                                 self.home / shadow.VOTES, out=self.out) is not None:
+                if early is None:
+                    read = shadow.judge_early(str(self.root), number, builder, list(self.p.panel),
+                                              self.home / shadow.VOTES, out=self.out, day_left=day_left)
+                else:
+                    read = early(str(self.root), number, builder, list(self.p.panel),
+                                 self.home / shadow.VOTES, out=self.out)
+                if read is not None:
                     done += 1
         except Exception:  # noqa: BLE001  an early read is a saving of time: it never ends a slice badly
             self.out(f"Project {self.p.id}: a pull request could not be read while its checks run.")
@@ -1523,7 +1533,8 @@ class Driver:
         except (OSError, ValueError):
             return {}
 
-    def judge_outside(self, judge=None, open_prs=None, who=None, running=None, head_of=None, seen=None) -> int:
+    def judge_outside(self, judge=None, open_prs=None, who=None, running=None, head_of=None, seen=None,
+                      day_left=None) -> int:
         """Q-0463: the panel votes on one open pull request that is not of a task (at most one per call, after the
         loop's own in `judge_new`). A vote with two accepts is only a `would merge` line in the shadow file: nothing
         is merged here, ever. A body whose first line is `Owner stop: yes` always goes to the owner instead, once per
@@ -1531,6 +1542,8 @@ class Driver:
         if len(getattr(self.p, "panel", ())) < shadow.panel.MIN_PANEL or self.stop_asked() or self.over_cap() \
                 or not self.panel_ok():
             return 0
+        if day_left is None:
+            day_left = not self.over_cap()  # Q-0479: a silent vote is read again only while the budget lasts
         try:
             from deploy import panelstep
             file = self.home / SHADOW_FILE
@@ -1557,8 +1570,13 @@ class Driver:
                     told[str(number)] = head
                     self._write_json(OUTSIDE_ASKED, told)
                     return 1
-                row = (judge or shadow.judge_outside)(str(self.root), number, list(self.p.panel), file, out=self.out,
-                                                     environ=self.environ, votes_file=self.home / shadow.VOTES, **kw)
+                if judge is None:
+                    row = shadow.judge_outside(str(self.root), number, list(self.p.panel), file, out=self.out,
+                                               environ=self.environ, votes_file=self.home / shadow.VOTES,
+                                               day_left=day_left, **kw)
+                else:
+                    row = judge(str(self.root), number, list(self.p.panel), file, out=self.out,
+                                environ=self.environ, votes_file=self.home / shadow.VOTES, **kw)
                 if row is None:
                     continue  # unreadable: no judge ran, the next outside pull request is looked at
                 return 1
@@ -1574,6 +1592,7 @@ class Driver:
         if len(getattr(self.p, "panel", ())) < shadow.panel.MIN_PANEL or self.stop_asked() or self.over_cap() or not self.panel_ok():
             return 0
         done = 0
+        day_left = not self.over_cap()  # Q-0479: a silent vote is read again only while the day's budget lasts
         try:
             from umwayi import goalstate as gs
             file = self.home / SHADOW_FILE
@@ -1588,11 +1607,15 @@ class Driver:
                              "in the panel. Not judged.")
                     continue
                 kw = {} if self.post is None else {"post": self.post}
-                (judge or shadow.judge)(str(self.root), number, builder, list(self.p.panel), file, out=self.out,
-                                        environ=self.environ, votes_file=self.home / shadow.VOTES, **kw)
+                if judge is None:
+                    shadow.judge(str(self.root), number, builder, list(self.p.panel), file, out=self.out,
+                                 environ=self.environ, votes_file=self.home / shadow.VOTES, day_left=day_left, **kw)
+                else:
+                    judge(str(self.root), number, builder, list(self.p.panel), file, out=self.out,
+                          environ=self.environ, votes_file=self.home / shadow.VOTES, **kw)
                 done += 1
             if done < MAX_JUDGED:  # Q-0463: the loop's own first, then at most one outside pull request per pass
-                done += self.judge_outside(judge=judge, running=running, seen=seen)
+                done += self.judge_outside(judge=judge, running=running, seen=seen, day_left=day_left)
         except Exception:  # noqa: BLE001  shadow mode is a measurement: it never ends a slice badly
             self.out(f"Project {self.p.id}: shadow mode could not judge a pull request.")
         return done

@@ -1203,5 +1203,174 @@ class Q0478DriverTests(unittest.TestCase):
         self.assertFalse((self.home / driver.MERGE_ASKED).exists())
 
 
+class Q0479Tests(unittest.TestCase):
+    """Step 7 only: a judge that gives no answer is asked again or replaced. A missing answer is not a vote: with
+    day budget left the same judge is asked once more on the next pass, a second missing answer seats the next judge
+    of the panel's list of another platform when there is one, at most two more asks per head and day, and the record
+    says which judge was silent."""
+
+    PANEL = ["claude-one", "claude-two", "muse-one", "muse-two", "opencode-one"]
+    BUILDER = "claude-build"
+    HEAD = "d" * 40
+    DIFF = "+ one added line\n"
+
+    def setUp(self):
+        from deploy import shadow as _sh
+        from tests.test_panel import fake_platforms
+        self.shadow = _sh
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "root"
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.votes = Path(self.tmp.name) / "panel-votes.jsonl"
+        self.asked = []
+        self.silent = set()
+        self.said = []
+        for patcher in (mock.patch.object(_sh, "platforms_of", fake_platforms),):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_judge(self, root, agent, prompt):
+        from tests.test_panel import line as _line
+        nonce = prompt.rsplit("Nonce: ", 1)[1].strip()
+        self.asked.append(agent)
+        if agent in self.silent:
+            return ""
+        return _line(nonce, "accept", ["ok"], "fine")
+
+    def vote(self, seed="f" * 16, day_left=True):
+        return self.shadow.vote_at(str(self.root), 7, self.BUILDER, self.PANEL, self.DIFF,
+                                   self.HEAD, self.votes, self.run_judge, seed, day_left=day_left)
+
+    def rows(self):
+        return [json.loads(line) for line in self.votes.read_text(encoding="utf-8").splitlines()]
+
+    def test_a_silent_judge_is_asked_again_on_the_next_pass_while_budget_is_left(self):
+        self.silent = {"muse-one", "muse-two"}
+        roles, first, second, _round, _seed, kept = self.vote()
+        self.assertFalse(kept)
+        self.assertEqual([isinstance(v, panel.Verdict) for v in (first, second)].count(False), 1)
+        self.assertEqual(self.shadow.kept_says(self.votes, 7, self.HEAD), panel.OWNER)  # silence is not a vote
+        before = len(self.asked)
+        roles2, _f2, _s2, _r2, _seed2, kept2 = self.vote(seed="e" * 16)
+        self.assertFalse(kept2)  # no kept vote: the judges voted again
+        self.assertEqual(set(roles2.judges), set(roles.judges))  # the same judges are asked once more
+        self.assertGreater(len(self.asked), before)
+
+    def test_a_second_silence_seats_the_next_judge_of_another_platform(self):
+        self.silent = {"muse-one", "muse-two"}
+        self.vote()
+        self.vote(seed="e" * 16)
+        roles3, first3, second3, _r3, _s3, kept3 = self.vote(seed="c" * 16)
+        self.assertFalse(kept3)
+        self.assertTrue(isinstance(first3, panel.Verdict) and isinstance(second3, panel.Verdict))
+        self.assertEqual(set(roles3.judges), {"claude-one", "opencode-one"})
+        self.assertEqual(self.shadow.kept_says(self.votes, 7, self.HEAD), panel.MERGE)
+
+    def test_at_most_two_more_asks_per_head_and_day(self):
+        self.silent = set(self.PANEL)
+        self.vote()
+        self.vote(seed="e" * 16)
+        self.vote(seed="c" * 16)
+        self.assertEqual(len(self.rows()), 3)
+        before = len(self.asked)
+        roles4, first4, second4, _r4, _s4, kept4 = self.vote(seed="9" * 16)
+        self.assertTrue(kept4)
+        self.assertIsNone(first4)
+        self.assertIsNone(second4)
+        self.assertEqual(len(self.asked), before)  # nothing is asked again today
+        self.assertEqual(len(self.rows()), 3)
+
+    def test_no_second_ask_without_day_budget(self):
+        self.silent = {"muse-one", "muse-two"}
+        self.vote(day_left=True)
+        before = len(self.asked)
+        for day_left in (False, None):
+            _r, _f, _s, _rn, _sd, kept = self.vote(seed="e" * 16, day_left=day_left)
+            self.assertTrue(kept)
+        self.assertEqual(len(self.asked), before)
+
+    def test_a_full_vote_is_never_asked_again(self):
+        self.vote()
+        before = len(self.asked)
+        _r, _f, _s, _rn, _sd, kept = self.vote(seed="e" * 16)
+        self.assertTrue(kept)
+        self.assertEqual(len(self.asked), before)
+
+    def test_the_kept_record_names_the_silent_judge(self):
+        self.silent = {"muse-one", "muse-two"}
+        roles, first, second, _round, _seed, _kept = self.vote()
+        missing = [agent for agent, verdict in zip(roles.judges, (first, second))
+                   if not isinstance(verdict, panel.Verdict)]
+        self.assertEqual(len(missing), 1)
+        row = self.rows()[-1]
+        self.assertEqual(row.get("silent"), missing)
+        votes = {v["agent"]: v["verdict"] for v in row["votes"]}
+        self.assertEqual(votes[missing[0]], "none")
+
+    def test_judge_early_names_the_silent_judge(self):
+        self.silent = {"muse-one", "muse-two"}
+        facts = {"head": self.HEAD, "merged": False, "diff": self.DIFF}
+        self.assertIsNone(self.shadow.judge_early(str(self.root), 7, self.BUILDER, self.PANEL, self.votes,
+                                                  run=self.run_judge, gh=lambda root, number: facts,
+                                                  out=self.said.append, day_left=True))
+        self.assertIn("a judge gave no answer", self.said[-1])
+        self.assertTrue(any(name in self.said[-1] for name in ("muse-one", "muse-two")))
+
+    def test_the_merge_step_tells_nothing_while_a_silent_vote_may_be_asked_again(self):
+        from deploy import panelstep
+        self.silent = {"muse-one", "muse-two"}
+        roles = self.shadow.judges_for(self.BUILDER, self.PANEL, "f" * 16, "pr 7", root=str(self.root))
+        self.facts = {"paths": ["docs/a.md"], "merged": False, "mergeable": True, "ci_green": True,
+                      "diff": self.DIFF, "head": self.HEAD}
+        posts = []
+        said = []
+        shadow_file = Path(self.tmp.name) / "panel-shadow.jsonl"
+        with mock.patch.object(self.shadow, "judges_for",
+                               lambda builder, names, seed, key, root=None: roles):
+            result = panelstep.merge(str(self.root), 7, self.BUILDER, self.PANEL, "G-0001", "T-01",
+                                     run=self.run_judge, gh=lambda root, number: self.facts,
+                                     head_of=lambda root, number: self.HEAD,
+                                     do_merge=lambda root, number, head: True,
+                                     out=said.append, environ={"NTFY_TOPIC": "t" * 20},
+                                     post=lambda u, data, h: posts.append(data.decode()) or 200,
+                                     shadow_file=str(shadow_file), votes_file=self.votes,
+                                     seed="f" * 16, day_left=True)
+        self.assertEqual(result, (panelstep.REFUSED, "unclear"))
+        self.assertEqual(posts, [])
+        self.assertTrue(any("gave no answer" in line for line in said))
+
+    def test_the_merge_lane_passes_the_days_budget_to_the_merge_step(self):
+        from deploy import panelstep
+        seen = {}
+
+        def merge(root, number, *args, **kw):
+            seen.update(kw)
+            return panelstep.MERGED, "agree"
+
+        table = {"a": "claude-code", "b": "muse", "c": "opencode"}
+        from deploy import shadow as _sh
+        with mock.patch.object(_sh, "platforms_of", lambda root, names: [table.get(n) for n in names]), \
+                mock.patch.object(_sh, "ci_running", lambda root, number: False), \
+                mock.patch.object(panelstep, "_gh_head", lambda root, number: "h1"), \
+                mock.patch.object(rootstate, "read",
+                                  return_value=rootstate.RootState(False, 0, (), {("G-0001", "T-01"): "in review"},
+                                                                  (), {("G-0001", "T-01"): 7})):
+            from umwayi import goalstate as _gs
+            with mock.patch.object(_gs, "builder_of", return_value="b"):
+                home = Path(self.tmp.name) / "home"
+                home.mkdir(parents=True, exist_ok=True)
+                (home / driver.SHADOW_FILE).write_text(json.dumps({"pr": 7, "class": "docs"}) + "\n",
+                                                      encoding="utf-8")
+                project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True)
+                d = driver.Driver(project, home, 400, out=self.said.append, today=lambda: "2026-12-15",
+                                  environ={})
+                self.assertEqual(d.merge_judged(merge=merge), 1)
+                self.assertTrue(seen.get("day_left"))
+                with mock.patch.object(driver.Driver, "over_cap", return_value=True):
+                    self.assertEqual(d.merge_judged(merge=merge), 1)
+                    self.assertFalse(seen.get("day_left"))
+
+
 if __name__ == "__main__":
     unittest.main()

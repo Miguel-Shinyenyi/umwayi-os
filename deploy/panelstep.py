@@ -178,7 +178,7 @@ def limit_number_taken(root, head, paths) -> bool:
 def merge(root, number: int, builder: str, names, goal: str, task: str, *, shadow_file=shadow.RESULTS, run=shadow._agent_run,
           gh=shadow._gh, head_of=_gh_head, do_merge=_gh_merge, sleep=time.sleep, veto_s=panel.VETO_MINUTES * 60,
           when=None, out=print, environ=None, post=None, seed=None, start_fix=False, run_fix=None,
-          needed=panel.SHADOW_NEEDED, defer=False, fix_waits=False, votes_file=None, draw=None) -> tuple:
+          needed=panel.SHADOW_NEEDED, defer=False, fix_waits=False, votes_file=None, draw=None, day_left=None) -> tuple:
     """(MERGED or REFUSED, the fixed word of why). See the module text for the order. With `start_fix`, two rejects start
     one fix try of the task (`fix_after_reject`). With `fix_waits` too, a fix try that could not start (a task is being
     built, so the root is not free) gives the word `fix_waits:` and not `fix:`, so the caller can start it later.
@@ -229,7 +229,7 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     # and no judge runs again. The head of the diff must be the head this step merges at.
     at = facts.get("head") if facts.get("head") == head else None
     roles, first, second, round_n, _seed, kept = shadow.vote_at(root, number, builder, names, diff, at, votes_file, run,
-                                                                seed, draw=draw)
+                                                                seed, draw=draw, day_left=day_left)
     if kept:
         out(f"Panel: the vote on pull request #{number} was kept for this head. No judge was asked again.")
     conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
@@ -249,6 +249,14 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
                 return stop(f"{FIX_WAITS}{word}")
         return stop(f"fix:{word}")
     if result != panel.MERGE:
+        if result == panel.OWNER and (first is None or second is None) \
+                and shadow.retry_due(votes_file, number, at, day_left):
+            # Q-0479: no verdict, not a verdict against. The owner is not told yet: the judges vote again.
+            missing = ", ".join(agent for agent, v in zip(roles.judges, (first, second))
+                                if not isinstance(v, panel.Verdict))
+            out(f"Panel: judge {missing} gave no answer on pull request #{number}. The same judges vote again on "
+                "the next pass. Nothing was merged.")
+            return REFUSED, word
         return stop(word if result == panel.OWNER else "split", tell=True)
     cls = panel.classify(facts["paths"])
     latest = {r.get("pr"): r for r in shadow.read_rows(shadow_file)}
