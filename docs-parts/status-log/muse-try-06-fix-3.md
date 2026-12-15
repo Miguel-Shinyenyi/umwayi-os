@@ -1,5 +1,5 @@
 date: 2026-12-15
-pr: none
+pr: 451
 what: Try 6 fix 3: a refused plan passes the guide turn, a failing guide stops the plan lane, a builder refusal records the run
 tests: python3 -m unittest tests.test_muse_try_06.Q0654GuideTurnTests tests.test_muse_try_06.Q0654LoopTurnTests tests.test_muse_try_06.Q0656PlanGiveUpTests tests.test_muse_try_06.Q0655RefusedRunTests
 
