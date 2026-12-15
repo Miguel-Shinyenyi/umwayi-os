@@ -11,7 +11,7 @@ steps, so that it stayed one small, recorded run and nothing more. The run was m
 - **In main:** a Muse agent can be checked and started through the one `_start`; before anything is reserved the run passes three gates in order (the owner's `public: true`,
   the acceptance of the provider `muse`, the stop line of 5 percent with the reading of `credits.yaml`); the step cap is the agent's `max_turns` and
   `--contributor-mode off` is always passed. Muse's own sandbox is Muse's.
-- **Read only:** every Muse run starts read only unless the agent has `writes: true`.
+- **Read only:** every Muse run is read only unless the agent has `writes: true`. A read only Muse run needs no hook file, and agent check makes no hook check for a read only run.
 - **The owner's words (G-0085):** the repository is public (the mark is on its way in PR 265); the Muse acceptance of 10000 UU is already in `units.yaml`; yes to this check.
 - **What the run showed:** the stored browser sign-in alone worked. The folder was untrusted, so the project hook did not load
   ([the trust note](muse-trust-and-hook.md)). The output shape is in [the output note](muse-output-design.md).
@@ -28,7 +28,7 @@ what a long goal costs, any role of M6, or anything about private work (never se
 2. **The scratch root:** a throwaway folder with a copy of the umwayi-os `units.yaml` (the owner's own mark and acceptance, copied, not written by the builder) and a fresh `credits.yaml`; an `agents.yaml` with one Muse agent
    (`max_turns: 3`, a scratch work folder holding only made-up public text). A scratch root is NOT a new mark: it holds a copy of what the owner wrote for the public repository.
 3. **The run:** one tiny read only prompt (for example: list the files of the scratch folder and reply with their number), through `umwayi agent run`, with `--max-model-steps 3` from `max_turns: 3`, no `--yolo`, no `--disable-sandbox`,
-   recorded start to end under the real run rules (neutral copy, no home path, indexed).
+   recorded start to end under the real run rules (neutral copy, no home path, indexed). The scratch run needs no hook file.
 4. **After:** the credits again at once, and again an hour later (the billing page lags by up to an hour, so one cent moving is not proof); both readings are written down.
 5. **The report:** the exit code, the output shape, whether a terminal was needed, whether the stored sign-in alone worked, the two credit differences, what did not work, and what was not verified.
 
