@@ -65,6 +65,8 @@ PROJECT = pj.Project("toy", "hackathon", "https://github.com/someone/toy", "umwa
                      "0 */6 * * *", True, "MIT")
 def _row(pr):
     return {"pr": pr, "class": "plan", "id": f"pr:{pr}"}
+from deploy import driver, panelstep, rootstate, shadow
+from tests.test_panel import NAMES, SEED, fake_platforms
 
 
 class AmendStep1Tests(unittest.TestCase):
@@ -940,6 +942,224 @@ class Q0463Tests(unittest.TestCase):
         self.assertIn("# merge_outside_prs: true", text)
         self.assertFalse(any(line.split("#", 1)[0].strip().startswith("merge_outside_prs")
                              for line in text.splitlines()))
+
+
+class Q0478MergeCase(unittest.TestCase):
+    """The merge step while the checks still run: the harness for the Q-0478 merge tests."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="umwayi-q0478-")
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        (self.root / "rules.yaml").write_text(YES_MERGE_DOCS, encoding="utf-8")
+        self.head = "a" * 40
+        self.facts = {"paths": ["docs/a.md"], "merged": False, "mergeable": True, "ci_green": False,
+                      "checks": list(PENDING_CHECKS), "diff": "+ one added line\n", "head": self.head}
+        self.asked = []
+        self.said = []
+        self.shadow = self.root.parent / "panel-shadow.jsonl"
+        for p in (mock.patch.object(shadow, "platforms_of", fake_platforms),):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def judge(self, root, agent, prompt):
+        nonce = prompt.rsplit("Nonce: ", 1)[1].strip()
+        self.asked.append(agent)
+        return accept(nonce)
+
+    def go(self, **kw):
+        args = dict(shadow_file=str(self.shadow), run=self.judge, gh=lambda r, n: self.facts,
+                    head_of=lambda r, n: self.head, do_merge=lambda r, n, h: True,
+                    sleep=lambda s: None, veto_s=3, when="2026-12-15", out=self.said.append,
+                    environ={}, post=None, seed=SEED, needed=0)
+        args.update(kw)
+        return panelstep.merge(str(self.root), 7, "claude-code", NAMES, "G-0001", "T-01", **args)
+
+    def finish(self, **kw):
+        args = dict(gh=lambda r, n: self.facts, head_of=lambda r, n: self.head,
+                    do_merge=lambda r, n, h: True, out=self.said.append, environ={}, post=None)
+        args.update(kw)
+        return panelstep.finish(str(self.root), 7, self.head, **args)
+
+
+class Q0478Tests(Q0478MergeCase):
+    """Step 6 (Q-0478, 2026-12-15): a refusal while the checks still run is not remembered.
+
+    Pull request 410 was refused for `ci_not_green` while no run had failed, and the refusal was remembered for
+    the head. Now the merge step asks nothing and records no refusal while a check of the head still runs and none
+    has failed; it says once per head that it waits. Only a failed check or a finished red result is `ci_not_green`.
+    """
+
+    def test_checks_failed_counts_only_finished_red(self):
+        self.assertFalse(shadow.checks_failed(PENDING_CHECKS))
+        self.assertFalse(shadow.checks_failed([{"status": "COMPLETED", "conclusion": "SUCCESS"},
+                                              {"context": "preview", "state": "SUCCESS"}]))
+        self.assertFalse(shadow.checks_failed([RATE_LIMITED_PREVIEW]))  # not the change's fault: never a failure
+        self.assertFalse(shadow.checks_failed([{"status": "QUEUED"}, "x", None, {}]))
+        self.assertTrue(shadow.checks_failed(FAILED_CHECKS))
+        self.assertTrue(shadow.checks_failed(RED_STATUS_CHECKS))
+        self.assertTrue(shadow.checks_failed([{"status": "COMPLETED", "conclusion": "CANCELLED"}]))
+
+    def test_checks_wait_needs_pending_checks_and_no_failure(self):
+        pending = {"ci_green": False, "checks": list(PENDING_CHECKS)}
+        self.assertTrue(shadow.checks_wait(pending))
+        self.assertTrue(shadow.checks_wait({"ci_green": False, "checks": list(DRAFT_CHECKS)}))
+        self.assertFalse(shadow.checks_wait({"ci_green": False, "checks": list(FAILED_CHECKS)}))
+        self.assertFalse(shadow.checks_wait({"ci_green": False, "checks": list(RED_STATUS_CHECKS)}))
+        self.assertFalse(shadow.checks_wait({"ci_green": True, "checks": list(PENDING_CHECKS)}))
+        self.assertFalse(shadow.checks_wait({"ci_green": False, "checks": []}))  # nothing pending: refused as before
+        self.assertFalse(shadow.checks_wait({"ci_green": False}))  # no check list: refused as before
+        self.assertFalse(shadow.checks_wait(None))
+
+    def test_while_a_check_runs_the_merge_step_asks_no_judge_and_records_no_refusal(self):
+        self.assertEqual(self.go(), (panelstep.REFUSED, panelstep.CHECKS_RUNNING))
+        self.assertEqual(self.asked, [])
+        self.assertTrue(any("still run" in line and "nothing was recorded" in line for line in self.said))
+
+    def test_a_failed_check_is_ci_not_green_and_the_judges_are_asked(self):
+        self.facts["checks"] = list(FAILED_CHECKS)
+        self.assertEqual(self.go(), (panelstep.REFUSED, "ci_not_green"))
+        self.assertEqual(len(self.asked), 2)
+
+    def test_a_finished_red_result_is_ci_not_green_not_a_wait(self):
+        self.facts["checks"] = list(RED_STATUS_CHECKS)
+        self.assertFalse(shadow.checks_wait(self.facts))
+        self.assertEqual(self.go(), (panelstep.REFUSED, "ci_not_green"))
+        self.assertEqual(len(self.asked), 2)
+
+    def test_facts_without_a_check_list_refuse_as_before(self):
+        del self.facts["checks"]
+        self.assertFalse(shadow.checks_wait(self.facts))
+        self.assertEqual(self.go(), (panelstep.REFUSED, "ci_not_green"))
+
+    def test_finish_waits_while_the_checks_run_and_tells_nobody(self):
+        told = []
+        self.assertEqual(self.finish(post=lambda u, d, h: told.append(d.decode()) or 200),
+                         (panelstep.REFUSED, panelstep.CHECKS_RUNNING))
+        self.assertEqual(told, [])
+        self.assertTrue(any("still run" in line for line in self.said))
+
+    def test_finish_refuses_a_failed_check_and_tells_the_owner(self):
+        self.facts["checks"] = list(FAILED_CHECKS)
+        told = []
+        self.assertEqual(self.finish(post=lambda u, d, h: told.append(d.decode()) or 200,
+                                     environ={"NTFY_TOPIC": "t" * 20}),
+                         (panelstep.REFUSED, "not_green_now"))
+        self.assertEqual(len(told), 1)
+
+
+class Q0478DriverTests(unittest.TestCase):
+    """The driver around a waiting merge step: nothing is recorded, the wait is said once per head, and the pass
+    moves on to the next pull request."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name) / "home"
+        self.home.mkdir(parents=True, exist_ok=True)
+        self.out = []
+        self.ci_runs = set()
+        self.heads = {}
+        self.words = {}
+        table = {"a": "claude-code", "b": "muse", "c": "opencode"}
+        for asked in (mock.patch.object(shadow, "ci_running", lambda root, number: number in self.ci_runs),
+                      mock.patch.object(panelstep, "_gh_head", lambda root, number: self.heads.get(number, "h1")),
+                      mock.patch.object(shadow, "platforms_of", lambda root, names: [table.get(n) for n in names])):
+            asked.start()
+            self.addCleanup(asked.stop)
+
+    def driver(self, **kw):
+        args = dict(out=self.out.append, today=lambda: "2026-12-15", environ={})
+        args.update(kw)
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True)
+        return driver.Driver(project, self.home, 400, **args)
+
+    def state(self, tasks, pulls):
+        return rootstate.RootState(False, 0, (), dict(tasks), (), dict(pulls))
+
+    def seagoing(self, numbers=None):
+        from umwayi import goalstate as gs
+        numbers = dict(numbers or {})
+        go = mock.patch.object(gs, "builder_of", return_value="b")
+        go.start()
+        self.addCleanup(go.stop)
+        from umwayi import goalpr
+        own = mock.patch.object(goalpr, "own_number", lambda root, goal, task: numbers.get((goal, task)))
+        own.start()
+        self.addCleanup(own.stop)
+
+    def write_rows(self, rows):
+        (self.home / driver.SHADOW_FILE).write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    def fake_merge(self, root, number, *a, out=None, **kw):
+        word = self.words.get(number, panelstep.CHECKS_RUNNING)
+        if word == panelstep.CHECKS_RUNNING:
+            out(f"Panel: the checks of pull request #{number} still run. It waits for the checks; nothing was "
+                "asked and nothing was recorded.")
+        else:
+            out(f"Panel: pull request #{number} was not merged ({word}).")
+        return panelstep.REFUSED if word != panelstep.MERGED else panelstep.MERGED, word
+
+    def review_state(self):
+        return self.state({("G-0001", "T-01"): "in review", ("G-0001", "T-02"): "in review"},
+                          {("G-0001", "T-01"): 7, ("G-0001", "T-02"): 8})
+
+    def go(self):
+        from umwayi import goalstate as gs
+        d = self.driver()
+        with mock.patch.object(rootstate, "read", return_value=self.review_state()), \
+                mock.patch.object(gs, "read_goal", return_value={"builder": "b", "guide": "a"}):
+            return d.merge_judged(merge=self.fake_merge)
+
+    def waits_lines(self, number):
+        return [line for line in self.out if f"pull request #{number}" in line and "still run" in line]
+
+    def test_a_waiting_head_is_not_recorded_and_the_pass_moves_on(self):
+        self.seagoing()
+        self.write_rows([_row(7), _row(8)])
+        self.assertEqual(self.go(), 0)
+        asked_file = self.home / driver.MERGE_ASKED
+        self.assertFalse(asked_file.exists())
+        said = json.loads((self.home / driver.MERGE_CHECKS_SAID).read_text(encoding="utf-8"))
+        self.assertEqual(said, {"7": "h1", "8": "h1"})
+        self.assertEqual((len(self.waits_lines(7)), len(self.waits_lines(8))), (1, 1))
+        self.assertEqual(self.go(), 0)  # said at these heads: the step stays silent
+        self.assertEqual((len(self.waits_lines(7)), len(self.waits_lines(8))), (1, 1))
+        self.assertFalse(asked_file.exists())
+
+    def test_a_moved_head_is_said_again_and_a_refusal_is_recorded(self):
+        self.seagoing()
+        self.write_rows([_row(7), _row(8)])
+        self.assertEqual(self.go(), 0)
+        self.heads[7] = "h2"
+        self.words[7] = "guard_list"
+        self.assertEqual(self.go(), 1)
+        self.assertEqual(len(self.waits_lines(7)), 1)  # the wait at h1 was said once; h2 refuses instead
+        asked = json.loads((self.home / driver.MERGE_ASKED).read_text(encoding="utf-8"))
+        self.assertEqual((asked["7"], asked["7:why"]), ("h2", "guard_list"))
+        said = json.loads((self.home / driver.MERGE_CHECKS_SAID).read_text(encoding="utf-8"))
+        self.assertEqual(said["8"], "h1")
+
+    def test_a_silent_repeat_is_replayed_when_the_word_changes(self):
+        self.seagoing()
+        self.write_rows([_row(7)])
+        (self.home / driver.MERGE_CHECKS_SAID).write_text(json.dumps({"7": "h1"}), encoding="utf-8")
+        self.words[7] = "guard_list"  # the checks failed meanwhile: the refusal must still reach the log
+        self.assertEqual(self.go(), 1)
+        self.assertTrue(any("was not merged (guard_list)" in line for line in self.out))
+        asked = json.loads((self.home / driver.MERGE_ASKED).read_text(encoding="utf-8"))
+        self.assertEqual((asked["7"], asked["7:why"]), ("h1", "guard_list"))
+
+    def test_a_waiting_head_is_asked_again_once_its_checks_end(self):
+        self.seagoing()
+        self.write_rows([_row(7)])
+        self.assertEqual(self.go(), 0)
+        self.assertFalse((self.home / driver.MERGE_ASKED).exists())
+        self.fake_merge = lambda root, number, *a, **kw: (panelstep.WAITING, self.heads.get(number, "h1"))
+        self.assertEqual(self.go(), 1)
+        waits = json.loads((self.home / driver.MERGE_WAITS).read_text(encoding="utf-8"))
+        self.assertEqual(waits["7"]["head"], "h1")
+        self.assertFalse((self.home / driver.MERGE_ASKED).exists())
 
 
 if __name__ == "__main__":

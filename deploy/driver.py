@@ -55,6 +55,7 @@ FIX_WANTED = "fix-wanted.json"  # pull request -> the goal, task and head of a f
 MAX_FIX_STARTS = 3  # how often such a fix try is asked to start before it is left to the owner
 MERGE_ASKED = "merge-asked.json"
 CHECK_WORDS = ("ci_not_green", "checks_not_passed")  # refusals that end when the checks turn green at the same head
+MERGE_CHECKS_SAID = "merge-checks-said.json"  # pull request -> the head the loop already said waits for its checks (Q-0478)
 MERGE_WAITS = "merge-wait.json"  # pull request -> the head the panel accepted and the time its veto window ends  # pull request number -> the head the merge step refused it at (see `merge_judged`)
 OUTSIDE_ASKED = "outside-asked.json"  # Q-0463: outside pull request -> the head told to the owner (`Owner stop: yes`)
 LANE_ENV = "UMWAYI_LANE"  # umwayi/goalloop.py: "plan" or "build"; the driver of a project with `lanes` names it
@@ -1097,6 +1098,14 @@ class Driver:
         except (OSError, ValueError):
             return {}
 
+    def _checks_said(self) -> dict:
+        """Q-0478: the heads the loop already said wait for their checks, {number: head}. Read only."""
+        try:
+            d = json.loads((self.home / MERGE_CHECKS_SAID).read_text(encoding="utf-8"))
+            return {k: v for k, v in d.items() if isinstance(v, str)} if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
     def _merge_waits(self) -> dict:
         try:
             d = json.loads((self.home / MERGE_WAITS).read_text(encoding="utf-8"))
@@ -1242,7 +1251,9 @@ class Driver:
 
         A pull request the step refused is remembered with the head it had (a small file of the home). It is not asked
         about again at that head: the same change would get the same answer, and each ask costs two helper runs, which
-        under `keep` would be spent every few minutes. A new head (a fix, a merge of main) is asked about again.
+        under `keep` would be spent every few minutes. A new head (a fix, a merge of main) is asked about again. While
+        a check of the head still runs and none has failed (Q-0478) the step waits instead: it asks no judge, nothing
+        is recorded as refused, the wait is said once per head, and the next pull request is looked at in the same pass.
 
         The veto window is not slept through (the owner, 2026-12-12). When both judges accept and the owner's rule says
         Yes, the head and the time the window ends are written to a small file of the home, and slices go on. A later
@@ -1272,18 +1283,38 @@ class Driver:
                 if self.refused_here(number, head, asked, green):
                     continue  # refused at this very head before: not asked again until the head or its checks change
                 kw = {} if self.post is None else {"post": self.post}
+                # Q-0478: said at this head already that it waits for its checks: the step stays silent this pass.
+                said = self._checks_said()
+                quiet = head is not None and said.get(str(number)) == head
+                held: list = []
+
+                def _held_out(line, _held=held):
+                    _held.append(str(line))
+
+                step_out = _held_out if quiet else self.out
                 wait = waits.pop(str(number), None)
                 if wait is not None and head is not None and wait["head"] == head:
                     if self.now() < wait["at"]:
                         continue  # inside the veto window: no vote, no merge, other work goes on
-                    result = (finish or panelstep.finish)(str(self.root), number, head, out=self.out, environ=self.environ, **kw)
+                    result = (finish or panelstep.finish)(str(self.root), number, head, out=step_out, environ=self.environ, **kw)
                 else:  # no window open at this head (a window at an older head is dropped: the change is judged again)
                     result = (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel), goal, task,
-                                                        shadow_file=file, out=self.out, environ=self.environ, start_fix=True,
+                                                        shadow_file=file, out=step_out, environ=self.environ, start_fix=True,
                                                         needed=self.p.panel_after, defer=True, fix_waits=True,
                                                         votes_file=self.home / shadow.VOTES, **kw)
                 word = result[0] if isinstance(result, tuple) and result else None
                 why = result[1] if isinstance(result, tuple) and len(result) > 1 else None
+                if why == panelstep.CHECKS_RUNNING and head is not None:
+                    # the checks still run and none has failed: nothing was asked, so nothing is recorded as refused.
+                    # The wait was said once for this head; the next pull request is looked at in this same pass.
+                    if not quiet:
+                        said[str(number)] = head
+                        self._write_json(MERGE_CHECKS_SAID, said)
+                    self._write_json(MERGE_WAITS, waits)
+                    continue
+                if quiet:
+                    for line in held:
+                        self.out(line)
                 if isinstance(why, str) and why.startswith(panelstep.FIX_WAITS) and head is not None:
                     wanted = self.fix_wanted()  # started later, with no new vote, when no task is being built
                     wanted[str(number)] = {"goal": goal, "task": task, "head": head, "tries": 0}
@@ -1293,6 +1324,8 @@ class Driver:
                 elif word == panelstep.MERGED:
                     asked.pop(str(number), None)
                     asked.pop(f"{number}:why", None)
+                    if said.pop(str(number), None) is not None:
+                        self._write_json(MERGE_CHECKS_SAID, said)
                 elif head is not None and why != panelstep.GATE_NOT_LOGGED:
                     # an entry the gate could not write is no refusal: the pull request is looked at again
                     asked[str(number)] = head

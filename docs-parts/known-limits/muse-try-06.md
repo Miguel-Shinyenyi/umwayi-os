@@ -28,3 +28,14 @@ Step 5 (Q-0463, 2026-12-15): the panel votes on every open pull request of the p
 - No real helper ran and no real pull request was merged. Every new check uses a fake pull request list, fake facts, made up verdicts and a fake merge step; the switch-on merge path was shown with the same gate call the loop's own uses, not with a real merge.
 - The vote still needs the diff and both judges. A head the panel has not judged gets its vote first through the same `vote_at` path, so an unreadable or too large diff, a silent judge, or a missing seat sends the pull request back or to the owner exactly as today.
 - No real helper ran. Every new check uses a fake merge step, a fake vote, and a fake GitHub head.
+
+What a merge step that waits for the checks does not cover
+
+Step 6 (Q-0478, 2026-12-15): while a check of the head still runs and none has failed, the merge step asks nothing and records no refusal; it says once per head that it waits for the checks. Only a failed check or a finished red result is `ci_not_green`.
+
+- A waiting head is looked at again every pass. Nothing is recorded for it, so a head whose checks read as ended still counts as panel work and the lane re-reads it each pass; the cost is read-only GitHub reads and no helper runs, and the line is not said again at the same head. A head whose checks still read as running is passed over by the existing `checks_still_run` path instead.
+- Facts without a check list refuse as before. A fake or older reader that gives no `checks` list still gets `ci_not_green` for a red head; only the real `shadow._gh` list, which now carries the raw `statusCheckRollup`, tells pending from failed.
+- An empty check list is not a wait. With no checks at all nothing is pending, so the head is refused for `ci_not_green` as today instead of waiting forever.
+- A draft waits. A draft's skipped jobs read as still to come (`checks_not_started`), so a draft with no failure waits instead of refusing; the merge still needs green checks at the same head, which a draft never has.
+- `merge-asked.json` keeps no `checks_running` word. The wait is kept in `merge-checks-said.json` instead; a `not_green_now` refusal of `finish` still records and still tells the owner.
+- No real helper ran. Every new check uses made-up check lists, a fake merge step, and a fake GitHub head.

@@ -10,9 +10,11 @@ exactly right, and says which.
 prints the roles. It starts nothing.
 
 `merge` is the only place in this repository that merges a pull request, and it does so only when every one of these
-holds, in this order: the pull request's facts can be read; no changed file is on the never list; both judges accept
-(after at most one second round); CI is green, there is no conflict, the logbook chain is whole and the three agents
-differ; shadow mode has at least 20 matching rows for the pull request's class and none that needed a fix; the rules
+holds, in this order: the pull request's facts can be read; no changed file is on the never list; the checks are not
+still running (while a check still runs and none has failed the step waits: it asks nothing and records no refusal);
+both judges accept (after at most one second round); CI is green, there is no conflict, the logbook chain is whole and
+the three agents differ; shadow mode has at least 20 matching rows for the pull request's class and none that needed a
+fix; the rules
 gate answers Yes to `goal_merge` for that class, with its entry written (the owner's Yes rule: without one the answer is
 Ask me first and nothing merges); the owner was told and did not say stop inside the veto window (a file `STOP-MERGE`
 in the root); the pull request's head is still the one that was judged. Any other outcome merges nothing: a fix goes
@@ -40,6 +42,7 @@ from umwayi.errors import UmwayiError
 
 VETO_FILE = "STOP-MERGE"
 MERGED, REFUSED, WAITING = "merged", "not_merged", "waiting"
+CHECKS_RUNNING = "checks_running"  # the word of a merge step that waits for the checks: asked nothing, recorded nothing
 
 
 def _gh_head(root: str, number: int) -> str | None:
@@ -215,6 +218,13 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         return stop("unreadable", tell=True)
     if len(diff) > shadow.MAX_DIFF_CHARS:
         return stop("too_large", tell=True)
+    if shadow.checks_wait(facts):
+        # Q-0478: a check of the head still runs and none has failed. No judge is asked and no refusal is recorded;
+        # the caller says so once per head and looks at the pull request again on the next pass. Only a failed check
+        # or a finished red result is `ci_not_green`.
+        out(f"Panel: the checks of pull request #{number} still run. It waits for the checks; nothing was asked and "
+            "nothing was recorded.")
+        return REFUSED, CHECKS_RUNNING
     # one vote for one head: a vote kept at this very head (taken while the checks ran, or by the shadow step) is read
     # and no judge runs again. The head of the diff must be the head this step merges at.
     at = facts.get("head") if facts.get("head") == head else None
@@ -300,6 +310,11 @@ def finish(root, number: int, head: str, *, gh=shadow._gh, head_of=_gh_head, do_
     if facts.get("merged"):
         return stop("already_merged")
     if facts.get("ci_green") is not True or facts.get("mergeable") is not True:
+        if shadow.checks_wait(facts):
+            # Q-0478, as in `merge`: the checks still run and none has failed. No refusal is recorded.
+            out(f"Panel: the checks of pull request #{number} still run. It waits for the checks; nothing was asked and "
+                "nothing was recorded.")
+            return REFUSED, CHECKS_RUNNING
         return stop("not_green_now", tell=True)
     if limit_number_taken(root, head, facts.get("paths")):
         return stop(NUMBER_TAKEN)

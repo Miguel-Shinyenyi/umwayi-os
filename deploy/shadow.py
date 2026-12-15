@@ -127,6 +127,7 @@ def _gh(root: str, number: int) -> dict | None:
     return {"paths": [f.get("path") for f in d.get("files") or []], "merged": bool(d.get("mergedAt")),
             "mergeable": d.get("mergeable") == "MERGEABLE" or bool(d.get("mergedAt")),
             "ci_green": checks_green(checks) and d.get("isDraft") is not True,  # the tests of a draft have not run
+            "checks": checks,  # the raw list, so the merge step can tell pending checks from failed ones (Q-0478)
             "diff": diff.stdout if diff.returncode == 0 and diff.stdout.strip() else None,
             "head": d.get("headRefOid") if isinstance(d.get("headRefOid"), str) and _HEAD.fullmatch(d["headRefOid"]) else None}
 
@@ -343,6 +344,38 @@ def checks_running(checks) -> bool:
         if c.get("status") in _RUNNING or c.get("state") in _RUNNING or ("status" in c and not c.get("conclusion")):
             return True
     return False
+
+
+_FAILED_CONCLUSIONS = ("FAILURE", "CANCELLED", "TIMED_OUT", "ERROR")
+_FAILED_STATES = ("FAILURE", "ERROR")
+
+
+def checks_failed(checks) -> bool:
+    """Pure: whether any check of GitHub's list finished red. A check run counts when its `conclusion` is a failure
+    word; a commit status counts when its `state` is one. A check that still runs or waits, was skipped, or ended well
+    is not a failure, and neither is the rate limited preview status (it is not the change's fault). Anything that is
+    not a dict is passed over: what cannot be read is not a failure."""
+    for c in checks or ():
+        if not isinstance(c, dict) or rate_limited_preview(c):
+            continue
+        if c.get("conclusion") in _FAILED_CONCLUSIONS:
+            return True
+        if c.get("state") in _FAILED_STATES:
+            return True
+    return False
+
+
+def checks_wait(facts) -> bool:
+    """Pure: whether the merge step must wait for the checks instead of refusing. True when the pull request is not
+    green, its check list holds a check that still runs or is still to come, and none has failed (Q-0478: pull request
+    410 was refused for `ci_not_green` while no run had failed, and the refusal was remembered for the head). Only a
+    failed check or a finished red result is `ci_not_green`. Facts without a check list read as before: not a wait."""
+    if not isinstance(facts, dict) or facts.get("ci_green") is True:
+        return False
+    checks = facts.get("checks")
+    if not isinstance(checks, list):
+        return False
+    return (checks_running(checks) or checks_not_started(checks)) and not checks_failed(checks)
 
 
 def platforms_of(root, names) -> list:
