@@ -222,9 +222,11 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_loop_repair_first.py` | `umwayi.json` |
 | `tests/test_merge_main.py` | `.kiro`, `docs`, `docs-parts`, `tools`, `ui` |
 | `tests/test_merge_main_files.py` | `tools` |
+| `tests/test_modal_deploy_video_vp.py` | `docs` |
 | `tests/test_muse_try_02.py` | `umwayi.json` |
 | `tests/test_muse_try_03.py` | `umwayi.json` |
 | `tests/test_muse_try_04.py` | `umwayi.json` |
+| `tests/test_muse_try_05.py` | `docs`, `umwayi.json` |
 | `tests/test_owner_stop.py` | `adapters`, `rules.yaml` |
 | `tests/test_panel.py` | `umwayi.json` |
 | `tests/test_panel_approves.py` | `umwayi.json` |
@@ -246,6 +248,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_reopen.py` | `adapters`, `rules.yaml` |
 | `tests/test_repair_lock_scope.py` | `umwayi.json` |
 | `tests/test_repair_lock_stale.py` | `umwayi.json` |
+| `tests/test_repair_lock_two_roots.py` | `umwayi.json` |
 | `tests/test_routing.py` | `.github`, `.kiro`, `docs`, `jobs.yaml`, `schedule.example.yaml`, `workflows` |
 | `tests/test_rulelog.py` | `rules.yaml` |
 | `tests/test_rules.py` | `rules.yaml` |

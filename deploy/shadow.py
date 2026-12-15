@@ -87,6 +87,16 @@ def judge_argv(root: str, agent: str, beside=None) -> list:
     return argv
 
 
+def log_today(root, when: str | None = None) -> str:
+    """The date of a logbook entry written from here: the one clock `rules.logbook_today` (the latest of the date
+    given and the newest date in the logbook), so an entry can never go backwards against the logbook. Seen live on
+    2026-12-15: between local and UTC midnight the driver dated by UTC while the goal commands dated by local time,
+    and the panel merge ask refused its own entry. A day used only for a vote file or a day budget keeps its own
+    date; only logbook entries and gate asks go through this clock."""
+    from umwayi import rules
+    return rules.logbook_today(None if root is None else Path(root), when)
+
+
 def _agent_run(root: str, agent: str, prompt: str) -> str:
     p = subprocess.run(judge_argv(root, agent), input=prompt, text=True,
                        capture_output=True, cwd=TOOL, timeout=JUDGE_TIMEOUT_S, check=False,
@@ -419,7 +429,7 @@ def log_vote(root, subject: str, roles, first, second, round_n: int, result: str
     """One logbook entry for a vote. A logbook that cannot be written never ends a vote badly: the row file has it."""
     from umwayi import logbook
     try:
-        logbook.append(Path(root), panel.vote_entry(when or time.strftime("%Y-%m-%d", time.gmtime()), subject, roles,
+        logbook.append(Path(root), panel.vote_entry(log_today(root, when), subject, roles,
                                                     first, second, round_n, result))
         return True
     except Exception:  # noqa: BLE001
