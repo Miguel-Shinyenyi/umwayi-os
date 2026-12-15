@@ -3462,6 +3462,9 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
             problem = None  # an invalid units.yaml is refused (64, one entry) by the run itself
         if problem is not None:
             raise UsageError(f"agent: {problem}. Nothing was started.")
+    if agent.platform == "opencode" and modelturn.all_used_up(root, agent, str(clock())[:10]):
+        return Result(2, [f"Agent {agent.name}: every model is used-up for today. Nothing was started. (exit 2)"])
+
     def once(a, text=None):
         run = _Run(root, a, prompt if text is None else text, clock, options=options,
                    worktree=None if workdir is None else os.path.basename(a.workdir), scope_file=scope_file)
