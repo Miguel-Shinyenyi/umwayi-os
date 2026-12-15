@@ -407,6 +407,19 @@ def _newest_logbook_date(root: Path) -> str | None:
     return max(dates) if dates else None
 
 
+def logbook_today(root, when: str | None = None) -> str:
+    """The date of a logbook entry written for `when`: the latest of the date given and the newest date in the
+    logbook, so an entry can never go backwards against it. The system date is only the fallback when there is no
+    date given and no logbook to read. Seen live on 2026-12-15: between local and UTC midnight the driver dated by
+    UTC while the goal commands dated by local time, and the panel merge ask refused its own entry. Unlike
+    `election_clock`, a stale `when` on a root whose logbook is older stays at `when`: every caller here passes a
+    live date, and lifting a stale one to the system date would strand writers that still date by it."""
+    days = [when or system_today()]
+    if root is not None:
+        days.append(_newest_logbook_date(root))
+    return max(d for d in days if d and logbook.real_date(d))
+
+
 def election_clock(root: Path | None, *dates: str | None) -> str:
     """The date of a check for 13.R2.4: the latest of the system date, the dates given (--date) and the newest date
     in the logbook. A past --date, or a clock set back, cannot bring a lapsed rule back."""

@@ -190,7 +190,7 @@ class ScopeTests(FixCase):
         self.assertIn("Cause: fix_scope.", self.last_state_entry().checked)
 
     def test_a_diff_that_edits_a_test_fails_with_fix_scope(self):
-        self.assert_fix_scope({"umwayi/piece1.py": "x = 9\n", "tests/goal/test_piece1.py": "assert True\n"})
+        self.assert_fix_scope({"umwayi/piece1.py": "x = 9\n", "tests/goal/test_unplanned.py": "assert True\n"})
 
     def test_a_diff_that_edits_a_workflow_fails_with_fix_scope(self):
         self.assert_fix_scope({"workflows/fix.yaml": "steps: []\n"})
@@ -210,11 +210,12 @@ class ScopeTests(FixCase):
                                                          extra=[{"git": ["rm", "-q", "rules.yaml"]}]), "spend": 1}])
         self.assertEqual(out.word, "fix_scope")
 
-    def test_the_test_file_in_the_packet_is_still_refused_to_a_fix(self):
+    def test_a_test_file_in_the_plan_is_open_to_a_fix(self):
         goal = self.failed_task()
         self.assertIn("tests/goal/test_piece1.py", gp.packet_from_dict(self.record(goal)["packet"]).files)
         out = self.scope_try(goal, {"tests/goal/test_piece1.py": "assert True\n"})
-        self.assertEqual(out.word, "fix_scope")
+        self.assertEqual((out.state, out.reason, out.word), ("in review", "checked", "in_review"))
+        self.assertEqual(self.tries(goal), [(1, "passed")])
 
     def test_the_words_of_the_fix_scope(self):
         own = gp.own_files("G-0001", T1)

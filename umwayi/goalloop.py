@@ -21,7 +21,8 @@ The loop repeats passes until it is stopped. Each pass does these steps, in this
      (G-0127) when `merge_open` ends with `conflict`, one fix try (`goalrun.run_merge_try`) has a builder merge main by
      hand. The owner is asked only when that try fails. It needs the run lock, so it waits while a run holds it;
      (G-0114) that merge, and the CI fix try of step 7, is one repair try of at most `REPAIR_S` seconds for a head of
-     the pull request. Whether a new task then starts is asked in step 8;
+     the pull request, or `REPAIR_BUILDER_S` seconds when the try starts a builder (muse try 5, step 8). Whether a new
+     task then starts is asked in step 8;
      Then (G-0131), when that one open published pull request is still a draft and no check of it is queued or running,
      `goalpr.mark_ready` marks it ready once (the command is named there, not here), so that CI starts. It needs a Yes of the `goal_publish` rule and
      the kill switch off;
@@ -101,7 +102,8 @@ OK, NO, ASK = gl.OK, gl.NO, gl.ASK
 ALL = "all"  # the one word that stands for every approved goal that is not stopped
 DEFAULT_WAIT_S = 60
 MAX_WAIT_S = 3600
-REPAIR_S = 120  # G-0114: the longest one repair try of a pull request may take
+REPAIR_S = 120  # G-0114: the longest one repair try of a pull request may take, with no builder
+REPAIR_BUILDER_S = gr.REPAIR_BUILDER_S  # step 8 (muse try 5): a repair try that starts a builder may take this long
 OWNER_LIST_AGAIN_S = 3600  # the owner list is said again after this long, also when it did not change
 # G-0256: SIGUSR1 asks the loop to end after the work in hand: a running task goes to its own end, then nothing more starts.
 # A starter outside the goal system sends it before its time is up, so no task is cut in the middle.
@@ -416,6 +418,7 @@ def _publish_task(ctx, st, repo, goal, task):
                 result = _fix_publish_conflict(ctx, goal, task, repo, head, sleep)
                 if result not in (goalpush.PUSHED, "unrecorded", "kill") and gr.time_left() == 0:
                     result = "timeout"
+                limit = gr.time_limit_seconds()
     except gs.GoalLockBusy:
         goalci.once(ctx.say, st.said, "publish_lock", f"{goal} {task}", head,
                     "Publish merge waits: a goal run or another goal command holds a goal lock.")
@@ -433,7 +436,7 @@ def _publish_task(ctx, st, repo, goal, task):
                 "pushed. The next pass opens the pull request.")
         return True
     if result == "timeout":
-        ctx.warn(f"Publish merge: the repair try of goal {goal} task {task} was cut off after {REPAIR_S} seconds. Nothing "
+        ctx.warn(f"Publish merge: the repair try of goal {goal} task {task} was cut off after {limit} seconds. Nothing "
                  "was published and this loop does not try it again.")
         return False
     with gr.waited_goal_lock(ctx.root, sleep):
@@ -502,8 +505,10 @@ def _merge_try_ran(ctx, goal, task, head):
     back to `in review` with no builder `started` event in between does not count, so the loop may try that head
     once more (muse try 4, G-0187 T-02: the run itself ended in order with no builder). A try in which a builder
     did run still counts, and so does a second try however it ended: only one builder-less run is forgiven. A `try`
-    with no run back to `in review` after it (a loop that ended during its try) counts as before. True when the log
-    cannot be read or holds no try of this head: the loop refuses as before."""
+    with no run back to `in review` after it (a loop that ended during its try) counts as before. Step 8 (muse try 5):
+    a try cut off by the old 120 second limit while its builder ran (a `stopped` event with reason `repair_time`
+    after the builder `started` event) does not count either, once, so the head gets a real try with the longer
+    limit. True when the log cannot be read or holds no try of this head: the loop refuses as before."""
     path = gs.events_path(ctx.root, goal, task)
     try:
         data = fsutil.read_regular(path, goallog.MAX_LOG + goallog.MAX_LINE + 1) if path.exists() else b""
@@ -521,8 +526,15 @@ def _merge_try_ran(ctx, goal, task, head):
             and events[i]["data"].get("head") == head]
     end = asks[0] if asks else len(events)
     window = events[tries[-1] + 1:end]
-    if any(isinstance(e, dict) and e.get("kind") == "started" and isinstance(e.get("data"), dict)
-           and e["data"].get("role") == "builder" for e in window):
+    started = [i for i, e in enumerate(window)
+               if isinstance(e, dict) and e.get("kind") == "started" and isinstance(e.get("data"), dict)
+               and e["data"].get("role") == "builder"]
+    if started:
+        cut = [i for i, e in enumerate(window)
+               if isinstance(e, dict) and e.get("kind") == "stopped" and isinstance(e.get("data"), dict)
+               and e["data"].get("reason") == "repair_time"]
+        if any(c > s for s in started for c in cut):
+            return False
         return True
     out = None
     for e in window:
@@ -715,6 +727,7 @@ def _bring_up(ctx, st, at, ran):
                     word = "busy"
                     st.held.discard(key)
                     st.held.add(waiting)
+            limit = gr.time_limit_seconds()
         st.said.add(("main_tried", number, head))  # each line below names how the try ended, so a later pass adds none
         if word == "busy":
             st.note(ctx, f"Main merge: the fix try of pull request #{number} waits until no goal run holds the run lock.")
@@ -723,7 +736,7 @@ def _bring_up(ctx, st, at, ran):
                 _merge_record(ctx, goal, task, "asked", number, head)
             ctx.warn(f"{rules.ASK}: the fix try of pull request #{number} stopped and needs you. Nothing was published.")
         elif word == "timeout":
-            ctx.warn(f"Main merge: the repair try of pull request #{number} was cut off after {REPAIR_S} seconds. Nothing "
+            ctx.warn(f"Main merge: the repair try of pull request #{number} was cut off after {limit} seconds. Nothing "
                      "was published and this loop does not try it again.")
         elif word == goalpush.PUSHED:
             with gr.waited_goal_lock(ctx.root, sleep):
@@ -764,13 +777,30 @@ def _holds_branch(ctx, goal, t) -> bool:
         return False
 
 
+def _holds_branch_fixable(ctx, goal, t) -> bool:
+    """Muse try 5, step 10: a branch-holding task with fix tries left holds its goal back for its fix try, as before.
+    One whose fix tries ran out holds nothing back: no fix try can start for it, and the plain start goes on from its
+    branch instead (`goalrun.answered_cap_point`). Anything that cannot be read still holds, as before."""
+    from umwayi import goalfix
+    if not _holds_branch(ctx, goal, t):
+        return False
+    try:
+        if goalfix.failed_tries(gl._events(ctx, goal, t["id"])[0]) >= goalfix.MAX_TRIES:
+            return False
+    except (UmwayiError, KeyError, TypeError, ValueError, OSError):
+        pass
+    return True
+
+
 def _holder_goals(ctx) -> set:
     """The goals with a task that holds an open pull request (`_holds_pull_request`). No task of such a goal is built
-    from the start: the fix try of the holder comes first."""
+    from the start: the fix try of the holder comes first. A branch-holding task whose fix tries ran out holds nothing
+    back (muse try 5, step 10): the plain start goes on from its branch."""
     found = set()
     try:
         for g in gs.list_goals(ctx.root):
-            if any(_holds_pull_request(ctx, g, t) or _holds_branch(ctx, g, t) for t in _tasks_of_open_goal(ctx, g) or ()):
+            if any(_holds_pull_request(ctx, g, t) or _holds_branch_fixable(ctx, g, t)
+                   for t in _tasks_of_open_goal(ctx, g) or ()):
                 found.add(g)
     except UmwayiError:
         pass
@@ -1249,6 +1279,51 @@ def _may_start(ctx, goal, st):
     return True, None, set(halted) | waiting  # `loop all`: a goal that waits for the owner starts nothing; the others go on
 
 
+def _queued_waits(ctx, held, halted, full):
+    """Muse try 5, step 10 (G-0210 T-02, G-0191 T-03, 2026-12-14): one line per queued task the pass did not start,
+    naming what it waits for. Said through `st.note`, so a line repeats only when it changed: once per task and state.
+    Fixed words and recorded names only. A goal that is not approved or is stopped names nothing: nothing starts there."""
+    lines = []
+    try:
+        goals = gs.list_goals(ctx.root)
+    except UmwayiError:
+        return []
+    for goal in goals:
+        try:
+            g = gs.read_goal(ctx.root, goal)
+            if not g["approved"] or g["stopped"]:
+                continue
+            kept = [t for t in (gs.read_task(ctx.root, goal, i) for i in gs.list_tasks(ctx.root, goal))
+                    if not t["dropped"]]
+        except UmwayiError:
+            continue
+        holder = next((h["id"] for h in kept
+                       if _holds_pull_request(ctx, goal, h) or _holds_branch_fixable(ctx, goal, h)), None)
+        for t in kept:
+            if t["state"] != "queued":
+                continue
+            tid = t["id"]
+            blocked = gr.budget_block(ctx.root, goal, tid)
+            where = f"goal {goal} task {tid} is queued ({t['reason']}) and waits"
+            if goal in full:
+                lines.append(f"{where}: the finished tasks of goal {goal} wait to be published.")
+            elif goal in held and holder is not None:
+                if holder == tid:
+                    lines.append(f"{where}: its fix try on its own branch comes first.")
+                else:
+                    lines.append(f"{where} behind goal {goal} task {holder}: "
+                                 "the fix try of the answered task comes first.")
+            elif goal in halted:
+                lines.append(f"{where}: goal {goal} waits for the owner.")
+            elif blocked is not None:
+                lines.append(f"{where}: it would pass its {blocked} budget.")
+            elif not gs.task_free(ctx.root, goal, tid):
+                lines.append(f"{where}: another run holds it; the next pass tries again.")
+            else:
+                lines.append(f"{where} for its turn.")
+    return lines
+
+
 def _held_back(ctx, st, every=False):
     """G-0149: the goal of the one open published pull request when it conflicts with main or has a failed CI run on its
     head, else None. One line for each head says why. Not in goal pull request mode, where the loop repairs nothing.
@@ -1371,6 +1446,8 @@ def _pass_steps(ctx, goal, st):
     if pick is None:
         st.idle = not worked
         st.note(ctx, "Loop: no task can start now. Waiting for a merge.")
+        for line in _queued_waits(ctx, held, halted, full):
+            st.note(ctx, line)
         _keep_ready(ctx, goal, st)
         return None
     if full:

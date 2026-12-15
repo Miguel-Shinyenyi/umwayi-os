@@ -195,7 +195,7 @@ def ask(root, guide: str, when: str, run=None, out=print, nonce=lambda: secrets.
             added.append(row.id)
             known.add(title)
     try:
-        logbook.append(Path(root), logbook.Entry(when, "umwayi main goal",
+        logbook.append(Path(root), logbook.Entry(shadow.log_today(root, when), "umwayi main goal",
                                                  f"The guide {guide} was asked: are we there? Answer: "
                                                  f"{'yes' if answer.there else 'no'}; task rows added: {', '.join(added) or 'none'}",
                                                  f"{FILE} is in shape; the answer carried this question's nonce",
@@ -345,7 +345,7 @@ def talk(root, draft, names, when: str, run=None, read_line=input, out=print, tt
                 return False
             atomic_write(Path(root) / FILE, new.encode("utf-8"))
             try:
-                logbook.append(Path(root), logbook.Entry(when, "umwayi main goal",
+                logbook.append(Path(root), logbook.Entry(shadow.log_today(root, when), "umwayi main goal",
                                                          f"{FILE} was written after a talk of {round_n} round(s) between the owner "
                                                          f"and the panel ({', '.join(names)}); the panel's verdict: {verdict}",
                                                          "the owner typed agree at a terminal; at least two members said yes or partly",

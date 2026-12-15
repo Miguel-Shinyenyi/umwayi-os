@@ -272,11 +272,11 @@ class TestsOpenTests(RejectCase):
             self.try_with(goal, {})
             self.reject(goal, ["tests_missing"])
             self.try_with(goal, {"tests/test_new.py": NEW_TEST}, n=2)
-        self.assertIn("Do not edit or delete a test, a workflow", seen[0])
+        self.assertIn("Do not edit or delete any other test file, a workflow", seen[0])
         self.assertNotIn("You may add a new test file", seen[0])
         self.assertIn("You may add a new test file, or add lines to a test file.", seen[1])
         self.assertIn("Add a test that fails without the change", seen[1])
-        self.assertNotIn("Do not edit or delete a test, a workflow", seen[1])
+        self.assertNotIn("Do not edit or delete any other test file, a workflow", seen[1])
         self.assertEqual(gr.TESTS_OPEN_WORD, "tests_missing")
 
     def test_the_diff_reader_tells_added_from_removed_lines_and_a_skip_from_a_test(self):
