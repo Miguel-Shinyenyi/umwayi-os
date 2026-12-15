@@ -22,7 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
-| 2026-12-15 | 437 | Say which video parameters the storyclip audit measures in modal deploy docs | |
+| 2026-12-15 | 437 | Say which video parameters the storyclip audit measures in modal deploy docs | python3 -m unittest tests.test_modal_deploy_video_vp |
 | 2026-12-15 | 436 | review page prints queue first ids in open order read only | tests.test_deploy_review |
 | 2026-12-15 | 435 | prove a stale repair lock does not block the next repair | python3 -B -m unittest tests.test_repair_lock_stale |
 | 2026-12-15 | 434 | The review queue design guide now says how an operator clears a stuck repair lock | `tests/test_docs.py` class `RepairLockGuideTests` (4 tests, all fail without the new guide section). |
