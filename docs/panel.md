@@ -48,6 +48,8 @@ A file of the owner's employer is not on this list as a path, because its name m
 
 A pull request that goes to the owner for a reason outside the vote (the never list, a failed condition) sends one message over ntfy.
 
+**Outside pull requests get a shadow vote, never a merge without the owner's switch (Q-0463).** After a slice the driver lists the repository's open pull requests that are not drafts and votes, in shadow form, on one that is not the pull request of a task, after the loop's own: the vote and the `would merge` line go to `panel-shadow.jsonl` (such rows carry `outside: true`), and nothing is merged. A body whose first line is `Owner stop: yes` always goes to the owner instead, once per head. Merging one needs the owner's `merge_outside_prs: true` in `autonomy.yaml` (read only; absent or false means shadow) on top of everything the merge step needs: an accepted outside vote then goes through the same gate, veto window and rules with the goal `outside`, and no fix try ever starts for one. Test: `tests/test_muse_try_06.py` (`Q0463Tests`).
+
 ### The steps that act
 
 `deploy/panelstep.py` holds them. Test: `tests/test_panelstep.py`, with made up judges and a stand-in for GitHub.

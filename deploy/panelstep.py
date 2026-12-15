@@ -175,7 +175,7 @@ def limit_number_taken(root, head, paths) -> bool:
 def merge(root, number: int, builder: str, names, goal: str, task: str, *, shadow_file=shadow.RESULTS, run=shadow._agent_run,
           gh=shadow._gh, head_of=_gh_head, do_merge=_gh_merge, sleep=time.sleep, veto_s=panel.VETO_MINUTES * 60,
           when=None, out=print, environ=None, post=None, seed=None, start_fix=False, run_fix=None,
-          needed=panel.SHADOW_NEEDED, defer=False, fix_waits=False, votes_file=None) -> tuple:
+          needed=panel.SHADOW_NEEDED, defer=False, fix_waits=False, votes_file=None, draw=None) -> tuple:
     """(MERGED or REFUSED, the fixed word of why). See the module text for the order. With `start_fix`, two rejects start
     one fix try of the task (`fix_after_reject`). With `fix_waits` too, a fix try that could not start (a task is being
     built, so the root is not free) gives the word `fix_waits:` and not `fix:`, so the caller can start it later.
@@ -205,8 +205,9 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         return stop(never, tell=True)
     if limit_number_taken(root, head, facts["paths"]):
         return stop(NUMBER_TAKEN)  # no vote is spent: the loop merges main into it and the new head is judged
+    draw = draw or shadow.judges_for
     try:
-        roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"pr {number}", root=root)
+        roles = draw(builder, names, seed or secrets.token_hex(16), f"pr {number}", root=root)
     except panel.PanelError:
         return stop(shadow.panel_problem(root, names) or "not_three_agents", tell=True)
     diff = facts.get("diff")
@@ -218,7 +219,7 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     # and no judge runs again. The head of the diff must be the head this step merges at.
     at = facts.get("head") if facts.get("head") == head else None
     roles, first, second, round_n, _seed, kept = shadow.vote_at(root, number, builder, names, diff, at, votes_file, run,
-                                                                seed)
+                                                                seed, draw=draw)
     if kept:
         out(f"Panel: the vote on pull request #{number} was kept for this head. No judge was asked again.")
     conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],

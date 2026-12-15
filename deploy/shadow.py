@@ -21,6 +21,7 @@ A judge's answer is read for one verdict line only. Its text is never run, shown
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import os
@@ -519,9 +520,10 @@ def _kept_verdict(v):
     return panel.Verdict(v["verdict"], tuple(codes), line)
 
 
-def kept_vote(file, number: int, head, builder: str, names, root=None):
+def kept_vote(file, number: int, head, builder: str, names, root=None, draw=None):
     """(roles, first, second, round, seed) of the newest vote kept for this pull request at this head, or None. The
-    judges are drawn again from the kept seed and must be the ones the row names: anything else is no kept vote."""
+    judges are drawn again from the kept seed and must be the ones the row names: anything else is no kept vote.
+    `draw` replaces `judges_for` for pull requests opened from outside (`judges_for_outside`)."""
     if file is None or not (isinstance(head, str) and _HEAD.fullmatch(head)):
         return None
     for r in reversed(_vote_rows(file)):
@@ -533,7 +535,7 @@ def kept_vote(file, number: int, head, builder: str, names, root=None):
         if not isinstance(seed, str) or r.get("round") not in (1, 2) or not isinstance(votes, list) or len(votes) != 2:
             return None
         try:
-            roles = judges_for(builder, names, seed, f"pr {number}", root=root)
+            roles = (draw or judges_for)(builder, names, seed, f"pr {number}", root=root)
         except (panel.PanelError, ValueError):
             return None
         if list(roles.judges) != r.get("judges") or roles.builder != r.get("builder") \
@@ -577,15 +579,17 @@ def stand_in(root, builder: str, names, roles: panel.Roles, silent: str):
     return None
 
 
-def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, votes_file=None, run=_agent_run, seed=None):
+def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, votes_file=None, run=_agent_run, seed=None,
+            draw=None):
     """(roles, first, second, round, seed, kept): the vote on this pull request at this head. With a votes file and a
     head, a vote kept at that head is read and no judge runs (`kept` is True); else both judges are asked and what they
-    said is kept. PanelError as `judges_for`."""
-    got = kept_vote(votes_file, number, head, builder, names, root)
+    said is kept. PanelError as `judges_for` (`draw` for a pull request opened from outside)."""
+    draw = draw or judges_for
+    got = kept_vote(votes_file, number, head, builder, names, root, draw=draw)
     if got is not None:
         return (*got, True)
     seed = seed or secrets.token_hex(16)
-    roles = judges_for(builder, names, seed, f"pr {number}", root=root)
+    roles = draw(builder, names, seed, f"pr {number}", root=root)
     first, second, round_n = vote(root, number, roles, run, diff=diff)
     answered = [isinstance(v, panel.Verdict) for v in (first, second)]
     if root is not None and answered.count(False) == 1:  # one judge is silent: its stand-in is asked, once
@@ -673,6 +677,155 @@ def judge(root: str, number: int, builder: str, names, file=RESULTS, seed=None, 
     log_vote(root, f"pull request #{number}", roles, first, second, round_n, result)
     out(f"Shadow: pull request #{number} ({row['class']}): the panel says {result} ({word}); the owner "
         f"{'merged it' if facts['merged'] else 'has not merged it'}. {'Match' if row['match'] else 'NO match'}. Nothing was merged.")
+    if result == panel.OWNER and word not in panel.CODES:
+        m = notify.Message(f"panel:{number}:{word}", "owner", f"Panel: pull request #{number} goes to you ({word}).")
+        notify.send(m, environ, **({} if post is None else {"post": post}))
+    return row
+
+
+# Q-0463: the panel votes on every open pull request, not only the loop's. An open pull request that is not the
+# pull request of a task is voted on in shadow form: the vote and the `would merge` line go to the shadow file, and
+# nothing is merged here, ever. Merging one needs the owner's switch below on top of everything the merge step needs.
+OUTSIDE_SWITCH = "merge_outside_prs"  # in the owner's autonomy.yaml; absent or false means shadow only
+OUTSIDE_BUILDER = "outside"  # the builder name of a kept vote whose author login is unknown
+
+
+def outside_merge_on(root) -> bool:
+    """True only when the owner's autonomy.yaml holds `merge_outside_prs: true`. Read only, like
+    `umwayi.amend.auto_apply_on`: absent, unreadable or anything but true means an outside pull request stays shadow."""
+    try:
+        from umwayi import miniyaml
+        data = miniyaml.loads((Path(root) / "autonomy.yaml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get(OUTSIDE_SWITCH) is True
+
+
+def open_prs(root, _run=None) -> list:
+    """The open pull request numbers of the repository that are not drafts, low to high. Read only (`gh pr list`).
+    Anything GitHub cannot answer is no pull request: the lane looks again on a later pass."""
+    try:
+        if _run is None:
+            p = subprocess.run(["gh", "pr", "list", "--state", "open", "--json", "number,isDraft", "--limit", "100"],
+                               cwd=root, capture_output=True, text=True, timeout=120, check=False)
+        else:
+            p = _run(root)
+    except Exception:  # noqa: BLE001  read only: anything GitHub cannot answer is no pull request
+        return []
+    if p.returncode != 0:
+        return []
+    try:
+        items = json.loads(p.stdout)
+    except ValueError:
+        return []
+    out = []
+    for d in items if isinstance(items, list) else []:
+        n = d.get("number") if isinstance(d, dict) else None
+        if isinstance(n, int) and not isinstance(n, bool) and n > 0 and d.get("isDraft") is not True:
+            out.append(n)
+    return sorted(out)
+
+
+def owner_stop_first_line(body) -> bool:
+    """True when the first line of a pull request body is `Owner stop: yes`, with an optional sentence after it (the
+    loop's own template writes `Owner stop: yes. ...`). Anything else, including an empty body, is False."""
+    first = (body if isinstance(body, str) else "").splitlines()
+    line = first[0].strip() if first else ""
+    return line == "Owner stop: yes" or line.startswith(("Owner stop: yes ", "Owner stop: yes."))
+
+
+def pr_author_and_stop(root, number: int, _run=None) -> tuple:
+    """(the author login or None, True when the first body line is `Owner stop: yes`). Read only (`gh pr view`).
+    Anything unreadable is (None, False): a pull request is voted on, never sent to the owner on a guess."""
+    try:
+        if _run is None:
+            p = subprocess.run(["gh", "pr", "view", str(number), "--json", "author,body"],
+                               cwd=root, capture_output=True, text=True, timeout=120, check=False)
+        else:
+            p = _run(root, number)
+    except Exception:  # noqa: BLE001  read only: anything unreadable is voted on, never sent on a guess
+        return None, False
+    if p.returncode != 0:
+        return None, False
+    try:
+        d = json.loads(p.stdout)
+    except ValueError:
+        return None, False
+    if not isinstance(d, dict):
+        return None, False
+    author = d.get("author")
+    login = author.get("login") if isinstance(author, dict) else None
+    return (login if isinstance(login, str) and login else None, owner_stop_first_line(d.get("body")))
+
+
+def judges_for_outside(author, names, seed: str, key: str, root) -> panel.Roles:
+    """Two judges of two platforms for a pull request opened from outside, drawn by the seed. The author's helper is
+    excluded when the author is one of the panel names (`judges_for`, as for the loop's own); an outside login sits on
+    no panel helper, so no panel member is the author and the two judges are drawn of two platforms. The same seed
+    draws the same judges, so a kept vote reads back."""
+    names = list(names or ())
+    if panel_problem(root, names):
+        raise panel.PanelError(PANEL_TEXT)
+    if author in names:
+        return judges_for(author, names, seed, key, root=root)
+    plats = platforms_of(root, names)
+    rank = lambda n: hashlib.sha256(f"{seed}|{key}|{n}".encode()).hexdigest()  # noqa: E731
+    ordered = sorted(names, key=rank)
+    first = ordered[0]
+    for n in ordered[1:]:
+        if plats[names.index(n)] != plats[names.index(first)]:
+            return panel.Roles(author if isinstance(author, str) and author else OUTSIDE_BUILDER, (first, n))
+    raise panel.PanelError("a panel of one helper judges nothing")
+
+
+def judge_outside(root, number: int, names, file=RESULTS, seed=None, run=_agent_run, gh=_gh, out=print,
+                  environ=None, post=None, votes_file=None, who=None) -> dict | None:
+    """One shadow vote on a pull request that is not of a task. The vote and the `would merge` line go to the shadow
+    file; nothing is merged here, ever (merging one is the driver's merge lane, behind the owner's switch). A pull
+    request whose body starts with `Owner stop: yes` is never voted on here: the driver sends it to the owner."""
+    facts = gh(root, number)
+    if facts is None:
+        out(f"No: pull request #{number} could not be read. Nothing was judged.")
+        return None
+    if facts.get("merged"):
+        out(f"Shadow: pull request #{number} is already merged. Nothing was judged.")
+        return None
+    seed = seed or secrets.token_hex(16)
+    author, _stop = (who or pr_author_and_stop)(root, number)
+    builder = author if author else OUTSIDE_BUILDER
+    try:
+        roles = judges_for_outside(builder, names, seed, f"pr {number}", root)
+    except panel.PanelError:
+        out(f"No: pull request #{number} has no panel to judge it ({panel_problem(root, names)}). Nothing was judged.")
+        return None
+    diff = facts.get("diff")
+    if not isinstance(diff, str) or not diff.strip():
+        out(f"No: the change of pull request #{number} could not be read. Nothing was judged.")
+        return None
+    if len(diff) > MAX_DIFF_CHARS:  # a judge that sees a cut text judges something else than the change
+        first, second, round_n, result, word = None, None, 1, panel.OWNER, "too_large"
+    else:
+        roles, first, second, round_n, seed, kept = vote_at(root, number, builder, names, diff, facts.get("head"),
+                                                           votes_file, run, seed, draw=judges_for_outside)
+        if kept:
+            out(f"Shadow: the vote on pull request #{number} was kept for this head. No judge was asked again.")
+        conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
+                      "chain_whole": True}
+        result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles)
+    cls = panel.classify(facts["paths"])
+    row = dict(panel.shadow_row(number, cls, result, facts["merged"], roles=roles,
+                                first=first, second=second, round_n=round_n), word=word, seed=seed)
+    row["outside"] = True
+    row["would_merge"] = result == panel.MERGE
+    with open(file, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row, sort_keys=True) + "\n")
+    log_vote(root, f"outside pull request #{number}", roles, first, second, round_n, result)
+    if result == panel.MERGE:
+        out(f"Shadow: pull request #{number} is not of a task ({cls}): both judges accept ({word}). It would merge. "
+            f"Nothing was merged.")
+    else:
+        out(f"Shadow: pull request #{number} is not of a task ({cls}): the panel says {result} ({word}). "
+            f"Nothing was merged.")
     if result == panel.OWNER and word not in panel.CODES:
         m = notify.Message(f"panel:{number}:{word}", "owner", f"Panel: pull request #{number} goes to you ({word}).")
         notify.send(m, environ, **({} if post is None else {"post": post}))

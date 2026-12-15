@@ -56,6 +56,7 @@ MAX_FIX_STARTS = 3  # how often such a fix try is asked to start before it is le
 MERGE_ASKED = "merge-asked.json"
 CHECK_WORDS = ("ci_not_green", "checks_not_passed")  # refusals that end when the checks turn green at the same head
 MERGE_WAITS = "merge-wait.json"  # pull request -> the head the panel accepted and the time its veto window ends  # pull request number -> the head the merge step refused it at (see `merge_judged`)
+OUTSIDE_ASKED = "outside-asked.json"  # Q-0463: outside pull request -> the head told to the owner (`Owner stop: yes`)
 LANE_ENV = "UMWAYI_LANE"  # umwayi/goalloop.py: "plan" or "build"; the driver of a project with `lanes` names it
 MAX_PLAN_TRIES = 3  # how often one driver tries again to approve a plan both judges accepted and that still waits
 REVIEW_WAIT_S = 3600  # the longest the steps after a slice wait for the review lane of that slice
@@ -1300,8 +1301,71 @@ class Driver:
                 if word != panelstep.WAITING and (word == panelstep.MERGED or head is not None):
                     self._write_json(MERGE_ASKED, asked)
                 return 1
+            return self.merge_outside(merge=merge, finish=finish, green=green, running=running)
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel's merge step could not be asked.")
+        return 0
+
+    def merge_outside(self, merge=None, finish=None, green=None, running=None, head_of=None) -> int:
+        """Q-0463: with the owner's `merge_outside_prs` switch, one accepted outside pull request per pass through the
+        same merge step, gate, veto window and rules as the loop's own. No fix try ever starts for one: the goal is
+        `outside` and the task names the pull request. Without the switch nothing merges. Returns 1 when one was asked
+        or finished, else 0."""
+        if not getattr(self.p, "panel_merges", False) or len(self.p.panel) < shadow.panel.MIN_PANEL \
+                or self.stop_asked() or not self.panel_ok() or not shadow.outside_merge_on(str(self.root)):
+            return 0
+        try:
+            from deploy import panelstep
+            from umwayi import panel
+            file = self.home / SHADOW_FILE
+            own = set(self.merge_pulls(rootstate.read(self.root, self.today())).values())
+            latest = {}
+            for r in shadow.read_rows(file):
+                if r.get("outside") and isinstance(r.get("pr"), int):
+                    latest[r["pr"]] = r
+            asked, waits = self._merge_asked(), self._merge_waits()
+            kw = {} if self.post is None else {"post": self.post}
+            head_of = head_of or panelstep._gh_head
+            for number in sorted(latest):
+                if number in own:
+                    continue  # the loop's own lane asks about its own pull requests
+                if latest[number].get("panel") != panel.MERGE or not latest[number].get("would_merge"):
+                    continue  # only an accepted outside vote may merge
+                head = head_of(str(self.root), number)
+                if self.refused_here(number, head, asked, green):
+                    continue
+                if self.checks_still_run(number, running):
+                    continue
+                wait = waits.pop(str(number), None)
+                if wait is not None and head is not None and wait["head"] == head:
+                    if self.now() < wait["at"]:
+                        continue  # inside the veto window: no vote, no merge, other work goes on
+                    result = (finish or panelstep.finish)(str(self.root), number, head, out=self.out,
+                                                         environ=self.environ, **kw)
+                else:  # no window open at this head (a window at an older head is dropped: the change is judged again)
+                    result = (merge or panelstep.merge)(str(self.root), number,
+                                                       latest[number].get("builder") or shadow.OUTSIDE_BUILDER,
+                                                       list(self.p.panel), "outside", f"pr-{number}",
+                                                       shadow_file=file, out=self.out, environ=self.environ,
+                                                       start_fix=False, needed=self.p.panel_after, defer=True,
+                                                       votes_file=self.home / shadow.VOTES,
+                                                       draw=shadow.judges_for_outside, **kw)
+                word = result[0] if isinstance(result, tuple) and result else None
+                why = result[1] if isinstance(result, tuple) and len(result) > 1 else None
+                if word == panelstep.WAITING and isinstance(result[1], str):
+                    waits[str(number)] = {"head": result[1], "at": self.now() + panel.VETO_MINUTES * 60}
+                elif word == panelstep.MERGED:
+                    asked.pop(str(number), None)
+                    asked.pop(f"{number}:why", None)
+                elif head is not None and why != panelstep.GATE_NOT_LOGGED:
+                    asked[str(number)] = head
+                    asked[f"{number}:why"] = why if isinstance(why, str) else ""
+                self._write_json(MERGE_WAITS, waits)
+                if word != panelstep.WAITING and (word == panelstep.MERGED or head is not None):
+                    self._write_json(MERGE_ASKED, asked)
+                return 1
+        except Exception:  # noqa: BLE001
+            self.out(f"Project {self.p.id}: the panel's merge step could not be asked about an outside pull request.")
         return 0
 
     def waiting_pulls(self, state, number_of=None) -> dict:
@@ -1419,6 +1483,57 @@ class Driver:
             self.out(f"Project {self.p.id}: a pull request could not be read while its checks run.")
         return done
 
+    def _outside_asked(self) -> dict:
+        try:
+            d = json.loads((self.home / OUTSIDE_ASKED).read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def judge_outside(self, judge=None, open_prs=None, who=None, running=None, head_of=None, seen=None) -> int:
+        """Q-0463: the panel votes on one open pull request that is not of a task (at most one per call, after the
+        loop's own in `judge_new`). A vote with two accepts is only a `would merge` line in the shadow file: nothing
+        is merged here, ever. A body whose first line is `Owner stop: yes` always goes to the owner instead, once per
+        head. Within the day budget of the judges (`over_cap` ends it). Returns 1 when one pull request was handled."""
+        if len(getattr(self.p, "panel", ())) < shadow.panel.MIN_PANEL or self.stop_asked() or self.over_cap() \
+                or not self.panel_ok():
+            return 0
+        try:
+            from deploy import panelstep
+            file = self.home / SHADOW_FILE
+            own = set(self.merge_pulls(rootstate.read(self.root, self.today())).values())
+            if seen is None:
+                seen = {r.get("pr") for r in shadow.read_rows(file)}
+            told = self._outside_asked()
+            numbers = [n for n in (open_prs or shadow.open_prs)(str(self.root)) if n not in own and n not in seen]
+            kw = {} if self.post is None else {"post": self.post}
+            for number in numbers:
+                if self.checks_still_run(number, running):
+                    continue
+                head = (head_of or panelstep._gh_head)(str(self.root), number)
+                author, stop = (who or shadow.pr_author_and_stop)(str(self.root), number)
+                if stop:
+                    if head is not None and told.get(str(number)) == head:
+                        continue  # told at this head already: the next outside pull request is looked at
+                    self.out(f"Project {self.p.id}: pull request #{number} says `Owner stop: yes` on its first line. "
+                             "It goes to the owner. Nothing was judged, nothing was merged.")
+                    from deploy import notify
+                    notify.send(notify.Message(f"outside:{number}:owner_stop", "owner",
+                                              f"Panel: pull request #{number} says `Owner stop: yes` on its first line. "
+                                              "It goes to you. Nothing was merged."), self.environ, **kw)
+                    told[str(number)] = head
+                    self._write_json(OUTSIDE_ASKED, told)
+                    return 1
+                row = (judge or shadow.judge_outside)(str(self.root), number, list(self.p.panel), file, out=self.out,
+                                                     environ=self.environ, votes_file=self.home / shadow.VOTES, **kw)
+                if row is None:
+                    continue  # unreadable: no judge ran, the next outside pull request is looked at
+                return 1
+        except Exception:  # noqa: BLE001  shadow mode is a measurement: it never ends a slice badly
+            self.out(f"Project {self.p.id}: an outside pull request could not be judged.")
+            return 0
+        return 0
+
     def judge_new(self, judge=None, running=None) -> int:
         """Shadow mode by itself: when the project names a panel, each pull request that umwayi opened and that has no row
         yet is judged by the two agents that did not build it, at most MAX_JUDGED after a slice. Nothing is merged, and a
@@ -1443,6 +1558,8 @@ class Driver:
                 (judge or shadow.judge)(str(self.root), number, builder, list(self.p.panel), file, out=self.out,
                                         environ=self.environ, votes_file=self.home / shadow.VOTES, **kw)
                 done += 1
+            if done < MAX_JUDGED:  # Q-0463: the loop's own first, then at most one outside pull request per pass
+                done += self.judge_outside(judge=judge, running=running, seen=seen)
         except Exception:  # noqa: BLE001  shadow mode is a measurement: it never ends a slice badly
             self.out(f"Project {self.p.id}: shadow mode could not judge a pull request.")
         return done

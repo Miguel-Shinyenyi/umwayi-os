@@ -658,5 +658,289 @@ class Q0582Tests(unittest.TestCase):
         self.assertEqual((n, asked), (2, [("G-0001", "T-01", "a" * 40), ("G-0001", "T-02", "b" * 40)]))
 
 
+class Q0463Tests(unittest.TestCase):
+    """Step 5 only: the panel votes on every open pull request, not only the loop's. An outside pull request gets a
+    shadow vote and a `would merge` line, never a merge without the owner's switch; `Owner stop: yes` goes to the
+    owner; one outside pull request per pass after the loop's own, within the day budget."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name) / "home"
+        self.home.mkdir(parents=True, exist_ok=True)
+        self.out = []
+        self.ci_runs = set()
+        self.heads = {}
+        from deploy import shadow as _sh
+        from deploy import panelstep as _ps
+        table = {"a": "claude-code", "b": "muse", "c": "opencode"}
+        for asked in (mock.patch.object(_sh, "ci_running", lambda root, number: number in self.ci_runs),
+                      mock.patch.object(_ps, "_gh_head", lambda root, number: self.heads.get(number, "h1")),
+                      mock.patch.object(_sh, "platforms_of", lambda root, names: [table.get(n) for n in names])):
+            asked.start()
+            self.addCleanup(asked.stop)
+
+    def driver(self, **kw):
+        args = dict(out=self.out.append, today=lambda: "2026-12-15", environ={})
+        args.update(kw)
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True)
+        return driver.Driver(project, self.home, 400, **args)
+
+    def state(self, tasks, pulls):
+        return rootstate.RootState(False, 0, (), dict(tasks), (), dict(pulls))
+
+    def seagoing(self, numbers=None):
+        from umwayi import goalstate as gs
+        numbers = dict(numbers or {})
+        go = mock.patch.object(gs, "builder_of", return_value="b")
+        go.start()
+        self.addCleanup(go.stop)
+        from umwayi import goalpr
+        own = mock.patch.object(goalpr, "own_number", lambda root, goal, task: numbers.get((goal, task)))
+        own.start()
+        self.addCleanup(own.stop)
+
+    def votes(self, which):
+        import re as _re
+
+        def run(root, agent, prompt):
+            given = _re.search(r"UMWAYI-VERDICT ([0-9a-f]{8,64})", prompt).group(1)
+            return accept(given) if which == "accept" else reject(given)
+        return run
+
+    def outside_facts(self, head="a" * 40, paths=("docs/panel.md",)):
+        return {"paths": list(paths), "merged": False, "mergeable": True, "ci_green": True,
+                "diff": "diff --git a/docs/panel.md b/docs/panel.md\n+line\n", "head": head}
+
+    # -- listing and drawing -----------------------------------------------------
+
+    def test_open_prs_lists_only_non_drafts(self):
+        from deploy import shadow as _sh
+        import types
+
+        def run(items):
+            return lambda root: types.SimpleNamespace(returncode=0, stdout=json.dumps(items))
+
+        self.assertEqual(_sh.open_prs("root", _run=run([{"number": 9, "isDraft": False},
+                                                       {"number": 8, "isDraft": True},
+                                                       {"number": 7}])), [7, 9])
+        bad = lambda root: types.SimpleNamespace(returncode=1, stdout="")
+        self.assertEqual(_sh.open_prs("root", _run=bad), [])
+        self.assertEqual(_sh.open_prs("root", _run=lambda root: 1 / 0), [])
+
+    def test_judges_for_outside_excludes_the_author_helper(self):
+        from deploy import shadow as _sh
+        roles = _sh.judges_for_outside("a", ["a", "b", "c"], "1" * 16, "pr 9", root="root")
+        self.assertNotIn("a", roles.judges)
+        self.assertEqual(sorted(roles.judges), ["b", "c"])
+
+    def test_judges_for_outside_draws_two_platforms_for_an_outside_login(self):
+        from deploy import shadow as _sh
+        first = _sh.judges_for_outside("someone", ["a", "b", "c"], "2" * 16, "pr 9", root="root")
+        second = _sh.judges_for_outside("someone", ["a", "b", "c"], "2" * 16, "pr 9", root="root")
+        self.assertEqual(first.judges, second.judges)
+        self.assertEqual(len(set(first.judges)), 2)
+        table = {"a": "claude-code", "b": "muse", "c": "opencode"}
+        self.assertEqual(len({table[j] for j in first.judges}), 2)
+
+    def test_judges_for_outside_needs_a_real_panel(self):
+        from deploy import shadow as _sh
+        from umwayi import panel as _panel
+        with self.assertRaises(_panel.PanelError):
+            _sh.judges_for_outside("someone", ["a"], "3" * 16, "pr 9", root="root")
+
+    def test_owner_stop_first_line_matches(self):
+        from deploy import shadow as _sh
+        self.assertTrue(_sh.owner_stop_first_line("Owner stop: yes"))
+        self.assertTrue(_sh.owner_stop_first_line("Owner stop: yes. umwayi-os opened this itself."))
+        self.assertFalse(_sh.owner_stop_first_line("Owner stop: no"))
+        self.assertFalse(_sh.owner_stop_first_line(""))
+        self.assertFalse(_sh.owner_stop_first_line("Note.\nOwner stop: yes"))
+        import types as _types
+        payload = json.dumps({"author": {"login": "me"}, "body": "Owner stop: yes\ntext"})
+        self.assertEqual(_sh.pr_author_and_stop("r", 9, _run=lambda r, n: _types.SimpleNamespace(
+            returncode=0, stdout=payload)), ("me", True))
+        self.assertEqual(_sh.pr_author_and_stop("r", 9, _run=lambda r, n: 1 / 0), (None, False))
+
+    def test_an_outside_pull_request_gets_a_shadow_vote_and_a_would_merge_line(self):
+        from deploy import shadow as _sh
+        facts = self.outside_facts()
+        voted = []
+
+        def fake_judge(root, number, names, file, **kw):
+            voted.append(number)
+            return _sh.judge_outside(root, number, names, file,
+                                     gh=lambda root, n: dict(facts),
+                                     run=self.votes("accept"),
+                                     who=lambda root, n: ("someone", False),
+                                     out=self.out.append, environ={})
+
+        with mock.patch.object(rootstate, "read", return_value=self.state({}, {})):
+            self.assertEqual(self.driver().judge_outside(judge=fake_judge, open_prs=lambda root: [9],
+                                                         who=lambda root, n: ("someone", False),
+                                                         head_of=lambda root, n: "a" * 40,
+                                                         running=lambda root, n: False), 1)
+        self.assertEqual(voted, [9])
+        rows = [json.loads(line) for line in (self.home / driver.SHADOW_FILE).read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0]["outside"])
+        self.assertTrue(rows[0]["would_merge"])
+        self.assertEqual(rows[0]["panel"], "merge")
+        self.assertTrue(any("would merge" in line for line in self.out))
+
+    def test_a_rejected_outside_vote_would_not_merge(self):
+        from deploy import shadow as _sh
+        facts = self.outside_facts()
+
+        def fake_judge(root, number, names, file, **kw):
+            return _sh.judge_outside(root, number, names, file,
+                                     gh=lambda root, n: dict(facts),
+                                     run=self.votes("reject"),
+                                     who=lambda root, n: ("someone", False),
+                                     out=self.out.append, environ={})
+
+        with mock.patch.object(rootstate, "read", return_value=self.state({}, {})):
+            self.assertEqual(self.driver().judge_outside(judge=fake_judge, open_prs=lambda root: [9],
+                                                         who=lambda root, n: ("someone", False),
+                                                         head_of=lambda root, n: "a" * 40,
+                                                         running=lambda root, n: False), 1)
+        rows = [json.loads(line) for line in (self.home / driver.SHADOW_FILE).read_text(encoding="utf-8").splitlines()]
+        self.assertEqual((rows[0]["panel"], rows[0]["would_merge"]), ("fix", False))
+
+    def test_the_loop_own_is_judged_before_the_outside(self):
+        from deploy import shadow as _sh
+        self.seagoing()
+        state = self.state({("G-0001", "T-01"): "in review"}, {("G-0001", "T-01"): 7})
+        order = []
+
+        def fake_judge(*a, **kw):
+            order.append(a[1])
+            return {"pr": a[1]}
+
+        d = self.driver()
+        with mock.patch.object(rootstate, "read", return_value=state), \
+                mock.patch.object(_sh, "open_prs", lambda root: [8]), \
+                mock.patch.object(_sh, "pr_author_and_stop", lambda root, n: ("someone", False)):
+            got = d.judge_new(judge=fake_judge)
+        self.assertEqual((got, order), (2, [7, 8]))
+
+    def test_judge_outside_handles_one_per_pass(self):
+        self.seagoing()
+        handled = []
+
+        def fake_judge(*a, **kw):
+            handled.append(a[1])
+            (self.home / driver.SHADOW_FILE).write_text(
+                "".join(json.dumps({"pr": n, "class": "plan", "id": f"pr:{n}"}) + "\n" for n in handled),
+                encoding="utf-8")
+            return {"pr": a[1]}
+
+        state = self.state({}, {})
+        d = self.driver()
+        kw = dict(judge=fake_judge, open_prs=lambda root: [8, 9], who=lambda root, n: ("someone", False),
+                  head_of=lambda root, n: "h1", running=lambda root, n: False)
+        with mock.patch.object(rootstate, "read", return_value=state):
+            self.assertEqual((d.judge_outside(**kw), handled), (1, [8]))
+            self.assertEqual((d.judge_outside(**kw), handled), (1, [8, 9]))
+            self.assertEqual((d.judge_outside(**kw), handled), (0, [8, 9]))
+
+    def test_owner_stop_goes_to_the_owner_once_per_head(self):
+        from deploy import notify as _nt
+        self.seagoing()
+        sent = []
+        state = self.state({}, {})
+        d = self.driver()
+        kw = dict(judge=lambda *a, **kw: {"pr": a[1]}, open_prs=lambda root: [8],
+                  who=lambda root, n: ("someone", True), head_of=lambda root, n: self.heads.get(8, "h1"),
+                  running=lambda root, n: False)
+        with mock.patch.object(rootstate, "read", return_value=state), \
+                mock.patch.object(_nt, "send", lambda m, env, **kw: sent.append(m)):
+            self.assertEqual(d.judge_outside(**kw), 1)
+            self.assertEqual(d.judge_outside(**kw), 0)  # told at this head: nothing more
+            self.assertEqual(len(sent), 1)
+            self.heads[8] = "h2"  # a push: the new head goes to the owner again
+            self.assertEqual(d.judge_outside(**kw), 1)
+            self.assertEqual(len(sent), 2)
+        rows = (self.home / driver.SHADOW_FILE).read_text(encoding="utf-8") if \
+            (self.home / driver.SHADOW_FILE).exists() else ""
+        self.assertNotIn("would_merge", rows)  # no vote was taken, nothing was judged
+        self.assertTrue(any("goes to the owner" in line for line in self.out))
+
+    def test_over_cap_judges_nothing_and_lists_nothing(self):
+        listed = []
+        d = self.driver()
+        with mock.patch.object(driver.Driver, "over_cap", lambda self: True):
+            self.assertEqual(d.judge_outside(judge=lambda *a, **kw: {"pr": 1},
+                                             open_prs=lambda root: listed.append(root) or [8]), 0)
+        self.assertEqual(listed, [])
+
+    # -- the switch and the merge --------------------------------------------------
+
+    def test_without_the_switch_nothing_merges(self):
+        from deploy import panelstep
+        self.seagoing()
+        (self.home / driver.SHADOW_FILE).write_text(
+            json.dumps({"pr": 9, "class": "docs", "panel": "merge", "outside": True, "would_merge": True,
+                        "builder": "someone", "owner_merged": False, "fixed_later": False, "match": False}) + "\n",
+            encoding="utf-8")
+        state = self.state({}, {})
+        asked = []
+        d = self.driver()
+        with mock.patch.object(rootstate, "read", return_value=state):
+            self.assertEqual(d.merge_outside(merge=lambda *a, **kw: asked.append(a[1]) or (panelstep.MERGED, "agree"),
+                                             head_of=lambda root, n: "h1"), 0)
+        self.assertEqual(asked, [])
+        self.assertFalse((self.home / driver.MERGE_WAITS).exists())
+        self.assertFalse((self.home / driver.MERGE_ASKED).exists())
+
+    def test_with_the_switch_an_accepted_outside_pull_request_is_asked(self):
+        from deploy import panelstep
+        self.seagoing()
+        root = self.home / "root"
+        root.mkdir(parents=True, exist_ok=True)
+        before = (root / "autonomy.yaml").write_text("merge_outside_prs: true\n", encoding="utf-8")
+        (self.home / driver.SHADOW_FILE).write_text(
+            json.dumps({"pr": 9, "class": "docs", "panel": "merge", "outside": True, "would_merge": True,
+                        "builder": "someone", "owner_merged": False, "fixed_later": False, "match": False}) + "\n",
+            encoding="utf-8")
+        state = self.state({}, {})
+        asked = []
+        d = self.driver()
+        with mock.patch.object(rootstate, "read", return_value=state):
+            self.assertEqual(d.merge_outside(merge=lambda *a, **kw: asked.append((a[1], a[4], a[5]))
+                                             or (panelstep.WAITING, "h1"),
+                                             head_of=lambda root, n: "h1"), 1)
+        self.assertEqual(asked, [(9, "outside", "pr-9")])
+        self.assertEqual((root / "autonomy.yaml").read_text(encoding="utf-8"), "merge_outside_prs: true\n")
+        waits = json.loads((self.home / driver.MERGE_WAITS).read_text(encoding="utf-8"))
+        self.assertEqual(waits["9"]["head"], "h1")
+
+    def test_merge_outside_finishes_a_due_wait(self):
+        from deploy import panelstep
+        self.seagoing()
+        root = self.home / "root"
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "autonomy.yaml").write_text("merge_outside_prs: true\n", encoding="utf-8")
+        (self.home / driver.SHADOW_FILE).write_text(
+            json.dumps({"pr": 9, "class": "docs", "panel": "merge", "outside": True, "would_merge": True,
+                        "builder": "someone", "owner_merged": False, "fixed_later": False, "match": False}) + "\n",
+            encoding="utf-8")
+        (self.home / driver.MERGE_WAITS).write_text(json.dumps({"9": {"head": "h1", "at": 1}}), encoding="utf-8")
+        state = self.state({}, {})
+        done = []
+        d = self.driver()
+        with mock.patch.object(rootstate, "read", return_value=state):
+            self.assertEqual(d.merge_outside(finish=lambda *a, **kw: done.append((a[1], a[2]))
+                                             or (panelstep.MERGED, "agree"),
+                                             head_of=lambda root, n: "h1"), 1)
+        self.assertEqual(done, [(9, "h1")])
+
+    def test_the_example_file_only_comments_the_switch(self):
+        text = (REPO / "autonomy.example.yaml").read_text(encoding="utf-8")
+        self.assertIn("# merge_outside_prs: true", text)
+        self.assertFalse(any(line.split("#", 1)[0].strip().startswith("merge_outside_prs")
+                             for line in text.splitlines()))
+
+
 if __name__ == "__main__":
     unittest.main()
