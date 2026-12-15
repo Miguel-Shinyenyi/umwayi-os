@@ -173,6 +173,8 @@ class _State:
         self.passes = 0
         self.plan_passes = 0  # passes since that call
         self.plan_misses = 0  # calls in a row that left no plan
+        self.plan_fail_hist = []  # (guide, way) of consecutive planning failures since the last plan that was made
+        self.plan_fail_seeded = False  # the refused goals on record were read into the history once
         self.moved = False  # G-0135: main moved since this loop began
         self.fail_open = False  # G-0149: this pass found no hold because GitHub could not be read or an error was met
 
@@ -1680,9 +1682,35 @@ def guides_named(environ=None) -> tuple:
     return tuple(names) if ok else ()
 
 
+def _newest_started_goal(ctx):
+    """The newest goal that started a planning run: made by `goal next` (its text names the queue row it was planned
+    from), with a guide, planned or refused. An unreadable goal record is skipped. None when no goal qualifies.
+    Reads only."""
+    try:
+        names = gs.list_goals(ctx.root)
+    except UmwayiError:
+        return None
+    for name in reversed(names):
+        try:
+            g = gs.read_goal(ctx.root, name)
+        except UmwayiError:
+            continue
+        if not g.get("guide"):
+            continue
+        text = g.get("text") if isinstance(g.get("text"), str) else ""
+        if gl._ROW_OF.match(text) is None:
+            continue  # made by `goal start` by hand, not by `goal next`
+        if g.get("plan") is None and not g.get("refused") and not g.get("approved"):
+            continue  # made but its planning run left no plan and no refusal
+        return g
+    return None
+
+
 def _guide_turn(ctx, g, environ=None) -> tuple:
     """(guide, model, effort) for the next goal the loop plans. The owner, 2026-12-12: every helper holds every role, so
-    with a list of guides the name after the last goal's guide plans next. A helper that picks its own model takes none;
+    with a list of guides the name after the last guide that started a planning run plans next (muse try 6, fix 3,
+    Q-0654: a refused plan is never approved, so the last approved goal's guide never moves on; the turn passes from
+    the guide of the newest goal that started a run, planned or refused). A helper that picks its own model takes none;
     any other takes the model and effort recorded for a goal that this guide, or a guide of the same helper, planned.
     With nothing to go by, an agent that is not in agents.yaml, or no list, the last guide stays: nothing is invented."""
     same = (g["guide"], g["guide_model"], g["guide_effort"])
@@ -1692,8 +1720,15 @@ def _guide_turn(ctx, g, environ=None) -> tuple:
             return same
         from umwayi import agents, goal as gl
         listed = {a.name: a for a in agents.load(ctx.root)}
-        start = (names.index(g["guide"]) + 1) % len(names) if g["guide"] in names else 0
+        sg = _newest_started_goal(ctx)
+        if sg is None or sg["guide"] == g["guide"]:
+            last, last_words = g["guide"], (g["guide_model"], g["guide_effort"])
+        else:
+            last, last_words = sg["guide"], (sg.get("guide_model") or "", sg.get("guide_effort") or "")
+        start = (names.index(last) + 1) % len(names) if last in names else 0
         for name in names[start:] + names[:start]:
+            if name == last:
+                return (last,) + last_words
             if name == g["guide"]:
                 return same
             mine = listed.get(name)
@@ -1702,11 +1737,14 @@ def _guide_turn(ctx, g, environ=None) -> tuple:
             if mine.platform in gl.OWN_MODEL:
                 return name, "", ""
             for other in reversed(gs.list_goals(ctx.root)):
-                d = gs.read_goal(ctx.root, other)
+                try:
+                    d = gs.read_goal(ctx.root, other)
+                except UmwayiError:
+                    continue  # an unreadable goal record is skipped, as for the turn itself
                 theirs = listed.get(d.get("guide"))
                 if theirs is not None and theirs.platform == mine.platform:  # also with no model word: the helper's default
                     return name, d.get("guide_model") or "", d.get("guide_effort") or ""
-        return same
+        return (last,) + last_words
     except (UmwayiError, OSError, KeyError, TypeError, ValueError):
         return same
 
@@ -1800,16 +1838,112 @@ def _peek_row(ctx):
         raise
 
 
+def _seed_plan_failures(ctx, st):
+    """Read the failures on record into the loop's state once: the newest goals in a row that were refused as
+    `builder`, oldest first (muse try 6, fix 3, Q-0656). An unreadable goal record ends the row. Reads only."""
+    if st.plan_fail_seeded:
+        return
+    st.plan_fail_seeded = True
+    try:
+        names = gs.list_goals(ctx.root)
+    except UmwayiError:
+        return
+    row = []
+    for name in reversed(names):
+        try:
+            g = gs.read_goal(ctx.root, name)
+        except UmwayiError:
+            break
+        if g.get("refused") != "builder" or not g.get("guide"):
+            break
+        row.append((g["guide"], "builder"))
+    row.reverse()
+    st.plan_fail_hist = row
+
+
+def _note_plan_failure(ctx, st, used, before):
+    """Remember one failed planning run in the loop's state: (guide, word) of the newest goal it made when that goal
+    was refused, else (the guide that ran, "failed"). Reads only; writes nothing."""
+    try:
+        names = [n for n in gs.list_goals(ctx.root) if n not in before]
+    except UmwayiError:
+        names = []
+    for name in reversed(names):
+        try:
+            g = gs.read_goal(ctx.root, name)
+        except UmwayiError:
+            continue
+        if g.get("refused") and g.get("guide"):
+            st.plan_fail_hist.append((g["guide"], g["refused"]))
+            return
+    st.plan_fail_hist.append((used, "failed"))
+
+
+def _fail_parts(hist):
+    """(guide, way, count) of the failures, each pair once in the order it first failed."""
+    order, counts = [], {}
+    for guide, way in hist:
+        if (guide, way) not in counts:
+            order.append((guide, way))
+            counts[(guide, way)] = 0
+        counts[(guide, way)] += 1
+    return [(guide, way, counts[(guide, way)]) for guide, way in order]
+
+
+def _plan_give_up(ctx, st):
+    """True when the plan lane plans nothing more in this loop run (muse try 6, fix 3, Q-0656): the same guide failed
+    the same way (a plan refused as `builder`, or the planning run failed) 3 times in a row, and every guide of the
+    list has failed at least once since the last plan that was made. A plan lane whose back-off never engaged made a
+    goal every pass for a guide that always fails; a loop restart, which makes a new state, does not forget it: the
+    count is also read from the goal records. Reads only; writes nothing."""
+    _seed_plan_failures(ctx, st)
+    hist = st.plan_fail_hist
+    if len(hist) < 3:
+        return False
+    by_guide = {}
+    for guide, way in hist:
+        by_guide.setdefault(guide, []).append(way)
+    if not any(len(ways) >= 3 and ways[-1] == ways[-2] == ways[-3] and ways[-1] in ("builder", "failed")
+               for ways in by_guide.values()):
+        return False
+    return all(name in by_guide for name in guides_named())
+
+
+def _plan_give_up_line(ctx, st):
+    """The one line said when the plan lane stops planning: which guides failed, how many times, and that the owner
+    should look at the last refused goal and the logbook. Fixed words and recorded names and numbers only."""
+    parts = []
+    for guide, way, n in _fail_parts(st.plan_fail_hist):
+        word = "refused as builder" if way == "builder" else "planning run failed" if way == "failed" else f"refused as {way}"
+        parts.append(f"{guide} failed {n} {'time' if n == 1 else 'times'} ({word})")
+    last = None
+    try:
+        for name in reversed(gs.list_goals(ctx.root)):
+            try:
+                g = gs.read_goal(ctx.root, name)
+            except UmwayiError:
+                continue
+            if g.get("refused"):
+                last = name
+                break
+    except UmwayiError:
+        last = None
+    look = f" Look with: umwayi goal show {last} and the logbook." if last else " Look at the logbook."
+    return (f"Loop: nothing more is planned in this run: {', '.join(parts)} since the last plan that was made.{look}")
+
+
 def _plan_once(ctx, goal, g, st):
     """Muse try 6, step 3 (Q-0554): plan one goal from the next open queue task row with the recorded planner, the
     way `_keep_ready` always did. `made` when a plan now waits for approval, `nothing` when no row could be planned
     from, `failed` when the planning run failed. Says what `_keep_ready` said; a failure counts as a miss, so the
     fill and the later passes back off instead of running a failing guide again. A peek first means no `goal next`
-    call goes out when no row is left to plan from."""
+    call goes out when no row is left to plan from. A failure is also remembered in the loop's state (muse try 6,
+    fix 3, Q-0656), and a plan that is made clears it."""
     try:
         before = set(gs.list_goals(ctx.root))
     except UmwayiError:
         st.note(ctx, "Loop: no plan was made, a record could not be read.")
+        st.plan_fail_hist.append((g["guide"], "failed"))
         return "failed"
     st.plan_misses += 1  # set back to 0 below when a plan was made
     for _try in range(MAX_COVERED):  # a row the guide finds already done is closed, and the next row is planned at once
@@ -1817,6 +1951,7 @@ def _plan_once(ctx, goal, g, st):
         held = dataclasses.replace(ctx, now=ctx.env().now(), out=said.append, err=warned.append)
         again = _refused_to_retry(ctx)
         row = None
+        used = g["guide"]
         if again is None:
             try:
                 row = _peek_row(ctx)
@@ -1828,10 +1963,12 @@ def _plan_once(ctx, goal, g, st):
             if again is not None:  # Q-0104: the same text once more, now that a rule answers Yes to what was asked
                 ctx.say("Loop: a plan was refused on an Ask me first that a rule now answers with Yes. The same goal is "
                         "planned once more.")
+                used = again["guide"]
                 code = gl.start(held, again["text"], again["guide"], again["plan_budget_uu"], again.get("guide_model") or "",
                                 again.get("guide_effort") or "")
             else:
                 guide, guide_model, guide_effort = _guide_turn(ctx, g)
+                used = guide
                 if guide != g["guide"]:
                     ctx.say(f"Loop: the guide of the next goal is {guide}: the guides of this project take turns.")
                 code = gl.next_goal(held, guide, g["plan_budget_uu"], guide_model, guide_effort)
@@ -1841,6 +1978,7 @@ def _plan_once(ctx, goal, g, st):
             if str(e).startswith(_NO_ROW):
                 return "nothing"
             ctx.warn(f"Loop: no plan was made. {e}")
+            _note_plan_failure(ctx, st, used, before)
             return "failed"
         new = [name for name in gs.list_goals(ctx.root) if name not in before]
         if code != OK:
@@ -1849,6 +1987,7 @@ def _plan_once(ctx, goal, g, st):
                 before = set(gs.list_goals(ctx.root))
                 continue
             ctx.warn(f"Loop: no plan was made. {(warned or said or ['goal next refused.'])[-1]}")
+            _note_plan_failure(ctx, st, used, before)
             return "failed"
         ctx.say(*said)
         ctx.warn(*warned)
@@ -1857,6 +1996,7 @@ def _plan_once(ctx, goal, g, st):
         if row is not None and new:
             ctx.say(f"Loop: goal {new[-1]} was planned from queue row {row.id} ({row.title}).")
         st.plan_misses = 0
+        st.plan_fail_hist = []
         return "made"
     return "nothing"
 
@@ -1867,8 +2007,10 @@ def _keep_ready(ctx, goal, st):
 
     What the attempt did: `made` (a plan now waits), `nothing` (no plan was wanted, or no row was left), `failed`
     (the planning run failed), `capped` (at most MAX_OWNER_PLANS plans that wait for the owner exist, so nothing is
-    planned and one line says so) or `skipped` (this lane, or the wait between attempts, plans nothing now). Muse
-    try 6, step 3 (Q-0554) starts more goals after it (`_fill_ready`)."""
+    planned and one line says so), `stopped` (the same guide failed the same way 3 times in a row and every guide
+    of the list has failed since the last plan that was made, so the lane plans nothing more in this run) or
+    `skipped` (this lane, or the wait between attempts, plans nothing now). Muse try 6, step 3 (Q-0554) starts
+    more goals after it (`_fill_ready`)."""
     if lane() == BUILD_LANE:  # a build lane never plans: the plan lane of its project does
         return "skipped"
     owner = _owner_waiting_goals(ctx)
@@ -1877,6 +2019,9 @@ def _keep_ready(ctx, goal, st):
         st.note(ctx, f"Loop: {len(owner)} plans wait for the owner (at most {MAX_OWNER_PLANS} may wait), so nothing "
                      f"is planned. Show one with: umwayi goal show {first} (then umwayi goal approve {first} ...).")
         return "capped"
+    if _plan_give_up(ctx, st):  # muse try 6, fix 3 (Q-0656): a guide that always fails made a goal every pass
+        st.note(ctx, _plan_give_up_line(ctx, st))
+        return "stopped"
     if st.planned:
         # Scan 11 (Q-0377): it was once in a loop run, so a busy plan lock or one refusal ended planning until the loop
         # was started again. The need is looked at again (level triggered, as a reconcile loop), after a wait that
@@ -2066,7 +2211,8 @@ def _lane_line(ctx, prior):
     module = gl._main_module(ctx.root)
     where = f" of module {module}" if module else ""
     did = {"made": "a plan was made", "nothing": "nothing was planned",
-           "failed": "the planning run failed", "skipped": "planning waits"}.get(prior, "nothing was planned")
+           "failed": "the planning run failed", "skipped": "planning waits",
+           "stopped": "planning stopped after repeated failures"}.get(prior, "nothing was planned")
     plans = "plan waits" if owner == 1 else "plans wait"
     return (f"Loop: plan lane: {owner} {plans} for the owner, {ready} of at most {most} ready{where}; {did}.")
 
