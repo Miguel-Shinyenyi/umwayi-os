@@ -512,6 +512,10 @@
    "seconds": 19.5,
    "shard": 3
   },
+  "tests/goal/test_loop_lanes_q0630.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/goal/test_loop_one_waiting.py": {
    "seconds": 19.5,
    "shard": 1
