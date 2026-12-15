@@ -1731,6 +1731,17 @@ class Step4RotationTests(RunCmdCase):
                        "    command: kiro-cli\n"
                      f"    workdir: {self.work}\n"
                        "    trust_tools: [read_file]\n", encoding="utf-8")
+
+    def approved(self, n=1, keep=None, goal_budget=200, **kw):
+        # The rotated builder is kiro, which step 12 counts at the worst case of 100 UU with no units.yaml. The task
+        # budget must cover one such run, or the rotated try ends as a budget stop before it starts. The per run limit
+        # of 100 UU still caps the try at exactly the counted cost, and a cap at the cost starts.
+        goal = self.planned(n, **kw)
+        gs.approve_plan(self.root, goal, builder="claude-build", tester="kiro-test", guide="claude-guide", model="sonnet",
+                        effort="high", task_budget_uu=120, goal_budget_uu=goal_budget, keep=keep, per_day=500,
+                        when=self.when, now=self.clock())
+        return goal
+
     def make_known(self, builder, tester="kiro-test"):
         """Approve one more single-task goal with `builder`, so the repair knows it as a builder."""
         goal = self.planned(n=1)
@@ -1876,6 +1887,65 @@ class Step4RotationTests(RunCmdCase):
         self.assertEqual(ran, ["claude-build"] * 3)
         for data in self.datas(goal):
             self.assertNotIn("builder", data)
+
+
+class Step4MeetsStep12Tests(RunCmdCase):
+    """Step 4 meets step 12 (2026-12-15): a repeat whose rotated builder the cap cannot cover starts no helper.
+
+    With the fixture budget of 30 UU and no units.yaml, a kiro run counts at the worst case of 100 UU, so the third
+    try of a repeat rotates to kiro-build2 and step 12 refuses it before it starts. The try ends with the budget word,
+    never `agent_exit_3`, and records no new `fix_try` event.
+    """
+
+    def setUp(self):
+        super().setUp()
+        p = self.root / "agents.yaml"
+        p.write_text(p.read_text(encoding="utf-8")
+                     + "  - name: kiro-build2\n"
+                       "    platform: kiro\n"
+                       "    command: kiro-cli\n"
+                     f"    workdir: {self.work}\n"
+                       "    trust_tools: [read_file]\n", encoding="utf-8")
+
+    def make_known(self, builder, tester="kiro-test"):
+        goal = self.planned(n=1)
+        gs.approve_plan(self.root, goal, builder=builder, tester=tester, guide="claude-guide", model="sonnet",
+                        effort="high", task_budget_uu=30, goal_budget_uu=50, per_day=500, when=self.when,
+                        now=self.clock())
+        return goal
+
+    def failed_task(self):
+        goal = super().failed_task()
+        self.make_known("kiro-build2")
+        return goal
+
+    def run_try(self, goal, scripts, ran):
+        out = self.fix(goal, scripts)
+        ran.append(self.children.calls[0][0][5] if self.children.calls else None)
+        return out
+
+    def blocked_try(self, goal, ran):
+        (self.root / "rules.yaml").write_text(RULES, encoding="utf-8")
+        return self.run_try(goal, [{"steps": [{"hook": DELETE, "exit_if_blocked": 2}], "spend": 1}], ran)
+
+    def test_a_rotated_builder_below_the_counted_cost_starts_no_helper_and_ends_budget(self):
+        goal = self.failed_task()
+        ran = []
+        for _ in range(2):
+            out = self.blocked_try(goal, ran)
+            self.assertEqual(out.word, "tool_blocked_by_rule")
+        out = self.run_try(goal, [{"steps": fix_builder(3), "spend": 1}, {"steps": rs.tester_steps(), "spend": 1},
+                                  {"steps": rs.check_steps(), "spend": 1}], ran)
+        self.assertEqual(self.children.started(), 0)
+        self.assertEqual(ran, ["claude-build", "claude-build", None])
+        self.assertEqual((out.state, out.word), ("failed", "task_budget_spent"))
+        self.assertNotEqual(out.word, "agent_exit_3")
+        self.assertEqual(self.tries(goal), [(1, "failed"), (2, "failed")])
+        lines = [line for line in self.out if "is below the" in line and "starts. The" in line
+                 and "budget is short" in line]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("the cap of 30 UU is below the 100 UU that umwayi counts for one kiro run", lines[0])
+        self.assertIn("The task budget is short", lines[0])
 
 
 class Step4KnownBuilderTests(RunCmdCase):

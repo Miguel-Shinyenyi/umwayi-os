@@ -100,6 +100,7 @@ Step 4 (2026-12-15): what the other helper for a repeat does not cover
 - The rotated try gets the same prompt as the goal's builder would. Step 2, which tells the next try why the last one failed, is on another branch.
 - Only a known builder runs a rotated try. Known means an approved goal of the root names it as a builder (its own or a task turn). An agent only agents.yaml lists, such as a judge of the panel or a tester of another goal, never builds a fix try; a judge that built one would later judge its own work. With an unreadable source nothing rotates. The judges come from the logbook role entries of the goal.
 - No real helper ran. Fake child doubles stood in for the builders.
+- Late in a task, with little budget left, a turn that goes to a Muse or Kiro builder is refused for its cap. The cap is below what umwayi counts for one run, so the try starts no helper and ends as a budget stop.
 
 Repair (2026-12-15): what the kept first plan does not cover
 
