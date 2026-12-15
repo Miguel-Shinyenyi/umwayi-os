@@ -1,6 +1,6 @@
 section: Goal loop
 title: What the own cause of a failed fix try does not cover
-number: 444
+number: 447
 
 - The next try is not told why the last one failed. The cause is only recorded and printed. The prompt of the next fix try is unchanged (steps 2 to 4 of this try are not built).
 - Only the first out-of-scope path is recorded. A diff that breaks the fix scope in several places names one path.
@@ -75,3 +75,18 @@ Step 12 (2026-12-15): a helper umwayi would refuse for its cap is not started
 - The reader keeps the last 8 printable stdout lines, each cut to 200 characters. `after_exit` adds them to the why log when a helper ends with a non zero exit code, labelled as helper output read as data. An exit 0 leaves none. The why log redacts every line as before (`goalwhy.write` through `feedback.redact`), so no new redaction was added.
 - The tester and the check beside a builder keep the old path: their small caps are their share of the task, and `agent run` judges them when they start. A planning guide that dies leaves nothing new in the why log: the plan run refuses the plan with its own word and never calls `after_exit`.
 - No real helper ran to prove any of this. Fake agents stood in for the builder, the tester, the check and the guide.
+
+Step 10 (2026-12-15): what the answered-after-cap resume does not cover
+
+- The resume is only for tasks answered after their fix tries ran out. An answered task with tries left still goes to a fix try first, and its plain start still stops as leftover.
+- The resume needs the task's own worktree on its branch, at the branch tip and clean. A task whose worktree is gone but whose branch is there still stops as leftover, and the owner removes the branch by hand.
+- The resume runs the tester and the guide's check on the kept work with no builder. Work that failed its checks three times fails again unless the branch changed since.
+- The no-start naming cannot read what cannot be read. A pass whose records cannot be read still says only that the view cannot be read.
+- The release of the holder only covers branch holders at the cap. A task with an open pull request still holds its goal for its fix try.
+
+Step 10, the repair (2026-12-15): what the single line repair for two waiting tasks does not cover
+
+- The repair only trims the pass that waits on two finished tasks. That pass keeps its single line and names no queued wait there.
+- The merge wait pass still names each queued task. It names the holder fix try, the owner, a busy lock, or the publish backlog once per task and state.
+- A pass that cannot read its records still says only that the view cannot be read. The naming adds nothing there.
+- No real helper ran for this repair. The fakes stood in for the wait.
