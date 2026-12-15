@@ -139,6 +139,7 @@ PUBLISH_COMMANDS = {
     "branch_has_origin_main": ("root", ("merge-base", "--is-ancestor", "refs/remotes/origin/main", "refs/heads/{BRANCH}"),
                                False),
     "branch_has_tip": ("root", ("merge-base", "--is-ancestor", "{TIP}", "refs/heads/{BRANCH}"), False),
+    "fork_point": ("root", ("merge-base", "refs/heads/main", "refs/heads/{BRANCH}"), False),
 }
 # G-0129 T-01: the reads that judge a merge of main and a generated files commit after the reviewed tip. Is a commit on
 # origin/main, the tree of a commit, the tree git's own merge of two commits gives (`merge-tree` may add loose objects; it
@@ -498,6 +499,20 @@ def branch_behind_origin(root, branch: str) -> bool:
 def branch_has_tip(root, branch: str, tip: str) -> bool:
     """True when the task branch still holds `tip` (the merge tool only added commits on top of it). Reads only."""
     return _ancestor("branch_has_tip", root, BRANCH=branch, TIP=tip)
+
+
+def fork_point(root, branch: str):
+    """The fork point of the task branch and the local `main` (their merge base), or None when git cannot say.
+    A pull request changes its branch against its base branch, not against the older base the task started from, so
+    the file count of the pull request counts from here (muse try 6, step 17). Reads only."""
+    if not (isinstance(branch, str) and _BRANCH.fullmatch(branch)):
+        return None
+    try:
+        r = run_git("fork_point", root, BRANCH=branch)
+    except (GitError, ValueError):
+        return None
+    sha = r.text()
+    return sha if r.ok and _SHA.fullmatch(sha) is not None else None
 
 
 def past_tip(root, tip: str, head: str) -> list:

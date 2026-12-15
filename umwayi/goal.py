@@ -1608,15 +1608,20 @@ def _start_bases(ctx, goal):
 
 
 def _files_changed(ctx, goal, task, base):
-    """The number of files that differ between the task's base and the tip of its branch now, asked at the root, so it
-    needs no worktree and no state. `not counted` with no base, no branch, or no answer from git."""
+    """The number of files the pull request of the task changes against main: the fork point of the task branch and
+    the local main up to the tip of the branch now, asked at the root, so it needs no worktree and no state. The
+    task's start base is only the fallback when git cannot name a fork point: it is older than the pull request's
+    base whenever main moved since, and it counts main's own newer files too (muse try 6, step 17). `not counted`
+    with no base, no branch, or no answer from git."""
     if not base:
         return "not counted"
     try:
-        tip = gr.GIT.branch_tip(ctx.root, gp.branch_name(goal, task))
+        branch = gp.branch_name(goal, task)
+        tip = gr.GIT.branch_tip(ctx.root, branch)
         if tip is None:
             return "not counted"
-        return str(len(gr.GIT.changed_between(ctx.root, base, tip)))
+        start = gg.fork_point(ctx.root, branch) or base
+        return str(len(gr.GIT.changed_between(ctx.root, start, tip)))
     except (UmwayiError, ValueError):
         return "not counted"
 

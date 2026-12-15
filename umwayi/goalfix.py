@@ -236,13 +236,41 @@ def history_lines(past, failing, commands, files):
     return lines
 
 
+# A `no_commit` that follows a refusal counts as the same family as that refusal for the rotation (muse try 6,
+# step 17): the builder saw the refused commit still on the branch and had nothing to change. Only a refusal whose
+# detail is recorded joins: fix_scope with its path, tool_blocked_by_rule with its fixed words.
+_REFUSAL_CAUSES = ("fix_scope", "tool_blocked_by_rule")
+
+REFUSAL_MAX_LINES = 5  # the most refusal lines a fix prompt holds
+REFUSAL_MAX_CHARS = 200  # the most characters of one refusal line
+
+
+def refusal_lines(past):
+    """The kept refusal lines for the next fix prompt: one line for each earlier failed try the scope check refused
+    (fix_scope), from the recorded cause and path of `earlier_failures`. At most REFUSAL_MAX_LINES lines of at most
+    REFUSAL_MAX_CHARS characters, fixed words and recorded names only, labelled as data by the caller. The owner's
+    why file is never read: its lines may hold helper text, and helper text never goes into a prompt."""
+    out = []
+    for n, cause, info in past or ():
+        if cause != "fix_scope" or not _whole(n):
+            continue
+        path = info if isinstance(info, str) and info and info.isprintable() else None
+        line = (f"- Refused try {n} (fix_scope)."
+                + (f" It changed {path}, which a fix try may not change." if path else ""))
+        out.append(line if len(line) <= REFUSAL_MAX_CHARS else line[:REFUSAL_MAX_CHARS - 3] + "...")
+        if len(out) >= REFUSAL_MAX_LINES:
+            break
+    return out
+
+
 def repeat_cause(events):
     """The shared cause and detail of the last two failed fix tries, when both failed the same repeatable way:
     {"cause": "fix_scope", "path": P} or {"cause": "tool_blocked_by_rule", "blocked": B}. None for anything else:
     fewer than two failed tries, other causes or details, a cause that is not a repeat (`check_failed` still gets
     its third try with the same builder), a try with no own cause, or a detail that is missing or unreadable. Only
-    events of the fixed shape count, as in `try_results`. The third try of such a repeat goes to another helper
-    (muse try 5, step 4)."""
+    events of the fixed shape count, as in `try_results`. A `no_commit` that follows a refusal counts as the same
+    family as that refusal, so the third try goes to another builder. The third try of such a repeat goes to another
+    helper (muse try 5, step 4)."""
     pairs = []
     for e in events or ():
         if not isinstance(e, dict) or e.get("kind") != FIX_TRY_KIND or not isinstance(e.get("data"), dict):
@@ -253,6 +281,10 @@ def repeat_cause(events):
         if not (_whole(data["try_n"]) and data["try_n"] >= 1 and data["result"] == "failed"):
             continue
         cause = data.get("cause")
+        if (cause == "no_commit" and pairs and pairs[-1] is not None
+                and pairs[-1][0] in _REFUSAL_CAUSES):
+            pairs.append(pairs[-1])
+            continue
         if cause == "fix_scope":
             detail = data.get("path")
             pairs.append((cause, detail) if isinstance(detail, str) and detail else None)

@@ -3118,5 +3118,332 @@ class Q0593Step14OrphanBranchTests(RunCmdCase):
         self.assertNotIn("leftover", text)
 
 
+from umwayi import goalfix as gf, goalpacket as gp, goalpr, goalrun as gr
+
+
+class Q0601SkipConstructTests(unittest.TestCase):
+    """Step 17 point 1 (Q-0601): skip means a skip construct in code, not the word in text."""
+
+    PATH = "tests/test_skipped_required_check.py"
+
+    # Rebuilt from the step's description of the exact added file of PR 442 (that file is not in this tree):
+    # plain tests that assert on strings holding "skipped", a docstring with "skipped", a method named
+    # test_a_skipped_result_is_2. No decorator, call, raise or assignment that skips.
+    FIXTURE_442 = '''"""A skipped required check counts as success, not as failure."""
+import unittest
+
+
+def result_of(word):
+    if word == "skipped":
+        return "skipped is not success"
+    return word
+
+
+class TestSkippedRequiredCheck(unittest.TestCase):
+    """Skipped checks are success: skipped is not failure."""
+
+    def test_a_skipped_result_is_2(self):
+        self.assertIn("skipped is not success", result_of("skipped"))
+
+    def test_skipped_word_in_name_counts(self):
+        self.assertEqual(result_of("skipped"), "skipped is not success")
+
+    def test_skip_mention_in_comment(self):
+        # a skipped check below would read as success
+        self.assertNotEqual(result_of("done"), "skipped is not success")
+
+    def test_expected_failure_word_in_text(self):
+        self.assertIn("expectedFailure", "an expectedFailure word")
+
+    def test_pytest_mark_word_in_text(self):
+        self.assertIn("pytest.mark.xfail", "a plain pytest.mark.xfail text")
+'''
+
+    @staticmethod
+    def new_file_diff(path, text):
+        body = text if text.endswith("\n") else text + "\n"
+        lines = body.split("\n")[:-1]
+        return (f"diff --git a/{path} b/{path}\n--- /dev/null\n+++ b/{path}\n"
+                f"@@ -0,0 +1,{len(lines)} @@\n" + "".join("+" + ln + "\n" for ln in lines))
+
+    @staticmethod
+    def mod_diff(path, hunks):
+        return f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n" + hunks
+
+    def check(self, code, path, text, diff=None):
+        if diff is None:
+            diff = self.new_file_diff(path, text)
+        return gr.test_edit_problem(code, path, gr.test_edits(diff), text=text,
+                                    added_lines=gr.added_line_numbers(diff),
+                                    removed_defs=gr.removed_def_names(diff))
+
+    def wrap_method(self, body):
+        return ("import unittest\n\n\nclass T(unittest.TestCase):\n"
+                f"    def test_it(self):\n        {body}\n")
+
+    def test_the_442_file_with_only_the_word_is_no_problem(self):
+        self.assertIsNone(self.check("A", self.PATH, self.FIXTURE_442))
+
+    def test_a_comment_a_name_and_an_asserted_text_with_the_word_are_no_problem(self):
+        text = ("import unittest\n\n\nclass T(unittest.TestCase):\n"
+                "    # skip this later, nothing is skipped\n"
+                "    def test_skip_word_in_name(self):\n"
+                '        self.assertIn("skip", "a skip word")\n')
+        self.assertIsNone(self.check("A", "tests/test_w.py", text))
+
+    def test_each_skip_construct_is_still_skip(self):
+        decorators = ['@unittest.skip("later")', "@unittest.skipIf(True, 'x')",
+                      "@unittest.skipUnless(False, 'x')", "@unittest.expectedFailure",
+                      "@pytest.mark.skip", '@pytest.mark.skipif("slow")', "@pytest.mark.xfail"]
+        for dec in decorators:
+            text = ("import unittest\n" + dec + "\n    def test_it(self):\n        pass\n").replace(
+                "\n    def", "\n\n\nclass T(unittest.TestCase):\n    def", 1)
+            self.assertEqual(self.check("A", "tests/test_d.py", text), "skip", dec)
+        bodies = ['self.skipTest("x")', 'raise unittest.SkipTest("x")', "raise SkipTest",
+                  'pytest.skip("x")', 'pytest.importorskip("numpy")', "__test__ = False"]
+        for body in bodies:
+            with self.subTest(body=body):
+                if body == "__test__ = False":
+                    text = "import unittest\n\n__test__ = False\n"
+                else:
+                    text = self.wrap_method(body)
+                self.assertEqual(self.check("A", "tests/test_c.py", text), "skip", body)
+
+    def test_a_construct_off_the_added_lines_is_not_skip(self):
+        new = ("import unittest\n\n\nclass T(unittest.TestCase):\n"
+               '    @unittest.skip("later")\n    def test_it(self):\n'
+               "        pass\n        self.assertTrue(True)\n")
+        diff = self.mod_diff("tests/test_p.py", "@@ -7,0 +8 @@\n+        self.assertTrue(True)\n")
+        self.assertIsNone(self.check("M", "tests/test_p.py", new, diff=diff))
+
+    def test_a_file_that_does_not_parse_is_unread(self):
+        self.assertEqual(self.check("A", "tests/test_b.py", "def broken(:\n"), "unread")
+
+    def test_a_removed_assertion_is_still_removed_line(self):
+        new = ("import unittest\n\n\nclass T(unittest.TestCase):\n"
+               "    def test_it(self):\n        pass\n")
+        diff = self.mod_diff("tests/test_r.py", "@@ -5 +5 @@\n-        self.assertEqual(1, 1)\n+        pass\n")
+        self.assertEqual(self.check("M", "tests/test_r.py", new, diff=diff), "removed_line")
+
+    def test_a_rename_of_a_test_to_a_plain_name_is_skip(self):
+        new = ("import unittest\n\n\nclass T(unittest.TestCase):\n"
+               "    def helper(self):\n        self.assertTrue(True)\n")
+        diff = self.mod_diff("tests/test_n.py",
+                             "@@ -4,2 +4,2 @@\n-    def test_old(self):\n-        self.assertTrue(True)\n"
+                             "+    def helper(self):\n+        self.assertTrue(True)\n")
+        self.assertEqual(self.check("M", "tests/test_n.py", new, diff=diff), "skip")
+
+    def test_without_content_the_strict_line_match_stands(self):
+        for line in ("@unittest.skip('x')", "raise unittest.SkipTest", "@unittest.expectedFailure",
+                     "@pytest.mark.xfail", "__test__ = False", "self.skipTest('x')"):
+            self.assertEqual(gr.test_edit_problem("A", "t.py", {"t.py": ([line], 0)}), "skip", line)
+        self.assertIsNone(gr.test_edit_problem("M", "tests/test_a.py",
+                                               {"tests/test_a.py": (["    def test_b(self):"], 0)}))
+
+
+class Q0601RefusedPromptTests(unittest.TestCase):
+    """Step 17 point 2 (Q-0601): a refused fix try tells the next one why."""
+
+    def packet(self):
+        return gp.Packet(id="T-01", goal="Do the numbered piece of work now.", context=(),
+                         checks=("Check number 1 of the piece can be answered pass or fail.",), outcome={},
+                         size=30, model="sonnet", effort="high", files=("umwayi/piece1.py",), budget_uu=30)
+
+    def fixdict(self, try_n=2, checks=(1,)):
+        return {"try_n": try_n, "state": "failed", "reason": "tests", "branch": "umwayi/g-0001-t-01",
+                "tip": "a" * 40, "checks": list(checks)}
+
+    def ev(self, n, **data):
+        return {"kind": gf.FIX_TRY_KIND, "data": {"try_n": n, "result": "failed", **data}}
+
+    def prompt(self, past, **kw):
+        return gr.fix_builder_prompt(self.packet(), dict(self.fixdict(), **kw), "G-0001", "T-01",
+                                     "umwayi/g-0001-t-01", "2026-12-15", "n" * 16, past=past)
+
+    def test_the_next_prompt_holds_the_refusal_line_and_the_plain_word(self):
+        past = gf.earlier_failures([self.ev(1, cause="fix_scope", path="tests/test_new.py")], 2)
+        text = self.prompt(past)
+        self.assertIn("- Refused try 1 (fix_scope). It changed tests/test_new.py", text)
+        self.assertIn("The earlier try was refused for this, change that.", text)
+        self.assertIn("The refused commit is still on the task branch; correct it with a new commit.", text)
+
+    def test_no_refusal_means_no_refused_block(self):
+        for past in ((), ((1, "check_failed", None),), gf.earlier_failures([], 1)):
+            text = self.prompt(past)
+            self.assertNotIn("was refused", text)
+            self.assertNotIn("refused commit is still", text)
+
+    def test_at_most_five_lines_of_two_hundred_characters(self):
+        past = tuple((n, "fix_scope", "p.py") for n in range(1, 8))
+        lines = gf.refusal_lines(past)
+        self.assertEqual(len(lines), 5)
+        for line in lines:
+            self.assertLessEqual(len(line), 200)
+            self.assertTrue(line.isprintable())
+        long_past = ((1, "fix_scope", "x" * 250),)
+        self.assertLessEqual(len(gf.refusal_lines(long_past)[0]), 200)
+
+    def test_only_fix_scope_tries_give_refusal_lines(self):
+        past = ((1, "check_failed", None), (2, "tool_blocked_by_rule", None), (3, "no_commit", None))
+        self.assertEqual(gf.refusal_lines(past), [])
+        self.assertEqual(gf.refusal_lines(()), [])
+
+    def test_refusal_lines_come_from_events_never_the_why_file(self):
+        import umwayi.goalwhy as gw
+        with mock.patch.object(gw, "write", side_effect=AssertionError("why file written")), \
+                mock.patch.object(gw, "path", side_effect=AssertionError("why file read")):
+            past = gf.earlier_failures([self.ev(1, cause="fix_scope", path="p.py")], 2)
+            text = self.prompt(past)
+        self.assertIn("- Refused try 1 (fix_scope). It changed p.py", text)
+
+
+class Q0601RotationTests(unittest.TestCase):
+    """Step 17 point 3 (Q-0601): two identical causes in a row with no work do not burn the third try."""
+
+    def failed(self, n, **data):
+        return {"kind": gf.FIX_TRY_KIND, "data": {"try_n": n, "result": "failed", **data}}
+
+    def test_no_commit_after_a_fix_scope_refusal_repeats_that_refusal(self):
+        events = [self.failed(1, cause="fix_scope", path="rules.yaml"),
+                  self.failed(2, cause="no_commit")]
+        self.assertEqual(gf.repeat_cause(events), {"cause": "fix_scope", "path": "rules.yaml"})
+
+    def test_two_no_commits_after_a_refusal_keep_the_family(self):
+        events = [self.failed(1, cause="fix_scope", path="rules.yaml"),
+                  self.failed(2, cause="no_commit"), self.failed(3, cause="no_commit")]
+        self.assertEqual(gf.repeat_cause(events), {"cause": "fix_scope", "path": "rules.yaml"})
+
+    def test_no_commit_after_a_block_repeats_that_block(self):
+        blocked = {"rule": "kiro-no-delete", "answer": "No", "type": "tool_delete_file"}
+        events = [self.failed(1, cause="tool_blocked_by_rule", blocked=dict(blocked)),
+                  self.failed(2, cause="no_commit")]
+        self.assertEqual(gf.repeat_cause(events),
+                         {"cause": "tool_blocked_by_rule", "blocked": dict(blocked)})
+
+    def test_no_commit_alone_or_after_other_causes_repeats_nothing(self):
+        self.assertIsNone(gf.repeat_cause([self.failed(1, cause="no_commit")]))
+        self.assertIsNone(gf.repeat_cause([self.failed(1, cause="no_commit"),
+                                           self.failed(2, cause="no_commit")]))
+        self.assertIsNone(gf.repeat_cause([self.failed(1, cause="check_failed"),
+                                           self.failed(2, cause="no_commit")]))
+        self.assertIsNone(gf.repeat_cause([self.failed(1, cause="fix_scope"),
+                                           self.failed(2, cause="no_commit")]))
+
+    def test_the_third_try_gets_the_other_builder_with_the_refusal_lines(self):
+        import types
+        events = [self.failed(1, cause="fix_scope", path="rules.yaml"),
+                  self.failed(2, cause="no_commit")]
+        self.assertEqual(gf.repeat_cause(events), {"cause": "fix_scope", "path": "rules.yaml"})
+        agents = [types.SimpleNamespace(name="u-builder", platform="claude-code"),
+                  types.SimpleNamespace(name="u-muse-build", platform="opencode")]
+        other = gr.next_fix_builder(agents, "u-builder", {"u-builder"}, ["u-builder", "u-muse-build"])
+        self.assertEqual(other, "u-muse-build")
+        past = gf.earlier_failures(events, 3)
+        text = gr.fix_builder_prompt(
+            gp.Packet(id="T-01", goal="Do the numbered piece of work now.", context=(),
+                      checks=("Check number 1 can be answered pass or fail.",), outcome={},
+                      size=30, model="sonnet", effort="high", files=("umwayi/piece1.py",), budget_uu=30),
+            {"try_n": 3, "state": "failed", "reason": "tests", "branch": "umwayi/g-0001-t-01",
+             "tip": "a" * 40, "checks": [1]}, "G-0001", "T-01", "umwayi/g-0001-t-01",
+            "2026-12-15", "n" * 16, past=past)
+        self.assertIn("- Refused try 1 (fix_scope).", text)
+
+
+class Q0600BodyTests(unittest.TestCase):
+    """Step 17 point 4 (Q-0600): the pull request body names the helper that built the task."""
+
+    GOAL = ("G-0219", "T-03")
+    STORY = ("Before this change a skipped check failed the build, so the owner had to read three logs to learn why "
+             "it failed, and that cost a morning each time it happened in every project we run.\n\n"
+             "Think of a train that halts between two stations and the driver says nothing. The riders do not know "
+             "whether to wait or to walk. Now the driver reads out the reason over the speaker as soon as the train "
+             "stops, in one plain sentence that every rider can follow.\n\n"
+             "The picture stops being true in one place: a driver can see the track ahead, and umwayi only reports "
+             "the reason it wrote down at the time, which may be less than the whole cause.\n\n"
+             "It does not start the task again, and it does not change which tasks stop. It only says why, where "
+             "the owner looks first.")
+
+    def files(self, goal_builder="u-builder", goal_tester="u-tester"):
+        task = {"packet": {"goal": "Decide whether a skipped check counts as green.",
+                           "checks": ["Check one passes."], "budget_uu": 300},
+                "tip": "a" * 40, "spent_uu": 170,
+                "roles": {"builder": "u-muse-build", "tester": "u-muse-test",
+                          "tester_model": "m", "tester_effort": "high"}}
+        goal = {"builder": goal_builder, "tester": goal_tester, "guide": "u-guide2"}
+        return task, goal
+
+    def test_the_body_names_the_tasks_own_builder_and_tester_in_all_three_places(self):
+        task, goal = self.files()
+        _title, body = goalpr.pr_text("G-0219", "T-03", task, goal, ((1, "pass"),), 5, story=self.STORY)
+        self.assertIn("Told by the builder u-muse-build, an AI helper", body)
+        self.assertIn("The tester u-muse-test, which did not build it", body)
+        self.assertIn("builder u-muse-build, tester u-muse-test, guide u-guide2", body)
+        self.assertNotIn("u-builder", body)
+
+    def test_without_task_roles_the_goals_helpers_stand(self):
+        task = {"packet": {"goal": "Decide whether a skipped check counts as green.",
+                           "checks": ["Check one passes."], "budget_uu": 300},
+                "tip": "a" * 40, "spent_uu": 170}
+        goal = {"builder": "u-builder", "tester": "u-tester", "guide": "u-guide2"}
+        _title, body = goalpr.pr_text("G-0219", "T-03", task, goal, ((1, "pass"),), 5, story=self.STORY)
+        self.assertIn("Told by the builder u-builder, an AI helper", body)
+        self.assertIn("builder u-builder, tester u-tester, guide u-guide2", body)
+
+    def test_a_rotated_builder_that_made_the_tip_names_that_builder(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        goal_dir = root / ".umwayi" / "goals" / "G-0219"
+        goal_dir.mkdir(parents=True)
+        at = "2026-12-15T10:00:00Z"
+        lines = [goallog.make_line(1, at, gf.FIX_TRY_KIND, {"try_n": 1, "result": "failed",
+                                                            "cause": "fix_scope", "path": "rules.yaml"}),
+                 goallog.make_line(2, at, gf.FIX_TRY_KIND, {"try_n": 2, "result": "passed",
+                                                            "builder": "u-muse-build"})]
+        (goal_dir / "T-03.events.jsonl").write_bytes(b"".join(lines))
+        task, goal = self.files()
+        made = goalpr.task_run_names(root, "G-0219", "T-03", goal, task)
+        self.assertEqual(made, ("u-muse-build", "u-muse-test"))
+        _title, body = goalpr.pr_text("G-0219", "T-03", task, goal, ((1, "pass"),), 5,
+                                      story=self.STORY, builder=made[0], tester=made[1])
+        self.assertIn("Told by the builder u-muse-build, an AI helper", body)
+        self.assertIn("builder u-muse-build, tester u-muse-test, guide u-guide2", body)
+
+    def test_the_file_count_is_the_pull_request_diff_against_main(self):
+        import types
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = str(Path(tmp.name))
+        env = dict(os.environ, GIT_EDITOR="true", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+        cfg = ["-c", "user.email=t@t", "-c", "user.name=t"]
+
+        def git(*args):
+            r = subprocess.run(["git", *cfg, *args], cwd=root, env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, args)
+            return r.stdout.strip()
+
+        git("init", "-b", "main", ".")
+        (Path(root) / "base.txt").write_text("base\n")
+        git("add", "base.txt")
+        git("commit", "-m", "base")
+        base = git("rev-parse", "HEAD")
+        git("checkout", "-b", "umwayi/g-0001-t-01")
+        (Path(root) / "task.txt").write_text("task\n")
+        git("add", "task.txt")
+        git("commit", "-m", "task work")
+        git("checkout", "main")
+        for name in ("m1.txt", "m2.txt", "m3.txt"):
+            (Path(root) / name).write_text(name + "\n")
+            git("add", name)
+            git("commit", "-m", name)
+        git("checkout", "umwayi/g-0001-t-01")
+        git("merge", "main", "--no-edit", "-m", "merge main")
+        ctx = types.SimpleNamespace(root=root)
+        import umwayi.goal as goalmod
+        self.assertEqual(goalmod._files_changed(ctx, "G-0001", "T-01", base), "1")
+        tip = git("rev-parse", "HEAD")
+        self.assertEqual(len(gr.GIT.changed_between(root, base, tip)), 4)
+
+
 if __name__ == "__main__":
     unittest.main()

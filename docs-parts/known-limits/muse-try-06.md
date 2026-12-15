@@ -153,3 +153,13 @@ Step 14 (Q-0593, 2026-12-15): on the start of a task queued by an answer, when i
 - A remake that fails does not retry. Kill, cap, an unreadable branch, or a branch that moved under the remake falls back to a plain build, which stops as leftover; the next start tries the remake again from the unchanged state.
 - The answer lines are decided at answer time. A branch that is removed or a worktree that is made between the answer and the start changes what the start does, not what the answer said.
 - No real helper ran. Every new check uses temp git repos with fake builder, tester and check scripts; no real task ran and no real branch was merged.
+
+What a skip check on code, a told refusal, a rotated third try and a named builder does not cover
+
+Step 17 (Q-0601, Q-0600, 2026-12-15): a fix try passes a test file only when the added lines hold a real skip construct in code (decorator, call, raise, `__test__ = False`, a renamed test), judged on the parsed file; the next prompt holds the earlier refusal lines from the events with the plain word that the refused commit is still on the branch; a `no_commit` after a refusal rotates the third try to the other builder; the pull request names the task's own builder and tester and counts its diff against main.
+
+- The 442 fixture is rebuilt from the step's description, not the lost file. That pull request's exact added file is not in this tree, so the test fixture holds its described shape: tests asserting on strings with "skipped", a docstring with "skipped", a method named `test_a_skipped_result_is_2`; a word in any other place would behave the same.
+- The refusal lines are rebuilt from the events, never read from the why file. The owner's why file can hold helper text, which never goes into a prompt, so the prompt holds the fixed refusal shape with the recorded path only; the exact kept line is not reproduced word for word.
+- The refused commit is never reset by umwayi. The next try is told the commit is still on the branch and must be corrected by a new commit; nothing checks whether the commit was pushed, and nothing force pushes or rewrites history.
+- The fork point needs the local main. When git cannot name a merge base (no local main, no branch), the file count falls back to the task's start base, which counts main's newer files too.
+- No real helper ran. The rotation is shown with made-up agents, the prompt with made-up packets, the body with made-up roles and events, and the file count on a small made git tree; no refused branch was rebuilt for real.
