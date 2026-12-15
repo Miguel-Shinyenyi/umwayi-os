@@ -21,6 +21,7 @@ KINDS = {
     "stale_stop_failed": "the stale goal stop met an error: a goal was not looked for, not stopped or its stop not logged",
     "stale_notify_failed": "the owner could not be told which stale goals were stopped",
     "stale_worktree_failed": "a worktree of a stopped stale goal could not be looked at or removed",
+    "repair_first_fail_open": "the repair first gate could not read GitHub or met an error, so a task started without its hold",
 }
 
 
