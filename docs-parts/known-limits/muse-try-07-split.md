@@ -1,6 +1,6 @@
 section: Goal loop
 title: What the split of a goal node does not cover
-number: 456
+number: 457
 
 Step 9 (2026-12-15): goalsplit names when a node claims more than one pull request holds and asks the panel for children of one area each. too_large returns files when the mapped files under the claimed areas pass the file cap (20, the plan size cap for the files of a task) and areas when the claimed areas pass the area cap (2), else None, with the files check first. split_prompt sends the node aim and only the slice for the node own areas, with the map data tagged by a nonce and the answer shape before it. parse_split keeps at most 7 children, drops a child that claims outside the parent and counts it, and keeps only the parsed fields. split adds the children with the tree module and returns split, fits, deep or bad: a node at depth 4 that still does not fit is deep with no children added, and an answer with nothing usable is bad with no second call. split_all repeats to a fixed point and returns the deep node ids. No command is built here.
 

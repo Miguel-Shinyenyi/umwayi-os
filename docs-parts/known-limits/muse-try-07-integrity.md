@@ -1,6 +1,6 @@
 section: Goal loop
 title: What the leaf integrity check does not cover
-number: 454
+number: 455
 
 Step 12 (2026-12-15): integrity names what a leaf that changes code that already exists must keep holding. keep holds the test modules that cover the leaf claimed files that exist in the map, taken from each file tests list, with the always tests first. add holds the claimed files with no test found that are code. frozen holds every mapped test file not in the leaf own claims and not in always, minus the files freed by why. partial holds the claimed files where tests_total is larger than the listed tests. checks_line returns the keep list, the add list, the frozen rule and one fixed sentence when partial is not empty that says the map was cut and to build it with no cap, within a fixed byte cap, and allowed_test_changes returns the changed test files the record does not allow. `umwayi tree keep ID [--always PATH]` builds the map with no cap, passes the always paths, prints the counts and the prompt lines of one leaf and reads only. `codemap.build` takes max_tests (12 by default); max_tests=None holds the full sorted list for every file.
 

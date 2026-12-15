@@ -1,6 +1,6 @@
 section: Shadow mode, try 7
 title: What the judge slice of the code map does not cover
-number: 451
+number: 452
 
 The plan context limit is the cap the repository already puts on what a guide may ask a builder to read first: the context of one task holds at most 12 files and 200 KB in all, and a plan over it is refused with the word context. On 2026-12-15 a plan was refused because its context held 417 KB, so it went back to the planner once with the refused task number, each context file with its size in KB, the total and the limit. A judge slice keeps at most one fourth of that cap, so the map view never crowds out the plan it helps judge.
 
