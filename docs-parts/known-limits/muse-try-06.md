@@ -90,3 +90,13 @@ Step 10 (Q-0511, 2026-12-15): both judge prompts list the root's open goals with
 - An unreadable plan skips the check. When the task's files cannot be read the verdicts stand as before, so a broken record never costs a judge run.
 - One re-ask per judge, then `unclear` stands. A second nameless scope reject is not asked a third time; the fix try gets `unclear` instead of `scope`.
 - No real helper ran. Every new check uses made-up verdict texts, a fake judge run, and a patched goal state.
+
+What the panel's logging follow ups do not cover
+
+Step 11 (Q-0506, 2026-12-15): the head of a pull request is read once per pull request and pass; a failed merge-ask write is said with its reason; an exception in the panel's work names its type and the pull request; a moving head is judged at most three times per pull request and day.
+
+- The head memo lives for one panel pass only. A new pass reads the head again, so a push between two passes is still seen; a slice still reads GitHub once per pass, not once per slice.
+- The day cap counts judging asks only. A veto finish and a waiting head cost nothing against it, and the shadow vote of `judge_new` is untouched by it.
+- The exception line names only the exception type, never its message and never a traceback. Two different failures of one pull request read the same.
+- A failed write is said on the slice output only. When the home directory itself is gone, the line still prints but nothing is kept, and the next pass tries again.
+- No real helper ran. Every new check uses a fake merge step, a fake GitHub head, and made-up home files; the three asks a day were shown with moving fake heads.

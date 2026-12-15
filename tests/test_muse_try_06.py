@@ -2062,5 +2062,175 @@ class MainMergePerPairLoopTests(conflict.Case):
         self.assertIn("3 main merge tries today", self.text())
 
 
+class Q0506Tests(unittest.TestCase):
+    """Step 11 only (Q-0506, 2026-12-15): follow ups of the panel's logging.
+
+    The head of a pull request is read once per pull request and pass; a failed write of a merge ask is said with
+    its reason; an exception in the panel's work names its type and the pull request and the next pull request is
+    still looked at, with no traceback in the owner's log; a head that keeps moving is asked at most three times per
+    pull request and day.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name) / "home"
+        self.home.mkdir(parents=True, exist_ok=True)
+        self.out = []
+        self.calls = []
+        self.heads = {}
+        table = {"a": "claude-code", "b": "muse", "c": "opencode"}
+        for asked in (mock.patch.object(shadow, "ci_running", lambda root, number: False),
+                      mock.patch.object(panelstep, "_gh_head", self.counted_head),
+                      mock.patch.object(shadow, "platforms_of", lambda root, names: [table.get(n) for n in names])):
+            asked.start()
+            self.addCleanup(asked.stop)
+
+    def counted_head(self, root, number):
+        self.calls.append(number)
+        return self.heads.get(number, "a" * 40)
+
+    def driver(self, **kw):
+        args = dict(out=self.out.append, today=lambda: "2026-12-15", environ={})
+        args.update(kw)
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True)
+        return driver.Driver(project, self.home, 400, **args)
+
+    def state(self, tasks, pulls):
+        return rootstate.RootState(False, 0, (), dict(tasks), (), dict(pulls))
+
+    def review_state(self):
+        return self.state({("G-0001", "T-01"): "in review", ("G-0001", "T-02"): "in review"},
+                          {("G-0001", "T-01"): 7, ("G-0001", "T-02"): 8})
+
+    def seagoing(self):
+        from umwayi import goalstate as gs
+        go = mock.patch.object(gs, "builder_of", return_value="b")
+        go.start()
+        self.addCleanup(go.stop)
+
+    def write_rows(self, rows):
+        (self.home / driver.SHADOW_FILE).write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    def keep_accepts(self, number, head):
+        roles = panel.Roles("b", ("claude-j1", "muse-j2"), False)
+        first = panel.Verdict("accept", ("ok",), "Fine.")
+        second = panel.Verdict("accept", ("ok",), "Fine.")
+        self.assertTrue(shadow.keep_vote(self.home / shadow.VOTES, number, head, "b" * 16, roles, first,
+                                         second, 1))
+
+    def go(self, merge, **kw):
+        self.seagoing()
+        d = self.driver(**kw)
+        with mock.patch.object(rootstate, "read", return_value=self.review_state()):
+            return d.merge_judged(merge=merge)
+
+    def refuse(self, root, number, *a, **kw):
+        return panelstep.REFUSED, "guard_list"
+
+    def test_the_head_is_read_once_per_pull_request_and_pass(self):
+        self.write_rows([_row(7), _row(8)])
+        self.keep_accepts(7, "a" * 40)
+        self.keep_accepts(8, "a" * 40)
+        asked = []
+        merge = lambda root, number, *a, **kw: asked.append(number) or (panelstep.REFUSED, "guard_list")
+        self.assertEqual(self.go(merge), 1)  # one pull request asked per pass: 7
+        self.assertEqual((asked, self.calls), ([7], [7]))
+        del self.calls[:]
+        self.assertEqual(self.go(merge), 1)  # 7 refused at h1: 8 is asked
+        self.assertEqual((asked, self.calls), ([7, 8], [7, 8]))
+
+    def test_a_failed_write_of_a_merge_ask_is_said_with_its_reason(self):
+        self.write_rows([_row(7)])
+        with mock.patch("umwayi.fsutil.atomic_write", side_effect=OSError("disk full")):
+            self.assertEqual(self.go(self.refuse), 1)
+        lines = [line for line in self.out if "merge-asked.json" in line]
+        self.assertTrue(any("disk full" in line for line in lines), self.out)
+        self.assertNotIn("Traceback", "\n".join(self.out))
+
+    def test_an_exception_names_its_type_and_pull_request_and_moves_on(self):
+        self.write_rows([_row(7), _row(8)])
+        asked = []
+
+        def merge(root, number, *a, **kw):
+            if number == 7:
+                raise RuntimeError("boom")
+            asked.append(number)
+            return panelstep.REFUSED, "guard_list"
+
+        self.assertEqual(self.go(merge), 1)
+        self.assertEqual(asked, [8])  # 7 exploded: 8 was still asked
+        self.assertTrue(any("#7" in line and "RuntimeError" in line for line in self.out), self.out)
+        self.assertNotIn("Traceback", "\n".join(self.out))
+        asked_file = json.loads((self.home / driver.MERGE_ASKED).read_text(encoding="utf-8"))
+        self.assertEqual(asked_file["8"], "a" * 40)
+
+    def test_a_head_that_keeps_moving_is_asked_at_most_three_times_a_day(self):
+        self.write_rows([_row(7)])
+        asked = []
+        merge = lambda root, number, *a, **kw: asked.append(number) or (panelstep.REFUSED, "guard_list")
+        for head in ("b" * 40, "c" * 40, "d" * 40):
+            self.heads[7] = head
+            self.assertEqual(self.go(merge), 1)
+        self.assertEqual(asked, [7, 7, 7])
+        counts = json.loads((self.home / driver.MERGE_ASK_COUNTS).read_text(encoding="utf-8"))
+        self.assertEqual(counts, {"7": {"day": "2026-12-15", "count": 3}})
+        self.heads[7] = "e" * 40  # a new head, but the day's asks are spent
+        self.assertEqual(self.go(merge), 0)
+        self.assertEqual(asked, [7, 7, 7])
+        self.assertTrue(any("#7" in line and "3 times today" in line for line in self.out), self.out)
+
+    def test_tomorrow_asks_again(self):
+        self.write_rows([_row(7)])
+        (self.home / driver.MERGE_ASK_COUNTS).write_text(
+            json.dumps({"7": {"day": "2026-12-15", "count": 3}}), encoding="utf-8")
+        asked = []
+        merge = lambda root, number, *a, **kw: asked.append(number) or (panelstep.REFUSED, "guard_list")
+        self.assertEqual(self.go(merge, today=lambda: "2026-12-16"), 1)
+        self.assertEqual(asked, [7])
+        counts = json.loads((self.home / driver.MERGE_ASK_COUNTS).read_text(encoding="utf-8"))
+        self.assertEqual(counts, {"7": {"day": "2026-12-16", "count": 1}})
+
+    def test_panel_work_passes_over_a_capped_pull_request(self):
+        self.write_rows([_row(7)])
+        (self.home / driver.MERGE_ASKED).write_text(
+            json.dumps({"7": "d" * 40, "7:why": "guard_list"}), encoding="utf-8")
+        (self.home / driver.MERGE_ASK_COUNTS).write_text(
+            json.dumps({"7": {"day": "2026-12-15", "count": 3}}), encoding="utf-8")
+        self.heads[7] = "e" * 40  # a new head, but the day's asks are spent
+        self.seagoing()
+        d = self.driver()
+        only_seven = self.state({("G-0001", "T-01"): "in review"}, {("G-0001", "T-01"): 7})
+        with mock.patch.object(rootstate, "read", return_value=only_seven):
+            self.assertFalse(d.panel_work())
+        (self.home / driver.MERGE_ASK_COUNTS).write_text(
+            json.dumps({"7": {"day": "2026-12-15", "count": 2}}), encoding="utf-8")
+        with mock.patch.object(rootstate, "read", return_value=only_seven):
+            self.assertTrue(d.panel_work())
+
+    def test_an_exception_in_the_outside_lane_moves_on(self):
+        root = self.home / "root"
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "autonomy.yaml").write_text("merge_outside_prs: true\n", encoding="utf-8")
+        self.write_rows([{"pr": 9, "class": "docs", "panel": "merge", "outside": True, "would_merge": True,
+                          "builder": "someone", "owner_merged": False, "fixed_later": False, "match": False},
+                         {"pr": 10, "class": "docs", "panel": "merge", "outside": True, "would_merge": True,
+                          "builder": "someone", "owner_merged": False, "fixed_later": False, "match": False}])
+        asked = []
+
+        def merge(root, number, *a, **kw):
+            if number == 9:
+                raise ValueError("bad facts")
+            asked.append(number)
+            return panelstep.REFUSED, "guard_list"
+
+        d = self.driver()
+        with mock.patch.object(rootstate, "read", return_value=self.state({}, {})):
+            self.assertEqual(d.merge_outside(merge=merge, head_of=lambda root, number: "h1"), 1)
+        self.assertEqual(asked, [10])  # 9 exploded: 10 was still asked
+        self.assertTrue(any("#9" in line and "ValueError" in line for line in self.out), self.out)
+        self.assertNotIn("Traceback", "\n".join(self.out))
+
+
 if __name__ == "__main__":
     unittest.main()

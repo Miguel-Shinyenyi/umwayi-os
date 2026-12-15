@@ -57,6 +57,8 @@ MERGE_ASKED = "merge-asked.json"
 CHECK_WORDS = ("ci_not_green", "checks_not_passed")  # refusals that end when the checks turn green at the same head
 MERGE_CHECKS_SAID = "merge-checks-said.json"  # pull request -> the head the loop already said waits for its checks (Q-0478)
 MERGE_WAITS = "merge-wait.json"  # pull request -> the head the panel accepted and the time its veto window ends  # pull request number -> the head the merge step refused it at (see `merge_judged`)
+MERGE_ASK_COUNTS = "merge-ask-counts.json"  # Q-0506: pull request -> the day and how often the merge lane asked about it
+MAX_MERGE_ASKS_PER_DAY = 3  # Q-0506: at most this many judging asks per pull request and day, however its head moves
 OUTSIDE_ASKED = "outside-asked.json"  # Q-0463: outside pull request -> the head told to the owner (`Owner stop: yes`)
 LANE_ENV = "UMWAYI_LANE"  # umwayi/goalloop.py: "plan" or "build"; the driver of a project with `lanes` names it
 MAX_PLAN_TRIES = 3  # how often one driver tries again to approve a plan both judges accepted and that still waits
@@ -1114,6 +1116,31 @@ class Driver:
         except (OSError, ValueError):
             return {}
 
+    def _ask_counts(self) -> dict:
+        """Q-0506: pull request -> {"day", "count"} of judging asks today. Read only; other days fall away."""
+        try:
+            d = json.loads((self.home / MERGE_ASK_COUNTS).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        today, out = self.today(), {}
+        if isinstance(d, dict):
+            for k, v in d.items():
+                if isinstance(v, dict) and v.get("day") == today and isinstance(v.get("count"), int) \
+                        and v["count"] > 0:
+                    out[str(k)] = {"day": today, "count": v["count"]}
+        return out
+
+    def _ask_capped(self, number) -> bool:
+        """Q-0506: True when the merge lane already asked about this pull request MAX_MERGE_ASKS_PER_DAY times today."""
+        return self._ask_counts().get(str(number), {}).get("count", 0) >= MAX_MERGE_ASKS_PER_DAY
+
+    def _note_ask(self, number) -> None:
+        """Q-0506: count one judging ask of this pull request today. A write that fails is said by `_write_json`."""
+        counts = self._ask_counts()
+        key = str(number)
+        counts[key] = {"day": self.today(), "count": counts.get(key, {}).get("count", 0) + 1}
+        self._write_json(MERGE_ASK_COUNTS, counts)
+
     def fix_wanted(self) -> dict:
         try:
             d = json.loads((self.home / FIX_WANTED).read_text(encoding="utf-8"))
@@ -1122,19 +1149,26 @@ class Driver:
         except (OSError, ValueError):
             return {}
 
-    def start_wanted_fix(self, start=None) -> int:
+    def start_wanted_fix(self, start=None, head_of=None) -> int:
         """The fix try after two rejects that could not start when the judges voted, because a task was being built and
         a fix try needs the root to itself. It is asked to start again here, with no new vote, while the pull request
         still has the head that was rejected and its task is still in review. After MAX_FIX_STARTS it is left to the
-        owner and said. Returns how many started."""
+        owner and said. Returns how many started. Q-0506: one pull request that cannot even be looked at is left for
+        the next pass with its type named, and the others are still tried."""
         wanted, done = self.fix_wanted(), 0
         if not wanted:
             return 0
         from deploy import panelstep
         state = rootstate.read(self.root, self.today())
+        head_of = head_of or panelstep._gh_head
         for number, w in sorted(wanted.items()):
-            still = (state.tasks or {}).get((w["goal"], w["task"]), "in review") == "in review" \
-                and panelstep._gh_head(str(self.root), int(number)) == w["head"]
+            try:
+                still = (state.tasks or {}).get((w["goal"], w["task"]), "in review") == "in review" \
+                    and head_of(str(self.root), int(number)) == w["head"]
+            except Exception as e:  # noqa: BLE001
+                self.out(f"Project {self.p.id}: the panel's work on pull request #{number} met "
+                         f"{type(e).__name__}. It is left for the next pass.")
+                continue
             if not still:
                 wanted.pop(number)
                 continue
@@ -1153,13 +1187,17 @@ class Driver:
         self._write_json(FIX_WANTED, wanted)
         return done
 
-    def _write_json(self, name: str, data: dict) -> None:
+    def _write_json(self, name: str, data: dict) -> bool:
         """Scan 14 (Q-0380): through a temporary file and a rename, so a kill in the middle leaves the old file whole.
-        Written in place, a cut file read as empty: an open veto window was lost and a refused head was voted on again."""
+        Written in place, a cut file read as empty: an open veto window was lost and a refused head was voted on again.
+        Q-0506: a failed write is said with its reason instead of passing silently. True when written."""
         try:
             fsutil.atomic_write(self.home / name, json.dumps(data).encode("utf-8"))
-        except OSError:
-            pass
+        except OSError as e:
+            self.out(f"Project {self.p.id}: the {name} file could not be written ({e}). What it should have kept "
+                     "holds only for this run.")
+            return False
+        return True
 
     def panel_work(self) -> bool:
         """The owner, 2026-12-12: the loop does not sit out a slice waiting for something only the panel does. True when
@@ -1177,27 +1215,37 @@ class Driver:
             rows = shadow.read_rows(self.home / SHADOW_FILE)
             seen, voted = {r.get("pr") for r in rows}, {r.get("id") for r in rows}
             state = rootstate.read(self.root, self.today())
-            asked = self._merge_asked()
+            asked, waits = self._merge_asked(), self._merge_waits()
+            capped = self._ask_counts()  # Q-0506: read once per pass, not once per pull request
+            heads: dict = {}
+
+            def head_of(number):
+                # Q-0506: the head of a pull request is read once per pull request and pass, not at every use
+                if number not in heads:
+                    heads[number] = panelstep._gh_head(str(self.root), number)
+                return heads[number]
+
             for (goal, task), number in sorted(self.merge_pulls(state).items(), key=lambda kv: kv[1]):
                 if (state.tasks or {}).get((goal, task), "in review") not in ("in review", "needs owner", "failed") \
                         or not self.seated(gs.builder_of(self.root, goal, task)):
                     continue
                 running = shadow.ci_running(str(self.root), number)
                 if running is True and shadow.kept_says(self.home / shadow.VOTES, number,
-                                                        panelstep._gh_head(str(self.root), number)) is None:
+                                                        head_of(number)) is None:
                     return True  # to be read while its checks run
                 if running is not False:
                     continue
                 if number not in seen:
                     return True
                 if getattr(self.p, "panel_merges", False):
-                    head = panelstep._gh_head(str(self.root), number)
-                    wait = self._merge_waits().get(str(number))
+                    head = head_of(number)
+                    wait = waits.get(str(number))
                     if wait is not None and wait["head"] == head:
                         if self.now() >= wait["at"]:
                             return True  # the veto window has passed: the merge is to be finished
                         continue         # inside the window: nothing to do yet, the slice goes on
-                    if not self.refused_here(number, head, asked):
+                    if not self.refused_here(number, head, asked) \
+                            and capped.get(str(number), {}).get("count", 0) < MAX_MERGE_ASKS_PER_DAY:
                         return True
             for goal in state.plans or ():
                 if f"plan:{goal}" not in voted and self.seated(gs.read_goal(self.root, goal).get("guide")):
@@ -1260,83 +1308,109 @@ class Driver:
         The veto window is not slept through (the owner, 2026-12-12). When both judges accept and the owner's rule says
         Yes, the head and the time the window ends are written to a small file of the home, and slices go on. A later
         call, after that time, finishes the merge with no new vote (`panelstep.finish`): it reads the stop file, the
-        checks and the head again. A pull request merged by hand meanwhile is seen at the next slice start."""
+        checks and the head again. A pull request merged by hand meanwhile is seen at the next slice start.
+
+        Q-0506: the head of a pull request is read once per pull request and pass; a pull request asked about
+        MAX_MERGE_ASKS_PER_DAY times today is left until tomorrow, however its head moves; one pull request the step
+        cannot even look at is said with its type and the next one is still looked at."""
         if not getattr(self.p, "panel_merges", False) or len(self.p.panel) < shadow.panel.MIN_PANEL or self.stop_asked() or not self.panel_ok():
             return 0
         try:
             from deploy import panelstep
             from umwayi import goalstate as gs, panel
-            self.start_wanted_fix()
+            heads: dict = {}
+
+            def head_of(root, number):
+                # Q-0506: the head of a pull request is read once per pull request and pass, not at every use
+                if number not in heads:
+                    heads[number] = panelstep._gh_head(str(root), number)
+                return heads[number]
+
+            self.start_wanted_fix(head_of=head_of)
             file = self.home / SHADOW_FILE
             seen = {r.get("pr") for r in shadow.read_rows(file)}
             state = rootstate.read(self.root, self.today())
             pulls = self.merge_pulls(state)
+            asked, waits = self._merge_asked(), self._merge_waits()
             for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
-                builder = gs.builder_of(self.root, goal, task)
-                if (state.tasks or {}).get((goal, task), "in review") not in ("in review", "needs owner", "failed"):
-                    continue  # merged or stopped already: nothing to ask
-                if not self.seated(builder):
-                    continue
-                sent_back = self.kept_not_accepted(number)  # read while the checks ran, and not two accepts
-                if not sent_back and (number not in seen or self.checks_still_run(number, running)):
-                    continue
-                head = panelstep._gh_head(str(self.root), number)
-                asked, waits = self._merge_asked(), self._merge_waits()
-                day_left = not self.over_cap()  # Q-0479: a silent vote is asked again only while the budget lasts
-                if self.refused_here(number, head, asked, green, day_left=day_left):
-                    continue  # refused at this very head before: not asked again until the head or its checks change
-                kw = {} if self.post is None else {"post": self.post}
-                # Q-0478: said at this head already that it waits for its checks: the step stays silent this pass.
-                said = self._checks_said()
-                quiet = head is not None and said.get(str(number)) == head
-                held: list = []
+                try:
+                    builder = gs.builder_of(self.root, goal, task)
+                    if (state.tasks or {}).get((goal, task), "in review") not in ("in review", "needs owner", "failed"):
+                        continue  # merged or stopped already: nothing to ask
+                    if not self.seated(builder):
+                        continue
+                    sent_back = self.kept_not_accepted(number, head_of=head_of)  # read while the checks ran
+                    if not sent_back and (number not in seen or self.checks_still_run(number, running)):
+                        continue
+                    head = head_of(str(self.root), number)
+                    day_left = not self.over_cap()  # Q-0479: a silent vote is asked again only while the budget lasts
+                    if self.refused_here(number, head, asked, green, day_left=day_left):
+                        continue  # refused at this very head: not asked again until the head or its checks change
+                    if self._ask_capped(number):
+                        self.out(f"Project {self.p.id}: pull request #{number} was asked about "
+                                 f"{MAX_MERGE_ASKS_PER_DAY} times today. It is left until tomorrow.")
+                        continue
+                    kw = {} if self.post is None else {"post": self.post}
+                    # Q-0478: said at this head: the step stays silent this pass.
+                    said = self._checks_said()
+                    quiet = head is not None and said.get(str(number)) == head
+                    held: list = []
 
-                def _held_out(line, _held=held):
-                    _held.append(str(line))
+                    def _held_out(line, _held=held):
+                        _held.append(str(line))
 
-                step_out = _held_out if quiet else self.out
-                wait = waits.pop(str(number), None)
-                if wait is not None and head is not None and wait["head"] == head:
-                    if self.now() < wait["at"]:
-                        continue  # inside the veto window: no vote, no merge, other work goes on
-                    result = (finish or panelstep.finish)(str(self.root), number, head, out=step_out, environ=self.environ, **kw)
-                else:  # no window open at this head (a window at an older head is dropped: the change is judged again)
-                    result = (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel), goal, task,
-                                                        shadow_file=file, out=step_out, environ=self.environ, start_fix=True,
-                                                        needed=self.p.panel_after, defer=True, fix_waits=True,
-                                                        votes_file=self.home / shadow.VOTES, day_left=day_left, **kw)
-                word = result[0] if isinstance(result, tuple) and result else None
-                why = result[1] if isinstance(result, tuple) and len(result) > 1 else None
-                if why == panelstep.CHECKS_RUNNING and head is not None:
-                    # the checks still run and none has failed: nothing was asked, so nothing is recorded as refused.
-                    # The wait was said once for this head; the next pull request is looked at in this same pass.
-                    if not quiet:
-                        said[str(number)] = head
-                        self._write_json(MERGE_CHECKS_SAID, said)
+                    step_out = _held_out if quiet else self.out
+                    wait = waits.pop(str(number), None)
+                    if wait is not None and head is not None and wait["head"] == head:
+                        if self.now() < wait["at"]:
+                            continue  # inside the veto window: no vote, no merge, other work goes on
+                        result = (finish or panelstep.finish)(str(self.root), number, head, out=step_out,
+                                                             environ=self.environ, **kw)
+                    else:  # no window open at this head (an older window is dropped: the change is judged again)
+                        result = (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel),
+                                                            goal, task, shadow_file=file, out=step_out,
+                                                            environ=self.environ, start_fix=True,
+                                                            needed=self.p.panel_after, defer=True, fix_waits=True,
+                                                            votes_file=self.home / shadow.VOTES, day_left=day_left,
+                                                            **kw)
+                        self._note_ask(number)  # a judging ask counts toward the day's cap; a veto finish does not
+                    word = result[0] if isinstance(result, tuple) and result else None
+                    why = result[1] if isinstance(result, tuple) and len(result) > 1 else None
+                    if why == panelstep.CHECKS_RUNNING and head is not None:
+                        # the checks still run and none has failed: nothing was asked, so nothing is recorded.
+                        # The wait was said once for this head; the next pull request is looked at in the same pass.
+                        if not quiet:
+                            said[str(number)] = head
+                            self._write_json(MERGE_CHECKS_SAID, said)
+                        self._write_json(MERGE_WAITS, waits)
+                        continue
+                    if quiet:
+                        for line in held:
+                            self.out(line)
+                    if isinstance(why, str) and why.startswith(panelstep.FIX_WAITS) and head is not None:
+                        wanted = self.fix_wanted()  # started later, with no new vote, when no task is being built
+                        wanted[str(number)] = {"goal": goal, "task": task, "head": head, "tries": 0}
+                        self._write_json(FIX_WANTED, wanted)
+                    if word == panelstep.WAITING and isinstance(result[1], str):
+                        waits[str(number)] = {"head": result[1], "at": self.now() + panel.VETO_MINUTES * 60}
+                    elif word == panelstep.MERGED:
+                        asked.pop(str(number), None)
+                        asked.pop(f"{number}:why", None)
+                        if said.pop(str(number), None) is not None:
+                            self._write_json(MERGE_CHECKS_SAID, said)
+                    elif head is not None and why != panelstep.GATE_NOT_LOGGED:
+                        # an entry the gate could not write is no refusal: the pull request is looked at again
+                        asked[str(number)] = head
+                        asked[f"{number}:why"] = why if isinstance(why, str) else ""
                     self._write_json(MERGE_WAITS, waits)
+                    if word != panelstep.WAITING and (word == panelstep.MERGED or head is not None):
+                        self._write_json(MERGE_ASKED, asked)
+                    return 1
+                except Exception as e:  # noqa: BLE001
+                    # Q-0506: the type and the pull request are said, never a traceback; the next one is still asked
+                    self.out(f"Project {self.p.id}: the panel's work on pull request #{number} met "
+                             f"{type(e).__name__}. The next pull request is looked at in this same pass.")
                     continue
-                if quiet:
-                    for line in held:
-                        self.out(line)
-                if isinstance(why, str) and why.startswith(panelstep.FIX_WAITS) and head is not None:
-                    wanted = self.fix_wanted()  # started later, with no new vote, when no task is being built
-                    wanted[str(number)] = {"goal": goal, "task": task, "head": head, "tries": 0}
-                    self._write_json(FIX_WANTED, wanted)
-                if word == panelstep.WAITING and isinstance(result[1], str):
-                    waits[str(number)] = {"head": result[1], "at": self.now() + panel.VETO_MINUTES * 60}
-                elif word == panelstep.MERGED:
-                    asked.pop(str(number), None)
-                    asked.pop(f"{number}:why", None)
-                    if said.pop(str(number), None) is not None:
-                        self._write_json(MERGE_CHECKS_SAID, said)
-                elif head is not None and why != panelstep.GATE_NOT_LOGGED:
-                    # an entry the gate could not write is no refusal: the pull request is looked at again
-                    asked[str(number)] = head
-                    asked[f"{number}:why"] = why if isinstance(why, str) else ""
-                self._write_json(MERGE_WAITS, waits)
-                if word != panelstep.WAITING and (word == panelstep.MERGED or head is not None):
-                    self._write_json(MERGE_ASKED, asked)
-                return 1
             return self.merge_outside(merge=merge, finish=finish, green=green, running=running)
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel's merge step could not be asked.")
@@ -1363,44 +1437,55 @@ class Driver:
             kw = {} if self.post is None else {"post": self.post}
             head_of = head_of or panelstep._gh_head
             for number in sorted(latest):
-                if number in own:
-                    continue  # the loop's own lane asks about its own pull requests
-                if latest[number].get("panel") != panel.MERGE or not latest[number].get("would_merge"):
-                    continue  # only an accepted outside vote may merge
-                head = head_of(str(self.root), number)
-                day_left = not self.over_cap()  # Q-0479: a silent vote is asked again only while the budget lasts
-                if self.refused_here(number, head, asked, green, day_left=day_left):
+                try:
+                    if number in own:
+                        continue  # the loop's own lane asks about its own pull requests
+                    if latest[number].get("panel") != panel.MERGE or not latest[number].get("would_merge"):
+                        continue  # only an accepted outside vote may merge
+                    head = head_of(str(self.root), number)
+                    day_left = not self.over_cap()  # Q-0479: a silent vote is asked again only while the budget lasts
+                    if self.refused_here(number, head, asked, green, day_left=day_left):
+                        continue
+                    if self._ask_capped(number):
+                        self.out(f"Project {self.p.id}: pull request #{number} was asked about "
+                                 f"{MAX_MERGE_ASKS_PER_DAY} times today. It is left until tomorrow.")
+                        continue
+                    if self.checks_still_run(number, running):
+                        continue
+                    wait = waits.pop(str(number), None)
+                    if wait is not None and head is not None and wait["head"] == head:
+                        if self.now() < wait["at"]:
+                            continue  # inside the veto window: no vote, no merge, other work goes on
+                        result = (finish or panelstep.finish)(str(self.root), number, head, out=self.out,
+                                                             environ=self.environ, **kw)
+                    else:  # no window open at this head (an older window is dropped: the change is judged again)
+                        result = (merge or panelstep.merge)(str(self.root), number,
+                                                           latest[number].get("builder") or shadow.OUTSIDE_BUILDER,
+                                                           list(self.p.panel), "outside", f"pr-{number}",
+                                                           shadow_file=file, out=self.out, environ=self.environ,
+                                                           start_fix=False, needed=self.p.panel_after, defer=True,
+                                                           votes_file=self.home / shadow.VOTES, day_left=day_left,
+                                                           draw=shadow.judges_for_outside, **kw)
+                        self._note_ask(number)  # a judging ask counts toward the day's cap; a veto finish does not
+                    word = result[0] if isinstance(result, tuple) and result else None
+                    why = result[1] if isinstance(result, tuple) and len(result) > 1 else None
+                    if word == panelstep.WAITING and isinstance(result[1], str):
+                        waits[str(number)] = {"head": result[1], "at": self.now() + panel.VETO_MINUTES * 60}
+                    elif word == panelstep.MERGED:
+                        asked.pop(str(number), None)
+                        asked.pop(f"{number}:why", None)
+                    elif head is not None and why != panelstep.GATE_NOT_LOGGED:
+                        asked[str(number)] = head
+                        asked[f"{number}:why"] = why if isinstance(why, str) else ""
+                    self._write_json(MERGE_WAITS, waits)
+                    if word != panelstep.WAITING and (word == panelstep.MERGED or head is not None):
+                        self._write_json(MERGE_ASKED, asked)
+                    return 1
+                except Exception as e:  # noqa: BLE001
+                    # Q-0506: the type and the pull request are said, never a traceback; the next one is still asked
+                    self.out(f"Project {self.p.id}: the panel's work on pull request #{number} met "
+                             f"{type(e).__name__}. The next pull request is looked at in this same pass.")
                     continue
-                if self.checks_still_run(number, running):
-                    continue
-                wait = waits.pop(str(number), None)
-                if wait is not None and head is not None and wait["head"] == head:
-                    if self.now() < wait["at"]:
-                        continue  # inside the veto window: no vote, no merge, other work goes on
-                    result = (finish or panelstep.finish)(str(self.root), number, head, out=self.out,
-                                                         environ=self.environ, **kw)
-                else:  # no window open at this head (a window at an older head is dropped: the change is judged again)
-                    result = (merge or panelstep.merge)(str(self.root), number,
-                                                       latest[number].get("builder") or shadow.OUTSIDE_BUILDER,
-                                                       list(self.p.panel), "outside", f"pr-{number}",
-                                                       shadow_file=file, out=self.out, environ=self.environ,
-                                                       start_fix=False, needed=self.p.panel_after, defer=True,
-                                                       votes_file=self.home / shadow.VOTES, day_left=day_left,
-                                                       draw=shadow.judges_for_outside, **kw)
-                word = result[0] if isinstance(result, tuple) and result else None
-                why = result[1] if isinstance(result, tuple) and len(result) > 1 else None
-                if word == panelstep.WAITING and isinstance(result[1], str):
-                    waits[str(number)] = {"head": result[1], "at": self.now() + panel.VETO_MINUTES * 60}
-                elif word == panelstep.MERGED:
-                    asked.pop(str(number), None)
-                    asked.pop(f"{number}:why", None)
-                elif head is not None and why != panelstep.GATE_NOT_LOGGED:
-                    asked[str(number)] = head
-                    asked[f"{number}:why"] = why if isinstance(why, str) else ""
-                self._write_json(MERGE_WAITS, waits)
-                if word != panelstep.WAITING and (word == panelstep.MERGED or head is not None):
-                    self._write_json(MERGE_ASKED, asked)
-                return 1
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel's merge step could not be asked about an outside pull request.")
         return 0
