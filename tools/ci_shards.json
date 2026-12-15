@@ -1344,6 +1344,10 @@
    "seconds": 19.5,
    "shard": 5
   },
+  "tests/test_repair_lock_two_roots.py": {
+   "seconds": 19.5,
+   "shard": 6
+  },
   "tests/test_routing.py": {
    "seconds": 0.4,
    "shard": 4
