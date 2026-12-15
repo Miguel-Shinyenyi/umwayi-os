@@ -3232,6 +3232,16 @@ Step 13 (2026-12-15): plan_order groups the draft, vetted and back leaves into w
 - Two refusals only. A cycle through depends, or through the sharing order together with depends, is refused with the word cycle; an empty tree is refused with notree. Each refusal is one fixed line that names no path and no title.
 - No command writes. `umwayi tree order` reads the tree and prints the waves, the pairs, the blocked leaves and the free leaves; a missing tree prints one line.
 
+### 456. What the split of a goal node does not cover
+
+Step 9 (2026-12-15): goalsplit names when a node claims more than one pull request holds and asks the panel for children of one area each. too_large returns files when the mapped files under the claimed areas pass the file cap (20, the plan size cap for the files of a task) and areas when the claimed areas pass the area cap (2), else None, with the files check first. split_prompt sends the node aim and only the slice for the node own areas, with the map data tagged by a nonce and the answer shape before it. parse_split keeps at most 7 children, drops a child that claims outside the parent and counts it, and keeps only the parsed fields. split adds the children with the tree module and returns split, fits, deep or bad: a node at depth 4 that still does not fit is deep with no children added, and an answer with nothing usable is bad with no second call. split_all repeats to a fixed point and returns the deep node ids. No command is built here.
+
+- The area cap is the module own narrow reading. The plan size rule names no area count, so 2 is chosen so a claim of three areas always splits; both caps ride in as arguments and callers set their own. A claim of two areas with few files fits, and a one area claim with many files still splits by files.
+- Claims are names only. The split never reads a file and never checks the map is fresh; a stale map splits the wrong files and no step here warns. Files outside the map count nothing toward the file cap.
+- The panel is only an argument. ask(prompt) returns text and tests pass a fake; nothing checks the panel is wise. A child that claims outside the parent is dropped, but a child that claims a useless sliver inside the parent is kept: the split checks geography, not sense.
+- An echoed prompt never parses as an answer. Only lines after the last line holding the nonce are read, and with no nonce line every line is a candidate; lines that are not of the answer shape are skipped, not counted. The nonce is random per split call.
+- No retry and no write. A bad answer leaves the tree unchanged and the caller decides; split_all leaves a bad leaf alone. Children are added with the tree module, so its depth, width and claim rules still refuse, and nothing is written to disk.
+
 ## Goal loop fix publish (G-0090)
 
 ### 380. The loop tries to publish a fix tip once and does not fetch main first
