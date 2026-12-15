@@ -3232,6 +3232,10 @@ The planning prompt lists the size of a file only when the owner's text writes i
 
 The plan check stops at the first problem, so a later task that is also over the context limit is not named. The numbers are not added to the reason given to the guide at its next plan. A task that lists more than 12 context files is refused as `context` with no numbers.
 
+### 452. The unrunnable check is found by its wording only
+
+The plan parser refuses a check as `unrunnable` when it begins with the task, goal, run or build as its subject and then says what becomes of that run, such as reaching review, being merged or needing no fix try (`umwayi/goalpacket.py`, `_LIVE_RUN`). A check that asks the same in other words, or in the middle of a sentence, is not refused. A check about another task that happens to begin with `The task is merged` would be refused.
+
 ## Old could not start rows (G-0096)
 
 ### 384. No test covers a refusal by agent run after the supervisor started it
