@@ -95,7 +95,7 @@ import threading
 import time
 
 from umwayi import fsutil, goal as gl, goalci, goalconflict, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs
-from umwayi import goalbranch, goalsync, guidance, kill, rules, taskqueue
+from umwayi import goalbranch, goalsync, guidance, kill, rules, taskqueue, trouble
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK = gl.OK, gl.NO, gl.ASK
@@ -165,10 +165,12 @@ class _State:
         self.plan_passes = 0  # passes since that call
         self.plan_misses = 0  # calls in a row that left no plan
         self.moved = False  # G-0135: main moved since this loop began
+        self.fail_open = False  # G-0149: this pass found no hold because GitHub could not be read or an error was met
 
     def begin(self):
         self.prev, self.now, self.idle = self.now, [], False
         self.soon = False  # scan 9: this pass met a busy lock, so the wait after it is short
+        self.fail_open = False  # G-0149: the start gate of this pass sets it again before any task starts
         self.passes += 1
 
     def note(self, ctx, line):
@@ -1331,12 +1333,16 @@ def _held_back(ctx, st, every=False):
     lets the rest go on: under `loop all` only the goal of that pull request is held (its tasks are stacked on it);
     the other goals start from main and go on. A loop of one goal is as before."""
     if goalbranch.mode(ctx.root) == goalbranch.GOAL:
+        st.fail_open = False
         return None
     try:
         found = goalci.start_block_of(ctx)
-    except (UmwayiError, OSError):
+    except Exception:
+        # `GateUnreadable` or any other error of the gate: its own read cannot decide, so a start below is fail open.
+        st.fail_open = True
         return None  # as with an answer of GitHub that cannot be read
     if found is None:
+        st.fail_open = False  # readable answers hold nothing back, so a start below is not a fail open one
         return None
     goal, number, head, cause = found
     if every:
@@ -1470,6 +1476,8 @@ def _pass_steps(ctx, goal, st):
         st.idle = st.soon = True
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
         return None
+    if st.fail_open:
+        trouble.report(ctx.root, "repair_first_fail_open", ctx.when, queue=False)
     end = _after(ctx, o, picked_goal if every else None)
     if end:
         ctx.warn(end[1])

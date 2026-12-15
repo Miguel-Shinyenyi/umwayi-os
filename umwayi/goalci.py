@@ -362,8 +362,15 @@ def one_of(root, kind, mine):
     return [sorted(mine, key=lambda m: m[2])[n % len(mine)]]
 
 
+class GateUnreadable(UmwayiError):
+    """The start gate cannot decide: a published pull request waits but GitHub could not be read."""
+
+
 def start_block(ctx):
-    found = start_block_of(ctx)
+    try:
+        found = start_block_of(ctx)
+    except GateUnreadable:
+        return None
     return None if found is None else found[1:]
 
 
@@ -371,26 +378,41 @@ def start_block_of(ctx):
     """As `start_block`, with the goal of the pull request first: (goal, number, head, cause). Scan 1 (Q-0383): the loop
     of all goals holds back that goal only.
 
-    G-0149: (number, head, cause) when the one open published pull request holds back every new task, else None. It holds
-    them back when it conflicts with main or a CI run of its head failed. Reads only. With no such pull request, or more
-    than one, or an answer of GitHub that cannot be read, nothing is held back."""
+    G-0149: (goal, number, head, cause) when the one open published pull request holds back every new task, else None.
+    It holds them back when it conflicts with main or a CI run of its head failed. Reads only. With no such pull
+    request, or more than one, nothing is held back. When a published pull request waits but an answer of GitHub cannot
+    be read, nothing is held back either and this raises `GateUnreadable`, so the one read of the gate is also the
+    decision whether a start below is a fail open one."""
     mine = _published(ctx)  # the logbook only: with none, GitHub is asked nothing
-    repo = goalpush.origin_repo(ctx.root) if mine else None
+    if not mine:
+        return None
+    repo = goalpush.origin_repo(ctx.root)
     gh = shutil.which("gh")
     if not repo or not gh or not gh.startswith("/"):
-        return None
-    open_now = goalpr.open_numbers(repo) or ()
+        raise GateUnreadable("origin or gh cannot be read")
+    open_now = goalpr.open_numbers(repo)
+    if open_now is None:
+        raise GateUnreadable("the open pull requests could not be read")
     mine = [m for m in mine if m[2] in open_now]
     if not mine or len(mine) > max(1, goalpr.open_limit(ctx.root)):
         return None
+    unreadable = False
     for goal, _task, number, branch in sorted(mine, key=lambda m: m[2]):  # Q-0355: the first that holds a start back
         answer, head = goalpr.merge_answer(repo, number, branch)
         if head is None:
+            if answer == "unreadable":
+                unreadable = True
             continue
         if answer == "conflicting":
             return goal, number, head, "conflicts with main"
-        if any(r.get("conclusion") in _FAILED for r in read_runs(gh, repo, head) or ()):
+        runs = read_runs(gh, repo, head)
+        if runs is None:
+            unreadable = True
+            continue
+        if any(r.get("conclusion") in _FAILED for r in runs):
             return goal, number, head, "has a failed CI run on its head"
+    if unreadable:
+        raise GateUnreadable("the merge answer or the CI runs could not be read")
     return None
 
 

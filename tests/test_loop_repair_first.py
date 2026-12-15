@@ -10,9 +10,10 @@ from unittest import mock
 
 from tests.goal import runsupport as rs
 from tests.goal import test_goal_loop_repair as repair
-from umwayi import goalci, goalloop, goalpush, goalrun as gr
+from umwayi import goalci, goalloop, goalpush, goalrun as gr, trouble
 
 HELD = "so no new task starts"
+KIND = "repair_first_fail_open"
 
 
 class Gate:
@@ -20,6 +21,13 @@ class Gate:
 
     def held_lines(self):
         return [str(line) for line in self.lines(HELD)]
+
+    def trouble_lines(self, kind=KIND):
+        try:
+            text = (self.root / ".umwayi" / "trouble.log").read_text(encoding="utf-8")
+        except OSError:
+            return []
+        return [line for line in text.splitlines() if line.endswith(f" {kind}")]
 
     def spy_gate(self, order):
         real = goalci.start_block_of  # the loop asks with the goal first (scan 1); `start_block` is the same answer without it
@@ -128,6 +136,45 @@ class GreenTests(Gate, repair.TwoTaskCi):
         self.github.broken = {"runs"}
         self.assertEqual(self.loop(()), 0, self.err)
         self.assertEqual(self.starts, [self.goal])
+
+
+class FailOpenUnreadableTests(Gate, repair.TwoTaskCi):
+    def test_a_start_with_unreadable_runs_counts_one_line(self):
+        self.assertIn(KIND, trouble.KINDS)
+        self.github.broken = {"runs"}
+        self.assertEqual(self.loop(()), 0, self.err)
+        self.assertEqual(self.starts, [self.goal])
+        self.assertEqual(len(self.trouble_lines()), 1)
+
+
+class FailOpenErrorTests(Gate, repair.TwoTaskCi):
+    def test_a_gate_error_starts_and_counts_one_line(self):
+        self.assertIn(KIND, trouble.KINDS)
+        with mock.patch.object(goalci, "start_block_of", side_effect=RuntimeError("boom")):
+            self.assertEqual(self.loop(()), 0, self.err)
+        self.assertEqual(self.starts, [self.goal])
+        self.assertEqual(len(self.trouble_lines()), 1)
+
+
+class FailOpenGreenTests(Gate, repair.TwoTaskCi):
+    def test_a_green_start_counts_no_line(self):
+        self.github.passes()
+        self.assertEqual(self.loop(()), 0, self.err)
+        self.assertEqual(self.starts, [self.goal])
+        self.assertEqual(self.trouble_lines(), [])
+
+
+class FailOpenSilentTests(Gate, repair.TwoTaskCi):
+    def test_a_held_back_start_counts_no_line(self):
+        self.assertEqual(self.loop(self.fix_scripts(("fail",))), 0, self.err)
+        self.assertEqual(self.starts, [])
+        self.assertEqual(self.trouble_lines(), [])
+
+    def test_a_start_with_no_published_pull_request_counts_no_line(self):
+        with mock.patch.object(goalci, "_published", lambda ctx: []):
+            self.assertEqual(self.loop(()), 0, self.err)
+        self.assertEqual(self.starts, [self.goal])
+        self.assertEqual(self.trouble_lines(), [])
 
 
 if __name__ == "__main__":
