@@ -742,11 +742,13 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
                 g2["plan_hours"] = plan_hours
             gs.write_goal(ctx.root, goal, g2)
         try:
+            from umwayi import goalcombine as _gc  # late: only the approval needs the publish mode
+            mode = _gc.GOAL if _gc.want_combined(len(kept), ctx.root) else _gc.TASK
             gs.approve_plan(ctx.root, goal, builder=builder, tester=tester, guide=guide, model=model, effort=effort,
                             task_budget_uu=next(iter(per_task.values())), goal_budget_uu=goal_budget_uu, budgets=per_task,
                             keep=None if keep is None else [p.id for p in kept], tester_model=tester_model,
                             tester_effort=tester_effort, per_day=_per_day(ctx), when=ctx.when, now=ctx.now,
-                            accepted=gs.accepted_items(accepted, accepted_goal), turns=task_turns)
+                            accepted=gs.accepted_items(accepted, accepted_goal), turns=task_turns, pr_mode=mode)
         except gs.RecordFailed:
             raise
         except gs.GoalError as e:
@@ -761,6 +763,7 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
         ctx.say("Taken from the proposal: " + gs.accepted_items(accepted, accepted_goal) + " UU. These are now your "
                 "numbers and the hard caps; nothing raises them.")
     ctx.say(f"Approved goal {goal}: {len(kept)} tasks queued, {len(packets) - len(kept)} dropped. Nothing was started.",
+            f"Publish mode: one pull request per {'goal' if mode == 'goal' else 'task'}.",
             f"Run the first task with: umwayi goal run {goal}")
     return OK
 
@@ -949,13 +952,20 @@ def auto_publish(ctx, goal, only=None):
     It does not change the exit code of `goal run`: the task is in review either way. With `only` (a task id) no other task is tried.
     Returns {task: the word of its push, or None when no push ran or the push went through}: the goal loop starts one fix
     try for a task whose word is in PUBLISH_CONFLICT_WORDS (Q-0543)."""
-    from umwayi import goalpush, goalsync  # late, as in publish
+    from umwayi import goalcombine, goalpush, goalsync  # late, as in publish
     words = {}
     try:  # the same record the push trusts: the tamper checked logbook view, not the task file
         view = gs.view(ctx.root).get(goal)
     except UmwayiError:
         return words
     if view is None or view.stopped:
+        return words
+    try:
+        combined = goalcombine.is_combined(gs.read_goal(ctx.root, goal))
+    except UmwayiError:
+        combined = False
+    if combined:  # step 18: a combined goal's tasks wait for the goal; no task is published alone
+        ctx.say(f"Goal {goal} combines into one pull request: its tasks in review wait for the goal.")
         return words
     tasks = sorted(task for task, tv in view.tasks.items() if tv.state == "in review" and only in (None, task))
     if not tasks:

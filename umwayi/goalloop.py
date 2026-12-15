@@ -97,7 +97,7 @@ import sys
 import threading
 import time
 
-from umwayi import budget, fsutil, goal as gl, goalci, goalconflict, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs
+from umwayi import budget, fsutil, goal as gl, goalci, goalcombine, goalconflict, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs
 from umwayi import goalbranch, goalsync, guidance, kill, rules, taskqueue, trouble, units
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
@@ -289,6 +289,20 @@ def _record_open(ctx, st):
                 f"{goal} task {task}.")
 
 
+def _task_pending(ctx, pending):
+    """The pending tasks that go out one by one: a combined goal's tasks wait for the goal (step 18), so only the
+    tasks of task-mode goals stay. Reads only; an unreadable goal record keeps its tasks in the old lane."""
+    kept = []
+    for goal, task in pending:
+        try:
+            if goalcombine.is_combined(gs.read_goal(ctx.root, goal)):
+                continue  # step 18: a combined goal's tasks wait for the goal; no task is published alone
+        except UmwayiError:
+            pass
+        kept.append((goal, task))
+    return kept
+
+
 def _publish(ctx, st, every=False):
     """Step 4: publish one ready task when the slot is free. One pull request at a time: the open list is asked first.
     With `every` (loop all) only the first ready task is tried."""
@@ -301,6 +315,9 @@ def _publish(ctx, st, every=False):
     pending = _unpublished(ctx)
     if not pending:
         return
+    pending = _task_pending(ctx, pending)
+    if not pending:
+        return  # only combined goals wait: `_combine` publishes them, with its own lines
     try:
         busy = goalpr.open_numbers(repo)
     except (UmwayiError, OSError):
@@ -488,6 +505,84 @@ def _publish_goal(ctx, st, repo, goal, busy):
         ctx.say(f"Goal publish: goal {goal} was pushed to {goalbranch.branch(goal)}. No pull request was opened.")
     else:
         st.note(ctx, f"Goal publish: goal {goal} was not published ({word}).")
+
+
+def _combine(ctx, st):
+    """Step 18 (Q-0604): publish each ready combined goal as its one pull request. A goal that is not ready waits
+    quietly; a conflict says one line that names the two tasks and the file. Nothing is force pushed and no task
+    branch is pushed, as `goalcombine.publish` guarantees. In `goal` root mode the root's own path publishes."""
+    if goalbranch.mode(ctx.root) == goalbranch.GOAL:
+        return
+    try:
+        repo = goalpush.origin_repo(ctx.root)
+    except UmwayiError:
+        return
+    if repo is None:
+        return
+    try:
+        views = gs.view(ctx.root)
+    except UmwayiError:
+        return
+    try:
+        busy = goalpr.open_numbers(repo)
+    except (UmwayiError, OSError):
+        busy = None
+    if busy is None:
+        st.note(ctx, f"Combine waits: the open pull requests of {repo} could not be read, so nothing was pushed.")
+        return
+    limit = goalpr.open_limit(ctx.root)
+    for goal in sorted(views):
+        view = views[goal]
+        if view.stopped:
+            continue
+        try:
+            g = gs.read_goal(ctx.root, goal)
+        except UmwayiError:
+            continue
+        if not g["approved"] or not goalcombine.is_combined(g):
+            continue
+        ok, info = goalcombine.ready_to_combine(ctx.root, goal)
+        if not ok:
+            continue  # not every task is in review yet: it waits for its goal, no line until it can combine
+        tasks = info
+        try:
+            own = {goalpr.own_number(ctx.root, goal, task) for task in tasks} - {None}
+        except UmwayiError:
+            own = set()
+        if own and all(n in busy for n in own):
+            continue  # its one pull request is already open
+        if len([n for n in busy if n not in own]) >= limit:
+            goalci.once(ctx.say, st.said, "combine_slot", goal, "",
+                        f"Combine waits: pull request #{busy[0]} is open on {repo}. Goal {goal} is published after it is "
+                        "merged or closed.")
+            continue
+        main = _fresh_main_tip(ctx)
+        if main is None:
+            goalci.once(ctx.say, st.said, "combine_main", goal, "",
+                        f"Combine waits: the tip of origin/main of {repo} could not be read, so goal {goal} was not "
+                        "published.")
+            continue
+        sleep = ctx.env().sleep
+        try:
+            with gr.waited_goal_lock(ctx.root, sleep):
+                word, second, third = goalcombine.publish(ctx.root, goal, repo, when=ctx.when, main_tip=main)
+        except gs.GoalLockBusy:
+            goalci.once(ctx.say, st.said, "combine_lock", goal, "",
+                        "Combine waits: another goal run or command holds a goal lock.")
+            continue
+        except (UmwayiError, OSError):
+            goalci.once(ctx.say, st.said, "combine_record", goal, "",
+                        "Combine waits: a record could not be written or read, so nothing more was done.")
+            continue
+        if word == "pushed" and second:
+            ctx.say(f"Goal combine: goal {goal} is on pull request #{second} with {len(third)} task(s) combined. Only "
+                    "you merge it.")
+        elif word == "conflict":
+            goalci.once(ctx.say, st.said, "combine_conflict", goal, second,
+                        goalcombine.describe_conflict(goal, tasks, second, third))
+            st.idle = False
+        elif word in ("gh", "open_failed", "failed", "unrecorded"):
+            st.note(ctx, f"Goal combine: goal {goal} was not published ({word}).")
 
 
 def _merge_entries(ctx, goal, task, head):
@@ -1724,6 +1819,7 @@ def _pass_steps(ctx, goal, st):
     every = goal == ALL
     _adopt(ctx, st)
     _publish(ctx, st, every)
+    _combine(ctx, st)  # step 18: a ready combined goal goes out as its one pull request
     goalpr.memo_start()  # Q-0376: the steps from here to the start of a task only read the open pull requests
     if _conflict(ctx, st):  # a helper ran: the kill switch or a stop may have come meanwhile
         halt = _halt(ctx, goal)

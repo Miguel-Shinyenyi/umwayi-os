@@ -166,8 +166,30 @@ FIX_TEST_COMMANDS = {
     "fix_diff": ("tree", ("diff", "--unified=0", "--no-ext-diff", "--no-renames", "--no-color", "--no-textconv",
                           "{BASE}", "HEAD"), False),
 }
+# The writes and reads of a goal combine (muse try 6, step 18): cut the goal branch at the tip of main and merge each
+# task branch into it in task order, all without checking anything out. merge-tree writes the result tree (it moves no
+# ref and touches no index or work tree), commit-tree makes the merge commit from the two parents with the fixed
+# message, and update-ref moves only the goal branch, creating it only when it is absent (the old value of zeros
+# refuses a branch that is already there) and otherwise only when it still holds the tip the merge started from:
+# never a rebase, never a force push. {GOALBRANCH} is umwayi/g-NNNN, from the goal id only; {GOAL} and {TASK} name
+# the merge commit, from the ids only. Kept apart from COMMANDS for the same reason as FIX_COMMANDS.
+COMBINE_COMMANDS = {
+    "goal_exists": ("root", ("rev-parse", "--verify", "--quiet", "refs/heads/{GOALBRANCH}"), False),
+    "goal_create": ("root", ("update-ref", "refs/heads/{GOALBRANCH}", "{TIP}",
+                             "0000000000000000000000000000000000000000"), True),
+    "branch_tip": ("root", ("rev-parse", "--verify", "refs/heads/{BRANCH}"), False),
+    "merge_base": ("root", ("merge-base", "{SHA}", "{TIP}"), False),
+    "combine_tree": ("root", ("--no-replace-objects", "merge-tree", "--write-tree", "--no-messages",
+                            "--merge-base", "{BASE}", "{SHA}", "{TIP}"), False),
+    "changed_names": ("root", ("diff", "--name-only", "--no-renames", "{BASE}", "{TIP}"), False),
+    "merge_commit": ("root", ("commit-tree", "{SHA}", "-p", "{TIP}", "-p", "{BASE}",
+                              "-m", "Combine {GOAL} {TASK}"), True),
+    "goal_move": ("root", ("update-ref", "refs/heads/{GOALBRANCH}", "{TIP}", "{SHA}"), True),
+}
 _PREFIX = ("git", "-c","core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C")
-_PATTERNS = {"BRANCH": _BRANCH, "BASE": _SHA, "TIP": _SHA, "SHA": _SHA}
+_GOALBRANCH = re.compile(r"umwayi/g-[0-9]{4,6}")
+_PATTERNS = {"BRANCH": _BRANCH, "BASE": _SHA, "TIP": _SHA, "SHA": _SHA, "GOALBRANCH": _GOALBRANCH,
+             "GOAL": _GOAL, "TASK": _TASK}
 
 
 def git_env(environ=None) -> dict:
@@ -189,8 +211,8 @@ def spawn_env(home: bool = False, environ=None) -> dict:
 
 
 def _command(name: str) -> tuple:
-    """The entry of `COMMANDS`, `FIX_COMMANDS`, `PUBLISH_COMMANDS`, `MAIN_COMMANDS`, `STOPPED_COMMANDS`, `RESUME_COMMANDS` or `FIX_TEST_COMMANDS` for `name`.
-    ValueError for any other name."""
+    """The entry of `COMMANDS`, `FIX_COMMANDS`, `PUBLISH_COMMANDS`, `MAIN_COMMANDS`, `STOPPED_COMMANDS`, `RESUME_COMMANDS`,
+    `FIX_TEST_COMMANDS` or `COMBINE_COMMANDS` for `name`. ValueError for any other name."""
     if isinstance(name, str):
         if name in COMMANDS:
             return COMMANDS[name]
@@ -206,6 +228,8 @@ def _command(name: str) -> tuple:
             return RESUME_COMMANDS[name]
         if name in FIX_TEST_COMMANDS:
             return FIX_TEST_COMMANDS[name]
+        if name in COMBINE_COMMANDS:
+            return COMBINE_COMMANDS[name]
     raise ValueError("unknown git command")
 
 

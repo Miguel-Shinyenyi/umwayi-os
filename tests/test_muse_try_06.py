@@ -4499,5 +4499,416 @@ class OpenModeCappedUnchangedTests(unittest.TestCase):
         self.assertFalse(u.mode_given)
 
 
+from umwayi import goalcombine
+
+
+from umwayi import goalpush as gpush
+
+
+class Q0604ApprovalTests(goalsupport.GoalCase):
+    """Step 18, point 1 (Q-0604): which goals combine. Only with `pr_per_goal: true`
+    in the owner's autonomy.yaml does a goal of two or more tasks say `pr: goal`.
+    Absent or false, every goal goes on as `pr: task` with no `pr_mode` key."""
+
+    def on(self):
+        (Path(self.root) / "autonomy.yaml").write_text("pr_per_goal: true\n", encoding="utf-8")
+
+    def test_a_two_task_approval_with_goal_mode_combines(self):
+        self.on()
+        goal = self.planned(2)
+        gs.approve_plan(self.root, goal, builder="claude-build", tester="kiro-test", guide="claude-guide",
+                        model="sonnet", effort="high", task_budget_uu=30, goal_budget_uu=100, per_day=500,
+                        when=self.when, now=self.clock(), pr_mode="goal")
+        self.assertEqual(gs.read_goal(self.root, goal)["pr_mode"], "goal")
+        self.assertTrue(goalcombine.is_combined(gs.read_goal(self.root, goal)))
+
+    def test_the_default_approval_keeps_the_old_shape(self):
+        goal = self.approved(2)
+        self.assertNotIn("pr_mode", gs.read_goal(self.root, goal))
+        self.assertFalse(goalcombine.is_combined(gs.read_goal(self.root, goal)))
+
+    def test_without_the_switch_three_tasks_stay_per_task_with_no_pr_mode(self):
+        goal = self.approved(3)
+        self.assertNotIn("pr_mode", gs.read_goal(self.root, goal))
+        self.assertFalse(goalcombine.is_combined(gs.read_goal(self.root, goal)))
+        self.assertFalse(goalcombine.want_combined(3, self.root))
+        for task in ("T-01", "T-02", "T-03"):
+            self.move(goal, task, "running", "start")
+            self.move(goal, task, "in review", "checked")
+        ctx = type("Ctx", (), {"root": self.root})()
+        pending = goalloop._unpublished(ctx)
+        self.assertEqual(len(pending), 3)
+        self.assertEqual(goalloop._task_pending(ctx, pending), pending)
+
+    def test_a_single_task_never_combines(self):
+        goal = self.approved(1)
+        self.assertFalse(goalcombine.want_combined(1, self.root))
+        self.assertFalse(goalcombine.is_combined(gs.read_goal(self.root, goal)))
+        self.on()
+        self.assertFalse(goalcombine.want_combined(1, self.root))
+
+    def test_two_tasks_combine_only_with_the_switch(self):
+        self.assertFalse(goalcombine.want_combined(2, self.root))
+        self.on()
+        self.assertTrue(goalcombine.want_combined(2, self.root))
+
+    def test_pr_per_goal_true_combines_new_goals(self):
+        self.assertFalse(goalcombine.pr_per_goal(self.root))
+        self.assertFalse(goalcombine.want_combined(2, self.root))
+        self.assertFalse(goalcombine.want_combined(5, self.root))
+        self.on()
+        self.assertTrue(goalcombine.pr_per_goal(self.root))
+        self.assertTrue(goalcombine.want_combined(2, self.root))
+        self.assertTrue(goalcombine.want_combined(5, self.root))
+
+    def test_pr_per_goal_parsing(self):
+        self.assertFalse(goalcombine.pr_per_goal(self.root))
+        (Path(self.root) / "autonomy.yaml").write_text("# pr_per_goal: true\n", encoding="utf-8")
+        self.assertFalse(goalcombine.pr_per_goal(self.root))
+        (Path(self.root) / "autonomy.yaml").write_text("pr_per_goal: false\n", encoding="utf-8")
+        self.assertFalse(goalcombine.pr_per_goal(self.root))
+        (Path(self.root) / "autonomy.yaml").write_text("pr_per_goal: true  # owner choice\n", encoding="utf-8")
+        self.assertTrue(goalcombine.pr_per_goal(self.root))
+
+    def test_a_bad_publish_mode_is_refused(self):
+        goal = self.planned(2)
+        with self.assertRaises(gs.GoalError):
+            gs.approve_plan(self.root, goal, builder="claude-build", tester="kiro-test", guide="claude-guide",
+                            model="sonnet", effort="high", task_budget_uu=30, goal_budget_uu=100, per_day=500,
+                            when=self.when, now=self.clock(), pr_mode="both")
+
+    def test_the_goal_branch_name(self):
+        self.assertEqual(goalcombine.branch("G-0001"), "umwayi/g-0001")
+        with self.assertRaises(ValueError):
+            goalcombine.branch("nope")
+
+    def test_pr_per_goal_does_not_break_settings_validation(self):
+        from umwayi import autonomy
+
+        base = ("version: 1\nenabled: false\nwindow_days: 90\nmin_decisions: 30\nmin_lower_bound: 850\n"
+                "confidence_z: 258\nrevert_weight: 3\nmax_cost_uu: 10\ncooldown_days: 30\nmax_moves_per_day: 5\n")
+        settings, problems = autonomy.parse_settings(base + "pr_per_goal: true\n")
+        self.assertEqual(problems, [])
+        self.assertIsNotNone(settings)
+        _settings, problems = autonomy.parse_settings(base + "pr_per_goal: 7\n")
+        self.assertTrue(any("not a setting" in p[1] for p in problems), problems)
+
+
+class Q0604FanOutTests(goalsupport.GoalCase):
+    """Step 18, point 2 (Q-0604): the fan out. Tasks whose plans share no file run side by side, each on its own
+    branch; tasks that share a file run in their order, the later one stacked on the earlier, as today."""
+
+    def combined(self, goal):
+        (Path(self.root) / "autonomy.yaml").write_text("pr_per_goal: true\n", encoding="utf-8")
+        path = gs.goal_dir(self.root, goal) / "goal.json"
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        obj["pr_mode"] = "goal"
+        gs.write_goal(self.root, goal, obj)
+
+    def reviewed(self, goal, task):
+        self.move(goal, task, "running", "start")
+        self.move(goal, task, "in review", "checked")
+
+    def overlap(self, goal):
+        path = gs.goal_dir(self.root, goal) / "T-02.json"
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        obj["packet"]["files"] = ["umwayi/piece1.py", "tests/goal/test_piece1.py"]
+        path.write_text(json.dumps(obj), encoding="utf-8")
+
+    def test_disjoint_tasks_run_side_by_side(self):
+        goal = self.approved(2)
+        self.assertTrue(goalcombine.side_by_side(self.root, goal, "T-01", "T-02"))
+        self.assertIsNone(goalcombine.ordered_after(self.root, goal, "T-02"))
+
+    def test_a_shared_file_runs_in_order(self):
+        goal = self.approved(2)
+        self.overlap(goal)
+        self.assertFalse(goalcombine.side_by_side(self.root, goal, "T-01", "T-02"))
+        self.assertEqual(goalcombine.ordered_after(self.root, goal, "T-02"), "T-01")
+
+    def test_an_unreadable_plan_is_not_side_by_side(self):
+        goal = self.approved(2)
+        path = gs.goal_dir(self.root, goal) / "T-02.json"
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        obj["packet"]["files"] = "not-a-list"
+        path.write_text(json.dumps(obj), encoding="utf-8")
+        self.assertFalse(goalcombine.side_by_side(self.root, goal, "T-01", "T-02"))
+
+    def test_in_review_tasks_of_a_combined_goal_are_not_auto_published(self):
+        import types
+
+        goal = self.approved(2)
+        self.combined(goal)
+        self.reviewed(goal, "T-01")
+        self.reviewed(goal, "T-02")
+        said = []
+        ctx = types.SimpleNamespace(root=self.root, when=self.when,
+                                    say=said.append, warn=said.append)
+        self.assertEqual(gl.auto_publish(ctx, goal), {})
+        self.assertTrue(any("wait for the goal" in line for line in said), said)
+
+    def test_in_review_tasks_of_a_combined_goal_are_not_in_the_publish_lane(self):
+        import types
+
+        goal = self.approved(2)
+        self.combined(goal)
+        self.reviewed(goal, "T-01")
+        self.reviewed(goal, "T-02")
+        ctx = types.SimpleNamespace(root=self.root)
+        pending = goalloop._unpublished(ctx)
+        self.assertEqual(len(pending), 2)  # they still count as waiting, so the loop's wait math is unchanged
+        self.assertEqual(goalloop._task_pending(ctx, pending), [])
+
+
+class Q0604ReadyTests(goalsupport.GoalCase):
+    """Step 18, point 3 first half (Q-0604): when a goal may combine. Every task in review, dropped, or given up
+    by the system with no file in common with the rest; a task the owner stopped always holds."""
+
+    def reviewed(self, goal, task):
+        self.move(goal, task, "running", "start")
+        self.move(goal, task, "in review", "checked")
+
+    def stopped(self, goal, task, reason):
+        self.move(goal, task, "running", "start")
+        self.move(goal, task, "stopped", reason)
+
+    def test_every_task_in_review_combines(self):
+        goal = self.approved(2)
+        self.reviewed(goal, "T-01")
+        self.reviewed(goal, "T-02")
+        self.assertEqual(goalcombine.ready_to_combine(self.root, goal), (True, ["T-01", "T-02"]))
+
+    def test_a_queued_task_waits(self):
+        goal = self.approved(2)
+        self.reviewed(goal, "T-01")
+        self.assertEqual(goalcombine.ready_to_combine(self.root, goal), (False, "waiting"))
+
+    def test_a_task_the_owner_stopped_holds(self):
+        goal = self.approved(2)
+        self.reviewed(goal, "T-02")
+        self.stopped(goal, "T-01", "owner")
+        self.assertEqual(goalcombine.ready_to_combine(self.root, goal), (False, "owner"))
+
+    def test_a_system_stop_with_no_shared_file_combines(self):
+        goal = self.approved(2)
+        self.stopped(goal, "T-01", "signal")
+        self.reviewed(goal, "T-02")
+        self.assertEqual(goalcombine.ready_to_combine(self.root, goal), (True, ["T-02"]))
+
+    def test_a_system_stop_with_a_shared_file_holds(self):
+        goal = self.approved(2)
+        path = gs.goal_dir(self.root, goal) / "T-02.json"
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        obj["packet"]["files"] = ["umwayi/piece1.py", "tests/goal/test_piece1.py"]
+        path.write_text(json.dumps(obj), encoding="utf-8")
+        self.stopped(goal, "T-01", "signal")
+        self.reviewed(goal, "T-02")
+        self.assertEqual(goalcombine.ready_to_combine(self.root, goal), (False, "overlap"))
+
+    def test_a_failed_task_with_tries_left_holds(self):
+        goal = self.approved(2)
+        self.move(goal, "T-01", "running", "start")
+        self.move(goal, "T-01", "failed", "builder")
+        self.reviewed(goal, "T-02")
+        self.assertEqual(goalcombine.ready_to_combine(self.root, goal), (False, "open"))
+
+    def test_a_dropped_task_is_left_out(self):
+        (Path(self.root) / "autonomy.yaml").write_text("pr_per_goal: true\n", encoding="utf-8")
+        goal = gs.start_goal(self.root, "Build the dropped piece too.", "claude-guide", 20, when=self.when,
+                             now=self.clock())
+        gs.record_plan(self.root, goal, gp.parse_plan(goalsupport.plan_bytes(3)), "claude-guide", when=self.when,
+                       now=self.clock())
+        gs.approve_plan(self.root, goal, builder="claude-build", tester="kiro-test", guide="claude-guide",
+                        model="sonnet", effort="high", task_budget_uu=30, goal_budget_uu=100, keep=["T-01", "T-03"],
+                        per_day=500, when=self.when, now=self.clock(), pr_mode="goal")
+        self.reviewed(goal, "T-01")
+        self.reviewed(goal, "T-03")
+        self.assertEqual(goalcombine.ready_to_combine(self.root, goal), (True, ["T-01", "T-03"]))
+
+    def test_a_single_task_goal_never_combines(self):
+        goal = self.approved(1)
+        self.reviewed(goal, "T-01")
+        self.assertEqual(goalcombine.ready_to_combine(self.root, goal), (False, "single"))
+
+
+class Q0604CombineGitTests(unittest.TestCase):
+    """Step 18, point 3 second half (Q-0604): the combine itself on real git repos. The goal branch is cut from the
+    tip of main and each task branch is merged into it in task order: never a rebase, never a force push, and the
+    task branches stay as they are and are never pushed."""
+
+    def make_repo(self, changes):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = str(Path(tmp.name))
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
+                   GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+
+        def git(*args):
+            r = subprocess.run(["git", *args], cwd=root, env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, (args, r.stderr))
+            return r.stdout.strip()
+
+        git("init", "-q", "-b", "main", ".")
+        git("config", "user.email", "t@example.invalid")  # repo-local identity: commit-tree reads it, as merges do
+        git("config", "user.name", "t")
+        (Path(root) / "base.txt").write_text("base\n")
+        git("add", "base.txt")
+        git("commit", "-qm", "base")
+        main = git("rev-parse", "HEAD")
+        for branch, files in changes.items():
+            git("checkout", "-qb", branch, "main")
+            for name, text in files.items():
+                (Path(root) / name).write_text(text)
+                git("add", name)
+            git("commit", "-qm", f"work on {branch}")
+        git("checkout", "-q", "main")
+        return root, main, git
+
+    def test_disjoint_branches_combine_in_order(self):
+        root, main, git = self.make_repo({"umwayi/g-0001-t-01": {"a.txt": "a\n"},
+                                          "umwayi/g-0001-t-02": {"b.txt": "b\n"}})
+        word = goalcombine.combine_branches(root, "G-0001", ["T-01", "T-02"], main)
+        self.assertEqual(word[0], "ok")
+        self.assertRegex(word[1], r"^[0-9a-f]{40}$")
+        self.assertIn(word[1], git("rev-parse", "umwayi/g-0001"))
+        self.assertEqual(git("show", "umwayi/g-0001:a.txt"), "a")
+        self.assertEqual(git("show", "umwayi/g-0001:b.txt"), "b")
+        parents = git("rev-list", "--parents", "-n", "1", "umwayi/g-0001").split()
+        self.assertEqual(len(parents), 3)  # a merge, not a rebased line: two parents
+        self.assertEqual(git("rev-parse", "umwayi/g-0001-t-01"), git("merge-base", "umwayi/g-0001-t-01",
+                                                                      "umwayi/g-0001"))
+        self.assertEqual(git("status", "--porcelain"), "")  # the root checkout was never touched
+        self.assertEqual(git("rev-parse", "--abbrev-ref", "HEAD"), "main")
+        again = goalcombine.combine_branches(root, "G-0001", ["T-01", "T-02"], main)
+        self.assertEqual(again[0], "error")  # the goal branch is already there: it is never remade
+        self.assertEqual(again[1], "exists")
+
+    def test_a_real_conflict_names_the_two_tasks_and_the_file(self):
+        root, main, git = self.make_repo({"umwayi/g-0001-t-01": {"common.txt": "one\n"},
+                                          "umwayi/g-0001-t-02": {"common.txt": "two\n"}})
+        word = goalcombine.combine_branches(root, "G-0001", ["T-01", "T-02"], main)
+        self.assertEqual(word[0], "conflict")
+        self.assertEqual(word[1], "T-02")
+        self.assertEqual(tuple(word[2]), ("common.txt",))
+        line = goalcombine.describe_conflict("G-0001", ["T-01", "T-02"], word[1], word[2])
+        self.assertIn("T-01", line)
+        self.assertIn("T-02", line)
+        self.assertIn("common.txt", line)
+        self.assertEqual(git("status", "--porcelain"), "")  # the failed merge is aborted, nothing lingers
+        self.assertEqual(git("show", "umwayi/g-0001:common.txt"), "one")  # the earlier task stands
+
+    def test_no_task_branch_is_pushed_or_rewritten(self):
+        root, main, git = self.make_repo({"umwayi/g-0001-t-01": {"a.txt": "a\n"},
+                                          "umwayi/g-0001-t-02": {"b.txt": "b\n"}})
+        before = {b: git("rev-parse", b) for b in ("umwayi/g-0001-t-01", "umwayi/g-0001-t-02")}
+        goalcombine.combine_branches(root, "G-0001", ["T-01", "T-02"], main)
+        after = {b: git("rev-parse", b) for b in ("umwayi/g-0001-t-01", "umwayi/g-0001-t-02")}
+        self.assertEqual(before, after)
+        self.assertEqual(git("rev-parse", "main"), main)
+
+
+class Q0604OnePrTests(goalsupport.GoalCase):
+    """Step 18, point 5 (Q-0604): one pull request. The goal branch goes out as `G-NNNN: <title>` with one story per
+    task, each naming the helper that built and tested that task; every task keeps its own record and every one of
+    them carries the same `pr:` number. Point 7: budgets are unchanged and the failure line names the two tasks."""
+
+    def reviewed(self, goal, task):
+        self.move(goal, task, "running", "start")
+        self.move(goal, task, "in review", "checked")
+
+    def combined_goal(self, n=2):
+        (Path(self.root) / "autonomy.yaml").write_text("pr_per_goal: true\n", encoding="utf-8")
+        goal = self.approved(n)
+        path = gs.goal_dir(self.root, goal) / "goal.json"
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        obj["pr_mode"] = "goal"
+        gs.write_goal(self.root, goal, obj)
+        for i in range(1, n + 1):
+            self.reviewed(goal, f"T-{i:02d}")
+        return goal
+
+    def test_the_body_names_each_task_and_its_helpers(self):
+        goal = self.combined_goal(2)
+        title, body = goalcombine.combine_text(self.root, goal, ["T-01", "T-02"])
+        self.assertTrue(title.startswith(f"{goal}:"), title)
+        self.assertIn("Owner stop: yes", body)
+        for task in ("T-01", "T-02"):
+            self.assertIn(f"# {goal} {task}", body)
+        self.assertIn("claude-build", body)
+        self.assertIn("kiro-test", body)
+        self.assertIn("Check number 1", body)
+        self.assertIn("Check number 2", body)
+        self.assertIn("Spend in total", body)
+
+    def test_publish_opens_one_pull_request_with_the_same_number(self):
+        goal = self.combined_goal(2)
+        calls = []
+        branch_tips = {"umwayi/g-0001-t-01": "a" * 40, "umwayi/g-0001-t-02": "b" * 40}
+        made = []
+
+        def run(name, **params):
+            calls.append((name, params))
+            if name == "goal_exists":
+                return 1, ""
+            if name == "goal_create":
+                return 0, ""
+            if name == "branch_tip":
+                return 0, branch_tips[params["BRANCH"]]
+            if name == "merge_base":
+                return 0, "9" * 40
+            if name == "combine_tree":
+                return 0, "c" * 39 + str(len(made))
+            if name == "merge_commit":
+                made.append(params["TIP"])
+                return 0, "d" * 39 + str(len(made))
+            return 0, ""
+
+        pushed = []
+
+        def fake_push(root, when, g, task, argv):
+            pushed.append(argv)
+            return gpush.PUSHED
+
+        with mock.patch("umwayi.goalgit.real_root", return_value=str(self.root)), \
+                mock.patch("umwayi.goalpush._gh_path", return_value="/fake/gh"), \
+                mock.patch("umwayi.goalpush._origin_is", return_value=True), \
+                mock.patch("umwayi.goalpublish.decide", return_value="yes"), \
+                mock.patch("umwayi.goalpush._push_logged", side_effect=fake_push), \
+                mock.patch("umwayi.goalbranch._open_numbers", return_value=[]), \
+                mock.patch("umwayi.goalpr._origin_on_github", return_value=True):
+            word, number, tasks = goalcombine.publish(
+                self.root, goal, "o/n", when=self.when, main_tip="a" * 40, run=run,
+                gh_run=lambda argv: (0, b"https://github.com/o/n/pull/7\n"))
+        self.assertEqual((word, number, tasks), ("pushed", 7, ["T-01", "T-02"]))
+        self.assertEqual(goalpr.own_number(self.root, goal, "T-01"), 7)
+        self.assertEqual(goalpr.own_number(self.root, goal, "T-02"), 7)
+        (ref,) = pushed
+        self.assertTrue(ref[-1].endswith("refs/heads/umwayi/g-0001"), ref)
+        self.assertFalse(any("umwayi/g-0001-t-" in a for a in ref), ref)  # no task branch is pushed
+        self.assertNotIn("--force", ref)  # never a force push
+        self.assertFalse(any(name == "push" for name, _params in calls))  # the combine itself pushes nothing
+        self.assertTrue(all(name in goalcombine.COMBINE_NAMES for name, _params in calls))
+        again = goalcombine.record_number(self.root, goal, ["T-01", "T-02"], 7, when=self.when)
+        self.assertTrue(again)
+
+    def test_a_task_goal_and_an_old_goal_publish_as_today(self):
+        goal = self.approved(1)
+        self.assertFalse(goalcombine.is_combined(gs.read_goal(self.root, goal)))
+        self.assertEqual(goalcombine.ready_to_combine(self.root, goal), (False, "single"))
+
+    def test_budgets_do_not_move_with_the_mode(self):
+        (Path(self.root) / "autonomy.yaml").write_text("pr_per_goal: true\n", encoding="utf-8")
+        plain = self.approved(2)
+        mine = self.planned(2)
+        gs.approve_plan(self.root, mine, builder="claude-build", tester="kiro-test", guide="claude-guide",
+                        model="sonnet", effort="high", task_budget_uu=30, goal_budget_uu=100, per_day=500,
+                        when=self.when, now=self.clock(), pr_mode="goal")
+        self.assertEqual(gs.read_goal(self.root, plain)["goal_budget_uu"],
+                         gs.read_goal(self.root, mine)["goal_budget_uu"])
+        self.assertEqual(gs.read_task(self.root, plain, "T-01")["packet"]["budget_uu"],
+                         gs.read_task(self.root, mine, "T-01")["packet"]["budget_uu"])
+
+
 if __name__ == "__main__":
     unittest.main()
