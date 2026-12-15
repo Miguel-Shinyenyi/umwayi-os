@@ -25,6 +25,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-15 | 433 | The driver tries a failed pull request read once more on a later slice and never a third time | python3 -m unittest tests.test_deploy_storyclip |
 | 2026-12-15 | 432 | Count each fail open start of the repair first gate in the trouble log | python3 -m unittest tests.test_loop_repair_first |
 | 2026-12-15 | 431 | New tests show a pull request head that moves inside the veto window is not merged on the old vote. | python3 -B -m unittest tests.test_q0272_veto_head, 5 tests, OK |
+| 2026-12-15 | see the pull request | add a test that the repair lock of one root does not stop a repair in a second root | python3 -B -m unittest tests.test_repair_lock_two_roots, 1 test, passed |
 | 2026-12-15 | see the pull request | prove a stale repair lock does not block the next repair | python3 -B -m unittest tests.test_repair_lock_stale |
 | 2026-12-15 | see the pull request | The review queue design guide now says how an operator clears a stuck repair lock | |
 | 2026-12-14 | 430 | the merge fix try resolves generated files and limit numbers by code and gives the builder only what is left, a try whose run came back with no builder is tried once more, and a clean leftover worktree of the same task is made again for a fix try | `tests/test_muse_try_04.py` (23). |

@@ -2508,7 +2508,7 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 - The task's cost of the day and its fix tries are not changed.
 - None of this ran with a real helper.
 
-### 444. The repair lock has no timeout
+### 445. The repair lock has no timeout
 
 - A umwayi process that hangs while it holds `goal.repair.lock` holds it until someone stops it. The steps are in `docs/review-queue-design.md`, under "Clearing a stale repair lock".
 - Those steps come from reading the code. No one has run them against a hung repair, and no test covers them.
