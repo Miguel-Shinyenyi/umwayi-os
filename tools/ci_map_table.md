@@ -131,6 +131,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_own_diff_only.py` | `umwayi.json` |
 | `tests/goal/test_owner_commands.py` | `umwayi.json` |
 | `tests/goal/test_plan_accept_kept.py` | `umwayi.json` |
+| `tests/goal/test_plan_context_correct.py` | `umwayi.json` |
 | `tests/goal/test_plan_context_limit.py` | `umwayi.json` |
 | `tests/goal/test_plan_context_refusal.py` | `umwayi.json` |
 | `tests/goal/test_plan_expiry.py` | `umwayi.json` |
@@ -223,6 +224,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_merge_main.py` | `.kiro`, `docs`, `docs-parts`, `tools`, `ui` |
 | `tests/test_merge_main_files.py` | `tools` |
 | `tests/test_modal_deploy_video_vp.py` | `docs` |
+| `tests/test_muse_route.py` | `*` |
 | `tests/test_muse_try_02.py` | `umwayi.json` |
 | `tests/test_muse_try_03.py` | `umwayi.json` |
 | `tests/test_muse_try_04.py` | `umwayi.json` |

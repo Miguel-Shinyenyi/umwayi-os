@@ -70,6 +70,25 @@ class ReportTests(unittest.TestCase):
         text = "\n".join(shadow.report(self.file))
         self.assertIn("[what each judge said was not kept]", text)
 
+    def test_plan_vote_report_prints_reason_word_and_judge_lines(self):
+        roles = panel.draw(SEED, NAMES, "plan G-0001")
+        row = dict(panel.vote_row("plan", "G-0001", None, "owner", None, roles=roles, first=FIRST,
+                                  second=SECOND, round_n=1), word="judges_split", seed=SEED)
+        shadow.append_row(self.file, row)
+        text = "\n".join(shadow.report(self.file))
+        self.assertIn("judges_split", text)
+        self.assertIn("looks good", text)
+        self.assertIn("outside files", text)
+        for agent in roles.judges:
+            self.assertIn(agent, text)
+
+    def test_row_without_reason_word_prints_without_error(self):
+        roles = panel.draw(SEED, NAMES, "plan G-0002")
+        shadow.append_row(self.file, panel.vote_row("plan", "G-0002", None, "owner", None, roles=roles, first=FIRST,
+                                                    second=SECOND, round_n=1))
+        text = "\n".join(shadow.report(self.file))
+        self.assertIn("plan:G-0002", text)
+
 
 if __name__ == "__main__":
     unittest.main()

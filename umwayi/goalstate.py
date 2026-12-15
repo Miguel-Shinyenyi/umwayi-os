@@ -136,6 +136,16 @@ REFUSED_PROTECTED_KEY = "refused_protected"
 # G-0095: the last Ask me first of the guide run of a plan refused as `builder` ({"type": ACTION_TYPE} and, for a shell
 # call, "command": its first word), in the fixed words of block_words. Never the rest of the command. Optional.
 REFUSED_ASK_KEY = "refused_ask"
+# Muse try 6, fix 3 (Q-0655): the exit code of the guide run of a plan refused as `builder`, fixed numbers only.
+# Optional: only a plan refused as builder has it.
+REFUSED_EXIT_KEY = "refused_exit"
+# Muse try 6, fix 3 (Q-0655): how many requests the guide run of a plan refused as `builder` made, read from the
+# settled report of the run in the logbook (never the helper's output). Optional: only a plan refused as builder
+# has it.
+REFUSED_REQUESTS_KEY = "refused_requests"
+# Muse try 6, fix 3 (Q-0655): the fixed word for a plan refused as `builder` whose requests equal the guide agent's
+# `max_turns` (agents.yaml, claude-code only). True when they are equal, absent otherwise.
+REFUSED_MAX_TURNS_KEY = "refused_max_turns"
 # Muse try 6, step 18 (Q-0604): how the goal is published. "task" is one pull request per task, as before; "goal" is
 # one pull request for the whole goal. Optional: a goal approved before this key keeps going as "task".
 PR_MODE_KEY = "pr_mode"
@@ -154,6 +164,39 @@ def _check_refused_ask(c):
 def refused_ask_words(c):
     """`last Ask me first: action type tool_bash, command word git`."""
     return f"last Ask me first: action type {c['type']}{_command_part(c)}"
+
+
+def _check_refused_exit(v):
+    if not (isinstance(v, int) and not isinstance(v, bool) and -255 <= v <= 255):
+        raise GoalError("the goal file has the wrong shape")
+    return v
+
+
+def _check_refused_requests(v):
+    if not (isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 999_999_999):
+        raise GoalError("the goal file has the wrong shape")
+    return v
+
+
+def _check_refused_max_turns(v):
+    if v is not True:
+        raise GoalError("the goal file has the wrong shape")
+    return v
+
+
+def refused_run_words(g):
+    """`, exit code 1, 12 requests, max_turns`: how the guide run of a plan refused as `builder` ended, fixed
+    words and numbers only (muse try 6, fix 3, Q-0655). Only the keys that are there are named; "" when none are."""
+    parts = []
+    code = g.get(REFUSED_EXIT_KEY)
+    if isinstance(code, int) and not isinstance(code, bool):
+        parts.append(f"exit code {code}")
+    n = g.get(REFUSED_REQUESTS_KEY)
+    if isinstance(n, int) and not isinstance(n, bool):
+        parts.append(f"{n} requests")
+    if g.get(REFUSED_MAX_TURNS_KEY) is True:
+        parts.append("max_turns")
+    return (", " + ", ".join(parts)) if parts else ""
 
 
 def _check_refused_context(c):
@@ -195,13 +238,19 @@ def refused_context_words(c):
 
 def _check_goal(obj, goal):
     keys = set(obj) - {PLAN_SPENT_KEY, REFUSED_CONTEXT_KEY, REFUSED_SIZE_KEY, REFUSED_PROTECTED_KEY, REFUSED_ASK_KEY,
-                       PR_MODE_KEY}
+                       REFUSED_EXIT_KEY, REFUSED_REQUESTS_KEY, REFUSED_MAX_TURNS_KEY, PR_MODE_KEY}
     if keys != set(GOAL_KEYS) or obj["goal"] != goal or obj["version"] != 1:
         raise GoalError("the goal file has the wrong shape")
     if PR_MODE_KEY in obj and obj[PR_MODE_KEY] not in PR_MODES:
         raise GoalError("the goal file has the wrong shape")
     if REFUSED_ASK_KEY in obj:
         _check_refused_ask(obj[REFUSED_ASK_KEY])
+    if REFUSED_EXIT_KEY in obj:
+        _check_refused_exit(obj[REFUSED_EXIT_KEY])
+    if REFUSED_REQUESTS_KEY in obj:
+        _check_refused_requests(obj[REFUSED_REQUESTS_KEY])
+    if REFUSED_MAX_TURNS_KEY in obj:
+        _check_refused_max_turns(obj[REFUSED_MAX_TURNS_KEY])
     if REFUSED_CONTEXT_KEY in obj:
         _check_refused_context(obj[REFUSED_CONTEXT_KEY])
     if REFUSED_SIZE_KEY in obj:
@@ -1222,12 +1271,14 @@ def record_plan(root, goal, packets, agent, *, when, now, plan_spent_uu=None):
 
 
 def refuse_plan(root, goal, agent, word, *, when, now, plan_spent_uu=None, context=None, protected=None, ask=None,
-               kept=None, size=None):
+               kept=None, size=None, exit_code=None, requests=None, max_turns=None):
     """A plan that failed a check: the goal stays in `plan` with no packets and the word is recorded (W9.R5.2). For a
     refused context entry, `context` ({"task", "entry", "why"}, W55b) says where and why, never the path. For a plan
-    refused as builder, `ask` ({"type"} and maybe "command", G-0095) names the last Ask me first of the guide run. For a
-    plan refused as budget with a valid plan, `kept` holds its packets and they are kept as plan.kept.json. For a task
-    whose context is over the size limit, `size` ({"task", "total_kb", "limit_kb"}) says which and by how much."""
+    refused as builder, `ask` ({"type"} and maybe "command", G-0095) names the last Ask me first of the guide run,
+    `exit_code` its exit code, `requests` how many requests its run made, and `max_turns` (True) that the requests
+    equal the guide agent's `max_turns` (muse try 6, fix 3, Q-0655). For a plan refused as budget with a valid plan,
+    `kept` holds its packets and they are kept as plan.kept.json. For a task whose context is over the size limit,
+    `size` ({"task", "total_kb", "limit_kb"}) says which and by how much."""
     g = read_goal(root, goal)
     if g["plan"] is not None or g["refused"] or g["stopped"]:
         raise GoalError("this goal already has a plan, or it was stopped")
@@ -1248,6 +1299,18 @@ def refuse_plan(root, goal, agent, word, *, when, now, plan_spent_uu=None, conte
         if word != "builder":
             raise GoalError("only a plan refused as builder names an Ask me first")
         new[REFUSED_ASK_KEY] = dict(_check_refused_ask(ask))
+    if exit_code is not None:
+        if word != "builder":
+            raise GoalError("only a plan refused as builder names an exit code")
+        new[REFUSED_EXIT_KEY] = _check_refused_exit(exit_code)
+    if requests is not None:
+        if word != "builder":
+            raise GoalError("only a plan refused as builder names requests")
+        new[REFUSED_REQUESTS_KEY] = _check_refused_requests(requests)
+    if max_turns is not None:
+        if word != "builder":
+            raise GoalError("only a plan refused as builder names max_turns")
+        new[REFUSED_MAX_TURNS_KEY] = _check_refused_max_turns(max_turns)
     kept_dump = None
     if kept is not None:
         if word != "budget":
