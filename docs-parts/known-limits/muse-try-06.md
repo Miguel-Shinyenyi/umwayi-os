@@ -100,3 +100,15 @@ Step 11 (Q-0506, 2026-12-15): the head of a pull request is read once per pull r
 - The exception line names only the exception type, never its message and never a traceback. Two different failures of one pull request read the same.
 - A failed write is said on the slice output only. When the home directory itself is gone, the line still prints but nothing is kept, and the next pass tries again.
 - No real helper ran. Every new check uses a fake merge step, a fake GitHub head, and made-up home files; the three asks a day were shown with moving fake heads.
+
+section: Goal loop
+title: What a plan that goes to the owner saying why does not cover
+number: 449
+
+Step 12 (Q-0590, 2026-12-15): every path in `deploy/panelstep.py` that sends a plan to the owner names one fixed reason word and one plain sentence, in the driver's log, the logbook entry and the message the owner sees.
+
+- The word rides in the logbook result as `owner (why)` on a decided plan and `approve (why)` on an accepted plan that waits; the shadow row keeps the plain vote word, so `settle` and the matching counts read exactly what they read before.
+- A retried approval writes a note, not a vote. `approve_voted` takes no new vote, so its waiting paths log one `Panel plan wait` note entry instead of a vote entry; the gates and the return values are unchanged.
+- The never word is the reason. A plan that names a never file keeps that file's never word (for example `budget`) rather than one of the fixed seven; the tuple test pins the seven only.
+- `answer` is untouched. A task that waits for an answer still goes to the owner with its old lines; this step covers plans only.
+- No real helper ran. Every new check uses made-up verdict texts, a fake judge run, and a patched `judges_for`; the owner's message is captured by a fake post, never sent.

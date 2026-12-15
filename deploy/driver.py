@@ -1015,7 +1015,9 @@ class Driver:
                 if (auto and row.get("panel") == shadow.panel.MERGE and row.get("match") is None
                         and tried.get(goal, 0) < MAX_PLAN_TRIES and self.seated(guide)):
                     tried[goal] = tried.get(goal, 0) + 1
-                    panelstep.approve_voted(str(self.root), goal, shadow_file=file, out=self.out, needed=self.p.panel_after, **more)
+                    panelstep.approve_voted(str(self.root), goal, shadow_file=file, out=self.out, needed=self.p.panel_after,
+                                              environ=self.environ,
+                                              **({} if self.post is None else {"post": self.post}), **more)
                     continue
                 if done >= MAX_JUDGED or f"plan:{goal}" in voted or not self.seated(guide):
                     continue

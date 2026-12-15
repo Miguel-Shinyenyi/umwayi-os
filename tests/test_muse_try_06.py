@@ -2232,5 +2232,148 @@ class Q0506Tests(unittest.TestCase):
         self.assertNotIn("Traceback", "\n".join(self.out))
 
 
+class Q0590PlanOwnerReasonTests(goalsupport.GoalCase):
+    """Step 12 only (Q-0590): every path in deploy/panelstep.py that sends a plan to the owner names one fixed
+    reason word and one plain sentence, in the driver's log, the logbook entry and the message the owner sees.
+    G-0211 and G-0214 went to the owner with the bare line and no reason; only G-0221 named one."""
+
+    def setUp(self):
+        super().setUp()
+        self.said, self.posts = [], []
+        self.shadow = self.root.parent / "panel-shadow.jsonl"
+        judges = mock.patch.object(shadow, "judges_for",
+                                   return_value=panel.Roles("guide", ("j1", "j2")))
+        judges.start()
+        self.addCleanup(judges.stop)
+
+    def scripted(self, answers):
+        def run(root, agent, prompt):
+            nonce = prompt.rsplit("Nonce: ", 1)[1].split("\n")[0].strip()
+            return answers[agent].pop(0)(nonce)
+        return run
+
+    def vote(self, goal, answers, **kw):
+        args = dict(run=self.scripted(answers), when=self.when, out=self.said.append, seed="ab" * 8,
+                    shadow_file=str(self.shadow), auto=False, environ={"NTFY_TOPIC": "t" * 20},
+                    post=lambda u, d, h: self.posts.append(d.decode()) or 200)
+        args.update(kw)
+        return panelstep.plan(self.root, goal, "guide", ["guide", "j1", "j2"], **args)
+
+    def goal_with_files(self, files):
+        goal = self.started()
+        body = json.dumps({"tasks": [{"goal": "Do the numbered piece of work number 1 now.", "context": [],
+                                      "checks": ["Check 1 of the piece can be answered pass or fail."], "size": 40,
+                                      "files": list(files)}]}).encode("utf-8")
+        gs.record_plan(self.root, goal, gp.parse_plan(body), "claude-guide", when=self.when, now=self.clock())
+        return goal
+
+    def logbook_text(self):
+        path = self.root / "LOGBOOK.md"
+        return path.read_text(encoding="utf-8") if path.exists() else ""
+
+    def test_the_reason_words_are_fixed(self):
+        self.assertEqual(tuple(panelstep.PLAN_OWNER_REASONS),
+                         ("shadow_not_enough", "approve_refused", "needs_person", "gate_asks", "judges_split",
+                          "judge_silent", "judges_refuse"))
+
+    def test_a_never_file_names_the_never_word_in_all_three_places(self):
+        goal = self.goal_with_files(["umwayi/budget.py"])
+        answers = {"j1": [accept], "j2": [accept]}
+        self.assertEqual(self.vote(goal, answers, auto=True), "owner")
+        line = self.said[-1]
+        self.assertIn("(budget)", line)
+        self.assertIn("names a file only the owner decides", line)
+        self.assertEqual(len(self.posts), 1)
+        self.assertIn("(budget)", self.posts[0])
+        self.assertIn("owner (budget)", self.logbook_text())
+
+    def test_too_few_shadow_rows_wait_with_their_word(self):
+        goal = self.planned()
+        answers = {"j1": [accept], "j2": [accept]}
+        self.assertEqual(self.vote(goal, answers, auto=True), "approve")
+        self.assertIn("(shadow_not_enough)", self.said[-1])
+        self.assertIn("(shadow_not_enough)", self.posts[-1])
+        self.assertIn("approve (shadow_not_enough)", self.logbook_text())
+
+    def test_a_refused_approval_waits_with_its_word(self):
+        goal = self.planned()
+        answers = {"j1": [accept], "j2": [accept]}
+        self.assertEqual(self.vote(goal, answers, auto=True, needed=0, approve=lambda *a, **k: False),
+                         "approve")
+        self.assertIn("(approve_refused)", self.said[-1])
+        self.assertIn("(approve_refused)", self.posts[-1])
+        self.assertIn("approve (approve_refused)", self.logbook_text())
+
+    def test_a_gate_yes_still_needs_a_person_and_says_so(self):
+        (self.root / "rules.yaml").write_text(
+            "rules:\n  - id: panel_approve-any\n    title: the panel may\n    text: Allowed.\n    verdict: yes\n"
+            "    matchers:\n      type: panel_approve\n", encoding="utf-8")
+        goal = self.planned()
+        answers = {"j1": [accept], "j2": [accept]}
+        self.assertEqual(self.vote(goal, answers), "approve")
+        self.assertIn("(needs_person)", self.said[-1])
+        self.assertIn("A person runs: umwayi goal approve", self.said[-1])
+        self.assertIn("(needs_person)", self.posts[-1])
+        self.assertIn("approve (needs_person)", self.logbook_text())
+
+    def test_two_accepts_without_a_yes_rule_name_the_gate(self):
+        (self.root / "rules.yaml").write_text(RULES, encoding="utf-8")
+        goal = self.planned()
+        answers = {"j1": [accept], "j2": [accept]}
+        self.assertEqual(self.vote(goal, answers), "owner")
+        self.assertIn("(gate_asks)", self.said[-1])
+        self.assertIn("(gate_asks)", self.posts[-1])
+        self.assertIn("owner (gate_asks)", self.logbook_text())
+
+    def test_a_split_names_the_split_and_its_codes(self):
+        (self.root / "rules.yaml").write_text(RULES, encoding="utf-8")
+        goal = self.planned()
+        answers = {"j1": [accept, accept], "j2": [reject, reject]}
+        self.assertEqual(self.vote(goal, answers), "owner")
+        self.assertIn("(judges_split)", self.said[-1])
+        self.assertIn("unsafe", self.said[-1])
+        self.assertIn("(judges_split)", self.posts[-1])
+        self.assertIn("owner (judges_split)", self.logbook_text())
+
+    def test_a_silent_judge_is_named(self):
+        (self.root / "rules.yaml").write_text(RULES, encoding="utf-8")
+        goal = self.planned()
+        answers = {"j1": [accept], "j2": [lambda nonce: "nothing to say"]}
+        self.assertEqual(self.vote(goal, answers), "owner")
+        self.assertIn("(judge_silent)", self.said[-1])
+        self.assertIn("j2", self.said[-1])
+        self.assertIn("(judge_silent)", self.posts[-1])
+        self.assertIn("owner (judge_silent)", self.logbook_text())
+
+    def test_two_rejects_name_the_refusal(self):
+        (self.root / "rules.yaml").write_text(RULES, encoding="utf-8")
+        goal = self.planned()
+        answers = {"j1": [reject], "j2": [reject]}
+        self.assertEqual(self.vote(goal, answers), "refuse")
+        self.assertIn("(judges_refuse)", self.said[-1])
+        self.assertIn("(judges_refuse)", self.posts[-1])
+        self.assertIn("refuse (judges_refuse)", self.logbook_text())
+
+    def approved_vote(self, goal, **kw):
+        args = dict(shadow_file=str(self.shadow), out=self.said.append, needed=0,
+                    environ={"NTFY_TOPIC": "t" * 20},
+                    post=lambda u, d, h: self.posts.append(d.decode()) or 200)
+        args.update(kw)
+        return panelstep.approve_voted(self.root, goal, **args)
+
+    def test_a_retried_approval_names_its_word_when_it_still_waits(self):
+        goal = self.goal_with_files(["umwayi/budget.py"])
+        self.assertEqual(self.approved_vote(goal, needed=20), "approve")
+        self.assertIn("(budget)", self.said[-1])
+        self.assertIn("(budget)", self.posts[-1])
+        self.assertIn("Panel plan wait for goal", self.logbook_text())
+        goal = self.planned()
+        self.assertEqual(self.approved_vote(goal, needed=20), "approve")
+        self.assertIn("(shadow_not_enough)", self.said[-1])
+        self.assertEqual(self.approved_vote(goal, approve=lambda *a, **k: False), "approve")
+        self.assertIn("(approve_refused)", self.said[-1])
+        self.assertIn("(approve_refused)", self.posts[-1])
+
+
 if __name__ == "__main__":
     unittest.main()
