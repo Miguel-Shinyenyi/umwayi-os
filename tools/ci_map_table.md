@@ -223,6 +223,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_merge_main.py` | `.kiro`, `docs`, `docs-parts`, `tools`, `ui` |
 | `tests/test_merge_main_files.py` | `tools` |
 | `tests/test_modal_deploy_video_vp.py` | `docs` |
+| `tests/test_muse_route.py` | `*` |
 | `tests/test_muse_try_02.py` | `umwayi.json` |
 | `tests/test_muse_try_03.py` | `umwayi.json` |
 | `tests/test_muse_try_04.py` | `umwayi.json` |

@@ -3489,6 +3489,12 @@ The entry `Own could not start rows (G-0130)` says that the close step closes no
 
 Also, `umwayi/muse.py` still holds the reason word `hook_file_missing` and the function `check_hook_file`. I found no caller of the function in `umwayi/`, so the reason table of the route design no longer lists the word.
 
+### 450. The kept no credits words drop only a whole echo of the prompt
+
+`muse.no_credits_words` removes a text of 8 characters or more from a start or input event when the failing event repeats that text in full. A failure that quotes only a part of the prompt, or changes it on the way, keeps that part in `.umwayi/muse-no-credits-words`. How Muse Code words such a failure was not seen for real.
+
+Only the first capture is kept. If the first match is a false one (a failure that uses a phrase such as "usage limit" for another reason), it holds the file until a person removes it.
+
 ## Projects that run by themselves
 
 ### 428. Stale goals are ordered by their id as text
