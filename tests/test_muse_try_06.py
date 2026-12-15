@@ -2580,6 +2580,129 @@ class Q0554Step3Tests(loop_all.AllCase):
         self.assertEqual(len(said), 1, self.out + self.err)
 
 
+class Q0554RepairOwnerWaitTests(loop_all.AllCase):
+    """Repair of step 3 (2026-12-15): a plan the panel sent to the owner no longer counts as the kept plan and no
+    longer stops the planning, so the lane keeps filling up to the ready count while the owner is asked. A plan that
+    still waits for the panel still holds the lane; queued tasks behind an owner stop count nothing; at most
+    MAX_OWNER_PLANS owner-waiting plans may exist; only rows of the current module are planned; with a pull request
+    open the keep still makes its one plan and the fill still stops."""
+
+    def run_plans(self, goal, passes, scripts, lane=None):
+        c = self.ctx(scripts)
+        with contextlib.ExitStack() as stack:
+            for p in self.patches():
+                stack.enter_context(p)
+            if lane is not None:
+                stack.enter_context(mock.patch.dict(os.environ, {goalloop.LANE_ENV: lane}))
+            return goalloop.run_loop(c, goal, 1, passes, self.nap)
+
+    def add_row(self, title, rec=""):
+        return taskqueue.add(self.root, "task", title, rec, self.when)
+
+    def send_to_owner(self, goal, result="owner", why="gate_asks"):
+        logbook.append(self.root, panel.vote_entry(self.when, f"the plan of goal {goal}",
+                                                   panel.Roles("guide", ("j1", "j2")), None, None, 1,
+                                                   f"{result} ({why})"))
+
+    def shadow_module(self):
+        (self.root / "main-goal.md").write_text("## Current module\n\nShadow mode\n", encoding="utf-8")
+
+    def plan_scripts(self, n):
+        return [{"steps": [cs.plan_line(1)], "spend": 5} for _ in range(n)]
+
+    def test_owner_sent_plan_does_not_stop_planning_while_every_goal_halts(self):
+        goal = self.g_ready(2)
+        self.move(goal, "T-01", "stopped", "owner")
+        waiting = self.g_start(1)
+        self.send_to_owner(waiting)
+        self.shadow_module()
+        for i in range(6):
+            self.add_row(f"Shadow: piece of work number {i}", "in deploy/driver.py")
+        self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(3), lane="plan"), 0, self.err)
+        new = [g for g in gs.list_goals(self.root) if g not in (goal, waiting)]
+        self.assertEqual(len(new), 3)
+        self.assertIn(waiting, goalloop._owner_waiting_goals(self.ctx()))
+
+    def test_a_vote_entry_of_the_older_form_is_read_as_sent_to_the_owner(self):
+        # the real case of 2026-12-15: the plan of G-0241 was sent to the owner before step 12 added the reason
+        # word, so its entry ends "result owner" with nothing after it
+        waiting = self.g_start(1)
+        logbook.append(self.root, panel.vote_entry(self.when, f"the plan of goal {waiting}",
+                                                   panel.Roles("guide", ("j1", "j2")), None, None, 2, "owner"))
+        self.assertIn(waiting, goalloop._owner_waiting_goals(self.ctx()))
+        self.assertFalse(goalloop._plan_waits(self.ctx()))
+
+    def test_a_refused_plan_vote_is_not_read_as_sent_to_the_owner(self):
+        waiting = self.g_start(1)
+        logbook.append(self.root, panel.vote_entry(self.when, f"the plan of goal {waiting}",
+                                                   panel.Roles("guide", ("j1", "j2")), None, None, 1, "ownership"))
+        self.assertNotIn(waiting, goalloop._owner_waiting_goals(self.ctx()))
+
+    def test_panel_waiting_plan_still_holds_the_lane(self):
+        goal = self.g_ready(1)
+        waiting = self.g_start(1)  # the panel judged nothing yet, so the plan still waits for the panel
+        self.shadow_module()
+        self.add_row("Shadow: a piece of work", "in deploy/driver.py")
+        self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(1), lane="plan"), 0, self.err)
+        self.assertEqual([g for g in gs.list_goals(self.root) if g not in (goal, waiting)], [])
+        self.assertNotIn(waiting, goalloop._owner_waiting_goals(self.ctx()))
+        self.assertIn("Loop: plan lane: 0 plans wait for the owner", self.text())
+        self.assertIn("nothing was planned.", self.text())
+
+    def test_queued_tasks_that_may_start_count_and_tasks_behind_the_owner_do_not(self):
+        goal = self.g_ready(3)
+        self.move(goal, "T-03", "needs owner", "ask")
+        other = self.g_ready(2)
+        self.move(other, "T-01", "stopped", "owner")
+        c = self.ctx()
+        self.assertEqual(goalloop._queued_count(c), 2)
+        self.assertEqual(goalloop._runnable_goal_count(c), 0)
+        for i in range(4):
+            self.add_row(f"Small piece of work number {i}", "in deploy/driver.py")
+        self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(3), lane="plan"), 0, self.err)
+        self.assertEqual(sorted(gs.list_goals(self.root)), sorted([goal, other]))
+
+    def test_at_five_owner_waiting_plans_nothing_is_planned_and_the_line_says_so(self):
+        goal = self.g_ready(1)
+        sent = [self.g_start(1) for _ in range(5)]
+        for s in sent:
+            self.send_to_owner(s)
+        self.add_row("Shadow: a piece of work", "in deploy/driver.py")
+        self.assertEqual(self.run_plans(goalloop.ALL, 2, [], lane="plan"), 0, self.err)
+        self.assertEqual(len(gs.list_goals(self.root)), 6)
+        first = sorted(sent)[0]
+        self.assertIn(f"5 plans wait for the owner (at most {goalloop.MAX_OWNER_PLANS} may wait)", self.text())
+        self.assertIn(f"umwayi goal show {first}", self.text())
+
+    def test_only_rows_of_the_module_are_planned_while_the_owner_is_asked(self):
+        goal = self.g_ready(1)
+        self.to_review(goal, "T-01")
+        self.publishing = False
+        waiting = self.g_start(1)
+        self.send_to_owner(waiting)
+        self.shadow_module()
+        for i in range(3):
+            self.add_row(f"Shadow: piece of work number {i}", "in deploy/driver.py")
+        skipped = self.add_row("Budget: another piece of work", "in umwayi/goalloop.py").id
+        self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(3), lane="plan"), 0, self.err)
+        new = [g for g in gs.list_goals(self.root) if g not in (goal, waiting)]
+        self.assertEqual(len(new), 3)
+        texts = [gs.read_goal(self.root, g)["text"] for g in new]
+        self.assertTrue(all(skipped not in t for t in texts), texts)
+        self.assertIn(skipped, [r.id for r in taskqueue.open_tasks(self.root)])
+
+    def test_with_a_pull_request_open_the_keep_makes_one_plan_and_the_fill_stops(self):
+        goal = self.g_ready(1)
+        waiting = self.g_start(1)
+        self.send_to_owner(waiting)
+        for i in range(3):
+            self.add_row(f"Small piece of work number {i}", "in deploy/driver.py")
+        self.open_prs = [7]
+        self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(3), lane="plan"), 0, self.err)
+        new = [g for g in gs.list_goals(self.root) if g not in (goal, waiting)]
+        self.assertEqual(len(new), 1)
+
+
 from tests.goal import runsupport as rs13
 
 
