@@ -31,6 +31,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-15 | 433 | The driver tries a failed pull request read once more on a later slice and never a third time | python3 -m unittest tests.test_deploy_storyclip |
 | 2026-12-15 | 432 | Count each fail open start of the repair first gate in the trouble log | python3 -m unittest tests.test_loop_repair_first |
 | 2026-12-15 | 431 | New tests show a pull request head that moves inside the veto window is not merged on the old vote. | python3 -B -m unittest tests.test_q0272_veto_head, 5 tests, OK |
+| 2026-12-15 | see the pull request | the merge-ready design now says a skipped result check is not green | |
 | 2026-12-15 | see the pull request | test that a check entry with both status and state has one defined verdict (Q-0277) | tests/test_q0277_status_state.py, 7 tests passed |
 | 2026-12-15 | see the pull request | regression test that green previews with a missing required check are never green (Q-0277) | tests/test_q0277_missing_required.py, 6 tests passed |
 | 2026-12-14 | 430 | the merge fix try resolves generated files and limit numbers by code and gives the builder only what is left, a try whose run came back with no builder is tried once more, and a clean leftover worktree of the same task is made again for a fix try | `tests/test_muse_try_04.py` (23). |
