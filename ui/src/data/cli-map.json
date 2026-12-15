@@ -200,8 +200,8 @@
       "path": [
         "amend"
       ],
-      "help": "amendments (muse try 6, step 1): propose a rule or guard change with evidence, vote, veto, apply or repeal it",
-      "line": "amendments (muse try 6, step 1): propose a rule or guard change with evidence, vote, veto, apply or repeal it",
+      "help": "amendments (muse try 6, step 1): propose a rule or guard change with evidence, veto, apply or repeal it (the vote is panel work: python3 -m deploy.amendvote)",
+      "line": "amendments (muse try 6, step 1): propose a rule or guard change with evidence, veto, apply or repeal it (the vote is panel work: python3 -m deploy.amendvote)",
       "children": [
         {
           "name": "propose",
@@ -211,16 +211,6 @@
           ],
           "help": "file a proposal: one rule id of rules.yaml or one guard name, the exact old text and the exact new text (refused below the evidence threshold)",
           "line": "file a proposal: one rule id of rules.yaml or one guard name, the exact old text and the exact new text (refused below the evidence threshold)",
-          "children": []
-        },
-        {
-          "name": "vote",
-          "path": [
-            "amend",
-            "vote"
-          ],
-          "help": "ask the panel's judges for their vote on an open proposal, as for a plan",
-          "line": "ask the panel's judges for their vote on an open proposal, as for a plan",
           "children": []
         },
         {

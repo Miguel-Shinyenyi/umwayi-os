@@ -1119,26 +1119,6 @@ def start_goal_fix(root, goal: str, task: str, head: str, *, when: str, env=None
     return "failed"
 
 
-def record_merged_all(root, goal: str, tasks, number: int, commit: str, out) -> int:
-    """Record every combined task of the goal merged in one pass, with the one
-    number: the merge step's own move, per task. A task left out of the
-    combine is not touched. Returns how many were recorded."""
-    from deploy import panelstep
-
-    done = 0
-    for task in tasks:
-        try:
-            if panelstep.record_merged(str(root), goal, task, commit, out):
-                done += 1
-            else:
-                out(f"Panel: pull request #{number} is merged on GitHub, but goal {goal} task {task} could not be "
-                    "recorded as merged. It waits for the owner.")
-        except Exception:  # noqa: BLE001  closed: one unrecordable task holds back no other
-            out(f"Panel: pull request #{number} is merged on GitHub, but goal {goal} task {task} could not be "
-                "recorded as merged. It waits for the owner.")
-    return done
-
-
 def loop_goal_pulls(root, pulls):
     """Split the loop's pull requests into goal pull requests and task pull
     requests: {(goal, None): number} for a combined goal whose tasks share one

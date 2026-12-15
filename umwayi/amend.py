@@ -15,10 +15,10 @@ id in the logbook and the task event logs, the distinct tasks, and how many of t
 at the fix cap. For a guard: the events of the cause words its registry entry maps. A proposal is open for a
 vote only at or above the threshold (MIN_HARMS harms on MIN_TASKS tasks within WINDOW_DAYS days).
 
-The vote uses the panel code that exists (`umwayi.panel` for parsing and deciding, `deploy.shadow` for the
-judges and the prompt helpers, `deploy.panelstep` for telling the owner): every judge must accept. One
-reject ends it. After an accept the amendment waits AMEND_VETO_S seconds; the owner gets one notice with the
-veto line, and a file STOP-AMEND in the root stops all amendments.
+The vote uses the panel code that exists (`umwayi.panel` for parsing and deciding, `deploy.amendvote`
+for drawing the judges and asking them, which passes the owner's notice sender in): every judge must
+accept. One reject ends it. After an accept the amendment waits AMEND_VETO_S seconds; the owner gets one
+notice with the veto line, and a file STOP-AMEND in the root stops all amendments.
 
 Whether an accepted amendment is applied is decided by the owner's `autonomy.yaml` (read only; absent or
 off means shadow): in shadow the record says accepted and the owner gets the exact apply line. A rule
@@ -514,11 +514,12 @@ def decide_vote(verdicts: list) -> tuple:
 
 
 def record_vote(root, aid: str, judges: list, verdict_texts: list, nonce: str, today: str | None = None,
-                now: float | None = None) -> dict:
+                now: float | None = None, send=None) -> dict:
     """Record the judges' vote on an open proposal. Uses panel.parse_verdict and panel.decide; no second panel.
 
     One reject ends it: the proposal is refused and the reject's line is recorded. On every accept the
-    proposal is accepted, the veto wait starts, and the owner gets one notice with the veto line."""
+    proposal is accepted, the veto wait starts, and the owner gets one notice with the veto line through
+    `send(key, kind, text)` (the caller in deploy/ passes the owner's notice sender; None sends nothing)."""
     root = Path(root)
     today = today or _today()
     if stopped(root):
@@ -555,58 +556,23 @@ def record_vote(root, aid: str, judges: list, verdict_texts: list, nonce: str, t
     _logbook(root, f"Amendment {aid} was accepted by the panel and waits for the owner's veto.",
              f"Veto before the wait ends with: umwayi amend veto {aid}",
              "Nothing was changed by this entry.", today)
-    tell_owner(root, aid)
+    tell_owner(root, aid, send=send)
     return record
 
 
-def tell_owner(root, aid: str) -> bool:
-    """One notice to the owner through the notice path that exists, with the line to paste to veto."""
-    from deploy import notify
+def tell_owner(root, aid: str, send=None) -> bool:
+    """One notice to the owner with the line to paste to veto, through `send(key, kind, text)`.
+
+    The caller in deploy/ passes the owner's notice sender; None sends nothing and returns False.
+    A send that fails returns False and never raises."""
+    if send is None:
+        return False
     record = _load(root, aid)
     text = f"Amendment {aid} waits for your veto. Veto with: umwayi amend veto {aid}"
     try:
-        return bool(notify.send(notify.Message(f"amend:{aid}:veto", "owner", text)))
+        return bool(send(f"amend:{aid}:veto", "owner", text))
     except Exception:
         return False
-
-
-def start_vote(root, aid: str, author: str, names: list, run=None, seed: str | None = None,
-               today: str | None = None, now: float | None = None, out=print) -> dict:
-    """Ask the panel's judges for their vote, as the panel judges a plan. `run` asks one judge for its text.
-
-    The judges are drawn by `deploy.shadow.judges_for` (never the author), each gets the fixed judge lines,
-    and their answers are parsed with `panel.parse_verdict`. This writes nothing but the vote itself."""
-    from deploy import shadow
-    import secrets as _secrets
-    root = Path(root)
-    if stopped(root):
-        raise AmendError(f"refused: {VETO_FILE} stops all amendments. Nothing was changed.")
-    record = _load(root, aid)
-    if record["status"] != OPEN:
-        raise AmendError(f"refused: amendment {aid} is not open for a vote ({record['status']}). Nothing was changed.")
-    try:
-        roles = shadow.judges_for(author, names, seed or _secrets.token_hex(16), f"amend {aid}", root=root)
-    except panel.PanelError as e:
-        raise AmendError(f"refused: the panel cannot judge ({e}). Nothing was changed.") from e
-    judges = [(roles.judges[0], _platform_of(root, names, roles.judges[0])),
-              (roles.judges[1], _platform_of(root, names, roles.judges[1]))]
-    ask = run or shadow._agent_run
-    nonce = _secrets.token_hex(8)
-    texts = [ask(str(root), name, _judge_prompt(record, nonce)) for name, _p in judges]
-    return record_vote(root, aid, judges, texts, nonce, today=today, now=now)
-
-
-def _platform_of(root, names, judge: str) -> str:
-    from deploy import shadow
-    try:
-        plats = shadow.platforms_of(root, names)
-    except Exception:
-        plats = []
-    table = dict(zip(list(names), list(plats)))
-    platform = table.get(judge)
-    if platform not in panel.PANEL_PLATFORMS:
-        raise AmendError("refused: every judge is of a panel platform. Nothing was changed.")
-    return platform
 
 
 # --------------------------------------------------------------------------------------------- veto

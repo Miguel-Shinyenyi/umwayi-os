@@ -68,7 +68,7 @@ PROJECT = pj.Project("toy", "hackathon", "https://github.com/someone/toy", "umwa
                      "0 */6 * * *", True, "MIT")
 def _row(pr):
     return {"pr": pr, "class": "plan", "id": f"pr:{pr}"}
-from deploy import driver, panelstep, rootstate, shadow
+from deploy import amendvote, driver, panelstep, rootstate, shadow
 from tests.test_panel import NAMES, SEED, fake_platforms, line
 
 
@@ -343,8 +343,8 @@ class AmendStep1Tests(unittest.TestCase):
                 mock.patch("deploy.shadow.platforms_of",
                            side_effect=[["opencode", "claude-code", "muse"],
                                         ["opencode", "claude-code", "muse"]]):
-            voted = amend.start_vote(self.root, record["id"], "author", ["author", "judge-a", "judge-b"], run=run,
-                                     seed="1" * 16, today=TODAY, now=1000.0)
+            voted = amendvote.start_vote(self.root, record["id"], "author", ["author", "judge-a", "judge-b"],
+                                         run=run, seed="1" * 16, today=TODAY, now=1000.0)
         self.assertEqual(voted["status"], "accepted")
         self.assertTrue(jf.called)
         self.assertEqual([n for n, _p in seen], ["judge-a", "judge-b"])
@@ -3573,24 +3573,36 @@ class ScanRunTests(ScanBase):
 
     def test_the_driver_scans_at_most_once_a_day_and_only_when_idle(self):
         home = self.root / "home"
-        with mock.patch.object(_scan, "idle_now", return_value=True):
-            self.assertTrue(_scan.maybe_scan(self.root, home, self.TODAY, out=lambda line: None))
-            self.assertTrue((home / "scan-day.json").is_file())
-            self.assertFalse(_scan.maybe_scan(self.root, home, self.TODAY, out=lambda line: None))
-            self.assertTrue(_scan.maybe_scan(self.root, home, "2026-12-16", out=lambda line: None))
-        with mock.patch.object(_scan, "idle_now", return_value=False):
-            self.assertFalse(_scan.maybe_scan(self.root, self.root / "home2", "2026-12-17",
-                                             out=lambda line: None))
-        with mock.patch.object(_scan, "idle_now", return_value=None):
-            self.assertFalse(_scan.maybe_scan(self.root, self.root / "home3", "2026-12-18",
-                                             out=lambda line: None))
+        idle, busy, unknown = (lambda root: True), (lambda root: False), (lambda root: None)
+        self.assertTrue(_scan.maybe_scan(self.root, home, self.TODAY, out=lambda line: None, is_idle=idle))
+        self.assertTrue((home / "scan-day.json").is_file())
+        self.assertFalse(_scan.maybe_scan(self.root, home, self.TODAY, out=lambda line: None, is_idle=idle))
+        self.assertTrue(_scan.maybe_scan(self.root, home, "2026-12-16", out=lambda line: None, is_idle=idle))
+        self.assertFalse(_scan.maybe_scan(self.root, self.root / "home2", "2026-12-17",
+                                          out=lambda line: None, is_idle=busy))
+        self.assertFalse(_scan.maybe_scan(self.root, self.root / "home3", "2026-12-18",
+                                          out=lambda line: None, is_idle=unknown))
+
+    def test_the_idle_pass_reads_the_drivers_own_state(self):
+        from deploy import rootstate as _rootstate
+
+        state = _rootstate.RootState(False, 0, (), {}, (), {})
+        self.assertTrue(_scan.idle_now(self.root, read_state=lambda: state))
+        running = _rootstate.RootState(False, 0, (), {("G-0001", "T-01"): "running"}, (), {})
+        self.assertFalse(_scan.idle_now(self.root, read_state=lambda: running))
+        waiting = _rootstate.RootState(False, 0, (), {}, (), {(("G-0001", "T-01")): 7})
+        self.assertFalse(_scan.idle_now(self.root, read_state=lambda: waiting))
+        self.assertIsNone(_scan.idle_now(self.root, read_state=lambda: None))
+        self.assertIsNone(_scan.idle_now(self.root))
 
     def test_the_driver_hook_calls_the_scan(self):
         from deploy import driver as _driver
         got = {}
 
-        def fake(root, home, today, out):
+        def fake(root, home, today, out, is_idle=None):
             got.update(root=root, home=home, today=today)
+            self.assertTrue(callable(is_idle))
+            self.assertTrue(is_idle(root))
             return True
 
         with mock.patch.object(_scan, "maybe_scan", side_effect=fake):

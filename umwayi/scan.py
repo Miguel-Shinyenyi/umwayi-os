@@ -200,13 +200,15 @@ def _skip_rel(rel: str) -> bool:
 
 
 def _generated_paths(root) -> set:
-    """The generated files of tools/generated_files.json, relative. Unreadable: none (and said so)."""
+    """The generated files of tools/generated_files.json, relative, read as plain data. Unreadable: none."""
     try:
-        from tools import generated_files
-        entries = generated_files.load().get("files", [])
-        return {e["path"] for e in entries if isinstance(e, dict) and isinstance(e.get("path"), str)}
-    except Exception:  # noqa: BLE001  a list that cannot be read skips nothing
+        data = json.loads(Path(root, "tools", "generated_files.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return set()
+    files = data.get("files") if isinstance(data, dict) else None
+    if not isinstance(files, list):
+        return set()
+    return {e["path"] for e in files if isinstance(e, dict) and isinstance(e.get("path"), str)}
 
 
 class Budget:
@@ -534,18 +536,52 @@ def find_unset_switches(root: Path, budget: Budget) -> list:
     return out
 
 
-def find_unsharded_tests(root: Path, budget: Budget) -> list:
-    """Rule (e): a test file that is in no CI shard, with the tools the repository already has
-    (`tools/ci_shards.py`). Each finding holds the file."""
+def _shard_listed(root: Path) -> set | None:
+    """The test files the shard assignment names, read as plain data. None when it cannot be read."""
     try:
-        from tools import ci_shards
-        assign = ci_shards.load_assignments(root / "tools" / "ci_shards.json")
-        have = set(ci_shards.find_test_files(root))
-        listed = set(assign.get("files", {}))
-    except Exception:  # noqa: BLE001  an unreadable assignment gives no findings, and says so
+        data = json.loads(Path(root, "tools", "ci_shards.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("files"), dict):
+        return None
+    return set(data["files"])
+
+
+def _discover_test_files(root: Path) -> set:
+    """Every test file discovery can reach: tests/**/test*.py below packages (folders with an
+    `__init__.py`). Read only; a missing tests folder gives none."""
+    try:
+        base = Path(root, "tests")
+        if not base.is_dir() or base.is_symlink():
+            return set()
+        out = set()
+        for p in sorted(base.rglob("test*.py")):
+            try:
+                rel = p.relative_to(root).as_posix()
+            except ValueError:
+                continue
+            parts = Path(rel).parts
+            packaged = True
+            for i in range(1, len(parts)):
+                if not Path(Path(root), *parts[:i], "__init__.py").is_file():
+                    packaged = False
+                    break
+            if packaged:
+                out.add(rel)
+        return out
+    except OSError:
+        return set()
+
+
+def find_unsharded_tests(root: Path, budget: Budget) -> list:
+    """Rule (e): a test file that is in no CI shard, read as plain data from the assignment file
+    (`tools/ci_shards.json`). Each finding holds the file."""
+    listed = _shard_listed(root)
+    if listed is None:  # an unreadable assignment gives no findings, and says so
         if "the shard assignment cannot be read" not in budget.missed:
             budget.missed.append("the shard assignment cannot be read")
         return []
+    have = _discover_test_files(root)
     out = []
     for rel in sorted(have - listed):
         if not budget.take_file(f"shard check {rel}"):
@@ -1232,16 +1268,17 @@ def keep(root, key: str, why: str, by: str, today: str | None = None) -> dict:
 # --------------------------------------------------------------------------------------------- the schedule
 
 
-def idle_now(root) -> bool | None:
+def idle_now(root, read_state=None) -> bool | None:
     """True in an idle pass (no task running, no pull request waiting on it), False otherwise, None when the
-    state cannot be read (then the scan waits for a later pass). Read only."""
+    state cannot be read (then the scan waits for a later pass). Read only.
+
+    `read_state()` is a zero-argument callable returning the project state (tasks and pulls, as
+    `deploy.rootstate.read` gives): the driver passes it in, since the core never reaches deploy/."""
     try:
-        from deploy import rootstate
-        from datetime import date as _d
-        state = rootstate.read(Path(root), _d.today().isoformat())
+        state = read_state() if read_state is not None else None
     except Exception:  # noqa: BLE001
         return None
-    if state.tasks is None:
+    if state is None or getattr(state, "tasks", None) is None:
         return None
     if any(s == "running" for s in state.tasks.values()):
         return False
@@ -1250,9 +1287,12 @@ def idle_now(root) -> bool | None:
     return True
 
 
-def maybe_scan(root, home, today: str, out=print) -> bool:
+def maybe_scan(root, home, today: str, out=print, is_idle=None) -> bool:
     """Run one scan at most once per day and project, in an idle pass. Returns True when a scan ran. Never
-    raises: a scan that cannot run waits for a later pass and never stops the slice."""
+    raises: a scan that cannot run waits for a later pass and never stops the slice.
+
+    `is_idle(root)` decides the idle pass (the driver passes the reading of its own state); None means the
+    state cannot be read from here, so the scan waits for a later pass."""
     try:
         home = Path(home)
         stamp = home / "scan-day.json"
@@ -1262,7 +1302,8 @@ def maybe_scan(root, home, today: str, out=print) -> bool:
                 return False
         except (OSError, ValueError):
             pass
-        if idle_now(root) is not True:
+        idle = is_idle(root) if is_idle is not None else idle_now(root)
+        if idle is not True:
             return False
         report = run(root, today=today, out=out)
         try:

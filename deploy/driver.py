@@ -795,7 +795,10 @@ class Driver:
         the scan starts no helper and spends no UU. Never raises, never stops the slice."""
         try:
             from umwayi import scan as _scan
-            return bool(_scan.maybe_scan(self.root, self.home, self.today(), self.out))
+            day = self.today()
+            return bool(_scan.maybe_scan(self.root, self.home, day, self.out,
+                                         is_idle=lambda root: _scan.idle_now(
+                                             root, read_state=lambda: rootstate.read(root, day))))
         except Exception:  # noqa: BLE001  a scan that cannot start waits for a later pass
             return False
 

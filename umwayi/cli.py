@@ -281,7 +281,7 @@ def build_parser() -> argparse.ArgumentParser:
     pt.add_argument("--date", type=_date_arg, help="date YYYY-MM-DD (default: today, from the system clock)")
 
     an = sub.add_parser("amend", help="amendments (muse try 6, step 1): propose a rule or guard change with evidence, "
-                                     "vote, veto, apply or repeal it")
+                                     "veto, apply or repeal it (the vote is panel work: python3 -m deploy.amendvote)")
     ansub = an.add_subparsers(dest="amend_command", parser_class=_Parser)
     ap = ansub.add_parser("propose", help="file a proposal: one rule id of rules.yaml or one guard name, the exact "
                                          "old text and the exact new text (refused below the evidence threshold)")
@@ -291,12 +291,6 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--new", required=True, help="the exact new text")
     ap.add_argument("--by", required=True, help="who proposes it: an agent name or owner")
     ap.add_argument("--date", type=_date_arg, help="date YYYY-MM-DD (default: today, from the system clock)")
-    av = ansub.add_parser("vote", help="ask the panel's judges for their vote on an open proposal, as for a plan")
-    av.add_argument("id", help="the amendment id, for example A-0001")
-    av.add_argument("--author", required=True, help="the agent that is not to judge")
-    av.add_argument("--panel", nargs="+", required=True, help="the agent names the judges are drawn from")
-    av.add_argument("--seed", help="hex seed for the draw (default: random)")
-    av.add_argument("--date", type=_date_arg, help="date YYYY-MM-DD (default: today, from the system clock)")
     ansub.add_parser("list", help="list every proposal with its target and status (changes nothing)")
     ash = ansub.add_parser("show", help="print the whole record of one proposal (changes nothing)")
     ash.add_argument("id", help="the amendment id, for example A-0001")
@@ -753,8 +747,9 @@ def _owner_only(out, cmd: str) -> bool:
 
 
 def _cmd_amend(args, out) -> int:
-    """Muse try 6, step 1: `umwayi amend propose|vote|list|show|veto|apply|repeal`. Refusals exit 2 with one fixed
-    sentence; veto, apply and repeal need the owner's terminal."""
+    """Muse try 6, step 1: `umwayi amend propose|list|show|veto|apply|repeal`. Refusals exit 2 with one fixed
+    sentence; veto, apply and repeal need the owner's terminal. The vote is panel work and lives under
+    deploy/ (`python3 -m deploy.amendvote`), since the core never reaches deploy/."""
     from umwayi import amend as _amend
     try:
         root = Path(args.root)
@@ -768,15 +763,6 @@ def _cmd_amend(args, out) -> int:
                 out.write(line + "\n")
             if r["status"] == _amend.REFUSED:
                 out.write(f"Reason: {r['refuse_reason']}. Nothing was changed.\n")
-            return 0
-        if cmd == "vote":
-            r = _amend.start_vote(root, args.id, args.author, list(args.panel), seed=args.seed,
-                                  today=args.date or _today())
-            out.write(f"Amendment {r['id']}: {r['status']}.\n")
-            if r["status"] == _amend.ACCEPTED:
-                out.write(f"It waits for the owner's veto. Veto with: umwayi amend veto {r['id']}\n")
-            else:
-                out.write(f"Reason: {r.get('refuse_reason')}. Nothing was changed.\n")
             return 0
         if cmd == "list":
             for aid, kind, target, status in _amend.list_all(root):
