@@ -944,6 +944,47 @@ class Q0463Tests(unittest.TestCase):
                              for line in text.splitlines()))
 
 
+
+
+
+
+
+
+YES_MERGE_DOCS = """rules:
+  - id: goal_merge-docs
+    title: the panel may
+    text: Allowed.
+    verdict: yes
+    matchers:
+      type: goal_merge
+      class: docs
+"""
+
+PENDING_CHECKS = [
+    {"workflowName": "tests", "name": "result", "status": "COMPLETED", "conclusion": "SUCCESS"},
+    {"workflowName": "tests", "name": "test (3.11, shard 1/2)", "status": "IN_PROGRESS"},
+]
+
+FAILED_CHECKS = [
+    {"workflowName": "tests", "name": "result", "status": "COMPLETED", "conclusion": "FAILURE"},
+    {"workflowName": "tests", "name": "test (3.11, shard 1/2)", "status": "COMPLETED", "conclusion": "FAILURE"},
+]
+
+RED_STATUS_CHECKS = [
+    {"workflowName": "tests", "name": "result", "status": "COMPLETED", "conclusion": "SUCCESS"},
+    {"workflowName": "tests", "name": "test (3.11, shard 1/2)", "status": "COMPLETED", "conclusion": "SUCCESS"},
+    {"context": "preview", "state": "FAILURE"},
+]
+
+RATE_LIMITED_PREVIEW = {"context": "Vercel", "state": "FAILURE",
+                        "targetUrl": "https://vercel.com/abc?upgradeToPro=build-rate-limit"}
+
+DRAFT_CHECKS = [
+    {"workflowName": "tests", "name": "result", "status": "COMPLETED", "conclusion": "SKIPPED"},
+    {"workflowName": "tests", "name": "plan", "status": "COMPLETED", "conclusion": "SKIPPED"},
+]
+
+
 class Q0478MergeCase(unittest.TestCase):
     """The merge step while the checks still run: the harness for the Q-0478 merge tests."""
 
