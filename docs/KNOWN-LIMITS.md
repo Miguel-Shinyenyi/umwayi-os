@@ -3224,3 +3224,10 @@ This try fixed three faults seen live on 2026-12-14, and `tests/test_muse_try_04
 - Q-0544, G-0194 T-02: a failed task whose clean worktree was still there got no fix try (`worktree_leftover`). When the leftover is the registered worktree of the same task on its branch with no uncommitted change, the try removes it and makes it again, as for a missing worktree. Anything else is refused as before.
 
 Not covered: a merge fix try whose code resolution leaves a generated file the regenerate commands cannot rebuild still ends as a check failure, and the branch stays at its head. The loop retries a builder-less head only once.
+
+## Story video
+
+### 444. A read that failed before this change stays passed over
+
+- A work folder left behind by the older code for a failed read carries no `read-failed` marker, so the driver treats it as final and never tries it again.
+- Only fresh failed reads, marked from this change on, get the one more try.
