@@ -22,6 +22,8 @@ from tests import test_deploy_maingoal as mg_t
 from tests import test_panelstep as ps_t
 
 from tests.goal import cmdsupport as cs
+from tests.goal import cmdsupport as cs
+from tests.goal.cmdsupport import CmdCase
 from tests.goal import runsupport as rs
 from tests.goal import test_goal_loop_all as loop_all
 from tests.goal import test_goal_loop_repair as repair
@@ -1055,6 +1057,246 @@ class Step10NamingTests(cs.CmdCase):
         self.assertEqual(goalloop._queued_waits(ctx, {goal}, set(), set()),
                          [f"goal {goal} task T-01 is queued (answered) and waits: "
                           "its fix try on its own branch comes first."])
+
+
+class Step5PlacesTests(unittest.TestCase):
+    """Muse try 5, step 5 (2026-12-14): before it plans, the planner is told the files in the tree that define the
+    names in the goal text (`planfiles.places`, built from `planfiles.index`, capped)."""
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for rel, text in (("deploy/shadow.py", "MAX_DIFF_CHARS = 9\ndef judge_prompt(number, nonce):\n    return ''\n"),
+                          ("umwayi/panel.py", "CODES = ('ok',)\n"),
+                          ("docs/design.md", "# design\n")):
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+    def test_the_planner_is_told_the_file_that_defines_the_named_thing(self):
+        from umwayi import planfiles as pf
+
+        self.assertEqual(pf.places(self.root, "Render the judge prompt in small safe steps."),
+                         ["The name judge_prompt from the owner's text is defined in: deploy/shadow.py."])
+
+    def test_a_common_name_and_an_unknown_name_give_no_line(self):
+        from umwayi import planfiles as pf
+
+        self.assertEqual(pf.places(self.root, "Do the numbered piece of work now."), [])
+        self.assertEqual(pf.places(self.root / "missing", "Render the judge prompt now."), [])
+        self.assertEqual(pf.places(self.root, None), [])
+
+    def test_at_most_six_names_reach_the_planner(self):
+        from umwayi import planfiles as pf
+
+        many = {f"name_number{i}": {"x.py"} for i in range(20)}
+        text = " ".join(f"Fix name number{i} now." for i in range(20))
+        self.assertLessEqual(len(pf.places(self.root, text, names=many)), pf.MAX_FOUND)
+
+
+class Step5FaultsTests(unittest.TestCase):
+    """A plan that names a file that is not there goes back to the planner once: `planfiles.faults` names the listed
+    file to change that is not in the tree and nothing marks as new, and the name the task defines nowhere it lists."""
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for rel, text in (("deploy/shadow.py", "def judge_prompt(number, nonce):\n    return ''\n"),
+                          ("umwayi/panel.py", "CODES = ('ok',)\n"),
+                          ("docs/design.md", "# design\n")):
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+    def task(self, files, text="Render the judge prompt in small safe steps.", context=()):
+        return ("T-01", text, files, context)
+
+    def test_a_listed_python_file_that_is_not_there_is_marked_as_new(self):
+        from umwayi import planfiles as pf
+
+        self.assertTrue(pf.marked_new("umwayi/fresh.py"))
+        self.assertFalse(pf.marked_new("docs/fresh.md"))
+        self.assertFalse(pf.marked_new("tests/test_fresh.py"))
+        self.assertFalse(pf.marked_new("bad path.py"))
+
+    def test_a_missing_python_file_is_no_fault_and_a_missing_doc_is(self):
+        from umwayi import planfiles as pf
+
+        self.assertEqual(pf.unmarked_missing(self.root, ["umwayi/fresh.py"]), [])
+        self.assertEqual(pf.unmarked_missing(self.root, ["umwayi/panel.py", "docs/design.md"]), [])
+        self.assertEqual(pf.unmarked_missing(self.root, ["docs/missing.md"]), ["docs/missing.md"])
+        self.assertEqual(pf.unmarked_missing(self.root, ["tests/test_new.py"]), ["tests/test_new.py"])
+        self.assertEqual(pf.unmarked_missing(self.root, ["umwayi/", "bad path.py", 7, None]), [])
+
+    def test_missing_files_are_capped(self):
+        from umwayi import planfiles as pf
+
+        missing = [f"docs/m{i}.md" for i in range(10)]
+        self.assertEqual(len(pf.unmarked_missing(self.root, missing)), pf.FAULT_MAX_FILES)
+
+    def test_faults_names_the_missing_file_and_the_file_the_task_does_not_list(self):
+        from umwayi import planfiles as pf
+
+        found = pf.faults(self.root, [self.task(["docs/missing.md", "umwayi/panel.py"])])
+        self.assertEqual(found, {"T-01": [
+            "T-01 lists docs/missing.md to change, but it is not in the tree and nothing marks it as new: "
+            "correct the path to a file that is there.",
+            "The task's words match the name judge_prompt, which is defined in deploy/shadow.py: a file the task "
+            "T-01 does not list. List the file the change needs."]})
+
+    def test_no_fault_for_a_plan_that_names_what_it_lists(self):
+        from umwayi import planfiles as pf
+
+        tasks = [self.task(["deploy/shadow.py"], context=["umwayi/panel.py"])]
+        self.assertEqual(pf.faults(self.root, tasks), {})
+        self.assertEqual(pf.faults(self.root, [("bad id\n", "text", ["docs/missing.md"], ())]), {})
+
+    def test_facts_still_says_nothing_about_the_unmarked_files(self):
+        from umwayi import planfiles as pf
+
+        self.assertEqual(pf.facts(self.root, [self.task(["docs/missing.md"], text="Add one thing.")]), {})
+
+
+class Step5PromptTests(unittest.TestCase):
+    """The planner's prompt carries the places, and the replan block carries the faults, both capped and printable."""
+
+    def test_places_come_after_sizes_and_before_the_owner_text(self):
+        self.assertIn("The name judge_prompt from the owner's text is defined in: deploy/shadow.py.",
+                      gr.planning_prompt("Render the judge prompt.", "n" * 16, sizes=["- a.py: 1 KB"],
+                                         places=["The name judge_prompt from the owner's text is defined in: "
+                                                 "deploy/shadow.py."]))
+        text = gr.planning_prompt("Make the thing.", "n" * 16, sizes=["- a.py: 1 KB"],
+                                  places=["The name x is defined in: y.py."])
+        self.assertLess(text.index("- a.py: 1 KB"), text.index("The name x is defined in: y.py."))
+        self.assertLess(text.index("The name x is defined in: y.py."), text.index("-----BEGIN OWNER TEXT-----"))
+        self.assertNotIn("from the owner's text is defined in", gr.planning_prompt("Make the thing.", "n" * 16))
+
+    def test_plan_places_reads_the_tree_and_is_empty_when_it_cannot(self):
+        import tempfile
+        from pathlib import Path
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "deploy").mkdir(parents=True)
+        (root / "deploy" / "shadow.py").write_text("def judge_prompt(number, nonce):\n    return ''\n",
+                                                  encoding="utf-8")
+        self.assertEqual(gr.plan_places(str(root), "Render the judge prompt now."),
+                         ["The name judge_prompt from the owner's text is defined in: deploy/shadow.py."])
+        self.assertEqual(gr.plan_places(str(root / "missing"), "Render the judge prompt now."), [])
+
+    def test_plan_fault_lines_is_empty_without_faults_and_capped_with_many(self):
+        from types import SimpleNamespace
+
+        import tempfile
+        from pathlib import Path
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "docs").mkdir()
+        (root / "umwayi").mkdir()
+        (root / "umwayi" / "holder.py").write_text(
+            "".join(f"def name_number{i}():\n    return {i}\n" for i in range(20)), encoding="utf-8")
+        (root / "umwayi" / "notes.md").write_text("notes\n", encoding="utf-8")
+        clean = SimpleNamespace(id="T-01", goal="Add one thing.", checks=("Check one thing.",),
+                                files=("umwayi/notes.md",), context=("umwayi/notes.md",))
+        self.assertEqual(gr.plan_fault_lines(str(root), [clean]), [])
+        tasks = [SimpleNamespace(id=f"T-{i:02d}", goal=f"Fix name number{i} now.",
+                                 checks=("Check number 1 of the piece can be answered pass or fail.",),
+                                 files=(f"docs/g{i}.md",), context=()) for i in range(20)]
+        block = gr.plan_fault_lines(str(root), tasks)
+        self.assertTrue(block and block[0].startswith("The plan names a file"))
+        self.assertLessEqual(len("\n".join(block)), gr.FAULT_BLOCK_MAX)
+        self.assertIn("T-00 lists docs/g0.md", "\n".join(block))
+        for line in block:
+            self.assertTrue(line.isprintable())
+
+
+class Step5ReplanTests(CmdCase):
+    """End to end through `goal start`: a plan with a fault goes back to the planner once; the second plan stands."""
+
+    def plan_script(self, files, context=("umwayi/notes.md",)):
+        return {"steps": [{"result": "UMWAYI-PLAN",
+                            "body": {"tasks": [{"goal": "Do the numbered piece of work number 1 now.",
+                                               "context": list(context),
+                                               "checks": ["Check number 1 of the piece can be answered pass or fail."],
+                                               "size": 40, "files": list(files)}]}}], "spend": 5}
+
+    def faulty(self):
+        return self.plan_script(["docs/missing.md", "umwayi/notes.md"])
+
+    def good(self):
+        return self.plan_script(["umwayi/notes.md"])
+
+    def start(self, scripts, goal="Build the thing the owner asked for, in small safe steps."):
+        seen, real = [], gr.planning_prompt
+
+        def spy(*a, **k):
+            seen.append(real(*a, **k))
+            return seen[-1]
+
+        with mock.patch.object(gr, "planning_prompt", spy):
+            code = self.call("start", goal, "claude-guide", 20, scripts=scripts)
+        self.assertEqual(code, 0, self.err)
+        return seen
+
+    def recorded_files(self):
+        import json
+
+        plan = json.loads((gs.goal_dir(self.root, "G-0001") / "plan.json").read_text(encoding="utf-8"))
+        return [t["files"] for t in plan["tasks"]]
+
+    def test_a_faulty_plan_goes_back_to_the_planner_once(self):
+        seen = self.start([self.faulty(), self.good()])
+        self.assertEqual(self.children.started(), 2)
+        self.assertNotIn("not in the tree", seen[0])
+        self.assertIn("T-01 lists docs/missing.md to change, but it is not in the tree and nothing marks it as new",
+                      seen[1])
+        self.assertEqual(self.recorded_files(), [["umwayi/notes.md"]])
+
+    def test_a_second_plan_with_the_same_fault_is_recorded(self):
+        seen = self.start([self.faulty(), self.faulty()])
+        self.assertEqual(self.children.started(), 2)
+        self.assertIn("not in the tree", seen[1])
+        self.assertEqual(self.recorded_files(), [["docs/missing.md", "umwayi/notes.md"]])
+
+    def test_a_clean_plan_runs_the_planner_once(self):
+        seen = self.start([self.good()])
+        self.assertEqual(self.children.started(), 1)
+        self.assertNotIn("not in the tree", seen[0])
+        self.assertEqual(self.recorded_files(), [["umwayi/notes.md"]])
+
+    def test_a_plan_that_misses_the_file_that_holds_the_work_is_corrected(self):
+        from tests.goal import runsupport as rs2
+
+        holder = self.root / "umwayi" / "holder.py"
+        holder.write_text("def judge_prompt(number, nonce):\n    return ''\n", encoding="utf-8")
+        rs2.git(self.root, "add", "umwayi/holder.py")
+        rs2.git(self.root, "commit", "-q", "-m", "holder")
+        wrong = {"steps": [{"result": "UMWAYI-PLAN",
+                             "body": {"tasks": [{"goal": "Render the judge prompt well.",
+                                                "context": ["umwayi/notes.md"],
+                                                "checks": ["The judge prompt renders every open goal."],
+                                                "size": 40, "files": ["umwayi/notes.md"]}]}}], "spend": 5}
+        right = {"steps": [{"result": "UMWAYI-PLAN",
+                             "body": {"tasks": [{"goal": "Render the judge prompt well.",
+                                                "context": ["umwayi/notes.md"],
+                                                "checks": ["The judge prompt renders every open goal."],
+                                                "size": 40,
+                                                "files": ["umwayi/holder.py", "umwayi/notes.md"]}]}}], "spend": 5}
+        seen = self.start([wrong, right])
+        self.assertEqual(self.children.started(), 2)
+        self.assertIn("defined in umwayi/holder.py: a file the task T-01 does not list", seen[1])
+        self.assertEqual(self.recorded_files(), [["umwayi/holder.py", "umwayi/notes.md"]])
 
 
 if __name__ == "__main__":

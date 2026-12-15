@@ -21,6 +21,7 @@ MAX_NAMES = 40  # names shown for one listed file
 MAX_FOUND = 6  # names shown as defined elsewhere, for one task
 MIN_NAME = 8  # shorter names match too much by chance (`state_of`, `one_line` were kept out only partly by this)
 MAX_HOMES = 2  # a name defined in more files than this is a common one, not a place
+FAULT_MAX_FILES = 6  # missing files named for one task; past it the rest are left out
 SKIP_DIRS = ("tests", "test", "node_modules", "dist", "build")
 _DEF = re.compile(r"^[ \t]*(?:async[ \t]+def|def|class)[ \t]+([A-Za-z_][A-Za-z0-9_]*)|^([A-Z][A-Z0-9_]{3,})[ \t]*(?::[^=\n]*)?=", re.M)
 _WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*")
@@ -85,6 +86,67 @@ def elsewhere(task_text: str, listed, names: dict) -> list:
         if homes and len(name) >= MIN_NAME and len(homes) <= MAX_HOMES and not (homes & listed):
             found.append((name, sorted(homes)))
     return found[:MAX_FOUND]
+
+
+def places(root, text, names=None) -> list:
+    """Fixed lines for the planner's prompt: the names in the goal text that the tree defines, and the files that
+    define them. `names` is `index(root)` when left out. At most MAX_FOUND names, each in at most MAX_HOMES files,
+    so the same tree gives the same short list. Reads only; a tree that cannot be read gives no lines."""
+    found = elsewhere(text if isinstance(text, str) else "", (), names if names is not None else index(root))
+    lines = []
+    for name, homes in found:
+        shown = ", ".join(h for h in homes if isinstance(h, str) and h.isprintable())
+        line = f"The name {name} from the owner's text is defined in: {shown}."
+        if shown and line.isprintable() and len(line) <= 300:
+            lines.append(line)
+    return lines
+
+
+def marked_new(path) -> bool:
+    """True when the facts mark a listed file as made: a Python file outside the tests, so `facts` says the task
+    makes it when it is not there. Anything else a task lists to change is either there or unmarked."""
+    return (isinstance(path, str) and bool(_PATH.fullmatch(path)) and path.endswith(".py")
+            and "/tests/" not in "/" + path)
+
+
+def unmarked_missing(root, files) -> list:
+    """The files entries of one task that are not in the tree and that the facts do not mark as made: entries the
+    facts stay silent about (not a Python file outside the tests) that cannot be read. At most FAULT_MAX_FILES."""
+    out = []
+    for f in files or ():
+        if not (isinstance(f, str) and _PATH.fullmatch(f)) or f.endswith("/"):
+            continue  # refused by the plan check, or a folder entry it leaves alone
+        if marked_new(f) or _read(root, f) is not None:
+            continue  # the facts mark it as made, or it is there
+        out.append(f)
+        if len(out) >= FAULT_MAX_FILES:
+            break
+    return out
+
+
+def faults(root, tasks, names=None) -> dict:
+    """For each task `(id, text, files, context)`: the fixed fault lines that send the plan back to the planner once,
+    or nothing. A line for each listed file to change that is not in the tree and nothing marks as new, and the
+    `elsewhere` line of each name of the task that is defined only in a file the task lists nowhere. Reads only."""
+    names = index(root) if names is None else names
+    out = {}
+    for task_id, text, files, context in tasks:
+        if not (isinstance(task_id, str) and task_id.isprintable() and len(task_id) <= 16):
+            continue
+        lines = []
+        for f in unmarked_missing(root, files):
+            lines.append(f"{task_id} lists {f} to change, but it is not in the tree and nothing marks it as new: "
+                         "correct the path to a file that is there.")
+        text = text if isinstance(text, str) else ""
+        for name, homes in elsewhere(text, list(files or ()) + list(context or ()), names):
+            shown = ", ".join(h for h in homes if isinstance(h, str) and h.isprintable())
+            line = (f"The task's words match the name {name}, which is defined in {shown}: a file the task "
+                    f"{task_id} does not list. List the file the change needs.")
+            if shown and line.isprintable() and len(line) <= 300:
+                lines.append(line)
+        if lines:
+            out[task_id] = lines
+    return out
 
 
 def facts(root, tasks, names=None) -> dict:

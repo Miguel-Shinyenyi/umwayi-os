@@ -25,6 +25,15 @@ Step 2 (2026-12-14): what the next fix try is told about the earlier tries
 - A log that cannot be read tells the try nothing. The builder prompt is then the same as before this step.
 - No real helper ran to prove the block. Fake agents stood in for the builder, the tester and the check.
 
+Step 5 (2026-12-14): what a plan that names a file that is not there does not cover
+
+- The planner is told the files the tree defines for the names in the goal text, before it plans. The list is built from `planfiles.index`, so it names defining files only, at most six names of two files each, and nothing when the tree cannot be read.
+- A missing listed Python file is never a fault. The facts mark every such file as made, so a typo in a `.py` path still sails through to the judges, as before.
+- A task that adds a new test or doc file pays one replan. A missing file the facts stay silent about sends the plan back even when the file is genuinely new; the second plan goes on to the judges.
+- The replan runs the guide a second time in the same planning run, with its own budget step. A plan that is refused by a check is not replanned, and over budget the second run can itself be refused as budget.
+- The elsewhere fault reuses the judges' line. A task whose words match a short or common name is left out, as for the judges, and a second plan with the same fault goes on with the facts, as today.
+- No real helper ran to prove the replan. Fake guides stood in for both runs.
+
 Follow-up (2026-12-14): the older slow helper repair test runs past the new limit
 
 - `CiRepairTests.test_a_slow_helper_is_cut_off_counts_no_try_and_leaves_no_process` moves its fake clock past `REPAIR_BUILDER_S` through the constant and still proves the same three things: the try is cut off, it counts no try, and no process is left.
