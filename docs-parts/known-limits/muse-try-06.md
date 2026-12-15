@@ -81,3 +81,16 @@ Step 8 (Q-0477, 2026-12-15): the one try is per pair of head and tip of `origin/
 - The in-memory held set still stops repeats in one run. A pass that already tried the pair says the old line again; only a fetch that shows a new tip drops the held key for a retry.
 - No real helper ran for the pair rules. Every new record-level check uses made-up tips and hand-written records; the loop-level checks run the real merge tool and fix try with fake helpers against a local bare origin.
 - The CI fix-try gate is unchanged. `goalci` still blocks a fix try after any main merge of the head; the merge queue behavior belongs to step 9.
+
+section: Goal loop
+title: What showing open goals to judges and checking scope rejects does not cover
+number: 448
+
+Step 10 (Q-0511, 2026-12-15): both judge prompts list the root's open goals with the files of their tasks, capped; a reject with the code `scope` counts only when its line names a file of the diff that the task's plan does not list, else it is recorded as `unclear` and the judge is asked once more.
+
+- The block reads live goal state at vote time. A file renamed or removed after planning still lists, and a file the builder already made but the plan never listed still does not; the judges see the plan's words, not the tree.
+- A last part shared by two paths counts for either. When an out-of-plan file and an in-plan file share a name, a line naming that name alone counts as scope; that errs toward hearing the scope claim.
+- Kept votes keep their codes. A vote kept before this step with a nameless scope reject is not reprocessed; the rule bites only on fresh votes.
+- An unreadable plan skips the check. When the task's files cannot be read the verdicts stand as before, so a broken record never costs a judge run.
+- One re-ask per judge, then `unclear` stands. A second nameless scope reject is not asked a third time; the fix try gets `unclear` instead of `scope`.
+- No real helper ran. Every new check uses made-up verdict texts, a fake judge run, and a patched goal state.

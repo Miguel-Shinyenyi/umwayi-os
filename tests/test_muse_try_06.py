@@ -1595,6 +1595,156 @@ class Q0469Tests(unittest.TestCase):
                               votes_file=self.votes, seed="a" * 16)
         self.assertEqual(got, (panelstep.REFUSED, panelstep.NUMBER_TAKEN))
 
+class Q0511Tests(unittest.TestCase):
+    """Step 10 only (Q-0511, 2026-12-15): the judges see the open goals of the root with the files of their tasks,
+    as fixed lines and data, capped; and a reject with the code `scope` counts only when its line names a file of
+    the diff that the task's plan does not list, else it is recorded as `unclear` and the judge is asked once more."""
+
+    def verdict(self, nonce, verdict, codes, text):
+        return f"{panel.TAG} {nonce} " + json.dumps({"verdict": verdict, "codes": codes, "line": text})
+
+    def scripted(self, answers):
+        """A fake judge run from per-agent answer scripts; each answer takes the prompt's nonce."""
+        calls = []
+
+        def run(root, agent, prompt):
+            calls.append((agent, prompt))
+            nonce = prompt.rsplit("Nonce: ", 1)[1].split("\n")[0].strip()
+            return answers[agent].pop(0)(nonce)
+
+        return run, calls
+
+    def accept(self, text="Fine."):
+        return lambda nonce: self.verdict(nonce, "accept", ["ok"], text)
+
+    def reject(self, codes, text):
+        return lambda nonce: self.verdict(nonce, "reject", codes, text)
+
+    def goals(self, goals, tasks=("T-01",), state="queued", files=("umwayi/piece1.py",),
+              texts=None, stopped=()):
+        """A patch of the goal state with the named open goals; stopped goals are skipped by the block."""
+        texts = texts or {}
+        read_goal = lambda root, goal: {"text": texts.get(goal, "Build the thing."),  # noqa: E731
+                                        "stopped": goal in stopped}
+        read_task = lambda root, goal, task: {"state": state,  # noqa: E731
+                                              "packet": {"files": list(files)}}
+        return (mock.patch("umwayi.goalstate.list_goals", return_value=list(goals)),
+                mock.patch("umwayi.goalstate.read_goal", side_effect=read_goal),
+                mock.patch("umwayi.goalstate.list_tasks", return_value=list(tasks)),
+                mock.patch("umwayi.goalstate.read_task", side_effect=read_task))
+
+    def patched(self, *patches):
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    # -- the open goals block ---------------------------------------------------
+
+    def test_the_block_lists_open_goals_with_their_files(self):
+        self.patched(*self.goals(["G-0001", "G-0002"]))
+        block = shadow.open_goals_block("/nope")
+        self.assertIn("Goal G-0001", block)
+        self.assertIn("Goal G-0002", block)
+        self.assertIn("umwayi/piece1.py", block)
+
+    def test_stopped_goals_and_merged_tasks_are_not_listed(self):
+        self.patched(*self.goals(["G-0001", "G-0002"], stopped=["G-0002"]))
+        self.assertNotIn("G-0002", shadow.open_goals_block("/nope"))
+        self.patched(mock.patch("umwayi.goalstate.read_task",
+                                return_value={"state": "merged", "packet": {"files": ["umwayi/x.py"]}}))
+        self.assertEqual(shadow.open_goals_block("/nope"), "")
+
+    def test_an_unreadable_root_lists_nothing(self):
+        self.patched(mock.patch("umwayi.goalstate.list_goals", side_effect=OSError("gone")))
+        self.assertEqual(shadow.open_goals_block("/nope"), "")
+
+    def test_the_block_is_capped(self):
+        names = [f"G-{i:04d}" for i in range(1, 14)]
+        self.patched(*self.goals(names))
+        block = shadow.open_goals_block("/nope")
+        self.assertEqual(sum(1 for ln in block.splitlines() if ln.startswith("Goal ")), shadow.OPEN_GOALS_MAX)
+        self.assertIn("(capped)", block)
+
+    def test_the_judge_prompt_lists_the_goals_and_names_the_scope_rule(self):
+        prompt = shadow.judge_prompt(7, "1" * 16, diff="diff --git x",
+                                     goals="Goal G-0001: Build the thing.; files: umwayi/piece1.py")
+        self.assertIn("Goal G-0001", prompt)
+        self.assertIn("umwayi/piece1.py", prompt)
+        self.assertIn("must name a file of the change", prompt)
+        plain = shadow.judge_prompt(7, "1" * 16, diff="diff --git x")
+        self.assertNotIn("Goal G-0001", plain)
+
+    # -- the scope rule ----------------------------------------------------------
+
+    def test_scope_names_file(self):
+        self.assertTrue(shadow.scope_names_file("touches umwayi/evil.py which is out of scope",
+                                                ["umwayi/evil.py"], ["umwayi/piece1.py"]))
+        self.assertTrue(shadow.scope_names_file("evil.py is out of scope", ["umwayi/evil.py"], []))
+        self.assertFalse(shadow.scope_names_file("touches umwayi/evil.py badly",
+                                                 ["umwayi/evil.py"], ["umwayi/evil.py"]))
+        self.assertFalse(shadow.scope_names_file("too broad", ["umwayi/evil.py"], []))
+        self.assertFalse(shadow.scope_names_file(None, ["umwayi/evil.py"], []))
+
+    def test_a_scope_reject_that_names_a_file_stands_and_asks_no_more(self):
+        roles = panel.Roles("b", ("j1", "j2"))
+        run, calls = self.scripted({"j1": [self.reject(["scope"], "umwayi/evil.py is outside the plan")],
+                                    "j2": [self.reject(["tests_fail"], "no test for umwayi/evil.py")]})
+        first, second, round_n = shadow.vote("/nope", 7, roles, run, diff="d",
+                                             diff_paths=["umwayi/evil.py"], plan_files=["umwayi/piece1.py"])
+        self.assertEqual((round_n, first.codes), (1, ("scope",)))
+        self.assertEqual(len(calls), 2)
+
+    def test_a_scope_reject_that_names_nothing_is_asked_again(self):
+        roles = panel.Roles("b", ("j1", "j2"))
+        run, calls = self.scripted({"j1": [self.reject(["scope"], "too broad"),
+                                            self.accept("fine on a second look")],
+                                    "j2": [self.reject(["tests_fail"], "no test")]})
+        first, second, round_n = shadow.vote("/nope", 7, roles, run, diff="d",
+                                             diff_paths=["umwayi/evil.py"], plan_files=["umwayi/piece1.py"])
+        self.assertEqual(first.verdict, "accept")
+        self.assertEqual(len(calls), 3)
+        self.assertIn("named no file", calls[2][1])
+
+    def test_a_second_nameless_scope_reject_is_recorded_as_unclear(self):
+        roles = panel.Roles("b", ("j1", "j2"))
+        run, calls = self.scripted({"j1": [self.reject(["scope"], "too broad"),
+                                            self.reject(["scope"], "still too broad")],
+                                    "j2": [self.reject(["tests_fail"], "no test")]})
+        first, second, round_n = shadow.vote("/nope", 7, roles, run, diff="d",
+                                             diff_paths=["umwayi/evil.py"], plan_files=["umwayi/piece1.py"])
+        self.assertEqual(first.codes, ("unclear",))
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(panel.decide(first, second, round_n), ("fix", ("tests_fail", "unclear")))
+
+    def test_without_paths_a_scope_reject_stands_as_before(self):
+        roles = panel.Roles("b", ("j1", "j2"))
+        run, calls = self.scripted({"j1": [self.reject(["scope"], "too broad")],
+                                    "j2": [self.reject(["scope"], "also broad")]})
+        first, second, round_n = shadow.vote("/nope", 7, roles, run, diff="d")
+        self.assertEqual((first.codes, len(calls)), (("scope",), 2))
+
+    # -- the plan and answer votes --------------------------------------------------
+
+    def test_vote_text_lists_the_open_goals(self):
+        self.patched(mock.patch.object(shadow, "open_goals_block",
+                                       return_value="Goal G-0001: Build.; files: umwayi/piece1.py"))
+        roles = panel.Roles("b", ("j1", "j2"))
+        run, calls = self.scripted({"j1": [self.accept()], "j2": [self.accept()]})
+        panelstep._vote_text("/nope", "subject", "question", roles, run, data="plan",
+                             changed=["umwayi/piece1.py"], planned=[])
+        self.assertIn("umwayi/piece1.py", calls[0][1])
+
+    def test_vote_text_asks_a_nameless_scope_reject_again(self):
+        self.patched(mock.patch.object(shadow, "open_goals_block", return_value=""))
+        roles = panel.Roles("b", ("j1", "j2"))
+        run, calls = self.scripted({"j1": [self.reject(["scope"], "too broad"),
+                                            self.reject(["scope"], "still too broad")],
+                                    "j2": [self.reject(["tests_fail"], "no test")]})
+        first, _second, _round = panelstep._vote_text("/nope", "subject", "question", roles, run, data="plan",
+                                                      changed=["umwayi/piece1.py"], planned=[])
+        self.assertEqual(first.codes, ("unclear",))
+        self.assertEqual(len(calls), 3)
+
 
 from umwayi import goalloop, goalpacket as gp, goalrun as gr, goalstate as gs
 
