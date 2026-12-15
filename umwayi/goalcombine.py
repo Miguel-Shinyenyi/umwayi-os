@@ -60,7 +60,7 @@ from __future__ import annotations
 import os
 import re
 
-from umwayi import budget, goalpush
+from umwayi import goalpush
 from umwayi import goalrun as gr
 from umwayi.errors import UmwayiError
 
@@ -426,23 +426,11 @@ def record_number(root, goal: str, tasks, number: int, *, when: str) -> bool:
 
 # -------------------------------------------------------------------------------- point 4: the combined-tip recheck
 
-# Step 19 (open mode) is not in this tree. When it lands, the combined-tip
-# tester and guide runs below are gated through budget.limited at the marked
-# call site in `recheck` (`OPEN_MODE_CALL_SITE`).
-OPEN_MODE_CALL_SITE = "budget.limited"
-
-
-def _open_mode(root) -> bool:
-    """The step 19 open-mode gate, as a probe. False while step 19 is not in
-    this tree (`budget` has no `limited`); the marked call site in `recheck`
-    gates the runs through it when it lands. Pure apart from the read."""
-    limited = getattr(budget, "limited", None)
-    if limited is None:
-        return False
-    try:
-        return bool(limited(root))
-    except Exception:  # noqa: BLE001  closed: an unreadable gate runs the recheck as today
-        return False
+# The tester and guide runs below keep no budget rule of their own: they run
+# through `_CombinedTester`, a `goalrun._Run`, so its step budget
+# (`open_pass_cap`, which reads the one switch `budget.limited`) caps them.
+# In open mode a combined-tip run is never refused for a counted budget and
+# starts with the per-run cap; with the mode absent the task budget rules hold.
 
 
 def task_checks(root, goal: str, task: str) -> tuple:
@@ -620,9 +608,6 @@ def recheck(root, goal: str, tasks, tip: str, *, when: str, env=None, run=None, 
     own tester start (`_CombinedTester.tester_run`); `run_guide(tasks, checks,
     verdicts, tip, branch, worktree)` defaults to the task's own guide check.
     No second tester runner is written: the defaults reuse them."""
-    # Step 19 (open mode) is not in this tree: when it lands, the tester and
-    # guide runs below are gated through budget.limited at this call site.
-    _open_mode(root)  # marked call site: False while step 19 is absent
     if env is None and (run_tester is None or run_guide is None):
         from umwayi import goal as gl
 

@@ -5091,12 +5091,70 @@ class Q0604RecheckTests(goalsupport.GoalCase):
         marked = [e for e in events if e.get("kind") == "guide_check" and e.get("data", {}).get("combined") is True]
         self.assertEqual(len(marked), 1)
 
-    def test_the_open_mode_call_site_is_marked_while_step_19_is_absent(self):
-        from umwayi import budget
+    def test_combined_tip_runs_pass_the_step_budget_with_the_open_pass_cap(self):
+        from umwayi import goal as gl
 
-        self.assertEqual(goalcombine.OPEN_MODE_CALL_SITE, "budget.limited")
-        self.assertFalse(hasattr(budget, "limited"))
-        self.assertFalse(goalcombine._open_mode(self.root))
+        for role in ("tester", "check"):
+            goal = self.combined_goal(2)
+            (Path(self.root) / "units.yaml").write_text(
+                "version: 1\nlimits:\n  per_run: 100\n  per_day: 500\n  mode: open\n", encoding="utf-8")
+            for task in ("T-01", "T-02"):
+                path = gs.goal_dir(self.root, goal) / f"{task}.json"
+                data = json.loads(path.read_text(encoding="utf-8"))
+                data["spent_uu"] = 30
+                path.write_text(json.dumps(data, sort_keys=True, indent=1) + "\n", encoding="utf-8")
+            said = []
+            env = gl.make_ctx(str(self.root)).env()
+            env.out = said.append
+            run = goalcombine._CombinedTester(env, goal, "T-01", "a" * 40, str(self.root))
+            cap, _before = run.step_budget(role, "claude-build", "claude-code")
+            self.assertEqual(cap, 100)  # the per-run cap, though the task budget is spent
+            self.assertTrue(any("task budget is spent" in line and "mode is open" in line
+                                for line in said), said)
+            self.assertTrue(any(e.source == "umwayi budget open" for e in self.entries()))
+
+    def test_combined_tip_runs_without_the_mode_keep_the_task_budget_rule(self):
+        from umwayi import goal as gl
+        from umwayi import goalrun as gr
+
+        goal = self.combined_goal(2)
+        for task in ("T-01", "T-02"):
+            path = gs.goal_dir(self.root, goal) / f"{task}.json"
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["spent_uu"] = 30
+            path.write_text(json.dumps(data, sort_keys=True, indent=1) + "\n", encoding="utf-8")
+        env = gl.make_ctx(str(self.root)).env()
+        run = goalcombine._CombinedTester(env, goal, "T-01", "a" * 40, str(self.root))
+        with self.assertRaises(gr._Done) as got:
+            run.step_budget("tester", "claude-build", "claude-code")
+        # The budget gate fired, so no helper starts. The in-review task cannot
+        # move to failed (the state table, as for every in-review task), so the
+        # existing `state` end holds and no open-mode line is written.
+        self.assertEqual((got.exception.outcome.exit, got.exception.outcome.word), (2, "state"))
+        self.assertFalse(any(e.source == "umwayi budget open" for e in self.entries()))
+
+    def test_the_guide_spend_of_the_combined_read_is_booked_to_the_last_task(self):
+        from unittest import mock
+
+        from umwayi import goal as gl
+        from umwayi import goalrun as gr
+
+        goal = self.combined_goal(2)
+        env = gl.make_ctx(str(self.root)).env()
+
+        def fake_check_ask(self, verdicts):
+            self.spent["check"] = 17
+            return ("accept", "ok", "checks", (1, 2))
+
+        per = {"T-01": (["Check number 1 of the piece can be answered pass or fail."], 1),
+               "T-02": (["Check number 2 of the piece can be answered pass or fail."], 1)}
+        with mock.patch.object(gr._Run, "check_ask", fake_check_ask):
+            verdict, uu, done = goalcombine._default_guide(
+                env, self.root, goal, ["T-01", "T-02"], per,
+                [(1, "pass", ""), (2, "pass", "")], "a" * 40, str(self.root), 2)
+        self.assertEqual((verdict, uu, done), ("accept", 17, None))
+        self.assertEqual(gs.read_task(self.root, goal, "T-01").get("spent_uu") or 0, 0)
+        self.assertEqual(gs.read_task(self.root, goal, "T-02").get("spent_uu") or 0, 17)
 
     def test_start_combined_fix_refuses_at_the_cap(self):
         goal = self.combined_goal(2)
@@ -5333,6 +5391,28 @@ class Q0604GoalVoteTests(goalsupport.GoalCase):
         self.assertEqual([kind for kind, *_rest in seen], ["fix", "push", "recheck"])
         self.assertEqual(seen[2][1], ("T-01", "T-02", "T-03"))
         self.assertEqual(seen[2][2], "f" * 40)
+
+    def test_the_deferred_fix_retry_runs_on_the_goal_branch_through_a_driver_pass(self):
+        tip = "e" * 40
+        goal = self.combined_goal(3)
+        self.record(goal, ["T-01", "T-02", "T-03"], 7)
+        writer = goallog.Writer(gs.events_path(self.root, goal, "T-01"), self.clock).open()
+        writer.append(goallog.PANEL_KIND,
+                      {"pr": 7, "head": tip, "codes": ["tests_missing"], "rejects": 2,
+                       "lines": [{"codes": ["tests_missing"], "line": "Change umwayi/piece1.py now."}]})
+        d = self.loop_driver()
+        (d.home / driver.FIX_WANTED).write_text(json.dumps(
+            {"7": {"goal": goal, "task": "T-03", "head": tip, "tries": 0, "goal_fix": "1"}}),
+            encoding="utf-8")
+        started = []
+
+        def goal_start(root, goal_, task, head, out, number=None):
+            started.append((goal_, task, head, number))
+            return "in review"
+
+        self.assertEqual(d.start_wanted_fix(head_of=lambda _root, _n: tip, goal_start=goal_start), 1)
+        self.assertEqual(started, [(goal, "T-01", tip, 7)])  # the owning task, read back from its reject
+        self.assertEqual(d.fix_wanted(), {})
 
     def test_merge_records_every_combined_task_and_leaves_a_left_out_task(self):
         goal = self.approved(3)
