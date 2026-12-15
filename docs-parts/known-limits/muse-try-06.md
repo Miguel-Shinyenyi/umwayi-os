@@ -121,3 +121,14 @@ Step 3 (Q-0554, 2026-12-15): when a pass ends with no task started and no pull r
 - Runnable means approved and not stopped, with a queued task, no task in needs owner, and the next queued task free and within budget. A failed or stopped sibling does not disqualify the goal: step 2 lets a later task start past it. The count is recomputed every pass from the records, never asserted by a helper.
 - Every plan still waits for the owner's approval. The loop never approves; the panel approves a plan only with `panel_approves` in the projects file, `panel_after` (default 20) matching shadow rows of the plan class, no never-listed file, and the owner's Yes to the `panel_approve` rule. So this step only helps when the owner approves; what would let the panel approve a plan is that switch, those rows, and that Yes.
 - No real helper ran. Every new check uses a fake guide (`plan_line`), a fake pull request list, and made task records; the budget refusals use the real budget readers with spent ledgers.
+
+What sending an oversize plan back once does not cover
+
+Step 13 (Q-0591, 2026-12-15): a plan refused because one task's context passes the 200 KB limit goes back to the planner once with the refused task's number, each context file with its size in KB, the total and the limit, and the instruction to split the task or name fewer files.
+
+- Only a size refusal sends the plan back this way. A context refusal for a missing, private or bad path still ends at once with no second run, as today.
+- The second run costs plan budget like any replan. Its cap is counted from the budget left after the first run; when the rest covers nothing, no second run starts and the refusal stands with one plain line.
+- A second plan that is still too large is refused with its own fresh counts; any other unusable second answer (unclear, no answer, another refusal, a helper error, a cut off, over budget) leaves the first refusal, task number and counts, as they were.
+- A valid second plan still passes the missing-file check. When it names a file that is not in the tree, the fault replan may run after it, each run budget checked, so one planning can spend at most two extra guide runs.
+- The owner never sees a path from this. The status, logbook and ask lines keep only the task number, the total and the limit, as today; only the guide's prompt names the files.
+- No real helper ran. Every new check uses a fake guide with made-up plan bodies and a fake plan worktree; the 251 KB file is made bytes committed to a temp root.

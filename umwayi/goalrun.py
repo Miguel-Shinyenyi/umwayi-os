@@ -945,6 +945,47 @@ def plan_fault_lines(worktree, packets):
     return out
 
 
+SIZE_BLOCK_MAX = 3000  # characters of the size replan block; past it the later context files are left out
+
+SIZE_REPLAN_HEAD = ("The context of task {task} is too large: {total} KB of context, limit {limit} KB. Split the "
+                    "task into smaller tasks, or name fewer files in its context, and keep every other task as "
+                    "it is.")
+
+
+def plan_size_lines(tasks, file_size, task, total_kb, limit_kb):
+    """The data block that sends an oversize plan back to the planner once: the refused task's number, its total
+    and the limit, each context file with its size in KB, and the instruction to split the task or name fewer
+    files. `tasks` are the raw task dicts of the refused answer; `file_size` sizes a regular file or None. Reads
+    only; [] when the task or its sizes cannot be read, and then the plan is refused as today."""
+    try:
+        entry = tasks[task - 1]
+        context = entry.get("context") if isinstance(entry, dict) else None
+        if not isinstance(context, list) or not context:
+            return []
+        head = SIZE_REPLAN_HEAD.format(task=task, total=total_kb, limit=limit_kb)
+        out = [head] if head.isprintable() else []
+        if not out:
+            return []
+        for name in context:
+            if not isinstance(name, str) or not name.isprintable():
+                continue
+            try:
+                size = file_size(name)
+            except ValueError:
+                continue
+            if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+                continue
+            line = f"- {name}: {(size + 1023) // 1024} KB"
+            if not line.isprintable():
+                continue
+            if len("\n".join(out)) + 1 + len(line) > SIZE_BLOCK_MAX:
+                break
+            out.append(line)
+        return out if len(out) > 1 else []
+    except (IndexError, KeyError, TypeError, ValueError, AttributeError):
+        return []
+
+
 def _planning_text(goal_text, nonce, more=""):
     return (
         "You are the guide. Split the goal below into 1 to 8 tasks. Each task: one sentence of goal, up to 12 files to "
@@ -4604,6 +4645,8 @@ class _PlanRun(_Run):
         self.guide_mark = logbook_mark(self.root)  # G-0095: the entries of the guide run start here
         res = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
         word = self.plan_word(res, nonce)
+        if word == "context" and getattr(self, "refused_size", None) is not None:
+            res, word = self.replan_for_size(res, nonce, argv, agent, platform, repo, feedback, sizes, places)
         if word is None:
             res, word = self.replan_for_faults(res, nonce, argv, agent, platform, repo, feedback, sizes, places)
         if word is not None:
@@ -4617,6 +4660,69 @@ class _PlanRun(_Run):
                 self.drop_plan_worktree()
             raise _Done(Outcome(2, "plan", "", word))
         return res
+
+    def replan_for_size(self, res, nonce, argv, agent, platform, repo, feedback, sizes, places):
+        """A plan refused because one task's context is over the size limit goes back to the planner once, with the
+        refused task's files and their sizes, the total and the limit as fixed lines, and the instruction to split
+        the task or name fewer files. A second plan that is still too large is refused as today with its own counts;
+        a second answer that is not usable leaves the first refusal as it was. The second run is not started when the
+        plan budget left does not cover it. The limit is never raised. Reads only; nothing is recorded."""
+        first_res, size = res, getattr(self, "refused_size", None)
+        lines = self.plan_size_lines_for(size, res, nonce)
+        if not lines:
+            return res, "context"  # unreadable: the plan is refused as today
+        cap, before = self.replan_cap(agent, platform, res.spent_uu, stands="the refusal stands")
+        if cap is None:
+            return first_res, "context"  # the budget left does not cover a second run: the refusal stands
+        self.say(f"The context of task {size['task']} is too large "
+                 f"({size['total_kb']} KB, limit {size['limit_kb']} KB). "
+                 "Asking the guide once more with what was read.")
+        argv = list(argv)
+        argv[argv.index("--cap-uu") + 1] = str(cap)
+        argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
+        prompt = planning_prompt(self.g["text"], nonce, repo, feedback + lines, sizes, places)
+        res = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
+        spent = int(first_res.spent_uu or 0) + int(res.spent_uu or 0)
+        word = self.plan_word(res, nonce)
+        if word is None:
+            try:
+                delattr(self, "refused_size")
+            except AttributeError:
+                pass
+            return dataclasses.replace(res, spent_uu=spent), None
+        if word == "context" and getattr(self, "refused_size", None) is not None:
+            self.say("The guide's second plan is still too large, so the plan is refused.")
+            return dataclasses.replace(res, spent_uu=spent), word
+        for name in ("refused_context", "refused_protected", "refused_ask"):
+            try:
+                delattr(self, name)
+            except AttributeError:
+                pass
+        self.refused_size = size
+        self.packets = None
+        self.say("The guide's second answer was not usable, so the refusal stands.")
+        return dataclasses.replace(first_res, spent_uu=spent), "context"
+
+    def plan_size_lines_for(self, size, res, nonce):
+        """The size replan block for the refused first answer, or [] when it cannot be read."""
+        if not isinstance(size, dict):
+            return []
+        try:
+            task, total_kb, limit_kb = size["task"], size["total_kb"], size["limit_kb"]
+            text = res.reader.tagged_text()
+        except (AttributeError, ValueError, KeyError, TypeError):
+            return []
+        try:
+            parsed = gp.parse_result_line(text, "UMWAYI-PLAN", nonce, gp.MAX_PLAN_BYTES)
+            if not parsed.ok:
+                return []
+            raw = json.loads(parsed.raw)
+            tasks = raw.get("tasks") if isinstance(raw, dict) else None
+        except (ValueError, AttributeError):
+            return []
+        if not isinstance(tasks, list):
+            return []
+        return plan_size_lines(tasks, self.file_size, task, total_kb, limit_kb)
 
     def replan_for_faults(self, res, nonce, argv, agent, platform, repo, feedback, sizes, places):
         """A valid plan with a hard fault goes back to the planner once: a task lists a file to change that is not
@@ -4659,10 +4765,10 @@ class _PlanRun(_Run):
             return dataclasses.replace(first_res, spent_uu=int(first_res.spent_uu or 0) + int(res.spent_uu or 0)), None
         return dataclasses.replace(res, spent_uu=int(first_res.spent_uu or 0) + int(res.spent_uu or 0)), None
 
-    def replan_cap(self, agent, platform, spent_uu):
+    def replan_cap(self, agent, platform, spent_uu, stands="the first valid plan stands"):
         """(cap, before) for the one replan run, or (None, None) when the plan budget left does not cover it. The cap
         is counted from what the first planning run spent, never from the whole plan budget twice. Like step 12, a
-        cap `agent run` would refuse starts no helper. Either way one plain line says the first valid plan stands."""
+        cap `agent run` would refuse starts no helper. Either way one plain line says what stands."""
         plan_left = int(self.g["plan_budget_uu"]) - int(spent_uu or 0)
         try:
             u = units.load(self.root, self.env.when())
@@ -4672,7 +4778,7 @@ class _PlanRun(_Run):
         day_left = goalbudget.day_left_uu(ledger, u, agent, platform, self.env.when()) if u is not None else 0
         cap = goalbudget.cap(plan_left, plan_left, u.limits["per_run"] if u is not None else 0, day_left)
         if cap < 1:
-            self.say("The plan budget left does not cover a second planning run, so the first valid plan stands.")
+            self.say(f"The plan budget left does not cover a second planning run, so {stands}.")
             return None, None
         reading = _cap_reading(u, platform, cap) if u is not None else None
         if reading is not None:

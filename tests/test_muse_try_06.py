@@ -2543,5 +2543,127 @@ class Q0554Step3Tests(loop_all.AllCase):
         self.assertEqual(len(said), 1, self.out + self.err)
 
 
+from tests.goal import runsupport as rs13
+
+
+from tests.goal.cmdsupport import CmdCase as CmdCase13
+
+
+class Q0591Step13Tests(CmdCase13):
+    """Step 13 only (Q-0591, 2026-12-15): a plan refused because one task's context is over the size limit goes
+    back to the planner once with the files, their sizes and the limit; a second plan that is still too large is
+    refused as today; a short plan budget or an unusable second answer leaves the first refusal as it was."""
+
+    BIG = "umwayi/big-context-file.md"
+    BIG_BYTES = 250 * 1024 + 1  # shown rounded up, as 251 KB
+
+    def body(self, context):
+        return {"tasks": [{"goal": "Do the numbered piece of work number 1 now.",
+                           "context": list(context),
+                           "checks": ["Check number 1 of the piece can be answered pass or fail."],
+                           "size": 40, "files": ["umwayi/notes.md"]}]}
+
+    def script(self, context):
+        return {"steps": [{"result": "UMWAYI-PLAN", "body": self.body(context)}], "spend": 5}
+
+    def commit_big(self):
+        (self.root / self.BIG).write_bytes(b"x" * self.BIG_BYTES)
+        rs13.git(self.root, "add", self.BIG)
+        rs13.git(self.root, "commit", "-q", "-m", "a big context file")
+
+    def start(self, scripts, plan=20):
+        seen, real = [], gr.planning_prompt
+
+        def spy(*a, **k):
+            seen.append(real(*a, **k))
+            return seen[-1]
+
+        with mock.patch.object(gr, "planning_prompt", spy):
+            code = self.call("start", "Build the thing the owner asked for, in small safe steps.",
+                             "claude-guide", plan, scripts=scripts)
+        return code, seen
+
+    def last_goal(self):
+        return gs.list_goals(self.root)[-1]
+
+    def recorded_contexts(self, goal):
+        plan = json.loads((gs.goal_dir(self.root, goal) / "plan.json").read_text(encoding="utf-8"))
+        return [t["context"] for t in plan["tasks"]]
+
+    def test_an_oversize_plan_goes_back_to_the_planner_once(self):
+        self.commit_big()
+        code, seen = self.start([self.script([self.BIG]), self.script(["umwayi/notes.md"])])
+        self.assertEqual(code, 0, self.err)
+        self.assertEqual(self.children.started(), 2)
+        self.assertNotIn("too large", seen[0])
+        self.assertIn("The context of task 1 is too large", seen[1])
+        self.assertIn(self.BIG, seen[1])
+        self.assertIn("251 KB", seen[1])
+        self.assertIn("limit 200 KB", seen[1])
+        self.assertIn("Split the task", seen[1])
+        self.assertIn("fewer files", seen[1])
+        self.assertEqual(self.recorded_contexts("G-0001"), [["umwayi/notes.md"]])
+        self.assertTrue(any("too large" in line for line in self.out), self.out)
+
+    def test_a_second_plan_that_is_still_too_large_is_refused_as_today(self):
+        self.commit_big()
+        code, seen = self.start([self.script([self.BIG]), self.script([self.BIG])])
+        self.assertEqual(code, 2, self.err)
+        self.assertEqual(self.children.started(), 2)
+        g = gs.read_goal(self.root, self.last_goal())
+        self.assertEqual(g["refused"], "context")
+        self.assertEqual(g[gs.REFUSED_SIZE_KEY], {"task": 1, "total_kb": 251, "limit_kb": 200})
+        self.assertTrue(any("still too large" in line for line in self.out), self.out)
+
+    def test_a_short_plan_budget_starts_no_second_run(self):
+        self.commit_big()
+        code, seen = self.start([self.script([self.BIG])], plan=5)
+        self.assertEqual(code, 2, self.err)
+        self.assertEqual(self.children.started(), 1)
+        self.assertNotIn("too large", seen[0])
+        g = gs.read_goal(self.root, self.last_goal())
+        self.assertEqual(g["refused"], "context")
+        self.assertEqual(g[gs.REFUSED_SIZE_KEY], {"task": 1, "total_kb": 251, "limit_kb": 200})
+        self.assertTrue(any("does not cover a second planning run" in line for line in self.out), self.out)
+        self.assertTrue(any("the refusal stands" in line for line in self.out), self.out)
+
+    def test_a_second_answer_that_is_not_usable_leaves_the_first_refusal(self):
+        self.commit_big()
+        unclear = {"steps": [{"result": "UMWAYI-PLAN", "nonce": "wrong", "body": self.body([self.BIG])}], "spend": 5}
+        code, seen = self.start([self.script([self.BIG]), unclear])
+        self.assertEqual(code, 2, self.err)
+        self.assertEqual(self.children.started(), 2)
+        g = gs.read_goal(self.root, self.last_goal())
+        self.assertEqual(g["refused"], "context")
+        self.assertEqual(g[gs.REFUSED_SIZE_KEY], {"task": 1, "total_kb": 251, "limit_kb": 200})
+        self.assertTrue(any("not usable" in line and "refusal stands" in line for line in self.out), self.out)
+
+    def test_a_context_entry_refusal_starts_no_second_run(self):
+        code, seen = self.start([self.script(["umwayi/missing.md"])])
+        self.assertEqual(code, 2, self.err)
+        self.assertEqual(self.children.started(), 1)
+        g = gs.read_goal(self.root, self.last_goal())
+        self.assertEqual(g["refused"], "context")
+        self.assertEqual(g[gs.REFUSED_CONTEXT_KEY], {"task": 1, "entry": 1, "why": "missing"})
+        self.assertNotIn(gs.REFUSED_SIZE_KEY, g)
+
+    def test_the_size_limit_is_not_raised(self):
+        self.assertEqual(gp.MAX_CONTEXT_BYTES, 200 * 1024)
+
+    def test_plan_size_lines_names_the_files_their_sizes_and_the_limit(self):
+        sizes = {self.BIG: self.BIG_BYTES, "umwayi/notes.md": 6}
+        lines = gr.plan_size_lines([{"context": [self.BIG, "umwayi/notes.md"]}], sizes.get, 1, 251, 200)
+        self.assertTrue(lines[0].startswith("The context of task 1 is too large"))
+        self.assertIn("Split the task", lines[0])
+        self.assertIn("fewer files", lines[0])
+        self.assertIn(f"- {self.BIG}: 251 KB", lines)
+        self.assertIn("- umwayi/notes.md: 1 KB", lines)
+
+    def test_plan_size_lines_is_empty_when_unreadable(self):
+        self.assertEqual(gr.plan_size_lines([{}], {}.get, 1, 251, 200), [])
+        self.assertEqual(gr.plan_size_lines([], {}.get, 1, 251, 200), [])
+        self.assertEqual(gr.plan_size_lines([{"context": ["x"]}], lambda p: None, 1, 251, 200), [])
+
+
 if __name__ == "__main__":
     unittest.main()
