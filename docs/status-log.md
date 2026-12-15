@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-15 | 445 | Muse Code try 6: a task the system gave up on steps aside, three ready plans for the current module, a green pull request is recorded merged, a silent judge is asked again, the panel merges only at main's tip, a periodic scan, Muse on Modal by its stored sign-in, one pull request per goal and an open budget mode, both off until the owner turns them on | python3 -m unittest tests.test_muse_try_06 |
 | 2026-12-15 | 443 | Refuse an OpenCode run before it starts when every model is used up today | python3 -m unittest tests.agents.test_opencode_models |
 | 2026-12-15 | 442 | the merge-ready design now says a skipped result check is not green | tests/test_skipped_required_check.py, new: its note tests fail without the design change |
 | 2026-12-15 | 441 | test that a check entry with both status and state has one defined verdict (Q-0277) | tests/test_q0277_status_state.py, 7 tests passed |
