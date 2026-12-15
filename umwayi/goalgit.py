@@ -12,9 +12,14 @@ Rules this module keeps (requirements W9.R8.1 and W9.R8.9 to W9.R8.16):
 * Three writes exist in `COMMANDS`: `worktree add -b`, `worktree add --detach` and `worktree remove`. Each appears
   once. A fourth, `worktree add PATH BRANCH` of an existing task branch (`make_fix`), is the one entry of
   `FIX_COMMANDS`. `PUBLISH_COMMANDS` holds two reads of `goal publish` and no write. Two more reads, the tip of
-  `origin/main` and the fork point of a task branch from `main`, are the two entries of `MAIN_COMMANDS`. No list
-  holds push, merge, rebase, pull, fetch, reset, clean, checkout, switch, branch, tag, stash, commit, prune, lock,
-  move, repair, --force or -f. There is no force flag anywhere, and no function here deletes a branch.
+  `origin/main` and the fork point of a task branch from `main`, are the two entries of `MAIN_COMMANDS`. The rename
+  of a refused task branch to a kept name (`rename_kept`: `kept_create`, then `kept_drop_old`) and the read that finds
+  the first free kept name are the entries of `KEPT_COMMANDS`. No list holds push, merge, rebase, pull, fetch, reset,
+  clean, checkout, switch, branch, tag, stash, commit, prune, lock, move, repair, --force or -f. There is no force
+  flag anywhere. The rename drops the old name only while it still points at the recorded tip, and only after the
+  kept name was made at that tip (the old value of zeros refuses a kept name that is already there); a drop that
+  fails removes the kept name again only while it still points at the same tip (`kept_undo`). Every commit stays
+  reachable from some ref at every step: a kept branch is never counted as a leftover, and never pushed.
 * A name or a path that enters a list matches a fixed pattern first. A path comes only from `worktree_path` and passes
   `check_path`. Nothing here reads a name from text.
 * Nothing here changes the owner's working copy: no list touches HEAD, the index or a file of the root, and the
@@ -51,7 +56,8 @@ _NAME = re.compile(r"g-[0-9]{4,}-(?:t-[0-9]{2}|plan)")
 _BRANCH = re.compile(r"umwayi/g-[0-9]{4,}-t-[0-9]{2}")
 _SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
-# What a refusal says. Fixed sentences: they never hold a path, a branch or text of an answer.
+# What a refusal says. Fixed sentences: they never hold a path or text of an answer, and never a branch, except
+# the branch-only leftover below, which names the one branch left. Every other leftover keeps the old words.
 SENTENCES = {
     "stale": "main is behind origin/main: update main, then answer",
     "leftover": "a worktree, branch or folder of this task is left over, or the worktree root is full: remove it "
@@ -73,9 +79,17 @@ class Refused(UmwayiError):
     what is left over, as (kind, text) pairs, for the queue row."""
 
     def __init__(self, reason: str, found=()):
-        super().__init__(SENTENCES[reason])
+        found = tuple(found)
+        if reason == "leftover" and len(found) == 1 and found[0][0] == "task-branch":
+            # Muse try 6, fix 2: only a branch is left, so the line names the branch and says what to do with a
+            # branch (`git branch -d`, which refuses a branch that holds unmerged work), not with a worktree. A
+            # worktree, a folder, or anything more keeps the old words above.
+            super().__init__(f"the branch {found[0][1]} of this task is left over: remove it with "
+                             f"git branch -d {found[0][1]}, then answer")
+        else:
+            super().__init__(SENTENCES[reason])
         self.reason = reason
-        self.found = tuple(found)
+        self.found = found
 
 
 class PathRefused(UsageError):
@@ -193,10 +207,28 @@ COMBINE_COMMANDS = {
                               "-m", "Combine {GOAL} {TASK}"), True),
     "goal_move": ("root", ("update-ref", "refs/heads/{GOALBRANCH}", "{TIP}", "{SHA}"), True),
 }
+# The rename of a refused task branch (muse try 6, fix 2, Q-0639, Q-0640, repair: Q-0642): on the start of a task
+# the owner answered yes whose branch sits at its recorded base while main does not hold that base (refused work),
+# the task's own branch is moved to the first free kept name `umwayi/kept/<goal>-<task>-<N>`, so the task builds again
+# from the start on a fresh branch from main. `kept_create` makes the kept name at the tip only when no ref of that
+# name exists (the old value of zeros, as `goal_create` passes it); `kept_drop_old` removes the old name only while
+# it still points at the same tip (as `goal_move` passes its old tip); `kept_undo` removes the kept name again only
+# while it still points at the same tip, when the drop fails. `kept_free` reads whether a kept name is taken, and
+# reads the kept tip back after the create. Every commit stays reachable from some ref at every step. A kept branch
+# is never counted as a leftover of a task (no check here matches the `umwayi/kept/` prefix), never pushed. Kept
+# apart from COMMANDS for the same reason as FIX_COMMANDS.
+KEPT_COMMANDS = {
+    "kept_free": ("root", ("rev-parse", "--verify", "--quiet", "refs/heads/{KEPT}"), False),
+    "kept_create": ("root", ("update-ref", "refs/heads/{KEPT}", "{TIP}",
+                             "0000000000000000000000000000000000000000"), True),
+    "kept_drop_old": ("root", ("update-ref", "-d", "refs/heads/{BRANCH}", "{TIP}"), True),
+    "kept_undo": ("root", ("update-ref", "-d", "refs/heads/{KEPT}", "{TIP}"), True),
+}
 _PREFIX = ("git", "-c","core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C")
 _GOALBRANCH = re.compile(r"umwayi/g-[0-9]{4,6}")
+_KEPT = re.compile(r"umwayi/kept/g-[0-9]{4,}-t-[0-9]{2}-[1-9][0-9]*")
 _PATTERNS = {"BRANCH": _BRANCH, "BASE": _SHA, "TIP": _SHA, "SHA": _SHA, "GOALBRANCH": _GOALBRANCH,
-             "GOAL": _GOAL, "TASK": _TASK}
+             "GOAL": _GOAL, "TASK": _TASK, "KEPT": _KEPT}
 
 
 def git_env(environ=None) -> dict:
@@ -219,7 +251,7 @@ def spawn_env(home: bool = False, environ=None) -> dict:
 
 def _command(name: str) -> tuple:
     """The entry of `COMMANDS`, `FIX_COMMANDS`, `PUBLISH_COMMANDS`, `MAIN_COMMANDS`, `STOPPED_COMMANDS`, `RESUME_COMMANDS`,
-    `FIX_TEST_COMMANDS` or `COMBINE_COMMANDS` for `name`. ValueError for any other name."""
+    `FIX_TEST_COMMANDS`, `COMBINE_COMMANDS` or `KEPT_COMMANDS` for `name`. ValueError for any other name."""
     if isinstance(name, str):
         if name in COMMANDS:
             return COMMANDS[name]
@@ -237,6 +269,8 @@ def _command(name: str) -> tuple:
             return FIX_TEST_COMMANDS[name]
         if name in COMBINE_COMMANDS:
             return COMBINE_COMMANDS[name]
+        if name in KEPT_COMMANDS:
+            return KEPT_COMMANDS[name]
     raise ValueError("unknown git command")
 
 
@@ -373,6 +407,74 @@ def worktree_name(goal: str, task: str | None = None) -> str:
 def task_branch(goal: str, task: str) -> str:
     _ids(goal, task)
     return gp.branch_name(goal, task)
+
+
+def kept_branch(goal: str, task: str, n: int) -> str:
+    """`umwayi/kept/g-0007-t-02-N`, the kept name of a task branch. Pure; only from ids that matched their patterns
+    and a kept number from 1. A kept branch is never a task branch: no check here matches the `umwayi/kept/` prefix."""
+    _ids(goal, task)
+    if not (isinstance(n, int) and not isinstance(n, bool) and n >= 1):
+        raise ValueError("bad kept number")
+    return f"umwayi/kept/{goal.lower()}-{task.lower()}-{n}"
+
+
+def first_free_kept(root, goal: str, task: str) -> str:
+    """The first free kept name of a task branch, N from 1. Reads only (`kept_free`); the rename below takes it."""
+    _ids(goal, task)
+    n = 1
+    while True:
+        name = kept_branch(goal, task, n)
+        if not run_git("kept_free", root, KEPT=name).ok:
+            return name
+        n += 1
+
+
+def rename_kept(root, branch: str, kept: str, tip: str) -> bool:
+    """Move the task branch `branch` at `tip` to the kept name `kept`, with plumbing only (`kept_create`, then
+    `kept_drop_old`). True only when the kept ref is at the tip and the old name is gone, so the task builds again
+    from the start on a fresh branch from main. False when the create fails (nothing changed), when the read back
+    does not show the kept ref at the tip, or when the drop fails (the old branch still stands; the kept ref is
+    removed again only while it still points at the same tip). The branch must not be checked out in any worktree:
+    that condition is already in `answered_orphan_point`, and it is checked once more here just before the first
+    command. Every commit stays reachable from some ref at every step: the kept name is made before the old name is
+    dropped. A kept branch is never listed as a leftover of a task, and never pushed by any function here."""
+    try:
+        for rec in listed(root):
+            if rec.get("branch") == "refs/heads/" + branch:
+                return False
+    except (UmwayiError, ValueError, OSError):
+        return False
+    try:
+        if not run_git("kept_create", root, KEPT=kept, TIP=tip).ok:
+            return False
+    except (UmwayiError, ValueError):
+        return False
+    try:
+        back = run_git("kept_free", root, KEPT=kept)
+    except (UmwayiError, ValueError):
+        back = None
+    if back is None or not back.ok or back.text() != tip:
+        try:
+            run_git("kept_undo", root, KEPT=kept, TIP=tip)
+        except (UmwayiError, ValueError):
+            pass
+        return False
+    try:
+        dropped = run_git("kept_drop_old", root, BRANCH=branch, TIP=tip).ok
+    except (UmwayiError, ValueError):
+        dropped = False
+    if not dropped:
+        try:
+            run_git("kept_undo", root, KEPT=kept, TIP=tip)
+        except (UmwayiError, ValueError):
+            pass
+        return False
+    try:
+        kept_at = run_git("kept_free", root, KEPT=kept)
+        old = run_git("branch_exists", root, BRANCH=branch)
+    except (UmwayiError, ValueError):
+        return False
+    return kept_at.ok and kept_at.text() == tip and not old.ok
 
 
 def worktree_root_of(root_real: str) -> str:

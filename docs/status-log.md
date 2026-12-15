@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-15 | 449 | Try 6 fix 2: in open mode a cap below one run starts with the per-run cap, and a yes on a refused branch renames it aside and rebuilds | python3 -m unittest tests.test_muse_try_06.Q0641OpenDoomedCapTests tests.test_muse_try_06.Q0639RefusedOrphanTests |
 | 2026-12-15 | 447 | Align muse real check note with trust note on read only runs | |
 | 2026-12-15 | 446 | Try 6 fix 1: a plan the panel sent to the owner no longer stops the plan lane, a queued task counts as work in hand only when it can start, and at most 5 plans may wait for the owner | python3 -m unittest tests.test_muse_try_06.Q0554RepairOwnerWaitTests |
 | 2026-12-15 | 445 | Muse Code try 6: a task the system gave up on steps aside, three ready plans for the current module, a green pull request is recorded merged, a silent judge is asked again, the panel merges only at main's tip, a periodic scan, Muse on Modal by its stored sign-in, one pull request per goal and an open budget mode, both off until the owner turns them on | python3 -m unittest tests.test_muse_try_06 |
