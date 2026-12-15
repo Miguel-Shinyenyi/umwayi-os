@@ -132,3 +132,14 @@ Step 13 (Q-0591, 2026-12-15): a plan refused because one task's context passes t
 - A valid second plan still passes the missing-file check. When it names a file that is not in the tree, the fault replan may run after it, each run budget checked, so one planning can spend at most two extra guide runs.
 - The owner never sees a path from this. The status, logbook and ask lines keep only the task number, the total and the limit, as today; only the guide's prompt names the files.
 - No real helper ran. Every new check uses a fake guide with made-up plan bodies and a fake plan worktree; the 251 KB file is made bytes committed to a temp root.
+
+What running Muse on its stored sign-in does not cover
+
+Step 16 (Q-0595, 2026-12-15): `MUSE_API_KEY` leaves the container and the doc, and the slice start checks each installed helper's own sign-in: a variable for Claude and OpenCode, `muse usage` as the project's user for Muse. One line per helper, names only, and the slice starts with one sign-in; fewer than three panel platforms prints the panel line.
+
+- A fresh project with only Muse signed in cannot start its first slice alone. The usage check runs before the user and the home exist, so `runuser` has nobody to run as; the owner's shell session (docs/modal-deploy.md step 7) or a helper variable carries the first slice, and later slices sign in from the snapshot.
+- `muse usage` exiting 0 is the whole proof. A sign-in that exists but whose allowance is used up still starts the slice; the credit gate refuses the run later, as today.
+- kiro-cli has no sign-in check. It prints an installed line and never counts toward the three platforms.
+- OpenCode still signs in by variable only. A stored `opencode auth login` sign-in is not detected, so the same gap stays open for it; that is a later task.
+- The snapshot keeps the sign-in place because it holds the whole home, modes included. Nothing filters dotfiles; a test pins the round trip of `.config/muse/auth.json` at mode 0600.
+- No real `muse` ran. Every new check uses a fake `muse` script with a made exit code, a made environment, and a planted credential name; the real launcher was read only for the path name, and no credential was opened, read or run for real.

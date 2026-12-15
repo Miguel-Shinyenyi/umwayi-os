@@ -10,6 +10,7 @@ and records the harm.
 """
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,9 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from umwayi import amend, goallog, logbook, panel, rules  # noqa: E402
+from umwayi import amend, goallog, logbook, muse, panel, rules  # noqa: E402
+from deploy import container as slice_container  # noqa: E402
+from deploy import snapshot as slice_snapshot  # noqa: E402
 
 RULES = """rules:
   - id: ok-read
@@ -2663,6 +2666,165 @@ class Q0591Step13Tests(CmdCase13):
         self.assertEqual(gr.plan_size_lines([{}], {}.get, 1, 251, 200), [])
         self.assertEqual(gr.plan_size_lines([], {}.get, 1, 251, 200), [])
         self.assertEqual(gr.plan_size_lines([{"context": ["x"]}], lambda p: None, 1, 251, 200), [])
+
+
+class Q0595Case(unittest.TestCase):
+    """Harness for the slice start of step 16 (Q-0595): a fake runner with a fake `muse usage` exit."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.store = base / "vol"
+        home = base / "home"
+        home.mkdir()
+        import types
+        self.p = types.SimpleNamespace(id="toy", user="umwayi-toy", home=str(home), enabled=True)
+        self.calls, self.out, self.usage_envs = [], [], []
+        self.usage_exit = 1
+        self.usage_raise = None
+
+    def fake_run(self, argv, **kw):
+        self.calls.append((list(argv), kw))
+        if argv[-1] == "usage":
+            self.usage_envs.append(kw.get("env") or {})
+            if self.usage_raise is not None:
+                raise self.usage_raise
+            return self.usage_exit
+        if argv[0] == "useradd":
+            os.makedirs(self.p.home, exist_ok=True)
+            return 0
+        if "deploy.driver" in argv:
+            return 0
+        return 0
+
+    def which(self, name):
+        return "/usr/bin/" + name
+
+    def report(self, environ):
+        return slice_container.signin_report(self.p, environ, self.which, self.fake_run)
+
+
+class Q0595KeyNameTests(Q0595Case):
+    """Point 1: MUSE_API_KEY leaves PASSED_ON and HELPER_VARS; no passed name is a key variable."""
+
+    def test_no_passed_name_is_a_key_variable(self):
+        self.assertNotIn("MUSE_API_KEY", slice_container.PASSED_ON)
+        self.assertNotIn("MUSE_API_KEY", slice_container.HELPER_VARS)
+        for name in slice_container.PASSED_ON:
+            self.assertFalse(muse.is_key_variable(name), name)
+
+    def test_child_environ_drops_a_planted_key_variable(self):
+        env = slice_container.child_environ(
+            self.p, {"GH_TOKEN": "g", "MUSE_API_KEY": "M", "META_API_KEY": "M", "MUSE_TOKEN": "M"})
+        self.assertEqual(env.get("GH_TOKEN"), "g")
+        for name in env:
+            self.assertFalse(muse.is_key_variable(name), name)
+        self.assertNotIn("MUSE_API_KEY", env)
+
+
+class Q0595MuseSigninTests(Q0595Case):
+    """Point 2: the Muse sign-in is `muse usage` as the project's user, never a key variable."""
+
+    def test_muse_api_key_set_alone_is_no_sign_in(self):
+        self.assertEqual(slice_container.helper_problem({"MUSE_API_KEY": "x"}, self.which),
+                         slice_container.NO_SIGN_IN)
+
+    def test_usage_exit_0_is_signed_in_and_exit_1_is_not(self):
+        self.usage_exit = 0
+        self.assertTrue(slice_container._signed_in("muse", {"MUSE_API_KEY": "x"}, self.p, self.which, self.fake_run))
+        self.usage_exit = 1
+        self.assertFalse(slice_container._signed_in("muse", {"MUSE_API_KEY": "x"}, self.p, self.which, self.fake_run))
+
+    def test_a_hanging_usage_is_not_signed_in(self):
+        import subprocess
+        self.usage_raise = subprocess.TimeoutExpired("muse", 60)
+        self.assertFalse(slice_container._signed_in("muse", {}, self.p, self.which, self.fake_run))
+
+    def test_usage_runs_as_the_projects_user_without_any_key_variable(self):
+        self.usage_exit = 0
+        env = {"MUSE_API_KEY": "M", "META_API_KEY": "M", "ANTHROPIC_API_KEY": "c"}
+        self.assertTrue(slice_container._signed_in("muse", env, self.p, self.which, self.fake_run))
+        argv, kw = self.calls[-1]
+        self.assertEqual(argv[:4], ["runuser", "-u", "umwayi-toy", "--"])
+        self.assertEqual(argv[-2:], ["/usr/bin/muse", "usage"])
+        self.assertEqual(kw["env"]["HOME"], self.p.home)
+        for name in kw["env"]:
+            self.assertFalse(muse.is_key_variable(name), name)
+
+    def test_claude_and_opencode_still_sign_in_by_variable(self):
+        self.assertTrue(slice_container._signed_in("claude", {"ANTHROPIC_API_KEY": "c"}))
+        self.assertTrue(slice_container._signed_in("claude", {"CLAUDE_CODE_OAUTH_TOKEN": "c"}))
+        self.assertFalse(slice_container._signed_in("claude", {}))
+        self.assertTrue(slice_container._signed_in("opencode", {"OPENCODE_API_KEY": "o"}))
+        self.assertFalse(slice_container._signed_in("opencode", {}))
+
+    def test_a_stored_sign_in_counts_with_no_variable_set(self):
+        self.usage_exit = 0
+        self.assertIsNone(slice_container.helper_problem({}, self.which, self.p, self.fake_run))
+        self.usage_exit = 1
+        self.assertEqual(slice_container.helper_problem({}, self.which, self.p, self.fake_run),
+                         slice_container.NO_SIGN_IN)
+
+
+class Q0595SliceLinesTests(Q0595Case):
+    """Point 2: the slice start prints one line per helper and starts only with a sign-in."""
+
+    def slice(self, environ):
+        out = []
+        with mock.patch.object(slice_container.snapshot, "take_lease", return_value=True), \
+                mock.patch.object(slice_container.snapshot, "save", return_value=1), \
+                mock.patch.object(slice_container, "ensure_user", return_value=True):
+            r = slice_container.run_slice(self.p, 300, self.store, run=self.fake_run,
+                                          exists=lambda u: True, environ=environ,
+                                          commit=lambda: None, now=lambda: 1000, out=out.append,
+                                          which=self.which,
+                                          version_of=lambda path: "1.0.0")
+        return r, out
+
+    def test_one_helper_signed_in_starts_and_none_does_not(self):
+        r, out = self.slice({"ANTHROPIC_API_KEY": "c"})
+        self.assertEqual(r["exit"], 0)
+        self.assertTrue(any("helper claude: signed in." in ln for ln in out))
+        r, out = self.slice({"GH_TOKEN": "g"})
+        self.assertEqual((r["exit"], r["why"]), (3, "no_sign_in_variable"))
+        self.assertIn("Ask me first", out[-1])
+
+    def test_the_lines_name_no_value_and_the_panel_line_counts_platforms(self):
+        secret = "s3cr3t-" + "x" * 20
+        r, out = self.slice({"ANTHROPIC_API_KEY": secret, "OPENCODE_API_KEY": secret})
+        self.assertEqual(r["exit"], 0)
+        self.assertTrue(any("helper muse: not signed in" in ln for ln in out))
+        self.assertTrue(any("2 of 3 panel platforms signed in" in ln and "will do nothing" in ln for ln in out))
+        self.assertNotIn(secret, "\n".join(out))
+        self.assertNotIn(secret, "\n".join(self.usage_envs[0].values()))
+
+    def test_three_signed_in_platforms_print_no_panel_line(self):
+        self.usage_exit = 0
+        r, out = self.slice({"ANTHROPIC_API_KEY": "c", "OPENCODE_API_KEY": "o"})
+        self.assertEqual(r["exit"], 0)
+        self.assertFalse(any("panel platforms" in ln for ln in out))
+
+
+class Q0595SnapshotTests(unittest.TestCase):
+    """Point 3: the snapshot keeps the owner's stored sign-in place, with its modes."""
+
+    def test_save_and_restore_keep_the_sign_in_file_and_its_mode(self):
+        import shutil
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        home, store = base / "home", base / "vol"
+        place = home / ".config" / "muse" / "auth.json"
+        place.parent.mkdir(parents=True)
+        place.write_text('{"providers": {"meta": {"mechanism": "oauth"}}}\n', encoding="utf-8")
+        os.chmod(place, 0o600)
+        n = slice_snapshot.save(home, store)
+        self.assertEqual(n, 1)
+        shutil.rmtree(home)  # a new container: the disk is gone
+        self.assertEqual(slice_snapshot.restore(store, home), 1)
+        self.assertTrue(place.is_file())
+        self.assertEqual(os.stat(place).st_mode & 0o777, 0o600)
 
 
 if __name__ == "__main__":
