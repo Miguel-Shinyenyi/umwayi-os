@@ -3165,6 +3165,27 @@ What the repair does not cover
 - The per-pass line names the row only when a plan was made. Otherwise it names the owner-waiting count, the ready count of at most three (and the module when one is named), and what came of the planning.
 - No real helper ran. Every new check uses a fake guide (`plan_line`), made task records and hand-written logbook vote entries; the budget refusals use the real budget readers with spent ledgers.
 
+### 449. What the code map does not know
+
+- A test found by name may not really cover the file. The `names` rung matches when a test file holds the full relative path, imports the file's module (the dotted path for Python, a quoted relative import that resolves to the file for JS and TS), or carries the file's base name with a test mark. A passing mention of the bare base name counts the same as a real import only when it is one of those: a bare stem in prose is no longer a match. The map never runs the tests and never parses them.
+- The `folder` rung is only nearness. Test files of the same folder are listed even when they cover a different file of that folder, and a test in another folder that covers the file is missed unless the text or the name matches. Only files whose own name carries a test mark count: helpers in test folders never appear.
+- A test map is used as written. Its entries are not checked against the tracked files: a source it names that is not tracked is ignored, and a test it names that is not tracked is still listed. A bad map file refuses the whole build.
+- The rules answer is for one builder write. Every file is asked as a builder of this project writing it in its worktree, through the rules decider with no logbook entry. The builder is the first builder the project's own goal records name; with none named the record says `rules_as: null` and the bare write event is asked instead. An ask through the project's blanket write gate counts as yes, because a task's builder rules replace that gate. A project whose rules never speak of such a write answers `ask` for every file; that is the fail closed default, not a reading of the project policy.
+- Untracked and ignored files are invisible. Only `git ls-files` counts, so a new file that is not yet added and anything the ignore file drops never appear, neither in areas nor in skipped.
+- Skipped files are not searched. A test file that is binary or over the size limit is not read, so it covers nothing; the `folder` rung only ever lists test files the map could read.
+- One language table only. The ending decides, through a fixed list of sixteen endings with `other` as the fall back; a project with more endings still maps them all, but only to those names.
+- Twelve tests per file at most. A file many tests touch lists the first twelve, sorted, and `tests_total` holds the real count, so one popular file does not bloat the record.
+- Only the record is deterministic, not the clock. Two builds of the same tree give byte equal JSON apart from `made`, which always holds the build day.
+
+### 451. What the goal tree of a module does not hold
+
+- Claims are names only. The tree never checks them against the files on disk: an area may name files that are not there, and `new` lists the claimed files that do not exist yet. Only the shape of each claim is checked (a relative folder or file path, no absolute path, no dot dot part, no backslash, no control character).
+- Inside is text only. A file is inside a folder claim that is a prefix of it, or equal to a file claim; a folder is inside a folder claim that is a prefix of it. There is no normalization past that, and no reading of the tree.
+- State moves are checked at the move. A leaf follows the table (draft to vetted, vetted to queued or draft, queued to building or back, building to done or back, done to back, back to vetted or draft). A node with children follows the parent table (draft to vetted, vetted to draft or done, done to back, back to vetted or draft): a parent is never queued or building, vetted to done is refused while a child is not done, and a done parent is never derived on its own. A child of a done parent is refused the move to back until the parent moves to back first. `ready_parents` lists vetted parents whose children are all done, deepest first, so a caller can close them in order.
+- One word and one line per refusal. Every refusal carries one fixed word (shape, depth, width, outside, depends, state, size) and one fixed line that never holds a claim, a title or any other text from the file.
+- Four levels, seven children, numeric order, file and count caps. A node deeper than 4 levels fails, a node with more than 7 children fails, and the nodes stay sorted by id in number order (1.2 before 1.10). A record over 400 nodes fails with the size word, and a record file over 2 MB fails on read and on write.
+- No command writes the tree yet. `umwayi tree show` reads only; nothing in this step creates or changes the record file.
+
 ## Goal loop fix publish (G-0090)
 
 ### 380. The loop tries to publish a fix tip once and does not fetch main first
@@ -3583,3 +3604,16 @@ Not covered: a merge fix try whose code resolution leaves a generated file the r
 
 - A work folder left behind by the older code for a failed read carries no `read-failed` marker, so the driver treats it as final and never tries it again.
 - Only fresh failed reads, marked from this change on, get the one more try.
+
+## Shadow mode, try 7
+
+### 450. What the judge slice of the code map does not cover
+
+The plan context limit is the cap the repository already puts on what a guide may ask a builder to read first: the context of one task holds at most 12 files and 200 KB in all, and a plan over it is refused with the word context. On 2026-12-15 a plan was refused because its context held 417 KB, so it went back to the planner once with the refused task number, each context file with its size in KB, the total and the limit. A judge slice keeps at most one fourth of that cap, so the map view never crowds out the plan it helps judge.
+
+Step 2 (2026-12-15): slice_text keeps only the areas at or under the asked folders, one line per file with its language, line count, tests and rules mark, and for_goal adds the sibling areas in one line each. When the slice would pass its share of the cap, the test lists shrink to counts first, then deeper areas fold to one line each, then whole areas drop, deepest and largest first, and the left out lines say what was cut.
+
+- The map itself is step 1, built in another worktree. This step reads only its record shape and never the tree, so a wrong or stale map gives a wrong slice with no warning from this step.
+- A slice is data for a judge, never an instruction. Paths with a line break or another control character are shown escaped and every line is cut at a fixed width, so a crafted file name cannot smuggle a new line past the reader.
+- The slice never passes its share, not even through the left out lines. When the cuts cannot all be named in the room left, the printed list ends with a count of the trims not shown; the full list still comes back to the caller.
+- No real judge ran. Every new check uses a planted non Python record and a made up record of 400 areas and 20000 files; the live check builds the map of this repository only when step 1 is present, and it is skipped otherwise.

@@ -336,6 +336,26 @@
       ]
     },
     {
+      "name": "tree",
+      "path": [
+        "tree"
+      ],
+      "help": "the goal tree of the project (muse try 7, step 3): the tree of goals of the current module; code only, no helper",
+      "line": "the goal tree of the project (muse try 7, step 3): the tree of goals of the current module",
+      "children": [
+        {
+          "name": "show",
+          "path": [
+            "tree",
+            "show"
+          ],
+          "help": "print the tree of .umwayi/goal-tree.json, indented, one line per node (changes nothing)",
+          "line": "print the tree of .umwayi/goal-tree.json, indented, one line per node (changes nothing)",
+          "children": []
+        }
+      ]
+    },
+    {
       "name": "autonomy",
       "path": [
         "autonomy"

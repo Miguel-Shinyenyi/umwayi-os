@@ -328,6 +328,10 @@ def build_parser() -> argparse.ArgumentParser:
     mps = mpsub.add_parser("show", help="print the areas of .umwayi/code-map.json, or one area (changes nothing)")
     mps.add_argument("folder", nargs="?", help="one area, for example src (default: every area)")
 
+    tr = sub.add_parser("tree", help="the goal tree of the project (muse try 7, step 3): the tree of goals of the current module; code only, no helper")
+    trsub = tr.add_subparsers(dest="tree_command", parser_class=_Parser)
+    trsub.add_parser("show", help="print the tree of .umwayi/goal-tree.json, indented, one line per node (changes nothing)")
+
     au = sub.add_parser("autonomy", help="graded autonomy (layer 13): the owner's record, the score per class and "
                                          "autonomy.yaml; off by default")
     ausub = au.add_subparsers(dest="autonomy_command", parser_class=_Parser)
@@ -884,6 +888,31 @@ def _cmd_map(args, out) -> int:
     except (Exception, KeyboardInterrupt) as e:
         try:
             sys.stderr.write(f"umwayi: map {getattr(args, 'map_command', '?')}: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_tree(args, out) -> int:
+    """Muse try 7, step 3: `umwayi tree show`. Reads only; nothing writes the tree in this step."""
+    from umwayi import goaltree as _goaltree
+    try:
+        record = _goaltree.read(Path(args.root))
+        if record is None:
+            out.write("No tree yet.\n")
+            return 0
+        out.write("\n".join(_goaltree.show_lines(record)) + "\n")
+        return 0
+    except _goaltree.TreeError as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return 2
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: tree show: stopped by an unexpected error "
                              f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
         except Exception:
             pass
@@ -1634,6 +1663,8 @@ def main(argv: list[str] | None = None, out=None) -> int:
             return _cmd_scan(args, out)
         if args.command == "map" and getattr(args, "map_command", None):
             return _cmd_map(args, out)
+        if args.command == "tree" and getattr(args, "tree_command", None):
+            return _cmd_tree(args, out)
         if args.command == "decision" and getattr(args, "decision_command", None) == "reopen":
             r = decisions.reopen(Path(args.root), args.target, args.reason, args.by, args.date or _today())
             out.write("\n".join(decisions.render(r)) + "\n")
