@@ -273,5 +273,94 @@ class GatesTests(unittest.TestCase):
             self.assertIn(code, (2, 3))
 
 
+class NoCreditsWordsTests(unittest.TestCase):
+    """The words of a failed run that names the credits are kept once, without the prompt."""
+
+    PROMPT = "You are a judge of pull request #7. Read the change and say accept or reject."
+
+    def event(self, kind, **payload):
+        return json.dumps({"payload_type": kind, "payload": payload})
+
+    def failed(self, message="You have no usage credits left."):
+        return "\n".join([self.event("run.started", prompt=self.PROMPT), self.event("run.error", message=message)])
+
+    def test_the_words_of_the_matching_event_are_given_back_cut_to_a_fixed_length(self):
+        out = "\n".join([self.event("run.error", message="network down"), self.failed()])
+        self.assertEqual(muse.no_credits_words(out), '{"message": "You have no usage credits left."}')
+        for message in ("Out of credits. " + "x" * 5000, "y" * 3000 + " Out of credits. " + "z" * 3000):
+            words = muse.no_credits_words(self.failed(message))
+            self.assertEqual(len(words), muse.NO_CREDITS_WORDS_MAX)
+            self.assertIn("Out of credits.", words)
+        ended = self.event("run.terminal.completed", terminal="failed", error="Insufficient credits")
+        self.assertIn("Insufficient credits", muse.no_credits_words(ended))
+
+    def test_the_kept_words_never_hold_the_text_of_a_run_started_event(self):
+        prompt = 'Say what happens when there are no usage credits.\nQuote "this" line.'
+        started = self.event("run.started", prompt=prompt)
+        self.assertIsNone(muse.no_credits_words(started))
+        self.assertIsNone(muse.no_credits_words(started + "\n" + self.event("run.error", message="network down")))
+        # the failure echoes the prompt, and the phrase stands only in that echo
+        self.assertIsNone(muse.no_credits_words(started + "\n" + self.event("run.error", request=prompt)))
+        # the failure echoes the prompt next to Muse's own words; also with the start after the failure
+        echo = self.event("run.error", request=prompt, message="Payment required.")
+        for out in (started + "\n" + echo, echo + "\n" + started):
+            words = muse.no_credits_words(out)
+            self.assertIn("Payment required.", words)
+            self.assertNotIn("Say what happens", words)
+            self.assertNotIn("Quote", words)
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / ".umwayi").mkdir()
+            self.assertTrue(muse.keep_no_credits_words(d, started + "\n" + echo))
+            self.assertNotIn("Say what happens", (Path(d) / muse.NO_CREDITS_WORDS_FILE).read_text(encoding="utf-8"))
+
+    def test_the_words_are_written_to_one_file_and_a_later_capture_does_not_replace_the_first(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d) / ".umwayi"
+            state.mkdir()
+            self.assertTrue(muse.keep_no_credits_words(d, self.failed()))
+            path = Path(d) / muse.NO_CREDITS_WORDS_FILE
+            self.assertEqual(list(state.iterdir()), [path])
+            first = path.read_text(encoding="utf-8")
+            self.assertEqual(first, '{"message": "You have no usage credits left."}\n')
+            self.assertFalse(muse.keep_no_credits_words(d, self.failed("Quota exceeded.")))
+            self.assertEqual(path.read_text(encoding="utf-8"), first)
+            self.assertEqual(list(state.iterdir()), [path])
+
+    def test_nothing_is_written_when_the_state_folder_is_missing_or_is_a_link(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / "root"
+            root.mkdir()
+            self.assertFalse(muse.keep_no_credits_words(root, self.failed()))
+            self.assertEqual(list(root.iterdir()), [])
+            elsewhere = Path(d) / "elsewhere"
+            elsewhere.mkdir()
+            (root / ".umwayi").symlink_to(elsewhere, target_is_directory=True)
+            self.assertFalse(muse.keep_no_credits_words(root, self.failed()))
+            self.assertEqual(list(elsewhere.iterdir()), [])
+
+    def test_a_run_that_ended_well_or_a_failure_without_the_credits_keeps_no_words(self):
+        good = self.event("run.terminal.completed", terminal="completed", text="we have no credits left to give")
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d) / ".umwayi"
+            state.mkdir()
+            for out in (good, self.failed() + "\n" + good, self.failed("network down"), "plain: no usage credits", "", None):
+                self.assertIsNone(muse.no_credits_words(out), out)
+                self.assertFalse(muse.keep_no_credits_words(d, out), out)
+            self.assertEqual(list(state.iterdir()), [])
+
+    def test_a_failed_panel_run_keeps_the_words(self):
+        import subprocess
+        from unittest import mock
+
+        from deploy import shadow
+        for code, out, kept in ((0, self.failed(), False), (1, self.failed("network down"), False), (1, self.failed(), True)):
+            with tempfile.TemporaryDirectory() as d:
+                (Path(d) / ".umwayi").mkdir()
+                done = subprocess.CompletedProcess([], code, stdout=out, stderr="")
+                with mock.patch.object(shadow.subprocess, "run", return_value=done):
+                    shadow._agent_run(d, "a-judge", "p")
+                self.assertEqual((Path(d) / muse.NO_CREDITS_WORDS_FILE).exists(), kept)
+
+
 if __name__ == "__main__":
     unittest.main()

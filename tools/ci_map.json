@@ -329,7 +329,7 @@
   "tests/test_modal_app.py": [],
   "tests/test_modal_deploy_video_vp.py": ["docs"],
   "tests/test_modal_projects.py": [],
-  "tests/test_muse_route.py": [],
+  "tests/test_muse_route.py": ["*"],
   "tests/test_muse_try_01.py": [],
   "tests/test_muse_try_02.py": ["umwayi.json"],
   "tests/test_muse_try_03.py": ["umwayi.json"],
