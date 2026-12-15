@@ -125,7 +125,6 @@ def last_cause(events):
     return out
 
 
-<<<<<<< HEAD
 # Muse try 5, step 2 (2026-12-14): what the next fix try is told about the earlier tries of its task. One
 # short block of fixed words and recorded names, labelled as data. Never helper text: the check commands come from
 # the task packet, the paths and block words from the recorded `fix_try` events, the files from the packet.
@@ -144,23 +143,12 @@ def earlier_failures(events, try_n):
     event with none. `info` is the recorded out-of-scope path for `fix_scope`, a copy of the recorded fixed words
     of the block for `tool_blocked_by_rule`, else None. Copies, never the events themselves."""
     out = []
-=======
-def repeat_cause(events):
-    """The shared cause and detail of the last two failed fix tries, when both failed the same repeatable way:
-    {"cause": "fix_scope", "path": P} or {"cause": "tool_blocked_by_rule", "blocked": B}. None for anything else:
-    fewer than two failed tries, other causes or details, a cause that is not a repeat (`check_failed` still gets
-    its third try with the same builder), a try with no own cause, or a detail that is missing or unreadable. Only
-    events of the fixed shape count, as in `try_results`. The third try of such a repeat goes to another helper
-    (muse try 5, step 4)."""
-    pairs = []
->>>>>>> 8fb2824d (Muse try 5, step 4: a fix try that repeats the same failure goes to another builder)
     for e in events or ():
         if not isinstance(e, dict) or e.get("kind") != FIX_TRY_KIND or not isinstance(e.get("data"), dict):
             continue
         data = e["data"]
         if not ({"try_n", "result"} <= set(data) <= {"try_n", "result", *FIX_TRY_OPTIONAL}):
             continue
-<<<<<<< HEAD
         n = data["try_n"]
         if not (_whole(n) and _whole(try_n) and 1 <= n < try_n and data["result"] == "failed"):
             continue
@@ -246,7 +234,22 @@ def history_lines(past, failing, commands, files):
     while sum(len(line) for line in lines) > HISTORY_BLOCK_MAX and len(lines) > 2:
         del lines[1]
     return lines
-=======
+
+
+def repeat_cause(events):
+    """The shared cause and detail of the last two failed fix tries, when both failed the same repeatable way:
+    {"cause": "fix_scope", "path": P} or {"cause": "tool_blocked_by_rule", "blocked": B}. None for anything else:
+    fewer than two failed tries, other causes or details, a cause that is not a repeat (`check_failed` still gets
+    its third try with the same builder), a try with no own cause, or a detail that is missing or unreadable. Only
+    events of the fixed shape count, as in `try_results`. The third try of such a repeat goes to another helper
+    (muse try 5, step 4)."""
+    pairs = []
+    for e in events or ():
+        if not isinstance(e, dict) or e.get("kind") != FIX_TRY_KIND or not isinstance(e.get("data"), dict):
+            continue
+        data = e["data"]
+        if not ({"try_n", "result"} <= set(data) <= {"try_n", "result", *FIX_TRY_OPTIONAL}):
+            continue
         if not (_whole(data["try_n"]) and data["try_n"] >= 1 and data["result"] == "failed"):
             continue
         cause = data.get("cause")
@@ -262,7 +265,6 @@ def history_lines(past, failing, commands, files):
         cause, detail = pairs[-1]
         return {"cause": cause, ("path" if cause == "fix_scope" else "blocked"): detail}
     return None
->>>>>>> 8fb2824d (Muse try 5, step 4: a fix try that repeats the same failure goes to another builder)
 
 
 def failed_tries(events):
