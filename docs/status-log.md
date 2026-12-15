@@ -38,6 +38,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-15 | 433 | The driver tries a failed pull request read once more on a later slice and never a third time | python3 -m unittest tests.test_deploy_storyclip |
 | 2026-12-15 | 432 | Count each fail open start of the repair first gate in the trouble log | python3 -m unittest tests.test_loop_repair_first |
 | 2026-12-15 | 431 | New tests show a pull request head that moves inside the veto window is not merged on the old vote. | python3 -B -m unittest tests.test_q0272_veto_head, 5 tests, OK |
+| 2026-12-15 | see the pull request | Muse Code try 7, step 11: the deterministic vet of a leaf, with one line per leaf on the tree command | python3 -m unittest tests.test_muse_try_07_vet |
 | 2026-12-15 | see the pull request | Muse Code try 7, step 3: the tree of goals of the current module, read and checked by code with no helper | python3 -m unittest tests.test_muse_try_07_tree |
 | 2026-12-15 | see the pull request | Muse Code try 7, step 2: the judge for a goal reads only the slice of the code map its goal is about, cut to a share of the plan context cap | python3 -m unittest tests.test_muse_try_07_slice |
 | 2026-12-15 | see the pull request | Muse Code try 7, step 1: the code map that leads the planning of a goal, built with fixed code and no helper | python3 -m unittest tests.test_muse_try_07 |

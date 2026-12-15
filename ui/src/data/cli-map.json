@@ -352,6 +352,16 @@
           "help": "print the tree of .umwayi/goal-tree.json, indented, one line per node (changes nothing)",
           "line": "print the tree of .umwayi/goal-tree.json, indented, one line per node (changes nothing)",
           "children": []
+        },
+        {
+          "name": "vet",
+          "path": [
+            "tree",
+            "vet"
+          ],
+          "help": "vet every draft or back leaf against the code map of the root, one line per leaf (changes nothing)",
+          "line": "vet every draft or back leaf against the code map of the root, one line per leaf (changes nothing)",
+          "children": []
         }
       ]
     },
