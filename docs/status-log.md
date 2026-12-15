@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-16 | see the pull request | Restartable build exits no longer end the plan lane early | python3 -m unittest tests.goal.test_loop_lanes_q0630 |
 | 2026-12-15 | 450 | A plan with a task whose context is over the size limit is sent back to the guide once in the same run, and the tests and the guide now say so. | python3 -m unittest tests.goal.test_plan_context_correct tests.goal.test_plan_context_limit tests.goal.test_goalrun |
 | 2026-12-15 | 449 | Try 6 fix 2: in open mode a cap below one run starts with the per-run cap, and a yes on a refused branch renames it aside and rebuilds | python3 -m unittest tests.test_muse_try_06.Q0641OpenDoomedCapTests tests.test_muse_try_06.Q0639RefusedOrphanTests |
 | 2026-12-15 | 447 | Align muse real check note with trust note on read only runs | |
@@ -40,7 +41,6 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-15 | 433 | The driver tries a failed pull request read once more on a later slice and never a third time | python3 -m unittest tests.test_deploy_storyclip |
 | 2026-12-15 | 432 | Count each fail open start of the repair first gate in the trouble log | python3 -m unittest tests.test_loop_repair_first |
 | 2026-12-15 | 431 | New tests show a pull request head that moves inside the veto window is not merged on the old vote. | python3 -B -m unittest tests.test_q0272_veto_head, 5 tests, OK |
-| 2026-12-15 | see the pull request | Plan lane stays scheduled when a build loop restarts after main moves | python3 -B -m unittest tests.goal.test_loop_lanes_q0630 and tests.test_deploy_driver.LaneTests |
 | 2026-12-15 | see the pull request | Restartable build exit keeps the plan lane scheduled | python3 -m unittest tests.goal.test_loop_lanes_q0630 |
 | 2026-12-14 | 430 | the merge fix try resolves generated files and limit numbers by code and gives the builder only what is left, a try whose run came back with no builder is tried once more, and a clean leftover worktree of the same task is made again for a fix try | `tests/test_muse_try_04.py` (23). |
 | 2026-12-14 | 429 | A plan refused for context size now names the task, the context total in KB and the limit in KB | tests.goal.test_plan_context_refusal, test_packet and test_planted_words, 59 tests pass |
