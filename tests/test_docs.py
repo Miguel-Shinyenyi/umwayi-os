@@ -11,14 +11,19 @@ Checks, on the repo and on temporary copies with a planted fault each:
 Standard library only; no network: links to http and https pages are not fetched.
 """
 
+import os
 import re
 import shutil
+import signal
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 from tools import generated_files
 from umwayi import goaldocs
+from umwayi import goalloop, goalrun, goalstate
 
 REPO = Path(__file__).resolve().parents[1]
 README_MAX_LINES = 120
@@ -244,6 +249,98 @@ class MacOnlyFailuresDocsTests(unittest.TestCase):
                 seen += 1
                 self.assertIn(name, have, f"{path} has no test {name}")
         self.assertEqual(seen, 8, "two tests of the wire file and six of the chat file were measured on 2026-12-14")
+
+
+class RepairLockGuideTests(unittest.TestCase):
+    """G-0214-T-01: the review queue guide says how a stale repair lock is cleared. The facts it states are read from the
+    code, and its operator steps are run against a process that holds the real lock in a temporary root. The holder
+    only sleeps: it stands for a hung repair, it is not one."""
+
+    HOLD = ("import subprocess, sys, time\n"
+            "from umwayi import goalrun\n"
+            "with goalrun.repair_lock(sys.argv[1]):\n"
+            "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], start_new_session=True,\n"
+            "                             stdout=subprocess.DEVNULL)\n"
+            "    print(child.pid, flush=True)\n"
+            "    time.sleep(60)\n")
+
+    def section(self):
+        text = (REPO / "docs" / "review-queue-design.md").read_text(encoding="utf-8")
+        head = "\n## Clearing a stale repair lock\n"
+        self.assertIn(head, text)
+        return text.split(head, 1)[1].split("\n## ", 1)[0]
+
+    def holder(self):
+        tmp = tempfile.TemporaryDirectory(prefix="umwayi-lock-")
+        self.addCleanup(tmp.cleanup)
+        env = {**os.environ, "PYTHONPATH": str(REPO)}
+        proc = subprocess.Popen([sys.executable, "-B", "-c", self.HOLD, tmp.name], env=env, stdout=subprocess.PIPE,
+                                text=True)
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        child = int(proc.stdout.readline())
+        self.addCleanup(os.kill, child, signal.SIGKILL)
+        return tmp.name, proc, child
+
+    def assert_held(self, root):
+        with self.assertRaises(goalstate.GoalLockBusy) as caught:
+            with goalrun.repair_lock(root):
+                pass
+        return str(caught.exception)
+
+    def listed(self, root):
+        """The process ids that step 1 of the guide shows, by the command the guide gives."""
+        command = re.search(r"run `(lsof [^`]+)`", self.section()).group(1).split()
+        command[0] = shutil.which("lsof") or "/usr/sbin/lsof"
+        out = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=30).stdout
+        return [int(line.split()[1]) for line in out.splitlines()[1:]]
+
+    def test_the_guide_names_the_lock_the_timeout_and_the_messages_as_the_code_has_them(self):
+        section = self.section()
+        self.assertIn("**Lock timeout: none.**", section)
+        self.assertIn(f"`{goalrun.REPAIR_LOCK_REL}`", section)
+        self.assertIn(f"{goalloop.REPAIR_S} seconds (`REPAIR_S` in `umwayi/goalloop.py`)", section)
+        root, _proc, _child = self.holder()
+        message = "another umwayi goal repair holds the repair lock"
+        self.assertIn(f"`{message}`", section)
+        self.assertIn(message, self.assert_held(root))
+        loop = (REPO / "umwayi" / "goalloop.py").read_text(encoding="utf-8")
+        for start in ("Main merge waits", "Publish merge waits"):
+            self.assertIn(f"`{start}`", section)
+            self.assertIn(f"{start}: a goal run or another goal command holds a goal lock.", loop)
+
+    def test_the_steps_of_the_guide_find_the_holder_and_clear_the_lock(self):
+        section = self.section()
+        root, proc, _child = self.holder()
+        self.assertEqual(self.listed(root), [proc.pid])
+        self.assert_held(root)
+        self.assertIn("`kill <pid>`", section)
+        proc.terminate()  # what `kill <pid>` sends
+        proc.wait(timeout=30)
+        self.assertEqual(self.listed(root), [])
+        with goalrun.repair_lock(root):
+            pass
+        self.assertTrue((Path(root) / goalrun.REPAIR_LOCK_REL).is_file())
+
+    def test_a_process_the_holder_started_outlives_a_forced_kill_and_holds_no_lock(self):
+        section = self.section()
+        self.assertIn("`kill -9 <pid>`", section)
+        self.assertIn("can outlive a killed parent", section)
+        root, proc, child = self.holder()
+        proc.kill()
+        proc.wait(timeout=30)
+        os.kill(child, 0)  # still running
+        self.assertEqual(self.listed(root), [])
+        with goalrun.repair_lock(root):
+            pass
+
+    def test_deleting_the_lock_file_lets_a_second_repair_run_at_once(self):
+        self.assertIn("**Never delete the lock file.**", self.section())
+        root, proc, _child = self.holder()
+        (Path(root) / goalrun.REPAIR_LOCK_REL).unlink()
+        with goalrun.repair_lock(root):
+            self.assertIsNone(proc.poll())  # the first holder still runs, and so two hold "the" lock
 
 
 class PlantedFaultTests(unittest.TestCase):
