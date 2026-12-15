@@ -1242,7 +1242,9 @@ def report(file=RESULTS, needed: int = panel.SHADOW_NEEDED) -> list:
     for key, r in last:
         said = said_line(r)
         turn = f" round {r.get('round')}" if r.get("round") in (1, 2) else ""
-        lines.append(f"  {key} ({r.get('class')}): {r.get('panel')}{turn}" + (f" [{said}]" if said else " [what each judge said was not kept]"))
+        word = r.get("word")
+        reason = f" ({word})" if isinstance(word, str) and word else ""
+        lines.append(f"  {key} ({r.get('class')}): {r.get('panel')}{reason}{turn}" + (f" [{said}]" if said else " [what each judge said was not kept]"))
     return lines
 
 

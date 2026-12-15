@@ -866,7 +866,8 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
     Every path that sends the plan to the owner names one fixed reason word and one plain sentence (Q-0590, see
     `PLAN_OWNER_REASONS`), in the driver's log, the logbook entry and the message the owner sees."""
     when = shadow.log_today(root, when)
-    roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"plan {goal}", root=root)
+    used_seed = seed or secrets.token_hex(16)
+    roles = shadow.judges_for(builder, names, used_seed, f"plan {goal}", root=root)
     try:
         data = _plan_text(root, goal)
     except (UmwayiError, OSError, KeyError, TypeError, AttributeError):
@@ -882,50 +883,64 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
                                         "the files a task lists cannot hold the change it names, and name that file in your "
                                         "line.", roles, run, data=data, changed=planned, planned=[])
     what = panel.decide_plan(first, second, round_n)
-    if shadow_file is not None:
-        shadow.append_row(shadow_file, panel.vote_row("plan", goal, None, {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER), None,
-                                                      roles=roles, first=first, second=second, round_n=round_n))
+    panel_result = {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER)
+
+    def keep(word):
+        if shadow_file is not None:
+            shadow.append_row(shadow_file, dict(panel.vote_row("plan", goal, None, panel_result, None,
+                                                              roles=roles, first=first, second=second,
+                                                              round_n=round_n), word=word, seed=used_seed))
+
     if what == "approve" and auto:
         try:
             never = panel.never_delegated(_plan_files(root, goal))
         except (UmwayiError, OSError, KeyError, TypeError):
             never = "path_unclear"
         if never:
+            keep(never)
             return _plan_owner(root, goal, roles, first, second, round_n, never,
                                f"It names a file only the owner decides ({never}).", when, out, environ, post,
                                "owner")
         rows = panel.settled(shadow.read_rows(shadow_file)) if shadow_file is not None else []
         if not panel.may_turn_on(rows, "plan", needed)[0]:
+            keep("shadow_not_enough")
             return _plan_owner(root, goal, roles, first, second, round_n, "shadow_not_enough",
                                "Both judges accept, but shadow mode has too few matching plan rows, so it waits for "
                                "the owner.", when, out, environ, post, "approve")
         if (approve(root, goal, out, **({"builders": tuple(builders)} if builders else {}),
                     **({"testers": tuple(testers)} if testers else {}))):
+            keep("agree")
             shadow.log_vote(root, f"the plan of goal {goal}", roles, first, second, round_n, what, when)
             out(f"Panel: both judges accept the plan of goal {goal}, and it is approved with the roles and budget of the "
                 "last approved goal.")
             return "approved"
+        keep("approve_refused")
         return _plan_owner(root, goal, roles, first, second, round_n, "approve_refused",
                            "Both judges accept, but it was not approved (no Yes rule for panel_approve, or the "
                            "approval was refused). It waits for the owner.", when, out, environ, post, "approve")
     if what == "approve" and _ask(root, "panel_approve", goal, None, when):
+        keep("needs_person")
         return _plan_owner(root, goal, roles, first, second, round_n, "needs_person",
                            f"Both judges accept and the rules allow it. A person runs: umwayi goal approve {goal} ...",
                            when, out, environ, post, "approve")
     if what == "refuse":
+        keep("judges_refuse")
         return _plan_owner(root, goal, roles, first, second, round_n, "judges_refuse",
                            "Both judges refuse the plan. Start a new goal with a better text.",
                            when, out, environ, post, "refuse")
     if what == "approve":
+        keep("gate_asks")
         return _plan_owner(root, goal, roles, first, second, round_n, "gate_asks",
                            "Both judges accept, but the rules do not say Yes to panel_approve. The owner decides.",
                            when, out, environ, post, "owner")
     silent = [agent for agent, v in zip(roles.judges, (first, second)) if not isinstance(v, panel.Verdict)]
     if silent:
         named = f"Judge {silent[0]} gave no answer." if len(silent) == 1 else "Both judges gave no answer."
+        keep("judge_silent")
         return _plan_owner(root, goal, roles, first, second, round_n, "judge_silent",
                            f"{named} The owner decides.", when, out, environ, post, "owner")
     codes, _rejects = reject_codes(first, second)
+    keep("judges_split")
     return _plan_owner(root, goal, roles, first, second, round_n, "judges_split",
                        f"The judges split ({', '.join(codes) if codes else 'no codes'}). The owner decides.",
                        when, out, environ, post, "owner")
