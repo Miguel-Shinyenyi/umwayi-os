@@ -82,10 +82,6 @@ Step 8 (Q-0477, 2026-12-15): the one try is per pair of head and tip of `origin/
 - No real helper ran for the pair rules. Every new record-level check uses made-up tips and hand-written records; the loop-level checks run the real merge tool and fix try with fake helpers against a local bare origin.
 - The CI fix-try gate is unchanged. `goalci` still blocks a fix try after any main merge of the head; the merge queue behavior belongs to step 9.
 
-section: Goal loop
-title: What showing open goals to judges and checking scope rejects does not cover
-number: 448
-
 Step 10 (Q-0511, 2026-12-15): both judge prompts list the root's open goals with the files of their tasks, capped; a reject with the code `scope` counts only when its line names a file of the diff that the task's plan does not list, else it is recorded as `unclear` and the judge is asked once more.
 
 - The block reads live goal state at vote time. A file renamed or removed after planning still lists, and a file the builder already made but the plan never listed still does not; the judges see the plan's words, not the tree.
