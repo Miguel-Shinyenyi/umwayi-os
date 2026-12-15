@@ -143,5 +143,48 @@ class RestartKeepsPlanLaneTests(Case):
                               if "Loop: asked to end after the work in hand" in line]), 1, self.out)
 
 
+@needs_usr1
+class RestartNeverEndsPlanLaneTests(Case):
+    def test_restartable_exit_past_the_rate_cap_never_ends_the_plan_lane(self):
+        self.modes("restart", "drain")
+        d = self.lanes(slice_s=400)
+        d.spawn = self.spawn_in_order
+        with mock.patch.object(driver, "MAX_RESTARTS", 0):
+            r = d.run()
+        self.assertEqual((r.exit, r.reason, r.restarts), (3, "slice_end", 0), self.out)
+        self.assertEqual(len(self.spawned), 2, self.out)
+        self.assertEqual(self.lane_words(), ["build", "plan"], self.out)
+        self.assertEqual(len([line for line in self.out if "every build loop ended" in line]), 0,
+                         self.out)
+        self.assertEqual(len([line for line in self.out
+                              if "Loop: asked to end after the work in hand" in line]), 1, self.out)
+
+    def test_exit_3_without_the_restart_line_still_ends_the_plan_lane(self):
+        self.modes("exit 3", "drain")
+        d = self.lanes(slice_s=400)
+        d.spawn = self.spawn_in_order
+        r = d.run()
+        self.assertEqual((r.exit, r.reason, r.restarts), (3, "loop_asked", 0), self.out)
+        self.assertEqual(len(self.spawned), 2, self.out)
+        self.assertEqual(self.lane_words(), ["build", "plan"], self.out)
+        self.assertEqual(len([line for line in self.out if "every build loop ended" in line]), 1,
+                         self.out)
+        self.assertEqual(len([line for line in self.out
+                              if "Loop: asked to end after the work in hand" in line]), 1, self.out)
+
+    def test_build_exit_3_with_unread_output_does_not_count_as_ended(self):
+        d = self.lanes(slice_s=400)
+        proc = mock.Mock()
+        proc.poll.return_value = 3
+        reader = mock.Mock()
+        reader.is_alive.return_value = True
+        plan = (mock.Mock(), [], mock.Mock())
+        self.assertFalse(d._builds_truly_ended([(proc, [], reader), plan]))
+        reader.is_alive.return_value = False
+        self.assertTrue(d._builds_truly_ended([(proc, [], reader), plan]))
+        self.assertFalse(d._builds_truly_ended(
+            [(proc, ["Start it with: umwayi goal loop all"], reader), plan]))
+
+
 if __name__ == "__main__":
     unittest.main()
