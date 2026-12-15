@@ -112,9 +112,10 @@ class RunTests(base.FixCase):
         self.assertEqual((out.state, out.reason, out.word), ("failed", "empty", "nothing_built"))
 
     def test_after_a_failed_check_a_fix_try_still_may_not_make_a_test_file(self):
-        # the rule that guards tests is unchanged: only a build that made nothing opens it
+        # only a test file the plan lists is open: a build that made nothing, or a plan listed file
         goal = self.failed_task()
-        out = self.fix(goal, [{"steps": base.fix_builder(1, files={TEST: "assert True\n"}), "spend": 1},
+        out = self.fix(goal, [{"steps": base.fix_builder(1, files={"tests/goal/test_unplanned.py": "assert True\n"}),
+                               "spend": 1},
                               {"steps": rs.tester_steps(), "spend": 1}, {"steps": rs.check_steps(), "spend": 1}])
         self.assertEqual(out.word, "fix_scope")
 
