@@ -3198,6 +3198,16 @@ What the repair does not cover
 - A new file takes the mark of its place. A file in new is not in the map yet, so the vet reads the nearest folder above it that holds a mapped file; when every file under that folder needs the owner the new file is refused, and a mixed folder or no such folder passes this check.
 - No command writes. `umwayi tree vet` reads the tree and builds the map of the root and prints one line per draft or back leaf; a leaf in any other state gets no line.
 
+### 453. What the leaf integrity check does not cover
+
+Step 12 (2026-12-15): integrity names what a leaf that changes code that already exists must keep holding. keep holds the test modules that cover the leaf claimed files that exist in the map, taken from each file tests list, with the always tests first. add holds the claimed files with no test found that are code. frozen holds every mapped test file not in the leaf own claims and not in always, minus the files freed by why. partial holds the claimed files where tests_total is larger than the listed tests. checks_line returns the keep list, the add list, the frozen rule and one fixed sentence when partial is not empty that says the map was cut and to build it with no cap, within a fixed byte cap, and allowed_test_changes returns the changed test files the record does not allow. `umwayi tree keep ID [--always PATH]` builds the map with no cap, passes the always paths, prints the counts and the prompt lines of one leaf and reads only. `codemap.build` takes max_tests (12 by default); max_tests=None holds the full sorted list for every file.
+
+- keep trusts the map tests lists. A name match that does not really cover the file still lands in keep, and a covering test the map missed never does. more counts only the truncation the map reports (tests_total minus the listed tests); it never re counts the map. The command builds the map with no cap so the leaf sees every guard; a caller that builds the map with a cap reads the cut files in partial instead.
+- add trusts the map lang names. Code means any lang but md, json, yaml, html or css; a data file under another lang name still asks for a test, and a code file the map calls other still does too. A claimed test file never lands in add.
+- frozen is every mapped test file not claimed and not in always, so a covering test that stays green is still frozen until the leaf frees it with why. why and always work by path string only; they never check that the reason matches the change. An always path that is not a test file of the map is refused with the always word.
+- The prompt lines hold within the cap by cutting frozen to a count first, then keep, then add. A cut keep line ends with a count of what was left out; the full record still comes back to the caller. The partial sentence is fixed and appears at most once.
+- The scope check is later work. allowed_test_changes only reports the changed paths that sit in frozen; nothing here stops a write, and the command takes no why, so freeing stays in the caller hands.
+
 ## Goal loop fix publish (G-0090)
 
 ### 380. The loop tries to publish a fix tip once and does not fetch main first

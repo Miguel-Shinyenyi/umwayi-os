@@ -362,6 +362,16 @@
           "help": "vet every draft or back leaf against the code map of the root, one line per leaf (changes nothing)",
           "line": "vet every draft or back leaf against the code map of the root, one line per leaf (changes nothing)",
           "children": []
+        },
+        {
+          "name": "keep",
+          "path": [
+            "tree",
+            "keep"
+          ],
+          "help": "print the keep, add and frozen counts and the prompt lines of one leaf (changes nothing)",
+          "line": "print the keep, add and frozen counts and the prompt lines of one leaf (changes nothing)",
+          "children": []
         }
       ]
     },

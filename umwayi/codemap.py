@@ -18,9 +18,12 @@ Each file entry:
    "rules"}
 lang comes from the file ending through one small table, with "other" as the
 fall back, so no language is left out. bytes is the file size; lines counts
-the text lines. tests holds at most twelve test files, sorted; tests_total
-holds the real count, so a file many tests touch does not bloat the map.
+the text lines. tests holds at most max_tests test files, sorted, twelve
+by default; tests_total holds the real count, so a file many tests touch
+does not bloat the map.
 tests_how says how they were found: "map", "names", "folder" or "none".
+By default tests holds at most twelve test files, sorted; build takes
+max_tests, and max_tests=None holds the full sorted list for every file.
 rules is what the project rules answer for a builder of this project writing
 that file in a task: "yes", "ask" or "no".
 
@@ -389,19 +392,22 @@ def _rules_answer(loaded, has_rules: bool, builder, platform, base: Path, rel: s
     return "ask"
 
 
-def _cap(tests: list) -> tuple:
-    """At most twelve tests per file in the record, sorted, with the real count."""
+def _cap(tests: list, limit=MAX_TESTS) -> tuple:
+    """At most limit tests per file in the record, sorted, with the real count."""
     ordered = sorted(tests)
-    return ordered[:MAX_TESTS], len(ordered)
+    if limit is None:
+        return ordered, len(ordered)
+    return ordered[:limit], len(ordered)
 
 
-def build(root, test_map=None) -> dict:
+def build(root, test_map=None, max_tests=MAX_TESTS) -> dict:
     """Walk the files git tracks in the project at root and return one record.
 
     test_map is a path to a JSON file inside the project that maps source
-    files to test files. Every tracked file appears exactly once, in areas or
-    in skipped. The same tree gives the same record on every run apart from
-    "made".
+    files to test files. max_tests caps the tests list of each file; None
+    holds the full sorted list. Every tracked file appears exactly once, in
+    areas or in skipped. The same tree gives the same record on every run
+    apart from "made".
     """
     base = Path(os.path.abspath(root))
     rels = _tracked(base)
@@ -462,7 +468,7 @@ def build(root, test_map=None) -> dict:
         if rel in is_test:
             continue
         if rel in wanted:
-            capped, total = _cap(wanted[rel])
+            capped, total = _cap(wanted[rel], max_tests)
             files[rel]["tests"] = capped
             files[rel]["tests_total"] = total
             files[rel]["tests_how"] = HOW_MAP
@@ -496,14 +502,14 @@ def build(root, test_map=None) -> dict:
                 if plain & targets[t]:
                     found.add(t)
         if found:
-            capped, total = _cap(sorted(found))
+            capped, total = _cap(sorted(found), max_tests)
             files[rel]["tests"] = capped
             files[rel]["tests_total"] = total
             files[rel]["tests_how"] = HOW_NAMES
             continue
         same = sorted(t for t in test_rels if _area(t) == _area(rel))
         if same:
-            capped, total = _cap(same)
+            capped, total = _cap(same, max_tests)
             files[rel]["tests"] = capped
             files[rel]["tests_total"] = total
             files[rel]["tests_how"] = HOW_FOLDER

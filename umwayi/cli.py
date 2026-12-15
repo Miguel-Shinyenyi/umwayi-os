@@ -332,6 +332,9 @@ def build_parser() -> argparse.ArgumentParser:
     trsub = tr.add_subparsers(dest="tree_command", parser_class=_Parser)
     trsub.add_parser("show", help="print the tree of .umwayi/goal-tree.json, indented, one line per node (changes nothing)")
     trsub.add_parser("vet", help="vet every draft or back leaf against the code map of the root, one line per leaf (changes nothing)")
+    tkp = trsub.add_parser("keep", help="print the keep, add and frozen counts and the prompt lines of one leaf (changes nothing)")
+    tkp.add_argument("node_id", help="the leaf id, for example 1.1")
+    tkp.add_argument("--always", action="append", default=[], help="a test file that runs on every change (repeat)")
 
     au = sub.add_parser("autonomy", help="graded autonomy (layer 13): the owner's record, the score per class and "
                                          "autonomy.yaml; off by default")
@@ -901,6 +904,8 @@ def _cmd_tree(args, out) -> int:
     try:
         if getattr(args, "tree_command", None) == "vet":
             return _cmd_tree_vet(args, out)
+        if getattr(args, "tree_command", None) == "keep":
+            return _cmd_tree_keep(args, out)
         record = _goaltree.read(Path(args.root))
         if record is None:
             out.write("No tree yet.\n")
@@ -954,6 +959,41 @@ def _cmd_tree_vet(args, out) -> int:
     except (Exception, KeyboardInterrupt) as e:
         try:
             sys.stderr.write("umwayi: tree vet: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_tree_keep(args, out) -> int:
+    """Muse try 7, step 12: `umwayi tree keep ID [--always PATH]`. Reads the tree and builds the map of the root
+    with no cap, prints the keep, add and frozen counts and the prompt lines of one leaf. Reads only; changes
+    no state."""
+    from umwayi import codemap as _codemap
+    from umwayi import goalintegrity as _goalkeep
+    from umwayi import goaltree as _goaltree
+    try:
+        record = _goaltree.read(Path(args.root))
+        if record is None:
+            out.write("No tree yet.\n")
+            return 0
+        code_map = _codemap.build(Path(args.root), max_tests=None)
+        found = _goalkeep.integrity(record, args.node_id, code_map, always=getattr(args, "always", None) or [])
+        lines = _goalkeep.checks_line(found)
+        out.write(f"keep: {len(found['keep'])}\n")
+        out.write(f"add: {len(found['add'])}\n")
+        out.write(f"frozen: {len(found['frozen'])}\n")
+        out.write("\n".join(lines) + "\n")
+        return 0
+    except (_goaltree.TreeError, _codemap.CodemapError, _goalkeep.IntegrityError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return 2
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: tree keep: stopped by an unexpected error "
                              f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
         except Exception:
             pass
