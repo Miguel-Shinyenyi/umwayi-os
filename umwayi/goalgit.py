@@ -11,7 +11,8 @@ Rules this module keeps (requirements W9.R8.1 and W9.R8.9 to W9.R8.16):
   `-c core.fsmonitor=false`, `-C DIR`) and runs with a clean environment (`GIT_CONFIG_GLOBAL=/dev/null` and the rest).
 * Three writes exist in `COMMANDS`: `worktree add -b`, `worktree add --detach` and `worktree remove`. Each appears
   once. A fourth, `worktree add PATH BRANCH` of an existing task branch (`make_fix`), is the one entry of
-  `FIX_COMMANDS`. `PUBLISH_COMMANDS` holds two reads of `goal publish` and no write. No list
+  `FIX_COMMANDS`. `PUBLISH_COMMANDS` holds two reads of `goal publish` and no write. Two more reads, the tip of
+  `origin/main` and the fork point of a task branch from `main`, are the two entries of `MAIN_COMMANDS`. No list
   holds push, merge, rebase, pull, fetch, reset, clean, checkout, switch, branch, tag, stash, commit, prune, lock,
   move, repair, --force or -f. There is no force flag anywhere, and no function here deletes a branch.
 * A name or a path that enters a list matches a fixed pattern first. A path comes only from `worktree_path` and passes
@@ -95,7 +96,6 @@ COMMANDS = {
     "has_main": ("root", ("rev-parse", "--verify", "--quiet", "refs/heads/main"), False),
     "base": ("root", ("rev-parse", "refs/heads/main"), False),
     "has_origin_main": ("root", ("rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"), False),
-    "origin_main_tip": ("root", ("rev-parse", "--verify", "refs/remotes/origin/main"), False),
     "behind_origin": ("root", ("rev-list", "--count", "refs/heads/main..refs/remotes/origin/main"), False),
     "branch_exists": ("root", ("rev-parse", "--verify", "--quiet", "refs/heads/{BRANCH}"), False),
     "worktree_list": ("root", ("worktree", "list", "--porcelain", "-z"), False),
@@ -118,12 +118,6 @@ WRITES = tuple(name for name, (_, _, writes) in COMMANDS.items() if writes)
 FIX_COMMANDS = {
     "worktree_add_existing": ("root", ("worktree", "add", "{PATH}", "{BRANCH}"), True),
 }
-# The one write that removes a task branch (muse try 6, step 14): `branch -d` of the task's own branch only, when it
-# holds no work. `-d` and never `-D`, so git itself refuses a branch with commits nothing else holds. The branch name
-# comes from the goal and task ids, never from a caller. Kept apart from COMMANDS for the same reason as FIX_COMMANDS.
-BRANCH_COMMANDS = {
-    "branch_delete": ("root", ("branch", "-d", "{BRANCH}"), True),
-}
 # The reads of `goal publish`. G-0043 T-02: does the task branch hold origin/main, and does it still hold the
 # reviewed tip after the merge tool ran. G-0093 T-01: the commits after the reviewed tip (id, parents, author,
 # committer, whole message) and the files one of them changed, with no replace ref and no hidden submodule. Reads only.
@@ -139,6 +133,13 @@ PUBLISH_COMMANDS = {
     "branch_has_origin_main": ("root", ("merge-base", "--is-ancestor", "refs/remotes/origin/main", "refs/heads/{BRANCH}"),
                                False),
     "branch_has_tip": ("root", ("merge-base", "--is-ancestor", "{TIP}", "refs/heads/{BRANCH}"), False),
+}
+# Two more reads, kept apart from COMMANDS for the same reason as FIX_COMMANDS. The tip of `refs/remotes/origin/main`
+# as of the last fetch (muse try 6, step 8: the loop fetches before it compares, as the merge itself does) and the
+# fork point of a task branch from the local `main` (muse try 6, step 17: a pull request counts its files from its
+# base branch, not from the older base the task started from). Reads only.
+MAIN_COMMANDS = {
+    "origin_main_tip": ("root", ("rev-parse", "--verify", "refs/remotes/origin/main"), False),
     "fork_point": ("root", ("merge-base", "refs/heads/main", "refs/heads/{BRANCH}"), False),
 }
 # G-0129 T-01: the reads that judge a merge of main and a generated files commit after the reviewed tip. Is a commit on
@@ -188,17 +189,17 @@ def spawn_env(home: bool = False, environ=None) -> dict:
 
 
 def _command(name: str) -> tuple:
-    """The entry of `COMMANDS`, `FIX_COMMANDS`, `BRANCH_COMMANDS`, `PUBLISH_COMMANDS`, `STOPPED_COMMANDS`, `RESUME_COMMANDS` or `FIX_TEST_COMMANDS` for `name`.
+    """The entry of `COMMANDS`, `FIX_COMMANDS`, `PUBLISH_COMMANDS`, `MAIN_COMMANDS`, `STOPPED_COMMANDS`, `RESUME_COMMANDS` or `FIX_TEST_COMMANDS` for `name`.
     ValueError for any other name."""
     if isinstance(name, str):
         if name in COMMANDS:
             return COMMANDS[name]
         if name in FIX_COMMANDS:
             return FIX_COMMANDS[name]
-        if name in BRANCH_COMMANDS:
-            return BRANCH_COMMANDS[name]
         if name in PUBLISH_COMMANDS:
             return PUBLISH_COMMANDS[name]
+        if name in MAIN_COMMANDS:
+            return MAIN_COMMANDS[name]
         if name in STOPPED_COMMANDS:
             return STOPPED_COMMANDS[name]
         if name in RESUME_COMMANDS:
@@ -955,23 +956,6 @@ def reclaim(root, goal: str, task: str, tip: str) -> Removal:
     if not (isinstance(tip, str) and _SHA.fullmatch(tip)):
         raise ValueError("bad tip")
     return _remove_clean(root, goal, task, tip)
-
-
-def remove_task_branch(root, goal: str, task: str, at: str) -> bool:
-    """Remove the task's own branch when it still points at `at` (muse try 6, step 14): `branch -d`, never `-D`, so a
-    branch that holds commits `at` does not name is refused by git itself and stays. The branch name comes from the
-    goal and task ids, never from a caller. True only when git removed it; a missing branch, a moved branch, a refusal
-    by git, or a branch checked out in a worktree is False, so the caller asks the owner as before. Never force."""
-    _ids(goal, task)
-    if not (isinstance(at, str) and _SHA.fullmatch(at)):
-        raise ValueError("bad BASE")
-    branch = task_branch(goal, task)
-    try:
-        if _branch_tip(root, branch) != at:
-            return False
-        return run_git("branch_delete", root, BRANCH=branch).ok
-    except (GitError, Refused, ValueError):
-        return False
 
 
 def remove_plan(root, goal: str, base: str | None = None) -> Removal:

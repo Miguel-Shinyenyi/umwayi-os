@@ -2877,9 +2877,9 @@ class Q0593Step14OrphanBranchTests(RunCmdCase):
     """Step 14 only (Q-0593): an answered task whose branch is left with no worktree goes on.
 
     With work on the branch the worktree is made again from the branch, the way a fix try makes its worktree, and
-    the task goes on with no builder; with no work the empty branch is removed and the task builds from the start.
-    A reset branch, a branch checked out elsewhere, tries left, or anything unreadable still asks as before. Never
-    force, and never a delete of a branch that holds work."""
+    the task goes on with no builder; with no work the worktree is made again from that branch too and the task
+    builds from the start in it, the same as building on a fresh one. A reset branch, a branch checked out
+    elsewhere, tries left, or anything unreadable still asks as before, and no branch is ever deleted."""
 
     T1 = "T-01"
     BRANCH = "umwayi/g-0001-t-01"
@@ -2981,14 +2981,14 @@ class Q0593Step14OrphanBranchTests(RunCmdCase):
         self.unhouse(goal)
         self.assertIsNone(gr.answered_orphan_point(self.root, goal, self.T1), "tries are left")
 
-    def test_a_branch_reset_to_an_unmerged_base_is_empty_but_stays(self):
+    def test_a_branch_reset_to_a_base_off_main_is_not_an_orphan(self):
         goal = self.capped_answered()
         t = self.record(goal)
         self.unhouse(goal)
         rs.git(self.root, "update-ref", "refs/heads/" + self.BRANCH, t["base"])
-        self.assertEqual(gr.answered_orphan_point(self.root, goal, self.T1), ("empty", t["base"], t["tip"]))
-        self.assertFalse(gg.remove_task_branch(self.root, goal, self.T1, t["base"]),
-                         "the base holds refused work: -d refuses and the branch stays")
+        self.assertEqual(self.branch_tip(), t["base"])
+        self.assertIsNone(gr.answered_orphan_point(self.root, goal, self.T1),
+                          "the base holds refused work off main: a doubtful branch asks as before")
 
     def test_a_branch_ahead_of_an_empty_record_is_not_an_orphan(self):
         goal = self.empty_answered()
@@ -3016,39 +3016,14 @@ class Q0593Step14OrphanBranchTests(RunCmdCase):
         self.unhouse(goal)
         self.assertIsNone(gr.answered_orphan_point(self.root, goal, self.T1))
 
-    # ---- the delete command: checked, never force ----------------------------------
+    # ---- no branch is ever deleted -------------------------------------------------
 
-    def test_the_branch_delete_command_is_pinned(self):
-        self.assertEqual(gg.BRANCH_COMMANDS,
-                         {"branch_delete": ("root", ("branch", "-d", "{BRANCH}"), True)})
+    def test_there_is_no_branch_delete_command(self):
+        self.assertFalse(hasattr(gg, "BRANCH_COMMANDS"))
+        self.assertFalse(hasattr(gg, "remove_task_branch"))
         self.assertNotIn("branch_delete", gg.COMMANDS)
-        self.assertNotIn("-D", gg.BRANCH_COMMANDS["branch_delete"][1])
-
-    def test_remove_task_branch_removes_only_its_empty_branch_at_its_tip(self):
-        goal = self.empty_answered()
-        t = self.record(goal)
-        self.assertTrue(gg.remove_task_branch(self.root, goal, self.T1, t["base"]))
-        self.assertFalse(rs.git(self.root, "rev-parse", "--verify", "--quiet",
-                                "refs/heads/" + self.BRANCH, check=False))
-
-    def test_remove_task_branch_refuses_a_branch_with_work(self):
-        goal = self.capped_answered()
-        t = self.record(goal)
-        self.unhouse(goal)
-        self.assertFalse(gg.remove_task_branch(self.root, goal, self.T1, t["tip"]))
-        self.assertFalse(gg.remove_task_branch(self.root, goal, self.T1, t["base"]))
-        self.assertEqual(self.branch_tip(), t["tip"], "a branch that holds work stays")
-
-    def test_remove_task_branch_refuses_a_moved_or_missing_branch(self):
-        goal = self.empty_answered()
-        t = self.record(goal)
-        self.assertFalse(gg.remove_task_branch(self.root, goal, self.T1, "0" * 40))
-        rs.git(self.root, "branch", "-d", self.BRANCH)
-        self.assertFalse(gg.remove_task_branch(self.root, goal, self.T1, t["base"]))
         with self.assertRaises(ValueError):
-            gg.remove_task_branch(self.root, "nope", self.T1, t["base"])
-        with self.assertRaises(ValueError):
-            gg.remove_task_branch(self.root, goal, self.T1, "not-a-sha")
+            gg.argv_for("branch_delete", "/tmp/x", BRANCH=self.BRANCH)
 
     # ---- the start: work goes on, empty builds over ---------------------------------
 
@@ -3064,17 +3039,22 @@ class Q0593Step14OrphanBranchTests(RunCmdCase):
         self.assertEqual(self.tries(goal), tries_before, "no fix try is counted")
         self.assertTrue(any("made again from its kept branch" in line for line in self.said), self.said)
 
-    def test_an_empty_branch_is_removed_and_the_task_builds_from_the_start(self):
+    def test_an_empty_branch_is_kept_and_the_task_builds_from_the_start_in_it(self):
         goal = self.empty_answered()
         base = self.record(goal)["base"]
+        self.assertTrue(rs.git(self.root, "rev-parse", "--verify", "--quiet",
+                               "refs/heads/" + self.BRANCH, check=False))
         code = self.start(goal, [{"steps": rs.builder_steps(), "spend": 2},
                                 {"steps": rs.tester_steps(), "spend": 1},
                                 {"steps": rs.check_steps(), "spend": 1}])
         self.assertEqual(code, 0, self.warned)
         self.assertEqual(self.task_state(goal), ("in review", "checked"), self.warned)
         self.assertEqual(self.builders_started(), 1, "the task builds from the start")
-        self.assertNotEqual(self.branch_tip(), base, "the start remade the branch and committed new work on it")
-        self.assertTrue(any("empty branch is removed" in line for line in self.said), self.said)
+        self.assertTrue(rs.git(self.root, "rev-parse", "--verify", "--quiet",
+                               "refs/heads/" + self.BRANCH, check=False),
+                        "the empty branch is kept, not deleted")
+        self.assertNotEqual(self.branch_tip(), base, "the builder committed new work on the kept branch")
+        self.assertTrue(any("which holds no work" in line for line in self.said), self.said)
 
     def test_a_reset_branch_still_asks_as_leftover(self):
         goal = self.capped_answered()
@@ -3114,7 +3094,7 @@ class Q0593Step14OrphanBranchTests(RunCmdCase):
         self.assertEqual(self.answer(goal, "yes"), 0, self.warned)
         text = "\n".join(self.said)
         self.assertIn("starts the task over", text)
-        self.assertIn("removes the empty branch", text)
+        self.assertIn("makes its worktree again from the branch", text)
         self.assertNotIn("leftover", text)
 
 

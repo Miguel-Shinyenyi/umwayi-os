@@ -145,12 +145,12 @@ Step 16 (Q-0595, 2026-12-15): `MUSE_API_KEY` leaves the container and the doc, a
 - No real `muse` ran. Every new check uses a fake `muse` script with a made exit code, a made environment, and a planted credential name; the real launcher was read only for the path name, and no credential was opened, read or run for real.
 
 
-Step 14 (Q-0593, 2026-12-15): on the start of a task queued by an answer, when its own branch exists with no worktree of it registered and nothing else holding the branch, the worktree is made again from the branch with work on it and the task goes on with no builder, and an empty branch is removed and the task builds from the start.
+Step 14 (Q-0593, 2026-12-15): on the start of a task queued by an answer, when its own branch exists with no worktree of it registered and nothing else holding the branch, the worktree is made again from the branch with work on it and the task goes on with no builder, and the worktree is made again from an empty branch too and the task builds from the start in it.
 
 - An answered task with fix tries left still stops as leftover. The orphan point needs the cap used up, like step 10; a yes with tries left and no worktree asks the owner exactly as today.
-- The empty call needs the record base only. A branch at a base that is not on main (for example reset to a fix-try base that holds refused commits) reads as empty, but `git branch -d` refuses it, so the branch stays and the task still asks as leftover; the point cannot tell that case from a true empty branch by itself, and the delete is the backstop.
+- The empty call needs the record base on main. A branch at a base that main does not hold (for example reset to a fix-try base that holds refused commits) is not an orphan at all: a doubtful branch still asks as leftover, and the ancestor check is the backstop.
 - Extra commits on top of the recorded tip are let through. Only the recorded tip must still be held; the scope check judges the tree only up to the recorded tip, so refused content between the tip and the head is not re-judged for scope, though the tester still sees the whole tree.
-- A remake that fails does not retry. Kill, cap, an unreadable branch, or a branch that moved under the remake falls back to a plain build, which stops as leftover; the next start tries the remake again from the unchanged state.
+- A remake that fails does not retry. Kill, cap, an unreadable branch, or a branch that moved under the remake falls back to a plain build, which stops as leftover; the next start tries the remake again from the unchanged state. No branch is ever deleted; the empty branch stays and the task builds on it.
 - The answer lines are decided at answer time. A branch that is removed or a worktree that is made between the answer and the start changes what the start does, not what the answer said.
 - No real helper ran. Every new check uses temp git repos with fake builder, tester and check scripts; no real task ran and no real branch was merged.
 

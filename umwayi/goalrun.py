@@ -1960,14 +1960,15 @@ def answered_orphan_point(root, goal, task):
     """Muse try 6, step 14 (G-0210 T-02, G-0191 T-03, 2026-12-15): (kind, BASE, the recorded tip) when a task the owner
     answered yes after its fix tries ran out has its branch left with no worktree, else None. Kind is `work` when the
     branch holds work (a commit after the base, the recorded tip held: the worktree is made again from the branch and
-    the task goes on as in step 10) and `empty` when the branch tip is the base the record names (no commit after it:
-    the empty branch is removed and the task builds from the start). The branch must be the only thing left: no
-    worktree folder, no registration of the path or the branch (so a branch checked out elsewhere is not touched),
-    nothing else named. A branch past the base that does not hold the recorded tip holds commits the record does not
-    know, so it is None. Tries left, a missing base, and anything else unreadable are None: the task then takes the
-    path of any other task. Reads only; it changes nothing itself. The empty case needs no recorded tip: a branch at
-    the base holds no work whatever the tip says, and the delete itself (`branch -d`, never force) still refuses a
-    base with unmerged work, so that branch stays and asks as today."""
+    the task goes on as in step 10) and `empty` when the branch tip is the base the record names and that base is on
+    main (no commit after it: the worktree is made again from that branch and the task builds from the start in it,
+    the same as building on a fresh one). The branch must be the only thing left: no worktree folder, no registration
+    of the path or the branch (so a branch checked out elsewhere is not touched), nothing else named. A branch past
+    the base that does not hold the recorded tip holds commits the record does not know, so it is None, and so is a
+    branch at a base that main does not hold (a reset to a base with refused work): a doubtful branch still asks as
+    before. Tries left, a missing base, and anything else unreadable are None: the task then takes the path of any
+    other task. Reads only; it changes nothing itself. The empty case needs no recorded tip: a branch at the base
+    holds no work whatever the tip says."""
     try:
         t = gs.read_task(root, goal, task)
         branch = gp.branch_name(goal, task)
@@ -1991,6 +1992,8 @@ def answered_orphan_point(root, goal, task):
         if head is None:
             return None
         if head == base:
+            if not GIT.is_ancestor(root, base):
+                return None
             return ("empty", base, tip)
         if not tip or tip == base:
             return None
@@ -3007,15 +3010,25 @@ class _Run:
         self.step_kill()
 
     def remake_orphan_worktree(self, orphan):
-        """Muse try 6, step 14: make the worktree again from the kept branch of an answered task (kind `work`), the
-        way a fix try makes its worktree (`goalworktree.ensure`), and read step 10's point again. (BASE, the tip, the
-        path) when the task can now go on from its branch, else None: the task then builds from the start and its
-        branch stops it as leftover, as today. One line says which."""
-        _kind, _base, _tip = orphan
+        """Muse try 6, step 14: make the worktree again from the branch of an answered task left with no worktree,
+        the way a fix try makes its worktree (`goalworktree.ensure`), and read step 10's point again. (BASE, the tip,
+        the path) when the task can now go on from its branch, else None. With no work on the branch the worktree is
+        still made again from it and the task builds from the start in it (`kept_tree`): the branch is empty, so
+        building on it is the same as building on a fresh one. One line says which."""
+        kind, base, _tip = orphan
         err = goalworktree.ensure(self.root, self.goal, self.task)
         if err is not None:
             self.say(f"Goal {self.goal} task {self.task}: its worktree is gone and cannot be made again from its "
                      f"branch ({err}), so the task builds from the start and stops as leftover until you remove it.")
+            return None
+        if kind == "empty":
+            if GIT.branch_tip(self.root, self.branch) != base:
+                self.say(f"Goal {self.goal} task {self.task}: its branch changed while the worktree was made "
+                         "again, so the task builds from the start and stops as leftover until you remove it.")
+                return None
+            self.kept_tree = (base, gg.worktree_path(gg.real_root(self.root), self.goal, self.task))
+            self.say(f"Goal {self.goal} task {self.task}: its worktree is gone, so it is made again from its "
+                     "branch, which holds no work. The task builds from the start in it.")
             return None
         kept = answered_cap_point(self.root, self.goal, self.task)
         if kept is None:  # the branch moved under us; the build below stops as leftover, as today
@@ -3025,15 +3038,6 @@ class _Run:
         self.say(f"Goal {self.goal} task {self.task}: its worktree is gone, so it is made again from its kept "
                  "branch. The commit is kept, so no builder runs. Main is merged next, then the checks.")
         return kept
-
-    def remove_orphan_branch(self, orphan):
-        """Muse try 6, step 14: remove the empty branch of an answered task (kind `empty`) with the checked command
-        that removes a task branch (`branch -d`, never force). One line says so when it is gone; when it stays, the
-        build below stops as leftover, as today."""
-        _kind, base, _tip = orphan
-        if gg.remove_task_branch(self.root, self.goal, self.task, base):
-            self.say(f"Goal {self.goal} task {self.task}: its branch holds no work, so the empty branch is removed "
-                     "and the task builds from the start.")
 
     def go_pipeline(self):
         """queued to in review: the builder, the scope check, the tester, the guide's check (W9.R8). Returns an Outcome.
@@ -3055,15 +3059,10 @@ class _Run:
                 self.build()
             else:
                 orphan = answered_orphan_point(self.root, self.goal, self.task)
-                if orphan is not None and orphan[0] == "work":
-                    kept = self.remake_orphan_worktree(orphan)
-                else:
-                    kept = None
+                kept = self.remake_orphan_worktree(orphan) if orphan is not None else None
                 if kept is not None:
                     self.take_kept_work(*kept)
                 else:
-                    if orphan is not None and orphan[0] == "empty":
-                        self.remove_orphan_branch(orphan)
                     self.build()
         self.merge_main()
         self.review()
@@ -5405,7 +5404,9 @@ def _pick_task(env, goal):
         gs.repair(env.root, when=when, now=now)
         gs.deny_expired(env.root, when=when, now=now)
         lost = gs.mark_lost(env.root, when=when, now=now, holding=True)  # a running task whose own lock is free has no supervisor
-        taskqueue.add_lost(env.root, gs.stopped_of(env.root, lost), when)  # G-0256: a task that does not go on gets a row
+        just_stopped = gs.stopped_of(env.root, lost)
+        taskqueue.add_lost(env.root, just_stopped, when)  # G-0256: a task that does not go on gets a row
+        fresh = {t for (g, t) in just_stopped if g == goal}  # stopped by this very run: it holds, as before step 2
         sweep_unused(env)
         if kill.stopped(kill.state(env.root)):
             kill_all(env)
@@ -5424,6 +5425,8 @@ def _pick_task(env, goal):
                     first = blockers[0]
                     return Outcome(EXIT_OF_STATE.get(first["state"], 2), first["state"], first["reason"], "waiting")
                 return Outcome(2, "", "", "waiting")  # Q-0553: a plan that cannot be read holds the run
+            if task in fresh and not t["dropped"] and t["state"] not in ("merged", "in review"):
+                return Outcome(EXIT_OF_STATE.get(t["state"], 2), t["state"], t["reason"], "waiting")
             if t["dropped"] or t["state"] == "merged":
                 continue
             if t["state"] == "in review":

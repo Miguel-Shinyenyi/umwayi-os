@@ -1032,15 +1032,15 @@ def answer(ctx, goal, task, word):
         else:
             # muse try 6, step 14: yes after the fix tries ran out, with the branch left and no worktree. A branch
             # with work is made into a worktree again and goes on from its kept commit, so the rerun lines and the
-            # leftover warning do not apply; an empty branch is removed and the task builds from the start, so the
-            # rerun lines apply but no warning does.
+            # leftover warning do not apply; a branch with no work is made into a worktree again too and the task
+            # builds from the start in it, so the rerun lines apply but no warning does.
             orphan = gr.answered_orphan_point(ctx.root, goal, task)
             if orphan is not None and orphan[0] == "work":
                 ctx.say(queued, *resume_lines(t))
             elif orphan is not None:
                 ctx.say(queued, *rerun_lines(t),
-                        "The task's branch holds no work, so the next start removes the empty branch and builds "
-                        "from the start.")
+                        "The task's branch holds no work, so the next start makes its worktree again from the "
+                        "branch and builds from the start in it.")
             else:
                 ctx.say(queued, *rerun_lines(t),
                         "If the task's worktree or branch is still there, the next start stops as leftover until you remove it "
@@ -1608,10 +1608,13 @@ def _start_bases(ctx, goal):
 
 
 def _files_changed(ctx, goal, task, base):
-    """The number of files the pull request of the task changes against main: the fork point of the task branch and
-    the local main up to the tip of the branch now, asked at the root, so it needs no worktree and no state. The
-    task's start base is only the fallback when git cannot name a fork point: it is older than the pull request's
-    base whenever main moved since, and it counts main's own newer files too (muse try 6, step 17). `not counted`
+    """The number of files the pull request of the task changes against main, asked at the root, so it needs no
+    worktree and no state. The start is the fork point of the task branch from the local main when git names one
+    whose diff to the tip is smaller than the base's: the fork point is newer than the base whenever main moved and
+    was merged in, and the base would count main's own newer files too (muse try 6, step 17). The base itself is the
+    start when git names no fork point, when the fork point is the tip (the branch is already merged, so nothing
+    differs from there), or when the base's own diff is the smaller one (a stacked task whose base is the first
+    task's tip counts only its own files, and a fix try that moved the record base keeps its count). `not counted`
     with no base, no branch, or no answer from git."""
     if not base:
         return "not counted"
@@ -1620,7 +1623,12 @@ def _files_changed(ctx, goal, task, base):
         tip = gr.GIT.branch_tip(ctx.root, branch)
         if tip is None:
             return "not counted"
-        start = gg.fork_point(ctx.root, branch) or base
+        start = gg.fork_point(ctx.root, branch)
+        if start is None or start == tip:
+            start = base
+        elif start != base and len(gr.GIT.changed_between(ctx.root, start, tip)) > len(
+                gr.GIT.changed_between(ctx.root, base, tip)):
+            start = base
         return str(len(gr.GIT.changed_between(ctx.root, start, tip)))
     except (UmwayiError, ValueError):
         return "not counted"
