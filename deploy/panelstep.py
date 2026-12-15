@@ -10,7 +10,10 @@ exactly right, and says which.
 prints the roles. It starts nothing.
 
 `merge` is the only place in this repository that merges a pull request, and it does so only when every one of these
-holds, in this order: the pull request's facts can be read; no changed file is on the never list; the checks are not
+holds, in this order: the pull request's facts can be read; no changed file is on the never list; the head holds the
+tip of main (Q-0469: `git rev-list --count HEAD..origin/main` is 0; else the step refuses and main is merged into the
+branch first, and a kept vote counts for the new head only when the change against main is unchanged apart from the
+merge); the checks are not
 still running (while a check still runs and none has failed the step waits: it asks nothing and records no refusal);
 both judges accept (after at most one second round); CI is green, there is no conflict, the logbook chain is whole and
 the three agents differ; shadow mode has at least 20 matching rows for the pull request's class and none that needed a
@@ -175,6 +178,105 @@ def limit_number_taken(root, head, paths) -> bool:
         return False
 
 
+BEHIND_MAIN = "behind_main"  # the word of a merge step refused because its head does not hold the tip of main (Q-0469)
+
+MAIN_BASE = "origin/main"  # what a merging head must hold the tip of
+
+
+def behind_main(root, head, base=MAIN_BASE) -> bool:
+    """True when `head` does not hold the tip of `base`: `git rev-list --count head..base` is above 0. Read only.
+    False on any doubt (an unreadable ref, a git failure): a head that cannot be read is refused as unreadable anyway,
+    and a merge that cannot be checked is not held back by this gate."""
+    if not isinstance(head, str) or not _SHA.fullmatch(head) or not isinstance(base, str) or not base:
+        return False
+    try:
+        p = subprocess.run(["git", "rev-list", "--count", f"{head}..{base}"], cwd=str(root),
+                           capture_output=True, text=True, timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if p.returncode != 0:
+        return False
+    try:
+        return int(p.stdout.strip()) > 0
+    except ValueError:
+        return False
+
+
+def pr_change(root, head, base=MAIN_BASE) -> str | None:
+    """The change `head` holds against `base`: `git diff base...head`, the merge base with base to head, so what main
+    added since is not in it. Read only. None on any doubt."""
+    if not isinstance(head, str) or not _SHA.fullmatch(head) or not isinstance(base, str) or not base:
+        return None
+    try:
+        p = subprocess.run(["git", "diff", f"{base}...{head}"], cwd=str(root),
+                           capture_output=True, text=True, timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if p.returncode != 0:
+        return None
+    return p.stdout
+
+
+def same_change(root, old, new, base=MAIN_BASE) -> bool:
+    """True only when the change each head holds against `base` reads and is equal: the pull request's diff against
+    main is unchanged apart from the merge of main (Q-0469). Anything unreadable, or any difference, is False: the
+    panel then votes again. The merge commit itself is never in either side, by the three-dot form."""
+    if old == new:
+        return True
+    first, second = pr_change(root, old, base), pr_change(root, new, base)
+    return isinstance(first, str) and first == second
+
+
+def holds_tip(root, old, new) -> bool:
+    """True when `old` is an ancestor of `new`: the new head only adds on top of the judged head, as a merge of main
+    does. False on any doubt: a rewritten branch is judged again."""
+    if not isinstance(old, str) or not _SHA.fullmatch(old) or not isinstance(new, str) or not _SHA.fullmatch(new):
+        return False
+    try:
+        p = subprocess.run(["git", "merge-base", "--is-ancestor", old, new], cwd=str(root),
+                           capture_output=True, text=True, timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return p.returncode == 0
+
+
+def carry_vote(root, votes_file, number: int, head, builder: str, names, draw=None, base=MAIN_BASE) -> bool:
+    """Q-0469: carry the kept vote of an older head of this pull request to this head, when this head only adds a
+    merge of main: the older head is an ancestor of this head and the change against main reads the same at both.
+    Only a vote in which both judges gave a verdict carries, only when the judges still draw the same from the kept
+    seed, and the newest such older head wins. True when a vote was carried: the caller then reads the kept vote for
+    this head as usual and no judge runs. False leaves everything as it was: the panel votes again."""
+    if votes_file is None or not (isinstance(head, str) and _SHA.fullmatch(head)):
+        return False
+    cands = []
+    for r in shadow._vote_rows(votes_file):
+        if r.get("pr") != number or r.get("head") == head or not isinstance(r.get("head"), str):
+            continue
+        if shadow._stale_empty(r):
+            continue
+        votes = r.get("votes")
+        if not isinstance(votes, list) or len(votes) != 2:
+            continue
+        if not all(isinstance(shadow._kept_verdict(v), panel.Verdict) for v in votes):
+            continue  # a silence never carries: it is day-scoped and voted on again by its own rule
+        cands.append(r["head"])
+    for old in reversed(cands):
+        try:
+            got = shadow.kept_vote(votes_file, number, old, builder, names, root, draw=draw)
+        except (panel.PanelError, ValueError):
+            continue
+        if got is None:
+            continue  # the panel changed since, or the row no longer draws the same judges: vote again
+        roles, first, second, round_n, seed = got
+        if not holds_tip(root, old, head):
+            continue
+        if not same_change(root, old, head, base):
+            continue  # the merge resolved a conflict by hand: the change differs, so the panel votes again
+        if shadow.keep_vote(votes_file, number, head, seed, roles, first, second, round_n):
+            return True
+    return False
+
+
 def merge(root, number: int, builder: str, names, goal: str, task: str, *, shadow_file=shadow.RESULTS, run=shadow._agent_run,
           gh=shadow._gh, head_of=_gh_head, do_merge=_gh_merge, sleep=time.sleep, veto_s=panel.VETO_MINUTES * 60,
           when=None, out=print, environ=None, post=None, seed=None, start_fix=False, run_fix=None,
@@ -206,6 +308,14 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     never = panel.never_delegated(facts["paths"])
     if never:
         return stop(never, tell=True)
+    if behind_main(root, head):
+        # Q-0469: the head does not hold the tip of main. No vote is spent: main is merged into the branch first
+        # (step 8) and the new head is judged then; a kept vote carries only when the change is unchanged apart
+        # from the merge. Merging this head would take limit number 422 twice, as pull requests 404 and 405 did.
+        # This gate runs before the number check: a head behind main is never judged, whatever else holds for it.
+        out(f"Panel: pull request #{number} was not merged ({BEHIND_MAIN}): its head does not hold the tip of "
+            "origin/main. Main is merged into the branch first; the new head is judged then.")
+        return REFUSED, BEHIND_MAIN
     if limit_number_taken(root, head, facts["paths"]):
         return stop(NUMBER_TAKEN)  # no vote is spent: the loop merges main into it and the new head is judged
     draw = draw or shadow.judges_for
@@ -227,6 +337,10 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         return REFUSED, CHECKS_RUNNING
     # one vote for one head: a vote kept at this very head (taken while the checks ran, or by the shadow step) is read
     # and no judge runs again. The head of the diff must be the head this step merges at.
+    if votes_file is not None and head is not None and carry_vote(root, votes_file, number, head, builder, names,
+                                                                  draw=draw):
+        out(f"Panel: the vote on pull request #{number} was kept for an older head and the change against main is "
+            "unchanged apart from the merge of main. No judge was asked again.")
     at = facts.get("head") if facts.get("head") == head else None
     roles, first, second, round_n, _seed, kept = shadow.vote_at(root, number, builder, names, diff, at, votes_file, run,
                                                                 seed, draw=draw, day_left=day_left)
@@ -324,6 +438,12 @@ def finish(root, number: int, head: str, *, gh=shadow._gh, head_of=_gh_head, do_
                 "nothing was recorded.")
             return REFUSED, CHECKS_RUNNING
         return stop("not_green_now", tell=True)
+    if behind_main(root, head):
+        # Q-0469: main moved inside the veto window (pull requests 404 and 405: green alone, broken together).
+        # The judged head no longer holds the tip, so it is not merged: main is merged into the branch first.
+        out(f"Panel: pull request #{number} was not merged ({BEHIND_MAIN}): its head no longer holds the tip of "
+            "origin/main. Main is merged into the branch first; the new head is judged then.")
+        return REFUSED, BEHIND_MAIN
     if limit_number_taken(root, head, facts.get("paths")):
         return stop(NUMBER_TAKEN)
     if panel.never_delegated(facts.get("paths") or ()):

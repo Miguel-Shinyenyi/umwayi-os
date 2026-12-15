@@ -1372,5 +1372,229 @@ class Q0479Tests(unittest.TestCase):
                     self.assertFalse(seen.get("day_left"))
 
 
+class Q0469Tests(unittest.TestCase):
+    """Step 9 only (Q-0469, 2026-12-15): a pull request merges only when it holds the tip of main.
+
+    Before the panel's merge the head must hold the tip of origin/main (`git rev-list --count HEAD..origin/main`
+    is 0). A head behind main is refused with the fixed word `behind_main` and no judge runs; main is merged into
+    the branch first and the new head is judged then. A kept vote counts for the new head only when the change
+    against main is unchanged apart from the merge; a hand-resolved conflict is voted on again. Two branches that
+    each pass alone and clash together are tried here with real git: the second merges only after it holds the tip,
+    and then it is refused for the number both took."""
+
+    OTHER = "docs-parts/known-limits/b-two.md"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "repo"
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "t")
+        self.git("config", "user.email", "t@example.invalid")
+        self.git("config", "commit.gpgsign", "false")
+        (self.root / "base.txt").write_text("base\n", encoding="utf-8")
+        self.git("add", "base.txt")
+        self.git("commit", "-qm", "base")
+        self.set_origin_main("main")
+        self.votes = Path(self.tmp.name) / "panel-votes.jsonl"
+        self.said = []
+
+    def git(self, *args, cwd=None):
+        out = subprocess.run(["git", *args], cwd=str(cwd or self.root), capture_output=True, text=True,
+                             timeout=120)
+        self.assertEqual(out.returncode, 0, f"git {' '.join(args)}: {out.stderr}")
+        return out.stdout.strip()
+
+    def set_origin_main(self, ref):
+        self.git("update-ref", "refs/remotes/origin/main", self.git("rev-parse", ref))
+
+    def commit_file(self, rel, text, message):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        self.git("add", rel)
+        self.git("commit", "-qm", message)
+        return self.git("rev-parse", "HEAD")
+
+    def part(self, title, number):
+        return f"section: New limits\ntitle: {title}\nnumber: {number}\n\nThe body of {title}\n"
+
+    def facts(self, head, paths=("x.txt",)):
+        return {"paths": list(paths), "merged": False, "mergeable": True, "ci_green": True, "diff": "+x\n",
+                "head": head}
+
+    def test_a_head_behind_main_is_behind_and_the_tip_is_not(self):
+        self.git("checkout", "-qb", "feat")
+        head = self.commit_file("x.txt", "x\n", "feat work")
+        self.git("checkout", "-q", "main")
+        tip = self.commit_file("other.txt", "other\n", "main moves")
+        self.set_origin_main("main")
+        self.assertTrue(panelstep.behind_main(str(self.root), head))
+        self.assertFalse(panelstep.behind_main(str(self.root), tip))
+
+    def test_doubt_is_not_behind(self):
+        tip = self.git("rev-parse", "HEAD")
+        self.assertFalse(panelstep.behind_main(str(self.root), "a" * 40))
+        self.assertFalse(panelstep.behind_main(str(self.root), None))
+        self.assertFalse(panelstep.behind_main(str(self.root), tip, base="refs/remotes/no-such-base"))
+        self.assertFalse(panelstep.behind_main("/nowhere-at-all", tip))
+
+    def test_the_merge_step_refuses_a_head_behind_main_and_asks_no_judge(self):
+        def boom(*args, **kwargs):
+            raise AssertionError("no judge runs for a head behind main")
+
+        self.git("checkout", "-qb", "feat")
+        head = self.commit_file("x.txt", "x\n", "feat work")
+        self.git("checkout", "-q", "main")
+        self.commit_file("other.txt", "other\n", "main moves")
+        self.set_origin_main("main")
+        got = panelstep.merge(str(self.root), 7, "b", ["b", "j1", "j2"], "G-0001", "T-01", run=boom,
+                              gh=lambda root, number: self.facts(head), head_of=lambda root, number: head,
+                              do_merge=boom, out=self.said.append, votes_file=self.votes, seed="a" * 16)
+        self.assertEqual(got, (panelstep.REFUSED, panelstep.BEHIND_MAIN))
+        self.assertTrue(any("tip of" in line and panelstep.BEHIND_MAIN in line for line in self.said), self.said)
+
+    def test_the_merge_step_at_the_tip_asks_the_judges(self):
+        asked = []
+        roles = panel.Roles("b", ("j1", "j2"), False)
+
+        def run(root, agent, prompt):
+            asked.append(agent)
+            return accept(prompt.rsplit("Nonce: ", 1)[1].strip())
+
+        head = self.git("rev-parse", "HEAD")  # the tip of origin/main
+        shadow_file = Path(self.tmp.name) / "panel-shadow.jsonl"
+        shadow_file.write_text("", encoding="utf-8")
+        got = panelstep.merge(str(self.root), 7, "b", ["b", "j1", "j2"], "G-0001", "T-01", run=run,
+                              gh=lambda root, number: self.facts(head), head_of=lambda root, number: head,
+                              do_merge=lambda root, number, head: True, out=self.said.append,
+                              shadow_file=str(shadow_file), votes_file=self.votes, seed="a" * 16,
+                              draw=lambda builder, names, seed, key, root=None: roles)
+        self.assertEqual(asked, ["j1", "j2"])  # the gate passed: the vote was spent
+        self.assertEqual(got, (panelstep.REFUSED, "shadow_not_enough"))
+
+    def test_the_finish_refuses_when_main_moved_inside_the_veto_window(self):
+        def boom(*args, **kwargs):
+            raise AssertionError("nothing merges behind main")
+
+        head = self.git("rev-parse", "HEAD")
+        self.commit_file("other.txt", "other\n", "main moves during the window")
+        self.set_origin_main("main")
+        got = panelstep.finish(str(self.root), 7, head, gh=lambda root, number: self.facts(head),
+                               head_of=lambda root, number: head, do_merge=boom, out=self.said.append)
+        self.assertEqual(got, (panelstep.REFUSED, panelstep.BEHIND_MAIN))
+
+    def test_the_finish_merges_when_the_head_still_holds_the_tip(self):
+        head = self.git("rev-parse", "HEAD")
+        got = panelstep.finish(str(self.root), 7, head, gh=lambda root, number: self.facts(head),
+                               head_of=lambda root, number: head,
+                               do_merge=lambda root, number, head: True, out=self.said.append)
+        self.assertEqual(got, (panelstep.MERGED, "agree"))
+
+    def keep_accepts(self, number, head, seed="b" * 16):
+        roles = panel.Roles("b", ("claude-j1", "muse-j2"), False)
+        first = panel.Verdict("accept", ("ok",), "Fine.")
+        second = panel.Verdict("accept", ("ok",), "Fine.")
+        self.assertTrue(shadow.keep_vote(self.votes, number, head, seed, roles, first, second, 1))
+        return roles
+
+    def constant_draw(self, roles):
+        return lambda builder, names, seed, key, root=None: roles
+
+    def test_a_clean_merge_of_main_carries_the_kept_vote(self):
+        def boom(*args, **kwargs):
+            raise AssertionError("a carried vote asks no judge")
+
+        self.git("checkout", "-qb", "feat")
+        head = self.commit_file("y.txt", "change\n", "feat work")
+        roles = self.keep_accepts(7, head)
+        self.git("checkout", "-q", "main")
+        self.commit_file("other.txt", "other\n", "main moves")
+        self.set_origin_main("main")
+        self.git("checkout", "-q", "feat")
+        self.git("merge", "-q", "--no-edit", "main")
+        new = self.git("rev-parse", "HEAD")
+        self.assertNotEqual(new, head)
+        self.assertTrue(panelstep.carry_vote(str(self.root), self.votes, 7, new, "b",
+                                             ["b", "claude-j1", "muse-j2"], draw=self.constant_draw(roles)))
+        roles2, first, second, _round, _seed, kept = shadow.vote_at(
+            str(self.root), 7, "b", ["b", "claude-j1", "muse-j2"], "+x\n", new, self.votes, boom,
+            "c" * 16, draw=self.constant_draw(roles))
+        self.assertTrue(kept)  # the carried vote stands: no judge ran
+        self.assertEqual([v.verdict for v in (first, second)], ["accept", "accept"])
+
+    def test_a_hand_resolved_conflict_is_voted_on_again(self):
+        self.git("checkout", "-qb", "feat")
+        head = self.commit_file("y.txt", "branch line\n", "feat work")
+        roles = self.keep_accepts(7, head)
+        self.git("checkout", "-q", "main")
+        self.commit_file("y.txt", "main line\n", "main moves")
+        self.set_origin_main("main")
+        self.git("checkout", "-q", "feat")
+        out = subprocess.run(["git", "merge", "--no-edit", "main"], cwd=str(self.root), capture_output=True,
+                             text=True, timeout=120)
+        self.assertNotEqual(out.returncode, 0)  # the same file clashes: a hand resolution follows
+        (self.root / "y.txt").write_text("branch line\nplus a hand written line\n", encoding="utf-8")
+        self.git("add", "y.txt")
+        self.git("commit", "-qm", "resolve the clash by hand")
+        new = self.git("rev-parse", "HEAD")
+        self.assertTrue(panelstep.holds_tip(str(self.root), head, new))
+        self.assertFalse(panelstep.same_change(str(self.root), head, new))
+        self.assertFalse(panelstep.carry_vote(str(self.root), self.votes, 7, new, "b",
+                                              ["b", "claude-j1", "muse-j2"], draw=self.constant_draw(roles)))
+
+    def test_a_rewritten_branch_is_voted_on_again(self):
+        self.git("checkout", "-qb", "feat")
+        head = self.commit_file("y.txt", "change\n", "feat work")
+        roles = self.keep_accepts(7, head)
+        self.git("checkout", "-q", "main")
+        self.commit_file("other.txt", "other\n", "main moves")
+        self.set_origin_main("main")
+        self.git("checkout", "-qb", "rebuilt", "main")
+        new = self.commit_file("y.txt", "change\n", "the same change rebuilt")
+        self.assertTrue(panelstep.same_change(str(self.root), head, new))
+        self.assertFalse(panelstep.holds_tip(str(self.root), head, new))
+        self.assertFalse(panelstep.carry_vote(str(self.root), self.votes, 7, new, "b",
+                                              ["b", "claude-j1", "muse-j2"], draw=self.constant_draw(roles)))
+
+    def test_two_branches_each_pass_alone_and_clash_together(self):
+        def boom(*args, **kwargs):
+            raise AssertionError("a refused head asks no judge")
+
+        ours = "docs-parts/known-limits/a-one.md"
+        self.git("checkout", "-qb", "feat-a")
+        head_a = self.commit_file(ours, self.part("one", 422), "take 422")
+        self.git("checkout", "-q", "main")
+        self.git("checkout", "-qb", "feat-b")
+        head_b = self.commit_file(self.OTHER, self.part("two", 422), "take 422 too")
+        self.git("checkout", "-q", "main")
+        from umwayi import goalpush
+        # Each branch passes alone: no part of origin/main holds 422 yet.
+        self.assertFalse(goalpush.limit_number_clash(str(self.root), head_a, [ours]))
+        self.assertFalse(goalpush.limit_number_clash(str(self.root), head_b, [self.OTHER]))
+        # The first branch merges (a fast-forward here); the tip moves to it.
+        self.git("merge", "-q", "--ff-only", "feat-a")
+        self.set_origin_main("main")
+        # The second head is now behind main: the merge step refuses it and asks no judge.
+        self.assertTrue(panelstep.behind_main(str(self.root), head_b))
+        got = panelstep.merge(str(self.root), 8, "b", ["b", "j1", "j2"], "G-0002", "T-01", run=boom,
+                              gh=lambda root, number: self.facts(head_b, (self.OTHER,)),
+                              head_of=lambda root, number: head_b, do_merge=boom, out=self.said.append,
+                              votes_file=self.votes, seed="a" * 16)
+        self.assertEqual(got, (panelstep.REFUSED, panelstep.BEHIND_MAIN))
+        # Main is merged into the second branch; its new head holds the tip, but both took 422.
+        self.git("checkout", "-q", "feat-b")
+        self.git("merge", "-q", "--no-edit", "main")
+        new_b = self.git("rev-parse", "HEAD")
+        self.assertFalse(panelstep.behind_main(str(self.root), new_b))
+        self.assertTrue(goalpush.limit_number_clash(str(self.root), new_b, [self.OTHER]))
+        got = panelstep.merge(str(self.root), 8, "b", ["b", "j1", "j2"], "G-0002", "T-01", run=boom,
+                              gh=lambda root, number: self.facts(new_b, (self.OTHER,)),
+                              head_of=lambda root, number: new_b, do_merge=boom, out=self.said.append,
+                              votes_file=self.votes, seed="a" * 16)
+        self.assertEqual(got, (panelstep.REFUSED, panelstep.NUMBER_TAKEN))
+
+
 if __name__ == "__main__":
     unittest.main()

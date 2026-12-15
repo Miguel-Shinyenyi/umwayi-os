@@ -49,3 +49,13 @@ Step 7 (Q-0479, 2026-12-15): a missing answer is not a vote; with day budget lef
 - A hand-edited votes row never seats anyone. Rows that fail the shape check are passed over for the retry and for the standing silence; at most one fresh vote goes out over such rows, and once a sound row is kept the bound holds again.
 - The owner still hears once when the silence stands. While an ask is left the merge step stays silent; only the standing silence goes to the owner, with the word `unclear`.
 - No real helper ran. Every new check uses made-up verdict texts, a fake judge run, and a fake merge step; the two-ask bound was shown by counting rows and runs.
+
+What merging only at the tip of main does not cover
+
+Step 9 (Q-0469, 2026-12-15): before the panel's merge the head must hold the tip of `origin/main`; a head behind it is refused with `behind_main` and no judge runs, and a kept vote carries to the new head only when the change against main reads the same apart from the merge.
+
+- Nothing here merges main into the branch. Step 8 builds that lane in another worktree; a `behind_main` refusal waits for it, and the head it makes is judged (or carried) then. Until it runs, a behind head stays refused.
+- The tip is read from the local `origin/main`, never fetched. A root that has not fetched since main moved refuses a head that GitHub would call current, and the refusal stands until the next fetch moves the local ref.
+- The change comparison is byte exact. A merge that shifts hunk line numbers the judges never saw still counts as changed, so the panel votes again; that is the safe side.
+- A silence never carries. Only a kept vote in which both judges gave a verdict is copied to the new head; a silent head is asked again by its own rule.
+- No real helper ran and no real pull request merged. Every new check uses temp git repos, made-up verdict texts, a fake merge step and fake GitHub heads.
