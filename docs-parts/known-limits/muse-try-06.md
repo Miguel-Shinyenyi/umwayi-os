@@ -101,9 +101,6 @@ Step 11 (Q-0506, 2026-12-15): the head of a pull request is read once per pull r
 - A failed write is said on the slice output only. When the home directory itself is gone, the line still prints but nothing is kept, and the next pass tries again.
 - No real helper ran. Every new check uses a fake merge step, a fake GitHub head, and made-up home files; the three asks a day were shown with moving fake heads.
 
-section: Goal loop
-title: What a plan that goes to the owner saying why does not cover
-number: 449
 
 Step 12 (Q-0590, 2026-12-15): every path in `deploy/panelstep.py` that sends a plan to the owner names one fixed reason word and one plain sentence, in the driver's log, the logbook entry and the message the owner sees.
 
