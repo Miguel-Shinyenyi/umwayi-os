@@ -2511,7 +2511,8 @@ The planning prompt tells the guide never to put a quoted sentence that ends in 
 ### 445. The repair lock has no timeout
 
 - A umwayi process that hangs while it holds `goal.repair.lock` holds it until someone stops it. The steps are in `docs/review-queue-design.md`, under "Clearing a stale repair lock".
-- Those steps come from reading the code. No one has run them against a hung repair, and no test covers them.
+- `RepairLockGuideTests` in `tests/test_docs.py` runs the `lsof` and `kill` steps against a process that holds the lock and only sleeps. No one has run them against a real hung repair, and Ctrl-C is not tried.
+- Those tests need `lsof` on the machine that runs them.
 
 ## Cloud runs (G-0170), found while building the Modal test app
 
