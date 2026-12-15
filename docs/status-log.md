@@ -42,6 +42,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-15 | 432 | Count each fail open start of the repair first gate in the trouble log | python3 -m unittest tests.test_loop_repair_first |
 | 2026-12-15 | 431 | New tests show a pull request head that moves inside the veto window is not merged on the old vote. | python3 -B -m unittest tests.test_q0272_veto_head, 5 tests, OK |
 | 2026-12-15 | see the pull request | Muse Code try 7, step 10: one vote per node by two judges, with the judges rule and the vote record | python3 -m unittest tests.test_muse_try_07_vote |
+| 2026-12-15 | see the pull request | Muse Code try 7, step 19: the tree status view, leaf counts and the status line | python3 -m unittest tests.test_muse_try_07_view |
 | 2026-12-15 | see the pull request | Muse Code try 7, step 11: the deterministic vet of a leaf, with one line per leaf on the tree command | python3 -m unittest tests.test_muse_try_07_vet |
 | 2026-12-15 | see the pull request | Muse Code try 7, step 3: the tree of goals of the current module, read and checked by code with no helper | python3 -m unittest tests.test_muse_try_07_tree |
 | 2026-12-15 | see the pull request | Muse Code try 7, step 5: the are-we-there check of the main goal, with proof in the project | python3 -m unittest tests.test_muse_try_07_there |
