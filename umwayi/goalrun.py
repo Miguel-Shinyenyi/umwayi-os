@@ -2421,6 +2421,9 @@ class _Run:
         day_left = goalbudget.day_left_uu(ledger, u, agent, platform, today)
         acct = self.account()
         cap, why = acct.next_cap(self.task, per_run, day_left)
+        cap, why = open_pass_cap(self, u, cap, why, f"Goal {self.goal} task {self.task}", "task",
+                                 acct.task_left(self.task), acct.task_budgets.get(self.task), acct.goal_left(),
+                                 acct.goal_budget, day_left, per_run)
         share = getattr(self, "_side_caps", {}).get(role)
         if share is not None and cap >= 1:
             cap = max(1, min(cap, share))  # side by side: this run's share of what the task has left
@@ -4313,8 +4316,12 @@ class _FixRun(_Run):
         ledger = budget.read_ledger(self.root)
         day_left = goalbudget.day_left_uu(ledger, u, agent, platform, today)
         try_left = self.fix_budget - sum(self.spent.values())
-        goal_left = self.account().goal_left()
+        acct = self.account()
+        goal_left = acct.goal_left()
         cap, why = goalbudget.next_cap(try_left, goal_left, u.limits["per_run"], day_left)
+        cap, why = open_pass_cap(self, u, cap, why, f"Goal {self.goal} task {self.task}", "fix", try_left,
+                                 self.fix_budget, goal_left, acct.goal_budget, day_left,
+                                 u.limits["per_run"])
         if cap < 1:
             if why == "goal":
                 self.stop_goal_for_budget()
@@ -4823,7 +4830,12 @@ class _PlanRun(_Run):
         ledger = budget.read_ledger(self.root)
         day_left = goalbudget.day_left_uu(ledger, u, agent, platform, today)
         plan_left = int(self.g["plan_budget_uu"])
-        cap = goalbudget.cap(plan_left, plan_left, u.limits["per_run"], day_left)
+        cap, why = goalbudget.next_cap(plan_left, plan_left, u.limits["per_run"], day_left)
+        if why == "goal":  # both next_cap slots hold the plan budget here; it is the plan budget that binds
+            why = "plan"
+        cap, _why = open_pass_cap(self, u, cap, why, f"Goal {self.goal}", "plan", plan_left,
+                                  int(self.g["plan_budget_uu"]), plan_left, int(self.g["plan_budget_uu"]),
+                                  day_left, u.limits["per_run"])
         if cap < 1:
             self.finish("budget_said_ask")
         reading = _cap_reading(u, platform, cap)  # step 12: a run `agent run` would refuse starts no helper
@@ -5024,6 +5036,15 @@ class _PlanRun(_Run):
         ledger = budget.read_ledger(self.root)
         day_left = goalbudget.day_left_uu(ledger, u, agent, platform, self.env.when()) if u is not None else 0
         cap = goalbudget.cap(plan_left, plan_left, u.limits["per_run"] if u is not None else 0, day_left)
+        if cap < 1 and u is not None:
+            _cap, why = goalbudget.next_cap(plan_left, plan_left, u.limits["per_run"], day_left)
+            if why == "goal":  # both slots hold the plan budget here; it is the plan budget that binds
+                why = "plan"
+            cap, _why = open_pass_cap(self, u, cap, why, f"Goal {self.goal}", "plan", plan_left,
+                                      int(self.g["plan_budget_uu"]), plan_left, int(self.g["plan_budget_uu"]),
+                                      day_left, u.limits["per_run"])
+            if cap >= 1:
+                return cap, goalbudget.run_ids(budget.read_ledger(self.root))
         if cap < 1:
             self.say(f"The plan budget left does not cover a second planning run, so {stands}.")
             return None, None
@@ -5343,10 +5364,38 @@ def next_queued(root, goal):
     return None
 
 
+def open_pass_cap(run, u, cap, why, subject, own, own_left, own_budget, goal_left, goal_budget, day_left,
+                  per_run):
+    """Muse try 6, step 19 (Q-0616): in open mode a spent counted budget starts the run with the per-run cap instead
+    of refusing it. Returns the capped (cap, why) unchanged when the mode is capped, when it allows the run, or when
+    even the per-run cap does not fit (per_run still caps every start). Else one logbook line under
+    `budget.OPEN_SOURCE` and one said line name the limit that would have stopped the run, the figure, and that open
+    mode let it pass, and the run goes on with (per_run, "ok"). `own` is the run's own budget word: task, fix or plan.
+    A logbook that cannot be written ends the run as an unwritten record does."""
+    if budget.limited(u) or cap >= 1 or per_run < 1:
+        return cap, why
+    if why == "goal":
+        limit, have, of = "goal", goal_left, goal_budget
+    elif why == "day":
+        limit, have, of = "day", day_left, None
+    else:
+        limit, have, of = own, own_left, own_budget
+    line = f"{subject}: " + budget.open_pass_text(limit, have, of, per_run)
+    with run.locked():
+        try:
+            logbook.append(run.root, budget.open_pass_entry(run.env.when(), line))
+        except UmwayiError:
+            run.say(RECORD_FAILED)
+            raise _Done(Outcome(2, "", "", "record")) from None
+    run.say(line)
+    return per_run, "ok"
+
+
 def budget_block(root, goal, task):
     """G-0052 T-02 (refill): `task` or `goal` when starting `task` would pass its task budget or the goal budget, else None.
     The task budget is passed when nothing of it is left. The goal budget is passed when nothing is left or when less is left
-    than the task's own budget. A record that cannot be read or has no budget counts as the task budget (closed)."""
+    than the task's own budget. A record that cannot be read or has no budget counts as the task budget (closed).
+    Muse try 6, step 19: in open mode neither budget blocks the refill or the loop's wait lists."""
     try:
         g = gs.read_goal(root, goal)
         budgets, spent = {}, {}
@@ -5364,6 +5413,8 @@ def budget_block(root, goal, task):
                 acct.record(tk, "builder", uu)
     except (UmwayiError, ValueError, TypeError, KeyError):
         return "task"
+    if budget.open_mode(root):
+        return None
     if acct.task_left(task) < 1:
         return "task"
     if acct.goal_left() < 1 or acct.task_left(task) > acct.goal_left():

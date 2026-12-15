@@ -61,10 +61,23 @@ umwayi budget settle-lost --by YOU        settle the reservations a killed umway
   limits:
     per_run: 100
     per_day: 500
+    # mode: open
   ```
 
 - Exit codes of `budget` commands and of a start: 0, 2 (No, a logbook or ledger problem, a change that cannot be logged, an invalid report), 3 (a limit, before or during a run; Ask me first; the kill switch; the run lock), 64 (usage or a bad `units.yaml`). Never 1.
 - Not checked against a real Claude Code export yet: the exact JSON shape comes from the docs. Run the owner's capture first (`UMWAYI_TELEMETRY_CAPTURE`, tasks.md B.10). Limits: KNOWN-LIMITS 110 to 128.
+
+## Open budget mode (Q-0616, 2026-12-15)
+
+The owner turns it on and off in `units.yaml`, under `limits`: `mode: open`. Absent, or `mode: capped`, means today's behaviour exactly. Any other value refuses the file, as an unknown value does today. The key is read only; no command writes `units.yaml`.
+
+Open mode lifts umwayi's own counted limits: the task budget, the goal budget, the plan budget, the fix budget of a task, the replan and extra plan budgets, and the day limits `per_day`, `per_agent_per_day` and `per_platform_per_day`. No run is refused, no task failed, no goal stopped and no ask raised because one of these is spent or too small; a run starts with the cap of `per_run`, whatever is left. Every counted-budget gate reads the one switch `budget.limited(units)`.
+
+Open mode never lifts: `per_run` (one start still reserves and is capped at it); the `agents.py` reading check (unchanged; the per-run cap covers it by itself); anything that keeps a paid route from starting (provider `cost_kind`, free-credit acceptance and stop lines, `public: true`, used-up marks); the caps that are not budgets (3 failed fix tries, `MAIN_MERGE_MAX`, the judges' asks per head and day, time limits, one open pull request); the kill switch and every rule of `rules.yaml`.
+
+The ledger reserves and settles as today. Each time a limit would have stopped something, one logbook line (source `umwayi budget open`, never read by the ledger) and one line in the log say which limit, the figure, and that open mode let it pass. `umwayi budget status` says open on its first line and marks each limit line not enforced. The slice end review and the goal report show the spend over the fixed budget plainly (for example "Spent: 912 UU, 162 UU over the 750 UU of the plan; open mode").
+
+Tasks that wait only because a budget was spent are not restarted by this step. The loop's wait text says what sets each going again: `umwayi goal answer GOAL TASK yes` (needs owner), `umwayi goal fix GOAL TASK --run` (failed), a new `umwayi goal start` (a stopped goal is not reopened). In open mode a runaway loop is bounded only by `per_run`, the fix cap and the provider's own limits.
 
 ## Decisions log
 

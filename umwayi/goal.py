@@ -54,7 +54,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from umwayi import agents, enforce, fsutil, goalbudget, goaldocs, goalgit as gg, goallog, goalpacket as gp, goalrun as gr, goalstate as gs
+from umwayi import agents, budget, enforce, fsutil, goalbudget, goaldocs, goalgit as gg, goallog, goalpacket as gp, goalrun as gr, goalstate as gs
 from umwayi import goalfix, goalpropose as gpr
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
 from umwayi import goalwhy, goalworktree
@@ -1497,6 +1497,36 @@ def status(ctx, goal=None):
 # ----------------------------------------------------------------------------------------------- report
 
 
+def _open_mode(ctx) -> bool:
+    """Muse try 6, step 19 (Q-0616): True when the owner's units.yaml turns the budget mode open. An unreadable or
+    invalid file is not open: the lines read as today (capped)."""
+    try:
+        return not budget.limited(units.load(ctx.root, ctx.when))
+    except ConfigError:
+        return False
+
+
+def _open_spend_line(kind: str, spent_uu: int, budget_uu) -> str:
+    """Muse try 6, step 19: the spend line in open mode: the spend over the fixed budget, plainly, marked not
+    enforced. Without a budget the capped line stands with the mode named."""
+    if not budget_uu:
+        return f"- Spent: {spent_uu} UU; open mode (not enforced)"
+    if spent_uu > budget_uu:
+        return (f"- Spent: {spent_uu} UU, {spent_uu - budget_uu} UU over the {budget_uu} UU of the {kind} "
+                "budget; open mode")
+    return f"- Spent: {spent_uu} UU of {budget_uu} UU; open mode (not enforced)"
+
+
+def _open_plan_line(used_uu: int, budget_uu, refused, refused_words: str) -> str:
+    """Muse try 6, step 19: the planning-run line in open mode, with the refusal words when the plan was refused."""
+    if budget_uu and used_uu > budget_uu:
+        base = (f"- Planning run: {used_uu} UU, {used_uu - budget_uu} UU over the {budget_uu} UU of the plan "
+                "budget; open mode")
+    else:
+        base = f"- Planning run: {used_uu} UU of its budget of {budget_uu} UU; open mode (not enforced)"
+    return base + (f", the plan was refused ({refused_words})" if refused else "")
+
+
 def report_lines(ctx, goal):
     """The report of W9.R20.1: per task the state and reason, the runs (role and agent), the minutes, the UU, the files
     changed, the branch and tip, the tester's verdict words, the guide's word, the skipped lines; for the goal the
@@ -1550,9 +1580,13 @@ def report_lines(ctx, goal):
         if t["state"] == "in review":
             review.append(f"{task} (branch {t['branch']}, tip {t['tip'][:12]})")
     left = (g["goal_budget_uu"] - _spent(ctx, goal)) if g["goal_budget_uu"] else 0
-    lines += ["## The goal", "", f"- Spent: {_spent(ctx, goal)} UU, left {max(0, left)} UU of {g['goal_budget_uu']} UU",
-              f"- Planning run: {gs.plan_used_uu(g)} UU of its budget of {g['plan_budget_uu']} UU"
-              + (f", the plan was refused ({_refused_words(g, ctx)})" if g["refused"] else ""),
+    spent_line = f"- Spent: {_spent(ctx, goal)} UU, left {max(0, left)} UU of {g['goal_budget_uu']} UU"
+    plan_line = (f"- Planning run: {gs.plan_used_uu(g)} UU of its budget of {g['plan_budget_uu']} UU"
+                 + (f", the plan was refused ({_refused_words(g, ctx)})" if g["refused"] else ""))
+    if _open_mode(ctx):  # Muse try 6, step 19: the spend over the fixed budget, plainly, marked not enforced
+        spent_line = _open_spend_line("goal", _spent(ctx, goal), g["goal_budget_uu"])
+        plan_line = _open_plan_line(gs.plan_used_uu(g), g["plan_budget_uu"], g["refused"], _refused_words(g, ctx))
+    lines += ["## The goal", "", spent_line, plan_line,
               "- Needs you: " + (", ".join(needs) or "nothing"),
               "- Waiting for your merge: " + (", ".join(review) or "nothing")]
     d = _docs_line(ctx)

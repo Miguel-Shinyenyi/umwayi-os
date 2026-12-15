@@ -32,6 +32,9 @@ except ImportError:  # for example on Windows
     fcntl = None
 
 SOURCE = "umwayi budget"
+# Muse try 6, step 19 (Q-0616): the source of the logbook line written each time a counted limit would have stopped
+# something and open mode let it pass. A new source, so the ledger (which reads only `umwayi budget`) is untouched.
+OPEN_SOURCE = "umwayi budget open"
 MIN_RUNS, MIN_DAYS = 20, 7  # B.R1.8: calibration needs at least 20 measured runs over at least 7 days
 DAY_LIMITS = ("per_day", "per_agent_per_day", "per_platform_per_day")
 
@@ -247,6 +250,40 @@ class Fit:
         return min(self.left_uu(n) for n in DAY_LIMITS)
 
 
+def limited(u) -> bool:
+    """True when umwayi's own counted limits refuse, stop and ask. False when the owner's units.yaml turns open mode
+    on (`limits.mode: open`): a run starts with the per-run cap whatever is left of a counted budget. The one switch
+    every counted-budget gate reads; there is no second copy of the rule. Anything without the word is capped."""
+    return getattr(u, "mode", units.CAPPED_MODE) != units.OPEN_MODE
+
+
+def open_mode(root, day=None) -> bool:
+    """True when this root's units.yaml turns open mode on. An unreadable or invalid file is not open: closed.
+    Reads only; takes no lock. `day` defaults to today (UTC); the mode does not depend on it."""
+    try:
+        u = units.load(Path(root), day or time.strftime("%Y-%m-%d", time.gmtime()))
+    except ConfigError:
+        return False
+    return not limited(u)
+
+
+def open_pass_text(limit: str, have_uu, budget_uu, cap_uu: int) -> str:
+    """The line said when `limit` (task, goal, day, plan, fix, or the slice's day cap) would have stopped a run in
+    capped mode: which limit, the figure, and that open mode let it pass with the per-run cap. `budget_uu` None when
+    the figure has no single budget (the day's left, the smallest of three limits)."""
+    have = max(0, int(have_uu))
+    of = f" of {int(budget_uu)} UU" if budget_uu is not None else ""
+    return (f"the {limit} budget is spent ({have} UU left{of}), and the budget mode is open (limits.mode is open in "
+            f"units.yaml), so the run starts with the per-run cap of {int(cap_uu)} UU")
+
+
+def open_pass_entry(when: str, added: str) -> logbook.Entry:
+    """One logbook line for a limit that would have stopped something and open mode let pass. Under OPEN_SOURCE, so
+    the ledger never reads it; the reservation and settle entries that follow are the ledger's as today."""
+    return logbook.Entry(when, OPEN_SOURCE, added, "units.yaml holds limits.mode open, so umwayi's own counted "
+                         "limits did not refuse, stop or ask here", "Nothing was spent or started by this entry.")
+
+
 def cap_problem(u: units.Units, cap_uu) -> str | None:
     """Why --cap-uu CAP_UU is not allowed (exit 64), or None. A whole number from 1 to limits.per_run (W9.R15.3)."""
     if isinstance(cap_uu, bool) or not isinstance(cap_uu, int) or cap_uu < 1:
@@ -272,6 +309,8 @@ def fit(led: Ledger, u: units.Units, agent: str, platform: str, day: str, cap_uu
     left = {"per_day": units.limit_micros(u.limits["per_day"]) - t.used - t.reserved,
             "per_agent_per_day": units.limit_micros(u.limits["per_agent_per_day"]) - sum(a),
             "per_platform_per_day": units.limit_micros(u.limits["per_platform_per_day"]) - sum(p)}
+    if not limited(u):  # Muse try 6, step 19: open mode lifts the three day limits; the per-run need is still reserved
+        return Fit(True, need, left)
     for name in DAY_LIMITS:
         if need > left[name]:
             return Fit(False, need, left, name)
@@ -363,13 +402,16 @@ def status(root: Path, day: str, today: str) -> tuple:
         return 2, [str(e), "Nothing was started or written."]
     t = day_totals(led, day)
     lim = u.limits
+    open_here = not limited(u)  # Muse try 6, step 19: the first line says the mode; each limit line is marked
 
     def line(label: str, used: int, reserved: int, limit_uu: int) -> str:
         left = max(0, units.limit_micros(limit_uu) - used - reserved)
         return (f"{label}: used {units.uu(used)} UU, reserved {units.uu(reserved)} UU, left "
-                f"{left // units.MICROS_PER_UU} UU (limit {limit_uu} UU)")
+                f"{left // units.MICROS_PER_UU} UU (limit {limit_uu} UU)"
+                + (" (not enforced: open mode)" if open_here else ""))
 
-    lines = [f"Budget for {day} (1 UU is one US cent of estimated list price; a subscription is not billed by it)",
+    lines = [f"Budget for {day} (1 UU is one US cent of estimated list price; a subscription is not billed by it)"
+             + (" OPEN MODE: umwayi's own counted limits are not enforced" if open_here else ""),
              line("per_day", t.used, t.reserved, lim["per_day"])]
     for name, (used, res) in sorted(t.by_agent.items()):
         lines.append(line(f"per_agent_per_day {name}", used, res, lim["per_agent_per_day"]))

@@ -97,8 +97,8 @@ import sys
 import threading
 import time
 
-from umwayi import fsutil, goal as gl, goalci, goalconflict, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs
-from umwayi import goalbranch, goalsync, guidance, kill, rules, taskqueue, trouble
+from umwayi import budget, fsutil, goal as gl, goalci, goalconflict, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs
+from umwayi import goalbranch, goalsync, guidance, kill, rules, taskqueue, trouble, units
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK = gl.OK, gl.NO, gl.ASK
@@ -1819,6 +1819,15 @@ def _pass_steps(ctx, goal, st):
     return None
 
 
+def _open_mode(ctx) -> bool:
+    """Muse try 6, step 19 (Q-0616): True when the owner's units.yaml turns the budget mode open. An unreadable or
+    invalid file is not open: the wait text reads as today (capped). Reads only."""
+    try:
+        return not budget.limited(units.load(ctx.root, ctx.when))
+    except (UmwayiError, OSError, ValueError):
+        return False
+
+
 def waiting_for_owner(ctx):
     """G-0256 (queue row Q-0201): everything that waits for the owner, in one list, each with its command. Ids and fixed
     words only. A record that cannot be read is one line that says so."""
@@ -1850,6 +1859,11 @@ def waiting_for_owner(ctx):
             if over is not None:
                 lines.append(f"goal {goal} task {over[0]} cannot start, it would pass its {over[1]} budget, and nothing more "
                              f"of goal {goal} starts: umwayi goal status {goal}")
+        if _open_mode(ctx):  # Muse try 6, step 19: open mode restarts nothing by itself; this line says what does
+            lines.append("the budget mode is open (limits.mode is open in units.yaml): a task that waits only because "
+                         "a counted budget was spent is not restarted by this step; set it going again with umwayi goal "
+                         "answer GOAL TASK yes (needs owner), umwayi goal fix GOAL TASK --run (failed), or a new "
+                         "umwayi goal start (a stopped goal is not reopened); no counted budget refuses the new run")
     except (UmwayiError, OSError, KeyError, TypeError):
         lines.append("a goal record cannot be read: umwayi goal status")
     return lines

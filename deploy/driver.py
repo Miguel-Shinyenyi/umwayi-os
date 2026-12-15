@@ -43,7 +43,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from deploy import notify, projects as pj, rootstate, safety, shadow
-from umwayi import fsutil, logbook, trouble
+from umwayi import budget, fsutil, logbook, trouble
+from umwayi.errors import UmwayiError
 
 TOOL = str(Path(__file__).resolve().parent.parent)
 STOP_FLAG = "STOP"
@@ -164,9 +165,13 @@ class Driver:
         return (self.home / STOP_FLAG).exists()
 
     def over_cap(self) -> bool:
-        """True when the day's spend is at or over the project's cap, or cannot be read: closed."""
+        """True when the day's spend is at or over the project's cap, or cannot be read: closed. Muse try 6,
+        step 19: open mode (`limits.mode` in units.yaml) lifts the day cap, so the judges still vote over the day
+        budget; the spend is still recorded, and the slice gate says the pass line instead."""
         spent = rootstate.spent_today_uu(self.root, self.today())
-        return spent is None or spent >= self.p.daily_cap_uu
+        if spent is None or spent < self.p.daily_cap_uu:
+            return spent is None
+        return not budget.open_mode(self.root, self.today())
 
     def prepare(self) -> str | None:
         """Clone at the first start and install the hook. None, or the fixed word of what went wrong."""
@@ -1723,7 +1728,16 @@ class Driver:
         deadline = start + self.slice_s
         drain_at = deadline - drain_window(self.slice_s)
         spent = rootstate.spent_today_uu(self.root, self.today())
-        if spent is None or spent >= self.p.daily_cap_uu:
+        if (spent is not None and spent >= self.p.daily_cap_uu
+                and budget.open_mode(self.root, self.today())):  # step 19: the cap is lifted, said once per slice
+            line = (f"Project {self.p.id} spent {spent} UU, at or over its cap of {self.p.daily_cap_uu} UU for today, "
+                    f"but the budget mode is open (limits.mode is open in units.yaml), so the slice starts.")
+            try:
+                logbook.append(self.root, budget.open_pass_entry(self.today(), line))
+            except UmwayiError:
+                self.out(f"Project {self.p.id}: the open-mode pass could not be logged, but the slice starts.")
+            self.out(line)
+        if spent is None or (spent >= self.p.daily_cap_uu and not budget.open_mode(self.root, self.today())):
             projects_file = str(getattr(self, "projects_file", None) or pj.FILE)
             if spent is None:
                 self.out(f"Ask me first: project {self.p.id}: the ledger cannot be read, so nothing more starts. "
@@ -1765,7 +1779,8 @@ class Driver:
                 kw["show"] = lambda line: self.out(f"Project {self.p.id}: message: {line}")
             kw["extra"] = self.credit_notes()
             sent, failed = notify.tell(self.p.id, self.today(), before, after, self.p.daily_cap_uu,
-                                       self.home / STATE_FILE, self.environ, **kw)
+                                       self.home / STATE_FILE, self.environ,
+                                       open_mode=budget.open_mode(self.root, self.today()), **kw)
             self.out(f"Project {self.p.id}: {sent} message(s) sent, {failed} not sent.")
         except Exception:  # noqa: BLE001  telling the owner never changes how the slice ended
             self.out(f"Project {self.p.id}: the owner could not be told.")

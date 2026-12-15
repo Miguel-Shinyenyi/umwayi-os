@@ -4043,5 +4043,461 @@ class ScanHonestTests(ScanBase):
         self.assertIn("unused-def:umwayi/substr_m.py:run_scan", keys)
 
 
+# ---------------------------------------------------------------------------
+# Muse try 6, step 19 (Q-0616, 2026-12-15): an open budget mode the owner turns on.
+#
+# One key in the owner's units.yaml, under limits: mode: open. Absent or capped
+# means today's behaviour exactly; any other value refuses the file. In open mode
+# no run is refused, no task failed, no goal stopped and no ask raised because a
+# counted budget is spent or too small; a run starts with the per-run cap. Every
+# counted-budget gate reads the one switch budget.limited(units).
+
+from umwayi import budget as _budget19  # noqa: E402
+from umwayi import goal as _goal19  # noqa: E402
+from umwayi import goalbudget as _goalbudget19  # noqa: E402
+from umwayi import goalloop as _loop19  # noqa: E402
+from umwayi import goalrun as _gr19  # noqa: E402
+from umwayi import goalstate as _gs19  # noqa: E402
+from umwayi import logbook as _logbook19  # noqa: E402
+from umwayi import units as _units19  # noqa: E402
+from umwayi.errors import ConfigError as _ConfigError19  # noqa: E402
+from deploy import driver as _driver19  # noqa: E402
+from deploy import notify as _notify19  # noqa: E402
+from tests.goal import goalsupport as _goalsupport19  # noqa: E402
+
+_OPEN_DAY = "2026-12-15"
+
+_OPEN_UNITS_HEAD = """\
+version: 1
+limits:
+  per_run: 100
+  per_day: 150
+"""
+
+
+def _open_units(mode=None):
+    """A minimal units.yaml text with the given limits.mode (None: absent)."""
+    text = _OPEN_UNITS_HEAD
+    if mode is not None:
+        text += f"  mode: {mode}\n"
+    return text
+
+
+def _open_ledger(root, day, runs=((1, 100), (2, 100))):
+    """Reserve entries of UU each on day, through the checked writer."""
+    for n, uu in runs:
+        run = f"{n:016x}"
+        micros = uu * 10000
+        _logbook19.append(root, _logbook19.Entry(
+            day, _budget19.SOURCE,
+            f"Reserved run {run} for agent helper (claude-code): {micros} micros ({uu} UU)",
+            "a test reservation", "nothing ran"))
+
+
+class OpenModeSwitchTests(unittest.TestCase):
+    """Step 19 point 1: the switch. Absent or capped means capped; open means open; anything else refuses."""
+
+    def test_absent_mode_is_capped(self):
+        u, problems = _units19.check_text(_open_units(), _OPEN_DAY)
+        self.assertEqual(problems, [])
+        self.assertEqual(u.mode, "capped")
+        self.assertFalse(u.mode_given)
+        self.assertTrue(_budget19.limited(u))
+
+    def test_capped_mode_is_capped(self):
+        u, problems = _units19.check_text(_open_units("capped"), _OPEN_DAY)
+        self.assertEqual(problems, [])
+        self.assertTrue(_budget19.limited(u))
+
+    def test_open_mode_is_open(self):
+        u, problems = _units19.check_text(_open_units("open"), _OPEN_DAY)
+        self.assertEqual(problems, [])
+        self.assertEqual(u.mode, "open")
+        self.assertTrue(u.mode_given)
+        self.assertFalse(_budget19.limited(u))
+
+    def test_any_other_mode_refuses_the_file(self):
+        _u, problems = _units19.check_text(_open_units("off"), _OPEN_DAY)
+        self.assertTrue(any("mode must be one of" in p.message for p in problems))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "units.yaml").write_text(_open_units("off"), encoding="utf-8")
+            with self.assertRaises(_ConfigError19):
+                _units19.load(root, _OPEN_DAY)
+
+    def test_unknown_limit_key_still_refused_as_today(self):
+        _u, problems = _units19.check_text(_OPEN_UNITS_HEAD + "  bogus: 3\n", _OPEN_DAY)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("is not a limit", problems[0].message)
+
+    def test_state_tracks_mode_only_when_given(self):
+        u, _ = _units19.check_text(_open_units(), _OPEN_DAY)
+        self.assertNotIn("limits.mode", u.state())
+        u, _ = _units19.check_text(_open_units("capped"), _OPEN_DAY)
+        self.assertEqual(u.state()["limits.mode"], "capped")
+        u, _ = _units19.check_text(_open_units("open"), _OPEN_DAY)
+        self.assertEqual(u.state()["limits.mode"], "open")
+
+    def test_validate_names_mode_only_when_given(self):
+        for text, marked in ((_open_units(), False), (_open_units("capped"), True), (_open_units("open"), True)):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "units.yaml").write_text(text, encoding="utf-8")
+                code, lines = _units19.validate(root, _OPEN_DAY)
+                self.assertEqual(code, 0)
+                self.assertEqual("; mode" in lines[0], marked, text)
+
+
+class OpenModeLiftTests(_goalsupport19.GoalCase):
+    """Step 19 point 2: what open mode lifts. A spent counted budget starts the next run with the per-run cap."""
+
+    def _write_units(self, mode=None):
+        (self.root / "units.yaml").write_text(_open_units(mode), encoding="utf-8")
+
+    def _capped_ledger(self):
+        u, _ = _units19.check_text(_open_units("capped"), _OPEN_DAY)
+        led = _budget19.Ledger(reserves={
+            "a" * 16: _budget19.Reserve("a" * 16, "helper", "claude-code", 1000000, _OPEN_DAY),
+            "b" * 16: _budget19.Reserve("b" * 16, "helper", "claude-code", 1000000, _OPEN_DAY)})
+        return u, led
+
+    def test_fit_capped_refuses_over_day_open_starts(self):
+        u, led = self._capped_ledger()
+        refused = _budget19.fit(led, u, "helper", "claude-code", _OPEN_DAY)
+        self.assertFalse(refused.ok)
+        self.assertEqual(refused.limit, "per_day")
+        u_open, _ = _units19.check_text(_open_units("open"), _OPEN_DAY)
+        passed = _budget19.fit(led, u_open, "helper", "claude-code", _OPEN_DAY)
+        self.assertTrue(passed.ok)
+        self.assertIsNone(passed.limit)
+        self.assertEqual(passed.need, 100 * 10000)  # the per-run cap is still reserved
+
+    def _run_of(self, goal, task="T-01"):
+        lines = []
+        env = _gr19.Env(self.root, clock=self.clock, out=lines.append)
+        return _gr19._Run(env, goal, task), lines
+
+    def test_step_budget_day_spent_open_starts_with_per_run(self):
+        goal = self.approved(n=2)
+        self._write_units("open")
+        run, lines = self._run_of(goal)
+        day = run.env.when()
+        _open_ledger(self.root, day)
+        cap, _before = run.step_budget("builder", "claude-build", "claude-code")
+        self.assertEqual(cap, 100)
+        self.assertTrue(any("day budget is spent" in line and "mode is open" in line for line in lines), lines)
+        self.assertTrue(any(e.source == _budget19.OPEN_SOURCE for e in self.entries()))
+
+    def test_step_budget_day_spent_capped_asks(self):
+        goal = self.approved(n=2)
+        self._write_units("capped")
+        run, _lines = self._run_of(goal)
+        _open_ledger(self.root, run.env.when())
+        with self.assertRaises(_gr19._Done) as got:
+            run.step_budget("builder", "claude-build", "claude-code")
+        self.assertEqual((got.exception.outcome.exit, got.exception.outcome.state, got.exception.outcome.word),
+                         (3, "needs owner", "budget_said_ask"))
+
+    def test_step_budget_task_spent_open_starts_with_per_run(self):
+        goal = self.approved(n=1)
+        self._write_units("open")
+        self.move(goal, "T-01", "running", "start", role="builder", agent="claude-build", spent_uu=30)
+        run, lines = self._run_of(goal)
+        cap, _before = run.step_budget("builder", "claude-build", "claude-code")
+        self.assertEqual(cap, 100)
+        self.assertTrue(any("task budget is spent (0 UU left of 30 UU)" in line for line in lines), lines)
+
+    def test_step_budget_task_spent_capped_fails(self):
+        goal = self.approved(n=1)
+        self._write_units("capped")
+        self.move(goal, "T-01", "running", "start", role="builder", agent="claude-build", spent_uu=30)
+        run, _lines = self._run_of(goal)
+        with self.assertRaises(_gr19._Done) as got:
+            run.step_budget("builder", "claude-build", "claude-code")
+        self.assertEqual((got.exception.outcome.exit, got.exception.outcome.state, got.exception.outcome.word),
+                         (2, "failed", "task_budget_spent"))
+
+    def test_step_budget_goal_spent_open_does_not_stop(self):
+        goal = self.approved(n=1, goal_budget=50)
+        self._write_units("open")
+        self.move(goal, "T-01", "running", "start")
+        from umwayi import goallog as _goallog19b
+        w = _goallog19b.Writer(_gs19.events_path(self.root, goal, "T-01"), self.clock).open()
+        w.append("check_result", {"n": 1, "verdict": "fail"})
+        self.move(goal, "T-01", "failed", "tester", spent_uu=30)
+        from umwayi import goalfix as _goalfix19
+        self.assertEqual(_goalfix19.read_fix(self.root, goal, "T-01")["fix"]["try_n"], 1)
+        env = _gr19.Env(self.root, clock=self.clock, out=lambda text: None)
+        fix = _gr19._FixRun(env, goal, "T-01")
+        cap, _before = fix.step_budget("builder", "claude-build", "claude-code")
+        self.assertEqual(cap, 100)
+        self.assertFalse(_gs19.read_goal(self.root, goal)["stopped"])
+
+    def test_plan_step_budget_open_starts_with_per_run(self):
+        goal = self.approved(n=2)
+        self._write_units("open")
+        lines = []
+        env = _gr19.Env(self.root, clock=self.clock, out=lines.append)
+        plan = _gr19._PlanRun(env, goal)
+        _open_ledger(self.root, plan.env.when())
+        cap, _before = plan.step_budget("guide", "claude-guide", "claude-code")
+        self.assertEqual(cap, 100)
+        self.assertTrue(any("day budget is spent" in line and "mode is open" in line for line in lines), lines)
+
+    def test_replan_cap_open_runs_again(self):
+        goal = self.approved(n=2)
+        self._write_units("open")
+        lines = []
+        env = _gr19.Env(self.root, clock=self.clock, out=lines.append)
+        plan = _gr19._PlanRun(env, goal)
+        _open_ledger(self.root, plan.env.when())
+        cap, before = plan.replan_cap("claude-guide", "claude-code", 20)
+        self.assertEqual(cap, 100)
+        self.assertIsNotNone(before)
+        self.assertTrue(any("plan budget is spent" in line and "mode is open" in line for line in lines), lines)
+
+    def test_replan_cap_capped_stays_refused(self):
+        goal = self.approved(n=2)
+        self._write_units("capped")
+        lines = []
+        env = _gr19.Env(self.root, clock=self.clock, out=lines.append)
+        plan = _gr19._PlanRun(env, goal)
+        _open_ledger(self.root, plan.env.when())
+        self.assertEqual(plan.replan_cap("claude-guide", "claude-code", 20), (None, None))
+
+    def test_budget_block_open_never_blocks(self):
+        goal = self.approved(n=2)
+        self.move(goal, "T-01", "running", "start", role="builder", agent="claude-build", spent_uu=30)
+        self.assertEqual(_gr19.budget_block(self.root, goal, "T-01"), "task")
+        self._write_units("open")
+        self.assertIsNone(_gr19.budget_block(self.root, goal, "T-01"))
+
+
+class OpenModeNeverLiftsTests(unittest.TestCase):
+    """Step 19 point 3: what open mode never lifts."""
+
+    def test_per_run_still_caps(self):
+        u, problems = _units19.check_text(_open_units("open"), _OPEN_DAY)
+        self.assertEqual(problems, [])
+        self.assertIsNone(_budget19.cap_problem(u, 100))
+        self.assertIsNotNone(_budget19.cap_problem(u, 101))
+
+    def test_agents_gate_file_is_byte_equal(self):
+        import subprocess as _subprocess19
+        head = _subprocess19.run(["git", "-C", str(REPO), "show", "HEAD:umwayi/agents.py"],
+                                 capture_output=True, check=True).stdout
+        self.assertEqual(Path(REPO, "umwayi", "agents.py").read_bytes(), head)
+
+    def test_free_credit_stop_line_still_refuses(self):
+        text = (_open_units("open") + "providers:\n  muse:\n    cost_kind: free_credits\n"
+                "    limit:\n      credits_uu: 1000\n    acceptance:\n"
+                "      accepted_free: true\n      date: 2026-11-24\n      amount_uu: 1000\n      source: owner\n")
+        u, problems = _units19.check_text(text, _OPEN_DAY)
+        self.assertEqual(problems, [], problems)
+        self.assertEqual(_units19.stop_gate(u.providers["muse"], left_uu=40), ("no", "credits_low"))
+
+    def test_fix_cap_is_still_three(self):
+        from umwayi import goalfix as _goalfix19b
+        self.assertEqual(_goalfix19b.MAX_TRIES, 3)
+
+    def test_goalbudget_maths_unchanged(self):
+        self.assertEqual(_goalbudget19.next_cap(0, 80, 100, 50), (0, "task"))
+        self.assertEqual(_goalbudget19.cap(30, 80, 100, 50), 30)
+
+
+class OpenModeRecordsTests(_goalsupport19.GoalCase):
+    """Step 19 point 4: everything is still recorded, and the over-spend shows plainly."""
+
+    def _write_units(self, mode=None):
+        (self.root / "units.yaml").write_text(_open_units(mode), encoding="utf-8")
+
+    def test_status_says_open_and_marks_limits(self):
+        self._write_units("open")
+        code, lines = _budget19.status(self.root, _OPEN_DAY, _OPEN_DAY)
+        self.assertEqual(code, 0)
+        self.assertIn("OPEN MODE", lines[0])
+        per_day = next(line for line in lines if line.startswith("per_day:"))
+        self.assertIn("(not enforced: open mode)", per_day)
+        per_run = next(line for line in lines if line.startswith("per_run:"))
+        self.assertNotIn("not enforced", per_run)
+
+    def test_status_capped_is_unchanged(self):
+        self._write_units("capped")
+        code, lines = _budget19.status(self.root, _OPEN_DAY, _OPEN_DAY)
+        self.assertEqual(code, 0)
+        self.assertEqual(lines[0], f"Budget for {_OPEN_DAY} (1 UU is one US cent of estimated list price; "
+                                   "a subscription is not billed by it)")
+        self.assertFalse(any("not enforced" in line or "OPEN MODE" in line for line in lines))
+
+    def test_ledger_ignores_open_entries(self):
+        self._write_units("open")
+        _open_ledger(self.root, _OPEN_DAY)
+        _logbook19.append(self.root, _logbook19.Entry(
+            _OPEN_DAY, _budget19.OPEN_SOURCE, "a pass line", "open mode", "nothing spent"))
+        led = _budget19.read_ledger(self.root)
+        self.assertEqual(len(led.reserves), 2)
+        self.assertEqual(led.settles, {})
+        day = _budget19.day_totals(led, _OPEN_DAY)
+        self.assertEqual(day.reserved, 200 * 10000)
+
+    def test_open_pass_text_names_limit_figure_and_mode(self):
+        line = _budget19.open_pass_text("task", 0, 30, 100)
+        self.assertIn("task budget is spent", line)
+        self.assertIn("0 UU left of 30 UU", line)
+        self.assertIn("budget mode is open", line)
+        self.assertIn("per-run cap of 100 UU", line)
+
+    def test_report_shows_spend_over_budget(self):
+        goal = self.approved(n=2)
+        self._write_units("open")
+        for task, spent in (("T-01", 45), ("T-02", 45)):
+            path = _gs19.goal_dir(self.root, goal) / f"{task}.json"
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["spent_uu"] = spent
+            path.write_text(json.dumps(data, sort_keys=True, indent=1) + "\n", encoding="utf-8")
+        ctx = _goal19.make_ctx(str(self.root), out=lambda text: None, err=lambda text: None)
+        lines = _goal19.report_lines(ctx, goal)
+        tail = lines[lines.index("## The goal"):]
+        goal_line = next(line for line in tail if line.startswith("- Spent:"))
+        self.assertEqual(goal_line, "- Spent: 110 UU, 10 UU over the 100 UU of the goal budget; open mode")
+        plan_line = next(line for line in lines if line.startswith("- Planning run:"))
+        self.assertEqual(plan_line, "- Planning run: 20 UU of its budget of 20 UU; open mode (not enforced)")
+
+    def test_report_capped_is_unchanged(self):
+        goal = self.approved(n=2)
+        self._write_units("capped")
+        ctx = _goal19.make_ctx(str(self.root), out=lambda text: None, err=lambda text: None)
+        lines = _goal19.report_lines(ctx, goal)
+        tail = lines[lines.index("## The goal"):]
+        goal_line = next(line for line in tail if line.startswith("- Spent:"))
+        self.assertEqual(goal_line, "- Spent: 20 UU, left 80 UU of 100 UU")
+
+    def test_digest_open_marks_over_spend(self):
+        from types import SimpleNamespace as _NS19
+        new = _NS19(tasks={}, spent_uu=912, owner_rows=())
+        line = _notify19.digest("p1", _OPEN_DAY, new, 750).text
+        self.assertIn("Spent 912 of 750 UU.", line)
+        line = _notify19.digest("p1", _OPEN_DAY, new, 750, open_mode=True).text
+        self.assertIn("912 of 750 UU, 162 UU over (open mode: the cap is not enforced)", line)
+
+    def test_events_open_raises_no_budget_stop(self):
+        from types import SimpleNamespace as _NS19
+        new = _NS19(kill=False, owner_rows=(), tasks={}, plans=(), pulls={}, spent_uu=95)
+        capped = _notify19.events("p1", _OPEN_DAY, None, new, 100)
+        self.assertTrue(any(m.kind == "budget" and "Nothing more starts today" in m.text for m in capped))
+        opened = _notify19.events("p1", _OPEN_DAY, None, new, 100, open_mode=True)
+        self.assertFalse(any(m.kind == "budget" for m in opened))
+
+
+class OpenModeWaitingTests(_goalsupport19.GoalCase):
+    """Step 19 point 5: waiting tasks are not restarted; the wait text says what sets each going again."""
+
+    def _waiting(self, mode=None):
+        if mode is not None:
+            (self.root / "units.yaml").write_text(_open_units(mode), encoding="utf-8")
+        ctx = mock.Mock(root=self.root, when=_OPEN_DAY)
+        return _loop19.waiting_for_owner(ctx)
+
+    def test_wait_text_names_restart_commands_in_open_mode(self):
+        goal = self.approved(n=1)
+        self.move(goal, "T-01", "needs owner", "ask")
+        lines = self._waiting("open")
+        last = lines[-1]
+        self.assertTrue(last.startswith("the budget mode is open"), lines)
+        self.assertIn("umwayi goal answer GOAL TASK yes (needs owner)", last)
+        self.assertIn("umwayi goal fix GOAL TASK --run (failed)", last)
+        self.assertIn("umwayi goal start", last)
+
+    def test_wait_text_capped_has_no_mode_line(self):
+        goal = self.approved(n=1)
+        self.move(goal, "T-01", "needs owner", "ask")
+        lines = self._waiting("capped")
+        self.assertTrue(any("needs you (ask)" in line for line in lines), lines)
+        self.assertFalse(any("budget mode is open" in line for line in lines))
+
+    def test_failed_budget_task_takes_fix_run(self):
+        goal = self.approved(n=1)
+        self.move(goal, "T-01", "running", "start", role="builder", agent="claude-build", spent_uu=30)
+        self.move(goal, "T-01", "failed", "budget")
+        ctx = mock.Mock(root=self.root)
+        self.assertEqual(_goal19._fix_needs_failed(ctx, goal, "T-01")["state"], "failed")
+
+
+class OpenModeSliceTests(unittest.TestCase):
+    """Step 19 points 2 and 4 at the slice: the day cap lifts, the slice starts, the pass is logged."""
+
+    def _driver(self, tmp, mode, spent_runs=((1, 100), (2, 100)), cap=150):
+        from types import SimpleNamespace as _NS19d
+        import collections as _collections19
+        root = Path(tmp) / "root"
+        root.mkdir(exist_ok=True)
+        (root / "units.yaml").write_text(_open_units(mode), encoding="utf-8")
+        _open_ledger(root, _OPEN_DAY, spent_runs)
+        home = Path(tmp) / "home"
+        home.mkdir(exist_ok=True)
+        out = []
+        d = _driver19.Driver.__new__(_driver19.Driver)
+        d.root, d.home = root, home
+        d.today = lambda: _OPEN_DAY
+        d.p = _NS19d(id="p1", daily_cap_uu=cap)
+        d.slice_s, d.mono = 60, (lambda: 0.0)
+        d.out = out.append
+        d.tail = _collections19.deque()
+        return d, out
+
+    def test_over_cap_lifts_in_open_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, _out = self._driver(tmp, "capped")
+            self.assertTrue(d.over_cap())
+        with tempfile.TemporaryDirectory() as tmp:
+            d, _out = self._driver(tmp, "open")
+            self.assertFalse(d.over_cap())
+
+    def test_unreadable_ledger_stays_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, _out = self._driver(tmp, "open")
+            (d.root / "LOGBOOK.md").write_text("not a logbook\n", encoding="utf-8")
+            self.assertTrue(d.over_cap())
+
+    def test_slice_starts_over_cap_in_open_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, out = self._driver(tmp, "open")
+            d.once = lambda deadline, drain_at: (0, None, 0)
+            result = d.slice()
+            self.assertEqual((result.exit, result.reason), (0, "loop_ended"))
+            self.assertTrue(any("slice starts" in line for line in out), out)
+            entries = _logbook19.read_checked(d.root)
+            self.assertTrue(any(e.source == _budget19.OPEN_SOURCE and "slice starts" in e.added
+                                for e in entries))
+
+    def test_slice_stops_over_cap_capped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, out = self._driver(tmp, "capped")
+            d.once = mock.Mock()
+            result = d.slice()
+            self.assertEqual((result.exit, result.reason), (3, "daily_cap"))
+            d.once.assert_not_called()
+            self.assertTrue(any("at or over its cap" in line for line in out), out)
+
+
+class OpenModeCappedUnchangedTests(unittest.TestCase):
+    """Step 19 point 1: with no key, and with capped, every line and decision is byte for byte today's."""
+
+    def test_capped_fit_refusal_text_is_todays(self):
+        u, _ = _units19.check_text(_open_units("capped"), _OPEN_DAY)
+        led = _budget19.Ledger(reserves={
+            "a" * 16: _budget19.Reserve("a" * 16, "reviewer", "claude-code", 1000000, _OPEN_DAY)})
+        refused = _budget19.fit(led, u, "helper", "claude-code", _OPEN_DAY)
+        self.assertFalse(refused.ok)
+        self.assertEqual(_budget19.refused_text("helper", refused),
+                         "Refused agent helper: the budget limit per_day has 50 UU left, a run needs 100 UU")
+
+    def test_no_mode_word_means_capped(self):
+        u, problems = _units19.check_text(_OPEN_UNITS_HEAD, _OPEN_DAY)
+        self.assertEqual(problems, [])
+        self.assertTrue(_budget19.limited(u))
+        self.assertFalse(u.mode_given)
+
+
 if __name__ == "__main__":
     unittest.main()
