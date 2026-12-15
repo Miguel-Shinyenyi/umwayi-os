@@ -350,6 +350,40 @@ def _adopt_remote_tip(root, branch, tip, head):
 _TURNS = {}
 
 
+def _collapse_goal_pulls(ctx, mine):
+    """One entry per combined goal pull request: (goal, last task, number, goal branch). The CI of a goal pull
+    request is read once, on the goal branch; a fix try runs on the goal branch and is pushed there. Anything that
+    cannot be read stays per task. Reads only."""
+    from umwayi import goalcombine as _gc
+
+    groups: dict = {}
+    for goal, task, number, branch in mine:
+        groups.setdefault((goal, number), []).append((task, branch))
+    out = []
+    for (goal, number), entries in sorted(groups.items(), key=lambda kv: kv[0][1]):
+        try:
+            combined = _gc.is_combined(gs.read_goal(ctx.root, goal)) and len(_gc.goal_pull_tasks(ctx.root, goal,
+                                                                                                   number)) >= 2
+        except (UmwayiError, OSError):
+            combined = False
+        if combined:
+            tasks = _gc.goal_pull_tasks(ctx.root, goal, number)
+            out.append((goal, tasks[-1], number, _gc.branch(goal)))
+        else:
+            out.extend([(goal, task, number, branch) for task, branch in entries])
+    return out
+
+
+def _is_goal_branch(ctx, goal, branch) -> bool:
+    """True when `branch` is the goal branch of a combined goal. Reads only."""
+    from umwayi import goalcombine as _gc
+
+    try:
+        return _gc.is_combined(gs.read_goal(ctx.root, goal)) and branch == _gc.branch(goal)
+    except (UmwayiError, OSError, ValueError):
+        return False
+
+
 def one_of(root, kind, mine):
     """Q-0355: the repair steps look at one pull request in a pass. With more than one open (and `open_pull_requests`
     in umwayi.json allows that many) each pass takes the next one in turn, by number, so each is looked at; a
@@ -479,6 +513,7 @@ def _step(ctx, say, held, repair_s, said, at):
         once(say, said, "ci_not_open", numbers(published), None,
              f"CI waits: pull request {numbers(published)} of a task in review is not open on {repo}, so no CI is read.")
         return False
+    mine = _collapse_goal_pulls(ctx, mine)
     mine = one_of(ctx.root, "ci", mine)
     if len(mine) != 1:
         once(say, said, "ci_two", numbers(mine), None,
@@ -615,9 +650,46 @@ def _unpublished_fix(ctx, goal, task, branch, head, tip):
         return False
 
 
+def _publish_goal_fix(ctx, say, held, said, repo, goal, task, number, branch, head, tip):
+    """G-0090 for a goal pull request: push the new tip of a passed fix try to the goal branch. Returns True when it
+    ran. The number already lives in the logbook records, so nothing is restored into a status part."""
+    from umwayi import goalloop  # late: goalloop imports this module
+    from umwayi import goalcombine as _gc
+
+    with goalloop._repair_locks(ctx, goal, task):
+        if not _unpublished_fix(ctx, goal, task, branch, head, tip):  # another loop was there before the lock was ours
+            once(say, said, "ci_taken", number, head,
+                 f"CI: the fix for pull request #{number} changed before this loop could publish it, so nothing was pushed.")
+            return False
+        if _killed(ctx):
+            say(f"CI waits: the kill switch is on or cannot be read, so the fix of goal {goal} was not pushed.")
+            return False
+        answer = goalpublish.decide(ctx.root, goalpublish.action(goal, task, repo, branch), ctx.when,
+                                    kill_state=kill.state(ctx.root))
+        if answer != "yes":
+            held.add(("publish", goal, task, tip))
+            say(f"CI waits: the goal_publish rule did not say Yes ({answer}), so the fix of goal {goal} was not "
+                f"pushed. Publish it yourself.")
+            return False
+        with gs.lock(ctx.root):  # first: never a second publish of this tip
+            goallog.Writer(gs.events_path(ctx.root, goal, task), lambda: ctx.now).open().append(
+                goallog.FIX_PUBLISH_KIND, {"pr": number, "tip": tip})
+    say(f"CI: a fix try of goal {goal} passed. Publishing it to pull request #{number}.")
+    try:
+        pushed = _gc.push_goal(ctx.root, goal, tip, task, when=ctx.when)
+    except (UmwayiError, OSError):
+        pushed = False
+    if not pushed:
+        say(f"CI: the fix of goal {goal} was not published. The loop does not try this tip again. Look at it yourself.")
+    return True
+
+
 def _publish_fix(ctx, say, held, said, repo, goal, task, number, branch, head, tip):
     """G-0090: run `goal publish` for the new tip of a passed fix try. Returns True when it ran."""
     from umwayi import goalloop  # late: goalloop imports this module
+
+    if _is_goal_branch(ctx, goal, branch):
+        return _publish_goal_fix(ctx, say, held, said, repo, goal, task, number, branch, head, tip)
 
     command = f"umwayi goal publish {goal} {task} --repo {repo}"
     # publish may merge main and run tests in the task's worktree, so it takes the locks of a main merge (G-0102, G-0116):
@@ -682,6 +754,76 @@ def _rerun(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run
         say(f"CI: the rerun of pull request #{number} was not accepted. It is not tried again; rerun it yourself.")
 
 
+def _second_goal_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run, names,
+                         repair_s):
+    """The CI fix try of a goal pull request: the last combined task's builder fixes on the goal branch, the tip is
+    pushed there, and the CI lane does not publish it again. Returns True when a try ran. The fix counts toward that
+    task's fix cap of 3."""
+    from umwayi import goalcombine as _gc
+
+    key = ("fix", goal, task, head)
+    if key in held:
+        return False  # the line with the cause was said when the key was added
+
+    def why(cause, line):
+        once(say, said, cause, number, head, line)
+
+    with gr.run_lock(ctx.root):  # as `goal fix --run`: no second child on this root
+        # G-0102: no try while a repair goes on. Looked at and let go, so a repair of another branch may run beside the try.
+        # Busy raises before anything is recorded, so a later pass asks again.
+        with gr.repair_lock(ctx.root):
+            pass
+        with gs.lock(ctx.root):
+            gl._tamper_check(ctx)
+            gl._housekeeping(ctx, holding=True, supervisor=True)
+            t = gs.read_task(ctx.root, goal, task)
+        stop = ("the kill switch is on or cannot be read" if _killed(ctx) else
+                f"task {task} is no longer in review" if t["state"] != "in review" else
+                f"goal {goal} is stopped" if gs.read_goal(ctx.root, goal)["stopped"] else None)
+        if stop:
+            why("ci_stop " + stop, f"CI: {stop}, so no fix try starts for pull request #{number}.")
+            return False
+        if not _log(ctx, goal, task, "CI fix try asked for", f"Failing test names: {len(names)}, pull request {number}."):
+            why("ci_logbook", "CI: the logbook could not be written, so no fix try was started.")
+            return False
+        _record(ctx, goal, task, "fix", number, head, run["databaseId"], run["attempt"], names)
+        env, limit = ctx.env(), contextlib.nullcontext()
+        if repair_s is None:
+            say(f"CI: pull request #{number} failed twice. A fix try of goal {goal} task {task} starts.")
+        else:  # G-0114: a repair try says one line, at its end
+            env, limit = dataclasses.replace(env, out=lambda text: None), gr.time_limit(repair_s)
+        with limit:
+            word, new_tip = _gc.run_combined_fix(env, goal, task, head)
+            cut_s = gr.time_limit_seconds()  # step 8 (muse try 5): the limit that applied, longer with a builder
+            if word == "passed" and isinstance(new_tip, str) and new_tip:
+                if _gc.push_goal(ctx.root, goal, new_tip, task, when=ctx.when):
+                    _gc.mark_fix_published(ctx.root, goal, task, number, new_tip, env.clock)
+                else:
+                    word, new_tip = "failed", "push_failed"
+            started = gs.read_task(ctx.root, goal, task)["seq"] != t["seq"]
+            if not started:
+                held.add(key)
+                _record(ctx, goal, task, "unstarted", number, head, run["databaseId"], run["attempt"])
+    said.add(("ci_tried", number, head))  # each line below names how the try ended, so a later pass adds none
+    if word == gr.REPAIR_CUT:
+        say(f"CI: the fix try of goal {goal} task {task} was cut off after {cut_s or repair_s} seconds. This loop does "
+            "not try it again. The task stays in review.")
+        return started
+    if not started:
+        say(f"CI: no fix try of goal {goal} task {task} started ({word or 'refused'}). A restarted loop asks again.")
+        return False
+    if repair_s is not None and gr.unpassed_repair(ctx.root, goal, task):
+        say(f"CI: the fix try of goal {goal} task {task} failed ({word or 'unknown'}). It is not tried again. The task "
+            "stays in review.")
+        return True
+    if word == "cap":
+        say(f"CI: the fix try of goal {goal} task {task} failed. The cap of {goalfix.MAX_TRIES} failed tries is "
+            "reached, so the task needs you (cause fix_cap).")
+        return True
+    say(f"CI: the fix try of goal {goal} task {task} ended as {word or 'unknown'}.")
+    return True
+
+
 def _second_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run, jobs, repair_s):
     key = ("fix", goal, task, head)
     if key in held:
@@ -703,6 +845,10 @@ def _second_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, 
         _log(ctx, goal, task, "CI failed twice with no test name", f"Fix tries started: 0, pull request {number}.")
         why("ci_tried", f"CI: pull request #{number} failed twice and its log names no failing test. That is for you; no fix try.")
         return False
+    if _is_goal_branch(ctx, goal, branch):
+        # the goal's pull request: the fix try runs on the goal branch and is pushed there, never on a task branch
+        return _second_goal_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run, names,
+                                    repair_s)
     with gr.run_lock(ctx.root):  # as `goal fix --run`: no second child on this root
         # G-0102: no try while a repair goes on. Looked at and let go, so a repair of another branch may run beside the try.
         # Busy raises before anything is recorded, so a later pass asks again.

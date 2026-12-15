@@ -11,3 +11,7 @@ revert_weight: 3        # one revert counts as this many failures (1 to 100)
 max_cost_uu: 10         # a class declared above this is never moved (0 to 1000000)
 cooldown_days: 30       # after a rejected or reverted outcome (1 to 3650)
 max_moves_per_day: 5    # moves of one class on one logbook day (1 to 1000)
+# amend_apply: true      # muse try 6, step 1: an accepted amendment is applied after the veto wait; off means shadow
+# pr_per_goal: true  # muse try 6, step 18: one pull request per goal; the owner merges it until the panel can (see docs/panel.md)
+# merge_outside_prs: true  # muse try 6, step 5: the panel may ask the merge step about an accepted outside pull request; off means shadow only
+# scan_fixes: true  # muse try 6, step 15: the periodic scan queues rows and files proposals; off means it only reports

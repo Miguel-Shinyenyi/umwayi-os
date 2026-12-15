@@ -23,6 +23,8 @@ is shown (B.R1.2). units.yaml in the root says how each platform's reading becom
           source: https://example.com/pricing
     limits:                        # UU; a limit that is not given keeps its placeholder
       per_run: 100
+      # mode: capped              # the owner's open-budget switch (Muse try 6, step 19): capped (the default)
+                                  # enforces every counted limit; open lifts umwayi's own counted limits only
 
 A provider is a source of limits (M4 a, the Muse route). It is optional and does not change any reading above:
 
@@ -93,6 +95,10 @@ TAGS = (MEASURED, DECLARED, UNKNOWN)
 
 # B.R1.7: the placeholders until calibrated, in UU
 LIMIT_NAMES = ("per_run", "per_day", "per_agent_per_day", "per_platform_per_day", "unknown_worst_case")
+# Muse try 6, step 19 (Q-0616): the values `limits.mode` takes. `capped` is today's behaviour; `open` lifts umwayi's
+# own counted limits (never paying routes, never the per-run cap, never a guard or a rule).
+BUDGET_MODES = ("capped", "open")
+CAPPED_MODE, OPEN_MODE = "capped", "open"
 PLACEHOLDERS = {"per_run": 100, "per_day": 500, "per_agent_per_day": 300, "per_platform_per_day": 400,
                 "unknown_worst_case": 100}
 READINGS = ("usd_micros", "tokens", "credits", "runs")
@@ -184,6 +190,8 @@ class Units:
     video: VideoUnits | None = None  # None: no video line, so videos are off
     goals: dict = field(default_factory=dict)  # name -> GoalShare (M4 h)
     public: bool = False  # the owner's mark that this root may go over a free route (G-0046, G-0076); never inferred, never written by code
+    mode: str = CAPPED_MODE  # Muse try 6, step 19: limits.mode, capped or open; read only, never written by code
+    mode_given: bool = False  # the file named limits.mode (tracked by state, so adding or removing it is a change)
 
     def state(self) -> dict:
         """Every rate, limit and reading word the file states, as name -> shown value (for the change entry)."""
@@ -203,6 +211,8 @@ class Units:
         for name in LIMIT_NAMES:
             if name in self.given_limits:
                 out[f"limits.{name}"] = str(self.given_limits[name])
+        if self.mode_given:
+            out["limits.mode"] = self.mode
         if self.video is not None:
             out["video.mode"] = self.video.mode
             out["video.per_video"] = str(self.video.per_video)
@@ -433,11 +443,18 @@ def check_text(text: str, today: str, sha256: str | None = None) -> tuple:
 
     limits = dict(PLACEHOLDERS)
     given: dict = {}
+    mode, mode_given = CAPPED_MODE, False
     raw = data.get("limits")
     if "limits" in data and not isinstance(raw, dict):
         problem("limits must be a mapping of limits in UU", "limits")
         raw = {}
     for key, value in (raw or {}).items():
+        if key == "mode":  # Muse try 6, step 19: the owner's open-budget switch; anything else refuses the file
+            if value not in BUDGET_MODES:
+                problem(f"limits: mode must be one of: {', '.join(BUDGET_MODES)}", "limits", key)
+                continue
+            mode, mode_given = value, True
+            continue
         if key not in LIMIT_NAMES:
             problem(f"limits: {_name(key)} is not a limit, only {', '.join(LIMIT_NAMES)}", "limits", key)
             continue
@@ -602,7 +619,7 @@ def check_text(text: str, today: str, sha256: str | None = None) -> tuple:
             problem("public must be true (the owner's mark that this root may go over a free route); leave the key out for a private root", "public")
     if problems:
         return None, sorted(problems, key=lambda p: p.line)
-    return Units(True, sha256, platforms, models, limits, given, providers, video, goals, public), []
+    return Units(True, sha256, platforms, models, limits, given, providers, video, goals, public, mode, mode_given), []
 
 
 def load(root: Path, today: str) -> Units:
@@ -636,6 +653,7 @@ def validate(root: Path, today: str) -> tuple:
         return 64, [f"problem: {p.render()}" for p in problems] + [f"{len(problems)} problem(s) found in {UNITS_FILE}"]
     return 0, [f"ok: {UNITS_FILE} is valid: {len(units.platforms)} platform(s), {len(units.models)} model(s); limits "
                + ", ".join(f"{k} {v} UU" for k, v in units.limits.items())
+               + (f"; mode {units.mode}" if units.mode_given else "")
                + (f"; {len(units.providers)} provider(s)" if units.providers else "")
                + (f"; videos {units.video.mode}" if units.video else "")]
 

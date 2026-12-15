@@ -136,6 +136,10 @@ REFUSED_PROTECTED_KEY = "refused_protected"
 # G-0095: the last Ask me first of the guide run of a plan refused as `builder` ({"type": ACTION_TYPE} and, for a shell
 # call, "command": its first word), in the fixed words of block_words. Never the rest of the command. Optional.
 REFUSED_ASK_KEY = "refused_ask"
+# Muse try 6, step 18 (Q-0604): how the goal is published. "task" is one pull request per task, as before; "goal" is
+# one pull request for the whole goal. Optional: a goal approved before this key keeps going as "task".
+PR_MODE_KEY = "pr_mode"
+PR_MODES = ("task", "goal")
 
 
 def _check_refused_ask(c):
@@ -190,8 +194,11 @@ def refused_context_words(c):
 
 
 def _check_goal(obj, goal):
-    keys = set(obj) - {PLAN_SPENT_KEY, REFUSED_CONTEXT_KEY, REFUSED_SIZE_KEY, REFUSED_PROTECTED_KEY, REFUSED_ASK_KEY}
+    keys = set(obj) - {PLAN_SPENT_KEY, REFUSED_CONTEXT_KEY, REFUSED_SIZE_KEY, REFUSED_PROTECTED_KEY, REFUSED_ASK_KEY,
+                       PR_MODE_KEY}
     if keys != set(GOAL_KEYS) or obj["goal"] != goal or obj["version"] != 1:
+        raise GoalError("the goal file has the wrong shape")
+    if PR_MODE_KEY in obj and obj[PR_MODE_KEY] not in PR_MODES:
         raise GoalError("the goal file has the wrong shape")
     if REFUSED_ASK_KEY in obj:
         _check_refused_ask(obj[REFUSED_ASK_KEY])
@@ -1314,13 +1321,16 @@ def _deny_plan(root, goal, g, when, now):
 
 
 def approve_plan(root, goal, *, builder, tester, guide, model, effort, task_budget_uu, goal_budget_uu, budgets=None,
-                 keep=None, tester_model="", tester_effort="", per_day=500, when, now, accepted=None, turns=None):
+                 keep=None, tester_model="", tester_effort="", per_day=500, when, now, accepted=None, turns=None,
+                 pr_mode="task"):
     """The owner's approval of the plan (the caller checked the terminal). Fills the packets, queues the kept tasks.
 
     `turns` (the helpers take turns for each task): {task id: {builder, tester, model, effort, tester_model,
     tester_effort}} for the kept tasks whose builder and tester are not the goal's. Such a task keeps them in its own
     file (`ROLES_KEY`) and its packet takes that builder's model and effort."""
     g = read_goal(root, goal)
+    if pr_mode not in PR_MODES:
+        raise GoalError("the publish mode is task or goal")
     plan = g["plan"]
     if plan is None or g["approved"] or g["stopped"]:
         raise GoalError("this goal has no plan that waits for approval")
@@ -1375,6 +1385,8 @@ def approve_plan(root, goal, *, builder, tester, guide, model, effort, task_budg
                for i in kept_ids]
         new = dict(g, plan=dict(plan, answer="yes"), approved=True, builder=builder, tester=tester, goal_budget_uu=goal_budget_uu,
                    tester_model=tester_model, tester_effort=tester_effort)
+        if pr_mode != "task":  # step 18: a combined goal's record says `pr: goal`; task mode keeps the old shape
+            new = dict(new, **{PR_MODE_KEY: pr_mode})
         return out + [(base / "goal.json", _dump(new, MAX_GOAL_FILE))]
 
     _commit(root, when, now, _goal_events(root, goal), entries, files,

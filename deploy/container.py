@@ -18,13 +18,20 @@ import threading
 import time
 
 from deploy import driver, snapshot
+from umwayi import muse as muse_route
 
 TOOL = driver.TOOL
 LABEL = "cooperative"
+# No Muse or Meta key variable is passed on to a container, ever: `MUSE_API_KEY` never worked (muse reads
+# `META_API_KEY`, and `child_env` of umwayi/muse.py removes every such name before a Muse start), and a container
+# has no stored sign-in until the owner signs in there (docs/modal-deploy.md). `child_environ` also drops any
+# name `muse.is_key_variable` calls a key variable, so a later addition cannot leak one.
 PASSED_ON = ("GH_TOKEN", "NTFY_TOPIC", "NTFY_SERVER", "UMWAYI_BLOCKLIST", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
-             "MUSE_API_KEY", "OPENCODE_API_KEY")
-HELPER_VARS = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "MUSE_API_KEY", "OPENCODE_API_KEY")  # a sign-in, by name
+             "OPENCODE_API_KEY")
+HELPER_VARS = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENCODE_API_KEY")  # a sign-in, by name
 HELPER_COMMANDS = ("claude", "muse", "opencode", "kiro-cli")
+PANEL_HELPERS = ("claude", "muse", "opencode")  # the panel needs one helper each of these three
+MUSE_SIGNIN_S = 60  # `muse usage` starts no model turn and must answer within this
 HELPER_MISSING, NO_SIGN_IN = "helper_missing", "no_sign_in_variable"
 MARGIN_S = 600  # after the slice: the driver's own end, then the snapshot
 FLAG_EVERY_S = 60
@@ -61,19 +68,98 @@ def ensure_user(project, run=_run, exists=user_exists) -> bool:
 def child_environ(project, environ) -> dict:
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "LANG": "C.UTF-8", "PYTHONPATH": TOOL,
            "USER": project.user, "LOGNAME": project.user}
-    env.update({name: environ[name] for name in PASSED_ON if environ.get(name)})
+    for name in PASSED_ON:
+        if environ.get(name) and not muse_route.is_key_variable(name):
+            env[name] = environ[name]
     return env
 
 
-def helper_problem(environ, which=None) -> str | None:
-    """The start check of T-04: None, or the fixed word of why no AI helper can work here. It looks for a helper's
-    command on the path and for one sign-in variable that is set. It reads no value: only whether a name is set. It does
-    not prove the sign-in works; umwayi's own gate does that when the helper starts."""
+SIGNIN_REPAIR = {
+    "claude": "set ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN in the umwayi-helper Secret",
+    "muse": "sign in once as the project's user with muse login (docs/modal-deploy.md)",
+    "opencode": "set OPENCODE_API_KEY in the umwayi-helper Secret",
+}
+
+
+def _signed_in(name, environ, project=None, which=None, run=_run) -> bool | None:
+    """Whether helper `name` can sign in. None for a helper with no check (kiro-cli): it is installed but neither
+    a panel platform nor checked. True or False otherwise; only names are read, never a value.
+
+    Claude and OpenCode are signed in by their variable, as before. Muse is signed in when `muse usage`, run as
+    the project's user with the key variables removed, exits 0 (docs/muse-route-design.md): the stored sign-in
+    of the owner. Without a project and a runner (older callers, tests) Muse counts as not signed in: the check
+    runs nothing then. A missing command, a missing home, a refused run and a late answer all read as not signed
+    in, never as an error."""
+    if name == "claude":
+        return bool(environ.get("ANTHROPIC_API_KEY") or environ.get("CLAUDE_CODE_OAUTH_TOKEN"))
+    if name == "opencode":
+        return bool(environ.get("OPENCODE_API_KEY"))
+    if name == "muse":
+        if project is None or run is None:
+            return False
+        import shutil
+        found = (which or shutil.which)("muse")
+        if not found:
+            return False
+        env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user,
+               "LOGNAME": project.user, "LANG": "C.UTF-8"}  # built from nothing: no key variable reaches it
+        try:
+            return run(as_user(project, [found, "usage"]), env=env,
+                       cwd=project.home if os.path.isdir(project.home) else None,
+                       timeout=MUSE_SIGNIN_S) == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+    return None
+
+
+def signin_report(project, environ, which=None, run=_run) -> dict:
+    """One line per installed helper command, and how many of the three panel platforms are signed in.
+
+    `{"lines", "signed", "installed"}`: `installed` is whether any helper command is on the path; `signed`
+    counts the `PANEL_HELPERS` with a working sign-in. Every line holds names only, never a value."""
     import shutil
     which = which or shutil.which
-    if not any(which(name) for name in HELPER_COMMANDS):
+    lines, signed, installed = [], 0, False
+    for name in HELPER_COMMANDS:
+        if not which(name):
+            continue
+        installed = True
+        state = _signed_in(name, environ, project, which, run)
+        if state is None:
+            lines.append(f"project {project.id}: helper {name}: installed, no sign-in check (not a panel platform).")
+        elif state:
+            lines.append(f"project {project.id}: helper {name}: signed in.")
+            if name in PANEL_HELPERS:
+                signed += 1
+        else:
+            lines.append(f"project {project.id}: helper {name}: not signed in (repair: {SIGNIN_REPAIR[name]}).")
+    return {"lines": lines, "signed": signed, "installed": installed}
+
+
+def panel_short_line(project_id, signed: int) -> str:
+    return (f"project {project_id}: {signed} of 3 panel platforms signed in: the panel needs one helper each of "
+            "claude, muse and opencode and will do nothing in this container.")
+
+
+def helper_problem(environ, which=None, project=None, run=None) -> str | None:
+    """The start check of T-04: None, or the fixed word of why no AI helper can work here. It looks for a helper's
+    command on the path and for that helper's own sign-in: a variable for Claude and OpenCode, `muse usage` for
+    Muse. It reads names only, never a value. umwayi's own gate still proves the sign-in when the helper starts.
+
+    Without a project and a runner (older callers, tests) the Muse check runs nothing and Muse counts as not
+    signed in."""
+    import shutil
+    which = which or shutil.which
+    if project is None or run is None:
+        if not any(which(name) for name in HELPER_COMMANDS):
+            return HELPER_MISSING
+        if not any(_signed_in(name, environ) for name in HELPER_COMMANDS if which(name)):
+            return NO_SIGN_IN
+        return None
+    report = signin_report(project, environ, which, run)
+    if not report["installed"]:
         return HELPER_MISSING
-    if not any(environ.get(name) for name in HELPER_VARS):
+    if report["signed"] < 1:
         return NO_SIGN_IN
     return None
 
@@ -122,7 +208,8 @@ PIN_TEXT = {
 }
 HELPER_TEXT = {
     HELPER_MISSING: "no AI helper is installed in this container (none of: " + ", ".join(HELPER_COMMANDS) + ")",
-    NO_SIGN_IN: "no sign-in variable of an AI helper is set (the Secret umwayi-helper sets one of: " + ", ".join(HELPER_VARS) + ")",
+    NO_SIGN_IN: "no AI helper is signed in in this container (the Secret umwayi-helper sets one of: "
+                + ", ".join(HELPER_VARS) + "; Muse signs in once as the project's user, docs/modal-deploy.md)",
 }
 
 
@@ -148,7 +235,12 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     result = {"project": project.id, "label": LABEL, "exit": None, "restored": None, "saved": None, "why": None}
     if not project.enabled:
         return dict(result, exit=3, why="not_enabled")
-    problem = helper_problem(environ, which)
+    report = signin_report(project, environ, which, run)
+    for line in report["lines"]:  # one line per helper, names only, before anything is restored or started
+        out(line)
+    if report["installed"] and report["signed"] < 3:
+        out(panel_short_line(project.id, report["signed"]))
+    problem = HELPER_MISSING if not report["installed"] else (None if report["signed"] >= 1 else NO_SIGN_IN)
     if problem:  # said plainly, before anything is restored or started
         out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[problem]}. Nothing was started.")
         return dict(result, exit=3, why=problem)

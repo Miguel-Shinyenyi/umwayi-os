@@ -86,8 +86,9 @@ def percent_left(spent_uu, cap_uu) -> int | None:
     return max(0, (cap_uu - spent_uu) * 100 // cap_uu)
 
 
-def events(project: str, day: str, old, new, cap_uu: int) -> list:
-    """The messages that the change from `old` to `new` calls for. `old` may be None (the first look). Pure."""
+def events(project: str, day: str, old, new, cap_uu: int, open_mode: bool = False) -> list:
+    """The messages that the change from `old` to `new` calls for. `old` may be None (the first look). Pure.
+    Muse try 6, step 19: in open mode no budget percent or stop message is raised; the counted day cap is lifted."""
     out = []
     p = f"Project {project}"
     if new.kill:
@@ -116,7 +117,7 @@ def events(project: str, day: str, old, new, cap_uu: int) -> list:
     if tasks and all(s == "merged" for s in tasks.values()) and not all(s == "merged" for s in was.values() or ("",)):
         out.append(Message(f"merged:{len(tasks)}:{day}", "done", f"{p}: every task is merged ({len(tasks)})."))
     left = percent_left(new.spent_uu, cap_uu)
-    if left is not None:
+    if left is not None and not open_mode:
         if left <= STOP_PERCENT:
             out.append(Message(f"budget:stop:{day}", "budget",
                                f"{p}: {left} percent of today's {cap_uu} UU is left. Nothing more starts today."))
@@ -129,10 +130,14 @@ def events(project: str, day: str, old, new, cap_uu: int) -> list:
     return [m for m in out if safe(m.text) and m.kind in KINDS]
 
 
-def digest(project: str, day: str, new, cap_uu: int) -> Message:
+def digest(project: str, day: str, new, cap_uu: int, open_mode: bool = False) -> Message:
+    """Muse try 6, step 19: in open mode the digest says the mode and the spend over the cap, which is not enforced."""
     tasks = new.tasks or {}
     count = {s: sum(1 for v in tasks.values() if v == s) for s in ("merged", "in review", "queued", "failed", "stopped")}
     spent = "not known" if new.spent_uu is None else f"{new.spent_uu} of {cap_uu} UU"
+    if open_mode:
+        over = "" if new.spent_uu is None or new.spent_uu <= cap_uu else f", {new.spent_uu - cap_uu} UU over"
+        spent = f"{spent}{over} (open mode: the cap is not enforced)"
     return Message(f"digest:{day}", "digest",
                    f"Project {project} on {day}: merged {count['merged']}, in review {count['in review']}, queued "
                    f"{count['queued']}, failed {count['failed']}, stopped {count['stopped']}. Spent {spent}. "
@@ -236,15 +241,16 @@ def credit_notes(project: str, day: str, provider: str, age_days, none_day) -> l
     return [m for m in out if safe(m.text)]
 
 
-def tell(project: str, day: str, old, new, cap_uu: int, state_path, environ=None, post=_post, show=None, extra=()) -> tuple:
+def tell(project: str, day: str, old, new, cap_uu: int, state_path, environ=None, post=_post, show=None, extra=(),
+         open_mode: bool = False) -> tuple:
     """Send what is new and the day's digest when it has not gone yet. (sent, failed) counts. A message that failed is not
     remembered, so the next look sends it again. With no topic set and a `show`, each message is given to `show` as one
     line and is remembered as told: a slice on a laptop loses no message (seen 2026-12-12: 0 sent, 4 not sent)."""
     state = load_sent(state_path)
     if show is not None and not has_topic(environ):
-        todo = fresh(events(project, day, old, new, cap_uu) + list(extra), state["sent"])
+        todo = fresh(events(project, day, old, new, cap_uu, open_mode=open_mode) + list(extra), state["sent"])
         if state["digest"] != day:
-            todo.append(digest(project, day, new, cap_uu))
+            todo.append(digest(project, day, new, cap_uu, open_mode=open_mode))
         for m in todo:
             show(f"{KINDS[m.kind][1] if m.kind in KINDS else m.kind}: {m.text}")
             if m.kind == "digest":
@@ -254,9 +260,9 @@ def tell(project: str, day: str, old, new, cap_uu: int, state_path, environ=None
         if todo:
             save_sent(state_path, state)
         return 0, 0
-    todo = fresh(events(project, day, old, new, cap_uu) + list(extra), state["sent"])
+    todo = fresh(events(project, day, old, new, cap_uu, open_mode=open_mode) + list(extra), state["sent"])
     if state["digest"] != day:
-        todo.append(digest(project, day, new, cap_uu))
+        todo.append(digest(project, day, new, cap_uu, open_mode=open_mode))
     ok = bad = 0
     for m in todo:
         if send(m, environ, post):

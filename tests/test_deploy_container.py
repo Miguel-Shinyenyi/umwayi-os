@@ -21,6 +21,9 @@ class Case(unittest.TestCase):
 
     def fake_run(self, argv, **kw):
         self.calls.append((list(argv), kw))
+        if argv[-1] == "usage":  # the fake Muse has no stored sign-in unless a test says otherwise
+            self.usage_calls = getattr(self, "usage_calls", 0) + 1
+            return getattr(self, "usage_exit", 1)
         if argv[0] == "useradd":
             self.users.add(argv[-1])
             os.makedirs(self.p.home, exist_ok=True)
@@ -114,18 +117,23 @@ class SliceTests(Case):
         self.p.enabled = True
         self.assertTrue(snapshot.take_lease(self.store, 1000, 500))
         r = self.slice(now=1200)
-        self.assertEqual((r["exit"], r["why"], self.calls), (0, "lease_held", []))
+        self.assertEqual((r["exit"], r["why"]), (0, "lease_held"))
+        self.assertTrue(all(a[-1] == "usage" for a, _kw in self.calls))  # only the sign-in probe ran
         self.assertTrue((self.store / snapshot.LEASE).exists())  # the other container's lease is not taken away
         r = self.slice(now=1501)  # it ran out: taken over
         self.assertEqual((r["exit"], r["saved"]), (0, 1))
 
     def test_only_the_named_variables_reach_the_driver_and_none_is_printed(self):
         secret = "s3cr3t-value-" + "x" * 20
-        self.slice(environ={"GH_TOKEN": secret, "NTFY_TOPIC": "t" * 20, "AWS_SECRET_ACCESS_KEY": "nope", "MODAL_TOKEN_ID": "nope",
-                            "HOME": "/root", "UMWAYI_BLOCKLIST": "", "MUSE_API_KEY": secret})
+        self.usage_exit = 0  # the fake Muse is signed in, so the slice starts
+        self.slice(environ={"GH_TOKEN": secret, "NTFY_TOPIC": "t" * 20, "NTFY_SERVER": "s" * 20,
+                            "AWS_SECRET_ACCESS_KEY": "nope", "MODAL_TOKEN_ID": "nope",
+                            "HOME": "/root", "UMWAYI_BLOCKLIST": "", "MUSE_API_KEY": secret,
+                            "META_API_KEY": secret})
         env = [kw for a, kw in self.calls if "deploy.driver" in a][0]["env"]
-        self.assertEqual(sorted(env), ["GH_TOKEN", "HOME", "LANG", "LOGNAME", "MUSE_API_KEY", "NTFY_TOPIC", "PATH", "PYTHONPATH",
-                                       "UMWAYI_HELPER_PIN", "UMWAYI_HELPER_VERSIONS", "USER"])  # G-0263: versions, no secret
+        # no Muse or Meta key variable is passed on, ever; G-0263: versions, no secret
+        self.assertEqual(sorted(env), ["GH_TOKEN", "HOME", "LANG", "LOGNAME", "NTFY_SERVER", "NTFY_TOPIC", "PATH",
+                                       "PYTHONPATH", "UMWAYI_HELPER_PIN", "UMWAYI_HELPER_VERSIONS", "USER"])
         self.assertEqual((env["HOME"], env["USER"], env["PYTHONPATH"]), (self.p.home, "umwayi-toy", container.TOOL))
         self.assertNotIn(secret, "\n".join(self.out))
 
@@ -180,13 +188,16 @@ class HelperTests(Case):
         self.assertIn("no AI helper is installed in this container", self.out[-1])
         secret = "v" * 30
         r = self.slice(environ={"GH_TOKEN": secret})
-        self.assertEqual((r["exit"], r["why"], self.calls), (3, "no_sign_in_variable", []))
+        self.assertEqual((r["exit"], r["why"]), (3, "no_sign_in_variable"))
+        self.assertTrue(self.calls and all(a[-1] == "usage" for a, _kw in self.calls))  # only the probe ran
         self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", self.out[-1])  # the names, so the owner knows what to set
         self.assertNotIn(secret, "\n".join(self.out))
         self.assertFalse(self.store.exists())  # no lease, no snapshot
 
     def test_the_check_reads_whether_a_name_is_set_and_never_a_value(self):
-        self.assertIsNone(container.helper_problem({"MUSE_API_KEY": "x"}, lambda name: name == "muse" and "/bin/muse"))
+        # MUSE_API_KEY set alone is no sign-in: the name never worked and is passed to no container
+        self.assertEqual(container.helper_problem({"MUSE_API_KEY": "x"}, lambda name: name == "muse" and "/bin/muse"),
+                         container.NO_SIGN_IN)
         self.assertEqual(container.helper_problem({"MUSE_API_KEY": ""}, lambda name: "/bin/x"), container.NO_SIGN_IN)
         self.assertTrue(set(container.HELPER_VARS) <= set(container.PASSED_ON))
 

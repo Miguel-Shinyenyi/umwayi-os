@@ -157,6 +157,12 @@ MAIN_MERGE_KIND = "main_merge"  # G-0081: how the goal loop ended the merge of m
 # (Q-0543: also into the branch of a task in review whose publish said the merge conflicts, before any pull request is open)
 MAIN_MERGE_RESULTS = ("pushed", "asked", "try")  # `try` (G-0127): written before the one fix try of a conflict
 FIX_PUBLISH_KIND = "fix_publish"  # G-0090: the goal loop ran `goal publish` for this tip of a passed fix try
+AMEND_KIND = "amend"  # muse try 6, step 1: one step of an amendment (proposed, evidence, vote, accepted, refused,
+# vetoed, applied, repealed, floor_harm, stopped): the amendment id and the step only, never rule text
+_AMEND_ID = re.compile(r"^A-[0-9]{4}$")
+_AMEND_WORD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
+AMEND_STEPS = ("proposed", "evidence", "vote", "accepted", "refused", "vetoed", "applied", "repealed", "floor_harm",
+               "stopped")
 
 
 # kind -> ({key: check}, real). A `fingerprint` is real only when it changed; the others by kind (W9.R11.2).
@@ -195,6 +201,8 @@ ADDED_KINDS = {
                   "rejects": lambda v: _int(v) and v in (1, 2)}, True),
     # G-0090: written before the publish, so a later pass or a restarted loop never publishes the same tip again
     FIX_PUBLISH_KIND: ({"pr": _big, "tip": lambda v: isinstance(v, str) and bool(_HEX40.fullmatch(v))}, True),
+    # muse try 6, step 1: one step of an amendment: its id and the fixed step word only, never rule text
+    AMEND_KIND: ({"id": _hex(_AMEND_ID), "step": lambda v: v in AMEND_STEPS}, True),
 }
 
 
@@ -240,12 +248,25 @@ def failure_line(v):
                               and ci_line(v[len(_CI_LINE):].split(", ")) == v)
 
 
+def _merge_main(v):
+    """True for the tip of origin/main a main merge tried against (muse try 6, step 8): a commit name only."""
+    return isinstance(v, str) and bool(_HEX40.fullmatch(v))
+
+
 # kind -> {key: check} of the keys an event may have and need not: an event written before the key still reads.
+# muse try 6, step 18: the verdicts of the combined-tip recheck read as the tester's (and the guide's) verdicts do,
+# marked with `"combined": True`, so a reader can tell the combined run from the task's own runs.
+_COMBINED_MARK = {"combined": lambda v: v is True}
 OPTIONAL_KEYS = {"state": {"error": state_error}, PANEL_KIND: {"lines": panel_lines},
+                 "check_result": _COMBINED_MARK, "guide_check": _COMBINED_MARK,
+                 # muse try 6, step 8: a main merge names the tip of origin/main it tried against
+                 MAIN_MERGE_KIND: {"main": _merge_main},
                  # a failed fix try carries its own cause, and for `fix_scope` the out-of-scope path, for a block the
                  # fixed words of the block (never the text of the call), and for a rotated try the builder's name
                  "fix_try": {"cause": _fix_try_cause, "path": _fix_try_path, "blocked": _fix_try_blocked,
-                             "builder": _fix_try_builder}}
+                             "builder": _fix_try_builder},
+                 # muse try 6, step 1: an amendment event may name the target or the vote word it is about
+                 AMEND_KIND: {"note": lambda v: isinstance(v, str) and bool(_AMEND_WORD.fullmatch(v))}}
 
 
 def kind_spec(kind):

@@ -54,6 +54,23 @@
         </ul>
       </details></li>
       <li data-path="petition"><span class="row"><span class="name">petition</span><span class="what">an AI helper objects to a No rule (layer 13): one open queue item for the owner</span></span></li>
+      <li data-path="amend"><details><summary class="row"><span class="name">amend</span><span class="what">amendments (muse try 6, step 1): propose a rule or guard change with evidence, veto, apply or repeal it (the vote is panel work: python3 -m deploy.amendvote)</span></summary>
+        <ul>
+          <li data-path="amend propose"><span class="row"><span class="name">propose</span><span class="what">file a proposal: one rule id of rules.yaml or one guard name, the exact old text and the exact new text (refused below the evidence threshold)</span></span></li>
+          <li data-path="amend list"><span class="row"><span class="name">list</span><span class="what">list every proposal with its target and status (changes nothing)</span></span></li>
+          <li data-path="amend show"><span class="row"><span class="name">show</span><span class="what">print the whole record of one proposal (changes nothing)</span></span></li>
+          <li data-path="amend veto"><span class="row"><span class="name">veto</span><span class="what">the owner's veto inside the waiting period (needs a terminal)</span></span></li>
+          <li data-path="amend apply"><span class="row"><span class="name">apply</span><span class="what">the owner's apply after the waiting period (needs a terminal)</span></span></li>
+          <li data-path="amend repeal"><span class="row"><span class="name">repeal</span><span class="what">the owner puts the old text back (needs a terminal)</span></span></li>
+        </ul>
+      </details></li>
+      <li data-path="scan"><details><summary class="row"><span class="name">scan</span><span class="what">a periodic scan for deprecated code and harmful rules or guards (muse try 6, step 15): report, queue rows and amendment proposals</span></summary>
+        <ul>
+          <li data-path="scan run"><span class="row"><span class="name">run</span><span class="what">scan the root and write one report .umwayi/scans/S-NNNN.json plus a logbook entry, queue rows and amendment proposals (code only)</span></span></li>
+          <li data-path="scan show"><span class="row"><span class="name">show</span><span class="what">print the newest or the named report for a reader who is not an engineer (changes nothing)</span></span></li>
+          <li data-path="scan keep"><span class="row"><span class="name">keep</span><span class="what">the owner marks a key as kept: never reported or queued again (needs a terminal)</span></span></li>
+        </ul>
+      </details></li>
       <li data-path="autonomy"><details><summary class="row"><span class="name">autonomy</span><span class="what">graded autonomy (layer 13): the owner's record, the score per class and autonomy.yaml</span></summary>
         <ul>
           <li data-path="autonomy status"><span class="row"><span class="name">status</span><span class="what">per class: the counts, the score, the thresholds and the first gate that holds it (changes nothing)</span></span></li>
@@ -220,7 +237,7 @@
     </ul>
   </nav>
   <footer>
-    <p>28 groups and 88 commands.</p>
+    <p>30 groups and 97 commands.</p>
     <p>Made from the command line when the page was built. To refresh it, run <code>python ui/tools/cli_map.py</code> and then <code>node build.mjs</code> in <code>ui</code>.</p>
   </footer>
 </main>

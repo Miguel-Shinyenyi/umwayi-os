@@ -11,7 +11,8 @@ Rules this module keeps (requirements W9.R8.1 and W9.R8.9 to W9.R8.16):
   `-c core.fsmonitor=false`, `-C DIR`) and runs with a clean environment (`GIT_CONFIG_GLOBAL=/dev/null` and the rest).
 * Three writes exist in `COMMANDS`: `worktree add -b`, `worktree add --detach` and `worktree remove`. Each appears
   once. A fourth, `worktree add PATH BRANCH` of an existing task branch (`make_fix`), is the one entry of
-  `FIX_COMMANDS`. `PUBLISH_COMMANDS` holds two reads of `goal publish` and no write. No list
+  `FIX_COMMANDS`. `PUBLISH_COMMANDS` holds two reads of `goal publish` and no write. Two more reads, the tip of
+  `origin/main` and the fork point of a task branch from `main`, are the two entries of `MAIN_COMMANDS`. No list
   holds push, merge, rebase, pull, fetch, reset, clean, checkout, switch, branch, tag, stash, commit, prune, lock,
   move, repair, --force or -f. There is no force flag anywhere, and no function here deletes a branch.
 * A name or a path that enters a list matches a fixed pattern first. A path comes only from `worktree_path` and passes
@@ -133,6 +134,14 @@ PUBLISH_COMMANDS = {
                                False),
     "branch_has_tip": ("root", ("merge-base", "--is-ancestor", "{TIP}", "refs/heads/{BRANCH}"), False),
 }
+# Two more reads, kept apart from COMMANDS for the same reason as FIX_COMMANDS. The tip of `refs/remotes/origin/main`
+# as of the last fetch (muse try 6, step 8: the loop fetches before it compares, as the merge itself does) and the
+# fork point of a task branch from the local `main` (muse try 6, step 17: a pull request counts its files from its
+# base branch, not from the older base the task started from). Reads only.
+MAIN_COMMANDS = {
+    "origin_main_tip": ("root", ("rev-parse", "--verify", "refs/remotes/origin/main"), False),
+    "fork_point": ("root", ("merge-base", "refs/heads/main", "refs/heads/{BRANCH}"), False),
+}
 # G-0129 T-01: the reads that judge a merge of main and a generated files commit after the reviewed tip. Is a commit on
 # origin/main, the tree of a commit, the tree git's own merge of two commits gives (`merge-tree` may add loose objects; it
 # moves no ref and touches no index or work tree) and the list of generated files as a commit holds it.
@@ -157,8 +166,37 @@ FIX_TEST_COMMANDS = {
     "fix_diff": ("tree", ("diff", "--unified=0", "--no-ext-diff", "--no-renames", "--no-color", "--no-textconv",
                           "{BASE}", "HEAD"), False),
 }
+# The writes and reads of a goal combine (muse try 6, step 18): cut the goal branch at the tip of main and merge each
+# task branch into it in task order, all without checking anything out. merge-tree writes the result tree (it moves no
+# ref and touches no index or work tree), commit-tree makes the merge commit from the two parents with the fixed
+# message, and update-ref moves only the goal branch, creating it only when it is absent (the old value of zeros
+# refuses a branch that is already there) and otherwise only when it still holds the tip the merge started from:
+# never a rebase, never a force push. {GOALBRANCH} is umwayi/g-NNNN, from the goal id only; {GOAL} and {TASK} name
+# the merge commit, from the ids only. The recheck (point 4) and the fix (points 4 and 6) run in a worktree of the
+# goal branch at the plan path (`goal_worktree`, like the fix try's own write but on the goal branch); it is removed
+# with the existing `worktree_remove` when the recheck is done. Kept apart from COMMANDS for the same reason as
+# FIX_COMMANDS.
+COMBINE_COMMANDS = {
+    "goal_worktree": ("root", ("worktree", "add", "{PATH}", "{GOALBRANCH}"), True),
+    "goal_tip": ("root", ("rev-parse", "--verify", "refs/heads/{GOALBRANCH}"), False),
+    "goal_main_commit": ("root", ("commit-tree", "{SHA}", "-p", "{TIP}", "-p", "{BASE}",
+                                  "-m", "Merge origin/main into {GOALBRANCH}"), True),
+    "goal_exists": ("root", ("rev-parse", "--verify", "--quiet", "refs/heads/{GOALBRANCH}"), False),
+    "goal_create": ("root", ("update-ref", "refs/heads/{GOALBRANCH}", "{TIP}",
+                             "0000000000000000000000000000000000000000"), True),
+    "branch_tip": ("root", ("rev-parse", "--verify", "refs/heads/{BRANCH}"), False),
+    "merge_base": ("root", ("merge-base", "{SHA}", "{TIP}"), False),
+    "combine_tree": ("root", ("--no-replace-objects", "merge-tree", "--write-tree", "--no-messages",
+                            "--merge-base", "{BASE}", "{SHA}", "{TIP}"), False),
+    "changed_names": ("root", ("diff", "--name-only", "--no-renames", "{BASE}", "{TIP}"), False),
+    "merge_commit": ("root", ("commit-tree", "{SHA}", "-p", "{TIP}", "-p", "{BASE}",
+                              "-m", "Combine {GOAL} {TASK}"), True),
+    "goal_move": ("root", ("update-ref", "refs/heads/{GOALBRANCH}", "{TIP}", "{SHA}"), True),
+}
 _PREFIX = ("git", "-c","core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C")
-_PATTERNS = {"BRANCH": _BRANCH, "BASE": _SHA, "TIP": _SHA, "SHA": _SHA}
+_GOALBRANCH = re.compile(r"umwayi/g-[0-9]{4,6}")
+_PATTERNS = {"BRANCH": _BRANCH, "BASE": _SHA, "TIP": _SHA, "SHA": _SHA, "GOALBRANCH": _GOALBRANCH,
+             "GOAL": _GOAL, "TASK": _TASK}
 
 
 def git_env(environ=None) -> dict:
@@ -180,8 +218,8 @@ def spawn_env(home: bool = False, environ=None) -> dict:
 
 
 def _command(name: str) -> tuple:
-    """The entry of `COMMANDS`, `FIX_COMMANDS`, `PUBLISH_COMMANDS`, `STOPPED_COMMANDS`, `RESUME_COMMANDS` or `FIX_TEST_COMMANDS` for `name`.
-    ValueError for any other name."""
+    """The entry of `COMMANDS`, `FIX_COMMANDS`, `PUBLISH_COMMANDS`, `MAIN_COMMANDS`, `STOPPED_COMMANDS`, `RESUME_COMMANDS`,
+    `FIX_TEST_COMMANDS` or `COMBINE_COMMANDS` for `name`. ValueError for any other name."""
     if isinstance(name, str):
         if name in COMMANDS:
             return COMMANDS[name]
@@ -189,12 +227,16 @@ def _command(name: str) -> tuple:
             return FIX_COMMANDS[name]
         if name in PUBLISH_COMMANDS:
             return PUBLISH_COMMANDS[name]
+        if name in MAIN_COMMANDS:
+            return MAIN_COMMANDS[name]
         if name in STOPPED_COMMANDS:
             return STOPPED_COMMANDS[name]
         if name in RESUME_COMMANDS:
             return RESUME_COMMANDS[name]
         if name in FIX_TEST_COMMANDS:
             return FIX_TEST_COMMANDS[name]
+        if name in COMBINE_COMMANDS:
+            return COMBINE_COMMANDS[name]
     raise ValueError("unknown git command")
 
 
@@ -465,6 +507,17 @@ def _ancestor(name: str, root, **params) -> bool:
     return r.code == 0
 
 
+def origin_main_tip(root):
+    """The tip of `refs/remotes/origin/main` as of the last fetch, or None when it cannot be read. Reads only; umwayi
+    never fetches here (muse try 6, step 8: the loop fetches before it compares, as the merge itself does)."""
+    try:
+        r = run_git("origin_main_tip", root)
+    except (GitError, ValueError):
+        return None
+    sha = r.text()
+    return sha if r.ok and _SHA.fullmatch(sha) is not None else None
+
+
 def branch_behind_origin(root, branch: str) -> bool:
     """True when `refs/remotes/origin/main` exists and the task branch does not hold it (G-0043 T-02). A root with no
     `origin/main` is never behind. Reads only; umwayi never fetches here, so it is as fresh as the last fetch."""
@@ -478,6 +531,20 @@ def branch_behind_origin(root, branch: str) -> bool:
 def branch_has_tip(root, branch: str, tip: str) -> bool:
     """True when the task branch still holds `tip` (the merge tool only added commits on top of it). Reads only."""
     return _ancestor("branch_has_tip", root, BRANCH=branch, TIP=tip)
+
+
+def fork_point(root, branch: str):
+    """The fork point of the task branch and the local `main` (their merge base), or None when git cannot say.
+    A pull request changes its branch against its base branch, not against the older base the task started from, so
+    the file count of the pull request counts from here (muse try 6, step 17). Reads only."""
+    if not (isinstance(branch, str) and _BRANCH.fullmatch(branch)):
+        return None
+    try:
+        r = run_git("fork_point", root, BRANCH=branch)
+    except (GitError, ValueError):
+        return None
+    sha = r.text()
+    return sha if r.ok and _SHA.fullmatch(sha) is not None else None
 
 
 def past_tip(root, tip: str, head: str) -> list:

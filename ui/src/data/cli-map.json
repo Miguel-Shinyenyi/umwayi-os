@@ -196,6 +196,116 @@
       "children": []
     },
     {
+      "name": "amend",
+      "path": [
+        "amend"
+      ],
+      "help": "amendments (muse try 6, step 1): propose a rule or guard change with evidence, veto, apply or repeal it (the vote is panel work: python3 -m deploy.amendvote)",
+      "line": "amendments (muse try 6, step 1): propose a rule or guard change with evidence, veto, apply or repeal it (the vote is panel work: python3 -m deploy.amendvote)",
+      "children": [
+        {
+          "name": "propose",
+          "path": [
+            "amend",
+            "propose"
+          ],
+          "help": "file a proposal: one rule id of rules.yaml or one guard name, the exact old text and the exact new text (refused below the evidence threshold)",
+          "line": "file a proposal: one rule id of rules.yaml or one guard name, the exact old text and the exact new text (refused below the evidence threshold)",
+          "children": []
+        },
+        {
+          "name": "list",
+          "path": [
+            "amend",
+            "list"
+          ],
+          "help": "list every proposal with its target and status (changes nothing)",
+          "line": "list every proposal with its target and status (changes nothing)",
+          "children": []
+        },
+        {
+          "name": "show",
+          "path": [
+            "amend",
+            "show"
+          ],
+          "help": "print the whole record of one proposal (changes nothing)",
+          "line": "print the whole record of one proposal (changes nothing)",
+          "children": []
+        },
+        {
+          "name": "veto",
+          "path": [
+            "amend",
+            "veto"
+          ],
+          "help": "the owner's veto inside the waiting period (needs a terminal)",
+          "line": "the owner's veto inside the waiting period (needs a terminal)",
+          "children": []
+        },
+        {
+          "name": "apply",
+          "path": [
+            "amend",
+            "apply"
+          ],
+          "help": "the owner's apply after the waiting period (needs a terminal)",
+          "line": "the owner's apply after the waiting period (needs a terminal)",
+          "children": []
+        },
+        {
+          "name": "repeal",
+          "path": [
+            "amend",
+            "repeal"
+          ],
+          "help": "the owner puts the old text back (needs a terminal)",
+          "line": "the owner puts the old text back (needs a terminal)",
+          "children": []
+        }
+      ]
+    },
+    {
+      "name": "scan",
+      "path": [
+        "scan"
+      ],
+      "help": "a periodic scan for deprecated code and harmful rules or guards (muse try 6, step 15): report, queue rows and amendment proposals; code only, no helper",
+      "line": "a periodic scan for deprecated code and harmful rules or guards (muse try 6, step 15): report, queue rows and amendment proposals",
+      "children": [
+        {
+          "name": "run",
+          "path": [
+            "scan",
+            "run"
+          ],
+          "help": "scan the root and write one report .umwayi/scans/S-NNNN.json plus a logbook entry, queue rows and amendment proposals (code only)",
+          "line": "scan the root and write one report .umwayi/scans/S-NNNN.json plus a logbook entry, queue rows and amendment proposals (code only)",
+          "children": []
+        },
+        {
+          "name": "show",
+          "path": [
+            "scan",
+            "show"
+          ],
+          "help": "print the newest or the named report for a reader who is not an engineer (changes nothing)",
+          "line": "print the newest or the named report for a reader who is not an engineer (changes nothing)",
+          "children": []
+        },
+        {
+          "name": "keep",
+          "path": [
+            "scan",
+            "keep"
+          ],
+          "help": "the owner marks a key as kept: never reported or queued again (needs a terminal)",
+          "line": "the owner marks a key as kept: never reported or queued again (needs a terminal)",
+          "children": []
+        }
+      ]
+    },
+    {
       "name": "autonomy",
       "path": [
         "autonomy"

@@ -148,6 +148,8 @@ def parse_settings(text: str) -> tuple:
     known = dict(KEYS)
     for key in data:
         if key not in known:
+            if key == "pr_per_goal" and isinstance(data[key], bool):
+                continue  # muse try 6, step 18: the publish-mode switch, read by goalcombine, ignored by scoring
             problems.append((lines.get(key), f"{key} is not a setting"))
     values = []
     for key, rng in KEYS:

@@ -15,7 +15,9 @@ restarted loop asks again, also when the call failed. It never merges.
   5. a logbook entry is written (no entry, no pull request), `gh pr create --draft` runs, and a second entry is written.
 
 The text of the pull request is built by `pr_text` from the task record only: the packet the owner approved (its goal sentence and checks),
-the tester's verdict counts, the reviewed tip, the files changed and the UU spent. It has the three parts of every pull request (Story, How it
+the tester's verdict counts, the reviewed tip, the files changed and the UU spent, and the builder and the tester of the
+task's own runs (its own roles, else its goal's; the stamped builder of the newest passed fix try when one names it).
+It has the three parts of every pull request (Story, How it
 was built, Record), the built-by header and a built-by trailer. It holds no helper output, no diff and no file content.
 
 For `goal sync` it also reads, and never writes: `open_numbers` asks for the open pull requests of the repo and `merged_prs` asks
@@ -39,7 +41,8 @@ import shutil
 import subprocess
 import tempfile
 
-from umwayi import goalpacket as gp, goalpublish, goalpush, goalstate as gs, kill, logbook
+from umwayi import fsutil, goalfix as gf, goallog, goalpacket as gp, goalpublish, goalpush
+from umwayi import goalstate as gs, kill, logbook
 from umwayi.errors import UmwayiError
 
 SOURCE = goalpush.SOURCE
@@ -161,12 +164,40 @@ def builder_story(root, goal: str, task: str) -> str | None:
         return None
 
 
-def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int, story=None, video=False) -> tuple:
+def task_run_names(root, goal: str, task: str, g, t):
+    """(builder, tester) of the task's own runs. The task's own roles when it names them (`ROLES_KEY`, the turns of
+    `deploy.panelstep.task_turns` written at approval), else its goal's. The builder is the stamped builder of the
+    newest passed fix try when one names it: a rotated builder made the reviewed tip (muse try 5, step 4), and the
+    pull request names the helper that built it (muse try 6, step 17). Reads only; an unreadable record keeps the
+    roles, as before."""
+    try:
+        roles = gs.task_roles(g or {}, t or {})
+    except (AttributeError, TypeError, ValueError):
+        roles = {}
+    builder = roles.get("builder") or (g or {}).get("builder")
+    tester = roles.get("tester") or (g or {}).get("tester")
+    try:
+        data = fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1)
+    except (OSError, UmwayiError, ValueError, AttributeError):
+        return builder, tester
+    made = None
+    for e in goallog.read(data)[0] or ():
+        if not (isinstance(e, dict) and e.get("kind") == gf.FIX_TRY_KIND and isinstance(e.get("data"), dict)):
+            continue
+        if e["data"].get("result") == "passed" and isinstance(e["data"].get("builder"), str) and e["data"]["builder"]:
+            made = e["data"]["builder"]
+    return made or builder, tester
+
+
+def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int, story=None, video=False,
+            builder=None, tester=None) -> tuple:
     """(title, body) of the draft pull request of one task. Pure. `t` is the task file, `g` the goal file, `verdicts` the tester's
     (number, word) pairs and `files` the number of files changed. Fixed words, ids, counts and the packet's own sentences;
     and, the owner, 2026-12-12, the builder's own story of the change when it wrote a usable one (`story`, the free
     text of its status file, cleaned by `story_of`). Before that every pull request told the same fixed story with the
-    same picture. With no usable story the fixed one stands, as before."""
+    same picture. With no usable story the fixed one stands, as before. The body names the builder and the tester of
+    the task's own runs (muse try 6, step 17): the task's own roles, else its goal's, unless `builder` or `tester` is
+    given (the stamped builder of the newest passed fix try, read by `task_run_names`)."""
     p = t["packet"]
     sentence = _clean(p.get("goal", ""), 200)
     checks = [_clean(c, 300) for c in p.get("checks", ())]
@@ -174,7 +205,13 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
     for n, v in verdicts or ():
         latest[n] = v
     passed = sum(1 for v in latest.values() if v == "pass")
-    builder, tester, guide = (_clean(g.get(k) or "(none)", 40) for k in ("builder", "tester", "guide"))
+    try:
+        roles = gs.task_roles(g or {}, t or {})
+    except (AttributeError, TypeError, ValueError):
+        roles = {}
+    guide = _clean((g or {}).get("guide") or "(none)", 40)
+    builder = _clean(builder or roles.get("builder") or (g or {}).get("builder") or "(none)", 40)
+    tester = _clean(tester or roles.get("tester") or (g or {}).get("tester") or "(none)", 40)
     tip = (t.get("tip") or "")[:12]
     spent, budget = int(t.get("spent_uu") or 0), p.get("budget_uu")
     title = _clean(f"{goal} {task}: {sentence}", 120)
@@ -352,6 +389,14 @@ def goal_of_head(head):
     """`G-0179` for the head branch `umwayi/g-0179-t-02` or `umwayi/g-0179`, else None."""
     m = _GOAL_HEAD.fullmatch(head) if isinstance(head, str) else None
     return m.group(1).upper() if m else None
+
+
+def task_of_head(head):
+    """`T-02` for the head branch `umwayi/g-0179-t-02`, None for the goal
+    branch `umwayi/g-0179` (the goal's pull request has no single task), else
+    None. Reads only; the widths match `goal_of_head`."""
+    m = re.fullmatch(r"umwayi/g-[0-9]{4}-t-([0-9]{2})", head) if isinstance(head, str) else None
+    return ("T-" + m.group(1)) if m else None
 
 
 def slot(root, repo: str, goal: str, own=(), busy=None, outside=()):
@@ -770,8 +815,10 @@ def open_draft(root, goal: str, task: str, repo: str, *, when: str, verdicts=(),
     if not gh or not os.path.isabs(gh):
         return "gh", None
     try:
+        made = task_run_names(root, goal, task, gs.read_goal(root, goal), gs.read_task(root, goal, task))
         title, body = pr_text(goal, task, gs.read_task(root, goal, task), gs.read_goal(root, goal), tuple(verdicts), int(files),
-                              story=builder_story(root, goal, task), video=video_word(root, when) == "within_cap")
+                              story=builder_story(root, goal, task), video=video_word(root, when) == "within_cap",
+                              builder=made[0], tester=made[1])
     except (UmwayiError, KeyError, TypeError, ValueError):
         return "state", None
     if not _log(root, when, goal, task, "draft pull request attempt starts", "Pull requests to open: 1.", "None was opened yet."):

@@ -42,6 +42,9 @@ The loop repeats passes until it is stopped. Each pass does these steps, in this
   9. (G-0134) keep work waiting: when fewer than two approved tasks are queued and no plan waits for approval, call
      `goal.next_goal` once in this run of the loop, with the guide and plan budget recorded for the goal. It also runs in
      the pass that finds every task merged, before the loop ends. The loop never approves the plan (`_keep_ready`).
+   (Muse try 6, step 3, Q-0554) when a pass ends with no task started and no pull request open, the plan lane starts
+   goals from the next open queue task rows until three plans or runnable goals exist (`_fill_ready`), only rows of
+   the module the root's `main-goal.md` names when it names one, within the plan budget that exists.
 
 (G-0135) A pass that is about to wait first updates `main` again (`goalsync.take_main_idle`: nothing while a helper, a
 publish or a repair is going). When `main` moved, here or before an earlier start of this loop, the loop says one line and
@@ -94,8 +97,8 @@ import sys
 import threading
 import time
 
-from umwayi import fsutil, goal as gl, goalci, goalconflict, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs
-from umwayi import goalbranch, goalsync, guidance, kill, rules, taskqueue, trouble
+from umwayi import budget, fsutil, goal as gl, goalci, goalcombine, goalconflict, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs
+from umwayi import goalbranch, goalsync, guidance, kill, rules, taskqueue, trouble, units
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK = gl.OK, gl.NO, gl.ASK
@@ -123,6 +126,8 @@ def _drain_signal():
     finally:
         signal.signal(sig, old)
 MIN_QUEUED = 2  # G-0134: with fewer approved tasks waiting to be built, the loop asks for one plan
+MAX_READY_PLANS = 3  # muse try 6, step 3 (Q-0554): the plan lane keeps this many plans, or goals with a runnable task
+READY_PLANS_ENV = "UMWAYI_MAX_READY_PLANS"  # a whole number of 1 or more changes the count above; anything else keeps it
 MAX_COVERED = 3  # planning runs in one loop run when the guide keeps finding its queue task already done
 _NO_ROW = "queue.md has no open task row"  # how `goal next` starts its refusal when there is nothing to plan
 MAX_WAITING = 1  # G-0132: the most finished, unpublished tasks of one goal beside which a new task of it still starts
@@ -133,6 +138,7 @@ MAX_WAITING = 1  # G-0132: the most finished, unpublished tasks of one goal besi
 MAX_WAITING_ALL = 4
 SOON_S, SOON_SPREAD = 2, 7  # scan 9: the short wait after a busy lock is 2 to 8 seconds, by the process id
 PUBLISH_WAIT_MAX = 32   # scan 8: the longest wait, in passes, before a task that could not be published is tried again
+MAIN_MERGE_MAX = 3  # muse try 6, step 8: the most merges of main tried for one pull request in one day
 RETRY_BUSY_MAX = 6      # scan 7: how often a fix retry that met a busy lock is asked for again (2, 4 ... 64 passes apart)
 PLAN_AGAIN_PASSES = 10  # scan 11: passes after a call of `goal next` before the need for a plan is looked at again
 PLAN_AGAIN_MAX = 120    # the longest such wait, in passes
@@ -283,6 +289,20 @@ def _record_open(ctx, st):
                 f"{goal} task {task}.")
 
 
+def _task_pending(ctx, pending):
+    """The pending tasks that go out one by one: a combined goal's tasks wait for the goal (step 18), so only the
+    tasks of task-mode goals stay. Reads only; an unreadable goal record keeps its tasks in the old lane."""
+    kept = []
+    for goal, task in pending:
+        try:
+            if goalcombine.is_combined(gs.read_goal(ctx.root, goal)):
+                continue  # step 18: a combined goal's tasks wait for the goal; no task is published alone
+        except UmwayiError:
+            pass
+        kept.append((goal, task))
+    return kept
+
+
 def _publish(ctx, st, every=False):
     """Step 4: publish one ready task when the slot is free. One pull request at a time: the open list is asked first.
     With `every` (loop all) only the first ready task is tried."""
@@ -295,6 +315,9 @@ def _publish(ctx, st, every=False):
     pending = _unpublished(ctx)
     if not pending:
         return
+    pending = _task_pending(ctx, pending)
+    if not pending:
+        return  # only combined goals wait: `_combine` publishes them, with its own lines
     try:
         busy = goalpr.open_numbers(repo)
     except (UmwayiError, OSError):
@@ -484,20 +507,160 @@ def _publish_goal(ctx, st, repo, goal, busy):
         st.note(ctx, f"Goal publish: goal {goal} was not published ({word}).")
 
 
-def _merge_done(ctx, goal, task, head):
-    """The result words already recorded for this head of the pull request, or None when the event log cannot be read."""
+def _combine(ctx, st):
+    """Step 18 (Q-0604): publish each ready combined goal as its one pull request. A goal that is not ready waits
+    quietly; a conflict says one line that names the two tasks and the file. Nothing is force pushed and no task
+    branch is pushed, as `goalcombine.publish` guarantees. In `goal` root mode the root's own path publishes."""
+    if goalbranch.mode(ctx.root) == goalbranch.GOAL:
+        return
+    try:
+        repo = goalpush.origin_repo(ctx.root)
+    except UmwayiError:
+        return
+    if repo is None:
+        return
+    try:
+        views = gs.view(ctx.root)
+    except UmwayiError:
+        return
+    try:
+        busy = goalpr.open_numbers(repo)
+    except (UmwayiError, OSError):
+        busy = None
+    if busy is None:
+        st.note(ctx, f"Combine waits: the open pull requests of {repo} could not be read, so nothing was pushed.")
+        return
+    limit = goalpr.open_limit(ctx.root)
+    for goal in sorted(views):
+        view = views[goal]
+        if view.stopped:
+            continue
+        try:
+            g = gs.read_goal(ctx.root, goal)
+        except UmwayiError:
+            continue
+        if not g["approved"] or not goalcombine.is_combined(g):
+            continue
+        ok, info = goalcombine.ready_to_combine(ctx.root, goal)
+        if not ok:
+            continue  # not every task is in review yet: it waits for its goal, no line until it can combine
+        tasks = info
+        try:
+            own = {goalpr.own_number(ctx.root, goal, task) for task in tasks} - {None}
+        except UmwayiError:
+            own = set()
+        if own and all(n in busy for n in own):
+            continue  # its one pull request is already open
+        if len([n for n in busy if n not in own]) >= limit:
+            goalci.once(ctx.say, st.said, "combine_slot", goal, "",
+                        f"Combine waits: pull request #{busy[0]} is open on {repo}. Goal {goal} is published after it is "
+                        "merged or closed.")
+            continue
+        main = _fresh_main_tip(ctx)
+        if main is None:
+            goalci.once(ctx.say, st.said, "combine_main", goal, "",
+                        f"Combine waits: the tip of origin/main of {repo} could not be read, so goal {goal} was not "
+                        "published.")
+            continue
+        sleep = ctx.env().sleep
+        try:
+            with gr.waited_goal_lock(ctx.root, sleep):
+                word, second, third = goalcombine.publish(ctx.root, goal, repo, when=ctx.when, main_tip=main,
+                                                          env=ctx.env(), say=ctx.say)
+        except gs.GoalLockBusy:
+            goalci.once(ctx.say, st.said, "combine_lock", goal, "",
+                        "Combine waits: another goal run or command holds a goal lock.")
+            continue
+        except (UmwayiError, OSError):
+            goalci.once(ctx.say, st.said, "combine_record", goal, "",
+                        "Combine waits: a record could not be written or read, so nothing more was done.")
+            continue
+        if word == "pushed" and second:
+            ctx.say(f"Goal combine: goal {goal} is on pull request #{second} with {len(third)} task(s) combined. Only "
+                    "you merge it.")
+        elif word == "conflict":
+            goalci.once(ctx.say, st.said, "combine_conflict", goal, second,
+                        goalcombine.describe_conflict(goal, tasks, second, third))
+            st.idle = False
+        elif word == "ask":
+            # point 4: the fix cap asked the owner with the one line already; the goal waits for the owner now
+            goalci.once(ctx.say, st.said, "combine_ask", goal, "",
+                        f"Goal combine: goal {goal} waits for the owner (the fix cap on the combined tip).")
+        elif word in ("gh", "open_failed", "failed", "unrecorded", "worktree", "unfixed", "unlogged", "tester_failed",
+                      "guide_failed", "fix_failed"):
+            st.note(ctx, f"Goal combine: goal {goal} was not published ({word}).")
+
+
+def _merge_entries(ctx, goal, task, head):
+    """(result, main, at) of every recorded main merge of this head, or None when the event log cannot be read. `main`
+    is the tip of origin/main the try ran against, or None for a record written before step 8 named it."""
     path = gs.events_path(ctx.root, goal, task)
     try:
         data = fsutil.read_regular(path, goallog.MAX_LOG + goallog.MAX_LINE + 1) if path.exists() else b""
     except OSError:
         return None
-    return [e["data"]["result"] for e in goallog.read(data)[0]
+    return [(e["data"]["result"], e["data"].get("main"), e["at"]) for e in goallog.read(data)[0]
             if e["kind"] == goallog.MAIN_MERGE_KIND and e["data"]["head"] == head]
 
 
-def _merge_record(ctx, goal, task, result, number, head):
+def _merge_done(ctx, goal, task, head):
+    """The result words already recorded for this head of the pull request, or None when the event log cannot be read."""
+    entries = _merge_entries(ctx, goal, task, head)
+    return None if entries is None else [result for result, _main, _at in entries]
+
+
+def _merge_record(ctx, goal, task, result, number, head, main=None):
+    data = {"result": result, "pr": number, "head": head}
+    if isinstance(main, str) and re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", main):
+        data["main"] = main
     goallog.Writer(gs.events_path(ctx.root, goal, task), lambda: ctx.now).open().append(
-        goallog.MAIN_MERGE_KIND, {"result": result, "pr": number, "head": head})
+        goallog.MAIN_MERGE_KIND, data)
+
+
+def _merge_tries_today(ctx, goal, task, number):
+    """How many main merge tries this pull request already has today (the UTC day of the loop's clock). 0 when the
+    event log cannot be read or holds none."""
+    from datetime import datetime, timezone
+    try:
+        today = datetime.fromtimestamp(int(ctx.now), timezone.utc).strftime("%Y-%m-%d")
+    except (OverflowError, OSError, TypeError, ValueError):
+        return 0
+    path = gs.events_path(ctx.root, goal, task)
+    try:
+        data = fsutil.read_regular(path, goallog.MAX_LOG + goallog.MAX_LINE + 1) if path.exists() else b""
+    except OSError:
+        return 0
+    return sum(1 for e in goallog.read(data)[0]
+               if e["kind"] == goallog.MAIN_MERGE_KIND and e["data"].get("result") == "try"
+               and e["data"].get("pr") == number and isinstance(e.get("at"), str)
+               and e["at"][:10] == today)
+
+
+def _fresh_main_tip(ctx):
+    """Fetch origin/main and return its tip, or None when it cannot be read. The one extra fetch of step 8: the merge
+    itself fetches too, so this only learns whether main moved since the recorded try."""
+    from umwayi import goalgit as gg
+    try:
+        if goalpush._git(goalpush.fetch_argv(gg.real_root(ctx.root), gh=goalpush._gh_path()), home=True)[0] != 0:
+            return None
+    except (UmwayiError, OSError, ValueError):
+        return None
+    return gg.origin_main_tip(ctx.root)
+
+
+def _retry_pair(ctx, goal, task, number, head):
+    """The tip of origin/main when main moved since the newest recorded merge of this head and today's cap allows
+    one more try (step 8: the one try is per pair of head and tip of main), else None. A record without a tip stops
+    every pair, as before; an unreadable tip and a reached cap stop too."""
+    entries = _merge_entries(ctx, goal, task, head) or []
+    if not entries or any(pair is None for _result, pair, _at in entries):
+        return None
+    if _merge_tries_today(ctx, goal, task, number) >= MAIN_MERGE_MAX:
+        return None
+    main = _fresh_main_tip(ctx)
+    if main is None or main == entries[-1][1]:
+        return None
+    return main
 
 
 def _merge_try_ran(ctx, goal, task, head):
@@ -549,10 +712,19 @@ def _merge_try_ran(ctx, goal, task, head):
     return True
 
 
-def _merge_open(ctx, goal, task, head):
+def _merge_open(ctx, goal, task, head, main=None):
     """The recorded results that still stop a new try of this head: `_merge_done`, unless its only try ran back to
-    `in review` with no builder start (muse try 4), when nothing stops it. None when the log cannot be read."""
-    done = _merge_done(ctx, goal, task, head)
+    `in review` with no builder start (muse try 4), when nothing stops it. None when the log cannot be read. With
+    `main` (step 8), only the pair of this head and that tip of origin/main stops a try: a record without a tip
+    still stops every pair, but a record of another tip does not. A moved main is a new pair, not a second try."""
+    entries = _merge_entries(ctx, goal, task, head)
+    if entries is None:
+        return None
+    if main is not None and not any(pair is None for _result, pair, _at in entries):
+        entries = [(result, pair, at) for result, pair, at in entries if pair == main]
+        if not entries:
+            return []
+    done = [result for result, _pair, _at in entries]
     if done and "asked" in done and not _merge_try_ran(ctx, goal, task, head):
         return []
     return done
@@ -598,11 +770,12 @@ def _conflict(ctx, st):
 def _fix_conflict(ctx, goal, task, repo, number, head, sleep):
     """G-0127: the one fix try after `merge_open` said `conflict`. Returns the word for the loop: `pushed`,
     `unrecorded`, `kill`, `stopped`, `owner` (the run itself asked the owner) or `conflict` (the try failed or could not
-    start, so the loop asks the owner)."""
+    start, so the loop asks the owner). The `try` names the tip of origin/main it runs against (step 8), read after
+    the fetch the merge just did; when it cannot be read the record names no tip, as before."""
     if kill.stopped(kill.state(ctx.root)):
         return "kill"
     with gr.waited_goal_lock(ctx.root, sleep):
-        _merge_record(ctx, goal, task, "try", number, head)  # first: never a second try of this head
+        _merge_record(ctx, goal, task, "try", number, head, gr.gg.origin_main_tip(ctx.root))
     env = dataclasses.replace(ctx.env(), out=lambda text: None)
 
     def publish(new):
@@ -619,11 +792,140 @@ def _fix_conflict(ctx, goal, task, repo, number, head, sleep):
 
 
 def _ask_conflict(ctx, goal, task, number, head, word, sleep):
+    """The `asked` names the tip of origin/main read now (step 8), so a later pass tells a new tip from this one.
+    When it cannot be read the record names no tip, as before."""
     with gr.waited_goal_lock(ctx.root, sleep):
         row, _added = taskqueue.add_conflict(ctx.root, goal, task, number, word, ctx.when)
-        _merge_record(ctx, goal, task, "asked", number, head)
+        _merge_record(ctx, goal, task, "asked", number, head, gr.gg.origin_main_tip(ctx.root))
     ctx.warn(f"{rules.ASK}: pull request #{number} conflicts with main ({word}). Nothing was published. "
              f"See {row.id} in the queue.")
+
+
+def _bring_up_goal(ctx, st, repo, open_now, mine, at, ran) -> bool:
+    """Step 8 for a combined goal's pull request: bring the goal branch up to date when GitHub says it conflicts.
+    A clean merge runs through plumbing only, then the point-4 checks run again on the new tip and the goal branch is
+    pushed; a real conflict asks the owner, as the combine itself does. The tries are counted on the last combined
+    task, one try per pair of head and tip of main. True when a goal pull request was looked at."""
+    def why(cause, line, number=None, head=None):
+        goalci.once(ctx.say, st.said, cause, number, head, line)
+
+    goals = sorted({goal for goal, _task, _number, _branch in mine})
+    for goal in goals:
+        try:
+            tasks = goalcombine.goal_pull_tasks(ctx.root, goal)
+        except (UmwayiError, OSError):
+            continue
+        if len(tasks) < 2:
+            continue
+        number = goalcombine.goal_pull_number(ctx.root, goal)
+        if number not in (open_now or ()):
+            continue
+        task, branch = tasks[-1], goalcombine.branch(goal)
+        at[0] = number
+        answer, head = goalpr.merge_answer(repo, number, branch)
+        at[1] = head
+        if answer == "mergeable":
+            if head is None or not goalpush.limit_number_clash(ctx.root, head, goalpush.limits_parts_of(ctx.root,
+                                                                                                          head)):
+                return True
+            why("main_number", f"Main merge: a known limit of pull request #{number} has a number that main also has. "
+                               "Main is merged into it, which gives it the next free number.", number, head)
+            answer = "conflicting"
+        if answer != "conflicting":
+            cause = {"unknown": "GitHub does not yet say whether it can be merged",
+                     "elsewhere": f"GitHub does not show it open on {branch}",
+                     "unreadable": "the answer of GitHub on whether it can be merged could not be read"}[answer]
+            why("main_" + answer, f"Main merge waits: pull request #{number}: {cause}.", number, head)
+            return True
+        key = ("main", goal, task, head)
+        tried = f"Main merge: pull request #{number} already had its one try for this head, so it is not tried again."
+        capped = (f"Main merge: pull request #{number} already had {MAIN_MERGE_MAX} main merge tries today, so no new "
+                  "try starts today.")
+        main = None  # step 8: the tip the retry runs against, once a moved main allowed it; else the records read it
+        if key in st.held:
+            main = _retry_pair(ctx, goal, task, number, head)
+            asked_done = _merge_done(ctx, goal, task, head)
+            if main is not None and asked_done is not None and "asked" in asked_done:
+                main = None  # the owner was already asked for this head: the queue row answers, not a new try
+            if main is None:
+                if asked_done is not None and "asked" in asked_done:
+                    why("main_tried", f"Main merge: pull request #{number} still conflicts with main. It waits for you "
+                                      "(see the queue).", number, head)
+                else:
+                    why("main_tried", tried, number, head)
+                return True
+            st.held.discard(key)
+        done = _merge_done(ctx, goal, task, head)
+        if done is None:
+            why("main_events", f"Main merge waits: the event log of goal {goal} task {task} cannot be read.",
+                number, head)
+            return True
+        if main is None and _merge_open(ctx, goal, task, head):
+            done = _merge_done(ctx, goal, task, head)
+            if "asked" in done:
+                why("main_tried", f"Main merge: pull request #{number} still conflicts with main. It waits for you (see the queue).",
+                    number, head)
+                return True
+            main = _retry_pair(ctx, goal, task, number, head)
+            if main is None:
+                why("main_tried", tried, number, head)
+                return True
+        if _merge_tries_today(ctx, goal, task, number) >= MAIN_MERGE_MAX:
+            why("main_capped", capped, number, head)
+            return True
+        gh = shutil.which("gh")
+        runs = goalci.read_runs(gh, repo, head)
+        if runs is None:
+            why("main_runs", f"Main merge waits: the CI runs of pull request #{number} could not be read.", number,
+                head)
+            return True
+        if any(r["status"] != "completed" for r in runs):
+            why("main_going", f"Main merge waits: a CI run of pull request #{number} is not finished.", number, head)
+            return True
+        try:
+            with _repair_locks(ctx, goal, task):
+                if _merge_open(ctx, goal, task, head, main) != []:
+                    why("main_taken", f"Main merge: the record of pull request #{number} changed before this loop could try it, so "
+                                      "nothing was done.", number, head)
+                    return True
+                st.held.add(key)  # one try for this pair, however it ends (a moved main is a new pair)
+                main_tip = _fresh_main_tip(ctx)
+                if main_tip is None:
+                    why("main_tip", f"Main merge waits: the tip of origin/main could not be read, so pull request "
+                                    f"#{number} was not brought up.", number, head)
+                    return True
+                word = goalcombine.merge_main(ctx.root, goal, main_tip)
+                if word[0] == "ok":
+                    with gr.waited_goal_lock(ctx.root, ctx.env().sleep):
+                        _merge_record(ctx, goal, task, "try", number, head, main_tip)
+                    loop = goalcombine.recheck_loop(ctx.root, goal, tasks, word[1], when=ctx.when, env=ctx.env(),
+                                                    say=ctx.say)
+                    if loop[0] != "ok":
+                        # the cap already said its one line and asked the owner; any other word is said here
+                        if loop[0] != "cap":
+                            ctx.say(f"Main merge: pull request #{number} conflicts with main, but nothing was "
+                                    f"published ({loop[1]}).")
+                        return True
+                    if not goalcombine.push_goal(ctx.root, goal, loop[1], task, when=ctx.when):
+                        ctx.say(f"Main merge: pull request #{number} was merged with main and its checks passed, but "
+                                "it was not pushed. Nothing was published.")
+                        return True
+                    ran.append(True)
+                    with gr.waited_goal_lock(ctx.root, ctx.env().sleep):
+                        _merge_record(ctx, goal, task, "pushed", number, head, main_tip)
+                    ctx.say(f"Main merge: main is merged into {branch}, its checks passed and pull request #{number} "
+                            "was updated.")
+                    return True
+                if word[0] == "conflict":
+                    _ask_conflict(ctx, goal, task, number, head, "conflict", ctx.env().sleep)
+                    return True
+                ctx.say(f"Main merge: pull request #{number} conflicts with main, but nothing was published ({word[1]}).")
+                return True
+        except gs.GoalLockBusy:
+            why("main_lock", f"Main merge waits: another goal run or another goal command holds a goal lock.",
+                number, head)
+            return True
+    return False
 
 
 def _bring_up(ctx, st, at, ran):
@@ -653,6 +955,9 @@ def _bring_up(ctx, st, at, ran):
     if not mine:
         why("main_not_open", f"Main merge waits: pull request {published} of a task in review is not open on {repo}.", published)
         return
+    if _bring_up_goal(ctx, st, repo, open_now, mine, at, ran):
+        return  # a combined goal's pull request is brought up on the goal branch, not on a task branch
+    mine = [m for m in mine if not _is_goal_entry(ctx, m)]
     mine = goalci.one_of(ctx.root, "main", mine)
     if len(mine) != 1:
         why("main_two", f"Main merge waits: more than one published pull request is open ({goalci.numbers(mine)}), so main is "
@@ -679,23 +984,51 @@ def _bring_up(ctx, st, at, ran):
         return
     key = ("main", goal, task, head)
     tried = f"Main merge: pull request #{number} already had its one try for this head, so it is not tried again."
+    capped = (f"Main merge: pull request #{number} already had {MAIN_MERGE_MAX} main merge tries today, so no new "
+              "try starts today.")
+    main = None  # step 8: the tip the retry runs against, once a moved main allowed it; else the records read it
     if key in st.held:
-        why("main_tried", tried, number, head)
-        return
+        main = _retry_pair(ctx, goal, task, number, head)  # a moved main is a new pair, not the tried one
+        asked_done = _merge_done(ctx, goal, task, head)
+        if main is not None and asked_done is not None and "asked" in asked_done:
+            main = None  # the owner was already asked for this head: the queue row answers, not a new try
+        if main is None:
+            if asked_done is not None and "asked" in asked_done:
+                why("main_tried", f"Main merge: pull request #{number} still conflicts with main. It waits for you "
+                                  "(see the queue).", number, head)
+            else:
+                why("main_tried", tried, number, head)
+            return
+        st.held.discard(key)
     done = _merge_done(ctx, goal, task, head)
     sleep = ctx.env().sleep
     if done == ["try"]:  # G-0127: a loop ended during its fix try; under the repair lock no try is going
         with gr.repair_lock(ctx.root):
-            if _merge_done(ctx, goal, task, head) == ["try"]:
+            if _merge_done(ctx, goal, task, head) != ["try"]:
+                return
+            main = _retry_pair(ctx, goal, task, number, head)
+            if main is None:
                 _ask_conflict(ctx, goal, task, number, head, "conflict", sleep)
-        return
+                return
+            # Else main moved since that unfinished try: fall through to a new try at the new pair instead of
+            # asking the owner about the old one.
     if done is None:
         why("main_events", f"Main merge waits: the event log of goal {goal} task {task} cannot be read.", number, head)
         return
-    if _merge_open(ctx, goal, task, head):
+    if main is None and _merge_open(ctx, goal, task, head):
         done = _merge_done(ctx, goal, task, head)
-        why("main_tried", f"Main merge: pull request #{number} still conflicts with main. It waits for you (see the queue)."
-            if "asked" in done else tried, number, head)
+        if "asked" in done:
+            why("main_tried", f"Main merge: pull request #{number} still conflicts with main. It waits for you (see the queue).",
+                number, head)
+            return
+        # Step 8: the one try is per pair of head and tip of main, not per head. When main moved since the
+        # newest record, fall through to a new try at the new pair.
+        main = _retry_pair(ctx, goal, task, number, head)
+        if main is None:
+            why("main_tried", tried, number, head)
+            return
+    if _merge_tries_today(ctx, goal, task, number) >= MAIN_MERGE_MAX:
+        why("main_capped", capped, number, head)
         return
     gh = shutil.which("gh")
     runs = goalci.read_runs(gh, repo, head)
@@ -710,11 +1043,11 @@ def _bring_up(ctx, st, at, ran):
         st.note(ctx, f"Main merge: the fix try of pull request #{number} waits until no goal run holds the run lock.")
         return
     with _repair_locks(ctx, goal, task) as alone:
-        if _merge_open(ctx, goal, task, head) != []:  # another loop was there before the lock was ours
+        if _merge_open(ctx, goal, task, head, main) != []:  # another loop was there before the lock was ours
             why("main_taken", f"Main merge: the record of pull request #{number} changed before this loop could try it, so "
                               "nothing was done.", number, head)
             return
-        st.held.add(key)  # one try for this head, however it ends
+        st.held.add(key)  # one try for this pair, however it ends (a moved main is a new pair)
         with gr.time_limit(REPAIR_S):
             word = goalpush.merge_open(ctx.root, goal, task, repo, head, when=ctx.when)
             if word not in (goalpush.PUSHED, "unrecorded", "kill") and gr.time_left() == 0:
@@ -733,14 +1066,14 @@ def _bring_up(ctx, st, at, ran):
             st.note(ctx, f"Main merge: the fix try of pull request #{number} waits until no goal run holds the run lock.")
         elif word == "owner":
             with gr.waited_goal_lock(ctx.root, sleep):
-                _merge_record(ctx, goal, task, "asked", number, head)
+                _merge_record(ctx, goal, task, "asked", number, head, gr.gg.origin_main_tip(ctx.root))
             ctx.warn(f"{rules.ASK}: the fix try of pull request #{number} stopped and needs you. Nothing was published.")
         elif word == "timeout":
             ctx.warn(f"Main merge: the repair try of pull request #{number} was cut off after {limit} seconds. Nothing "
                      "was published and this loop does not try it again.")
         elif word == goalpush.PUSHED:
             with gr.waited_goal_lock(ctx.root, sleep):
-                _merge_record(ctx, goal, task, "pushed", number, head)
+                _merge_record(ctx, goal, task, "pushed", number, head, gr.gg.origin_main_tip(ctx.root))
             ctx.say(f"Main merge: main is merged into {branch}, its checks passed and pull request #{number} was updated.")
         elif word in taskqueue.CONFLICT_WHY:
             _ask_conflict(ctx, goal, task, number, head, word, sleep)
@@ -908,6 +1241,59 @@ def _ready(ctx, st):
         st.note(ctx, "Ready waits: a record could not be written or read, so nothing more was done.")
 
 
+def _is_goal_entry(ctx, entry) -> bool:
+    """True when a published entry is one task of a combined goal's pull request: those are marked ready, merged and
+    repaired on the goal branch, never on a task branch. Reads only."""
+    goal, _task, number, _branch = entry
+    try:
+        return bool(goalcombine.is_combined(gs.read_goal(ctx.root, goal))
+                    and number == goalcombine.goal_pull_number(ctx.root, goal))
+    except (UmwayiError, OSError):
+        return False
+
+
+def _mark_ready_goal(ctx, st, repo, open_now) -> bool:
+    """Mark the one open combined goal pull request ready on its goal branch, once, so CI starts. True when one was
+    looked at (marked or refused for this loop), else False. A task left out of the combine is not touched."""
+    try:
+        views = gs.view(ctx.root)
+    except (UmwayiError, OSError):
+        return False
+    for goal in sorted(views):
+        try:
+            tasks = goalcombine.goal_pull_tasks(ctx.root, goal)
+        except (UmwayiError, OSError):
+            continue
+        if len(tasks) < 2:
+            continue
+        number = goalcombine.goal_pull_number(ctx.root, goal)
+        if number not in (open_now or ()):
+            continue
+        task = tasks[-1]
+        if goalpr.ready_tried(ctx.root, goal, task, number):
+            return True
+        key = ("ready", goal, task, number)
+        if key in st.held:
+            return True  # the rule refused in this loop; a restarted loop asks again
+        try:
+            word = goalcombine.mark_goal_ready(ctx.root, goal, number, repo, when=ctx.when)
+        except (UmwayiError, OSError):
+            st.note(ctx, "Ready waits: a record could not be written or read, so nothing more was done.")
+            return True
+        if word == "marked":
+            ctx.say(f"Ready: pull request #{number} of goal {goal} was marked ready, so that CI starts. Only you "
+                    "merge it.")
+        elif word in ("no", "ask", "unlogged"):
+            st.held.add(key)
+            ctx.warn(f"Ready: the goal_publish rule did not say Yes ({word}), so pull request #{number} of goal "
+                     f"{goal} stays a draft.")
+        elif word in ("failed", "unrecorded"):
+            ctx.warn(f"Ready: marking pull request #{number} of goal {goal} ready was tried and not confirmed "
+                     f"({word}). It is not tried again; look at it yourself.")
+        return True
+    return False
+
+
 def _mark_ready(ctx, st):
     if kill.stopped(kill.state(ctx.root)):
         return
@@ -916,7 +1302,13 @@ def _mark_ready(ctx, st):
     if all(goalpr.ready_tried(ctx.root, goal, task, number) for goal, task, number, _branch in mine):
         return
     open_now = goalpr.open_numbers(repo)
-    mine = [m for m in mine if m[2] in (open_now or ()) and not goalpr.ready_tried(ctx.root, m[0], m[1], m[2])]
+    if _mark_ready_goal(ctx, st, repo, open_now):
+        return
+    mine = [m for m in mine if m[2] in (open_now or ()) and not goalpr.ready_tried(ctx.root, m[0], m[1], m[2])
+            and not _is_goal_entry(ctx, m)]
+    if _mark_ready_goal(ctx, st, repo, open_now):
+        return  # a combined goal's pull request is marked ready on the goal branch, not on a task branch
+    mine = [m for m in mine if not _is_goal_entry(ctx, m)]
     mine = goalci.one_of(ctx.root, "ready", mine)
     if len(mine) != 1:
         return
@@ -935,6 +1327,28 @@ def _mark_ready(ctx, st):
                  "look at it yourself.")
 
 
+def _halt_why(ctx, goal, kept):
+    """Muse try 6, step 2 (Q-0553): why a goal with a failed or stopped task stays halted. Names the owner stop, or the
+    first queued task and the blocker that holds it (a shared plan file, an unreadable plan, or an earlier task that
+    still holds). Fixed words and recorded names only."""
+    for t in kept:
+        if t["state"] != "queued":
+            continue
+        ok, info = gr.start_past(ctx.root, goal, t["id"])
+        if ok:
+            continue  # a later task starts past the blockers: the goal is not held by this one
+        word, blocker, state, reason = info
+        if (state, reason) == ("stopped", "owner"):
+            return f"The owner stopped task {blocker}."
+        if word == "overlap":
+            return (f"Task {t['id']} shares a plan file with task {blocker} ({state} {reason}), "
+                    "which the system stopped.")
+        if word == "unreadable":
+            return f"The plan of task {blocker} cannot be read."
+        return f"Task {t['id']} waits behind task {blocker} ({state} {reason})."
+    return "Nothing queued can start past it."
+
+
 def _end(ctx, goal):
     """Step 5: None, or (exit code, line) when the loop has nothing more to do for this goal."""
     try:
@@ -947,8 +1361,10 @@ def _end(ctx, goal):
     kept = [t for t in kept if not t["dropped"]]
     for t in kept:
         if t["state"] in ("failed", "stopped"):
-            return NO, (f"No: goal {goal} task {t['id']} is {t['state']}. The goal loop ends and starts nothing more. "
-                        f"Read it with: umwayi goal report {goal}")
+            if any(u["state"] == "queued" and gr.start_past(ctx.root, goal, u["id"])[0] for u in kept):
+                return None  # Muse try 6, step 2 (Q-0553): a later queued task starts past it
+            return NO, (f"No: goal {goal} task {t['id']} is {t['state']} ({t['reason']}). {_halt_why(ctx, goal, kept)} "
+                        f"The goal loop ends and starts nothing more. Read it with: umwayi goal report {goal}")
     if kept and all(t["state"] == "merged" for t in kept):
         return OK, f"Goal {goal} is done: every task is merged. The goal loop ends."
     return None
@@ -973,13 +1389,19 @@ def _end_all(ctx, st):
                 continue
             bad = next((t for t in kept if t["state"] in ("failed", "stopped")), None)
             if bad is not None:
-                halted[goal] = bad
+                # Muse try 6, step 2 (Q-0553): a later queued task that shares no plan file with any stopped task
+                # starts past it, so the goal is not halted; a task the owner stopped holds the whole goal.
+                if any(u["state"] == "queued" and gr.start_past(ctx.root, goal, u["id"])[0] for u in kept):
+                    bad = None
+                else:
+                    halted[goal] = (bad, kept)
             if any(t["state"] == "needs owner" for t in kept) or (bad is None and any(t["state"] != "merged" for t in kept)):
                 remains = True
     except UmwayiError:
         return (NO, "No: the records of a goal cannot be read. The goal loop ends."), set()
-    for goal, t in halted.items():
-        st.note(ctx, f"Loop: goal {goal} task {t['id']} is {t['state']}, so goal {goal} is halted. Nothing more of it starts. "
+    for goal, (t, kept) in halted.items():
+        st.note(ctx, f"Loop: goal {goal} task {t['id']} is {t['state']} ({t['reason']}), so goal {goal} is halted. "
+                     f"{_halt_why(ctx, goal, kept)} Nothing more of it starts. "
                      f"Read it with: umwayi goal report {goal}")
     if remains:
         return None, set(halted)
@@ -1086,6 +1508,87 @@ def _recorded_planner(ctx, goal):
     return None
 
 
+def _max_ready_plans(environ=None):
+    """Muse try 6, step 3 (Q-0554): how many plans, or goals with a runnable task, the plan lane keeps ready."""
+    try:
+        n = int((os.environ if environ is None else environ).get(READY_PLANS_ENV) or "")
+    except (TypeError, ValueError):
+        return MAX_READY_PLANS
+    return n if n >= 1 else MAX_READY_PLANS
+
+
+def _waiting_plan_count(ctx):
+    """Muse try 6, step 3 (Q-0554): how many goals hold a plan the owner has not answered. Reads only."""
+    try:
+        names = gs.list_goals(ctx.root)
+    except UmwayiError:
+        return 0
+    n = 0
+    for name in names:
+        try:
+            g = gs.read_goal(ctx.root, name)
+        except UmwayiError:
+            continue
+        if g["plan"] is not None and g["plan"]["answer"] is None and not g["approved"] and not g["stopped"]:
+            n += 1
+    return n
+
+
+def _runnable_goal_count(ctx):
+    """Muse try 6, step 3 (Q-0554): how many approved goals that are not stopped hold a queued task that may start:
+    none of their tasks waits for the owner (that holds the whole goal), and the next queued task is free and within
+    budget. A failed or stopped sibling does not disqualify the goal: step 2 lets a later task start past it. Reads
+    only."""
+    try:
+        names = gs.list_goals(ctx.root)
+    except UmwayiError:
+        return 0
+    n = 0
+    for name in names:
+        try:
+            g = gs.read_goal(ctx.root, name)
+            if not g["approved"] or g["stopped"]:
+                continue
+            kept = [t for t in (gs.read_task(ctx.root, name, i) for i in gs.list_tasks(ctx.root, name))
+                    if not t["dropped"]]
+            if not any(t["state"] == "queued" for t in kept):
+                continue
+            if any(t["state"] == "needs owner" for t in kept):
+                continue
+            if _over_budget(ctx, name) is not None:
+                continue
+            task = gr.next_queued(ctx.root, name)
+            if task is None or not gs.task_free(ctx.root, name, task):
+                continue
+        except UmwayiError:
+            continue
+        n += 1
+    return n
+
+
+def _ready_total(ctx):
+    """Muse try 6, step 3 (Q-0554): the plans that wait for approval plus the goals with a runnable task."""
+    return _waiting_plan_count(ctx) + _runnable_goal_count(ctx)
+
+
+def _pr_open(ctx):
+    """Muse try 6, step 3 (Q-0554): True when a pull request of the root's repo is open, False when none is, None
+    when it cannot be read (then no extra plan is made). Reads only."""
+    try:
+        repo = goalpush.origin_repo(ctx.root)
+    except UmwayiError:
+        return None
+    if repo is None:
+        return False
+    try:
+        busy = goalpr.open_numbers(repo)
+    except (UmwayiError, OSError):
+        return None
+    if busy is None:
+        return None
+    return len(busy) > 0
+
+
 # The owner, 2026-12-13: planning, building and review are separate lanes that go side by side. The driver of a project
 # with `lanes` starts one loop that only plans and its other loops that only build, and names the lane here. With no lane
 # named (a loop started by hand, a project without `lanes`) one loop does both in turn, as before.
@@ -1187,32 +1690,66 @@ def _refused_to_retry(ctx):
     return None
 
 
-def _keep_ready(ctx, goal, st):
-    """Step 9 (G-0134): call `goal next` once in a loop run, and never approve its plan. The lines of that command are
-    held until it ends: a plan shows them all, a refusal shows one line only. No open task row says nothing."""
-    if lane() == BUILD_LANE:  # a build lane never plans: the plan lane of its project does
-        return
-    if st.planned:
-        # Scan 11 (Q-0377): it was once in a loop run, so a busy plan lock or one refusal ended planning until the loop
-        # was started again. The need is looked at again (level triggered, as a reconcile loop), after a wait that
-        # doubles with each try that left no plan, so a guide that keeps failing is not run every pass.
-        st.plan_passes += 1
-        if st.plan_passes < min(PLAN_AGAIN_PASSES * 2 ** min(st.plan_misses, 4), PLAN_AGAIN_MAX):
-            return
+def _wants_extra_plan(ctx, goal):
+    """Muse try 6, step 3 (Q-0554): the goal record to plan one more goal with, or None. The same halt, end, owner
+    gate and run-lock checks as `_wants_plan`, but a waiting plan or queued tasks never stop it: the fill counts
+    them instead (`_ready_total`) and stops when enough plans or runnable goals exist. Reads only."""
+    if _halt(ctx, goal):
+        return None
+    quiet = dataclasses.replace(ctx, out=lambda line: None)  # the pass says its own lines about halted goals
+    end, halted = _end_all(quiet, _State()) if goal == ALL else (_end(ctx, goal), set())
+    # Q-0322: a halted goal needs a person, but it does not keep the next piece of work from being planned.
+    if end and end[0] != OK and not (goal == ALL and halted):
+        return None
+    if _gate(ctx):
+        _own, waiting, unreadable = _gate_all(ctx) if goal == ALL else ([], set(), False)
+        if goal != ALL or unreadable or not waiting:
+            return None
+    # The plan lane plans while a task is being built: a planning run holds the plan lock, not the run lock (G-0120).
+    if lane() != PLAN_LANE and not gr.run_free(ctx.root):
+        return None
     try:
-        g = _wants_plan(ctx, goal)
-        if g is None:
-            return
+        return _recorded_planner(ctx, goal)
+    except UmwayiError:
+        return None
+
+
+def _peek_row(ctx):
+    """Muse try 6, step 3 (Q-0554): the next open queue task row, or None. The same choice `goal next` would plan
+    from, but said nowhere: the lines go to a muted context, while a row the guide found already done is still
+    closed. Reads (and closes covered rows) only; it starts nothing, so a fill that finds nothing costs no planning
+    run and no `goal next` call."""
+    quiet = dataclasses.replace(ctx, out=lambda line: None, err=lambda line: None)
+    try:
+        return gl._next_row(quiet)
+    except UmwayiError as e:
+        if str(e).startswith(_NO_ROW):
+            return None
+        raise
+
+
+def _plan_once(ctx, goal, g, st):
+    """Muse try 6, step 3 (Q-0554): plan one goal from the next open queue task row with the recorded planner, the
+    way `_keep_ready` always did. `made` when a plan now waits for approval, `nothing` when no row could be planned
+    from, `failed` when the planning run failed. Says what `_keep_ready` said; a failure counts as a miss, so the
+    fill and the later passes back off instead of running a failing guide again. A peek first means no `goal next`
+    call goes out when no row is left to plan from."""
+    try:
         before = set(gs.list_goals(ctx.root))
     except UmwayiError:
         st.note(ctx, "Loop: no plan was made, a record could not be read.")
-        return
-    st.planned, st.plan_passes = True, 0
+        return "failed"
     st.plan_misses += 1  # set back to 0 below when a plan was made
     for _try in range(MAX_COVERED):  # a row the guide finds already done is closed, and the next row is planned at once
         said, warned = [], []
         held = dataclasses.replace(ctx, now=ctx.env().now(), out=said.append, err=warned.append)
         again = _refused_to_retry(ctx)
+        if again is None:
+            try:
+                if _peek_row(ctx) is None:
+                    return "nothing"  # no row left to plan from: no `goal next` call goes out for it
+            except UmwayiError:
+                pass  # not merely no row (records unreadable): the real call below says it, exactly as before
         try:
             if again is not None:  # Q-0104: the same text once more, now that a rule answers Yes to what was asked
                 ctx.say("Loop: a plan was refused on an Ask me first that a rule now answers with Yes. The same goal is "
@@ -1227,9 +1764,10 @@ def _keep_ready(ctx, goal, st):
         except gs.RecordFailed:
             raise
         except UmwayiError as e:
-            if not str(e).startswith(_NO_ROW):
-                ctx.warn(f"Loop: no plan was made. {e}")
-            return
+            if str(e).startswith(_NO_ROW):
+                return "nothing"
+            ctx.warn(f"Loop: no plan was made. {e}")
+            return "failed"
         new = [name for name in gs.list_goals(ctx.root) if name not in before]
         if code != OK:
             if new and _is_covered(ctx, new[-1]):
@@ -1237,12 +1775,72 @@ def _keep_ready(ctx, goal, st):
                 before = set(gs.list_goals(ctx.root))
                 continue
             ctx.warn(f"Loop: no plan was made. {(warned or said or ['goal next refused.'])[-1]}")
-            return
+            return "failed"
         ctx.say(*said)
         ctx.warn(*warned)
         what = f"the plan of goal {new[-1]}" if new else "a new plan"
         ctx.say(f"Loop: {what} waits for your approval. The loop does not approve it.")
         st.plan_misses = 0
+        return "made"
+    return "nothing"
+
+
+def _keep_ready(ctx, goal, st):
+    """Step 9 (G-0134): call `goal next` once in a loop run, and never approve its plan. The lines of that command are
+    held until it ends: a plan shows them all, a refusal shows one line only. No open task row says nothing.
+
+    What the attempt did: `made` (a plan now waits), `nothing` (no plan was wanted, or no row was left), `failed`
+    (the planning run failed) or `skipped` (this lane, or the wait between attempts, plans nothing now). Muse try 6,
+    step 3 (Q-0554) starts more goals after it (`_fill_ready`)."""
+    if lane() == BUILD_LANE:  # a build lane never plans: the plan lane of its project does
+        return "skipped"
+    if st.planned:
+        # Scan 11 (Q-0377): it was once in a loop run, so a busy plan lock or one refusal ended planning until the loop
+        # was started again. The need is looked at again (level triggered, as a reconcile loop), after a wait that
+        # doubles with each try that left no plan, so a guide that keeps failing is not run every pass.
+        st.plan_passes += 1
+        if st.plan_passes < min(PLAN_AGAIN_PASSES * 2 ** min(st.plan_misses, 4), PLAN_AGAIN_MAX):
+            return "skipped"
+    try:
+        g = _wants_plan(ctx, goal)
+        if g is None:
+            return "nothing"
+    except UmwayiError:
+        st.note(ctx, "Loop: no plan was made, a record could not be read.")
+        return "nothing"
+    st.planned, st.plan_passes = True, 0
+    return _plan_once(ctx, goal, g, st)
+
+
+def _fill_ready(ctx, goal, st, prior):
+    """Muse try 6, step 3 (Q-0554): after the single kept plan, start goals from the next open queue task rows until
+    MAX_READY_PLANS plans or goals with a runnable task exist. Only right after `_keep_ready` made a fresh plan
+    (`prior` is `made`, never `nothing`, `failed` or `skipped`): while a plan waits, or anything else stops the keep,
+    the keep's own gates stay authoritative and no second guess plans. Only when no pull request is open, and when no
+    planning failure is outstanding (`plan_misses`, so a failing guide is not run every pass). Each extra plan spends
+    the recorded plan budget through the same `goal next` as the first: no budget number changes, and only rows of
+    the module the root's `main-goal.md` names when it names one."""
+    if prior != "made":
+        return
+    if lane() == BUILD_LANE:  # a build lane never plans: the plan lane of its project does
+        return
+    if st.plan_misses > 0:
+        return
+    if _pr_open(ctx):
+        return
+    module = gl._main_module(ctx.root)
+    for _ in range(_max_ready_plans()):
+        if _ready_total(ctx) >= _max_ready_plans():
+            return
+        g = _wants_extra_plan(ctx, goal)
+        if g is None:
+            return
+        outcome = _plan_once(ctx, goal, g, st)
+        if outcome == "made":
+            continue
+        if outcome == "nothing" and module is not None:
+            st.note(ctx, f"Loop: no open queue task row of module {module} is left to plan. "
+                         f"A row is marked for the module when its title starts with \"{gl._module_mark(module)}\".")
         return
 
 
@@ -1314,7 +1912,7 @@ def _queued_waits(ctx, held, halted, full):
                     lines.append(f"{where} behind goal {goal} task {holder}: "
                                  "the fix try of the answered task comes first.")
             elif goal in halted:
-                lines.append(f"{where}: goal {goal} waits for the owner.")
+                lines.append(f"{where}: {_halt_why(ctx, goal, kept)}")
             elif blocked is not None:
                 lines.append(f"{where}: it would pass its {blocked} budget.")
             elif not gs.task_free(ctx.root, goal, tid):
@@ -1322,6 +1920,26 @@ def _queued_waits(ctx, held, halted, full):
             else:
                 lines.append(f"{where} for its turn.")
     return lines
+
+
+def _note_past(ctx, st, goal, task):
+    """Muse try 6, step 2 (Q-0553): when the picked task starts past tasks the system stopped, one line says so, with
+    each skipped task and the reason it ended. Said through `st.note`, so once. Fixed words and recorded names only."""
+    try:
+        ok, skipped = gr.start_past(ctx.root, goal, task)
+    except UmwayiError:
+        return
+    if not ok or not skipped:
+        return
+    past = []
+    for blocker in skipped:
+        try:
+            b = gs.read_task(ctx.root, goal, blocker)
+            past.append(f"task {blocker} ({b['state']} {b['reason']})")
+        except UmwayiError:
+            past.append(f"task {blocker}")
+    st.note(ctx, f"Loop: goal {goal} task {task} starts past {', '.join(past)}, which the system stopped or gave up on. "
+                 "Their plan files do not overlap.")
 
 
 def _held_back(ctx, st, every=False):
@@ -1362,7 +1980,8 @@ def _plan_pass(ctx, goal, st):
     st.note(ctx, "Loop: this is the plan lane. It keeps a plan ready and builds nothing.")
     st.planned = False  # each pass may plan: `_wants_plan` says no while a plan waits or enough tasks are queued
     try:
-        _keep_ready(ctx, goal, st)
+        # Muse try 6, step 3 (Q-0554): then more, until enough plans or runnable goals exist.
+        _fill_ready(ctx, goal, st, _keep_ready(ctx, goal, st))
     except gs.GoalLockBusy:
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
     st.idle = True
@@ -1395,6 +2014,7 @@ def _pass_steps(ctx, goal, st):
     every = goal == ALL
     _adopt(ctx, st)
     _publish(ctx, st, every)
+    _combine(ctx, st)  # step 18: a ready combined goal goes out as its one pull request
     goalpr.memo_start()  # Q-0376: the steps from here to the start of a task only read the open pull requests
     if _conflict(ctx, st):  # a helper ran: the kill switch or a stop may have come meanwhile
         halt = _halt(ctx, goal)
@@ -1448,12 +2068,15 @@ def _pass_steps(ctx, goal, st):
         st.note(ctx, "Loop: no task can start now. Waiting for a merge.")
         for line in _queued_waits(ctx, held, halted, full):
             st.note(ctx, line)
-        _keep_ready(ctx, goal, st)
+        # Muse try 6, step 3 (Q-0554): the pass starts nothing, so the plan lane starts more goals until enough
+        # plans or runnable goals exist.
+        _fill_ready(ctx, goal, st, _keep_ready(ctx, goal, st))
         return None
     if full:
         st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task of "
                      f"{'that goal' if len(full) == 1 else 'those goals'} starts; another goal goes on.")
     picked_goal, task = pick
+    _note_past(ctx, st, picked_goal, task)
     goalpr.memo_end()  # a task may run from here on, and it takes long
     taken = goalsync.take_main(ctx.root)
     st.note(ctx, f"Loop: before goal {picked_goal} task {task}, {taken.line}")
@@ -1487,6 +2110,15 @@ def _pass_steps(ctx, goal, st):
     return None
 
 
+def _open_mode(ctx) -> bool:
+    """Muse try 6, step 19 (Q-0616): True when the owner's units.yaml turns the budget mode open. An unreadable or
+    invalid file is not open: the wait text reads as today (capped). Reads only."""
+    try:
+        return not budget.limited(units.load(ctx.root, ctx.when))
+    except (UmwayiError, OSError, ValueError):
+        return False
+
+
 def waiting_for_owner(ctx):
     """G-0256 (queue row Q-0201): everything that waits for the owner, in one list, each with its command. Ids and fixed
     words only. A record that cannot be read is one line that says so."""
@@ -1518,6 +2150,11 @@ def waiting_for_owner(ctx):
             if over is not None:
                 lines.append(f"goal {goal} task {over[0]} cannot start, it would pass its {over[1]} budget, and nothing more "
                              f"of goal {goal} starts: umwayi goal status {goal}")
+        if _open_mode(ctx):  # Muse try 6, step 19: open mode restarts nothing by itself; this line says what does
+            lines.append("the budget mode is open (limits.mode is open in units.yaml): a task that waits only because "
+                         "a counted budget was spent is not restarted by this step; set it going again with umwayi goal "
+                         "answer GOAL TASK yes (needs owner), umwayi goal fix GOAL TASK --run (failed), or a new "
+                         "umwayi goal start (a stopped goal is not reopened); no counted budget refuses the new run")
     except (UmwayiError, OSError, KeyError, TypeError):
         lines.append("a goal record cannot be read: umwayi goal status")
     return lines

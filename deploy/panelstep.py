@@ -10,9 +10,14 @@ exactly right, and says which.
 prints the roles. It starts nothing.
 
 `merge` is the only place in this repository that merges a pull request, and it does so only when every one of these
-holds, in this order: the pull request's facts can be read; no changed file is on the never list; both judges accept
-(after at most one second round); CI is green, there is no conflict, the logbook chain is whole and the three agents
-differ; shadow mode has at least 20 matching rows for the pull request's class and none that needed a fix; the rules
+holds, in this order: the pull request's facts can be read; no changed file is on the never list; the head holds the
+tip of main (Q-0469: `git rev-list --count HEAD..origin/main` is 0; else the step refuses and main is merged into the
+branch first, and a kept vote counts for the new head only when the change against main is unchanged apart from the
+merge); the checks are not
+still running (while a check still runs and none has failed the step waits: it asks nothing and records no refusal);
+both judges accept (after at most one second round); CI is green, there is no conflict, the logbook chain is whole and
+the three agents differ; shadow mode has at least 20 matching rows for the pull request's class and none that needed a
+fix; the rules
 gate answers Yes to `goal_merge` for that class, with its entry written (the owner's Yes rule: without one the answer is
 Ask me first and nothing merges); the owner was told and did not say stop inside the veto window (a file `STOP-MERGE`
 in the root); the pull request's head is still the one that was judged. Any other outcome merges nothing: a fix goes
@@ -40,6 +45,7 @@ from umwayi.errors import UmwayiError
 
 VETO_FILE = "STOP-MERGE"
 MERGED, REFUSED, WAITING = "merged", "not_merged", "waiting"
+CHECKS_RUNNING = "checks_running"  # the word of a merge step that waits for the checks: asked nothing, recorded nothing
 
 
 def _gh_head(root: str, number: int) -> str | None:
@@ -68,6 +74,42 @@ def draw(root, goal: str, task: str, names, seed=None, when=None, out=print) -> 
     out(f"To use them, a person approves with: umwayi goal approve {goal} --builder {roles.builder} --tester "
         f"{roles.judges[0]} --model M --effort E --task-budget-uu N --goal-budget-uu N")
     return roles
+
+
+# Q-0590: the fixed reason words of a plan that waits for the owner. Every path in `plan` and `approve_voted`
+# that sends a plan to the owner names one of these (or the never word itself, for a plan that names a never file)
+# and one plain sentence, in the driver's log, the logbook entry and the message the owner sees. A test pins this
+# tuple. The plan of G-0211 and G-0214 went to the owner with the bare line "the plan of goal G-NNNN goes to the
+# owner" and no reason; only G-0221 named one ("names a file only the owner decides (budget)").
+PLAN_OWNER_REASONS = ("shadow_not_enough", "approve_refused", "needs_person", "gate_asks", "judges_split",
+                      "judge_silent", "judges_refuse")
+
+
+def _plan_owner(root, goal, roles, first, second, round_n, why, sentence, when, out, environ, post, result) -> str:
+    """One path that sends a plan to the owner (Q-0590): the driver's log, the logbook entry and the message the owner
+    sees all name the fixed reason word and the plain sentence. `result` is the vote's word (`owner` for a plan the
+    owner decides, `approve` for an accepted plan that still waits, `refuse`); the word rides in the logbook result as
+    `word (why)`. Returns `result`."""
+    out(f"Panel: the plan of goal {goal} goes to the owner ({why}). {sentence}")
+    shadow.log_vote(root, f"the plan of goal {goal}", roles, first, second, round_n, f"{result} ({why})", when)
+    _tell(f"plan:{goal}", f"Panel: the plan of goal {goal} goes to you ({why}). {sentence}", environ, post)
+    return result
+
+
+def _plan_wait(root, goal, why, sentence, when, out, environ, post) -> str:
+    """A retry of an accepted plan that still waits (Q-0590): no new vote is taken, so there is no new vote entry;
+    the driver's log, one logbook note and the message the owner sees all name the fixed reason word. Returns
+    "approve". A note that cannot be written never keeps the plan waiting longer."""
+    out(f"Panel: the plan of goal {goal} waits for the owner ({why}). {sentence}")
+    try:
+        logbook.append(Path(root), logbook.Entry(when, panel.SOURCE,
+                                                 f"Panel plan wait for goal {goal} ({why}): {sentence}",
+                                                 "no new vote was taken; the gates of the vote were tried again",
+                                                 "Nothing was approved by this entry."))
+    except Exception:  # noqa: BLE001
+        pass
+    _tell(f"plan:{goal}", f"Panel: the plan of goal {goal} waits for you ({why}). {sentence}", environ, post)
+    return "approve"
 
 
 FIX_WAITS = "fix_waits:"  # the word of a merge step whose fix try after two rejects could not start yet
@@ -172,10 +214,109 @@ def limit_number_taken(root, head, paths) -> bool:
         return False
 
 
+BEHIND_MAIN = "behind_main"  # the word of a merge step refused because its head does not hold the tip of main (Q-0469)
+
+MAIN_BASE = "origin/main"  # what a merging head must hold the tip of
+
+
+def behind_main(root, head, base=MAIN_BASE) -> bool:
+    """True when `head` does not hold the tip of `base`: `git rev-list --count head..base` is above 0. Read only.
+    False on any doubt (an unreadable ref, a git failure): a head that cannot be read is refused as unreadable anyway,
+    and a merge that cannot be checked is not held back by this gate."""
+    if not isinstance(head, str) or not _SHA.fullmatch(head) or not isinstance(base, str) or not base:
+        return False
+    try:
+        p = subprocess.run(["git", "rev-list", "--count", f"{head}..{base}"], cwd=str(root),
+                           capture_output=True, text=True, timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if p.returncode != 0:
+        return False
+    try:
+        return int(p.stdout.strip()) > 0
+    except ValueError:
+        return False
+
+
+def pr_change(root, head, base=MAIN_BASE) -> str | None:
+    """The change `head` holds against `base`: `git diff base...head`, the merge base with base to head, so what main
+    added since is not in it. Read only. None on any doubt."""
+    if not isinstance(head, str) or not _SHA.fullmatch(head) or not isinstance(base, str) or not base:
+        return None
+    try:
+        p = subprocess.run(["git", "diff", f"{base}...{head}"], cwd=str(root),
+                           capture_output=True, text=True, timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if p.returncode != 0:
+        return None
+    return p.stdout
+
+
+def same_change(root, old, new, base=MAIN_BASE) -> bool:
+    """True only when the change each head holds against `base` reads and is equal: the pull request's diff against
+    main is unchanged apart from the merge of main (Q-0469). Anything unreadable, or any difference, is False: the
+    panel then votes again. The merge commit itself is never in either side, by the three-dot form."""
+    if old == new:
+        return True
+    first, second = pr_change(root, old, base), pr_change(root, new, base)
+    return isinstance(first, str) and first == second
+
+
+def holds_tip(root, old, new) -> bool:
+    """True when `old` is an ancestor of `new`: the new head only adds on top of the judged head, as a merge of main
+    does. False on any doubt: a rewritten branch is judged again."""
+    if not isinstance(old, str) or not _SHA.fullmatch(old) or not isinstance(new, str) or not _SHA.fullmatch(new):
+        return False
+    try:
+        p = subprocess.run(["git", "merge-base", "--is-ancestor", old, new], cwd=str(root),
+                           capture_output=True, text=True, timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return p.returncode == 0
+
+
+def carry_vote(root, votes_file, number: int, head, builder: str, names, draw=None, base=MAIN_BASE) -> bool:
+    """Q-0469: carry the kept vote of an older head of this pull request to this head, when this head only adds a
+    merge of main: the older head is an ancestor of this head and the change against main reads the same at both.
+    Only a vote in which both judges gave a verdict carries, only when the judges still draw the same from the kept
+    seed, and the newest such older head wins. True when a vote was carried: the caller then reads the kept vote for
+    this head as usual and no judge runs. False leaves everything as it was: the panel votes again."""
+    if votes_file is None or not (isinstance(head, str) and _SHA.fullmatch(head)):
+        return False
+    cands = []
+    for r in shadow._vote_rows(votes_file):
+        if r.get("pr") != number or r.get("head") == head or not isinstance(r.get("head"), str):
+            continue
+        if shadow._stale_empty(r):
+            continue
+        votes = r.get("votes")
+        if not isinstance(votes, list) or len(votes) != 2:
+            continue
+        if not all(isinstance(shadow._kept_verdict(v), panel.Verdict) for v in votes):
+            continue  # a silence never carries: it is day-scoped and voted on again by its own rule
+        cands.append(r["head"])
+    for old in reversed(cands):
+        try:
+            got = shadow.kept_vote(votes_file, number, old, builder, names, root, draw=draw)
+        except (panel.PanelError, ValueError):
+            continue
+        if got is None:
+            continue  # the panel changed since, or the row no longer draws the same judges: vote again
+        roles, first, second, round_n, seed = got
+        if not holds_tip(root, old, head):
+            continue
+        if not same_change(root, old, head, base):
+            continue  # the merge resolved a conflict by hand: the change differs, so the panel votes again
+        if shadow.keep_vote(votes_file, number, head, seed, roles, first, second, round_n):
+            return True
+    return False
+
+
 def merge(root, number: int, builder: str, names, goal: str, task: str, *, shadow_file=shadow.RESULTS, run=shadow._agent_run,
           gh=shadow._gh, head_of=_gh_head, do_merge=_gh_merge, sleep=time.sleep, veto_s=panel.VETO_MINUTES * 60,
-          when=None, out=print, environ=None, post=None, seed=None, start_fix=False, run_fix=None,
-          needed=panel.SHADOW_NEEDED, defer=False, fix_waits=False, votes_file=None) -> tuple:
+          when=None, out=print, environ=None, post=None, seed=None, start_fix=False, run_fix=None, goal_fix=None,
+          needed=panel.SHADOW_NEEDED, defer=False, fix_waits=False, votes_file=None, draw=None, day_left=None) -> tuple:
     """(MERGED or REFUSED, the fixed word of why). See the module text for the order. With `start_fix`, two rejects start
     one fix try of the task (`fix_after_reject`). With `fix_waits` too, a fix try that could not start (a task is being
     built, so the root is not free) gives the word `fix_waits:` and not `fix:`, so the caller can start it later.
@@ -198,15 +339,38 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     head = head_of(root, number)
     if facts is None or head is None:
         return stop("unreadable", tell=True)
+    goal_tasks = None
+    if task is None:
+        # point 6 (muse try 6, step 18): the goal's pull request, on the goal branch `umwayi/g-NNNN`, with no
+        # single task. The panel votes once on it; Owner stop: yes on its body is handled as for a task pull
+        # request of the loop (it is the loop's own pull request, not an outside one).
+        from umwayi import goalcombine as _gc
+
+        goal_tasks = _gc.goal_pull_tasks(root, goal, number)
+        if not goal_tasks:
+            return stop("no_goal_pull", tell=True)
+        try:
+            builder = _gc.panel_goal_builder(root, goal, goal_tasks)
+        except (UmwayiError, OSError, KeyError):
+            return stop("no_goal_pull", tell=True)
     if facts.get("merged"):
         return stop("already_merged")
     never = panel.never_delegated(facts["paths"])
     if never:
         return stop(never, tell=True)
+    if behind_main(root, head):
+        # Q-0469: the head does not hold the tip of main. No vote is spent: main is merged into the branch first
+        # (step 8) and the new head is judged then; a kept vote carries only when the change is unchanged apart
+        # from the merge. Merging this head would take limit number 422 twice, as pull requests 404 and 405 did.
+        # This gate runs before the number check: a head behind main is never judged, whatever else holds for it.
+        out(f"Panel: pull request #{number} was not merged ({BEHIND_MAIN}): its head does not hold the tip of "
+            "origin/main. Main is merged into the branch first; the new head is judged then.")
+        return REFUSED, BEHIND_MAIN
     if limit_number_taken(root, head, facts["paths"]):
         return stop(NUMBER_TAKEN)  # no vote is spent: the loop merges main into it and the new head is judged
+    draw = draw or shadow.judges_for
     try:
-        roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"pr {number}", root=root)
+        roles = draw(builder, names, seed or secrets.token_hex(16), f"pr {number}", root=root)
     except panel.PanelError:
         return stop(shadow.panel_problem(root, names) or "not_three_agents", tell=True)
     diff = facts.get("diff")
@@ -214,11 +378,31 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         return stop("unreadable", tell=True)
     if len(diff) > shadow.MAX_DIFF_CHARS:
         return stop("too_large", tell=True)
+    if shadow.checks_wait(facts):
+        # Q-0478: a check of the head still runs and none has failed. No judge is asked and no refusal is recorded;
+        # the caller says so once per head and looks at the pull request again on the next pass. Only a failed check
+        # or a finished red result is `ci_not_green`.
+        out(f"Panel: the checks of pull request #{number} still run. It waits for the checks; nothing was asked and "
+            "nothing was recorded.")
+        return REFUSED, CHECKS_RUNNING
     # one vote for one head: a vote kept at this very head (taken while the checks ran, or by the shadow step) is read
     # and no judge runs again. The head of the diff must be the head this step merges at.
+    if votes_file is not None and head is not None and carry_vote(root, votes_file, number, head, builder, names,
+                                                                  draw=draw):
+        out(f"Panel: the vote on pull request #{number} was kept for an older head and the change against main is "
+            "unchanged apart from the merge of main. No judge was asked again.")
     at = facts.get("head") if facts.get("head") == head else None
+    if goal_tasks is None:
+        scope = _task_plan_files(root, goal, task)
+    else:
+        # point 6: the one vote carries the plan files of ALL the combined tasks as its scope
+        from umwayi import goalcombine as _gc
+
+        scope = _gc.combined_scope_files(root, goal, goal_tasks)
     roles, first, second, round_n, _seed, kept = shadow.vote_at(root, number, builder, names, diff, at, votes_file, run,
-                                                                seed)
+                                                                seed, draw=draw, day_left=day_left,
+                                                                diff_paths=facts.get("paths"),
+                                                                plan_files=scope)
     if kept:
         out(f"Panel: the vote on pull request #{number} was kept for this head. No judge was asked again.")
     conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
@@ -227,17 +411,40 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     shadow.log_vote(root, f"pull request #{number} (merge step)", roles, first, second, round_n, result, when)
     codes, rejects = reject_codes(first, second)
     split = result == panel.OWNER and rejects == 1 and round_n == 2 and first is not None and second is not None
-    if result == panel.FIX or (split and start_fix and split_may_fix(root, goal, task)):
+    split_task = task if goal_tasks is None else goal_tasks[-1]
+    if result == panel.FIX or (split and start_fix and split_may_fix(root, goal, split_task)):
         said = "both judges reject" if result == panel.FIX else "the judges split on"
         if start_fix:  # back to the builder as a fix try; not the owner's problem yet
-            left = fix_after_reject(root, goal, task, head, out, run_fix, number=number, codes=codes, rejects=rejects,
-                                    lines=reject_lines(first, second))
-            out(f"Panel: {said} pull request #{number} ({word}). A fix try of goal {goal} task {task} "
-                f"{'ended as ' + left if left != 'not_started' else 'did not start'}.")
+            if goal_tasks is None:
+                left = fix_after_reject(root, goal, task, head, out, run_fix, number=number, codes=codes,
+                                        rejects=rejects, lines=reject_lines(first, second))
+                out(f"Panel: {said} pull request #{number} ({word}). A fix try of goal {goal} task {task} "
+                    f"{'ended as ' + left if left != 'not_started' else 'did not start'}.")
+            else:
+                # point 6: the fix try goes to the task whose plan holds the file the reject names (else the
+                # last task), by that task's builder, on the goal branch. After the fix the point-4 checks run
+                # again and the new head is voted on.
+                from umwayi import goalcombine as _gc
+
+                owner = _gc.fix_owner_for_reject(root, goal, goal_tasks,
+                                                 _gc.reject_file(reject_lines(first, second)))
+                left = (goal_fix or _gc.start_goal_fix)(root, goal, owner, head, when=when, env=None, number=number,
+                                                        codes=codes, lines=reject_lines(first, second),
+                                                        run_fix=run_fix)
+                out(f"Panel: {said} pull request #{number} ({word}). A fix try of goal {goal} task {owner} "
+                    f"{'ended as ' + left if left != 'not_started' else 'did not start'}.")
             if fix_waits and left in ("not_started", BLOCKED):
                 return stop(f"{FIX_WAITS}{word}")
         return stop(f"fix:{word}")
     if result != panel.MERGE:
+        if result == panel.OWNER and (first is None or second is None) \
+                and shadow.retry_due(votes_file, number, at, day_left):
+            # Q-0479: no verdict, not a verdict against. The owner is not told yet: the judges vote again.
+            missing = ", ".join(agent for agent, v in zip(roles.judges, (first, second))
+                                if not isinstance(v, panel.Verdict))
+            out(f"Panel: judge {missing} gave no answer on pull request #{number}. The same judges vote again on "
+                "the next pass. Nothing was merged.")
+            return REFUSED, word
         return stop(word if result == panel.OWNER else "split", tell=True)
     cls = panel.classify(facts["paths"])
     latest = {r.get("pr"): r for r in shadow.read_rows(shadow_file)}
@@ -271,6 +478,9 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         return stop("head_moved", tell=True)
     if not do_merge(root, number, head):
         return stop("merge_failed", tell=True)
+    # point 6: a merged goal pull request is recorded like a task pull request, at the next slice start: every
+    # combined task carries the one number, so the driver's merge lane records each of them in one pass, and a
+    # task left out of the combine keeps its own state.
     same = " (one is of the builder's helper)" if roles.same_helper else ""
     out(f"Panel: pull request #{number} ({cls}) was merged at the head that was judged. Judges: {roles.judges[0]}, "
         f"{roles.judges[1]}{same}. Builder: {roles.builder}.")
@@ -299,7 +509,18 @@ def finish(root, number: int, head: str, *, gh=shadow._gh, head_of=_gh_head, do_
     if facts.get("merged"):
         return stop("already_merged")
     if facts.get("ci_green") is not True or facts.get("mergeable") is not True:
+        if shadow.checks_wait(facts):
+            # Q-0478, as in `merge`: the checks still run and none has failed. No refusal is recorded.
+            out(f"Panel: the checks of pull request #{number} still run. It waits for the checks; nothing was asked and "
+                "nothing was recorded.")
+            return REFUSED, CHECKS_RUNNING
         return stop("not_green_now", tell=True)
+    if behind_main(root, head):
+        # Q-0469: main moved inside the veto window (pull requests 404 and 405: green alone, broken together).
+        # The judged head no longer holds the tip, so it is not merged: main is merged into the branch first.
+        out(f"Panel: pull request #{number} was not merged ({BEHIND_MAIN}): its head no longer holds the tip of "
+            "origin/main. Main is merged into the branch first; the new head is judged then.")
+        return REFUSED, BEHIND_MAIN
     if limit_number_taken(root, head, facts.get("paths")):
         return stop(NUMBER_TAKEN)
     if panel.never_delegated(facts.get("paths") or ()):
@@ -359,23 +580,54 @@ def _task_text(root, goal: str, task: str) -> str:
             f"The task: {str(p.get('goal') or '')[:1000]}\nfiles: {', '.join(p.get('files') or [])}")
 
 
-def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secrets.token_hex(8), data=None) -> tuple:
-    def ask(agent, others=None):
+def _task_plan_files(root, goal: str, task: str) -> list | None:
+    """The files the task's plan lists, or None when they cannot be read: then no scope check runs (Q-0511)."""
+    from umwayi import goalstate as gs
+    try:
+        files = (gs.read_task(Path(root), goal, task).get("packet") or {}).get("files") or ()
+    except Exception:  # noqa: BLE001  closed: what cannot be read judges as before
+        return None
+    return [f for f in files if isinstance(f, str) and f]
+
+
+def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secrets.token_hex(8), data=None,
+               changed=None, planned=None) -> tuple:
+    """The two judges' vote on a plan or an answer. The prompt lists the root's open goals with the files of their
+    tasks, as fixed lines and data, capped (Q-0511). With `changed` and `planned` a reject with the code `scope` that
+    names no file it judges is asked once more and, still nameless, recorded as `unclear`."""
+    try:
+        goals = shadow.open_goals_block(root)
+    except Exception:  # noqa: BLE001  closed: a root that cannot be read judges as before
+        goals = ""
+
+    def ask(agent, others=None, scope_note=None):
         n = nonce()
         lines = [f"You are a judge. You only read: change no file, run nothing that writes. Use no tool. Subject: {subject}.",
-                 question, f"Codes you may use: {', '.join(panel.CODES)}. An accept has exactly the code ok."]
+                 question, f"Codes you may use: {', '.join(panel.CODES)}. An accept has exactly the code ok.",
+                 "A reject with the code scope must name a file it judges in its one short sentence."]
         if data:
             lines += shadow.data_block(n, "What you judge", data)
+        if goals:
+            lines.append("The open goals of the root are data too. Fixed lines, capped.")
+            lines.append(goals)
         if others:
             lines.append(f"Another judge gave these codes: {', '.join(others)}. You may keep or change your verdict.")
+        if scope_note:
+            lines.append(scope_note)
         lines += [f'End with exactly one line: {panel.TAG} {n} {{"verdict": "accept" or "reject", "codes": [...], "line": "one short sentence"}}',
                   f"Nonce: {n}"]
         return panel.parse_verdict(run(str(root), agent, "\n".join(lines)), n)
 
+    def ask_again(name):
+        return ask(name, None, shadow.SCOPE_NOTE)
+
     first, second = ask(roles.judges[0]), ask(roles.judges[1])
     if panel.decide(first, second, 1)[0] != panel.AGAIN:
+        first, second = shadow.rescope((first, second), roles.judges, changed, planned, ask_again)[:2]
         return first, second, 1
-    return ask(roles.judges[0], second.codes), ask(roles.judges[1], first.codes), 2
+    third, fourth = ask(roles.judges[0], second.codes), ask(roles.judges[1], first.codes)
+    third, fourth = shadow.rescope((third, fourth), roles.judges, changed, planned, ask_again)[:2]
+    return third, fourth, 2
 
 
 def _panel_ctx(root, out, action):
@@ -610,72 +862,102 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
     """The judges' vote on a goal's plan: `approve`, `refuse`, or `owner`. With `shadow_file` the vote is one pending
     shadow row. It approves nothing itself unless `auto`: then two accepts approve the plan with no terminal when the
     plan names no file of the never list, shadow mode has 20 matching plan rows, and the owner's rules answer Yes to
-    `panel_approve` (asked by `goal approve` itself). `builder` is the agent that is not to judge: the plan's guide."""
+    `panel_approve` (asked by `goal approve` itself). `builder` is the agent that is not to judge: the plan's guide.
+    Every path that sends the plan to the owner names one fixed reason word and one plain sentence (Q-0590, see
+    `PLAN_OWNER_REASONS`), in the driver's log, the logbook entry and the message the owner sees."""
     when = shadow.log_today(root, when)
     roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"plan {goal}", root=root)
     try:
         data = _plan_text(root, goal)
     except (UmwayiError, OSError, KeyError, TypeError, AttributeError):
         data = None
+    try:
+        planned = _plan_files(root, goal)
+    except (UmwayiError, OSError, KeyError, TypeError):
+        planned = None
     first, second, round_n = _vote_text(root, f"the plan of goal {goal}",
                                         "Accept only when each task is small, has a check that can fail, names its files, and "
                                         "no task touches a file only the owner decides. Lines that start with read by umwayi "
                                         "in the tree are facts about the files, read by code: reject with the code scope when "
-                                        "the files a task lists cannot hold the change it names.", roles, run, data=data)
+                                        "the files a task lists cannot hold the change it names, and name that file in your "
+                                        "line.", roles, run, data=data, changed=planned, planned=[])
     what = panel.decide_plan(first, second, round_n)
     if shadow_file is not None:
         shadow.append_row(shadow_file, panel.vote_row("plan", goal, None, {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER), None,
                                                       roles=roles, first=first, second=second, round_n=round_n))
-    shadow.log_vote(root, f"the plan of goal {goal}", roles, first, second, round_n, what, when)
     if what == "approve" and auto:
         try:
             never = panel.never_delegated(_plan_files(root, goal))
         except (UmwayiError, OSError, KeyError, TypeError):
             never = "path_unclear"
-        rows = panel.settled(shadow.read_rows(shadow_file)) if shadow_file is not None else []
         if never:
-            out(f"Panel: the plan of goal {goal} names a file only the owner decides ({never}). It goes to the owner.")
-        elif not panel.may_turn_on(rows, "plan", needed)[0]:
-            out(f"Panel: both judges accept the plan of goal {goal}. Shadow mode has too few matching plan rows, so it "
-                "waits for the owner.")
-            return "approve"
-        elif (approve(root, goal, out, **({"builders": tuple(builders)} if builders else {}),
-                      **({"testers": tuple(testers)} if testers else {}))):
+            return _plan_owner(root, goal, roles, first, second, round_n, never,
+                               f"It names a file only the owner decides ({never}).", when, out, environ, post,
+                               "owner")
+        rows = panel.settled(shadow.read_rows(shadow_file)) if shadow_file is not None else []
+        if not panel.may_turn_on(rows, "plan", needed)[0]:
+            return _plan_owner(root, goal, roles, first, second, round_n, "shadow_not_enough",
+                               "Both judges accept, but shadow mode has too few matching plan rows, so it waits for "
+                               "the owner.", when, out, environ, post, "approve")
+        if (approve(root, goal, out, **({"builders": tuple(builders)} if builders else {}),
+                    **({"testers": tuple(testers)} if testers else {}))):
+            shadow.log_vote(root, f"the plan of goal {goal}", roles, first, second, round_n, what, when)
             out(f"Panel: both judges accept the plan of goal {goal}, and it is approved with the roles and budget of the "
                 "last approved goal.")
             return "approved"
-        else:
-            out(f"Panel: both judges accept the plan of goal {goal}, but it was not approved (no Yes rule for "
-                "panel_approve, or the approval was refused). It waits for the owner.")
-            return "approve"
-    elif what == "approve" and _ask(root, "panel_approve", goal, None, when):
-        out(f"Panel: both judges accept the plan of goal {goal} and the rules allow it. A person runs: umwayi goal approve {goal} ...")
-        return "approve"
+        return _plan_owner(root, goal, roles, first, second, round_n, "approve_refused",
+                           "Both judges accept, but it was not approved (no Yes rule for panel_approve, or the "
+                           "approval was refused). It waits for the owner.", when, out, environ, post, "approve")
+    if what == "approve" and _ask(root, "panel_approve", goal, None, when):
+        return _plan_owner(root, goal, roles, first, second, round_n, "needs_person",
+                           f"Both judges accept and the rules allow it. A person runs: umwayi goal approve {goal} ...",
+                           when, out, environ, post, "approve")
     if what == "refuse":
-        out(f"Panel: both judges refuse the plan of goal {goal}. Start a new goal with a better text.")
-        return "refuse"
-    out(f"Panel: the plan of goal {goal} goes to the owner.")
-    _tell(f"plan:{goal}", f"Panel: the plan of goal {goal} goes to you.", environ, post)
-    return "owner"
+        return _plan_owner(root, goal, roles, first, second, round_n, "judges_refuse",
+                           "Both judges refuse the plan. Start a new goal with a better text.",
+                           when, out, environ, post, "refuse")
+    if what == "approve":
+        return _plan_owner(root, goal, roles, first, second, round_n, "gate_asks",
+                           "Both judges accept, but the rules do not say Yes to panel_approve. The owner decides.",
+                           when, out, environ, post, "owner")
+    silent = [agent for agent, v in zip(roles.judges, (first, second)) if not isinstance(v, panel.Verdict)]
+    if silent:
+        named = f"Judge {silent[0]} gave no answer." if len(silent) == 1 else "Both judges gave no answer."
+        return _plan_owner(root, goal, roles, first, second, round_n, "judge_silent",
+                           f"{named} The owner decides.", when, out, environ, post, "owner")
+    codes, _rejects = reject_codes(first, second)
+    return _plan_owner(root, goal, roles, first, second, round_n, "judges_split",
+                       f"The judges split ({', '.join(codes) if codes else 'no codes'}). The owner decides.",
+                       when, out, environ, post, "owner")
 
 
 def approve_voted(root, goal: str, *, shadow_file, out=print, approve=_approve_as_before, needed=panel.SHADOW_NEEDED,
-                  builders=(), testers=()) -> str:
+                  builders=(), testers=(), environ=None, post=None) -> str:
     """A plan both judges accepted and that was not approved then (a write that failed, a lock that was held): the
     approval is tried again with no new vote. The same gates as in `plan`: the never list, the matching shadow rows and
-    the owner's Yes rule, which `goal approve` asks itself. `approved`, or `approve` when it still waits."""
+    the owner's Yes rule, which `goal approve` asks itself. `approved`, or `approve` when it still waits. Each path
+    that still waits names its fixed reason word (Q-0590) in the driver's log, one logbook note and the message the
+    owner sees; no new vote means no new vote entry."""
+    when = shadow.log_today(root)
     try:
         never = panel.never_delegated(_plan_files(root, goal))
     except (UmwayiError, OSError, KeyError, TypeError):
         never = "path_unclear"
-    if never or not panel.may_turn_on(panel.settled(shadow.read_rows(shadow_file)), "plan", needed)[0]:
-        return "approve"
+    if never:
+        return _plan_wait(root, goal, never, f"It names a file only the owner decides ({never}).", when, out,
+                          environ, post)
+    if not panel.may_turn_on(panel.settled(shadow.read_rows(shadow_file)), "plan", needed)[0]:
+        return _plan_wait(root, goal, "shadow_not_enough",
+                          "Both judges accepted, but shadow mode still has too few matching plan rows.", when, out,
+                          environ, post)
     if approve(root, goal, out, **({"builders": tuple(builders)} if builders else {}),
                **({"testers": tuple(testers)} if testers else {})):
         out(f"Panel: the plan of goal {goal}, which both judges accepted before, is approved now with the roles and "
             "budget of the last approved goal. No new vote was taken.")
         return "approved"
-    return "approve"
+    return _plan_wait(root, goal, "approve_refused",
+                      "Both judges accepted, but it was not approved (no Yes rule for panel_approve, or the approval "
+                      "was refused).", when, out, environ, post)
 
 
 def _answer_for(root, goal: str, task: str, word: str, out) -> bool:
@@ -740,10 +1022,11 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
         data = _task_text(root, goal, task)
     except (UmwayiError, OSError, KeyError, TypeError, AttributeError):
         data = None
+    files = _task_plan_files(root, goal, task)
     first, second, round_n = _vote_text(root, f"goal {goal} task {task}, which waits for an answer",
                                         "Accept means the answer yes is safe and inside the task; reject means no. Reject "
                                         "anything about rules, budgets, secrets, workflows or publishing outside the repo.",
-                                        roles, run, data=data)
+                                        roles, run, data=data, changed=files, planned=[])
     what = panel.decide_plan(first, second, round_n)
     if shadow_file is not None:
         shadow.append_row(shadow_file, panel.vote_row("answer", goal, task, {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER), None,

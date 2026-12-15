@@ -438,7 +438,9 @@ OWNER_STOP_ID = "always-owner-stop"
 OWNER_COMMANDS = ("umwayi enforce set", "enforce set", "umwayi queue answer", "queue answer", "umwayi goal approve",
                   "goal approve", "umwayi goal answer", "goal answer", "umwayi goal merged", "goal merged",
                   "umwayi goal stop", "goal stop", "umwayi budget settle-lost", "settle-lost", "umwayi kill off",
-                  "umwayi decision", "umwayi autonomy record", "gh pr merge")
+                  "umwayi decision", "umwayi autonomy record", "gh pr merge", "umwayi amend apply", "amend apply",
+                  "umwayi amend veto", "amend veto", "umwayi amend repeal", "amend repeal", "umwayi scan keep",
+                  "scan keep")
 OWNER_STOP_REASON = ("refused: an owner command is the owner's, at the owner's terminal. "
                      "Allowed next: ask the owner to run it at the owner's terminal.")
 

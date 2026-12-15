@@ -54,7 +54,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from umwayi import agents, enforce, fsutil, goalbudget, goaldocs, goalgit as gg, goallog, goalpacket as gp, goalrun as gr, goalstate as gs
+from umwayi import agents, budget, enforce, fsutil, goalbudget, goaldocs, goalgit as gg, goallog, goalpacket as gp, goalrun as gr, goalstate as gs
 from umwayi import goalfix, goalpropose as gpr
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
 from umwayi import goalwhy, goalworktree
@@ -295,10 +295,54 @@ def _row_goals(ctx) -> dict:
     return found
 
 
+def _main_module(root) -> str | None:
+    """Muse try 6, step 3 (Q-0554): the module the root's main goal names, if it names one.
+
+    The first line that is not empty under the heading `## Current module` in `main-goal.md` (the heading matched
+    without regard to case, the text up to the next heading) scopes planning to rows of that module (the plan lane
+    plans only their rows). The name may be several words (for example `Shadow mode`). A missing or unreadable file,
+    a missing heading, or an empty part means no module, so every row may be planned."""
+    try:
+        text = Path(root, "main-goal.md").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if re.match(r"\s*#{1,6}\s*current\s+module\s*$", line, re.IGNORECASE) is None:
+            continue
+        for later in lines[i + 1:]:
+            if re.match(r"\s*#{1,6}(\s|$)", later):
+                return None
+            name = later.strip().strip("`\"'")
+            if name:
+                return name
+        return None
+    return None
+
+
+def _module_mark(module) -> str:
+    """Muse try 6, step 3 (Q-0554): how a row title marks the module: the first word of the module name and a colon
+    (for example `Shadow:` for `Shadow mode`)."""
+    return f"{module.split()[0]}:"
+
+
+def _row_of_module(row, module) -> bool:
+    """Muse try 6, step 3 (Q-0554): True when the queue row is of the module: its title starts with the first word
+    of the module name and a colon, without regard to case (`Shadow: ...` for `Shadow mode`), or its title or
+    recommendation holds the whole module name, without regard to case. Nothing else matches."""
+    lowered = module.lower()
+    title = (row.title or "")
+    rec = (row.recommendation or "")
+    if title.lower().startswith(_module_mark(module).lower()):
+        return True
+    return lowered in title.lower() or lowered in rec.lower()
+
+
 def _next_row(ctx):
     """The open task row `goal next` plans from, or None (the owner, 2026-12-12: no duplicate work, and no row planned
     over and over). Oldest first. A gap row that asks the owner to decide (`taskqueue.asks_the_owner`) is passed over:
-    it is a question, and a plan made from it is refused as not the goal. For each other row the goals already planned
+    it is a question, and a plan made from it is refused as not the goal. A row that is not of the module the root's
+    main goal names (muse try 6, step 3) is passed over too. For each other row the goals already planned
     from it are looked at:
 
     * a goal of it is merged, or its guide answered `covered` (the repository already does it): the row is closed
@@ -310,7 +354,12 @@ def _next_row(ctx):
       for the owner; it is never planned a third time by itself."""
     planned = _row_goals(ctx)
     asks = 0
+    module = _main_module(ctx.root)
+    off_module = 0
     for row in taskqueue.open_tasks(ctx.root):
+        if module is not None and not _row_of_module(row, module):
+            off_module += 1  # muse try 6, step 3: not of the module the main goal names: nothing to plan from
+            continue
         if taskqueue.asks_the_owner(row.title):
             asks += 1  # a question for the owner (a known limit, a fix cap, a failed task): nothing to plan from
             continue
@@ -341,9 +390,15 @@ def _next_row(ctx):
             continue
         if asks:
             ctx.say(f"{asks} older queue row(s) ask you to decide about a gap and were passed over: nothing is planned from them.")
+        if off_module:
+            ctx.say(f"{off_module} open queue row(s) are not of module {module}: nothing is planned from them. "
+                    f"A row is marked for the module when its title starts with \"{_module_mark(module)}\".")
         return row
     if asks:
         ctx.say(f"{asks} open queue row(s) ask you to decide about a gap: nothing is planned from them.")
+    if off_module:
+        ctx.say(f"{off_module} open queue row(s) are not of module {module}: nothing is planned from them. "
+                f"A row is marked for the module when its title starts with \"{_module_mark(module)}\".")
     return None
 
 
@@ -687,11 +742,13 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
                 g2["plan_hours"] = plan_hours
             gs.write_goal(ctx.root, goal, g2)
         try:
+            from umwayi import goalcombine as _gc  # late: only the approval needs the publish mode
+            mode = _gc.GOAL if _gc.want_combined(len(kept), ctx.root) else _gc.TASK
             gs.approve_plan(ctx.root, goal, builder=builder, tester=tester, guide=guide, model=model, effort=effort,
                             task_budget_uu=next(iter(per_task.values())), goal_budget_uu=goal_budget_uu, budgets=per_task,
                             keep=None if keep is None else [p.id for p in kept], tester_model=tester_model,
                             tester_effort=tester_effort, per_day=_per_day(ctx), when=ctx.when, now=ctx.now,
-                            accepted=gs.accepted_items(accepted, accepted_goal), turns=task_turns)
+                            accepted=gs.accepted_items(accepted, accepted_goal), turns=task_turns, pr_mode=mode)
         except gs.RecordFailed:
             raise
         except gs.GoalError as e:
@@ -706,6 +763,7 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
         ctx.say("Taken from the proposal: " + gs.accepted_items(accepted, accepted_goal) + " UU. These are now your "
                 "numbers and the hard caps; nothing raises them.")
     ctx.say(f"Approved goal {goal}: {len(kept)} tasks queued, {len(packets) - len(kept)} dropped. Nothing was started.",
+            f"Publish mode: one pull request per {'goal' if mode == 'goal' else 'task'}.",
             f"Run the first task with: umwayi goal run {goal}")
     return OK
 
@@ -894,13 +952,20 @@ def auto_publish(ctx, goal, only=None):
     It does not change the exit code of `goal run`: the task is in review either way. With `only` (a task id) no other task is tried.
     Returns {task: the word of its push, or None when no push ran or the push went through}: the goal loop starts one fix
     try for a task whose word is in PUBLISH_CONFLICT_WORDS (Q-0543)."""
-    from umwayi import goalpush, goalsync  # late, as in publish
+    from umwayi import goalcombine, goalpush, goalsync  # late, as in publish
     words = {}
     try:  # the same record the push trusts: the tamper checked logbook view, not the task file
         view = gs.view(ctx.root).get(goal)
     except UmwayiError:
         return words
     if view is None or view.stopped:
+        return words
+    try:
+        combined = goalcombine.is_combined(gs.read_goal(ctx.root, goal))
+    except UmwayiError:
+        combined = False
+    if combined:  # step 18: a combined goal's tasks wait for the goal; no task is published alone
+        ctx.say(f"Goal {goal} combines into one pull request: its tasks in review wait for the goal.")
         return words
     tasks = sorted(task for task, tv in view.tasks.items() if tv.state == "in review" and only in (None, task))
     if not tasks:
@@ -975,9 +1040,21 @@ def answer(ctx, goal, task, word):
             # so the rerun lines and the leftover warning do not apply
             ctx.say(queued, *resume_lines(t))
         else:
-            ctx.say(queued, *rerun_lines(t),
-                    "If the task's worktree or branch is still there, the next start stops as leftover until you remove it "
-                    "with git worktree remove.")
+            # muse try 6, step 14: yes after the fix tries ran out, with the branch left and no worktree. A branch
+            # with work is made into a worktree again and goes on from its kept commit, so the rerun lines and the
+            # leftover warning do not apply; a branch with no work is made into a worktree again too and the task
+            # builds from the start in it, so the rerun lines apply but no warning does.
+            orphan = gr.answered_orphan_point(ctx.root, goal, task)
+            if orphan is not None and orphan[0] == "work":
+                ctx.say(queued, *resume_lines(t))
+            elif orphan is not None:
+                ctx.say(queued, *rerun_lines(t),
+                        "The task's branch holds no work, so the next start makes its worktree again from the "
+                        "branch and builds from the start in it.")
+            else:
+                ctx.say(queued, *rerun_lines(t),
+                        "If the task's worktree or branch is still there, the next start stops as leftover until you remove it "
+                        "with git worktree remove.")
     else:
         ctx.say(f"Goal {goal} task {task} is stopped. Its worktree stays until you remove it.")
     return OK
@@ -1430,6 +1507,36 @@ def status(ctx, goal=None):
 # ----------------------------------------------------------------------------------------------- report
 
 
+def _open_mode(ctx) -> bool:
+    """Muse try 6, step 19 (Q-0616): True when the owner's units.yaml turns the budget mode open. An unreadable or
+    invalid file is not open: the lines read as today (capped)."""
+    try:
+        return not budget.limited(units.load(ctx.root, ctx.when))
+    except ConfigError:
+        return False
+
+
+def _open_spend_line(kind: str, spent_uu: int, budget_uu) -> str:
+    """Muse try 6, step 19: the spend line in open mode: the spend over the fixed budget, plainly, marked not
+    enforced. Without a budget the capped line stands with the mode named."""
+    if not budget_uu:
+        return f"- Spent: {spent_uu} UU; open mode (not enforced)"
+    if spent_uu > budget_uu:
+        return (f"- Spent: {spent_uu} UU, {spent_uu - budget_uu} UU over the {budget_uu} UU of the {kind} "
+                "budget; open mode")
+    return f"- Spent: {spent_uu} UU of {budget_uu} UU; open mode (not enforced)"
+
+
+def _open_plan_line(used_uu: int, budget_uu, refused, refused_words: str) -> str:
+    """Muse try 6, step 19: the planning-run line in open mode, with the refusal words when the plan was refused."""
+    if budget_uu and used_uu > budget_uu:
+        base = (f"- Planning run: {used_uu} UU, {used_uu - budget_uu} UU over the {budget_uu} UU of the plan "
+                "budget; open mode")
+    else:
+        base = f"- Planning run: {used_uu} UU of its budget of {budget_uu} UU; open mode (not enforced)"
+    return base + (f", the plan was refused ({refused_words})" if refused else "")
+
+
 def report_lines(ctx, goal):
     """The report of W9.R20.1: per task the state and reason, the runs (role and agent), the minutes, the UU, the files
     changed, the branch and tip, the tester's verdict words, the guide's word, the skipped lines; for the goal the
@@ -1483,9 +1590,13 @@ def report_lines(ctx, goal):
         if t["state"] == "in review":
             review.append(f"{task} (branch {t['branch']}, tip {t['tip'][:12]})")
     left = (g["goal_budget_uu"] - _spent(ctx, goal)) if g["goal_budget_uu"] else 0
-    lines += ["## The goal", "", f"- Spent: {_spent(ctx, goal)} UU, left {max(0, left)} UU of {g['goal_budget_uu']} UU",
-              f"- Planning run: {gs.plan_used_uu(g)} UU of its budget of {g['plan_budget_uu']} UU"
-              + (f", the plan was refused ({_refused_words(g, ctx)})" if g["refused"] else ""),
+    spent_line = f"- Spent: {_spent(ctx, goal)} UU, left {max(0, left)} UU of {g['goal_budget_uu']} UU"
+    plan_line = (f"- Planning run: {gs.plan_used_uu(g)} UU of its budget of {g['plan_budget_uu']} UU"
+                 + (f", the plan was refused ({_refused_words(g, ctx)})" if g["refused"] else ""))
+    if _open_mode(ctx):  # Muse try 6, step 19: the spend over the fixed budget, plainly, marked not enforced
+        spent_line = _open_spend_line("goal", _spent(ctx, goal), g["goal_budget_uu"])
+        plan_line = _open_plan_line(gs.plan_used_uu(g), g["plan_budget_uu"], g["refused"], _refused_words(g, ctx))
+    lines += ["## The goal", "", spent_line, plan_line,
               "- Needs you: " + (", ".join(needs) or "nothing"),
               "- Waiting for your merge: " + (", ".join(review) or "nothing")]
     d = _docs_line(ctx)
@@ -1541,15 +1652,28 @@ def _start_bases(ctx, goal):
 
 
 def _files_changed(ctx, goal, task, base):
-    """The number of files that differ between the task's base and the tip of its branch now, asked at the root, so it
-    needs no worktree and no state. `not counted` with no base, no branch, or no answer from git."""
+    """The number of files the pull request of the task changes against main, asked at the root, so it needs no
+    worktree and no state. The start is the fork point of the task branch from the local main when git names one
+    whose diff to the tip is smaller than the base's: the fork point is newer than the base whenever main moved and
+    was merged in, and the base would count main's own newer files too (muse try 6, step 17). The base itself is the
+    start when git names no fork point, when the fork point is the tip (the branch is already merged, so nothing
+    differs from there), or when the base's own diff is the smaller one (a stacked task whose base is the first
+    task's tip counts only its own files, and a fix try that moved the record base keeps its count). `not counted`
+    with no base, no branch, or no answer from git."""
     if not base:
         return "not counted"
     try:
-        tip = gr.GIT.branch_tip(ctx.root, gp.branch_name(goal, task))
+        branch = gp.branch_name(goal, task)
+        tip = gr.GIT.branch_tip(ctx.root, branch)
         if tip is None:
             return "not counted"
-        return str(len(gr.GIT.changed_between(ctx.root, base, tip)))
+        start = gg.fork_point(ctx.root, branch)
+        if start is None or start == tip:
+            start = base
+        elif start != base and len(gr.GIT.changed_between(ctx.root, start, tip)) > len(
+                gr.GIT.changed_between(ctx.root, base, tip)):
+            start = base
+        return str(len(gr.GIT.changed_between(ctx.root, start, tip)))
     except (UmwayiError, ValueError):
         return "not counted"
 
