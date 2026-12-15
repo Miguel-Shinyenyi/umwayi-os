@@ -90,7 +90,7 @@ Planted fault: the queue orders tasks across two roots, so a merge in one projec
 
 ## Clearing a stale repair lock
 
-This section describes the code as it is today. It is not part of the window design.
+This section describes the code as it is today. It is not part of the window design. `RepairLockGuideTests` in `tests/test_docs.py` runs the `lsof` and `kill` steps below against a process that holds the lock and only sleeps. It has not been tried on a real hung repair, and it does not try Ctrl-C.
 
 **Lock timeout: none.** The repair lock is an operating system file lock (`flock`) on `.umwayi/goal.repair.lock`. It does not expire. The system releases it when the umwayi process that holds it ends, also after a crash or a kill. The file stays on disk and that is normal: a file with no holder locks nothing.
 
