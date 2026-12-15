@@ -1154,7 +1154,7 @@ class Step5ReplanTests(CmdCase):
         self.assertNotIn("not in the tree", seen[0])
         self.assertEqual(self.recorded_files(), [["umwayi/notes.md"]])
 
-    def test_a_plan_that_misses_the_file_that_holds_the_work_is_corrected(self):
+    def test_a_plan_with_only_an_elsewhere_line_starts_one_guide_run(self):
         from tests.goal import runsupport as rs2
 
         holder = self.root / "umwayi" / "holder.py"
@@ -1166,16 +1166,10 @@ class Step5ReplanTests(CmdCase):
                                                 "context": ["umwayi/notes.md"],
                                                 "checks": ["The judge prompt renders every open goal."],
                                                 "size": 40, "files": ["umwayi/notes.md"]}]}}], "spend": 5}
-        right = {"steps": [{"result": "UMWAYI-PLAN",
-                             "body": {"tasks": [{"goal": "Render the judge prompt well.",
-                                                "context": ["umwayi/notes.md"],
-                                                "checks": ["The judge prompt renders every open goal."],
-                                                "size": 40,
-                                                "files": ["umwayi/holder.py", "umwayi/notes.md"]}]}}], "spend": 5}
-        seen = self.start([wrong, right])
-        self.assertEqual(self.children.started(), 2)
-        self.assertIn("defined in umwayi/holder.py: a file the task T-01 does not list", seen[1])
-        self.assertEqual(self.recorded_files(), [["umwayi/holder.py", "umwayi/notes.md"]])
+        seen = self.start([wrong])
+        self.assertEqual(self.children.started(), 1)
+        self.assertNotIn("does not list", seen[0])
+        self.assertEqual(self.recorded_files(), [["umwayi/notes.md"]])
 
 
 class Step5RepairFaultsTests(unittest.TestCase):
@@ -1268,6 +1262,104 @@ class Step5RepairReplanTests(CmdCase):
         self.assertEqual(self.children.started(), 1)
         self.assertEqual(self.recorded_files(), [["docs/missing.md", "umwayi/notes.md"]])
         self.assertTrue(any("does not cover a second planning run" in line for line in self.out), self.out)
+
+
+class Step5SecondRepairTests(CmdCase):
+    """Second repair (2026-12-15): only a hard fact sends a plan back. An elsewhere line alone never starts a
+    second guide run; a listed file that is not in the tree and that the task does not make still does. When the
+    hard fact sends the plan back, the block may still carry the elsewhere lines of the same plan as data."""
+
+    def plan_script(self, files, goal="Render the judge prompt well.", context=("umwayi/notes.md",)):
+        return {"steps": [{"result": "UMWAYI-PLAN",
+                            "body": {"tasks": [{"goal": goal,
+                                               "context": list(context),
+                                               "checks": ["The judge prompt renders every open goal."],
+                                               "size": 40, "files": list(files)}]}}], "spend": 5}
+
+    def start(self, scripts, goal="Build the thing the owner asked for, in small safe steps."):
+        seen, real = [], gr.planning_prompt
+
+        def spy(*a, **k):
+            seen.append(real(*a, **k))
+            return seen[-1]
+
+        with mock.patch.object(gr, "planning_prompt", spy):
+            code = self.call("start", goal, "claude-guide", 20, scripts=scripts)
+        self.assertEqual(code, 0, self.err)
+        return seen
+
+    def recorded_files(self):
+        import json
+
+        plan = json.loads((gs.goal_dir(self.root, "G-0001") / "plan.json").read_text(encoding="utf-8"))
+        return [t["files"] for t in plan["tasks"]]
+
+    def test_a_plan_with_only_an_elsewhere_line_starts_exactly_one_guide_run(self):
+        from tests.goal import runsupport as rs2
+
+        holder = self.root / "umwayi" / "holder.py"
+        holder.write_text("def judge_prompt(number, nonce):\n    return ''\n", encoding="utf-8")
+        rs2.git(self.root, "add", "umwayi/holder.py")
+        rs2.git(self.root, "commit", "-q", "-m", "holder")
+        self.start([self.plan_script(["umwayi/notes.md"])])
+        self.assertEqual(self.children.started(), 1)
+        self.assertEqual(self.recorded_files(), [["umwayi/notes.md"]])
+
+    def test_a_plan_with_a_listed_missing_file_starts_two_guide_runs(self):
+        seen = self.start([self.plan_script(["docs/missing.md", "umwayi/notes.md"]),
+                           self.plan_script(["umwayi/notes.md"])])
+        self.assertEqual(self.children.started(), 2)
+        self.assertIn("T-01 lists docs/missing.md to change, but it is not in the tree and nothing marks it as new",
+                      seen[1])
+        self.assertEqual(self.recorded_files(), [["umwayi/notes.md"]])
+
+    def test_a_hard_fact_carries_the_elsewhere_lines_of_the_same_plan(self):
+        from tests.goal import runsupport as rs2
+
+        holder = self.root / "umwayi" / "holder.py"
+        holder.write_text("def judge_prompt(number, nonce):\n    return ''\n", encoding="utf-8")
+        rs2.git(self.root, "add", "umwayi/holder.py")
+        rs2.git(self.root, "commit", "-q", "-m", "holder")
+        seen = self.start([self.plan_script(["docs/missing.md", "umwayi/notes.md"]),
+                           self.plan_script(["umwayi/notes.md"])])
+        self.assertEqual(self.children.started(), 2)
+        self.assertIn("not in the tree", seen[1])
+        self.assertIn("defined in umwayi/holder.py: a file the task T-01 does not list", seen[1])
+
+    def test_missing_faults_names_only_the_hard_line(self):
+        import tempfile
+        from pathlib import Path
+
+        from umwayi import planfiles as pf
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "deploy").mkdir(parents=True)
+        (root / "deploy" / "shadow.py").write_text("def judge_prompt(number, nonce):\n    return ''\n",
+                                                  encoding="utf-8")
+        tasks = [("T-01", "Render the judge prompt in small safe steps.", ["docs/missing.md"], ())]
+        self.assertEqual(list(pf.missing_faults(root, tasks)), ["T-01"])
+        self.assertNotIn("judge_prompt", "\n".join(pf.missing_faults(root, tasks)["T-01"]))
+        self.assertIn("judge_prompt", "\n".join(pf.faults(root, tasks)["T-01"]))
+
+    def test_plan_fault_lines_is_empty_for_elsewhere_only(self):
+        from types import SimpleNamespace
+
+        import tempfile
+        from pathlib import Path
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "umwayi").mkdir(parents=True)
+        (root / "umwayi" / "holder.py").write_text("def judge_prompt(number, nonce):\n    return ''\n",
+                                                  encoding="utf-8")
+        (root / "umwayi" / "notes.md").write_text("notes\n", encoding="utf-8")
+        elsewhere_only = SimpleNamespace(id="T-01", goal="Render the judge prompt well.",
+                                         checks=("The judge prompt renders every open goal.",),
+                                         files=("umwayi/notes.md",), context=("umwayi/notes.md",))
+        self.assertEqual(gr.plan_fault_lines(str(root), [elsewhere_only]), [])
 
 
 MUSE_AGENTS = """  - name: muse-build

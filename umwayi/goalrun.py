@@ -905,12 +905,16 @@ REPLAN_HEAD = ("The plan names a file that is not in the tree or does not list t
 
 def plan_fault_lines(worktree, packets):
     """The data block that sends a plan back to the planner once: the fixed fault lines (`planfiles.faults`) of its
-    tasks, or [] when the plan has none. Capped in length and printable only; a tree that cannot be read stands as
-    the guide made it."""
+    tasks, or [] when the plan has no hard fault. Only a listed file that is not in the tree and that the task does
+    not make (`planfiles.missing_faults`) sends the plan back; an elsewhere line never does so by itself. When a hard
+    fault sends the plan back, the elsewhere lines of the same plan ride along as data. Capped in length and
+    printable only; a tree that cannot be read stands as the guide made it."""
     from umwayi import planfiles
     try:
-        found = planfiles.faults(str(worktree), [(p.id, " ".join([p.goal, *p.checks]), p.files, p.context)
-                                                for p in packets or ()])
+        tasks = [(p.id, " ".join([p.goal, *p.checks]), p.files, p.context) for p in packets or ()]
+        if not planfiles.missing_faults(str(worktree), tasks):
+            return []
+        found = planfiles.faults(str(worktree), tasks)
     except Exception:  # noqa: BLE001  a plan the tree cannot be checked against stands as the guide made it
         return []
     lines = [line for task_id in sorted(found) for line in found[task_id]
@@ -4455,8 +4459,10 @@ class _PlanRun(_Run):
         return res
 
     def replan_for_faults(self, res, nonce, argv, agent, platform, repo, feedback, sizes, places):
-        """A valid plan whose tasks name files that are not there, or miss the files that hold what they name, goes
-        back to the planner once, with those facts as fixed lines. The second run can only improve the plan: when it
+        """A valid plan with a hard fault goes back to the planner once: a task lists a file to change that is not
+        in the tree and that the task does not make. The block carries those facts as fixed lines, with the elsewhere
+        lines of the same plan as data. An elsewhere line alone never sends the plan back. The second run can only
+        improve the plan: when it
         does not end as a valid plan (unclear, no answer, a refusal, a helper error, a cut off, a budget that does
         not cover it), the first valid plan stands and goes on to the judges with the facts, as before the replan.
         The second run is not started when the plan budget left does not cover it. Reads only; nothing is recorded."""

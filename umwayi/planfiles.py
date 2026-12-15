@@ -136,10 +136,31 @@ def unmarked_missing(root, files) -> list:
     return out
 
 
+def missing_faults(root, tasks, names=None) -> dict:
+    """For each task `(id, text, files, context)`: the hard fault lines, or nothing. One line for each listed file
+    to change that is not in the tree and nothing marks as new. A missing file the task makes (`task_made`) is no
+    fault. Only these lines send a plan back to the planner. Reads only."""
+    names = index(root) if names is None else names
+    out = {}
+    for task_id, text, files, context in tasks:
+        if not (isinstance(task_id, str) and task_id.isprintable() and len(task_id) <= 16):
+            continue
+        lines = []
+        for f in unmarked_missing(root, files):
+            if task_made(f):
+                continue  # the task makes it new: a missing docs part or test is no fault
+            lines.append(f"{task_id} lists {f} to change, but it is not in the tree and nothing marks it as new: "
+                         "correct the path to a file that is there.")
+        if lines:
+            out[task_id] = lines
+    return out
+
+
 def faults(root, tasks, names=None) -> dict:
-    """For each task `(id, text, files, context)`: the fixed fault lines that send the plan back to the planner once,
-    or nothing. A line for each listed file to change that is not in the tree and nothing marks as new, and the
-    `elsewhere` line of each name of the task that is defined only in a file the task lists nowhere. A missing file
+    """For each task `(id, text, files, context)`: the fixed fault lines, or nothing. The hard missing-file lines
+    (`missing_faults`) send the plan back to the planner once; the `elsewhere` line of each name of the task that
+    is defined only in a file the task lists nowhere never sends it back by itself. It rides along as data when a
+    hard line sends the plan back, and it reaches the judges through `facts` in every case. A missing file
     the task makes (`task_made`) is no fault. Reads only."""
     names = index(root) if names is None else names
     out = {}

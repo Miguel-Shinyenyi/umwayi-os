@@ -109,3 +109,10 @@ Repair (2026-12-15): what the kept first plan does not cover
 - A stop of the second run still stops the run. A kill, a signal, a log failure or an owner stop raises through the replan as before; only a worded refusal keeps the first plan.
 - The recorded plan spend now covers both runs. `plan_spent_uu` holds the first and the second run together, where step 5 held the second run alone.
 - No real helper ran to prove the repair. Fake guides stood in for both runs, and the short budget test uses a plan budget of 5 UU.
+
+Second repair (2026-12-15): what the hard fact rule does not cover
+
+- An elsewhere line alone never starts a second run. A plan whose only fault is a name the words match in a file the task does not list stands with one guide run, and the facts still carry the line to the judges, as before step 5.
+- Only a listed file that is not in the tree and that the task does not make sends the plan back. The `task_made` and `marked_new` rules still decide what the task makes, so a new docs part or test file is no fault and a missing doc outside `docs-parts/` still faults.
+- A hard fault carries the elsewhere lines of the same plan as data. The replan block holds the missing file lines first, then the elsewhere lines, capped as before.
+- No real helper ran to prove the second repair. Fake guides stood in for both runs, and the elsewhere-only plan is proved with one guide run against a holder file that defines the matched name.
