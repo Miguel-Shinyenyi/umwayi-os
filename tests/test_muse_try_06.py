@@ -2427,18 +2427,48 @@ class Q0554Step3Tests(loop_all.AllCase):
         self.assertEqual(goalloop._max_ready_plans({"UMWAYI_MAX_READY_PLANS": "none"}), 3)
         self.assertEqual(goalloop._max_ready_plans({"UMWAYI_MAX_READY_PLANS": "0"}), 3)
 
-    def test_main_module_reads_the_module_line(self):
+    def test_main_module_reads_the_heading(self):
         self.assertIsNone(gl._main_module(self.root))
-        (self.root / "main-goal.md").write_text("# Main goal\n\nModule: deploy\n", encoding="utf-8")
-        self.assertEqual(gl._main_module(self.root), "deploy")
+        (self.root / "main-goal.md").write_text("## Current module\n\nShadow mode\n", encoding="utf-8")
+        self.assertEqual(gl._main_module(self.root), "Shadow mode")
         (self.root / "main-goal.md").write_text("# Main goal\n\nNo module here.\n", encoding="utf-8")
         self.assertIsNone(gl._main_module(self.root))
+        (self.root / "main-goal.md").write_text("# Main goal\n\n## Current module\n", encoding="utf-8")
+        self.assertIsNone(gl._main_module(self.root))
+        (self.root / "main-goal.md").write_text(
+            "# Main goal\n\n## current MODULE\n\n\nShadow mode\n\n## Next part\n\nOther\n", encoding="utf-8")
+        self.assertEqual(gl._main_module(self.root), "Shadow mode")
+        (self.root / "main-goal.md").write_text(
+            "# Main goal\n\n## Current module\n\n## Next part\n\nOther\n", encoding="utf-8")
+        self.assertIsNone(gl._main_module(self.root))
+        (self.root / "main-goal.md").write_text(
+            "# Main goal\n\nModule: deploy\n", encoding="utf-8")
+        self.assertIsNone(gl._main_module(self.root))
 
-    def test_row_of_module_matches_title_or_recommendation(self):
-        row = self.add_row("Fix the deploy slice", "in deploy/driver.py")
-        self.assertTrue(gl._row_of_module(row, "deploy"))
-        other = self.add_row("Fix the loop", "in umwayi/goalloop.py")
-        self.assertFalse(gl._row_of_module(other, "deploy"))
+    def test_row_of_module_marks_by_first_word_or_whole_name(self):
+        marked = self.add_row("Shadow: a", "")
+        self.assertTrue(gl._row_of_module(marked, "Shadow mode"))
+        loud = self.add_row("SHADOW: c", "")
+        self.assertTrue(gl._row_of_module(loud, "Shadow mode"))
+        named = self.add_row("a row that says shadow mode in its text", "")
+        self.assertTrue(gl._row_of_module(named, "Shadow mode"))
+        rec = self.add_row("Some other work", "it helps shadow mode along")
+        self.assertTrue(gl._row_of_module(rec, "Shadow mode"))
+        other = self.add_row("Budget: b", "")
+        self.assertFalse(gl._row_of_module(other, "Shadow mode"))
+        passing = self.add_row("A row about a shadow that passes", "")
+        self.assertFalse(gl._row_of_module(passing, "Shadow mode"))
+
+    def test_next_row_says_the_module_name_count_and_mark(self):
+        (self.root / "main-goal.md").write_text("## Current module\n\nShadow mode\n", encoding="utf-8")
+        self.add_row("Budget: b", "")
+        self.add_row("Shadow: a", "")
+        row = gl._next_row(self.ctx())
+        self.assertIsNotNone(row)
+        self.assertTrue(row.title.startswith("Shadow:"))
+        self.assertTrue(any("1 open queue row(s) are not of module Shadow mode" in line
+                            and 'title starts with "Shadow:"' in line for line in self.out),
+                        self.out)
 
     def test_ready_counts_waiting_plans_and_runnable_goals(self):
         goal = self.g_ready(1)
@@ -2490,19 +2520,19 @@ class Q0554Step3Tests(loop_all.AllCase):
         self.assertEqual(len(new), 1)
         self.assertEqual(len(self.waiting_plans()), 1)
 
-    def test_module_line_scopes_the_rows(self):
+    def test_module_heading_scopes_the_rows(self):
         goal = self.idle_goal()
-        (self.root / "main-goal.md").write_text("# Main goal\n\nWork on the deploy lane.\n\nModule: deploy\n",
-                                                encoding="utf-8")
-        self.add_row("Fix the deploy slice start", "in deploy/driver.py")
-        self.add_row("Tune the deploy lane waits", "in deploy/driver.py")
-        skipped_id = self.add_row("Fix the umwayi loop idle", "in umwayi/goalloop.py").id
+        (self.root / "main-goal.md").write_text("## Current module\n\nShadow mode\n", encoding="utf-8")
+        self.add_row("Shadow: a", "in deploy/driver.py")
+        self.add_row("a row that says shadow mode in its text", "in deploy/driver.py")
+        skipped_id = self.add_row("Budget: b", "in umwayi/goalloop.py").id
         self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(3), lane="plan"), 0, self.err)
         new = [g for g in gs.list_goals(self.root) if g != goal]
         self.assertEqual(len(new), 2)
         texts = [gs.read_goal(self.root, g)["text"] for g in new]
         self.assertTrue(all(skipped_id not in t for t in texts), texts)
-        self.assertTrue(any("no open queue task row of module deploy is left to plan" in line for line in self.out),
+        self.assertTrue(any("no open queue task row of module Shadow mode is left to plan" in line
+                            and 'title starts with "Shadow:"' in line for line in self.out),
                         self.out)
 
     def test_without_a_module_line_the_oldest_rows_are_planned(self):

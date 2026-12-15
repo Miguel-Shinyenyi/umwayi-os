@@ -298,27 +298,44 @@ def _row_goals(ctx) -> dict:
 def _main_module(root) -> str | None:
     """Muse try 6, step 3 (Q-0554): the module the root's main goal names, if it names one.
 
-    A `Module: <name>` line in `main-goal.md` scopes planning to rows of that module (the plan lane plans only their
-    rows). The name is one token (letters, digits and `_` `.` `-` `/`, for example `deploy`); a missing or unreadable
-    file, or no such line, means no module, so every row may be planned."""
+    The first line that is not empty under the heading `## Current module` in `main-goal.md` (the heading matched
+    without regard to case, the text up to the next heading) scopes planning to rows of that module (the plan lane
+    plans only their rows). The name may be several words (for example `Shadow mode`). A missing or unreadable file,
+    a missing heading, or an empty part means no module, so every row may be planned."""
     try:
         text = Path(root, "main-goal.md").read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return None
-    for line in text.splitlines():
-        m = re.match(r"\s*[Mm]odule\s*:\s*(.+?)\s*$", line)
-        if not m:
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if re.match(r"\s*#{1,6}\s*current\s+module\s*$", line, re.IGNORECASE) is None:
             continue
-        name = m.group(1).strip("`\"'").rstrip("/").strip()
-        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.\-/]*", name):
-            return name
+        for later in lines[i + 1:]:
+            if re.match(r"\s*#{1,6}(\s|$)", later):
+                return None
+            name = later.strip().strip("`\"'")
+            if name:
+                return name
+        return None
     return None
 
 
+def _module_mark(module) -> str:
+    """Muse try 6, step 3 (Q-0554): how a row title marks the module: the first word of the module name and a colon
+    (for example `Shadow:` for `Shadow mode`)."""
+    return f"{module.split()[0]}:"
+
+
 def _row_of_module(row, module) -> bool:
-    """Muse try 6, step 3 (Q-0554): True when the queue row is of the module: the module name is named in its title
-    or recommendation. A plain case-insensitive match: a row that only hints at the module still counts."""
-    return module.lower() in f"{row.title}\n{row.recommendation}".lower()
+    """Muse try 6, step 3 (Q-0554): True when the queue row is of the module: its title starts with the first word
+    of the module name and a colon, without regard to case (`Shadow: ...` for `Shadow mode`), or its title or
+    recommendation holds the whole module name, without regard to case. Nothing else matches."""
+    lowered = module.lower()
+    title = (row.title or "")
+    rec = (row.recommendation or "")
+    if title.lower().startswith(_module_mark(module).lower()):
+        return True
+    return lowered in title.lower() or lowered in rec.lower()
 
 
 def _next_row(ctx):
@@ -374,12 +391,14 @@ def _next_row(ctx):
         if asks:
             ctx.say(f"{asks} older queue row(s) ask you to decide about a gap and were passed over: nothing is planned from them.")
         if off_module:
-            ctx.say(f"{off_module} open queue row(s) are not of module {module}: nothing is planned from them.")
+            ctx.say(f"{off_module} open queue row(s) are not of module {module}: nothing is planned from them. "
+                    f"A row is marked for the module when its title starts with \"{_module_mark(module)}\".")
         return row
     if asks:
         ctx.say(f"{asks} open queue row(s) ask you to decide about a gap: nothing is planned from them.")
     if off_module:
-        ctx.say(f"{off_module} open queue row(s) are not of module {module}: nothing is planned from them.")
+        ctx.say(f"{off_module} open queue row(s) are not of module {module}: nothing is planned from them. "
+                f"A row is marked for the module when its title starts with \"{_module_mark(module)}\".")
     return None
 
 

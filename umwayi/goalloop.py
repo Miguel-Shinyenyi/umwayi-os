@@ -1549,7 +1549,8 @@ def _fill_ready(ctx, goal, st, prior):
         if outcome == "made":
             continue
         if outcome == "nothing" and module is not None:
-            st.note(ctx, f"Loop: no open queue task row of module {module} is left to plan.")
+            st.note(ctx, f"Loop: no open queue task row of module {module} is left to plan. "
+                         f"A row is marked for the module when its title starts with \"{gl._module_mark(module)}\".")
         return
 
 
