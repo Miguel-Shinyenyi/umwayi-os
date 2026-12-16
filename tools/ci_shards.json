@@ -620,6 +620,10 @@
    "seconds": 19.5,
    "shard": 2
   },
+  "tests/goal/test_plan_unrunnable_check.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/goal/test_planning_prompt_limits.py": {
    "seconds": 19.5,
    "shard": 6
