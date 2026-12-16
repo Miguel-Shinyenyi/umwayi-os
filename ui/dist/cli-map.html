@@ -84,7 +84,9 @@
           <li data-path="tree vet"><span class="row"><span class="name">vet</span><span class="what">vet every draft or back leaf against the code map of the root, one line per leaf (changes nothing)</span></span></li>
           <li data-path="tree keep"><span class="row"><span class="name">keep</span><span class="what">print the keep, add and frozen counts and the prompt lines of one leaf (changes nothing)</span></span></li>
           <li data-path="tree order"><span class="row"><span class="name">order</span><span class="what">order the draft, vetted and back leaves by claims and depends lines: waves, pairs and blocked leaves (changes nothing)</span></span></li>
-          <li data-path="tree grow"><span class="row"><span class="name">grow</span><span class="what">run one grow pass from the main goal to a vetted tree (integration A; --dry-run asks nobody and writes nothing)</span></span></li>
+          <li data-path="tree grow"><span class="row"><span class="name">grow</span><span class="what">run one grow pass from the main goal to a vetted tree (integration B; --dry-run asks nobody and writes nothing)</span></span></li>
+          <li data-path="tree draw"><span class="row"><span class="name">draw</span><span class="what">queue the vetted leaves of the current module, in forecast order, with the node tail (integration B)</span></span></li>
+          <li data-path="tree sync"><span class="row"><span class="name">sync</span><span class="what">send the recorded goals and tasks back to the tree (integration B)</span></span></li>
         </ul>
       </details></li>
       <li data-path="autonomy"><details><summary class="row"><span class="name">autonomy</span><span class="what">graded autonomy (layer 13): the owner's record, the score per class and autonomy.yaml</span></summary>
@@ -253,7 +255,7 @@
     </ul>
   </nav>
   <footer>
-    <p>32 groups and 105 commands.</p>
+    <p>32 groups and 107 commands.</p>
     <p>Made from the command line when the page was built. To refresh it, run <code>python ui/tools/cli_map.py</code> and then <code>node build.mjs</code> in <code>ui</code>.</p>
   </footer>
 </main>

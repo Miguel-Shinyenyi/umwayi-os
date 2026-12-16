@@ -399,8 +399,28 @@
             "tree",
             "grow"
           ],
-          "help": "run one grow pass from the main goal to a vetted tree (integration A; --dry-run asks nobody and writes nothing)",
-          "line": "run one grow pass from the main goal to a vetted tree (integration A; --dry-run asks nobody and writes nothing)",
+          "help": "run one grow pass from the main goal to a vetted tree (integration B; --dry-run asks nobody and writes nothing)",
+          "line": "run one grow pass from the main goal to a vetted tree (integration B; --dry-run asks nobody and writes nothing)",
+          "children": []
+        },
+        {
+          "name": "draw",
+          "path": [
+            "tree",
+            "draw"
+          ],
+          "help": "queue the vetted leaves of the current module, in forecast order, with the node tail (integration B)",
+          "line": "queue the vetted leaves of the current module, in forecast order, with the node tail (integration B)",
+          "children": []
+        },
+        {
+          "name": "sync",
+          "path": [
+            "tree",
+            "sync"
+          ],
+          "help": "send the recorded goals and tasks back to the tree (integration B)",
+          "line": "send the recorded goals and tasks back to the tree (integration B)",
           "children": []
         }
       ]

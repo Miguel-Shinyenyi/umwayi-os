@@ -337,8 +337,16 @@ def build_parser() -> argparse.ArgumentParser:
     tkp.add_argument("node_id", help="the leaf id, for example 1.1")
     tkp.add_argument("--always", action="append", default=[], help="a test file that runs on every change (repeat)")
     trsub.add_parser("order", help="order the draft, vetted and back leaves by claims and depends lines: waves, pairs and blocked leaves (changes nothing)")
-    tgr = trsub.add_parser("grow", help="run one grow pass from the main goal to a vetted tree (integration A; --dry-run asks nobody and writes nothing)")
+    tgr = trsub.add_parser("grow", help="run one grow pass from the main goal to a vetted tree (integration B; --dry-run asks nobody and writes nothing)")
     tgr.add_argument("--dry-run", action="store_true", help="ask nobody, write nothing, print what the pass would ask")
+    tgr.add_argument("--guide", help="the guide: an agent name from agents.yaml")
+    tgr.add_argument("--judges", help="the two judges: two agent names from agents.yaml, as A,B")
+    tgr.add_argument("--max-asks", type=_whole, default=32, help="the bound on asks of one pass (default 32)")
+    tdr = trsub.add_parser("draw", help="queue the vetted leaves of the current module, in forecast order, with the node tail (integration B)")
+    tdr.add_argument("--max", type=_whole, default=5, help="at most this many rows at a time (default 5)")
+    tdr.add_argument("--dry-run", action="store_true", help="write nothing, print what would queue")
+    tsy = trsub.add_parser("sync", help="send the recorded goals and tasks back to the tree (integration B)")
+    tsy.add_argument("--dry-run", action="store_true", help="write nothing, print what would change")
 
     au = sub.add_parser("autonomy", help="graded autonomy (layer 13): the owner's record, the score per class and "
                                          "autonomy.yaml; off by default")
@@ -916,6 +924,10 @@ def _cmd_tree(args, out) -> int:
             return _cmd_tree_status(args, out)
         if getattr(args, "tree_command", None) == "grow":
             return _cmd_tree_grow(args, out)
+        if getattr(args, "tree_command", None) == "draw":
+            return _cmd_tree_draw(args, out)
+        if getattr(args, "tree_command", None) == "sync":
+            return _cmd_tree_sync(args, out)
         record = _goaltree.read(Path(args.root))
         if record is None:
             out.write("No tree yet.\n")
@@ -1092,24 +1104,81 @@ def _cmd_tree_status(args, out) -> int:
         return EXIT_CRASH
 
 
+def _tree_agent_run(root, agent, prompt) -> str:
+    """One helper run through `umwayi agent run`, the same helper path
+    the main goal talk reaches through shadow._agent_run: the same
+    argument list, the same read only prompt, and the same kill switch
+    and budget checks inside the agent run. Local here so the core
+    never reaches deploy/."""
+    import subprocess as _subprocess
+    import time as _time
+    from umwayi import muse as _muse
+    tool = str(Path(__file__).resolve().parents[1])
+    argv = [sys.executable, "-m", "umwayi", "--root", str(root),
+            "agent", "run", agent, "-"]
+    proc = _subprocess.run(argv, input=prompt, text=True,
+                           capture_output=True, cwd=tool, timeout=1800,
+                           check=False,
+                           env={**os.environ, "PYTHONPATH": tool})
+    if proc.returncode != 0:
+        if _muse.no_credits(proc.stdout):
+            _muse.mark_no_credits(str(root), _time.strftime("%Y-%m-%d",
+                                                            _time.gmtime()))
+        return ""
+    answer = _muse.final_text(proc.stdout)
+    return proc.stdout if answer is None else answer
+
+
 def _cmd_tree_grow(args, out) -> int:
-    """Muse try 7, integration A: `umwayi tree grow [--dry-run]`.
+    """Muse try 7, integration B: `umwayi tree grow --guide NAME --judges A,B [--max-asks N] [--dry-run]`.
 
     With --dry-run, prints what one pass would ask. Asks nobody and
-    writes nothing. Without it, refuses: the real pass asks a guide
-    and two judges, and that wiring is not shipped here (see the
-    message and the step report)."""
+    writes nothing. Without the guide and judges flags, refuses as
+    before. With them, runs the real grow pass: guide roles go to the
+    guide and judge roles go to the two judges in turn, through the
+    same helper path the main goal talk uses. The kill switch and the
+    existing budget checks of that path apply."""
     from umwayi import goalgrow as _goalgrow
+    from umwayi import treegrow as _treegrow
     try:
         if getattr(args, "dry_run", False):
             out.write("\n".join(_goalgrow.dry_run(Path(args.root))) + "\n")
             return 0
-        sys.stderr.write(
-            "umwayi: tree grow: the real pass is not wired: it would ask a guide "
-            "(roles there, gaps, proven, split) and two judges (role judge) through "
-            "the helper path the main goal talk uses, run or shadow._agent_run, "
-            "with the judges seated by the panel rules; only --dry-run is shipped. "
-            "Nothing was asked and nothing was changed.\n")
+        guide = getattr(args, "guide", None)
+        judges_arg = getattr(args, "judges", None)
+        max_asks = getattr(args, "max_asks", 32)
+        if not guide or not judges_arg:
+            sys.stderr.write(_treegrow.MISSING + "\n")
+            return 2
+        judges = _treegrow.parse_judges(judges_arg)
+        if not _treegrow.distinct(guide, judges):
+            sys.stderr.write(_treegrow.REFUSAL + "\n")
+            return 2
+        if not isinstance(max_asks, int) or isinstance(max_asks, bool) or max_asks < 1:
+            sys.stderr.write(_treegrow.REFUSAL + "\n")
+            return 2
+        try:
+            found_agents = agents.load(Path(args.root))
+            agents.find(found_agents, guide)
+            for name in judges:
+                agents.find(found_agents, name)
+        except (UsageError, ConfigError) as e:
+            sys.stderr.write(f"umwayi: error: {e}\n")
+            return EXIT_USAGE
+        root = str(Path(args.root))
+
+        def _run(agent, prompt):
+            return _tree_agent_run(root, agent, prompt)
+
+        found = _treegrow.run_pass(Path(args.root), guide, judges,
+                                   max_asks=max_asks, run=_run,
+                                   now=_today())
+        out.write(found.get("line", "") + "\n")
+        if found.get("stopped") not in ("", "same"):
+            return 2
+        return 0
+    except ValueError as e:
+        sys.stderr.write(f"{e}\n")
         return 2
     except (UsageError, ConfigError) as e:
         sys.stderr.write(f"umwayi: error: {e}\n")
@@ -1117,6 +1186,80 @@ def _cmd_tree_grow(args, out) -> int:
     except (Exception, KeyboardInterrupt) as e:
         try:
             sys.stderr.write("umwayi: tree grow: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_tree_draw(args, out) -> int:
+    """Muse try 7, integration B: `umwayi tree draw [--max N] [--dry-run]`.
+
+    Vetted leaves of the current module, in forecast order, become task
+    rows in the queue with the [node ID] tail, if not open; their nodes
+    go to queued. A dry run writes nothing."""
+    from umwayi import treedraw as _treedraw
+    try:
+        limit = getattr(args, "max", 5)
+        if getattr(args, "dry_run", False):
+            out.write("\n".join(_treedraw.dry_lines(Path(args.root), limit)) + "\n")
+            return 0
+        found = _treedraw.run(Path(args.root), limit=limit,
+                              dry_run=False, now=_today())
+        if found.get("module") is None:
+            out.write("No tree yet.\n")
+            return 0
+        added = found.get("added", [])
+        rows = found.get("rows", [])
+        out.write("tree draw: %d row(s) added (%s); %d vetted leave(s) drawn.\n"
+                  % (len(added), ", ".join(added) or "none", len(rows)))
+        return 0
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: tree draw: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_tree_sync(args, out) -> int:
+    """Muse try 7, integration B: `umwayi tree sync [--dry-run]`.
+
+    Reads the root recorded goals and tasks, maps each to its node
+    through the [node ID] tail of the queue row it was planned from,
+    calls goalback.apply_event and saves the tree. Idempotent. Says
+    are_we_there when the last leaf is done."""
+    from umwayi import treesync as _treesync
+    try:
+        if getattr(args, "dry_run", False):
+            found = _treesync.run(Path(args.root), dry_run=True)
+            if not found.get("words") and not found.get("unmapped"):
+                out.write("tree sync: no tree yet or nothing recorded.\n")
+                return 0
+            for line in found.get("words", []):
+                out.write("tree sync: would apply %s.\n" % line)
+            for item in found.get("unmapped", []):
+                out.write("tree sync: no link for goal %s.\n" % item.get("goal"))
+            out.write("tree sync: dry run: nothing was written.\n")
+            return 0
+        found = _treesync.run(Path(args.root), dry_run=False)
+        for line in found.get("words", []):
+            out.write("tree sync: %s.\n" % line)
+        if found.get("next") == "are_we_there":
+            out.write("tree sync: are_we_there.\n")
+        else:
+            out.write("tree sync: %s.\n" % found.get("next", "more"))
+        return 0
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: tree sync: stopped by an unexpected error "
                              f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
         except Exception:
             pass
