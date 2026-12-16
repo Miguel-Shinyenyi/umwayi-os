@@ -1,6 +1,6 @@
 section: Helper tools and the repository
 title: Options of the helper tools and of GitHub that umwayi-os does not use yet
-number: 490
+number: 493
 
 Read on 2026-12-16 from `muse exec --help`, `claude --help`, `gh pr merge --help`, the repository settings, `umwayi/muse.py`, `umwayi/agents.py`, `.github/workflows/ci.yml` and `deploy/`. Each line is an option that exists and is not used. None is a defect; each is a gap for goal creation.
 
