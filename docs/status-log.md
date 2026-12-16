@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-16 | 465 | check log tests for rule matched lines and the supervisor count pattern | python3 -m unittest tests.test_check_log |
 | 2026-12-16 | 464 | Muse Code try 7 end to end follow-up: three faults the dry run on the real root found | python3 -m unittest tests.test_muse_try_07_module tests.test_muse_try_07_draw tests.test_muse_try_07_start tests.test_muse_try_07_connect |
 | 2026-12-16 | 463 | a pull request closed without a merge is recorded once, also when the state change fails and is retried | python3 -B -m unittest tests.goal.test_closed_pr_once, 1 test, OK |
 | 2026-12-16 | 462 | 10.52 try 07 step 22 docs half: builder lessons from projects as fixed queue rows, at most five new rows per call with if-not-open dedupe | docs checks only |
