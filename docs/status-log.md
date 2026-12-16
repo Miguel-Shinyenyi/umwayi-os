@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-17 | see the pull request | Muse try 7 options, a known-limits part listing the options of the helper tools and of GitHub that umwayi-os does not use yet | python3 -m unittest tests.test_limits_numbers tests.test_limit_number_clash tests.test_generated_files tests.test_docs |
 | 2026-12-16 | 475 | Wire the loop to run the goal creation steps and the retries itself (muse try 7, items Auto-6 to Auto-8) | python3 -m unittest tests.test_muse_try_07_wire |
 | 2026-12-16 | 475 | Muse try 7 vet fix: a leaf passes with one runnable check, prompts ask for a command, refused leaves are named, owner files stay out, empty agents stop the pass | python3 -m unittest tests.test_muse_try_07_vet tests.test_muse_try_07_gaps tests.test_muse_try_07_proven tests.test_muse_try_07_grow tests.test_muse_try_07_growfix |
 | 2026-12-16 | 474 | every line the driver prints through its default output starts with the UTC date and time, once | python3 -B -m unittest tests.test_deploy_driver, 117 tests, OK |
@@ -51,6 +52,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-16 | 456 | The plan check refuses an acceptance check that only the task's own live run could answer, and the guide is told so | tests.goal.test_plan_unrunnable_check, 7 tests pass |
 | 2026-12-16 | 455 | Restartable build exits no longer end the plan lane early | python3 -m unittest tests.goal.test_loop_lanes_q0630 |
 | 2026-12-16 | 453 | keep reason word and seed in plan vote rows and print them in reports | python3 -m unittest tests.test_panel_approves and tests.test_shadow_report tests.test_panel_votes |
+| 2026-12-16 | see the pull request | Muse try 7 vetstrict, a check is runnable only when it parses as a command | python3 -m unittest tests.test_muse_try_07_vetstrict tests.test_muse_try_07_vet tests.test_muse_try_07_proven tests.test_muse_try_07_gaps |
 | 2026-12-15 | 462 | Muse Code try 7, step 10: one vote per node by two judges, with the judges rule and the vote record | python3 -m unittest tests.test_muse_try_07_vote |
 | 2026-12-15 | 462 | Muse Code try 7, step 19: the tree status view, leaf counts and the status line | python3 -m unittest tests.test_muse_try_07_view |
 | 2026-12-15 | 462 | Muse Code try 7, step 11: the deterministic vet of a leaf, with one line per leaf on the tree command | python3 -m unittest tests.test_muse_try_07_vet |

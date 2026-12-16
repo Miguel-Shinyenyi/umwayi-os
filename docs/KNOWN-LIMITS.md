@@ -4050,3 +4050,36 @@ The grow pass after the try 7 fixes (2026-12-16) still leaves work to later pass
 The vet fix pass (2026-12-16) keeps product goals whose checks hold a runnable command, tells both prompts to ask for one, names refused leaves in the stage lines, keeps owner control files out of the tree, stops on repeated empty answers and lets a voteless pass run again. It still leaves work to the guide and to later passes. The vet never runs a check: a first word on PATH or a file of the map passes, and a command that fails from the project root still passes. A leaf with sentences only is refused, never repaired; the next pass needs the guide to follow the prompt and give a command. The owner filter covers the protected list only: main-goal.md and other owner-adjacent files still reach the vet when the map holds them. The empty stop counts per role, so agents that take turns answering empty never trip it. The stage lines name at most 8 refused leaves by title only, with the first table word. A pass with votes but no keeps still records its asked key; only a pass with no vote at all runs again the same day.
 
 The excerpt step (2026-12-16, Out-9) appends the first lines of the asked source files to the there, gaps, proven and judge vote prompts, so the helpers read code instead of file names only: at most 40 lines and 2,000 characters per file, 8 files per area, 12,000 characters per ask, test-linked files first. Binary, oversized, secret-marker, owner-list, control and state files are never excerpted, and each excerpt is wrapped in the same nonce-marked data block as the slice. The project key `excerpts` in umwayi.json turns it off (prompts then read byte for byte as before), and a Muse agent on a root the owner did not mark public gets the map only, with an `excerpts off for <agent>: the root is not public` line on the pass. Slices shrink by the excerpt bytes, so prompts stay under the 51,200 byte slice bound.
+
+### 491. What the stricter vet rule still does not cover
+
+The stricter vet rule (2026-12-16) counts a check as runnable only when its first word is a program on PATH or a file of the map, the line splits with shlex, and it does not read as prose. It reads as prose when every later word is plain (letters and apostrophes only) and there are at least 2 later words. A line that equals or starts with the project test command or a tools entry still passes, as does a language runner with a second word outside a small stop list. A leaf with only prose checks is refused with the count; when a prose check starts with a program name the detail adds reads as a sentence.
+
+The backtick split (2026-12-16) runs before the vet in the gaps and proven parsers. When a check line starts with a backtick span, the text inside is stored as the command and the rest as a sentence, both without backticks. The stricter prose rule then applies to the command, so a backticked prose span stays refused.
+
+- The vet never runs a check. A command that fails from the project root still passes, and a first word on PATH passes even when the rest of the line names files that do not exist.
+- One plain word after the program still passes. Echo hello and make test read as commands; echo it works and make sure the page loads read as sentences. A two word sentence with a runner and a plain second word outside the stop list also passes.
+- The stop list is small and fixed. That, the, a, an, it, sure, all, each, every, this, if, whether and to mark prose after a runner; any other second word marks a command. A sentence that starts with a runner and a word outside the list still passes.
+- The test command and tools come from the caller. The tree vet command reads the default command only; a project with its own command needs the caller to pass it, or a prose-like custom command is refused.
+- Quotes inside words are read as quoting. A word that starts or ends with a single quote never counts as plain, so a quoted argument always reads as a command part. An apostrophe inside a word still counts as plain, but the line then fails the shlex split and is refused anyway.
+- Only a leading span splits. A line with no leading backtick is unchanged. An unmatched backtick, an empty span, a span with a newline, or more than 300 characters stays as is and is refused.
+- The gaps answer joins checks with a semicolon, so a backticked command holding a semicolon still splits at that mark. The grep example passes through proven and the vet only.
+- A check longer than 300 characters cannot land in the tree, so a 400 character span is refused by the length cap in gaps and by empty checks in proven, not by the vet alone.
+
+## Helper tools and the repository
+
+### 490. Options of the helper tools and of GitHub that umwayi-os does not use yet
+
+Read on 2026-12-16 from `muse exec --help`, `claude --help`, `gh pr merge --help`, the repository settings, `umwayi/muse.py`, `umwayi/agents.py`, `.github/workflows/ci.yml` and `deploy/`. Each line is an option that exists and is not used. None is a defect; each is a gap for goal creation.
+
+- Structured replies: Muse has `--output-schema` and Claude Code has `--json-schema`. umwayi asks for pipe text and parses it, so a reply with backticks, an empty reply or an unreadable line is a fault the parser must catch.
+- Model fallback and effort: only an OpenCode agent can name further models used in turn. Claude Code has `--fallback-model`. The Muse launcher refuses a model and an effort option; the plan already has a model and an effort column per task.
+- Long runs: Muse has context compaction settings, `--max-tool-output-bytes` and `--session-id`; Claude Code has `--session-id`. A fix try starts a new session instead of continuing the builder's.
+- Cost cap: Claude Code has `--max-budget-usd`. umwayi counts UU after a run. Muse has no such flag.
+- Rules as system text: Claude Code has `--append-system-prompt`. The guidance lines travel in the prompt.
+- Images and a second folder: Muse `--image`, Claude Code `--add-dir`.
+- Tool permissions: Claude Code `--allowedTools` and `--disallowedTools`, Muse `--permission-profile`. umwayi sets its own permission mode, settings file and hook.
+- Merging: the repository does not allow auto merge and does not delete a branch after a merge. umwayi merges with `gh pr merge --merge --match-head-commit`, no `--delete-branch`. On 2026-12-16 the remote held 479 branches, 463 of them merged into main, and the clone held 124 worktrees. The ruleset on main requires the `result` check and forbids deletion and force pushes; it has no merge queue rule, so the one-pull-request-at-a-time rule is the only queue.
+- CI: the workflow has no `merge_group` trigger, so a GitHub merge queue could not run the checks. A merge queue may need an organization repository; not checked.
+- Modal: the app uses an image, a volume, a secret and a schedule. It sets no retries and no warm container. Not checked whether either would help.
+- Not read: OpenCode beyond its ACP launch, `git` features beyond worktree, diff, log, merge, push, fetch, apply and notes, and umwayi's own optional keys in units.yaml, rules.yaml and guidance.yaml.
