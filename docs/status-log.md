@@ -22,6 +22,15 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-16 | 462 | 10.52 try 07 step 22 docs half: builder lessons from projects as fixed queue rows, at most five new rows per call with if-not-open dedupe | docs checks only |
+| 2026-12-16 | 462 | Muse Code try 7, step 0.2 docs half: planted project pull requests in their own name, this repository text byte for byte | python3 -m unittest tests.test_muse_try_07_anyproject |
+| 2026-12-16 | 462 | Muse Code try 7, step 20: one command starts a project from nothing, in five resumable parts after an agree | python3 -m unittest tests.test_muse_try_07_start |
+| 2026-12-16 | 462 | Muse Code try 7, integration A: one grow pass from a main goal to a vetted tree | python3 -m unittest tests.test_muse_try_07_grow |
+| 2026-12-16 | 462 | Muse Code try 7, step 17: drawing the queue from the vetted leaves | python3 -m unittest tests.test_muse_try_07_draw |
+| 2026-12-16 | 462 | Muse Code try 7, integration B: goal creation works from the command line, for real | python3 -m unittest tests.test_muse_try_07_connect |
+| 2026-12-16 | 462 | Muse Code try 7, integration C: commands for starting a project and for its lessons | python3 -m unittest tests.test_muse_try_07_commands |
+| 2026-12-16 | 462 | Muse Code try 7, step 21: a project that starts from an event set of rules | python3 -m unittest tests.test_muse_try_07_brief |
+| 2026-12-16 | 462 | Muse Code try 7, step 18: what a merge, a refusal, or a conflict sends back to the tree | python3 -m unittest tests.test_muse_try_07_back |
 | 2026-12-16 | 460 | The helper ask and the agent start and login asks keep the owner's No, add no row and name the row that holds it | tests.test_kept_no_asks (5 tests, pass), tests.test_helpers (68 tests, pass) |
 | 2026-12-16 | 459 | Try 6 fix 4: tasks and pull requests that were not fully hands off | `tests/test_muse_try_06.py` (the 35 new tests of Q-0646, Q-0592, Q-0645, Q-0629, Q-0627 and Q-0628) |
 | 2026-12-16 | 458 | an ask the owner answered No is not asked again until its revisit date comes or the decision is reopened | python3 -B -m unittest tests.test_kept_no, 12 tests pass |
@@ -29,6 +38,23 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-16 | 456 | The plan check refuses an acceptance check that only the task's own live run could answer, and the guide is told so | tests.goal.test_plan_unrunnable_check, 7 tests pass |
 | 2026-12-16 | 455 | Restartable build exits no longer end the plan lane early | python3 -m unittest tests.goal.test_loop_lanes_q0630 |
 | 2026-12-16 | 453 | keep reason word and seed in plan vote rows and print them in reports | python3 -m unittest tests.test_panel_approves and tests.test_shadow_report tests.test_panel_votes |
+| 2026-12-15 | 462 | Muse Code try 7, step 10: one vote per node by two judges, with the judges rule and the vote record | python3 -m unittest tests.test_muse_try_07_vote |
+| 2026-12-15 | 462 | Muse Code try 7, step 19: the tree status view, leaf counts and the status line | python3 -m unittest tests.test_muse_try_07_view |
+| 2026-12-15 | 462 | Muse Code try 7, step 11: the deterministic vet of a leaf, with one line per leaf on the tree command | python3 -m unittest tests.test_muse_try_07_vet |
+| 2026-12-15 | 462 | Muse Code try 7, step 3: the tree of goals of the current module, read and checked by code with no helper | python3 -m unittest tests.test_muse_try_07_tree |
+| 2026-12-15 | 462 | Muse Code try 7, step 5: the are-we-there check of the main goal, with proof in the project | python3 -m unittest tests.test_muse_try_07_there |
+| 2026-12-15 | 462 | Muse Code try 7, step 14: the terminal talk that turns an idea into a vetted tree | python3 -m unittest tests.test_muse_try_07_talk |
+| 2026-12-15 | 462 | Muse Code try 7, step 9: split a goal node that is too large for one pull request, with children of one area each | python3 -m unittest tests.test_muse_try_07_split |
+| 2026-12-15 | 462 | Muse Code try 7, step 2: the judge for a goal reads only the slice of the code map its goal is about, cut to a share of the plan context cap | python3 -m unittest tests.test_muse_try_07_slice |
+| 2026-12-15 | 462 | Muse Code try 7, step 7: the proven system register, one row per area of the code map | python3 -m unittest tests.test_muse_try_07_proven |
+| 2026-12-15 | 462 | Muse Code try 7, step 13: the conflict forecast and the order of the leaves, with `umwayi tree order` | python3 -m unittest tests.test_muse_try_07_order |
+| 2026-12-15 | 462 | Muse Code try 7, step 4: the current module of the main goal, read by code with no helper | python3 -m unittest tests.test_muse_try_07_module |
+| 2026-12-15 | 462 | Muse try 7, step 12: what a leaf that changes code keeps holding. `umwayi/goalintegrity.py` builds one record per leaf (keep, add, frozen, more, freed, new, partial), the prompt lines within a fixed byte cap and the scope check helper, with the fixed words notleaf, why and always. `umwayi tree keep ID [--always PATH]` builds the map with no cap, prints the counts and the prompt lines and reads only. `codemap.build` takes max_tests (12 by default); max_tests=None holds the full list. Pure code, standard library and umwayi only. | 30 on Python 3.13 (new file tests/test_muse_try_07_integrity.py) |
+| 2026-12-15 | 462 | Muse Code try 7, step 6: goals that close the lines not met, with clear yes or no and the open question | python3 -m unittest tests.test_muse_try_07_gaps |
+| 2026-12-15 | 462 | Muse Code try 7, step 8: per-area evidence of what is not flawless, keyed so the same ask is never asked twice | python3 -m unittest tests.test_muse_try_07_evidence |
+| 2026-12-15 | 462 | Muse Code try 7, step 16: a later talk on a tree that exists changes only the nodes it names | python3 -m unittest tests.test_muse_try_07_edit |
+| 2026-12-15 | 462 | Muse Code try 7, step 15: the dated part added to main-goal.md on agree | python3 -m unittest tests.test_muse_try_07_agree |
+| 2026-12-15 | 462 | Muse Code try 7, step 1: the code map that leads the planning of a goal, built with fixed code and no helper | python3 -m unittest tests.test_muse_try_07 |
 | 2026-12-15 | 455 | Restartable build exit keeps the plan lane scheduled | python3 -m unittest tests.goal.test_loop_lanes_q0630 |
 | 2026-12-15 | 452 | A failed Muse panel run that names the credits keeps the first such message, bounded and without the prompt, in the state folder | python3 -B -m unittest tests.test_muse_route (38 tests, all pass) |
 | 2026-12-15 | 451 | Try 6 fix 3: a refused plan passes the guide turn, a failing guide stops the plan lane, a builder refusal records the run | python3 -m unittest tests.test_muse_try_06.Q0654GuideTurnTests tests.test_muse_try_06.Q0654LoopTurnTests tests.test_muse_try_06.Q0656PlanGiveUpTests tests.test_muse_try_06.Q0655RefusedRunTests |

@@ -935,7 +935,8 @@ class Step11MaingoalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             root = Path(t) / "root"
             root.mkdir()
-            (root / maingoal.FILE).write_text(mg_t.GOAL, encoding="utf-8")
+            goal = mg_t.GOAL.replace("## Context\n\nNotes.\n", "## Context\n\nNotes.\n\n## Current module\n\nSite\n\n## Site\n\nThe site work.\n")
+            (root / maingoal.FILE).write_text(goal, encoding="utf-8")
             logbook.append(root, logbook.Entry("2026-12-15", "test", "planted", "planted", "nothing"))
             run = mg_t.guide({"there": True, "left": []})
             self.assertTrue(maingoal.ask(root, "g", "2026-12-14", run=run, out=lambda s: None).there)
