@@ -3621,3 +3621,14 @@ Not covered: a merge fix try whose code resolution leaves a generated file the r
 
 - A work folder left behind by the older code for a failed read carries no `read-failed` marker, so the driver treats it as final and never tries it again.
 - Only fresh failed reads, marked from this change on, get the one more try.
+
+## Deploy driver lanes
+
+### 452. A restartable build exit at the hourly restart cap still ends the plan lane
+
+The fix keeps the plan lane scheduled only when the build loop is actually
+restarted. A build loop that exits with the restart line while the hourly
+restart cap is already reached is not started again on that pass, so every
+build loop counts as ended and the plan lane is still asked to end. In that
+situation the slice then runs down with planning stopped until the cap window
+moves on or the next slice starts.
