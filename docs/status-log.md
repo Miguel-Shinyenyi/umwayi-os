@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-16 | 457 | Derive starred test list from scan in test_ci_map | python3 -m unittest tests.test_ci_map |
 | 2026-12-16 | 456 | The plan check refuses an acceptance check that only the task's own live run could answer, and the guide is told so | tests.goal.test_plan_unrunnable_check, 7 tests pass |
 | 2026-12-16 | 455 | Restartable build exits no longer end the plan lane early | python3 -m unittest tests.goal.test_loop_lanes_q0630 |
 | 2026-12-16 | 453 | keep reason word and seed in plan vote rows and print them in reports | python3 -m unittest tests.test_panel_approves and tests.test_shadow_report tests.test_panel_votes |
