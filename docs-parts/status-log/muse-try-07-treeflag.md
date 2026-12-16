@@ -1,5 +1,5 @@
 date: 2026-12-16
-pr: none
+pr: 467
 what: Muse Code try 7, treeflag: the --tree flag starts the goal tree talk from the command line
 tests: python3 -m unittest tests.test_muse_try_07_treeflag
 
