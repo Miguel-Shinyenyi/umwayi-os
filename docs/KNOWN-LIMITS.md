@@ -3197,6 +3197,34 @@ What the repair does not cover
 - The requests count needs the settled entry of the guide's run in the logbook. A run that never settled records the exit code only, with no `max_turns` word.
 - `tests/test_muse_try_06.py` proves each repair (`Q0654GuideTurnTests`, `Q0654LoopTurnTests`, `Q0656PlanGiveUpTests`, `Q0655RefusedRunTests`). One older test changed because it pinned the replaced refusal line (`tests/goal/test_plan_refused_ask.py` now expects the exit code and the requests).
 
+### 455. what the closed pull request, the merged failure, the behind-main hold, the answer wait, the stale shard and the timed tests do not cover
+
+Repair of the loop (Q-0646, 2026-12-16): a pull request closed without a merge left its task in `in review` for ever (pull requests 444, 448, 454), while the loop kept saying `Main merge waits: pull request #448 of a task in review is not open`. The loop reads the state of the pull request through `goalpr.pr_state`, the same read family the main merge step uses. When GitHub says CLOSED, the task records a `pr_closed` event with the number only and moves out of `in review` to `needs owner` (reason `pr_closed`, under the fix try mark, which is the table's way from `in review` to `needs owner`), with one line naming the number, the goal, the task and the reason. The stale line stops. A MERGED pull request, an unreadable answer and a lock held at that moment still wait as before: the merge is the sync step's record, and the next pass looks again.
+
+Repair of the record (Q-0592, 2026-12-16): a failed task whose own pull request was merged was not recorded as merged. Step 4 of try 6 listed failed tasks beside the waiting ones, so the merge step looks at their green heads; the record itself still refused every state but `in review` and `needs owner`. With the merge commit on the local main, `goal merged --commit` now records a failed task as merged (declared) too, with the number only, as the driver's `record_merged` runs it. Anything else still refuses as before.
+
+Repair of step 4 (Q-0645, Q-0447, 2026-12-16): after both judges rejected a green pull request the loop started no fix and did not merge main into the branch, so the open pull request sat and held the one slot; the same held for a red pull request behind main. When a pull request is mergeable but behind main and held (its CI is red, or both judges rejected it with fix tries left), the main merge step takes it like a conflicting one: main is merged into the task branch once, through the step that already merges a conflicting pull request, before the next fix try. No new git words: the behind read is the one `goal publish` already uses, and the merge below is the existing conflicting path with its once-per-pair records and its daily cap. A branch that holds main, a green pull request with no reject, an unreadable answer and a reached fix cap still take the old path.
+
+Repair of the owner command (Q-0629, 2026-12-16): `goal answer` was refused at once while the loop held the goal lock. It now waits a bounded time (30 seconds, polled every half second) for the lock and then refuses with one fixed line: `Goal answer waited 30 seconds for the goal lock. Nothing changed.` It stays an owner command: the terminal check runs before the wait, so non-terminal use is refused at once with no waiting.
+
+Shards (Q-0627, 2026-12-16): after a rerun of only the failed CI job, the `result` check still read the old report of that shard. The reports are collected in the tooling, not in the workflow file: the `result` job downloads every `report-<python>-<shard>` artifact of the run into one folder (`merge-multiple: true`) and `tools/ci_shards.py` reads every report keyed by (python, shard), failing on a missing or second report. On a rerun of only the failed job the passed shards upload nothing new while the failed shard's upload of the same artifact name fails, so `result` reads the old report. The workflow file is the owner's and is not edited here; the exact change is in the status log part. The collection contract in `tools/` is pinned by `tests/test_muse_try_06.py` (`Q0627ShardReportTests`) and unchanged.
+
+Timing (Q-0628, 2026-12-16): tests that count events against a clock failed now and then (`test_resume_lost`, the restart cap test of `tests/test_deploy_driver.py`). They run on a fake clock now. The death wait of `test_resume_lost` stands the fake clock still while the real helper starts (bounded by real time, so a stuck run still ends), and the restart cap test waits out the reader threads with the fake clock kept exact. Only those two tests changed, minimally.
+
+Repair of the ask without a folder (Q-0682, 2026-12-16): when no rule matched an action, the logbook named the action type and the command word but not the folder the call came from, so the owner could not write a rule row that fits (the judge asked tool_bash and tool_write_file four times with no way to see from which folder). A no-rule `umwayi check` entry now ends its Added line with one fixed segment: `Matcher fields: platform P; type T; folder F; command word W`. P is the platform word the action carried and T the action type, both already known there. F is the working folder (`cwd`) of the action, and when the action has a path, also the folder of that path (its directory only, never the file name). Each value is bounded to 200 characters, one line, with no quotes or newlines; a value that holds a secret marker (`.env`, `.pem`, `id_rsa`, `id_ed25519`, `.aws`, `.netrc`, `serve.token`, `token`, `secret`) is written as `[secret]`, and a missing value is written `none`. The command text, the file name and the action JSON stay out of the logbook, and the old lines are unchanged. An entry with a matching rule logs as before, and the block readers read the longer line.
+
+What the repair does not cover
+
+- The closed record moves only a task-branch entry in `in review` whose own pull request GitHub says CLOSED. A combined goal's pull request, a MERGED pull request and an unreadable answer are left to their old paths: the goal branch is brought up on its own, the merge is the sync step's record, and the wait line stays.
+- The closed entry carries the fix try mark, because the state table reaches `needs owner` from `in review` only under that mark. No try ran; the mark is the way, not the history.
+- The failed merge needs the merge commit named and on the local main, as any declared merge does. A failed task without a commit, a stopped task and a queued task are refused as before.
+- The behind-main merge needs the remote tracking as fresh as the last fetch, as the merge itself. It fires only with fix tries left: at the cap no fix try can start, so no merge starts for one. A split vote (one reject) does not hold; only both rejects do. After the merge the new head is judged and checked again from the start, so a first red merges before its rerun and the rerun runs at the new head.
+- The answer wait polls the lock 60 times, half a second apart. A terminal is still required first; a lock held past the wait refuses with the fixed line and changes nothing.
+- The shard fix needs the workflow file: give the failed job's upload `overwrite: true` so the rerun replaces the old report instead of failing beside it. Until the owner applies it, a rerun of only the failed job still reads the old report.
+- The death wait moves the fake clock again past a real minute, so a helper that never starts ends the run instead of hanging the test.
+- `tests/test_muse_try_06.py` proves each repair (`Q0646ClosedPrTests`, `Q0646ClosedPrLoopTests`, `Q0592MergedFromFailedTests`, `Q0645BehindStuckTests`, `Q0645BehindMergeLoopTests`, `Q0629AnswerLockWaitTests`, `Q0627ShardReportTests`, `Q0628FakeClockTests`). Three older pins moved with the contract they pin: `tests/goal/test_packet.py` allows `failed` to `merged` and the `pr_closed` reason with its cause, and the two flaky tests above run on the fake clock. Fix 4b adds `Q0682MatcherFieldsTests` (`tests/test_check_log.py`).
+- The Matcher fields line covers platform, type, folder and command word only; the command text, the file name and the action JSON stay out of the logbook. A value with a secret marker reads `[secret]` even when the rest is harmless, and an action with no folder reads `none`.
+
 ## Goal loop fix publish (G-0090)
 
 ### 380. The loop tries to publish a fix tip once and does not fetch main first
@@ -3231,6 +3259,10 @@ The planning prompt lists the size of a file only when the owner's text writes i
 ### 442. A size refusal names only the first task over the context limit
 
 The plan check stops at the first problem, so a later task that is also over the context limit is not named. The numbers are not added to the reason given to the guide at its next plan. A task that lists more than 12 context files is refused as `context` with no numbers.
+
+### 453. The unrunnable check is found by its wording only
+
+The plan parser refuses a check as `unrunnable` when it begins with the task, goal, run or build as its subject and then says what becomes of that run, such as reaching review, being merged or needing no fix try (`umwayi/goalpacket.py`, `_LIVE_RUN`). A check that asks the same in other words, or in the middle of a sentence, is not refused. A check about another task that happens to begin with `The task is merged` would be refused.
 
 ## Old could not start rows (G-0096)
 
@@ -3622,9 +3654,20 @@ Not covered: a merge fix try whose code resolution leaves a generated file the r
 - A work folder left behind by the older code for a failed read carries no `read-failed` marker, so the driver treats it as final and never tries it again.
 - Only fresh failed reads, marked from this change on, get the one more try.
 
+## Deploy driver lanes
+
+### 452. A restartable build exit at the hourly restart cap still ends the plan lane
+
+The fix keeps the plan lane scheduled only when the build loop is actually
+restarted. A build loop that exits with the restart line while the hourly
+restart cap is already reached is not started again on that pass, so every
+build loop counts as ended and the plan lane is still asked to end. In that
+situation the slice then runs down with planning stopped until the cap window
+moves on or the next slice starts.
+
 ## Queue
 
-### 452. A kept No is read by simple rules, and some callers still call it an open question
+### 454. A kept No is read by simple rules, and some callers still call it an open question
 
 - An ask title is a decision title that ends with `?` or starts with `Ask me first in run`. Any other wording is not kept.
 - An answer counts as No when it is `No`, or `No` followed by punctuation and more words. `Not now` does not count.
@@ -3632,6 +3675,6 @@ Not covered: a merge fix try whose code resolution leaves a generated file the r
 - A No typed into queue.md by hand has no logbook entry, so it is not kept.
 - Only `queue add --if-not-open` says the owner answered No. Other callers of `add_once` see `added` False and keep their old words, for example `already asks the owner about this`, while the row they name is answered or closed.
 
-### 453. Some asks still call a kept No "already open"
+### 456. Some asks still call a kept No "already open"
 
 `taskqueue.add_once` adds no row for an ask title whose No still stands. The helper ask and the agent start and login asks tell the two cases apart. The budget ask (`umwayi/agents.py`, `_ask_budget`) and the schedule ask (`umwayi/schedule.py`, `_ask_rules`) do not. When the owner has answered one of them No, they add no row, but they print that the row "already asks the owner about this". This was read from the code and is not changed here.

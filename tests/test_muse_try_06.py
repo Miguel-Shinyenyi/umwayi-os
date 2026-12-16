@@ -6231,5 +6231,496 @@ class Q0655RefusedRunTests(cs.CmdCase):
                     gs.refuse_plan(self.root, goal, "claude-guide", word, when=self.when, now=self.clock(), **kw)
 
 
+from umwayi import goalci  # noqa: E402
+
+
+class Q0646ClosedPrTests(goalsupport.GoalCase):
+    """Fix 4 point 1 (Q-0646): a pull request closed without a merge leaves `in review` no longer.
+
+    Seen live on 2026-12-15 and 16 (pull requests 444, 448, 454): the task sat in `in review` for ever while
+    the loop said `Main merge waits: pull request #448 of a task in review is not open`. When GitHub says
+    CLOSED for the task's own pull request, the loop records it in the task (a `pr_closed` event with the
+    number only), moves the task out of `in review` to `needs owner` (reason `pr_closed`) and stops printing
+    the stale line."""
+
+    def ctx(self, said):
+        return gl.make_ctx(self.root, out=said.append, err=said.append, now=self.clock())
+
+    def in_review(self, number=448):
+        goal = self.approved(1)
+        branch = gp.branch_name(goal, "T-01")
+        self.move(goal, "T-01", "running", "start")
+        self.move(goal, "T-01", "in review", "checked", branch=branch, tip="a" * 40)
+        return goal, branch, [(goal, "T-01", number, branch)]
+
+    def closed_events(self, goal):
+        data = gs.events_path(self.root, goal, "T-01").read_bytes()
+        return [e for e in goallog.read(data)[0] if e["kind"] == goallog.PR_CLOSED_KIND]
+
+    def test_a_closed_pull_request_is_recorded_and_needs_the_owner(self):
+        goal, _branch, mine = self.in_review()
+        said = []
+        with mock.patch.object(goalpr, "pr_state", return_value="CLOSED"):
+            left = goalci.note_closed_without_merge(self.ctx(said), said.append, "owner/project", mine, [7])
+        self.assertEqual(left, [])
+        t = gs.read_task(self.root, goal, "T-01")
+        self.assertEqual((t["state"], t["reason"]), ("needs owner", "pr_closed"))
+        self.assertEqual([e["data"] for e in self.closed_events(goal)], [{"pr": 448}])
+        self.assertEqual(said, ["Loop: pull request #448 was closed without being merged. Goal %s task T-01 needs "
+                                "you (reason pr_closed)." % goal])
+        rows = [r for r in taskqueue.list_rows(self.root) if r.status == "open"]
+        self.assertTrue(any("pr_closed" in r.title for r in rows), [r.title for r in rows])
+
+    def test_a_second_pass_says_nothing_again(self):
+        goal, _branch, mine = self.in_review()
+        said = []
+        with mock.patch.object(goalpr, "pr_state", return_value="CLOSED"):
+            self.assertEqual(goalci.note_closed_without_merge(self.ctx(said), said.append, "owner/project", mine,
+                                                              [7]), [])
+            self.assertEqual(goalci.note_closed_without_merge(self.ctx(said), said.append, "owner/project", mine,
+                                                              [7]), [])
+        self.assertEqual(len(self.closed_events(goal)), 1)
+        self.assertEqual(len(said), 1)
+
+    def test_an_open_pull_request_is_left_alone(self):
+        goal, _branch, mine = self.in_review()
+        said = []
+        with mock.patch.object(goalpr, "pr_state", return_value="OPEN"):
+            self.assertEqual(goalci.note_closed_without_merge(self.ctx(said), said.append, "owner/project", mine,
+                                                              [7]), mine)
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "in review")
+        self.assertEqual(self.closed_events(goal), [])
+        self.assertEqual(said, [])
+
+    def test_a_merged_pull_request_is_left_for_sync(self):
+        goal, _branch, mine = self.in_review()
+        said = []
+        with mock.patch.object(goalpr, "pr_state", return_value="MERGED"):
+            self.assertEqual(goalci.note_closed_without_merge(self.ctx(said), said.append, "owner/project", mine,
+                                                              [7]), mine)
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "in review")
+        self.assertEqual(self.closed_events(goal), [])
+        self.assertEqual(said, [])
+
+    def test_an_unreadable_pull_request_is_left_alone(self):
+        goal, _branch, mine = self.in_review()
+        said = []
+        with mock.patch.object(goalpr, "pr_state", return_value=None):
+            self.assertEqual(goalci.note_closed_without_merge(self.ctx(said), said.append, "owner/project", mine,
+                                                              [7]), mine)
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "in review")
+        self.assertEqual(said, [])
+
+    def test_an_entry_of_another_branch_is_left_alone(self):
+        goal, _branch, _mine = self.in_review()
+        mine = [(goal, "T-01", 448, "umwayi/g-0001-t-99")]
+        said = []
+        with mock.patch.object(goalpr, "pr_state", return_value="CLOSED"):
+            self.assertEqual(goalci.note_closed_without_merge(self.ctx(said), said.append, "owner/project", mine,
+                                                              [7]), mine)
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "in review")
+        self.assertEqual(said, [])
+
+    def test_a_busy_lock_leaves_it_for_the_next_pass(self):
+        goal, _branch, mine = self.in_review()
+        said = []
+        with mock.patch.object(goalpr, "pr_state", return_value="CLOSED"), \
+                mock.patch.object(gs, "lock", side_effect=gs.GoalLockBusy("busy")):
+            self.assertEqual(goalci.note_closed_without_merge(self.ctx(said), said.append, "owner/project", mine,
+                                                              [7]), mine)
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "in review")
+        self.assertEqual(self.closed_events(goal), [])
+        self.assertEqual(said, [])
+
+
+class Q0646ClosedPrLoopTests(conflict.Case):
+    """Fix 4 point 1, loop level (Q-0646): the pass that finds the close records it and the stale
+    `Main merge waits ... is not open` line is gone."""
+
+    def text(self):
+        return "\n".join(self.out) + "\n" + "\n".join(self.err)
+
+    def test_a_closed_pull_request_leaves_review_and_stops_the_stale_line(self):
+        with mock.patch.object(goalpr, "open_numbers", return_value=[]), \
+                mock.patch.object(goalpr, "pr_state", return_value="CLOSED"):
+            self.assertEqual(self.loop(passes=1, helpers=0), 0, self.err)
+        t = gs.read_task(self.root, self.goal, "T-01")
+        self.assertEqual((t["state"], t["reason"]), ("needs owner", "pr_closed"))
+        self.assertIn("#7 was closed without being merged", self.text())
+        self.assertNotIn("is not open", self.text())
+
+    def test_a_merged_pull_request_keeps_the_wait_line(self):
+        with mock.patch.object(goalpr, "open_numbers", return_value=[]), \
+                mock.patch.object(goalpr, "pr_state", return_value="MERGED"):
+            self.assertEqual(self.loop(passes=1, helpers=0), 0, self.err)
+        self.assertEqual(gs.read_task(self.root, self.goal, "T-01")["state"], "in review")
+        self.assertIn("is not open", self.text())
+
+
+class Q0592MergedFromFailedTests(cs.CmdCase):
+    """Fix 4 point 2 (Q-0592): a failed task whose own pull request is merged is recorded as merged.
+
+    Step 4 of try 6 listed the failed tasks beside the waiting ones, so the merge step looks at their green
+    heads; the record itself (`goal merged --commit`, as the driver's `record_merged` runs it) still refused
+    every state but `in review` and `needs owner`. With the commit on the local main, a failed task is merged
+    (declared) too, with the number only."""
+
+    def failed(self):
+        goal = self.g_approved()
+        self.move(goal, "T-01", "running", "start")
+        self.move(goal, "T-01", "failed", "builder")
+        return goal
+
+    def stopped(self):
+        goal = self.g_approved()
+        self.move(goal, "T-01", "stopped", "owner")
+        return goal
+
+    def test_a_failed_task_with_a_merged_commit_is_merged(self):
+        from tests.goal import runsupport as rs
+        goal = self.failed()
+        sha = rs.git(self.root, "rev-parse", "HEAD")
+        self.assertEqual(self.call("merged", goal, "T-01", sha), 0, self.err)
+        t = gs.read_task(self.root, goal, "T-01")
+        self.assertEqual((t["state"], t["reason"], t["commit"]), ("merged", "declared", sha))
+        self.assertIn("is merged (declared", "\n".join(self.out))
+
+    def test_a_failed_task_with_a_commit_that_is_not_on_main_is_refused(self):
+        goal = self.failed()
+        self.assertEqual(self.call("merged", goal, "T-01", "b" * 40), 2)
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "failed")
+
+    def test_a_stopped_task_is_still_refused(self):
+        from tests.goal import runsupport as rs
+        goal = self.stopped()
+        sha = rs.git(self.root, "rev-parse", "HEAD")
+        self.assertEqual(self.call("merged", goal, "T-01", sha), 2)
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "stopped")
+
+
+class Q0645BehindStuckTests(unittest.TestCase):
+    """Fix 4 point 3 (Q-0645, Q-0447), the read: a pull request behind main counts as held when its CI is red
+    or both judges rejected it with fix tries left, and only then. Anything unreadable is not held."""
+
+    HEAD = "c" * 40
+
+    def ctx(self):
+        import types
+
+        return types.SimpleNamespace(root="/nonexistent", now=1700000000, when="2026-12-15")
+
+    def events(self, *items):
+        lines = []
+        for n, (kind, data) in enumerate(items, 1):
+            lines.append(goallog.make_line(n, "2026-12-15T00:00:00Z", kind, data))
+        return goallog.read(b"".join(lines))[0]
+
+    def panel(self, rejects=2, head=None):
+        return (goallog.PANEL_KIND, {"pr": 7, "head": head or self.HEAD, "codes": ["tests_fail"],
+                                     "rejects": rejects})
+
+    def fix_try(self, n=1):
+        return ("fix_try", {"try_n": n, "result": "failed", "cause": "check_failed"})
+
+    def stuck(self, events):
+        from umwayi import goalgit as gg
+
+        with mock.patch.object(gg, "branch_behind_origin", return_value=True), \
+                mock.patch.object(goalci, "_events", return_value=events), \
+                mock.patch("shutil.which", return_value=None):
+            return goalloop._behind_and_stuck(self.ctx(), "G-0001", "T-01", 7, "umwayi/g-0001-t-01",
+                                              self.HEAD, "owner/project")
+
+    def stuck_runs(self, events, runs):
+        from umwayi import goalgit as gg
+
+        with mock.patch.object(gg, "branch_behind_origin", return_value=True), \
+                mock.patch.object(goalci, "_events", return_value=events), \
+                mock.patch("shutil.which", return_value="/fake/gh"), \
+                mock.patch.object(goalci, "read_runs", return_value=runs):
+            return goalloop._behind_and_stuck(self.ctx(), "G-0001", "T-01", 7, "umwayi/g-0001-t-01",
+                                              self.HEAD, "owner/project")
+
+    def test_a_branch_that_is_not_behind_is_not_held(self):
+        from umwayi import goalgit as gg
+
+        with mock.patch.object(gg, "branch_behind_origin", return_value=False):
+            self.assertFalse(goalloop._behind_and_stuck(self.ctx(), "G-0001", "T-01", 7, "umwayi/g-0001-t-01",
+                                                       self.HEAD, "owner/project"))
+
+    def test_red_ci_holds(self):
+        runs = [{"status": "completed", "conclusion": "failure"}]
+        self.assertTrue(self.stuck_runs(self.events(), runs))
+
+    def test_green_ci_without_a_reject_does_not_hold(self):
+        runs = [{"status": "completed", "conclusion": "success"}]
+        self.assertFalse(self.stuck_runs(self.events(), runs))
+
+    def test_both_rejects_hold_with_tries_left(self):
+        self.assertTrue(self.stuck(self.events(self.panel())))
+
+    def test_a_split_vote_does_not_hold(self):
+        self.assertFalse(self.stuck(self.events(self.panel(rejects=1))))
+
+    def test_a_reject_of_another_head_does_not_hold(self):
+        self.assertFalse(self.stuck(self.events(self.panel(head="d" * 40))))
+
+    def test_a_reject_after_a_passed_try_does_not_hold(self):
+        events = self.events(self.panel(), ("fix_try", {"try_n": 1, "result": "passed"}))
+        self.assertFalse(self.stuck(events))
+
+    def test_a_reject_at_the_cap_does_not_hold(self):
+        events = self.events(self.panel(), self.fix_try(1), self.fix_try(2), self.fix_try(3))
+        self.assertFalse(self.stuck(events))
+
+    def test_red_at_the_cap_does_not_hold(self):
+        events = self.events(self.fix_try(1), self.fix_try(2), self.fix_try(3))
+        runs = [{"status": "completed", "conclusion": "failure"}]
+        self.assertFalse(self.stuck_runs(events, runs))
+
+    def test_an_unreadable_branch_does_not_hold(self):
+        from umwayi import goalgit as gg
+
+        with mock.patch.object(gg, "branch_behind_origin", side_effect=OSError("cut")):
+            self.assertFalse(goalloop._behind_and_stuck(self.ctx(), "G-0001", "T-01", 7, "umwayi/g-0001-t-01",
+                                                       self.HEAD, "owner/project"))
+
+
+class JobsGitHub(conflict.FakeGitHub):
+    """The conflict fake with empty job lists, so the CI step of a red head ends as outside the shards
+    instead of asking a call the fake does not know."""
+
+    def __call__(self, argv):
+        import json as _json
+
+        words = argv[1:]
+        if words[:2] == ["run", "view"]:
+            return 0, _json.dumps({"jobs": []}).encode()
+        return super().__call__(argv)
+
+
+class Q0645BehindMergeLoopTests(conflict.Case):
+    """Fix 4 point 3, loop level (Q-0645, Q-0447): a mergeable pull request that is behind main and held is
+    merged like a conflicting one, once, before the next fix try. No new git words: the merge below is the
+    step that already merges a conflicting pull request."""
+
+    theirs = {"other.txt": "from main\n"}
+
+    def fetch(self):
+        from tests.goal import runsupport as rs
+
+        rs.git(self.root, "fetch", "-q", "origin", "main")
+
+    def github_with(self, **kw):
+        mine = JobsGitHub(self.bare, self.branch)
+        mine.mergeable = kw.get("mergeable", "MERGEABLE")
+        mine.runs = kw.get("runs", [])
+        return mine
+
+    def loop_with(self, fresh=True, **kw):
+        if fresh:
+            self.fetch()  # the read is as fresh as the last fetch, as the merge itself
+        mine = self.github_with(**kw)
+        with mock.patch.object(goalpr, "_gh", mine):
+            return self.loop(passes=1, helpers=0)
+
+    def test_a_behind_red_pull_request_is_merged_first(self):
+        self.assertEqual(self.loop_with(runs=[("completed", "failure")]), 0, self.err)
+        self.assert_merged_and_pushed()
+        self.assertEqual(self.order, ["tool", "check passed", "push"])
+
+    def test_a_behind_rejected_pull_request_is_merged_first(self):
+        writer = goallog.Writer(gs.events_path(self.root, self.goal, "T-01"), lambda: self.clock())
+        writer.open().append(goallog.PANEL_KIND, {"pr": conflict.PR, "head": self.head, "codes": ["tests_fail"],
+                                                  "rejects": 2})
+        self.assertEqual(self.loop_with(), 0, self.err)
+        self.assert_merged_and_pushed()
+        self.assertEqual(self.order, ["tool", "check passed", "push"])
+
+    def test_a_green_pull_request_is_left_alone(self):
+        self.assertEqual(self.loop_with(fresh=False), 0, self.err)
+        self.assert_nothing_done()
+
+
+class Q0629AnswerLockWaitTests(cs.CmdCase):
+    """Fix 4 point 4 (Q-0629): `goal answer` is refused at once no longer while the loop holds the goal lock.
+    It waits a bounded time (30 seconds, polled) for the lock and then says so in one fixed line. It stays an
+    owner command that refuses non-terminal use."""
+
+    def needs_owner(self):
+        goal = self.g_approved()
+        self.move(goal, "T-01", "needs owner", "unclear")
+        return goal
+
+    def counting_sleep(self, sleeps):
+        real = self.sleep
+
+        def sleep(seconds):
+            sleeps.append(seconds)
+            return real(seconds)
+        self.sleep = sleep
+
+    def test_answer_waits_for_the_lock_then_answers(self):
+        goal = self.needs_owner()
+        real_lock = gs.lock
+        calls = []
+
+        def fake_lock(root):
+            calls.append(1)
+            if len(calls) < 3:
+                raise gs.GoalLockBusy("busy")
+            return real_lock(root)
+
+        sleeps = []
+        self.counting_sleep(sleeps)
+        with mock.patch.object(gs, "lock", side_effect=fake_lock):
+            self.assertEqual(self.call("answer", goal, "T-01", "yes"), 0, self.err)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(sleeps, [gl.ANSWER_LOCK_POLL_S] * 2)
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "queued")
+
+    def test_answer_refuses_after_thirty_seconds_with_one_fixed_line(self):
+        goal = self.needs_owner()
+        sleeps = []
+        self.counting_sleep(sleeps)
+        with mock.patch.object(gs, "lock", side_effect=gs.GoalLockBusy("busy")):
+            self.assertEqual(self.call("answer", goal, "T-01", "yes"), 2)
+        self.assertEqual(sleeps, [gl.ANSWER_LOCK_POLL_S] * 59)
+        self.assertEqual(sum(sleeps), gl.ANSWER_LOCK_S - gl.ANSWER_LOCK_POLL_S)
+        line = "Goal answer waited 30 seconds for the goal lock. Nothing changed."
+        self.assertEqual("\n".join(self.err).count(line), 1, self.err)
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "needs owner")
+
+    def test_answer_without_a_terminal_refuses_at_once(self):
+        goal = self.needs_owner()
+        self.terminal = False
+        sleeps = []
+        self.counting_sleep(sleeps)
+        self.assertEqual(self.call("answer", goal, "T-01", "yes"), 2)
+        self.assertEqual(sleeps, [])
+        self.assertIn("needs a terminal", "\n".join(self.err))
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "needs owner")
+
+
+class Q0627ShardReportTests(unittest.TestCase):
+    """Fix 4 point 5 (Q-0627): how the shard reports are collected, and why a rerun of only the failed CI
+    job still fails `result`.
+
+    The `result` job downloads every `report-<python>-<shard>` artifact of the run into one folder and
+    `tools/ci_shards.py` reads them: `load_reports` reads every report in the folder keyed by (python,
+    shard), and `verify_all` fails when a planned shard has no report. On a rerun of only the failed job the
+    passed shards upload nothing new while the failed shard's upload of the same artifact name fails, so
+    `result` still reads the old report of that shard. The workflow file is the owner's, so this fix writes
+    no code there: the exact change is in the report, and these tests pin the collection contract here."""
+
+    def write(self, folder, name, python="3.10", shard=1, ok=True, missing=()):
+        import json as _json
+
+        rep = {"schema": 1, "python": python, "shard": shard, "of": 1, "ok": ok, "problems": [],
+               "counts": {"run": 1, "failures": 0, "errors": 0, "skipped": 1},
+               "expected": ["tests.test_x.T.test_y"], "executed": ["tests.test_x.T.test_y"],
+               "missing": list(missing), "unassigned_files": [], "unmapped": [],
+               "discovered": {"tests/test_x.py": ["tests.test_x.T.test_y"]}, "selected": None, "seconds": {},
+               "duration": 0.1}
+        (folder / name).write_text(_json.dumps(rep), encoding="utf-8")
+        return rep
+
+    def plan(self):
+        return {"schema": 1, "event": "manual", "full": False, "node": False,
+                "python": {"run": True, "shards": [1]},
+                "matrix": {"include": [{"python-version": "3.10", "shard": 1}]}}
+
+    def assign(self):
+        return {"shards": 1, "files": {"tests/test_x.py": {"shard": 1, "seconds": 1.0}}}
+
+    def results(self):
+        return {"plan": "success", "test": "success", "node": "skipped"}
+
+    def test_one_fresh_report_per_shard_passes(self):
+        from tools import ci_shards
+
+        with tempfile.TemporaryDirectory(prefix="umwayi-reports-") as tmp:
+            folder = Path(tmp)
+            rep = self.write(folder, "report-3.10-1.json")
+            reports, problems = ci_shards.load_reports(folder)
+            self.assertEqual((problems, reports), ([], {("3.10", 1): rep}))
+            self.assertEqual(ci_shards.verify_all(self.plan(), self.results(), reports, self.assign()), [])
+
+    def test_a_second_report_for_a_shard_fails(self):
+        from tools import ci_shards
+
+        with tempfile.TemporaryDirectory(prefix="umwayi-reports-") as tmp:
+            folder = Path(tmp)
+            self.write(folder, "report-3.10-1.json")
+            self.write(folder, "report-3.10-1-rerun.json")
+            _reports, problems = ci_shards.load_reports(folder)
+            self.assertEqual(len(problems), 1)
+            self.assertIn("a second report for python 3.10 shard 1", problems[0])
+
+    def test_a_missing_shard_report_fails(self):
+        from tools import ci_shards
+
+        problems = ci_shards.verify_all(self.plan(), self.results(), {}, self.assign())
+        self.assertEqual(len(problems), 1)
+        self.assertIn("no report", problems[0])
+
+
+class Q0628FakeClockTests(unittest.TestCase):
+    """Fix 4 point 6 (Q-0628): the two tests that counted events against a clock run on a fake clock now, so
+    timing cannot fail them. These pin the new waits: the death wait of `test_resume_lost` stands the fake
+    clock still while the real helper starts, and the restart cap test waits out the reader threads with the
+    fake clock kept exact."""
+
+    def test_the_death_wait_stands_the_fake_clock_still(self):
+        from tests.goal import test_resume_lost as rl
+
+        advanced = []
+
+        class Fake:
+            def sleep(self, seconds):
+                advanced.append(seconds)
+
+        wait = rl.ResumeCase.die_when(Fake(), lambda: False)
+        wait(1.0)
+        wait(2.0)
+        self.assertEqual(advanced, [0, 0])
+
+    def test_the_death_wait_raises_before_sleeping(self):
+        from tests.goal import test_resume_lost as rl
+
+        advanced = []
+
+        class Fake:
+            def sleep(self, seconds):
+                advanced.append(seconds)
+
+        wait = rl.ResumeCase.die_when(Fake(), lambda: True)
+        with self.assertRaises(rl.Died):
+            wait(1.0)
+        self.assertEqual(advanced, [])
+
+    def test_the_drain_counts_three_lines_per_restart(self):
+        from tests import test_deploy_driver as dd
+
+        case = dd.SliceTests("test_the_restart_cap_is_a_rate_over_an_hour_and_not_a_count_for_the_slice")
+        case.out, case.spawned, case.clock, case.on_tick = [], [], 0.0, None
+        self.assertEqual(case.logged_lines(["restart", "restart", "exit 0"]), 0)
+        case.spawned.append("a")
+        self.assertEqual(case.logged_lines(["restart", "restart", "exit 0"]), 3)
+        case.spawned.append("b")
+        self.assertEqual(case.logged_lines(["restart", "restart", "exit 0"]), 6)
+
+    def test_the_drain_keeps_the_fake_clock_exact(self):
+        from tests import test_deploy_driver as dd
+
+        case = dd.SliceTests("test_the_restart_cap_is_a_rate_over_an_hour_and_not_a_count_for_the_slice")
+        case.out, case.spawned, case.clock, case.on_tick = [], [], 0.0, None
+        case.sleep = case.draining_sleep(["restart", "exit 0"])
+        case.spawned.append("a")
+        case.out += ["[toy] fake loop: restart", "[toy] Loop: main was fast-forwarded", "[toy] Start it with: umwayi"]
+        case.sleep(1)
+        self.assertEqual(case.clock, 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()

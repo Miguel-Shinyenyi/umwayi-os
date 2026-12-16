@@ -1018,6 +1018,26 @@ def _locked(ctx):
     return lock
 
 
+ANSWER_LOCK_S = 30  # Q-0629: how long `goal answer` waits for the goal lock, polling, before it refuses
+ANSWER_LOCK_POLL_S = 0.5  # the wait between two takes; 60 takes make the 30 seconds above
+
+
+def _answer_locked(ctx, sleep=time.sleep):
+    """The goal lock for `goal answer`, waited for up to `ANSWER_LOCK_S` seconds. The loop holds the lock while
+    it looks at a task, so an answer at once would always lose to it. Raises `Refused` with one fixed line when
+    the wait runs out. It stays an owner command: the terminal check runs before this wait."""
+    tries = int(ANSWER_LOCK_S / ANSWER_LOCK_POLL_S)
+    for attempt in range(tries):
+        try:
+            lock = gs.lock(ctx.root)
+            lock.__enter__()
+            return lock
+        except gs.GoalLockBusy:
+            if attempt + 1 >= tries:
+                raise Refused("Goal answer waited 30 seconds for the goal lock. Nothing changed.") from None
+            sleep(ANSWER_LOCK_POLL_S)
+
+
 def answer(ctx, goal, task, word):
     """The owner's answer to a task that needs them (W9.R9.6). It is not a Yes to the rules."""
     _need_goal(goal)
@@ -1026,7 +1046,7 @@ def answer(ctx, goal, task, word):
         raise UsageError("goal answer: the answer is yes or no")
     _owner(ctx, {"type": "panel_answer", "goal": goal, "task": task, "answer": word})
     _exists(ctx, goal)
-    lock = _locked(ctx)
+    lock = _answer_locked(ctx, ctx.env().sleep)
     try:
         _tamper_check(ctx)
         gs.repair(ctx.root, when=ctx.when, now=ctx.now)
@@ -1123,7 +1143,8 @@ def merged(ctx, goal, task, commit=None):
         _housekeeping(ctx, holding=True)
         t = gs.read_task(ctx.root, goal, task)
         waiting = t["state"] == "needs owner" and commit is not None  # Q-0446: merged while it waited for the owner
-        if t["state"] != "in review" and not waiting:
+        failed = t["state"] == "failed" and commit is not None  # Q-0592: its own pull request was merged after it failed
+        if t["state"] != "in review" and not waiting and not failed:
             raise Refused(f"Goal {goal} task {task} is not in review. Nothing changed.")
         sha = commit or t["tip"]
         problem = gr.declared_merge_problem(ctx.env(), sha)

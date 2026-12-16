@@ -156,6 +156,7 @@ def panel_lines(v):
 MAIN_MERGE_KIND = "main_merge"  # G-0081: how the goal loop ended the merge of main into a conflicting pull request
 # (Q-0543: also into the branch of a task in review whose publish said the merge conflicts, before any pull request is open)
 MAIN_MERGE_RESULTS = ("pushed", "asked", "try")  # `try` (G-0127): written before the one fix try of a conflict
+PR_CLOSED_KIND = "pr_closed"  # Q-0646: the loop found the task's pull request CLOSED on GitHub without a merge
 FIX_PUBLISH_KIND = "fix_publish"  # G-0090: the goal loop ran `goal publish` for this tip of a passed fix try
 AMEND_KIND = "amend"  # muse try 6, step 1: one step of an amendment (proposed, evidence, vote, accepted, refused,
 # vetoed, applied, repealed, floor_harm, stopped): the amendment id and the step only, never rule text
@@ -201,6 +202,8 @@ ADDED_KINDS = {
                   "rejects": lambda v: _int(v) and v in (1, 2)}, True),
     # G-0090: written before the publish, so a later pass or a restarted loop never publishes the same tip again
     FIX_PUBLISH_KIND: ({"pr": _big, "tip": lambda v: isinstance(v, str) and bool(_HEX40.fullmatch(v))}, True),
+    # Q-0646: the task's pull request was closed on GitHub without a merge: its number only, never other text
+    PR_CLOSED_KIND: ({"pr": _big}, True),
     # muse try 6, step 1: one step of an amendment: its id and the fixed step word only, never rule text
     AMEND_KIND: ({"id": _hex(_AMEND_ID), "step": lambda v: v in AMEND_STEPS}, True),
 }
