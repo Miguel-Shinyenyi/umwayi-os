@@ -1,5 +1,5 @@
 date: 2026-12-16
-pr: none
+pr: 459
 what: Try 6 fix 4: tasks and pull requests that were not fully hands off
 tests: `tests/test_muse_try_06.py` (the 35 new tests of Q-0646, Q-0592, Q-0645, Q-0629, Q-0627 and Q-0628)
 
