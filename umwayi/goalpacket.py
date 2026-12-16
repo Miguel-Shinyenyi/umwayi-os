@@ -58,7 +58,7 @@ TRANSITIONS = {
     "stopped": (),
 }
 REASONS = {
-    "queued": ("approved", "answered", "resumed"),
+    "queued": ("approved", "answered", "resumed", "root_current"),
     "running": ("start",),
     "in review": ("checked",),
     "merged": ("observed", "declared"),
@@ -138,6 +138,8 @@ CAUSES = {
     "pull_request_closed": ("needs owner", "pr_closed"),  # Q-0646: the task's pull request was closed without a merge
     # the other moves
     "owner_answered_yes": ("queued", "answered"),
+    # Auto-7: the loop requeues a stale task itself once the root is current again
+    "root_now_current": ("queued", "root_current"),
     "plan_approved": ("queued", "approved"),
     "child_started": ("running", "start"),
     "checked_all": ("in review", "checked"),
