@@ -626,5 +626,195 @@ class Step11RealShopGoalsTests(unittest.TestCase):
             tmp.cleanup()
 
 
+BACKTICK_EXAMPLES = (
+    ("`python3 -m unittest tests.test_schema` passes, with tests/test_schema.py loading db/schema.sql into in-memory sqlite3 and asserting both rejections and one accepted insert",
+     "python3 -m unittest tests.test_schema",
+     "passes, with tests/test_schema.py loading db/schema.sql into in-memory sqlite3 and asserting both rejections and one accepted insert"),
+    ("`sh check.sh` exits 0 on a clean tree, and exits nonzero when the count assertion in src/cart.ts is removed",
+     "sh check.sh",
+     "exits 0 on a clean tree, and exits nonzero when the count assertion in src/cart.ts is removed"),
+    ("`npm test` passes with assertions that add(\"\") and add(\"   \") are refused",
+     "npm test",
+     "passes with assertions that add(\"\") and add(\" \") are refused"),
+    ("`grep -q '^BEGIN;' db/migrate.sql && grep -q '^COMMIT;' db/migrate.sql` passes, and a forced failure rolls back",
+     "grep -q '^BEGIN;' db/migrate.sql && grep -q '^COMMIT;' db/migrate.sql",
+     "passes, and a forced failure rolls back"),
+)
+
+
+def backtick_which(name):
+    """A fake PATH with the shop programs on it, and nothing else."""
+    if name in ("python3", "sh", "npm", "grep", "node", "make",
+                "test", "echo"):
+        return "/bin/" + name
+    return None
+
+
+def make_backtick_repo_tree(checks):
+    record = goaltree.new_tree("vet", "Vet the leaf",
+                               "Vet one leaf of this tree.",
+                               ["docs/", "umwayi/goalvet.py"], TODAY)
+    return goaltree.add_child(record, "1", "Read the page",
+                              "Read the page of limits.", ["docs/"],
+                              checks=list(checks))
+
+
+class Step11BacktickSplitTests(unittest.TestCase):
+    def test_the_four_examples_split_to_command_first_sentence_second(self):
+        for line, command, sentence in BACKTICK_EXAMPLES:
+            with self.subTest(line=line[:30]):
+                found = goalvet.split_backticked(line)
+                self.assertEqual(found, [command, sentence])
+                for part in found:
+                    self.assertNotIn("`", part)
+
+    def test_a_line_with_only_a_backticked_command_gives_one_check(self):
+        line = "`python3 -m unittest tests.test_schema`"
+        self.assertEqual(goalvet.split_backticked(line),
+                         ["python3 -m unittest tests.test_schema"])
+
+    def test_a_line_with_no_leading_backtick_is_unchanged(self):
+        self.assertEqual(goalvet.split_backticked("npm test"), ["npm test"])
+        self.assertEqual(goalvet.split_backticked("A test sees a count"),
+                         ["A test sees a count"])
+
+    def test_an_unmatched_backtick_is_left_as_is(self):
+        line = "`python3 -m unittest tests.test_schema passes with no close"
+        self.assertEqual(goalvet.split_backticked(line), [line])
+
+    def test_an_empty_span_is_left_as_is(self):
+        for line in ("`` passes with something", "``"):
+            with self.subTest(line=line):
+                self.assertEqual(goalvet.split_backticked(line), [line])
+
+    def test_a_400_char_span_is_left_as_is(self):
+        line = "`" + "a" * 400 + "` passes with something"
+        self.assertEqual(goalvet.split_backticked(line), [line])
+
+    def test_a_span_holding_a_newline_is_left_as_is(self):
+        line = "`python3\n-m unittest` passes with something"
+        self.assertEqual(goalvet.split_backticked(line), [line])
+
+    def test_a_backticked_prose_span_splits_but_reads_as_prose(self):
+        self.assertEqual(goalvet.split_backticked("`make sure it works`"),
+                         ["make sure it works"])
+
+
+class Step11BacktickVetTests(unittest.TestCase):
+    def test_the_four_examples_pass_on_planted_but_refuse_as_written(self):
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            for line, _command, _sentence in BACKTICK_EXAMPLES:
+                with self.subTest(line=line[:30]):
+                    split = goalvet.split_backticked(line)
+                    tree = make_tree(["src/cart.ts"], checks=list(split))
+                    self.assertEqual(goalvet.vet_leaf(tree, "1.1", code_map,
+                                                      which=backtick_which),
+                                     [], line[:30])
+                    raw = make_tree(["src/cart.ts"], checks=[line])
+                    findings = goalvet.vet_leaf(raw, "1.1", code_map,
+                                                which=backtick_which)
+                    self.assertEqual(words_of(findings), ["nocheck"], line[:30])
+        finally:
+            tmp.cleanup()
+
+    def test_the_four_examples_pass_on_this_repo_but_refuse_as_written(self):
+        code_map = codemap.build(REPO)
+        for line, _command, _sentence in BACKTICK_EXAMPLES:
+            with self.subTest(line=line[:30]):
+                split = goalvet.split_backticked(line)
+                tree = make_backtick_repo_tree(list(split))
+                self.assertEqual(goalvet.vet_leaf(tree, "1.1", code_map,
+                                                  which=backtick_which),
+                                 [], line[:30])
+                raw = make_backtick_repo_tree([line])
+                findings = goalvet.vet_leaf(raw, "1.1", code_map,
+                                            which=backtick_which)
+                self.assertEqual(words_of(findings), ["nocheck"], line[:30])
+
+    def test_a_line_with_only_a_backticked_command_passes(self):
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            line = "`python3 -m unittest tests.test_schema`"
+            split = goalvet.split_backticked(line)
+            tree = make_tree(["src/cart.ts"], checks=list(split))
+            self.assertEqual(goalvet.vet_leaf(tree, "1.1", code_map,
+                                              which=backtick_which), [])
+            raw = make_tree(["src/cart.ts"], checks=[line])
+            self.assertEqual(words_of(goalvet.vet_leaf(
+                raw, "1.1", code_map, which=backtick_which)), ["nocheck"])
+        finally:
+            tmp.cleanup()
+        repo_map = codemap.build(REPO)
+        split = goalvet.split_backticked(line)
+        tree = make_backtick_repo_tree(list(split))
+        self.assertEqual(goalvet.vet_leaf(tree, "1.1", repo_map,
+                                          which=backtick_which), [])
+
+    def test_unmatched_empty_and_long_spans_stay_refused(self):
+        short = ("`python3 -m unittest tests.test_schema passes",
+                 "`` passes with something")
+        long_line = "`" + "a" * 400 + "` passes with something"
+        self.assertEqual(goalvet.split_backticked(long_line), [long_line])
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            for line in short:
+                with self.subTest(line=line[:20]):
+                    split = goalvet.split_backticked(line)
+                    self.assertEqual(split, [line])
+                    tree = make_tree(["src/cart.ts"], checks=list(split))
+                    findings = goalvet.vet_leaf(tree, "1.1", code_map,
+                                                which=backtick_which)
+                    self.assertEqual(words_of(findings), ["nocheck"])
+        finally:
+            tmp.cleanup()
+        repo_map = codemap.build(REPO)
+        for line in short:
+            tree = make_backtick_repo_tree(list(
+                goalvet.split_backticked(line)))
+            findings = goalvet.vet_leaf(tree, "1.1", repo_map,
+                                        which=backtick_which)
+            self.assertEqual(words_of(findings), ["nocheck"], line[:20])
+
+    def test_a_backticked_prose_span_stays_refused(self):
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            split = goalvet.split_backticked("`make sure it works`")
+            self.assertEqual(split, ["make sure it works"])
+            tree = make_tree(["src/cart.ts"], checks=list(split))
+            findings = goalvet.vet_leaf(tree, "1.1", code_map,
+                                        which=backtick_which)
+            self.assertEqual(words_of(findings), ["nocheck"])
+            self.assertEqual(findings[0][1], (1, "reads as a sentence"))
+        finally:
+            tmp.cleanup()
+        repo_map = codemap.build(REPO)
+        tree = make_backtick_repo_tree(["make sure it works"])
+        findings = goalvet.vet_leaf(tree, "1.1", repo_map,
+                                    which=backtick_which)
+        self.assertEqual(words_of(findings), ["nocheck"])
+        self.assertEqual(findings[0][1], (1, "reads as a sentence"))
+
+    def test_real_path_refuses_as_written_and_passes_split(self):
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            for line in (BACKTICK_EXAMPLES[0][0], BACKTICK_EXAMPLES[1][0]):
+                with self.subTest(line=line[:30]):
+                    raw = make_tree(["src/cart.ts"], checks=[line])
+                    self.assertEqual(words_of(goalvet.vet_leaf(
+                        raw, "1.1", code_map)), ["nocheck"])
+                    split = goalvet.split_backticked(line)
+                    tree = make_tree(["src/cart.ts"], checks=list(split))
+                    self.assertEqual(goalvet.vet_leaf(tree, "1.1", code_map),
+                                     [])
+        finally:
+            tmp.cleanup()
+
+
 if __name__ == "__main__":
     unittest.main()

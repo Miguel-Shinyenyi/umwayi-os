@@ -47,6 +47,7 @@ import secrets
 from umwayi import anyproject
 from umwayi import codeslice
 from umwayi import goaltree
+from umwayi import goalvet
 
 # The caps of the tree record: a node at depth 4 takes no child, and a
 # node takes at most 7 children. Both mirror the tree module.
@@ -245,7 +246,12 @@ def _parse_clear(value):
 
 
 def _parse_checks(value):
-    """The check lines of one answer field, or None when there is none."""
+    """The check lines of one answer field, or None when there is none.
+
+    A chunk that starts with a backtick span becomes two check lines
+    through goalvet.split_backticked: the command first, then the
+    sentence, both without backticks. Any other chunk stays as is.
+    """
     if not isinstance(value, str):
         return None
     parts = [_one_line(chunk) for chunk in value.split(";")]
@@ -254,7 +260,19 @@ def _parse_checks(value):
         return None
     if any(not _text_ok(chunk, 1, CHECK_MAX) for chunk in kept):
         return None
-    return kept
+    out = []
+    for chunk in kept:
+        try:
+            found = goalvet.split_backticked(chunk)
+        except Exception:
+            found = [chunk]
+        if not isinstance(found, list) or not found:
+            found = [chunk]
+        for item in found:
+            if not isinstance(item, str) or not _text_ok(item, 1, CHECK_MAX):
+                return None
+            out.append(item)
+    return out
 
 
 def _open_line(module, title, question):

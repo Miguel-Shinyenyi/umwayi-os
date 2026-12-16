@@ -92,6 +92,49 @@ STOP = frozenset((
 
 PROSE_PHRASE = "reads as a sentence"
 
+BACKTICK_SPAN_MAX = 300
+
+
+def split_backticked(line):
+    """Split one check line that starts with a backtick span.
+
+    When the line starts with an opening backtick, text, and the first
+    closing backtick, the text inside is the command and the rest of the
+    line, trimmed, is a sentence check. One reply line becomes two check
+    lines: the command first, then the sentence, both without backticks.
+    A line with only a backticked command gives one check line.
+
+    A line with no leading backtick is unchanged. An unmatched backtick,
+    an empty span, a span holding a newline, or a span of more than 300
+    characters is left as is, so the vet refuses it as before. Pure: it
+    never runs anything. Callers vet the extracted command with the
+    stricter prose rule, so a backticked prose span stays refused.
+    """
+    if not isinstance(line, str):
+        return [line]
+    if not line.startswith("`"):
+        return [line]
+    end = line.find("`", 1)
+    if end == -1:
+        return [line]
+    inside = line[1:end]
+    if not inside.strip():
+        return [line]
+    if "\n" in inside or "\r" in inside:
+        return [line]
+    if len(inside) > BACKTICK_SPAN_MAX:
+        return [line]
+    command = " ".join(inside.split())
+    if not command:
+        return [line]
+    rest = line[end + 1:].strip()
+    if not rest:
+        return [command]
+    sentence = " ".join(rest.split())
+    if not sentence:
+        return [command]
+    return [command, sentence]
+
 
 def fixed_line(word):
     """The one fixed sentence of a word."""
