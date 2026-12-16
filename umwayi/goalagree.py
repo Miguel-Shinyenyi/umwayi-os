@@ -124,12 +124,13 @@ def _leaf_line(node) -> str:
         _refuse("shape")
 
 
-def dated_part(day, tree, record) -> str:
+def dated_part(day, tree, record, end_date=None) -> str:
     """The text of one dated part for the day.
 
     Heading "## Agreed YYYY-MM-DD", then the module line, one "- id title
     (area)" line per leaf of the tree, and one "? line" per open question
     of the record. Bounded in count and in line length. No helper text.
+    With an end date one fixed line names it.
     """
     if not _day_ok(day):
         _refuse("shape")
@@ -137,6 +138,11 @@ def dated_part(day, tree, record) -> str:
     leaves = _leaves_of(tree)
     questions = _questions_of(record)
     lines = ["## Agreed %s" % day, "", "Module: %s" % module, ""]
+    if end_date is not None:
+        if not _day_ok(str(end_date)):
+            _refuse("shape")
+        lines.append("Ends: %s" % str(end_date))
+        lines.append("")
     for node in leaves[:MAX_LEAVES]:
         lines.append(_leaf_line(node))
     for asked in questions[:MAX_QUESTIONS]:
@@ -207,7 +213,7 @@ def log_line(day, before_hash, after_hash, added) -> str:
     return "agreed %s: %s -> %s, %d added." % (str(day), str(before_hash), str(after_hash), count)
 
 
-def agree_write(root_path, tree, record, day, log) -> str:
+def agree_write(root_path, tree, record, day, log, end_date=None) -> str:
     """Add the dated part for the agree to the main goal file.
 
     Reads the file, builds the part, checks the new text holds the old
@@ -231,7 +237,7 @@ def agree_write(root_path, tree, record, day, log) -> str:
         old_text = old_bytes.decode("utf-8")
     except Exception:
         _refuse("shape")
-    part = dated_part(day, tree, record)
+    part = dated_part(day, tree, record, end_date) if end_date else dated_part(day, tree, record)
     new_text = with_part(old_text, part)
     new_bytes = new_text.encode("utf-8")
     if new_bytes[: len(old_bytes)] != old_bytes:

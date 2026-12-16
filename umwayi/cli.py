@@ -360,6 +360,10 @@ def build_parser() -> argparse.ArgumentParser:
     pls.add_argument("path", help="the project root to read lessons from")
     pls.add_argument("--id", required=True, help="the project id, up to 40 letters, digits and dash")
     pls.add_argument("--file", action="store_true", help="also file the rows into the queue of this root")
+    pbr = pjs.add_parser("brief", help="copy a project brief and its spec files into this root; 0, 1 or 64")
+    pbr.add_argument("file", help="the brief file to copy in as project-brief.md")
+    pbr.add_argument("--spec", help="a local spec folder of text files to copy in")
+    pbr.add_argument("--dry-run", action="store_true", help="print what would be copied, write nothing")
 
     au = sub.add_parser("autonomy", help="graded autonomy (layer 13): the owner's record, the score per class and "
                                          "autonomy.yaml; off by default")
@@ -1280,12 +1284,14 @@ def _cmd_tree_sync(args, out) -> int:
 
 
 def _cmd_project(args, out) -> int:
-    """Muse try 7, integration C: `umwayi project start|lessons`."""
+    """Muse try 7, integration C: `umwayi project start|lessons|brief`."""
     if getattr(args, "project_command", None) == "start":
         return _cmd_project_start(args, out)
     if getattr(args, "project_command", None) == "lessons":
         return _cmd_project_lessons(args, out)
-    sys.stderr.write("umwayi: error: give project start or project lessons\n")
+    if getattr(args, "project_command", None) == "brief":
+        return _cmd_project_brief(args, out)
+    sys.stderr.write("umwayi: error: give project start, project lessons or project brief\n")
     return EXIT_USAGE
 
 
@@ -1338,6 +1344,25 @@ def _cmd_project_lessons(args, out) -> int:
     except (Exception, KeyboardInterrupt) as e:
         try:
             sys.stderr.write("umwayi: project lessons: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_project_brief(args, out) -> int:
+    """`umwayi project brief FILE [--spec DIR] [--dry-run]`."""
+    from umwayi import goalbrief as _brief
+    try:
+        emit = lambda line: out.write(line + "\n")
+        return _brief.install(Path(args.root), args.file, getattr(args, "spec", None),
+                              bool(getattr(args, "dry_run", False)), emit)
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: project brief: stopped by an unexpected error "
                              f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
         except Exception:
             pass

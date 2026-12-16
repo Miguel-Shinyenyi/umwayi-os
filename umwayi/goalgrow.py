@@ -333,6 +333,24 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
     module, word = _module_of(text)
     if module is None:
         return _fail(word, "The main goal names no current module.")
+    try:
+        from umwayi import goalbrief as _gb
+        brief = _gb.load(base)
+    except Exception as error:
+        return _fail("shape", str(error))
+    brief_never: tuple = ()
+    brief_end = ""
+    if isinstance(brief, dict) and brief.get("end_date"):
+        brief_never = tuple(brief.get("never", ()))
+        brief_end = str(brief.get("end_date"))
+        try:
+            if _gb.is_past(brief_end, today):
+                found["stopped"] = "past"
+                found["line"] = "The brief ended %s: no ask runs past the end date." % brief_end
+                found["asks"] = 0
+                return found
+        except Exception:
+            pass
     gathered = goalevidence.gather(
         goalevidence.events_from_goal_records([], today), code_map, None)
     elines = goalevidence.evidence_lines(gathered, evidence_limit)
@@ -375,10 +393,15 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             tree = goaltree.new_tree(module, module,
                                      "Goals of %s from the main goal."
                                      % module, claims, today)
+        if brief_end:
+            try:
+                tree = _gb.stamp_tree(tree, brief_end)
+            except Exception:
+                pass
         rows = goalthere.end_lines(text)
         nonce = secrets.token_hex(8)
         reply = _panel("there", goalthere.there_prompt(rows, code_map,
-                                                       nonce))
+                                                       nonce, brief, today))
         there = goalthere.parse_there(reply, nonce, rows, code_map)
         found["there"] = {"rows": len(rows), "met": len(there["met"]),
                           "not_met": len(there.get("not_met", [])),
@@ -394,7 +417,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
 
         nonce = secrets.token_hex(8)
         reply = _panel("gaps", goalgaps.gap_prompt(there["not_met"], module,
-                                                   elines, code_map, nonce))
+                                                   elines, code_map, nonce, brief, today))
         goals, opened, dropped = goalgaps.parse_gaps(reply, nonce, module,
                                                       code_map)
         tree, added, note = goalgaps.add_goals(tree, "1", goals)
@@ -456,7 +479,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                 "%s: %s -- still too large for one pull request%s"
                 % (module, title, (" (%s)" % word) if word else ""))
 
-        findings = goalvet.vet_tree(tree, code_map)
+        findings = goalvet.vet_tree(tree, code_map, never=brief_never)
         passed, refused = [], {}
         for leaf_id in sorted(findings):
             bad = goalvet.refusals(findings[leaf_id])

@@ -48,7 +48,7 @@ import shutil
 from umwayi import goaltree
 
 WORDS = ("notleaf", "missing", "owner", "ask", "guarded", "twice",
-         "open", "recent", "nocheck", "big")
+         "open", "recent", "nocheck", "big", "never")
 
 FLAGS = ("ask", "guarded")
 
@@ -63,6 +63,7 @@ LINES = {
     "recent": "refused: a claim overlaps a recently merged goal.",
     "nocheck": "refused: the leaf has no runnable check.",
     "big": "refused: the leaf is over its size limit.",
+    "never": "refused: the leaf touches a never touch path.",
 }
 
 
@@ -178,7 +179,7 @@ def _goal_hits(claims, goals):
 
 
 def vet_leaf(tree, node_id, code_map, *, open_claims=(), recent_claims=(),
-             guards=None, limits=None, which=None, own=()):
+             guards=None, limits=None, which=None, own=(), never=()):
     """Every finding for one leaf, in table order. Empty when it passes."""
     leaves = goaltree.leaves(tree)
     node = goaltree.node(tree, node_id)
@@ -310,6 +311,25 @@ def vet_leaf(tree, node_id, code_map, *, open_claims=(), recent_claims=(),
             parts.append("plan_bytes")
     if parts:
         findings.append(("big", tuple(parts)))
+
+    try:
+        from umwayi import goalbrief as _gb
+        bad_never = _gb.offending(claims, new, never)
+    except Exception:
+        bad_never = ()
+        for claim in list(claims) + list(new):
+            for prefix in never or ():
+                if not isinstance(prefix, str) or not prefix:
+                    continue
+                if prefix.endswith("/"):
+                    hit = isinstance(claim, str) and claim.startswith(prefix)
+                else:
+                    hit = claim == prefix or (isinstance(claim, str) and claim.startswith(prefix + "/"))
+                if hit:
+                    bad_never = tuple(sorted(set(list(bad_never) + [claim])))
+                    break
+    if bad_never:
+        findings.append(("never", tuple(bad_never)))
 
     order = {word: rank for rank, word in enumerate(WORDS)}
     findings.sort(key=lambda finding: order[finding[0]])

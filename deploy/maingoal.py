@@ -497,11 +497,17 @@ def _tree_talk(root, draft, names, when: str, run=None, read_line=input, out=pri
         return False
     roots = [item for item in tree["nodes"] if item.get("parent") is None]
     folders = list(roots[0].get("area", ())) if len(roots) == 1 else []
+    try:
+        from umwayi import goalbrief as _gb
+        brief = _gb.load(root)
+    except Exception as error:
+        out(str(error))
+        return False
     agent = run or shadow._agent_run
     ask = lambda prompt: agent(str(root), names[0], prompt)  # noqa: E731  one member answers each round
     new_tree, record = goaltalk.run_talk(idea, tree, code_map, ask, read_line, out,
                                          max_rounds=MAX_ROUNDS, slice_folders=folders,
-                                         nonce=nonce, day=when)
+                                         nonce=nonce, day=when, brief=brief)
     if record.get("outcome") != "agreed":
         out(f"The talk ended ({record.get('outcome')}). The tree was not changed.")
         return False
@@ -530,7 +536,8 @@ def _tree_talk(root, draft, names, when: str, run=None, read_line=input, out=pri
                                                      line,
                                                      "the owner typed agree at a terminal; the tree was vetted leaf by leaf",
                                                      "No task row was added and nothing was started by this entry."))
-        goalagree.agree_write(root, new_tree, record, when, _log)
+        end_date = brief.get("end_date") if isinstance(brief, dict) else None
+        goalagree.agree_write(root, new_tree, record, when, _log, end_date=end_date) if end_date else goalagree.agree_write(root, new_tree, record, when, _log)
     except goalagree.AgreeError as error:
         if error.word == "again":
             out(f"{FILE} already holds this day with this hash. Nothing more was added.")

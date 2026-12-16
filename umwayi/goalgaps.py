@@ -173,7 +173,7 @@ def _block(title, body, nonce):
             "end " + mark]
 
 
-def gap_prompt(not_met, module, evidence_lines, code_map, nonce):
+def gap_prompt(not_met, module, evidence_lines, code_map, nonce, brief=None, today=None):
     """The whole question for the panel: the unmet rows, the module
     name, the evidence lines and the slice of the whole map as
     nonce-tagged data. The answer is one line per goal:
@@ -206,6 +206,14 @@ def gap_prompt(not_met, module, evidence_lines, code_map, nonce):
     lines += _block("The current module", name, mark)
     lines += _block("The failure evidence", "\n".join(evidence) or "(none)", mark)
     lines += _block("The code map slice for the whole map", sliced, mark)
+    if brief is not None and isinstance(brief, dict) and brief.get("end_date"):
+        try:
+            from umwayi import goalbrief as _gb
+            day = str(today) if today else __import__("datetime").date.today().isoformat()
+            for extra in _gb.extra_lines(brief, nonce, day):
+                lines.append(extra)
+        except Exception:
+            pass
     lines += ["End with one answer line per goal and nothing after them.",
               "Nonce: %s" % mark]
     return "\n".join(lines)

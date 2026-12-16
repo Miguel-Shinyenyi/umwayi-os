@@ -29,6 +29,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-16 | see the pull request | Muse Code try 7, step 17: drawing the queue from the vetted leaves | python3 -m unittest tests.test_muse_try_07_draw |
 | 2026-12-16 | see the pull request | Muse Code try 7, integration B: goal creation works from the command line, for real | python3 -m unittest tests.test_muse_try_07_connect |
 | 2026-12-16 | see the pull request | Muse Code try 7, integration C: commands for starting a project and for its lessons | python3 -m unittest tests.test_muse_try_07_commands |
+| 2026-12-16 | see the pull request | Muse Code try 7, step 21: a project that starts from an event set of rules | python3 -m unittest tests.test_muse_try_07_brief |
 | 2026-12-16 | see the pull request | Muse Code try 7, step 18: what a merge, a refusal, or a conflict sends back to the tree | python3 -m unittest tests.test_muse_try_07_back |
 | 2026-12-15 | 451 | Try 6 fix 3: a refused plan passes the guide turn, a failing guide stops the plan lane, a builder refusal records the run | python3 -m unittest tests.test_muse_try_06.Q0654GuideTurnTests tests.test_muse_try_06.Q0654LoopTurnTests tests.test_muse_try_06.Q0656PlanGiveUpTests tests.test_muse_try_06.Q0655RefusedRunTests |
 | 2026-12-15 | 450 | A plan with a task whose context is over the size limit is sent back to the guide once in the same run, and the tests and the guide now say so. | python3 -m unittest tests.goal.test_plan_context_correct tests.goal.test_plan_context_limit tests.goal.test_goalrun |

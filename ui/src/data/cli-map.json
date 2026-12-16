@@ -452,6 +452,16 @@
           "help": "print the lesson rows of a project, file them with --file",
           "line": "print the lesson rows of a project, file them with --file",
           "children": []
+        },
+        {
+          "name": "brief",
+          "path": [
+            "project",
+            "brief"
+          ],
+          "help": "copy a project brief and its spec files into this root; 0, 1 or 64",
+          "line": "copy a project brief and its spec files into this root",
+          "children": []
         }
       ]
     },

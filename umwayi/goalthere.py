@@ -137,7 +137,7 @@ def _block(title: str, body: str, nonce: str) -> list:
             "end " + mark]
 
 
-def there_prompt(rows, code_map, nonce: str) -> str:
+def there_prompt(rows, code_map, nonce: str, brief=None, today=None) -> str:
     """The whole question for the panel: the rows and the code map slice
     for the whole map as nonce-tagged data. The answer is one line per row:
     `row N|yes or partly or no|proof path|proof test or command|one line`."""
@@ -158,6 +158,17 @@ def there_prompt(rows, code_map, nonce: str) -> str:
              "N is the row number starting at 1. The one line says in one sentence why the verdict holds."]
     lines += _block("The rows to judge", "\n".join("%d. %s" % (n + 1, r) for n, r in enumerate(listed)), mark)
     lines += _block("The code map slice for the whole map", sliced, mark)
+    if brief is not None and isinstance(brief, dict) and brief.get("end_date"):
+        try:
+            from umwayi import goalbrief as _gb
+            day = str(today) if today else __import__("datetime").date.today().isoformat()
+            for extra in _gb.extra_lines(brief, nonce, day):
+                if extra.startswith("data ") or extra.startswith("end "):
+                    lines.append(extra)
+                else:
+                    lines.append(extra)
+        except Exception:
+            pass
     lines += ["End with one answer line per row and nothing after them.",
               "Nonce: %s" % mark]
     return "\n".join(lines)
@@ -229,7 +240,7 @@ def parse_there(text, nonce, rows, code_map) -> dict:
     return {"met": met, "not_met": not_met, "proof": proof, "downgraded": downgraded}
 
 
-def there(root_text, code_map, ask) -> dict:
+def there(root_text, code_map, ask, brief=None, today=None) -> dict:
     """Ask the panel once and return the record.
 
     The record holds met, proof, downgraded and line, plus not_met
@@ -240,7 +251,7 @@ def there(root_text, code_map, ask) -> dict:
     rows = end_lines(root_text)
     nonce = secrets.token_hex(8)
     try:
-        reply = ask(there_prompt(rows, code_map, nonce))
+        reply = ask(there_prompt(rows, code_map, nonce, brief, today))
     except Exception:
         reply = ""
     if not isinstance(reply, str):

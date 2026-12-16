@@ -102,12 +102,13 @@ def _tree_lines(tree) -> str:
         return "(the goal tree could not be read)"
 
 
-def talk_prompt(idea, tree, code_map, slice_folders, nonce: str) -> str:
+def talk_prompt(idea, tree, code_map, slice_folders, nonce: str, brief=None, today=None) -> str:
     """The whole prompt of one panel round.
 
     Fixed sentences, the owner idea and the talk so far as nonce-tagged data,
     the tree lines and the slice, and the answer shape: tagged lines of the
-    five kinds, each starting with the tag and this nonce.
+    five kinds, each starting with the tag and this nonce. With a brief the
+    brief text rides as nonce-tagged data with the days left.
     """
     said = []
     if isinstance(tree, dict) and isinstance(tree.get("said"), list):
@@ -123,6 +124,13 @@ def talk_prompt(idea, tree, code_map, slice_folders, nonce: str) -> str:
     lines += _data_block("The talk so far", "\n".join(said) or "(nothing yet)", nonce)
     lines += _data_block("The goal tree now", _tree_lines(tree), nonce)
     lines += _data_block("The code map slice", _slice_of(code_map, slice_folders), nonce)
+    if brief is not None and isinstance(brief, dict) and brief.get("end_date"):
+        try:
+            from umwayi import goalbrief as _gb
+            day = str(today) if today else _date.today().isoformat()
+            lines += _gb.extra_lines(brief, nonce, day)
+        except Exception:
+            pass
     lines.append("End with one tagged line per fact, each on its own line, nothing after them:")
     lines.append("%s %s built|%s|why one line" % (TAG, nonce, "|".join(BUILT_WORDS)))
     lines.append("%s %s resembles|system|mechanism (at most %d such lines)" % (TAG, nonce, MAX_ITEMS))
@@ -270,7 +278,7 @@ def _vet_every_leaf(tree, code_map, judge):
 def _vet_leaf(tree, node_id, code_map, extra: dict):
     """goalvet.vet_leaf with only the known vet keys from the mapping."""
     known = {}
-    for key in ("open_claims", "recent_claims", "guards", "limits", "which", "own"):
+    for key in ("open_claims", "recent_claims", "guards", "limits", "which", "own", "never"):
         if key in extra:
             known[key] = extra[key]
     return goalvet.vet_leaf(tree, node_id, code_map, **known)
@@ -513,7 +521,7 @@ def _agree_existing(fresh, current, rounds, owner_lines, out, day=None):
 
 
 def run_talk(idea, tree, *args, max_rounds=6, judge=None, code_map=None,
-             slice_folders=(), nonce=None, existing=False, **kw):
+             slice_folders=(), nonce=None, existing=False, brief=None, **kw):
     """Talk the idea over: ((new tree, record)).
 
     `ask(prompt)` is the panel, `read_line()` the owner, `out(line)` the
@@ -548,6 +556,38 @@ def run_talk(idea, tree, *args, max_rounds=6, judge=None, code_map=None,
     limit = max(1, min(limit, MAX_ROUNDS))
     fresh = copy.deepcopy(tree)
     base = {"said": [], "nonce": nonce}
+    if brief is None and isinstance(kw.get("brief"), dict):
+        brief = kw.get("brief")
+    talk_never = tuple(brief.get("never", ())) if isinstance(brief, dict) else ()
+    use_judge = judge
+    if talk_never:
+        if use_judge is None:
+            use_judge = {"never": talk_never}
+        elif isinstance(use_judge, dict) and "never" not in use_judge:
+            made_judge = dict(use_judge)
+            made_judge["never"] = talk_never
+            use_judge = made_judge
+        elif callable(use_judge):
+            orig = use_judge
+
+            def use_judge(tree_arg, leaf_id, code_map_arg, _orig=orig, _never=talk_never):
+                try:
+                    found = list(_orig(tree_arg, leaf_id, code_map_arg) or [])
+                except Exception:
+                    found = []
+                try:
+                    from umwayi import goalbrief as _gb2
+                    from umwayi import goaltree as _gt2
+                    node = _gt2.node(tree_arg, leaf_id)
+                    claims = list(node.get("area", ())) if isinstance(node, dict) else []
+                    fresh_new = list(node.get("new", ())) if isinstance(node, dict) else []
+                    bad = _gb2.offending(claims, fresh_new, _never)
+                    if bad and not any(word == "never" for word, _d in found):
+                        found.append(("never", bad))
+                except Exception:
+                    pass
+                return found
+
     current = None
     rounds = 0
     round_lines: list = []
@@ -559,7 +599,8 @@ def run_talk(idea, tree, *args, max_rounds=6, judge=None, code_map=None,
         if isinstance(shown, dict):
             shown["said"] = list(base["said"])
         try:
-            prompt = talk_prompt(idea, shown, code_map, folders, mark)
+            day_now = _talk_day(kw)
+            prompt = talk_prompt(idea, shown, code_map, folders, mark, brief, day_now)
         except Exception:  # noqa: BLE001  closed: a prompt that cannot be built ends the talk
             return copy.deepcopy(tree), {"outcome": "stopped", "rounds": rounds,
                                          "open_questions": [],
@@ -597,13 +638,32 @@ def run_talk(idea, tree, *args, max_rounds=6, judge=None, code_map=None,
                                              "open_questions": [], "named": []}
             talk_day = _talk_day(kw)
             if existing:
-                return _agree_existing(fresh, current, rounds, round_lines, out, talk_day)
+                made, record = _agree_existing(fresh, current, rounds, round_lines, out, talk_day)
+                if isinstance(brief, dict) and brief.get("end_date"):
+                    try:
+                        from umwayi import goalbrief as _gb5
+                        made = _gb5.stamp_tree(made, brief["end_date"])
+                    except Exception:
+                        pass
+                return made, record
             candidate = _propose(fresh, current, out)
             if candidate is None:
                 return copy.deepcopy(tree), {"outcome": "stopped", "rounds": rounds,
                                              "open_questions": _asked(current),
                                              "named": _named_ids(current, round_lines)}
-            done, asked = _finish(candidate, current, code_map, judge, read_line, out)
+            if isinstance(brief, dict) and brief.get("end_date"):
+                try:
+                    from umwayi import goalbrief as _gb3
+                    candidate = _gb3.stamp_tree(candidate, brief["end_date"])
+                except Exception:
+                    pass
+            done, asked = _finish(candidate, current, code_map, use_judge, read_line, out)
+            if isinstance(brief, dict) and brief.get("end_date"):
+                try:
+                    from umwayi import goalbrief as _gb4
+                    done = _gb4.stamp_tree(done, brief["end_date"])
+                except Exception:
+                    pass
             return done, {"outcome": "agreed", "rounds": rounds, "open_questions": asked,
                           "named": _named_ids(current, round_lines),
                           "agreement_id": agreement_id_for(_agree_text(done), talk_day)}
