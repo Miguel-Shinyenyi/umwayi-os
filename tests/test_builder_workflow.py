@@ -23,9 +23,10 @@ class BuilderWorkflowTests(unittest.TestCase):
         self.assertEqual(text.count("tools/affected_tests.py"), 1)
         self.assertTrue((REPO / "tools" / "affected_tests.py").is_file())
 
-    def test_the_ten_rules_are_numbered_in_order(self):
+    def test_the_eleven_rules_are_numbered_in_order(self):
+        # rule 11 (the owner, 2026-12-16): umwayi-os builds other people's projects; the self build is the first test case
         nums = re.findall(r"^(\d+)\. ", PATH.read_text(encoding="utf-8"), re.M)
-        self.assertEqual(nums, [str(i) for i in range(1, 11)])
+        self.assertEqual(nums, [str(i) for i in range(1, 12)])
 
     def test_the_key_rules_are_there(self):
         text = PATH.read_text(encoding="utf-8")

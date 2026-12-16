@@ -1336,6 +1336,10 @@
    "seconds": 19.5,
    "shard": 3
   },
+  "tests/test_muse_try_07_treeflag.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/test_muse_try_07_vet.py": {
    "seconds": 19.5,
    "shard": 5
