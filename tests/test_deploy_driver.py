@@ -1,6 +1,7 @@
 """deploy/driver.py (G-0256 T-03, T-06): one slice of a project's goal loop, with a stand-in for the loop."""
 import calendar
 import dataclasses
+import io
 import json
 import os
 import signal
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -1801,6 +1803,62 @@ class BehindSliceEscalationTests(Case):
         self.assertEqual(len([line for line in self.out if "was not fast forwarded" in line]), 2)
         self.assertTrue([line for line in self.out if "stayed behind twice" in line], self.out)
         self.assertEqual([line.split()[-1] for line in self.troubles()], ["root_behind"])
+
+
+class TimedOutputTests(Case):
+    """The default output puts the UTC date and time in front of each line, once."""
+
+    def setUp(self):
+        super().setUp()
+        self.printed = io.StringIO()
+        for patch in (mock.patch.object(driver, "_now", lambda: datetime(2026, 12, 16, 9, 5, 7, tzinfo=timezone.utc)),
+                      mock.patch("sys.stdout", self.printed)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def lines(self):
+        return self.printed.getvalue().splitlines()
+
+    def default_driver(self):
+        return driver.Driver(dataclasses.replace(PROJECT, enabled=False), self.home, environ={})
+
+    def test_a_driver_line_through_the_default_output_starts_with_the_time(self):
+        self.default_driver().run()
+        self.assertEqual(self.lines(), ["2026-12-16T09:05:07Z Ask me first: project toy is not enabled in the projects "
+                                        "file. Nothing was started."])
+
+    def test_main_uses_the_timed_output_by_default(self):
+        self.assertEqual(driver.main(["run", "self", "--slices", "0"]), 64)
+        self.assertEqual(self.lines(), [f"2026-12-16T09:05:07Z usage: --slices is a whole number from 1 to {driver.MAX_SLICES}"])
+
+    def test_each_line_of_a_text_with_line_breaks_gets_the_time(self):
+        self.default_driver().out("one\ntwo")
+        self.assertEqual(self.lines(), ["2026-12-16T09:05:07Z one", "2026-12-16T09:05:07Z two"])
+
+    def test_a_line_that_starts_with_a_time_is_unchanged(self):
+        self.default_driver().out("2026-12-15T23:59:58Z something happened")
+        self.assertEqual(self.lines(), ["2026-12-15T23:59:58Z something happened"])
+
+    def test_a_line_logged_by_notify_send_has_one_time_direct_and_relayed(self):
+        logged = []
+        sent = notify.send(notify.Message("k", "done", "All good."), {notify.TOPIC_ENV: TOPIC}, self.post, logged.append,
+                           lambda: datetime(2026, 12, 15, 8, 0, 1, tzinfo=timezone.utc))
+        self.assertTrue(sent)
+        d = self.default_driver()
+        d.out(logged[0])
+        d._read(mock.Mock(stdout=[logged[0] + "\n"]), [])
+        self.assertEqual(self.lines(), ["2026-12-15T08:00:01Z notify sent: Done: All good.",
+                                        "2026-12-15T08:00:01Z [toy] notify sent: Done: All good."])
+
+    def test_a_relayed_child_line_with_no_time_gets_exactly_one(self):
+        self.default_driver()._read(mock.Mock(stdout=["a task started\n"]), [])
+        self.assertEqual(self.lines(), ["2026-12-16T09:05:07Z [toy] a task started"])
+
+    def test_an_explicit_out_function_gets_the_lines_unchanged(self):
+        said = []
+        self.assertEqual(driver.main(["run", "self", "--slices", "0"], out=said.append), 64)
+        self.assertEqual(said, [f"usage: --slices is a whole number from 1 to {driver.MAX_SLICES}"])
+        self.assertEqual(self.lines(), [])
 
 
 if __name__ == "__main__":
