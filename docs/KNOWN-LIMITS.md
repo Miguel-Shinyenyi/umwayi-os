@@ -3482,6 +3482,41 @@ A builder started by a build lane inherits `UMWAYI_LANE=build`. Loop tests that 
 - No tree names the grow command. The refusal is one line and carries the fixed text `python3 -m deploy.maingoal grow --guide NAME --judges A,B`.
 - The idea rides whole. The draft is read under the 60,000 character bound of the main goal file and the prompt carries the idea uncut, so an idea of 8,000 characters is never cut or refused.
 
+### 486. The goal flow runs on a project that is not this repository
+
+The goal flow assumed this repository: two docs parts by right for
+every task, `python3 -m unittest` as the only test command, the repo
+tools whenever the worktree holds them, and the supervisor pair as the
+only author of number commits. A planted project that is not Python and
+has no docs parts or tools folder could not run the flow: the plan named
+files by right the project does not have, the scope check required a
+status part that does not exist, and the config refused the project's
+own file for its new keys.
+
+- What happens today: the project's own file `umwayi.json` holds
+`project_name`, `pr_header`, `own_files`, `test_command`, `tools` and
+`commit_author`. Each is bounded and validated, unknown keys are
+ignored, and a bad file falls back to today's values the way the brand
+does. `own_files` holds at most 4 path templates with `{goal}` and
+`{task}`; an empty list means none, and the default is today's two.
+Callers that know the root ask `umwayi/anyproject.py` for the
+project's list; `goalpacket.own_files` is unchanged. A project with
+none skips the status and limits requirement, the builder card, the
+tester scope lines and the docs part of the pull request text. The plan
+prompt names the project's own files and test command, or today's
+words when the file is absent. The merge tool, the number tool and the
+generated list run only when the worktree holds them and the project
+uses them; otherwise the step is skipped with its fixed word, never an
+error. The number step does nothing for a project with no own files.
+Number commits by the project's author are recognised next to today's
+pair; the `umwayi/` prefix stays a push guard. `umwayi project start`
+clones the new repository through the injected gh runner before writing
+the root files into the clone, resumable by its own state record.
+- Why it matters: umwayi-os exists to build other people's projects
+and this repository is only the first test case. Without the project
+file the flow cannot start, build, or publish anywhere else.
+- A later fix: the grow fixes, which ride another branch.
+
 ## Goal loop fix publish (G-0090)
 
 ### 380. The loop tries to publish a fix tip once and does not fetch main first
@@ -3996,3 +4031,9 @@ repository's own text stays byte for byte.
   steps only run checks the packet names as python3 -m unittest
   sentences; a planted project with no such checks opens its pull
   request without them, which the step test proves.
+
+## Grow pass fixes
+
+### 487. What the fixed grow pass still does not cover
+
+The grow pass after the try 7 fixes (2026-12-16) still leaves work to later passes. The over capacity backlog in the grow state file keeps titles only, one line each and at most 300, so a later pass can read what did not fit but cannot rebuild the aim, claim and checks from the backlog alone. The proven stage asks the areas the gaps goals claim and up to 12 more by most evidence events then size, so an area with no recent evidence and a small tree waits for a later pass or the proven all flag. The twice chain orders leaves that claim the same file by id, which settles the vet but does not say which leaf the owner wants first. An ask that returns nothing readable never counts toward the day, so a panel that answers with blank lines keeps the day open while still spending the per pass bound.

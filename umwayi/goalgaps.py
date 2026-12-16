@@ -314,6 +314,236 @@ def _depth_of(node_id):
     return node_id.count(".") + 1
 
 
+def _goal_title(goal, pos):
+    """The one line title of a proposal for the over capacity record."""
+    if isinstance(goal, dict):
+        title = goal.get("title")
+        if isinstance(title, str) and title:
+            return _one_line(title)[:TITLE_MAX] or ("Goal %d" % pos)
+    return "Goal %d" % pos
+
+
+def _goal_family(families, pos):
+    """The family of one proposal, or empty when the guide named none."""
+    if isinstance(families, (list, tuple)) and pos < len(families):
+        found = families[pos]
+        if isinstance(found, str) and found.strip():
+            return _one_line(found)
+    return ""
+
+
+def _area_list(area):
+    """The claim list of a proposal area held as one claim or many."""
+    if isinstance(area, (list, tuple)):
+        return [claim for claim in area if isinstance(claim, str)]
+    if isinstance(area, str):
+        return [area]
+    return []
+
+
+def _top_of(area):
+    """The top folder of a proposal area for grouping, blank when mixed."""
+    tops = set()
+    for claim in _area_list(area):
+        if not claim:
+            continue
+        body = claim[:-1] if claim.endswith("/") else claim
+        if not body or body == ".":
+            tops.add("")
+        elif "/" in body:
+            tops.add(body.split("/")[0] + "/")
+        else:
+            tops.add(body)
+    if len(tops) == 1:
+        return next(iter(tops))
+    return ""
+
+
+def _union_area(lists):
+    """The smallest sorted cover of claim lists, in tree record order.
+
+    The union, minus every claim that sits inside another claim of
+    the union. The cover still holds every input claim inside it, so
+    a group node with the cover stays outside no child.
+    """
+    seen = set()
+    for claims in lists:
+        for claim in claims:
+            if isinstance(claim, str) and claim:
+                seen.add(claim)
+    kept = sorted(claim for claim in seen
+                  if not any(other != claim and goaltree.inside(claim, [other])
+                             for other in seen))
+    return kept
+
+
+def _chunk_title(family, folder, part, parts):
+    base = (family or "Goals") + ": " + (folder or "the top files")
+    if parts > 1:
+        base = "%s (%d)" % (base, part)
+    return base[:TITLE_MAX] or "Goals"
+
+
+def _family_title(family, part):
+    base = family or "Goals"
+    if part > 1:
+        base = "%s (%d)" % (base, part)
+    return base[:TITLE_MAX] or "Goals"
+
+
+def place_grouped(tree, parent_id, goals, families=None):
+    """Add every proposal under the parent, grouping what does not fit.
+
+    Proposals that fit beside the parent's children land directly, one
+    child each, in input order. When there are more than the parent
+    holds, all proposals move under intermediate nodes: one node per
+    guide family, holding chunks of at most the width cap of leaves in
+    deterministic order by family, then top folder of the claim, then
+    title. A family run longer than width times width splits across
+    numbered family nodes. A group node's area is the union of its
+    children's areas, so every child stays inside its parent. A group
+    node carries no checks: only leaves are vetted.
+
+    Returns (new tree, ids placed, over titles, note). The note is
+    empty when every proposal landed. Over titles are the proposals
+    that could not land: past the width cap, past the depth cap, with
+    a claim outside the parent, or out of record shape. The input
+    tree is never changed.
+    """
+    wanted = list(goals) if isinstance(goals, (list, tuple)) else []
+    titles = [_goal_title(goal, pos) for pos, goal in enumerate(wanted)]
+    node = goaltree.node(tree, parent_id)
+    if node is None:
+        return tree, [], titles, "unknown"
+    if _depth_of(parent_id) >= MAX_DEPTH:
+        return tree, [], titles, "depth"
+    room = MAX_WIDTH - len(goaltree.children(tree, parent_id))
+    if room <= 0:
+        return tree, [], titles, "width"
+    if _depth_of(parent_id) > 1:
+        made, ids, over = _place_direct(tree, parent_id, wanted, titles)
+        if not over:
+            return made, ids, over, ""
+        full = len(goaltree.children(made, parent_id)) >= MAX_WIDTH
+        return made, ids, over, "width" if full else ""
+    if len(wanted) <= room:
+        made, ids, over = _place_direct(tree, parent_id, wanted, titles)
+        return made, ids, over, ""
+    return _place_nested(tree, parent_id, wanted, titles, families, room)
+
+
+def _place_direct(tree, parent_id, wanted, titles):
+    """Direct children in input order; what does not fit is over."""
+    made = tree
+    ids, over = [], []
+    for pos, goal in enumerate(wanted):
+        if len(goaltree.children(made, parent_id)) >= MAX_WIDTH:
+            over.append(titles[pos])
+            continue
+        try:
+            area = _area_list(goal.get("area")) if isinstance(goal, dict) else []
+            checks = goal.get("checks") if isinstance(goal, dict) else []
+            made = goaltree.add_child(made, parent_id, goal["title"],
+                                      goal["aim"], area,
+                                      checks=list(checks or ()))
+        except Exception:
+            over.append(titles[pos])
+            continue
+        kids = goaltree.children(made, parent_id)
+        ids.append(kids[-1]["id"])
+    return made, ids, over
+
+
+def _place_nested(tree, parent_id, wanted, titles, families, room):
+    """Every proposal under family and chunk nodes, in sorted order."""
+    fams = [_goal_family(families, pos) for pos in range(len(wanted))]
+    areas = [wanted[pos].get("area") if isinstance(wanted[pos], dict)
+             else None for pos in range(len(wanted))]
+    order = sorted(range(len(wanted)),
+                   key=lambda pos: (fams[pos], _top_of(areas[pos]),
+                                    titles[pos], pos))
+    runs = []
+    for pos in order:
+        if runs and runs[-1][0] == fams[pos]:
+            runs[-1][1].append(pos)
+        else:
+            runs.append((fams[pos], [pos]))
+    parts = []
+    for family, idxs in runs:
+        chunks = []
+        for pos in idxs:
+            if chunks and len(chunks[-1][1]) < MAX_WIDTH:
+                chunks[-1][1].append(pos)
+            else:
+                chunks.append((_top_of(areas[pos]), [pos]))
+        for num in range(0, max(len(chunks), 1), MAX_WIDTH):
+            parts.append((family, num // MAX_WIDTH + 1, chunks[num:num + MAX_WIDTH]))
+    counts = {}
+    for family, _part, _chunks in parts:
+        counts[family] = counts.get(family, 0) + 1
+    made = tree
+    ids, over = [], []
+    used = 0
+    tight = False
+    for family, part, chunks in parts:
+        if used >= room:
+            tight = True
+            for _top, idxs in chunks:
+                for pos in idxs:
+                    over.append(titles[pos])
+            continue
+        leaves = []
+        for _top, idxs in chunks:
+            for pos in idxs:
+                goal = wanted[pos]
+                area = _area_list(goal.get("area")) if isinstance(goal, dict) else []
+                checks = goal.get("checks") if isinstance(goal, dict) else []
+                leaves.append((pos, goal, area, list(checks or ())))
+        try:
+            made = goaltree.add_child(
+                made, parent_id, _family_title(family, part) if counts[family] > 1
+                else (family or "Goals"),
+                "Goals of the %s family from one grow pass."
+                % (family or "whole module"),
+                _union_area([area for _pos, _goal, area, _checks in leaves]))
+        except Exception:
+            for pos, _goal, _area, _checks in leaves:
+                over.append(titles[pos])
+            continue
+        family_id = goaltree.children(made, parent_id)[-1]["id"]
+        total = len(chunks)
+        for num, (top, idxs) in enumerate(chunks, 1):
+            try:
+                made = goaltree.add_child(
+                    made, family_id,
+                    _chunk_title(family, top, num, total),
+                    "Grouped goals: " + "; ".join(titles[pos] for pos in idxs)[:1800],
+                    _union_area([_area_list(wanted[pos].get("area"))
+                                 if isinstance(wanted[pos], dict) else []
+                                 for pos in idxs]))
+            except Exception:
+                for pos in idxs:
+                    over.append(titles[pos])
+                continue
+            chunk_id = goaltree.children(made, family_id)[-1]["id"]
+            for pos in idxs:
+                goal = wanted[pos]
+                try:
+                    area = _area_list(goal.get("area")) if isinstance(goal, dict) else []
+                    checks = goal.get("checks") if isinstance(goal, dict) else []
+                    made = goaltree.add_child(made, chunk_id, goal["title"],
+                                              goal["aim"], area,
+                                              checks=list(checks or ()))
+                except Exception:
+                    over.append(titles[pos])
+                    continue
+                kids = goaltree.children(made, chunk_id)
+                ids.append(kids[-1]["id"])
+        used += 1
+    note = "width" if tight else ""
+    return made, ids, over, note
+
+
 def add_goals(tree, parent_id, goals):
     """Add each goal as a child node of the parent through the tree
     module add_child. Nothing is written to disk.
