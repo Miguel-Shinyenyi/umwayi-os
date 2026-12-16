@@ -21,6 +21,7 @@ import secrets
 
 from umwayi import anyproject
 from umwayi import codeslice
+from umwayi import goalvet
 
 FIELDS = (
     ("networking", ("acknowledge", "retry with backoff", "timeouts", "flow control")),
@@ -212,8 +213,11 @@ def parse_row(text, nonce, area, fields) -> dict:
     holds family, problem, system, mechanism, today, gap and note. An
     entry whose gap is none states the reason and adds no goal; any
     other entry adds a goal dict with title, aim, area and checks.
-    Only lines after the last line holding the nonce are answers, so
-    an echoed prompt never parses as an answer.
+    A note that starts with a backtick span becomes two check lines
+    through goalvet.split_backticked: the command first, then the
+    sentence, both without backticks. Only lines after the last line
+    holding the nonce are answers, so an echoed prompt never parses
+    as an answer.
     """
     fams = _families_of(fields)
     wanted = set(fams)
@@ -238,8 +242,21 @@ def parse_row(text, nonce, area, fields) -> dict:
                             "reason": note})
             continue
         title = _one_line(gap)[:FREE_MAX].strip()
+        if note:
+            try:
+                split_checks = goalvet.split_backticked(note)
+            except Exception:
+                split_checks = [note]
+            if not isinstance(split_checks, list) or not split_checks:
+                split_checks = [note]
+            checks = [c for c in split_checks
+                      if isinstance(c, str) and c]
+            if not checks:
+                checks = [note]
+        else:
+            checks = []
         goal = {"title": title, "aim": gap, "area": area,
-                "checks": [note] if note else []}
+                "checks": checks}
         goals.append(goal)
         entries.append({"family": family, "problem": problem, "system": system,
                         "mechanism": mech, "today": today, "gap": gap,

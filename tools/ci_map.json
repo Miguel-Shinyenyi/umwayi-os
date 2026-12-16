@@ -372,6 +372,7 @@
   "tests/test_muse_try_07_tree.py": [],
   "tests/test_muse_try_07_treeflag.py": [],
   "tests/test_muse_try_07_vet.py": [],
+  "tests/test_muse_try_07_vetstrict.py": [],
   "tests/test_muse_try_07_view.py": [],
   "tests/test_muse_try_07_vote.py": [],
   "tests/test_muse_try_07_wire.py": ["umwayi.json"],

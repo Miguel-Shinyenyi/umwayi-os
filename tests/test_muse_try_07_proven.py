@@ -356,5 +356,217 @@ class Step07SourceTests(unittest.TestCase):
                 self.assertTrue(top in std or top == "umwayi", name)
 
 
+PROVEN_BACKTICK_EXAMPLES = (
+    ("`python3 -m unittest tests.test_schema` passes, with tests/test_schema.py loading db/schema.sql into in-memory sqlite3 and asserting both rejections and one accepted insert",
+     "python3 -m unittest tests.test_schema",
+     "passes, with tests/test_schema.py loading db/schema.sql into in-memory sqlite3 and asserting both rejections and one accepted insert"),
+    ("`sh check.sh` exits 0 on a clean tree, and exits nonzero when the count assertion in src/cart.ts is removed",
+     "sh check.sh",
+     "exits 0 on a clean tree, and exits nonzero when the count assertion in src/cart.ts is removed"),
+    ("`npm test` passes with assertions that add(\"\") and add(\"   \") are refused",
+     "npm test",
+     "passes with assertions that add(\"\") and add(\" \") are refused"),
+    ("`grep -q '^BEGIN;' db/migrate.sql && grep -q '^COMMIT;' db/migrate.sql` passes, and a forced failure rolls back",
+     "grep -q '^BEGIN;' db/migrate.sql && grep -q '^COMMIT;' db/migrate.sql",
+     "passes, and a forced failure rolls back"),
+)
+
+
+def proven_backtick_which(name):
+    if name in ("python3", "sh", "npm", "grep", "node", "make",
+                "test", "echo"):
+        return "/bin/" + name
+    return None
+
+
+class Step07BacktickTests(unittest.TestCase):
+    def proven_reply(self, nonce, note):
+        return ("read it\nNonce: %s\n"
+                "row|databases|lost rows|a ledger|constraints|"
+                "kept local|Close the rows gap.|%s\n" % (nonce, note))
+
+    def test_the_four_examples_store_command_first_sentence_second(self):
+        from umwayi import goaltree, goalvet
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            for line, command, sentence in PROVEN_BACKTICK_EXAMPLES:
+                with self.subTest(line=line[:30]):
+                    reply = self.proven_reply("abc987654321", line)
+                    found = goalproven.parse_row(
+                        reply, "abc987654321", "src", ("databases",))
+                    self.assertEqual(len(found["goals"]), 1)
+                    self.assertEqual(found["goals"][0]["checks"],
+                                     [command, sentence])
+                    for part in found["goals"][0]["checks"]:
+                        self.assertNotIn("`", part)
+                    record = goaltree.new_tree("shop", "Sell goods",
+                                               "Run the shop.", ["src/", "db/"],
+                                               "2026-12-15")
+                    made = goaltree.add_child(record, "1", "Cart work",
+                                              "Do the cart.", ["src/cart.ts"],
+                                              checks=list(
+                                                  found["goals"][0]["checks"]))
+                    self.assertEqual(goalvet.vet_leaf(
+                        made, "1.1", code_map,
+                        which=proven_backtick_which), [], line[:30])
+        finally:
+            tmp.cleanup()
+
+    def test_the_four_examples_pass_on_this_repo(self):
+        from umwayi import goaltree, goalvet
+        code_map = codemap.build(REPO)
+        for line, command, sentence in PROVEN_BACKTICK_EXAMPLES:
+            with self.subTest(line=line[:30]):
+                reply = self.proven_reply("abc987654321", line)
+                found = goalproven.parse_row(
+                    reply, "abc987654321", "docs", ("databases",))
+                self.assertEqual(found["goals"][0]["checks"],
+                                 [command, sentence])
+                record = goaltree.new_tree("vet", "Vet", "Vet.", ["docs/"],
+                                           "2026-12-15")
+                made = goaltree.add_child(record, "1", "Read", "Read.",
+                                          ["docs/"],
+                                          checks=list(
+                                              found["goals"][0]["checks"]))
+                self.assertEqual(goalvet.vet_leaf(
+                    made, "1.1", code_map,
+                    which=proven_backtick_which), [], line[:30])
+
+    def test_a_line_with_only_a_backticked_command_passes(self):
+        from umwayi import goaltree, goalvet
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            reply = self.proven_reply(
+                "abc987654321", "`python3 -m unittest tests.test_schema`")
+            found = goalproven.parse_row(
+                reply, "abc987654321", "src", ("databases",))
+            self.assertEqual(found["goals"][0]["checks"],
+                             ["python3 -m unittest tests.test_schema"])
+            record = goaltree.new_tree("shop", "Sell goods", "Run.",
+                                       ["src/", "db/"], "2026-12-15")
+            made = goaltree.add_child(record, "1", "Cart", "Do.",
+                                      ["src/cart.ts"],
+                                      checks=list(found["goals"][0]["checks"]))
+            self.assertEqual(goalvet.vet_leaf(made, "1.1", code_map,
+                                              which=proven_backtick_which),
+                             [])
+        finally:
+            tmp.cleanup()
+
+    def test_unmatched_and_empty_spans_stay_single_and_refused(self):
+        from umwayi import goaltree, goalvet
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            for line in ("`python3 -m unittest tests.test_schema passes",
+                         "`` passes with something"):
+                with self.subTest(line=line[:20]):
+                    reply = self.proven_reply("abc987654321", line)
+                    found = goalproven.parse_row(
+                        reply, "abc987654321", "src", ("databases",))
+                    self.assertEqual(found["goals"][0]["checks"], [line])
+                    record = goaltree.new_tree("shop", "Sell goods", "Run.",
+                                               ["src/", "db/"], "2026-12-15")
+                    made = goaltree.add_child(record, "1", "Cart", "Do.",
+                                              ["src/cart.ts"],
+                                              checks=list(
+                                                  found["goals"][0]["checks"]))
+                    findings = goalvet.vet_leaf(made, "1.1", code_map,
+                                                which=proven_backtick_which)
+                    self.assertEqual([w for w, _d in findings], ["nocheck"])
+        finally:
+            tmp.cleanup()
+
+    def test_a_400_char_note_is_left_without_checks(self):
+        long_note = "`" + "a" * 400 + "` passes with something"
+        reply = self.proven_reply("abc987654321", long_note)
+        found = goalproven.parse_row(
+            reply, "abc987654321", "src", ("databases",))
+        self.assertEqual(len(found["goals"]), 1)
+        self.assertEqual(found["goals"][0]["checks"], [])
+        from umwayi import goaltree, goalvet
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            record = goaltree.new_tree("shop", "Sell goods", "Run.",
+                                       ["src/", "db/"], "2026-12-15")
+            made = goaltree.add_child(record, "1", "Cart", "Do.",
+                                      ["src/cart.ts"], checks=[])
+            findings = goalvet.vet_leaf(made, "1.1", code_map,
+                                        which=proven_backtick_which)
+            self.assertEqual([w for w, _d in findings], ["nocheck"])
+        finally:
+            tmp.cleanup()
+
+    def test_a_backticked_prose_span_stays_refused(self):
+        from umwayi import goaltree, goalvet
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            reply = self.proven_reply("abc987654321", "`make sure it works`")
+            found = goalproven.parse_row(
+                reply, "abc987654321", "src", ("databases",))
+            self.assertEqual(found["goals"][0]["checks"],
+                             ["make sure it works"])
+            record = goaltree.new_tree("shop", "Sell goods", "Run.",
+                                       ["src/", "db/"], "2026-12-15")
+            made = goaltree.add_child(record, "1", "Cart", "Do.",
+                                      ["src/cart.ts"],
+                                      checks=list(found["goals"][0]["checks"]))
+            findings = goalvet.vet_leaf(made, "1.1", code_map,
+                                        which=proven_backtick_which)
+            self.assertEqual([w for w, _d in findings], ["nocheck"])
+            self.assertEqual(findings[0][1], (1, "reads as a sentence"))
+        finally:
+            tmp.cleanup()
+
+    def test_the_real_shop_proven_fixture_builds_leaves_that_pass(self):
+        from umwayi import goaltree, goalvet
+        reply = (REPO / "tests" / "data"
+                 / "grow_real_shop_proven_reply.txt").read_text(
+                     encoding="utf-8")
+        found = goalproven.parse_row(
+            reply, "zzz", "src", goalproven.fields_for("web"))
+        self.assertEqual(len(found["goals"]), 2)
+        first, second = found["goals"]
+        self.assertEqual(first["checks"], [
+            "python3 -m unittest tests.test_schema",
+            "passes, with tests/test_schema.py loading db/schema.sql "
+            "into in-memory sqlite3 and asserting both rejections "
+            "and one accepted insert"])
+        self.assertEqual(second["checks"], [
+            "sh check.sh",
+            "exits 0 on a clean tree, and exits nonzero when the count "
+            "assertion in src/cart.test.ts is made false"])
+        for goal in found["goals"]:
+            for part in goal["checks"]:
+                self.assertNotIn("`", part)
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            for goal in found["goals"]:
+                record = goaltree.new_tree("shop", "Sell goods", "Run.",
+                                           ["src/", "db/"], "2026-12-15")
+                made = goaltree.add_child(record, "1", "Work", "Do.",
+                                          ["src/cart.ts"],
+                                          checks=list(goal["checks"]))
+                self.assertEqual(goalvet.vet_leaf(
+                    made, "1.1", code_map,
+                    which=proven_backtick_which), [], goal["title"][:30])
+        finally:
+            tmp.cleanup()
+        repo_map = codemap.build(REPO)
+        for goal in found["goals"]:
+            record = goaltree.new_tree("vet", "Vet", "Vet.", ["docs/"],
+                                       "2026-12-15")
+            made = goaltree.add_child(record, "1", "Read", "Read.", ["docs/"],
+                                      checks=list(goal["checks"]))
+            self.assertEqual(goalvet.vet_leaf(made, "1.1", repo_map,
+                                              which=proven_backtick_which),
+                             [], goal["title"][:30])
+
+
 if __name__ == "__main__":
     unittest.main()
