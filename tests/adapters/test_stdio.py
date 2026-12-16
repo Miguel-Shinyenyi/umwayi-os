@@ -209,3 +209,71 @@ class MuseTests(StdioCase):
         self.assertEqual(self.hook({**payload, "tool_input": {"path": "../x", "content": "x"}}, args=args)[0], 2)
         self.assertEqual(os.path.getsize(mark), 2)
         self.assertEqual(self.raw(payload, args=self.args + ["--mark", "relative"])[0], 2)
+
+
+class AnsweredNoTests(StdioCase):
+    """Fix 4b Q-0683: an answered No row suppresses the same ask; a Yes answer, an open row and another type do not."""
+
+    BASH = {"tool_name": "bash", "tool_input": {"command": "git status"}, "cwd": "/work"}
+    WRITE = {"tool_name": "write_file", "tool_input": {"path": "notes.md"}, "cwd": "/work"}
+    BASH_ROW = "The muse platform asks first: may it do tool_bash?"
+    WRITE_ROW = "The muse platform asks first: may it do tool_write_file?"
+    QUIET = "Already answered No: The muse platform may not do {}; nothing added"
+
+    def setUp(self):
+        super().setUp()
+        with open(self.root / "rules.yaml", "a", encoding="utf-8") as f:
+            f.write("  - id: allow-queue-answer\n"
+                    "    title: The outside builder may answer rows\n"
+                    "    text: Answering a queue row is allowed.\n"
+                    "    verdict: yes\n"
+                    "    matchers:\n"
+                    "      type: queue_answer\n")
+        self.args = ["--root", str(self.root), "--platform", "muse", "--no-ask"]
+
+    def ask(self, payload):
+        return self.hook(payload, args=self.args)
+
+    def answer(self, row_id, text):
+        from io import StringIO
+        from umwayi.cli import main
+        out = StringIO()
+        code = main(["--root", str(self.root), "queue", "answer", row_id,
+                     "--answer", text, "--revisit-if", "none"], out=out)
+        self.assertEqual(code, 0, out.getvalue())
+
+    def test_answered_no_suppresses_the_same_ask(self):
+        code, answer, _ = self.ask(self.BASH)
+        self.assertEqual((code, answer["queue"]), (2, f"Added Q-0001 (decision): {self.BASH_ROW}"))
+        self.answer("Q-0001", "No")
+        code, answer, _ = self.ask(self.BASH)
+        self.assertEqual(code, 2)
+        self.assertEqual(answer["queue"], self.QUIET.format("tool_bash"))
+        self.assertEqual(len(self.queue_rows()), 1)
+
+    def test_an_answer_that_begins_with_no_suppresses_too(self):
+        self.ask(self.WRITE)
+        self.answer("Q-0001", "No, not this folder")
+        code, answer, _ = self.ask(self.WRITE)
+        self.assertEqual(answer["queue"], self.QUIET.format("tool_write_file"))
+        self.assertEqual(len(self.queue_rows()), 1)
+
+    def test_open_row_still_suppresses_a_duplicate_as_today(self):
+        self.ask(self.BASH)
+        code, answer, _ = self.ask(self.BASH)
+        self.assertEqual(answer["queue"], f"Already open, nothing added: Q-0001 (decision): {self.BASH_ROW}")
+        self.assertEqual(len(self.queue_rows()), 1)
+
+    def test_yes_answer_does_not_suppress(self):
+        self.ask(self.BASH)
+        self.answer("Q-0001", "Yes")
+        code, answer, _ = self.ask(self.BASH)
+        self.assertEqual(answer["queue"], f"Added Q-0002 (decision): {self.BASH_ROW}")
+        self.assertEqual(len(self.queue_rows()), 2)
+
+    def test_another_action_type_is_not_suppressed(self):
+        self.ask(self.BASH)
+        self.answer("Q-0001", "No")
+        code, answer, _ = self.ask(self.WRITE)
+        self.assertEqual(answer["queue"], f"Added Q-0002 (decision): {self.WRITE_ROW}")
+        self.assertEqual(len(self.queue_rows()), 2)

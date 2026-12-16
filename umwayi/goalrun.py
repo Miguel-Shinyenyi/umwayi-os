@@ -1262,8 +1262,10 @@ def child_argv(name, cap_uu, workdir, model_effort=(), scope_file=None, run_id=N
 # W56: the added line of a `umwayi check` entry (rules.log_entry) that blocked a tool call: a rule or no rule gave No or
 # Ask me first to an action type `tool_...`. A kill switch entry ("The kill switch gave No") is not a block by a rule.
 # W55b: a blocked shell call also names the first word of its command (rules.command_word).
+# Fix 4b Q-0682: a no-rule entry ends with the Matcher fields line (rules.matcher_fields), which is not a group.
 _BLOCK_ADDED = re.compile(r"(?:Rule (?P<rule>[a-z0-9][a-z0-9_-]{0,99}) gave|No rule gave) (?P<answer>No|Ask me first); "
-                          r"action type: (?P<type>tool_[A-Za-z0-9_.:-]{1,40})(?:; command word: (?P<word>[a-z0-9_.+-]{1,24}))?")
+                          r"action type: (?P<type>tool_[A-Za-z0-9_.:-]{1,40})(?:; command word: (?P<word>[a-z0-9_.+-]{1,24}))?"
+                          r"(?:; Matcher fields: .*)?")
 BLOCK_SOURCE = "umwayi check"
 # W78 5(g): every No and Ask me first answer to a tool call or a permission request of a helper, counted and nothing else
 _COUNT_ADDED = re.compile(r"(?:Rule [a-z0-9][a-z0-9_-]{0,99} gave|No rule gave) (?P<answer>No|Ask me first); "

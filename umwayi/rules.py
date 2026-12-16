@@ -103,6 +103,10 @@ class Decision:
     # W41 C2: the platform's id of the tool call (Claude Code's tool_use_id), kept only if it is plain. It goes in the Checked line
     # of the entry, so a call the platform reports and no entry names can be found after the run. Never in the JSON answer.
     tool_use_id: str | None = None
+    # Fix 4b Q-0682: the platform word the action carried and the folders of the action (its working folder and the
+    # folder of its path, never a file name), for the Matcher fields line of a no-rule entry. Never in the JSON answer.
+    platform: str | None = None
+    folders: list = field(default_factory=list)
 
     @property
     def exit_code(self) -> int:
@@ -556,6 +560,59 @@ def command_word(action: dict) -> str | None:
     return word if _COMMAND_WORD.fullmatch(word) else COMMAND_WORD_OTHER
 
 
+# Fix 4b Q-0682: the values of the Matcher fields line of a no-rule entry, the values the owner writes a rule row
+# from. The command text, a file name and the action JSON never reach the logbook: only the platform word, the action
+# type, the working folder and the folder of the path, and the command word as named today.
+_MATCHER_SECRET_MARKERS = (".env", ".pem", "id_rsa", "id_ed25519", ".aws", ".netrc", "serve.token", "token", "secret")
+MATCHER_VALUE_LIMIT = 200
+
+
+def clean_matcher_value(value: object) -> str:
+    """One logbook-safe word for a matcher value: [secret] when the value holds a secret marker, none when it is
+    missing, else the value on one line without quotes, bounded to 200 characters."""
+    if not isinstance(value, str) or not value:
+        return "none"
+    if any(m in value.casefold() for m in _MATCHER_SECRET_MARKERS):
+        return "[secret]"
+    text = "".join(c for c in value.replace('"', "").replace("'", "") if c.isprintable() or c.isspace())
+    text = " ".join(text.split())
+    if not text:
+        return "none"
+    return text[:MATCHER_VALUE_LIMIT]
+
+
+def safe_platform(action: dict) -> str | None:
+    """The platform word the action carried, or None when it is missing."""
+    p = action.get("platform")
+    return p if isinstance(p, str) and p else None
+
+
+def action_folders(action: dict) -> list:
+    """The folders of an action for the Matcher fields line: its working folder (cwd), and when the action has a
+    path, also the folder of that path (dirname only, never the file name)."""
+    folders = []
+    cwd = action.get("cwd")
+    if isinstance(cwd, str) and cwd:
+        folders.append(cwd)
+    path = action.get("path")
+    if isinstance(path, str) and path:
+        folder = posixpath.dirname(path)
+        if folder:
+            folders.append(folder)
+    return folders
+
+
+def matcher_fields(decision: Decision) -> str:
+    """The fixed Matcher fields line of a no-rule entry: the platform, the type and the folder a rule row is written
+    from, and the command word as named today."""
+    folders = [clean_matcher_value(f) for f in (decision.folders or [])]
+    folders = [f for f in folders if f != "none"]
+    return (f"Matcher fields: platform {clean_matcher_value(decision.platform)}; "
+            f"type {clean_matcher_value(decision.action_type)}; "
+            f"folder {', '.join(folders) if folders else 'none'}; "
+            f"command word {clean_matcher_value(decision.command_word)}")
+
+
 _TOOL_USE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
@@ -587,10 +644,15 @@ def _check(action_text: str | None, rules_path: Path, today: str | Callable[[], 
     except UmwayiError as e:
         return Decision(ASK, None, str(e))
     action_type = safe_action_type(action)
+    platform = safe_platform(action)
+    folders = action_folders(action)
     try:
         rules = load_rules(rules_path)
     except UmwayiError as e:
-        return Decision(ASK, None, f"Rules could not be loaded ({e}).", action_ok=True, action_type=action_type)
+        decision = Decision(ASK, None, f"Rules could not be loaded ({e}).", action_ok=True, action_type=action_type)
+        decision.platform = platform
+        decision.folders = folders
+        return decision
     decision = decide(rules, action, today)
     decision.action_ok = True
     decision.rules_ok = True
@@ -598,6 +660,8 @@ def _check(action_text: str | None, rules_path: Path, today: str | Callable[[], 
     decision.action_type = action_type
     decision.rules_sha256 = getattr(rules, "sha256", None)
     decision.command_word = command_word(action)
+    decision.platform = platform
+    decision.folders = folders
     return decision
 
 
@@ -630,7 +694,8 @@ def only_if_logged(decision: Decision, logged_sha256: str | None, why: str | Non
                     f"could not be logged before use ({why}), so the answer is {ASK}.", list(decision.matched),
                     action_ok=decision.action_ok, rules_ok=decision.rules_ok, rules_count=decision.rules_count,
                     action_type=decision.action_type, lapsed=list(decision.lapsed),
-                    rules_sha256=decision.rules_sha256)
+                    rules_sha256=decision.rules_sha256, platform=decision.platform,
+                    folders=list(decision.folders or []))
 
 
 def check_in_root(action_text: str | None, rules_path: Path, root: Path, when: str) -> Decision:
@@ -661,11 +726,15 @@ def log_entry(decision: Decision, when: str, run: str | None = None) -> logbook.
     if (decision.command_word and decision.action_type and not decision.stopped_by and decision.answer in (NO, ASK)
             and not (decision.autonomy and decision.autonomy.get("moved"))):
         what += f"; command word: {decision.command_word}"  # W55b: a blocked shell call names its first word only
+    added = f"{who}; {what}"
+    if decision.rule_id is None and decision.stopped_by is None and not (
+            decision.autonomy and decision.autonomy.get("moved")):
+        added += f"; {matcher_fields(decision)}"  # Fix 4b Q-0682: a no-rule entry names the matcher fields
     matched = ", ".join(decision.matched) if decision.matched else "none"
     return logbook.Entry(
         date=when,
         source="umwayi check",
-        added=f"{who}; {what}",
+        added=added,
         checked=(
             f"action read as a JSON object without duplicate keys: {'yes' if decision.action_ok else 'no'}; "
             f"rules.yaml loaded: {'yes' if decision.rules_ok else 'no'}"
