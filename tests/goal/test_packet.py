@@ -315,7 +315,8 @@ class StateTableTests(unittest.TestCase):
         self.assertEqual(set(T["running"]), {"in review", "failed", "needs owner", "stopped", "queued"})  # queued: G-0256, a lost task
         self.assertEqual(set(T["in review"]), {"merged"})
         self.assertEqual(set(T["needs owner"]), {"queued", "stopped", "merged"})  # merged: Q-0446, its pull request was merged
-        for end in ("merged", "failed", "stopped"):
+        self.assertEqual(set(T["failed"]), {"merged"})  # merged: Q-0592, its own pull request was merged after it failed
+        for end in ("merged", "stopped"):
             self.assertEqual(set(T[end]), set())
 
     def test_a_random_walk_accepts_only_table_transitions(self):
@@ -336,7 +337,8 @@ class StateTableTests(unittest.TestCase):
         failed = {"builder", "outcome", "scope", "tests", "rejected", "stalled", "looping", "budget", "timeout", "readonly",
                   "tester", "check", "empty"}  # empty: a build that made nothing (cause nothing_built)
         stopped = {"kill", "owner", "log", "signal", "unanswered", "supervisor"}
-        needs = {"ask", "unclear", "busy", "dirty", "leftover", "stale", "config", "fix_cap"}  # fix_cap: G-0033 T-01
+        needs = {"ask", "unclear", "busy", "dirty", "leftover", "stale", "config", "fix_cap",
+                 "pr_closed"}  # fix_cap: G-0033 T-01; pr_closed: Q-0646, its pull request was closed without a merge
         self.assertEqual(set(gp.REASONS["failed"]), failed)
         self.assertEqual(set(gp.REASONS["stopped"]), stopped)
         self.assertEqual(set(gp.REASONS["needs owner"]), needs)

@@ -933,6 +933,48 @@ def _bring_up_goal(ctx, st, repo, open_now, mine, at, ran) -> bool:
     return False
 
 
+def _behind_and_stuck(ctx, goal, task, number, branch, head, repo) -> bool:
+    """Q-0645, Q-0447: True when the pull request sits behind main and held: its CI is red, or both judges
+    rejected it with fix tries left. Only then does the main merge step take a mergeable pull request like a
+    conflicting one, so main is merged into the task branch once before the next fix try. Reads only; anything
+    that cannot be read is False. No new git words: the behind check is the read `goal publish` already uses,
+    and the merge itself is the conflicting path below."""
+    from umwayi import goalfix, goalgit as gg  # late: only this read needs them
+
+    try:
+        behind = gg.branch_behind_origin(ctx.root, branch)
+    except (UmwayiError, OSError, ValueError):
+        return False
+    if not behind:
+        return False
+    try:
+        events = goalci._events(ctx, goal, task)
+    except (UmwayiError, OSError):
+        events = None
+    if goalfix.failed_tries(events) >= goalfix.MAX_TRIES:
+        return False  # the cap is reached: no fix try can start, so no merge starts for one
+    gh = shutil.which("gh")
+    if isinstance(gh, str) and gh.startswith("/"):
+        try:
+            runs = goalci.read_runs(gh, repo, head)
+        except (UmwayiError, OSError, ValueError):
+            runs = None
+        if runs is not None and any(r.get("conclusion") == "failure" for r in runs):
+            return True
+    if not events:
+        return False  # the reject check below needs the log; red alone already answered above
+    pending = None
+    for e in events:
+        if not (isinstance(e, dict) and isinstance(e.get("data"), dict)):
+            continue
+        if e.get("kind") == goallog.PANEL_KIND:
+            pending = e["data"]
+        elif e.get("kind") == goalfix.FIX_TRY_KIND and e["data"].get("result") == "passed":
+            pending = None  # a passed try took the reject away
+    return (isinstance(pending, dict) and pending.get("rejects") == 2
+            and pending.get("head") == head)  # the reject is for the head GitHub shows now
+
+
 def _bring_up(ctx, st, at, ran):
     def why(cause, line, number=None, head=None):
         goalci.once(ctx.say, st.said, cause, number, head, line)
@@ -956,9 +998,17 @@ def _bring_up(ctx, st, at, ran):
     if open_now is None:
         why("main_list", f"Main merge waits: the open pull requests of {repo} could not be read.", published)
         return
+    shut = [m for m in mine if m[2] not in open_now]
     mine = [m for m in mine if m[2] in open_now]
+    if shut:
+        # Q-0646: a pull request GitHub says CLOSED without a merge is recorded and its task needs the owner,
+        # so the stale line below stops. What is left (another branch, MERGED, unreadable, unrecorded) still waits.
+        shut = goalci.note_closed_without_merge(ctx, ctx.say, repo, shut, open_now)
     if not mine:
-        why("main_not_open", f"Main merge waits: pull request {published} of a task in review is not open on {repo}.", published)
+        if not shut:
+            return
+        left = goalci.numbers(shut)
+        why("main_not_open", f"Main merge waits: pull request {left} of a task in review is not open on {repo}.", left)
         return
     if _bring_up_goal(ctx, st, repo, open_now, mine, at, ran):
         return  # a combined goal's pull request is brought up on the goal branch, not on a task branch
@@ -977,10 +1027,18 @@ def _bring_up(ctx, st, at, ran):
         # main breaks once both are merged (2026-12-14, five times). Such a pull request is merged with main like one
         # that conflicts; the merge gives its part the next free number.
         if head is None or not goalpush.limit_number_clash(ctx.root, head, goalpush.limits_parts_of(ctx.root, head)):
-            return
-        why("main_number", f"Main merge: a known limit of pull request #{number} has a number that main also has. Main is "
-                           "merged into it, which gives it the next free number.", number, head)
-        answer = "conflicting"
+            if head is not None and _behind_and_stuck(ctx, goal, task, number, branch, head, repo):
+                # Q-0645, Q-0447: behind main and held (red, or both judges rejected with fix tries left): main is
+                # merged into the branch first, by the conflicting path below, once, before the next fix try.
+                # No new git words: the branch check and the merge below are the steps that already run for a
+                # conflicting pull request.
+                answer = "conflicting"
+            else:
+                return
+        else:
+            why("main_number", f"Main merge: a known limit of pull request #{number} has a number that main also has. Main is "
+                               "merged into it, which gives it the next free number.", number, head)
+            answer = "conflicting"
     if answer != "conflicting":
         cause = {"unknown": "GitHub does not yet say whether it can be merged",
                  "elsewhere": f"GitHub does not show it open on {branch}",

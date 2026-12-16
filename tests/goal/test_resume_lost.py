@@ -2,6 +2,7 @@
 
 The real supervisor with fake helpers as real child processes, in a real git root. The supervisor's death is an
 exception that no handler of the supervisor catches, raised from its own sleep while a helper runs."""
+import time
 import unittest
 from pathlib import Path
 
@@ -17,10 +18,19 @@ class Died(BaseException):
 
 class ResumeCase(rs.RunCase):
     def die_when(self, ready):
+        # Q-0628: the death wait runs on the fake clock, which stands still while the real helper starts: the
+        # supervisor's stall and timeout judges read the fake clock, so a slow machine cannot fail the wait by
+        # timing. Past a real minute (a helper that never starts) the clock moves again, so a stuck run still
+        # ends instead of hanging here.
+        start = time.monotonic()
+
         def sleep(seconds):
             if ready():
                 raise Died()
-            self.sleep(seconds)
+            if time.monotonic() - start < 60:
+                self.sleep(0)
+            else:
+                self.sleep(seconds)
         return sleep
 
     def lose(self, goal, scripts, ready):
@@ -57,7 +67,9 @@ class ResumeTests(ResumeCase):
     def test_a_supervisor_lost_while_the_builder_ran_runs_the_builder_again_in_its_worktree(self):
         goal = self.approved(1)
         half = {"steps": [{"write": "umwayi/piece1.py", "text": "half\n"}, {"sleep": 20}], "spend": 2}
-        self.lose(goal, [half], lambda: self.children.started() == 1 and (self.tree(goal) / "umwayi" / "piece1.py").exists())
+        piece = lambda: self.tree(goal) / "umwayi" / "piece1.py"
+        # its text, not its existence: a file exists for a moment before what is written to it is there
+        self.lose(goal, [half], lambda: self.children.started() == 1 and piece().exists() and piece().read_text() == "half\n")
         tree = self.tree(goal)
         self.assertEqual((tree / "umwayi" / "piece1.py").read_text(), "half\n")  # what the builder had written is there
         self.assertEqual(gr.lost_point(self.root, goal, "T-01")[0], "builder")

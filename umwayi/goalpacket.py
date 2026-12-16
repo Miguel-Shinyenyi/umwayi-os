@@ -54,7 +54,7 @@ TRANSITIONS = {
     "in review": ("merged",),
     "needs owner": ("queued", "stopped", "merged"),  # merged: its own pull request was merged while it waited (Q-0446)
     "merged": (),
-    "failed": (),
+    "failed": ("merged",),  # merged: its own pull request was merged after the task failed (Q-0592)
     "stopped": (),
 }
 REASONS = {
@@ -65,7 +65,7 @@ REASONS = {
     "failed": ("builder", "outcome", "scope", "tests", "rejected", "stalled", "looping", "budget", "timeout", "readonly",
                "tester", "check", "empty"),
     "stopped": ("kill", "owner", "log", "signal", "unanswered", "supervisor"),
-    "needs owner": ("ask", "unclear", "busy", "dirty", "leftover", "stale", "config", "fix_cap"),
+    "needs owner": ("ask", "unclear", "busy", "dirty", "leftover", "stale", "config", "fix_cap", "pr_closed"),
 }
 
 # One cause, one (state, reason). `reason_for` is the only function that chooses a reason word (W9.R6.2).
@@ -135,6 +135,7 @@ CAUSES = {
     "worktree_not_made": ("needs owner", "config"),
     "agent_exit_64": ("needs owner", "config"),
     "fix_cap": ("needs owner", "fix_cap"),  # G-0033: the third failed fix try of a task (docs/goal-fix-loop-design.md)
+    "pull_request_closed": ("needs owner", "pr_closed"),  # Q-0646: the task's pull request was closed without a merge
     # the other moves
     "owner_answered_yes": ("queued", "answered"),
     "plan_approved": ("queued", "approved"),
