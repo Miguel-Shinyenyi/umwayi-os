@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-16 | see the pull request | 10.52 try 07 step 22 docs half: builder lessons from projects as fixed queue rows, at most five new rows per call with if-not-open dedupe | docs checks only |
 | 2026-12-16 | see the pull request | Muse Code try 7, step 20: one command starts a project from nothing, in five resumable parts after an agree | python3 -m unittest tests.test_muse_try_07_start |
 | 2026-12-16 | see the pull request | Muse Code try 7, integration A: one grow pass from a main goal to a vetted tree | python3 -m unittest tests.test_muse_try_07_grow |
 | 2026-12-16 | see the pull request | Muse Code try 7, step 17: drawing the queue from the vetted leaves | python3 -m unittest tests.test_muse_try_07_draw |
