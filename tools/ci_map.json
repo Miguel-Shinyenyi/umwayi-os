@@ -368,6 +368,7 @@
   "tests/test_muse_try_07_view.py": [],
   "tests/test_muse_try_07_vote.py": [],
   "tests/test_one_pull_request_at_a_time.py": [],
+  "tests/test_open_mode_full_cap.py": ["umwayi.json"],
   "tests/test_owner_stop.py": ["adapters", "rules.yaml"],
   "tests/test_panel.py": ["umwayi.json"],
   "tests/test_panel_approves.py": ["umwayi.json"],
