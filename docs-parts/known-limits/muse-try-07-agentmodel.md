@@ -1,0 +1,5 @@
+section: Muse
+title: A Muse model from agents.yaml and the model gone line
+number: 490
+
+A Muse or Claude Code agent may name its model in agents.yaml (2026-12-16): a Muse model is one token of 1 to 80 letters, digits, dot, dash or underscore, never starting with a dash and with no slash, and a Claude Code model is the same shape `agent run --model` already accepts. A Muse run passes it as `--model` before the prompt; an explicit `--model` of `agent run` stays refused for Muse, while for Claude Code the explicit option wins over the file. A Muse run that fails with the words `does not exist or you lack access` is reported with one fixed line starting `refused: model_gone`, naming the file model, else the name Muse gave, else its default. What stays open: the read scans the run standard output only, keeps the first 1 MiB and only fires on a nonzero exit; the exit stays 2 with the word `model_gone`, and the lane stop on that word waits for the owner control files; `goal approve` still records the fixed word `muse` for a Muse builder. Kiro, OpenCode and the goal supervisor need no change: the supervisor already gives a Muse run no `--model`.
