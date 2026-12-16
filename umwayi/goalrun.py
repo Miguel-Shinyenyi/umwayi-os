@@ -3456,7 +3456,7 @@ class _Run:
             return ()
         try:
             from umwayi import goalconflict  # late: it imports this module for its one tool runner
-            command = _project_command(self.root)
+            command = _project_command(getattr(self, "root", None))  # no root (a stand-in run) keeps today's command
             wanted = [(n, goalconflict.check_argvs([c], command)) for n, c in enumerate(self.packet.checks, 1)]
             environ = tool_environ(self.env.child_environ())
         except Exception:  # noqa: BLE001  the prompt then reads as before
