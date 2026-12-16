@@ -41,7 +41,8 @@ import re
 import shutil
 import time
 
-from umwayi import fsutil, goalconflict, goaldocs, goalfix, goalgit as gg, goallog, goalpacket as gp, goalpublish
+from umwayi import anyproject, fsutil, goalconflict, goaldocs, goalfix, goalgit as gg, goallog, goalpacket as gp
+from umwayi import goalpublish
 from umwayi import goalstate as gs, goalworktree, kill, logbook, taskqueue
 from umwayi.errors import UmwayiError
 
@@ -58,6 +59,26 @@ _TASK = re.compile(r"T-[0-9]{2}")
 _REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
 _BRANCH = re.compile(r"umwayi/g-[0-9]{4,6}-t-[0-9]{2}")
 _TIP = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+def _tool_on(root, name) -> bool:
+    """True when the project at root uses the named repo tool. Any
+    doubt reads as true: today's behaviour, which uses the tool when
+    the worktree holds it."""
+    try:
+        return anyproject.tool_enabled(root, name)
+    except Exception:  # noqa: BLE001  any doubt uses the tool
+        return True
+
+
+def _own_empty(root, goal, task) -> bool:
+    """True when the project at root wants no own files for the task.
+    Any doubt reads as false: today's behaviour, which requires the
+    two docs parts."""
+    try:
+        return len(anyproject.own_files_for(root, goal, task)) == 0
+    except Exception:  # noqa: BLE001  any doubt keeps today's two
+        return False
+
+
 _PART_REL = re.compile(r"docs-parts/known-limits/[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.md")  # one file of the limits folder
 _GITHUB = ("https://github.com/", "git@github.com:", "ssh://git@github.com/")
 
@@ -142,8 +163,13 @@ def _past_reviewed(root, branch: str, reviewed: str, head: str):
 
     Returns None for anything else (any doubt is None), else True when a merge of main is among them. Reads only."""
     from umwayi import goalcommit
-    who = (goalcommit.AUTHOR, "umwayi-os@invalid") * 2
-    message = re.compile(re.escape(f"{goalcommit.AUTHOR}: the number ") + "[1-9][0-9]{0,6}"
+    try:
+        aname, aemail = anyproject.commit_author(root)
+    except Exception:  # noqa: BLE001  any doubt keeps today's pair
+        aname, aemail = goalcommit.AUTHOR, "umwayi-os@invalid"
+    pairs = {(goalcommit.AUTHOR, "umwayi-os@invalid") * 2, (aname, aemail) * 2}
+    alt = "|".join(sorted({re.escape(goalcommit.AUTHOR), re.escape(aname)}))
+    message = re.compile(r"(?:" + alt + r"): the number [1-9][0-9]{0,6}"
                          + re.escape(f" of the pull request of {branch}\n"))
     allowed = {goalcommit.number_part(branch), goalcommit.STATUS_LOG}
     try:
@@ -162,7 +188,7 @@ def _past_reviewed(root, branch: str, reviewed: str, head: str):
                 if not _is_regen_commit(root, sha, below):
                     return None
                 on_merge = False
-            elif len(parents) == 1 and tuple(author) == who and message.fullmatch(text):
+            elif len(parents) == 1 and tuple(author) in pairs and message.fullmatch(text):
                 changed = gg.commit_changes(root, sha)
                 if not changed or any(mode != "100644" or path not in allowed for mode, path in changed):
                     return None
@@ -198,7 +224,7 @@ def _merge_first(root, when: str, goal: str, task: str, branch: str, tip: str, r
     except (gg.GitError, gg.Refused, gg.PathRefused):
         return "worktree", tip
     new, code = tip, None
-    if behind and _has_merge_tool(path):
+    if behind and _has_merge_tool(path) and _tool_on(root, "merge_main"):
         word, code = _run_merge(root, when, goal, task, path, tip)
         if word is not None:
             return word, tip
@@ -695,7 +721,7 @@ def merge_open(root, goal: str, task: str, repo: str, head: str, *, when: str) -
             return "worktree"
     except (gg.GitError, gg.Refused, gg.PathRefused):
         return "worktree"
-    if not _has_merge_tool(path):
+    if not _has_merge_tool(path) or not _tool_on(root, "merge_main"):
         return "no_tool"
     word, code = _run_merge(root, when, goal, task, path, head)
     if word == "merge_failed" and code == TOOL_FAILED:  # the tool put the tree back
@@ -932,6 +958,10 @@ def restore_fix_number(root, goal: str, task: str, number: int) -> bool:
         path = gg.worktree_path(gg.real_root(root), goal, task)
     except (UmwayiError, ValueError, TypeError):
         return False
+    if _own_empty(root, goal, task):
+        return True  # a project with no own files: the number step does nothing and says so
+    if not _tool_on(root, "pr_number"):
+        return False
     made = not os.path.lexists(path)
     if made:
         try:
@@ -972,7 +1002,8 @@ def restore_fix_number(root, goal: str, task: str, number: int) -> bool:
 def number_pr(root, goal: str, task: str, repo: str, number: int, *, when: str) -> str:
     """After a pull request opened for this task: write its number into the task's status part, commit it as the supervisor and push
     it as a fast-forward of the same branch, so no one has to run `tools.pr_number` by hand (owner, 2026-12-09). Returns one fixed word.
-    `numbered`: committed and pushed. `nothing`: the repo has no such tool or the part already holds the number. Not done: `kill`,
+    `numbered`: committed and pushed. `nothing`: the repo has no such tool, the project wants no own files or turned
+    the tool off, or the part already holds the number. Not done: `kill`,
     `name`, `state` (the task is not in review), `moved` (the branch lost the reviewed tip), `dirty` (the worktree has a change),
     `worktree` (it could not be made or used), `no`, `ask`, `unlogged`, `tool_failed`, `commit_failed`, `path`, `origin`,
     `failed`, `unrecorded`.
@@ -987,6 +1018,8 @@ def number_pr(root, goal: str, task: str, repo: str, number: int, *, when: str) 
             and 0 < number < 10_000_000):
         return "name"
     branch = gp.branch_name(goal, task)
+    if _own_empty(root, goal, task):
+        return "nothing"  # a project with no own files: the number step does nothing and says so
     try:
         tip = _in_review(root, goal, task, branch)
         if tip is None:
@@ -1021,7 +1054,7 @@ def _number_in(root, goal: str, task: str, repo: str, number: int, branch: str, 
             return "dirty" if found == "uncommitted" else "worktree"
     except (gg.GitError, gg.Refused, gg.PathRefused):
         return "worktree"
-    if not _has_pr_number_tool(path):
+    if not _has_pr_number_tool(path) or not _tool_on(root, "pr_number"):
         return "nothing"
     if not _origin_is(gg.real_root(root), repo):
         return "origin"

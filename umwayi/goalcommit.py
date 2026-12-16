@@ -17,7 +17,7 @@ import os
 import re
 from dataclasses import dataclass
 
-from umwayi import goalgit as gg
+from umwayi import anyproject, goalgit as gg
 
 _BRANCH = re.compile(r"umwayi/g-[0-9]{4,6}-t-[0-9]{2}")
 _PREFIX = ("git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgSign=false",
@@ -344,7 +344,11 @@ def auto_resolve_merge(root, worktree: str, merge: Merge):
     resolved, remaining = [], []
     try:
         directory = gg.check_path(root, worktree, must_exist=True)
-        entries = generated_regen(directory)
+        try:
+            use = anyproject.tool_enabled(root, "generated_files")
+        except Exception:  # noqa: BLE001  any doubt uses the list
+            use = True
+        entries = generated_regen(directory) if use else None
         if entries is None:
             return (), tuple(merge.conflicted)
         for path in merge.conflicted:

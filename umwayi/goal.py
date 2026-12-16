@@ -54,7 +54,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from umwayi import agents, budget, enforce, fsutil, goalbudget, goaldocs, goalgit as gg, goallog, goalpacket as gp, goalrun as gr, goalstate as gs
+from umwayi import agents, anyproject, budget, enforce, fsutil, goalbudget, goaldocs, goalgit as gg, goallog
+from umwayi import goalpacket as gp, goalrun as gr, goalstate as gs
 from umwayi import goalfix, goalpropose as gpr
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
 from umwayi import goalwhy, goalworktree
@@ -481,6 +482,17 @@ def _mode_lines(ctx, goal, roles):
     return lines
 
 
+def _project_own(root, goal, task):
+    """The own files of one task for the project at root, by right.
+
+    The default is today's two, so this repository shows byte for byte
+    what it always did. Never raises for a file doubt."""
+    try:
+        return anyproject.own_files_for(root, goal, task)
+    except Exception:  # noqa: BLE001  any doubt keeps today's two
+        return gp.own_files(goal, task)
+
+
 def _tree_lines(root, packets):
     """The owner, 2026-12-14: what the files of each task hold, read by code (`umwayi/planfiles.py`), the same lines
     the judges of a plan get (`deploy/panelstep.py`). Reading only: a tree that cannot be read prints nothing extra."""
@@ -506,13 +518,19 @@ def _print_show(ctx, goal, proposal=None, builder=None, tester=None):
     seen = _tree_lines(ctx.root, packets) if not g["approved"] else {}
     for p, t in _packets(ctx, goal):
         state = ("dropped" if t["dropped"] else t["state"]) if t else "proposed"
-        own = gp.own_files(goal, p.id)
+        own = _project_own(ctx.root, goal, p.id)
         ctx.say(f"  {p.id}  {state}  {p.size} min  model {p.model or '(blank)'}  effort {p.effort or '(blank)'}  "
                 f"budget {p.budget_uu if p.budget_uu is not None else '(blank)'} UU",
                 f"    Goal: {p.goal}")
         for i, c in enumerate(p.checks, 1):
             ctx.say(f"    Check {i}: {c}")
-        ctx.say("    Files: " + ", ".join(list(p.files) + list(own)) + " (the last two by right)",
+        if len(own) == 2:
+            by_right = " (the last two by right)"
+        elif own:
+            by_right = f" (the last {len(own)} by right)"
+        else:
+            by_right = ""
+        ctx.say("    Files: " + ", ".join(list(p.files) + list(own)) + by_right,
                 "    Context: " + (", ".join(p.context) if p.context else "(none)"))
         for line in seen.get(p.id, ()) if t is None else ():  # a plan that waits: what umwayi read, as judges see it
             ctx.say(f"    read by umwayi in the tree: {line}")

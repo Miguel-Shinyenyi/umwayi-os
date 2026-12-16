@@ -97,7 +97,7 @@ class ReviewByTests(LessonRepo):
 
     def test_an_entry_without_review_by_lists_as_before(self):
         old = [e for e in g.load(REPO) if not e.id.startswith("lesson-")]
-        self.assertEqual(len(old), 31)
+        self.assertEqual(len(old), 32)  # 31 and the any-project-first entry (rule 11, 2026-12-16)
         self.assertTrue(all(e.review_by is None and e.test is None for e in old))  # the entries before the lessons are unchanged
 
 

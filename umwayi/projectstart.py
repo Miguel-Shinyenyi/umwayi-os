@@ -4,24 +4,27 @@ One command starts a project: the driver does every part itself. The
 module creates only after an agree recorded in the talk, and only once
 per agreement id: a second run with the same agreement creates nothing.
 A start that stops halfway goes on from where it stopped and never
-creates a second repository: each of the five parts writes one
+creates a second repository: each of the six parts writes one
 logbook-style record line to a state file before the next part runs.
 
-The five parts, in order:
+The six parts, in order:
 
 1. create the repository, public only with an open source licence
    (the default is MIT), and a first commit with the name and the aim.
-2. make the goal root: the main goal file with the talk text, the
+2. clone the new repository to the folder, through the injected gh
+   runner (`gh repo clone OWNER/NAME FOLDER`). The root files of the
+   next part are written into that clone.
+3. make the goal root: the main goal file with the talk text, the
    empty rules, the empty queue, the autonomy settings and the units
    file. The shapes are the ones the driver itself uses for a new
    root. No secret and no key is written.
-3. add the first check workflow to the new repository. A Python
+4. add the first check workflow to the new repository. A Python
    project runs the test suite; any other project only runs the
    stated command from the project's own file.
-4. add the project to the driver list in OFF state, through
+5. add the project to the driver list in OFF state, through
    registry_with_project, which returns the new text while the
    caller writes it. OFF until the owner turns it on.
-5. a final record line ``done``.
+6. a final record line ``done``.
 
 It never creates a private repository or takes a paid plan (one fixed
 line refuses either), never deletes or renames a repository, never
@@ -359,7 +362,7 @@ def _save(fs, state_path, state) -> None:
 
 
 def main(argv, out, gh, fs):
-    """Start a project: the five parts in order, resumable by state.
+    """Start a project: the six parts in order, resumable by state.
 
     Returns 0 when the project is started or was already started for
     this agreement, 1 when the start is refused or stops halfway, and
@@ -395,6 +398,7 @@ def main(argv, out, gh, fs):
                    "aim": hashlib.sha256(aim.encode("utf-8")).hexdigest(),
                    "check": check, "cap": cap, "schedule": schedule}
     created = "created %s/%s public %s" % (owner, name, licence)
+    cloned = "cloned %s/%s" % (owner, name)
     rooted = "root %s main-goal rules queue autonomy units" % name
     flowed = "workflow %s check" % name
     listed = "registry %s off" % name
@@ -427,6 +431,17 @@ def main(argv, out, gh, fs):
             out(STOPPED.format(part="first commit") + " (gh said %d)." % code)
             return 1
         state["records"].append(created)
+        try:
+            _save(store, state_path, state)
+        except Exception:
+            out(STOPPED.format(part="state"))
+            return 1
+    if cloned not in state["records"]:
+        code, _text = gh(["repo", "clone", "%s/%s" % (owner, name), folder])
+        if code != 0:
+            out(STOPPED.format(part="clone") + " (gh said %d)." % code)
+            return 1
+        state["records"].append(cloned)
         try:
             _save(store, state_path, state)
         except Exception:

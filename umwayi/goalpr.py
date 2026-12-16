@@ -145,7 +145,13 @@ def builder_story(root, goal: str, task: str) -> str | None:
     and the one made here is removed again; a worktree that was already there stays."""
     try:
         from umwayi import goaldocs, goalgit as gg, goalworktree
-        status, _limits = gp.own_files(goal, task)
+        try:
+            own = anyproject.own_files_for(root, goal, task)
+        except Exception:  # noqa: BLE001  any doubt reads as today
+            own = gp.own_files(goal, task)
+        if not own:
+            return None  # a project with no own files: no story from a docs part
+        status = own[0]
         tree = gg.worktree_path(gg.real_root(root), goal, task)
         made = not os.path.lexists(tree)
         if made and goalworktree.ensure(root, goal, task) is not None:

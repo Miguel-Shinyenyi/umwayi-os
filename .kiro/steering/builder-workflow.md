@@ -23,3 +23,4 @@ Read this before any work in this repo. It is how every session works. It does n
    existing test means. When you change a steering line that `guidance.yaml` pins by hash, change its entry (text,
    prompt_line and source_hash) in the same commit.
 10. If the same error happens twice, or you are stuck for 30 minutes, stop and report.
+11. umwayi-os exists to build other people's projects. This repository is only the first test case. Every change must work for any project: no path, file name, language, tool or habit of this repository may become a requirement of the build flow. Read what the flow needs from the project's own files, with today's value as the default. A tool that analyses a project must say what it could not analyse, and must never report nothing found as clean. If a change works only for this repository, say so in the pull request under Could not verify.

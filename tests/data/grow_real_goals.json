@@ -1,0 +1,1940 @@
+{
+ "note": "The 215 goals the guide proposed in the first full grow pass on this repository, 2026-12-16. Public text only: titles, aims, areas and checks.",
+ "goals": [
+  {
+   "area": ".",
+   "title": "Every root config entry that starts a remote or agent call carries a finite time",
+   "aim": "Every root config entry that starts a remote or agent call carries a finite timeout, and the loader refuses one without it",
+   "checks": [
+    "python3 -m unittest tests.test_root_config_timeouts (new test)"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": ".",
+   "title": "Every declared job states a maximum runtime and a restart limit, and passing eit",
+   "aim": "Every declared job states a maximum runtime and a restart limit, and passing either ends in a recorded failure",
+   "checks": [
+    "python3 -m unittest tests.test_root_jobs_supervision (new test)"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": ".",
+   "title": "All cross-file references among the root config files are validated as one set,",
+   "aim": "All cross-file references among the root config files are validated as one set, and a dangling name refuses the whole load",
+   "checks": [
+    "python3 -m unittest tests.test_root_config_references (new test)"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": ".",
+   "title": "Every Python build and runtime dependency is pinned by a committed lock, or a te",
+   "aim": "Every Python build and runtime dependency is pinned by a committed lock, or a test proves the runtime set is empty and the build backend is pinned",
+   "checks": [
+    "python3 -m unittest tests.test_root_dependency_lock (new test)"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": ".github",
+   "title": "Every job in both workflows stops at a stated timeout-minutes",
+   "aim": "Every job in both workflows stops at a stated timeout-minutes",
+   "checks": [
+    "grep -nE 'runs-on\\|timeout-minutes' .github/workflows/ci.yml .github/workflows/progress-page.yml"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": ".github",
+   "title": "Each workflow declares a concurrency group: superseded PR runs cancel and progre",
+   "aim": "Each workflow declares a concurrency group: superseded PR runs cancel and progress publishes run one at a time",
+   "checks": [
+    "grep -nA2 'concurrency:' .github/workflows/ci.yml .github/workflows/progress-page.yml"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": ".github",
+   "title": "The page is built completely first and published in one atomic step, so a failed",
+   "aim": "The page is built completely first and published in one atomic step, so a failed run leaves the previous page intact",
+   "checks": [
+    "grep -nE 'upload-pages-artifact\\|deploy-pages\\|git push' .github/workflows/progress-page.yml"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": ".github",
+   "title": "Required checks run on the exact commit that will become main, via a merge_group",
+   "aim": "Required checks run on the exact commit that will become main, via a merge_group trigger with the queue enabled",
+   "checks": [
+    "grep -n 'merge_group' .github/workflows/ci.yml"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": ".github",
+   "title": "Every third-party action is pinned to a full commit SHA and updated only through",
+   "aim": "Every third-party action is pinned to a full commit SHA and updated only through a reviewed PR",
+   "checks": [
+    "grep -nE 'uses:' .github/workflows/ci.yml .github/workflows/progress-page.yml"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": ".github/ISSUE_TEMPLATE",
+   "title": "every field needed for triage is an issue form input with validations.required t",
+   "aim": "every field needed for triage is an issue form input with validations.required true, and a test asserts it",
+   "checks": [
+    "python3 -m pytest tests/test_feedback.py"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": ".github/ISSUE_TEMPLATE",
+   "title": "a test parses config.yml and fails on invalid YAML or keys outside the GitHub ch",
+   "aim": "a test parses config.yml and fails on invalid YAML or keys outside the GitHub chooser schema, and it asserts config.yml by path",
+   "checks": [
+    "python3 -m pytest tests/test_feedback.py -k config"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": ".github/workflows",
+   "title": "Every job in both workflows has an explicit timeout-minutes",
+   "aim": "Every job in both workflows has an explicit timeout-minutes",
+   "checks": [
+    "grep -n 'timeout-minutes' .github/workflows/ci.yml .github/workflows/progress-page.yml"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": ".github/workflows",
+   "title": "Each workflow declares a concurrency group, cancelling stale CI runs and seriali",
+   "aim": "Each workflow declares a concurrency group, cancelling stale CI runs and serializing page publishes",
+   "checks": [
+    "grep -n -A2 '^concurrency:' .github/workflows/ci.yml .github/workflows/progress-page.yml"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": ".github/workflows",
+   "title": "The page is built completely, then published in one atomic step that a failed bu",
+   "aim": "The page is built completely, then published in one atomic step that a failed build never reaches",
+   "checks": [
+    "python -m pytest tests/test_progress_workflow.py -k atomic"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": ".github/workflows",
+   "title": "Required CI also runs on merge_group, so the exact commit that will land is test",
+   "aim": "Required CI also runs on merge_group, so the exact commit that will land is tested",
+   "checks": [
+    "grep -n 'merge_group' .github/workflows/ci.yml"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": ".github/workflows",
+   "title": "Every third-party uses: reference is pinned to a full 40-character commit SHA",
+   "aim": "Every third-party uses: reference is pinned to a full 40-character commit SHA",
+   "checks": [
+    "grep -nE 'uses:' .github/workflows/ci.yml .github/workflows/progress-page.yml \\|grep -vE '@[0-9a-f]{40}\\|uses: \\./'"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": ".kiro/specs/umwayi-os",
+   "title": "No helper or descendant survives its supervisor's death, or the next start finds",
+   "aim": "No helper or descendant survives its supervisor's death, or the next start finds it and refuses until it is stopped",
+   "checks": [
+    "python3 -m unittest tests.agents.test_supervisor_sigkill_orphan"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": ".kiro/specs/umwayi-os",
+   "title": "Record one intent covering the state files and the logbook entry, and finish or",
+   "aim": "Record one intent covering the state files and the logbook entry, and finish or roll back the whole change on the next start",
+   "checks": [
+    "python3 -m unittest tests.test_queue_archive_crash_recovery"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": ".kiro/specs/umwayi-os",
+   "title": "Run the full matrix on the exact candidate merge commit and advance main only if",
+   "aim": "Run the full matrix on the exact candidate merge commit and advance main only if that run is green",
+   "checks": [
+    "python3 -m unittest tests.test_ci_merge_group"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": ".kiro/specs/umwayi-os",
+   "title": "Refuse the start unless a digest of the installed adapter tree matches a committ",
+   "aim": "Refuse the start unless a digest of the installed adapter tree matches a committed manifest tied to the lockfile",
+   "checks": [
+    "python3 -m unittest tests.agents.test_claude_acp_tree_integrity"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": ".kiro/steering",
+   "title": "Every change to either steering file is a reviewable, revertible commit in the r",
+   "aim": "Every change to either steering file is a reviewable, revertible commit in the repository that owns it",
+   "checks": [
+    "git log --oneline -- .kiro/steering/builder-workflow.md .kiro/steering/product.md"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "adapters",
+   "title": "Retry lock contention with jittered backoff inside a deadline shorter than the h",
+   "aim": "Retry lock contention with jittered backoff inside a deadline shorter than the host hook timeout, then fail closed with a distinct \"busy\" reason",
+   "checks": [
+    "python -m pytest tests/adapters -k \"lock_contention_retry\""
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "adapters",
+   "title": "Every adapter turns a killed, timed-out or crashed gate child into an explicit d",
+   "aim": "Every adapter turns a killed, timed-out or crashed gate child into an explicit deny, proved by one shared test over all four entry points",
+   "checks": [
+    "python -m pytest tests/adapters -k \"gate_child_killed_denies\""
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "adapters",
+   "title": "Make the decision durable before allow is returned, and have the next call repai",
+   "aim": "Make the decision durable before allow is returned, and have the next call repair a torn last record and reclaim a dead holder's lock",
+   "checks": [
+    "python -m pytest tests/adapters -k \"crash_mid_append_recovers\""
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "adapters",
+   "title": "Any change under adapters/ merges only after all host conformance tests, includi",
+   "aim": "Any change under adapters/ merges only after all host conformance tests, including the JS plugin, pass on the merged result",
+   "checks": [
+    "python -m pytest tests/adapters tests/agents"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "adapters",
+   "title": "Install only with npm ci and refuse to launch the adapter when the installed tre",
+   "aim": "Install only with npm ci and refuse to launch the adapter when the installed tree does not match the committed lockfile",
+   "checks": [
+    "python -m pytest tests/agents -k \"acp_lockfile_drift_refused\""
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "adapters/claude_acp",
+   "title": "every wait in canary.py on the adapter has a deadline and a silent peer yields a",
+   "aim": "every wait in canary.py on the adapter has a deadline and a silent peer yields a named failure",
+   "checks": [
+    "python -m pytest tests/agents/test_agents_gate.py -k timeout"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "adapters/claude_acp",
+   "title": "on success, failure, timeout or signal the canary stops and reaps the adapter's",
+   "aim": "on success, failure, timeout or signal the canary stops and reaps the adapter's whole process group",
+   "checks": [
+    "python -m pytest tests/agents/test_agents_gate.py -k orphan"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "adapters/claude_acp",
+   "title": "a change to package.json or package-lock.json merges only after the canary gate",
+   "aim": "a change to package.json or package-lock.json merges only after the canary gate passes on the merged tree",
+   "checks": [
+    "python -m pytest tests/agents/test_agents_gate.py -k lockfile"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "adapters/claude_acp",
+   "title": "the adapter is installed only with npm ci and a test refuses a manifest and lock",
+   "aim": "the adapter is installed only with npm ci and a test refuses a manifest and lockfile that disagree",
+   "checks": [
+    "python -m pytest tests/agents/test_agents_gate.py -k npm_ci"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "adapters/claude_code",
+   "title": "Every wait in hook.py has a deadline, and expiry returns an explicit deny or ask",
+   "aim": "Every wait in hook.py has a deadline, and expiry returns an explicit deny or ask, never an allow",
+   "checks": [
+    "pytest tests/agents/test_agents_gate.py -k timeout"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "adapters/claude_code",
+   "title": "An uncaught exception or SIGTERM in either hook yields a defined fail-closed res",
+   "aim": "An uncaught exception or SIGTERM in either hook yields a defined fail-closed result with a logged reason",
+   "checks": [
+    "pytest tests/adapters/test_stop_hook.py -k \"crash or sigterm\""
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "adapters/claude_code",
+   "title": "Any file a hook writes is either the old complete version or the new complete ve",
+   "aim": "Any file a hook writes is either the old complete version or the new complete version after a kill, and a partial file is rejected on read",
+   "checks": [
+    "pytest tests/adapters/test_stop_hook.py -k partial_write"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "adapters/claude_code",
+   "title": "A passing stop or gate result is bound to the exact tree it checked and is refus",
+   "aim": "A passing stop or gate result is bound to the exact tree it checked and is refused once that tree changes",
+   "checks": [
+    "pytest tests/adapters/test_stop_hook.py -k stale_tree"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "adapters/claude_code",
+   "title": "CI loads both example files through the real parsers and fails on an unknown key",
+   "aim": "CI loads both example files through the real parsers and fails on an unknown key or a missing hook path, with no edit to the owner-only file",
+   "checks": [
+    "pytest tests/adapters -k example_config"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "adapters/common",
+   "title": "every blocking call in the gate has a deadline, and expiry returns the refusal s",
+   "aim": "every blocking call in the gate has a deadline, and expiry returns the refusal shape",
+   "checks": [
+    "python -m pytest tests/adapters -k timeout"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "adapters/common",
+   "title": "an exception, signal or non-zero exit in the gate becomes a deny in every adapte",
+   "aim": "an exception, signal or non-zero exit in the gate becomes a deny in every adapter",
+   "checks": [
+    "python -m pytest tests/adapters -k \"crash or signal\""
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "adapters/common",
+   "title": "any state the gate writes is either the old or the new version after a kill, and",
+   "aim": "any state the gate writes is either the old or the new version after a kill, and a torn read denies",
+   "checks": [
+    "python -m pytest tests/adapters -k \"torn or atomic\""
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "adapters/common",
+   "title": "a change to adapters/common lands only after all adapter suites pass on the merg",
+   "aim": "a change to adapters/common lands only after all adapter suites pass on the merged result",
+   "checks": [
+    "python -m pytest tests/adapters"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "adapters/common",
+   "title": "each adapter's installed gate is checked by content hash against adapters/common",
+   "aim": "each adapter's installed gate is checked by content hash against adapters/common, and a mismatch is reported",
+   "checks": [
+    "python -m pytest tests/adapters -k \"drift or hash\""
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "adapters/kiro",
+   "title": "One total deadline for stdin, check and queue add that always ends with exit 2 b",
+   "aim": "One total deadline for stdin, check and queue add that always ends with exit 2 before the shortest documented Kiro timeout",
+   "checks": [
+    "python3 -m pytest tests/agents/test_agents_gate.py -k kiro_total_deadline_under_host_timeout"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "adapters/kiro",
+   "title": "SIGTERM and SIGHUP during a check write a reason and exit 2",
+   "aim": "SIGTERM and SIGHUP during a check write a reason and exit 2",
+   "checks": [
+    "python3 -m pytest tests/agents/test_agents_gate.py -k kiro_sigterm_exits_2"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "adapters/kiro",
+   "title": "A call with any tool_input field that could not be sent for checking is never al",
+   "aim": "A call with any tool_input field that could not be sent for checking is never allowed",
+   "checks": [
+    "python3 -m pytest tests/agents/test_agents_gate.py -k kiro_dropped_field_never_allows"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "adapters/kiro",
+   "title": "Every known way for Kiro to land on the protected branch is a No, including when",
+   "aim": "Every known way for Kiro to land on the protected branch is a No, including when the owner later adds a Yes rule for shell",
+   "checks": [
+    "python3 -m pytest tests/agents/test_agents_gate.py -k kiro_no_merge_by_api_or_push"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "adapters/kiro",
+   "title": "The documented and checked hook command pins a resolved absolute interpreter pat",
+   "aim": "The documented and checked hook command pins a resolved absolute interpreter path, and the agent check refuses a bare python3",
+   "checks": [
+    "python3 -m pytest tests/agents/test_agents_gate.py -k kiro_hook_command_pins_interpreter"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "adapters/opencode",
+   "title": "every check from the plugin has a deadline, and expiry denies the tool call",
+   "aim": "every check from the plugin has a deadline, and expiry denies the tool call",
+   "checks": [
+    "pytest tests/adapters/test_opencode_plugin.py -k timeout"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "adapters/opencode",
+   "title": "a nonzero exit, a signal death or a spawn failure of the checker denies the tool",
+   "aim": "a nonzero exit, a signal death or a spawn failure of the checker denies the tool call",
+   "checks": [
+    "pytest tests/adapters/test_opencode_plugin.py -k \"exit or signal or spawn\""
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "adapters/opencode",
+   "title": "rules are validated whole before use, and an unknown key, bad type or truncated",
+   "aim": "rules are validated whole before use, and an unknown key, bad type or truncated file denies all",
+   "checks": [
+    "pytest tests/adapters/test_opencode_rules.py -k \"invalid or truncated\""
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "adapters/opencode",
+   "title": "a change to the rules or the plugin lands only after all three mapped tests pass",
+   "aim": "a change to the rules or the plugin lands only after all three mapped tests pass on the merged result",
+   "checks": [
+    "pytest tests/adapters/test_opencode_plugin.py tests/adapters/test_opencode_rules.py tests/test_starter_rules.py"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "adapters/opencode",
+   "title": "the supported opencode version range is declared, and a test fails if the requir",
+   "aim": "the supported opencode version range is declared, and a test fails if the required hook is not registered",
+   "checks": [
+    "pytest tests/adapters/test_opencode_plugin.py -k \"version or hook_registered\""
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "adapters/opencode/plugin",
+   "title": "every outbound wait in the plugin has a deadline and a tested expiry path, if su",
+   "aim": "every outbound wait in the plugin has a deadline and a tested expiry path, if such waits exist",
+   "checks": [
+    "node --test adapters/opencode/plugin/*.test.js"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "adapters/opencode/plugin",
+   "title": "every child the plugin starts is reaped on exit, failure and signal, if it start",
+   "aim": "every child the plugin starts is reaped on exit, failure and signal, if it starts any",
+   "checks": [
+    "node --test adapters/opencode/plugin/*.test.js"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "adapters/opencode/plugin",
+   "title": "a kill during any plugin write leaves the old or the new state whole, if the plu",
+   "aim": "a kill during any plugin write leaves the old or the new state whole, if the plugin persists state",
+   "checks": [
+    "node --test adapters/opencode/plugin/*.test.js"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "adapters/opencode/plugin",
+   "title": "a change to index.js lands only after its tests pass on the merged result",
+   "aim": "a change to index.js lands only after its tests pass on the merged result",
+   "checks": [
+    "node --test adapters/opencode/plugin/*.test.js"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "adapters/opencode/plugin",
+   "title": "the supported opencode version range is declared and checked before the plugin l",
+   "aim": "the supported opencode version range is declared and checked before the plugin loads",
+   "checks": [
+    "node --test adapters/opencode/plugin/*.test.js"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "adapters/stdio",
+   "title": "The hook bounds its wait for input and returns an explicit refusal when the dead",
+   "aim": "The hook bounds its wait for input and returns an explicit refusal when the deadline passes",
+   "checks": [
+    "pytest tests/agents/test_agents_stdio_timeout.py"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "adapters/stdio",
+   "title": "Every exception and SIGTERM ends in a defined fail-closed result that the parent",
+   "aim": "Every exception and SIGTERM ends in a defined fail-closed result that the parent can tell apart from allow",
+   "checks": [
+    "pytest tests/agents/test_agents_stdio_fail_closed.py"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "adapters/stdio",
+   "title": "Rules are validated against a schema at load, and an unknown key or bad value re",
+   "aim": "Rules are validated against a schema at load, and an unknown key or bad value refuses the whole file",
+   "checks": [
+    "pytest tests/agents/test_agents_stdio_rules_schema.py"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "adapters/stdio",
+   "title": "A required pre-merge check loads the committed example through the real hook loa",
+   "aim": "A required pre-merge check loads the committed example through the real hook loader on the merged tree",
+   "checks": [
+    "pytest tests/agents/test_agents_stdio_rules_example.py"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "adapters/stdio",
+   "title": "The stdio adapter has its own declared test target that imports and runs hook.py",
+   "aim": "The stdio adapter has its own declared test target that imports and runs hook.py end to end",
+   "checks": [
+    "pytest tests/agents/test_agents_stdio_hook.py"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "articles",
+   "title": "the area article is tracked, so its removal or change is attributable and recove",
+   "aim": "the area article is tracked, so its removal or change is attributable and recoverable",
+   "checks": [
+    "git ls-files --error-unmatch articles/example.md"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "articles",
+   "title": "every file the code map declares for this area is checked to exist, and a missin",
+   "aim": "every file the code map declares for this area is checked to exist, and a missing one fails the build",
+   "checks": [
+    "test -f articles/example.md"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "deploy",
+   "title": "Every outbound call has a timeout, bounded jittered backoff, and a stable key so",
+   "aim": "Every outbound call has a timeout, bounded jittered backoff, and a stable key so a retry cannot send or deploy twice",
+   "checks": [
+    "python -m pytest tests/test_deploy_notify.py -k \"timeout or backoff or idempotent\""
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "deploy",
+   "title": "Each child has a deadline and its own process group, gets SIGTERM then SIGKILL,",
+   "aim": "Each child has a deadline and its own process group, gets SIGTERM then SIGKILL, and is reaped when the driver dies",
+   "checks": [
+    "python -m pytest tests/test_deploy_driver.py tests/test_deploy_container.py -k \"orphan or sigterm or deadline\""
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "deploy",
+   "title": "Record intent durably before each side effect and completion after it, and have",
+   "aim": "Record intent durably before each side effect and completion after it, and have restart reconcile every open intent exactly once",
+   "checks": [
+    "python -m pytest tests/test_deploy_driver.py tests/test_deploy_snapshot.py -k \"crash_recovery\""
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "deploy",
+   "title": "Bind each approval and proof to the exact base and head, serialize landings, and",
+   "aim": "Bind each approval and proof to the exact base and head, serialize landings, and re-run checks on the merged result if the base moved",
+   "checks": [
+    "python -m pytest tests/test_deploy_review.py tests/test_deploy_proof.py -k \"stale_base\""
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "deploy",
+   "title": "Pin base images by digest and dependencies by hashed lockfile, and record the in",
+   "aim": "Pin base images by digest and dependencies by hashed lockfile, and record the input hash with each deploy so drift is refused",
+   "checks": [
+    "python -m pytest tests/test_deploy_container.py tests/test_modal_app.py -k \"pinned or input_hash\""
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "docs",
+   "title": "Every documented outbound call states a timeout, a capped backoff with jitter an",
+   "aim": "Every documented outbound call states a timeout, a capped backoff with jitter and whether it is safe to repeat, and a test holds the doc to the code",
+   "checks": [
+    "python -m pytest tests/test_docs_network_retry.py"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "docs",
+   "title": "Each documented stall state has a bounded detection time, a restart limit and a",
+   "aim": "Each documented stall state has a bounded detection time, a restart limit and a terminal state, each proved by a fault-injection test",
+   "checks": [
+    "python -m pytest tests/goal/test_stall_supervision.py"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "docs",
+   "title": "The ledger records intent before the effect and completion after it, and a kill",
+   "aim": "The ledger records intent before the effect and completion after it, and a kill at each boundary recovers to one correct state",
+   "checks": [
+    "python -m pytest tests/test_work_ledger_crash.py"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "docs",
+   "title": "A change lands only after required checks pass on its merge with the current bas",
+   "aim": "A change lands only after required checks pass on its merge with the current base, and a moved base voids the earlier pass",
+   "checks": [
+    "python -m pytest tests/test_merge_queue_stale_base.py"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "docs-parts/known-limits",
+   "title": "Enforce one unique-identity constraint over all part files together, and refuse",
+   "aim": "Enforce one unique-identity constraint over all part files together, and refuse a missing or duplicate limit id by naming both files",
+   "checks": [
+    "python -m pytest tests/goal/test_docs_parts.py -k unique_limit_id_across_all_parts"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "docs-parts/known-limits",
+   "title": "Assign or recheck limit numbers against the exact post-merge tree before the mer",
+   "aim": "Assign or recheck limit numbers against the exact post-merge tree before the merge lands",
+   "checks": [
+    "python -m pytest tests/test_goalpush_limit_number.py -k two_branches_same_number_refused_on_merged_head"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "docs-parts/known-limits",
+   "title": "Treat every part as a declared input, rebuild deterministically, and fail when a",
+   "aim": "Treat every part as a declared input, rebuild deterministically, and fail when a part is absent from the output or the output is stale",
+   "checks": [
+    "python -m pytest tests/goal/test_docs_parts.py -k every_part_in_assembled_output"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "docs-parts/status-log",
+   "title": "Every entry file is checked for allowed name and required shape, and a bad one i",
+   "aim": "Every entry file is checked for allowed name and required shape, and a bad one is refused by name",
+   "checks": [
+    "python -m pytest tests/goal/test_docs_parts.py -k status_log_entry_shape"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "docs-parts/status-log",
+   "title": "A check rebuilds the log from all parts and fails if any part is missing, repeat",
+   "aim": "A check rebuilds the log from all parts and fails if any part is missing, repeated or differs from the published log",
+   "checks": [
+    "python -m pytest tests/goal/test_docs_parts.py -k status_log_every_part_once"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "docs/stories",
+   "title": "Every story file is validated before a render or command process starts, and a b",
+   "aim": "Every story file is validated before a render or command process starts, and a bad file stops the launch with its path named",
+   "checks": [
+    "python -m pytest tests/test_stories_command.py tests/test_story_video.py -k invalid_story"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "docs/stories",
+   "title": "One declared schema for required fields and types, enforced on every file in doc",
+   "aim": "One declared schema for required fields and types, enforced on every file in docs/stories at load",
+   "checks": [
+    "python -m pytest tests/test_stories_command.py -k schema"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "docs/stories",
+   "title": "A required pre-merge check loads every file matching docs/stories/*.json, includ",
+   "aim": "A required pre-merge check loads every file matching docs/stories/*.json, including newly added ones",
+   "checks": [
+    "python -m pytest tests/test_stories_command.py -k all_story_files"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "docs/stories",
+   "title": "The test target derives its inputs from a glob of docs/stories/*.json and fails",
+   "aim": "The test target derives its inputs from a glob of docs/stories/*.json and fails if the glob is empty or a file is unexercised",
+   "checks": [
+    "python -m pytest tests/test_stories_command.py -k story_glob"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "memory",
+   "title": "A memory write reports success only after reading back the stored content and ma",
+   "aim": "A memory write reports success only after reading back the stored content and matching it",
+   "checks": [
+    "python3 -m pytest tests/test_memory.py -k write_readback"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "memory",
+   "title": "Concurrent writers to master.md are serialized and both updates survive",
+   "aim": "Concurrent writers to master.md are serialized and both updates survive",
+   "checks": [
+    "python3 -m pytest tests/test_memory.py -k concurrent_writers"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "memory",
+   "title": "A write killed at any point leaves either the full old or the full new master.md",
+   "aim": "A write killed at any point leaves either the full old or the full new master.md",
+   "checks": [
+    "python3 -m pytest tests/test_memory.py -k crash_mid_write"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "memory",
+   "title": "Every change to area memory is attributable and can be restored to its prior ver",
+   "aim": "Every change to area memory is attributable and can be restored to its prior version",
+   "checks": [
+    "git log --oneline -- memory/master.md"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "memory",
+   "title": "A declared test target covers both areas and fails when their required files or",
+   "aim": "A declared test target covers both areas and fails when their required files or layout are wrong",
+   "checks": [
+    "python3 -m pytest tests/test_memory.py -k journal_and_projects_layout"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "memory/journal",
+   "title": "every file the map lists for memory/journal exists on disk and its history can s",
+   "aim": "every file the map lists for memory/journal exists on disk and its history can show when it was added or removed",
+   "checks": [
+    "git log --oneline -- memory/journal/README.md"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "site",
+   "title": "every remote or large asset load in scene.js ends by a stated deadline and shows",
+   "aim": "every remote or large asset load in scene.js ends by a stated deadline and shows a fallback, proved by a test with a stalled load",
+   "checks": [
+    "python3 -m pytest tests/test_site_assets.py"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "site",
+   "title": "both launchers forward SIGINT and SIGTERM, reap the child and exit with its stat",
+   "aim": "both launchers forward SIGINT and SIGTERM, reap the child and exit with its status, proved by a test that kills a running launcher",
+   "checks": [
+    "python3 -m pytest tests/test_site_package.py"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "site",
+   "title": "output counts as built only after a completion marker is published by atomic ren",
+   "aim": "output counts as built only after a completion marker is published by atomic rename, and a run killed before that rebuilds",
+   "checks": [
+    "python3 -m pytest tests/test_site_package.py -k interrupted"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "site",
+   "title": "all site/test/*.test.mjs run as a required check on the merge candidate, and a w",
+   "aim": "all site/test/*.test.mjs run as a required check on the merge candidate, and a workflow test fails if that step is removed",
+   "checks": [
+    "python3 -m pytest tests/test_ci_workflow.py"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "site",
+   "title": "every CI and scripted install of site uses npm ci and fails when package.json an",
+   "aim": "every CI and scripted install of site uses npm ci and fails when package.json and the lockfile disagree, enforced by a test",
+   "checks": [
+    "python3 -m pytest tests/test_ci_workflow.py tests/test_site_package.py"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "site/app",
+   "title": "a test proves every remote load in home.js and scene.js has a deadline and a fal",
+   "aim": "a test proves every remote load in home.js and scene.js has a deadline and a fallback, or that neither file loads anything remote",
+   "checks": [
+    "python3 -m pytest tests/test_site_assets.py tests/test_site_package.py"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "site/app",
+   "title": "a change to any of the 5 files selects a test that exercises that file before me",
+   "aim": "a change to any of the 5 files selects a test that exercises that file before merge",
+   "checks": [
+    "python3 -m pytest tests/test_affected_tests.py tests/test_ci_plan.py"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "site/app",
+   "title": "the site package check declares all 5 files as inputs and fails when any one is",
+   "aim": "the site package check declares all 5 files as inputs and fails when any one is missing from or broken in the built output",
+   "checks": [
+    "python3 -m pytest tests/test_site_package.py"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "site/scripts",
+   "title": "forward SIGINT and SIGTERM to the child and exit with its code or signal, proven",
+   "aim": "forward SIGINT and SIGTERM to the child and exit with its code or signal, proven by a test",
+   "checks": [
+    "python -m pytest tests/test_site_package.py -k signal"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "site/scripts",
+   "title": "mark a build done only by an atomic rename after success, so a killed run is reb",
+   "aim": "mark a build done only by an atomic rename after success, so a killed run is rebuilt",
+   "checks": [
+    "python -m pytest tests/test_site_package.py -k interrupted_build"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "site/scripts",
+   "title": "require a test of build-once.mjs to pass on the merged result before it lands",
+   "aim": "require a test of build-once.mjs to pass on the merged result before it lands",
+   "checks": [
+    "python -m pytest tests/test_site_package.py -k build_once"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "site/scripts",
+   "title": "key reuse on a hash of sources, config and lockfile, so any input change forces",
+   "aim": "key reuse on a hash of sources, config and lockfile, so any input change forces a rebuild",
+   "checks": [
+    "python -m pytest tests/test_site_package.py -k stale_build"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "site/test",
+   "title": "every test that awaits I/O has an explicit deadline and fails when it passes",
+   "aim": "every test that awaits I/O has an explicit deadline and fails when it passes",
+   "checks": [
+    "node --test --test-timeout=10000 site/test/*.test.mjs"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "site/test",
+   "title": "each file passes alone, in its own process, with no state from another file",
+   "aim": "each file passes alone, in its own process, with no state from another file",
+   "checks": [
+    "for f in site/test/*.test.mjs; do node --test \"$f\" \\|\\|exit 1; done"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "site/test",
+   "title": "the full site/test suite must pass on the candidate merged state before it lands",
+   "aim": "the full site/test suite must pass on the candidate merged state before it lands",
+   "checks": [
+    "node --test site/test/*.test.mjs, as a required check in the merge gate"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "site/test",
+   "title": "one declared command discovers all site/test/*.test.mjs on a pinned Node version",
+   "aim": "one declared command discovers all site/test/*.test.mjs on a pinned Node version",
+   "checks": [
+    "npm --prefix site test, with its output listing all five files"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "tests",
+   "title": "Every blocking wait in shared test support has a finite deadline and fails namin",
+   "aim": "Every blocking wait in shared test support has a finite deadline and fails naming the silent peer",
+   "checks": [
+    "python -m unittest tests.test_support_wait_deadlines"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "tests",
+   "title": "Shared support owns each spawned process group, kills it on any exit and fails a",
+   "aim": "Shared support owns each spawned process group, kills it on any exit and fails a test that leaves a descendant alive",
+   "checks": [
+    "python -m unittest tests.test_no_orphan_processes"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "tests/adapters",
+   "title": "a test proves that a peer which never replies ends in a refusal within a fixed d",
+   "aim": "a test proves that a peer which never replies ends in a refusal within a fixed deadline",
+   "checks": [
+    "python -m pytest tests/adapters -k \"silent_peer_deadline\""
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "tests/adapters",
+   "title": "every spawned child is killed and reaped on pass, failure and timeout, and a chi",
+   "aim": "every spawned child is killed and reaped on pass, failure and timeout, and a child killed by a signal reads as a refusal",
+   "checks": [
+    "python -m pytest tests/adapters -k \"child_reaped\""
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "tests/adapters",
+   "title": "a test kills the adapter mid-write and proves the next call sees the old state o",
+   "aim": "a test kills the adapter mid-write and proves the next call sees the old state or the new one, or refuses",
+   "checks": [
+    "python -m pytest tests/adapters -k \"crash_recovery\""
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "tests/adapters",
+   "title": "a change to tests/adapters/support.py lands only after all its dependent suites",
+   "aim": "a change to tests/adapters/support.py lands only after all its dependent suites pass on the merged tree",
+   "checks": [
+    "python -m pytest tests"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "tests/adapters",
+   "title": "the node toolchain is a declared input, and its absence fails the required run i",
+   "aim": "the node toolchain is a declared input, and its absence fails the required run instead of skipping it",
+   "checks": [
+    "python -m pytest tests/adapters/test_opencode_plugin.py -rs"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "tests/agents",
+   "title": "Every ACP, opencode, kiro and login wait has a test where the fake goes silent a",
+   "aim": "Every ACP, opencode, kiro and login wait has a test where the fake goes silent and the caller fails within a stated deadline",
+   "checks": [
+    "python -m pytest tests/agents -k silent_peer_deadline"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "tests/agents",
+   "title": "A test makes the fake agent spawn a grandchild, kills the run, and asserts no pr",
+   "aim": "A test makes the fake agent spawn a grandchild, kills the run, and asserts no process from that run survives",
+   "checks": [
+    "python -m pytest tests/agents -k grandchild_reaped"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "tests/agents",
+   "title": "For each persisted agent file, a test kills the writer before and after the comm",
+   "aim": "For each persisted agent file, a test kills the writer before and after the commit point and reads back the whole old or whole new content",
+   "checks": [
+    "python -m pytest tests/agents -k crash_mid_write"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "tests/agents",
+   "title": "The full tests/agents suite must pass on the candidate merged with current main",
+   "aim": "The full tests/agents suite must pass on the candidate merged with current main before it lands, or the existing gate that does this is named",
+   "checks": [
+    "python -m pytest tests/agents, run by the merge gate on the merged candidate commit"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "tests/agents",
+   "title": "Each fake declares the upstream version it imitates, and a test fails when that",
+   "aim": "Each fake declares the upstream version it imitates, and a test fails when that differs from the version the project pins",
+   "checks": [
+    "python -m pytest tests/agents -k fake_matches_pinned_version"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "tests/autonomy",
+   "title": "a test stalls each external wait of the autonomy code and asserts it fails close",
+   "aim": "a test stalls each external wait of the autonomy code and asserts it fails closed within a set deadline",
+   "checks": [
+    "python3 -m unittest discover -s tests/autonomy -t . -k timeout -v"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "tests/autonomy",
+   "title": "a test sends SIGTERM to a running autonomous step and asserts no child survives",
+   "aim": "a test sends SIGTERM to a running autonomous step and asserts no child survives and no later action starts",
+   "checks": [
+    "python3 -m unittest discover -s tests/autonomy -t . -k signal -v"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "tests/autonomy",
+   "title": "a test interrupts each persisted write partway and asserts the reader sees the o",
+   "aim": "a test interrupts each persisted write partway and asserts the reader sees the old or new state and a gate never opens on partial state",
+   "checks": [
+    "python3 -m unittest discover -s tests/autonomy -t . -k crash -v"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "tests/autonomy",
+   "title": "a test earns a pass on revision A, moves to revision B and asserts the gate refu",
+   "aim": "a test earns a pass on revision A, moves to revision B and asserts the gate refuses until it is re-evaluated on B",
+   "checks": [
+    "python3 -m unittest discover -s tests/autonomy -t . -k stale_revision -v"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "tests/autonomy",
+   "title": "a test asserts the suite reads and writes only its own temp root with a scrubbed",
+   "aim": "a test asserts the suite reads and writes only its own temp root with a scrubbed environment",
+   "checks": [
+    "python3 -m unittest discover -s tests/autonomy -t . -k hermetic -v"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "tests/budget",
+   "title": "A fake provider that hangs, returns 429 or drops once proves a deadline, bounded",
+   "aim": "A fake provider that hangs, returns 429 or drops once proves a deadline, bounded backoff and no double-counted spend",
+   "checks": [
+    "pytest tests/budget/test_providers.py -k \"timeout or backoff or retry\""
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "tests/budget",
+   "title": "A test sends SIGTERM to a real run mid-spend and asserts no child survives and t",
+   "aim": "A test sends SIGTERM to a real run mid-spend and asserts no child survives and the spend up to the stop is recorded",
+   "checks": [
+    "pytest tests/budget/test_stop_and_heads_up.py -k sigterm"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "tests/budget",
+   "title": "A test cuts the ledger write at each boundary, reopens it and asserts the total",
+   "aim": "A test cuts the ledger write at each boundary, reopens it and asserts the total equals the state before or after that entry",
+   "checks": [
+    "pytest tests/budget/test_ledger.py -k \"crash or torn\""
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "tests/budget",
+   "title": "The budget suite, golden comparison included, passes on the candidate merged wit",
+   "aim": "The budget suite, golden comparison included, passes on the candidate merged with current main before it lands, and never rewrites the golden there",
+   "checks": [
+    "pytest tests/budget/test_run_golden.py on the merged candidate, then confirm golden/agent_run.json is unmodified"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "tests/budget",
+   "title": "The suite gives the same result under a different TZ, an empty HOME and no provi",
+   "aim": "The suite gives the same result under a different TZ, an empty HOME and no provider credentials",
+   "checks": [
+    "env -i PATH=\"$PATH\" HOME=\"$(mktemp -d)\" TZ=Pacific/Kiritimati python -m pytest tests/budget"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "tests/budget/golden",
+   "title": "a test fails closed when the golden file is missing, unparsable or lacks its req",
+   "aim": "a test fails closed when the golden file is missing, unparsable or lacks its required fields",
+   "checks": [
+    "python3 -m json.tool tests/budget/golden/agent_run.json (shows presence and valid syntax only, required fields still need the test)"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "tests/budget/golden",
+   "title": "a required pre-merge check compares fresh output to the reviewed golden and bloc",
+   "aim": "a required pre-merge check compares fresh output to the reviewed golden and blocks on any unapproved difference or absence",
+   "checks": [
+    "grep -rn \"budget/golden/agent_run.json\" . (finds whether any check references it, the check must then be seen to fail on an altered copy)"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "tests/budget/golden",
+   "title": "the golden is a declared output of one deterministic command, and a check regene",
+   "aim": "the golden is a declared output of one deterministic command, and a check regenerates it and fails on drift",
+   "checks": [
+    "grep -rn \"agent_run.json\" . (locates a generator or drift check, closure needs that check to pass on a clean regeneration)"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "tests/goal",
+   "title": "a fake-clock test proves retry delays grow, stay under a cap and stop at a fixed",
+   "aim": "a fake-clock test proves retry delays grow, stay under a cap and stop at a fixed attempt limit",
+   "checks": [
+    "python -m pytest tests/goal/test_retry_backoff.py"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "tests/goal",
+   "title": "a test sends SIGTERM and SIGKILL to a real supervisor with a fake agent running,",
+   "aim": "a test sends SIGTERM and SIGKILL to a real supervisor with a fake agent running, then proves no child survives and the next run takes the lock",
+   "checks": [
+    "python -m pytest tests/goal/test_supervisor_signals.py"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "tests/goal",
+   "title": "a test kills the run before and after each durable write of one transition and p",
+   "aim": "a test kills the run before and after each durable write of one transition and proves recovery yields either the old state or the new state",
+   "checks": [
+    "python -m pytest tests/goal/test_crash_points.py"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "tests/goal",
+   "title": "a guard test runs the shared support with a hostile HOME, git config and env and",
+   "aim": "a guard test runs the shared support with a hostile HOME, git config and env and proves the fixture results are identical",
+   "checks": [
+    "python -m pytest tests/goal/test_hermetic_env.py"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "tests/goal/golden",
+   "title": "A test loads agent_workdir_none.json and fails on invalid JSON or on any differe",
+   "aim": "A test loads agent_workdir_none.json and fails on invalid JSON or on any difference from the output it pins",
+   "checks": [
+    "python -m pytest tests/goal -k agent_workdir_none"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "tests/goal/golden",
+   "title": "The full goal suite, including a comparison for each golden file, must pass on t",
+   "aim": "The full goal suite, including a comparison for each golden file, must pass on the combined candidate before it is accepted",
+   "checks": [
+    "python -m pytest tests/goal"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "tests/goal/golden",
+   "title": "Every file in tests/goal/golden is a declared input of at least one test, and an",
+   "aim": "Every file in tests/goal/golden is a declared input of at least one test, and an unreferenced file fails the suite",
+   "checks": [
+    "python -m pytest tests/goal -k golden_inventory"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "tests/serve",
+   "title": "Every wire and page-client call has a deadline, and a server that accepts but ne",
+   "aim": "Every wire and page-client call has a deadline, and a server that accepts but never replies fails the test within it",
+   "checks": [
+    "python -m pytest tests/serve/test_wire.py -k stalled_peer_hits_deadline"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "tests/serve",
+   "title": "Each test child runs in its own process group, and teardown kills and reaps the",
+   "aim": "Each test child runs in its own process group, and teardown kills and reaps the whole group, including after SIGINT",
+   "checks": [
+    "python -m pytest tests/serve -k no_orphans_after_interrupt"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "tests/serve",
+   "title": "A mutation run killed at any point leaves the source tree byte-identical and pub",
+   "aim": "A mutation run killed at any point leaves the source tree byte-identical and publishes either a complete result or none",
+   "checks": [
+    "python -m pytest tests/serve/test_mutation.py -k killed_midrun_recovers"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "tests/serve",
+   "title": "tests/serve runs on the exact candidate tree (current main plus the change), and",
+   "aim": "tests/serve runs on the exact candidate tree (current main plus the change), and only that tree can land",
+   "checks": [
+    "python -m pytest tests/serve -k landing_requires_green_on_merged_tree"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "tests/serve",
+   "title": "The suite declares its Python and Node versions and fails by name on a missing o",
+   "aim": "The suite declares its Python and Node versions and fails by name on a missing or wrong runtime, never skips",
+   "checks": [
+    "python -m pytest tests/serve -k toolchain_mismatch_fails_closed"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "tools",
+   "title": "Every remote call has a timeout and a bounded jittered backoff, and a retried PR",
+   "aim": "Every remote call has a timeout and a bounded jittered backoff, and a retried PR open first looks for the PR already open on that head",
+   "checks": [
+    "python -m pytest tests/test_pr_open_watch.py -k \"timeout or backoff or lost_reply\""
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "tools",
+   "title": "One run per repo holds an exclusive lock, and SIGTERM stops its children and ret",
+   "aim": "One run per repo holds an exclusive lock, and SIGTERM stops its children and returns the worktree to a clean state before exit",
+   "checks": [
+    "python -m pytest tests/test_merge_main.py -k \"concurrent_run or sigterm\""
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "tools",
+   "title": "A kill at any write point leaves either the whole old set or the whole new set,",
+   "aim": "A kill at any write point leaves either the whole old set or the whole new set, and the next run detects and finishes or discards a partial one",
+   "checks": [
+    "python -m pytest tests/test_generated_files.py tests/test_backfill_history.py -k \"crash_midwrite\""
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "tools",
+   "title": "A PR counts as green only for checks run on its head merged with the current mai",
+   "aim": "A PR counts as green only for checks run on its head merged with the current main SHA, and a moved main invalidates that result",
+   "checks": [
+    "python -m pytest tests/test_prqueue.py -k \"main_moved_invalidates_green\""
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "tools",
+   "title": "A changed path or import edge that the map does not cover selects the full suite",
+   "aim": "A changed path or import edge that the map does not cover selects the full suite, and a stale map fails CI",
+   "checks": [
+    "python -m pytest tests/test_affected_tests.py tests/test_ci_map.py -k \"unmapped_runs_all or stale_map_fails\""
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "ui",
+   "title": "every read in client.js and goalmap/feed.js has a deadline, and a hung response",
+   "aim": "every read in client.js and goalmap/feed.js has a deadline, and a hung response shows as stale within it, proved by a test with a server that never answers",
+   "checks": [
+    "node --test ui/test/client.test.mjs ui/test/goalmap.test.mjs"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "ui",
+   "title": "a part that throws in the frame loop is stopped alone while the other parts and",
+   "aim": "a part that throws in the frame loop is stopped alone while the other parts and the status text keep updating, proved by a test that injects the throw",
+   "checks": [
+    "node --test ui/test/faults.test.mjs"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "ui",
+   "title": "a snapshot that breaks the schema is refused whole and the last valid one stays",
+   "aim": "a snapshot that breaks the schema is refused whole and the last valid one stays on screen marked stale, proved by truncated and wrong-type fixtures",
+   "checks": [
+    "node --test ui/test/snapshot.test.mjs ui/test/snapshotview.test.mjs"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "ui",
+   "title": "no merge lands unless ui/dist rebuilt from the merged ui/src is byte-identical t",
+   "aim": "no merge lands unless ui/dist rebuilt from the merged ui/src is byte-identical to the committed ui/dist",
+   "checks": [
+    "node ui/build.mjs && git diff --exit-code -- ui/dist"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "ui",
+   "title": "a clean checkout installed only from the lockfile reproduces the committed ui/di",
+   "aim": "a clean checkout installed only from the lockfile reproduces the committed ui/dist exactly",
+   "checks": [
+    "npm --prefix ui ci && node ui/build.mjs && git diff --exit-code -- ui/dist"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "ui/dist",
+   "title": "every page request has a deadline, retries reads with capped backoff and shows a",
+   "aim": "every page request has a deadline, retries reads with capped backoff and shows a visible stale state on failure",
+   "checks": [
+    "pytest tests/serve/test_wire.py -k \"timeout or backoff\""
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "ui/dist",
+   "title": "a page detects that the server is down or serves a different build and tells the",
+   "aim": "a page detects that the server is down or serves a different build and tells the user to reconnect or reload",
+   "checks": [
+    "pytest tests/serve/test_goal_map_page.py -k \"server_restart or build_mismatch\""
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "ui/dist",
+   "title": "a build publishes all dist files or none, and a crash mid-build leaves the previ",
+   "aim": "a build publishes all dist files or none, and a crash mid-build leaves the previous complete set",
+   "checks": [
+    "pytest tests/test_generated_files.py -k \"interrupted_build_keeps_previous_dist\""
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "ui/dist",
+   "title": "dist is regenerated from the merged source and verified before the merge lands,",
+   "aim": "dist is regenerated from the merged source and verified before the merge lands, never text-merged",
+   "checks": [
+    "pytest tests/test_merge_main_files.py -k \"dist_regenerated_on_merged_tree\""
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "ui/dist",
+   "title": "a clean rebuild reproduces every dist file byte for byte and CI fails on any dif",
+   "aim": "a clean rebuild reproduces every dist file byte for byte and CI fails on any difference",
+   "checks": [
+    "pytest tests/test_generated_files.py -k \"dist_reproducible\""
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "ui/src",
+   "title": "Every request from api/client.js has a deadline, and expiry shows a distinct sta",
+   "aim": "Every request from api/client.js has a deadline, and expiry shows a distinct stale or offline state, proved by a test with a server that never answers",
+   "checks": [
+    "node --test ui/test/client.test.mjs"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "ui/src",
+   "title": "A throw in one frame subscriber is reported and contained while the other subscr",
+   "aim": "A throw in one frame subscriber is reported and contained while the other subscribers keep running, proved by a test",
+   "checks": [
+    "node --test ui/test/loop.test.mjs"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "ui/src",
+   "title": "A snapshot is validated whole before any view uses it, and an invalid one is ref",
+   "aim": "A snapshot is validated whole before any view uses it, and an invalid one is refused while the last valid one stays, proved by a test",
+   "checks": [
+    "node --test ui/test/snapshot.test.mjs"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "ui/src/api",
+   "title": "every request has a deadline, and only idempotent requests retry, with bounded b",
+   "aim": "every request has a deadline, and only idempotent requests retry, with bounded backoff",
+   "checks": [
+    "node --test ui/test/client.test.mjs, once it has cases for a hung request and for a non-idempotent request that is not retried"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "ui/src/api",
+   "title": "every call accepts a caller's cancel signal, and an aborted call delivers no res",
+   "aim": "every call accepts a caller's cancel signal, and an aborted call delivers no result",
+   "checks": [
+    "node --test ui/test/client.test.mjs, once it has a case that aborts a request in flight"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "ui/src/api",
+   "title": "each non-idempotent write carries a key that stays the same across resends of on",
+   "aim": "each non-idempotent write carries a key that stays the same across resends of one user action",
+   "checks": [
+    "node --test ui/test/client.test.mjs, once it asserts that two sends of one action carry the same key"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "ui/src/api",
+   "title": "a change to client.js lands only after the client tests and the serve scenarios",
+   "aim": "a change to client.js lands only after the client tests and the serve scenarios pass on the merged result",
+   "checks": [
+    "node --test ui/test/client.test.mjs && python -m pytest tests/serve/test_scenarios.py, shown as a required check in the merge gate"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "ui/src/api",
+   "title": "the packaged client is proven to be built from the current ui/src/api/client.js",
+   "aim": "the packaged client is proven to be built from the current ui/src/api/client.js",
+   "checks": [
+    "python -m pytest tests/test_ui_package.py, once it fails on a stale packaged client"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "ui/src/data",
+   "title": "Every remote load in snapshot.js, if it has any, ends within a stated deadline a",
+   "aim": "Every remote load in snapshot.js, if it has any, ends within a stated deadline and a test proves a stalled load yields an explicit error state",
+   "checks": [
+    "grep -nE \"fetch\\(\\|AbortSignal\\|timeout\" ui/src/data/snapshot.js"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "ui/src/data",
+   "title": "Invalid records are rejected at this boundary and counts agree with the records",
+   "aim": "Invalid records are rejected at this boundary and counts agree with the records they summarize, each pinned by a test",
+   "checks": [
+    "grep -rlE \"data/(snapshot\\|notes\\|counts)\" tests site/test"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "ui/src/data",
+   "title": "The required pre-merge check runs a test that imports each of these four modules",
+   "aim": "The required pre-merge check runs a test that imports each of these four modules and blocks the merge on failure",
+   "checks": [
+    "grep -rlE \"data/(counts\\|notes\\|sample\\|snapshot)\" tests site/test"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "ui/src/engine",
+   "title": "Every engine module has at least one mapped test that runs in the build and fail",
+   "aim": "Every engine module has at least one mapped test that runs in the build and fails on a behavior regression",
+   "checks": [
+    "python3 -m pytest tests -k engine"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "ui/src/goalmap",
+   "title": "a test proves the feed gives up at a deadline, retries with backoff and exposes",
+   "aim": "a test proves the feed gives up at a deadline, retries with backoff and exposes the failure to the page",
+   "checks": [
+    "node --test ui/src/goalmap/feed.test.js"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "ui/src/goalmap",
+   "title": "one test target runs the model, layout and feed tests for this area and fails on",
+   "aim": "one test target runs the model, layout and feed tests for this area and fails on a regression",
+   "checks": [
+    "node --test ui/src/goalmap/*.test.js"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "ui/src/high",
+   "title": "every asset load in ui/src/high ends within a stated deadline, as loaded or as a",
+   "aim": "every asset load in ui/src/high ends within a stated deadline, as loaded or as a handled failure",
+   "checks": [
+    "python -m pytest tests/test_site_assets.py -k timeout"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "ui/src/high",
+   "title": "a throw in one scene part leaves the other parts built and reports which part fa",
+   "aim": "a throw in one scene part leaves the other parts built and reports which part failed",
+   "checks": [
+    "python -m pytest tests/test_high_isolation.py"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "ui/src/high",
+   "title": "a change to any file in ui/src/high merges only after a check that loads that fi",
+   "aim": "a change to any file in ui/src/high merges only after a check that loads that file passes on the merged result",
+   "checks": [
+    "python -m pytest tests/test_high_scene.py"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "ui/src/high",
+   "title": "every file in ui/src/high is a declared input of the built site, and a missing o",
+   "aim": "every file in ui/src/high is a declared input of the built site, and a missing or unreferenced file fails the test",
+   "checks": [
+    "python -m pytest tests/test_site_assets.py -k high"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "ui/src/stations",
+   "title": "every station request has a deadline and shows unconfirmed, never done, until it",
+   "aim": "every station request has a deadline and shows unconfirmed, never done, until it is acknowledged",
+   "checks": [
+    "node --test ui/test/stations-timeout.test.mjs"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "ui/src/stations",
+   "title": "the station shows stopped only after the supervisor reports the process has exit",
+   "aim": "the station shows stopped only after the supervisor reports the process has exited",
+   "checks": [
+    "node --test ui/test/stations-killswitch.test.mjs"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "ui/src/stations",
+   "title": "after a reload or a torn write, stations render only committed records and name",
+   "aim": "after a reload or a torn write, stations render only committed records and name an unreadable source as an error",
+   "checks": [
+    "node --test ui/test/stations-recovery.test.mjs"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "ui/src/stations",
+   "title": "each station module is a declared input of at least one test that the standard t",
+   "aim": "each station module is a declared input of at least one test that the standard test run executes",
+   "checks": [
+    "node --test ui/test/stations-*.test.mjs"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "ui/src/ui",
+   "title": "every backend call has a deadline and ends in a visible error state, with backof",
+   "aim": "every backend call has a deadline and ends in a visible error state, with backoff retries only for idempotent reads",
+   "checks": [
+    "node --test ui/test/backend.test.mjs (must include a case where the backend never answers)"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "ui/src/ui",
+   "title": "a failure in one panel renders its fallback while the other panels keep working",
+   "aim": "a failure in one panel renders its fallback while the other panels keep working",
+   "checks": [
+    "node --test ui/test/panel.test.mjs (new test: one panel throws, its sibling still renders)"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "ui/src/ui",
+   "title": "each rendered snapshot comes from one backend version, and a partial or mixed on",
+   "aim": "each rendered snapshot comes from one backend version, and a partial or mixed one is rejected",
+   "checks": [
+    "node --test ui/test/snapshot.test.mjs (new test: version changes mid-read, mixed result is refused)"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "ui/src/ui",
+   "title": "every state update carries its base revision, and an update based on an older re",
+   "aim": "every state update carries its base revision, and an update based on an older revision is dropped",
+   "checks": [
+    "node --test ui/test/backend.test.mjs (must include a case where responses arrive out of order)"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "ui/src/ui",
+   "title": "each of the 7 files is covered by a test that the standard UI test command runs",
+   "aim": "each of the 7 files is covered by a test that the standard UI test command runs",
+   "checks": [
+    "node --test --experimental-test-coverage ui/test/*.test.mjs (all 7 files must appear as covered)"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "ui/src/world",
+   "title": "A test proves the world update stays within a stated frame budget and stops when",
+   "aim": "A test proves the world update stays within a stated frame budget and stops when the world is disposed or hidden",
+   "checks": [
+    "npm --prefix ui test -- world/schedule"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "ui/src/world",
+   "title": "A test asserts for fixed seeds that every placed object has finite coordinates,",
+   "aim": "A test asserts for fixed seeds that every placed object has finite coordinates, sits on the height field and respects the river exclusion",
+   "checks": [
+    "npm --prefix ui test -- world/layout"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "ui/src/world",
+   "title": "A required pre-merge check compares a fixed-seed world snapshot to a committed g",
+   "aim": "A required pre-merge check compares a fixed-seed world snapshot to a committed golden and blocks unreviewed drift",
+   "checks": [
+    "npm --prefix ui test -- world/golden"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "ui/src/world",
+   "title": "A test builds the world twice from one seed in clean contexts and gets byte-iden",
+   "aim": "A test builds the world twice from one seed in clean contexts and gets byte-identical layout and geometry",
+   "checks": [
+    "npm --prefix ui test -- world/determinism"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "ui/test",
+   "title": "Every network wait in ui/test has a deadline, and a peer that never replies fail",
+   "aim": "Every network wait in ui/test has a deadline, and a peer that never replies fails its test by name within that deadline",
+   "checks": [
+    "node --test --test-timeout=30000 ui/test/client.test.mjs ui/test/backend.test.mjs ui/test/faults.test.mjs"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "ui/test",
+   "title": "One shared harness owns every child process a test starts and kills its whole pr",
+   "aim": "One shared harness owns every child process a test starts and kills its whole process group on pass, failure, timeout and SIGTERM, with a test that kills a run midway",
+   "checks": [
+    "node --test ui/test/browserclose.test.mjs"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "ui/test",
+   "title": "Every goal-map fixture is validated against the same schema as real producer out",
+   "aim": "Every goal-map fixture is validated against the same schema as real producer output, and an unknown or missing field fails the run",
+   "checks": [
+    "node --test ui/test/goalmap.test.mjs"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "ui/test",
+   "title": "The full ui/test suite runs on the candidate merged with current main, and a red",
+   "aim": "The full ui/test suite runs on the candidate merged with current main, and a red result blocks the landing",
+   "checks": [
+    "node --test ui/test/*.test.mjs"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "ui/test",
+   "title": "One check fails when a file in ui/test is not collected by the test command or a",
+   "aim": "One check fails when a file in ui/test is not collected by the test command or a fixture is referenced by no test",
+   "checks": [
+    "node --test ui/test/wiring.test.mjs"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "ui/test/fixtures",
+   "title": "a test renders planted-script.json and asserts that no script from it executes o",
+   "aim": "a test renders planted-script.json and asserts that no script from it executes or appears as live markup",
+   "checks": [
+    "grep -rn \"planted-script.json\" ui/test --include=*.mjs"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "ui/test/fixtures",
+   "title": "every goal-map fixture is validated against the same shape the goal-map reader r",
+   "aim": "every goal-map fixture is validated against the same shape the goal-map reader requires, and a violation fails the suite",
+   "checks": [
+    "node --test ui/test/goal-map-fixtures.test.mjs"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "ui/test/fixtures",
+   "title": "a change to snapshot.json is accepted only after both its Python and its JS cons",
+   "aim": "a change to snapshot.json is accepted only after both its Python and its JS consumer pass on the same revision",
+   "checks": [
+    "python3 -m pytest tests/test_view.py && node --test ui/test/snapshot.test.mjs"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "ui/test/fixtures",
+   "title": "every file under ui/test/fixtures/goal-map is loaded by name or glob by at least",
+   "aim": "every file under ui/test/fixtures/goal-map is loaded by name or glob by at least one test, and an unreferenced fixture fails the suite",
+   "checks": [
+    "grep -rn \"fixtures/goal-map\" ui/test tests --include=*.mjs --include=*.py"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "ui/test/fixtures/goal-map",
+   "title": "every fixture is checked against the goal map reader's shape, and each negative",
+   "aim": "every fixture is checked against the goal map reader's shape, and each negative fixture fails or degrades only in its intended way",
+   "checks": [
+    "`node --test ui/test/` passes with a case that loads all 7 files and asserts each expected outcome (proposed case, not run or verified to exist)"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "ui/test/fixtures/goal-map",
+   "title": "each fixture is a declared input of a test, and an unreferenced or missing fixtu",
+   "aim": "each fixture is a declared input of a test, and an unreferenced or missing fixture fails the run",
+   "checks": [
+    "`node --test ui/test/` fails when any file in ui/test/fixtures/goal-map is renamed or left unreferenced (proposed check, not run)"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "ui/tools",
+   "title": "Every launch, navigation and protocol wait has a deadline and fails naming the s",
+   "aim": "Every launch, navigation and protocol wait has a deadline and fails naming the step that stalled, proved by a test with a page that never answers",
+   "checks": [
+    "node --test ui/test/phone.test.mjs"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "ui/tools",
+   "title": "The tool owns its browser process tree and temporary profile and removes both on",
+   "aim": "The tool owns its browser process tree and temporary profile and removes both on success, failure and signal, proved by a test that kills the run midway",
+   "checks": [
+    "node --test ui/test/phone.test.mjs"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "ui/tools",
+   "title": "If cli_map.py persists output, it writes a temporary file and renames it into pl",
+   "aim": "If cli_map.py persists output, it writes a temporary file and renames it into place so readers see the old map or the new one, proved by a test that fails mid-write",
+   "checks": [
+    "python3 -m pytest tests/test_cli_map.py"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "ui/tools",
+   "title": "The audit resolves a declared browser version, prints the one it used and refuse",
+   "aim": "The audit resolves a declared browser version, prints the one it used and refuses an unsupported one, proved by a test with a wrong-version binary",
+   "checks": [
+    "node --test site/test/phone.test.mjs"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "umwayi",
+   "title": "every outbound call has a timeout and capped jittered backoff, and a retried wri",
+   "aim": "every outbound call has a timeout and capped jittered backoff, and a retried write carries a stable key so it takes effect once",
+   "checks": [
+    "python -m pytest tests/test_outbound_retry.py"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "umwayi",
+   "title": "on restart, find every process of the dead run by recorded group and start time,",
+   "aim": "on restart, find every process of the dead run by recorded group and start time, stop it, and only then release its lock",
+   "checks": [
+    "python -m pytest tests/test_orphan_reap.py"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "umwayi",
+   "title": "record the intent durably before the first effect and mark it done after the las",
+   "aim": "record the intent durably before the first effect and mark it done after the last, and startup finishes or undoes every open intent",
+   "checks": [
+    "python -m pytest tests/test_intent_recovery.py"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "umwayi",
+   "title": "main advances only to a commit that CI tested on the then-current main, and a mo",
+   "aim": "main advances only to a commit that CI tested on the then-current main, and a moved main forces a retest",
+   "checks": [
+    "python -m pytest tests/test_merge_tested_sha.py"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "umwayi",
+   "title": "each recorded check result is keyed by tree hash, command, toolchain version and",
+   "aim": "each recorded check result is keyed by tree hash, command, toolchain version and env allowlist, and any key change makes it stale",
+   "checks": [
+    "python -m pytest tests/test_check_result_key.py"
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "umwayi/helpers",
+   "title": "every outward call in social.py has a deadline and only idempotent calls retry,",
+   "aim": "every outward call in social.py has a deadline and only idempotent calls retry, with backoff",
+   "checks": [
+    "python -m pytest tests/test_helpers.py -k \"social and timeout\""
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "umwayi/helpers",
+   "title": "a crash in one helper is caught at the base boundary, recorded, and leaves other",
+   "aim": "a crash in one helper is caught at the base boundary, recorded, and leaves other helpers running",
+   "checks": [
+    "python -m pytest tests/test_helpers.py -k \"helper and crash_isolated\""
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "umwayi/helpers",
+   "title": "a helper killed mid-action resumes from a durable intent record and applies the",
+   "aim": "a helper killed mid-action resumes from a durable intent record and applies the effect at most once",
+   "checks": [
+    "python -m pytest tests/test_system.py -k \"helper and crash_recovery\""
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "umwayi/helpers",
+   "title": "a change to umwayi/helpers lands only after the area's listed tests pass on the",
+   "aim": "a change to umwayi/helpers lands only after the area's listed tests pass on the combined tree",
+   "checks": [
+    "python -m pytest tests/test_helpers.py tests/test_kept_no_asks.py tests/test_workflows.py tests/test_system.py"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "umwayi/helpers",
+   "title": "a test imports umwayi.helpers and each submodule in a clean environment with onl",
+   "aim": "a test imports umwayi.helpers and each submodule in a clean environment with only declared dependencies",
+   "checks": [
+    "python -m pytest tests/test_helpers.py -k \"clean_import\""
+   ],
+   "family": "build systems and package managers"
+  },
+  {
+   "area": "workflows",
+   "title": "every external step has a deadline and a capped retry with backoff (unverified)",
+   "aim": "every external step has a deadline and a capped retry with backoff (unverified)",
+   "checks": [
+    "grep -nE 'timeout\\|retry\\|backoff' workflows/content-loop.yaml"
+   ],
+   "family": "networking"
+  },
+  {
+   "area": "workflows",
+   "title": "the loop declares a max iteration or restart count and halts visibly when it is",
+   "aim": "the loop declares a max iteration or restart count and halts visibly when it is reached (unverified)",
+   "checks": [
+    "grep -nE 'max_(iterations\\|restarts\\|attempts)' workflows/content-loop.yaml"
+   ],
+   "family": "operating systems"
+  },
+  {
+   "area": "workflows",
+   "title": "each step's intent and result are durably recorded, and a rerun resumes without",
+   "aim": "each step's intent and result are durably recorded, and a rerun resumes without repeating finished effects (unverified)",
+   "checks": [
+    "grep -nE 'checkpoint\\|resume\\|journal' workflows/content-loop.yaml"
+   ],
+   "family": "databases"
+  },
+  {
+   "area": "workflows",
+   "title": "changes to the workflow and its output land only after owner review and checks o",
+   "aim": "changes to the workflow and its output land only after owner review and checks on the candidate state (unverified)",
+   "checks": [
+    "git -C . rev-parse --is-inside-work-tree"
+   ],
+   "family": "version control and merge queues"
+  },
+  {
+   "area": "workflows",
+   "title": "a test parses content-loop.yaml and fails on any unknown key or unresolved step",
+   "aim": "a test parses content-loop.yaml and fails on any unknown key or unresolved step reference (unverified)",
+   "checks": [
+    "python -m pytest tests/test_scan_files.py -k content_loop"
+   ],
+   "family": "build systems and package managers"
+  }
+ ]
+}
