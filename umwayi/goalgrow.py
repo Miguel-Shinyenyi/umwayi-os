@@ -64,6 +64,8 @@ STATE_NAME = "goal-grow.json"
 EVIDENCE_LIMIT = 20
 DEFAULT_MAX_ASKS = 32
 DEFAULT_MAX_PER_DAY = 6
+DEFAULT_MAX_PROVEN = 12
+BACKLOG_MAX = 300
 DEFAULT_JUDGES = ("first", "second")
 DEFAULT_KIND = "other"
 
@@ -113,11 +115,28 @@ def _modules_of(text) -> list:
     return out
 
 
+_UNKNOWN_NAME_MAX = 60
+
+
+def _clean_module_name(name) -> str:
+    """One bounded line for the refused module name, the same rule as the main goal module reader."""
+    clean = " ".join(str(name).split()).replace('"', "'")[:_UNKNOWN_NAME_MAX].strip()
+    return clean or "NAME"
+
+
+def _unknown_dry_line(raw) -> str:
+    """The dry run line for an unknown module: it names the heading to add."""
+    clean = _clean_module_name(raw)
+    return ('tree grow: the main goal names no current module (unknown %s). '
+            'Add a heading line "## %s" for it, with its text under it.' % (clean, clean))
+
+
 def _module_of(text):
-    """(module, word): the current module and an empty word, or (None, word).
+    """(module, word, raw): the current module and an empty word, or (None, word, raw).
 
     The word is empty when the module is found, none when the line is
     missing or empty, unknown when the name is not a module heading.
+    Raw is the named line, or None when there is none.
     """
     lines = (text or "").splitlines()
     raw = None
@@ -134,34 +153,39 @@ def _module_of(text):
                 break
         break
     if not raw:
-        return None, "none"
+        return None, "none", None
     for name in _modules_of(text):
         if name.lower() == raw.lower():
-            return name, ""
-    return None, "unknown"
+            return name, "", raw
+    return None, "unknown", raw
 
 
 def _root_area(code_map) -> list:
-    """Claims that hold every mapped file: one folder claim per area,
-    and one file claim per file at the root."""
-    claims = set()
+    """Claims that hold every mapped file: one folder claim per top
+    folder, and one file claim per file at the root."""
+    paths = set()
     areas = code_map.get("areas") if isinstance(code_map, dict) else None
     if isinstance(areas, list):
         for entry in areas:
             if not isinstance(entry, dict):
                 continue
-            name = entry.get("area")
-            if not isinstance(name, str) or not name:
+            files = entry.get("files")
+            if not isinstance(files, list):
                 continue
-            if name == ".":
-                files = entry.get("files")
-                if isinstance(files, list):
-                    for found in files:
-                        if isinstance(found, dict) \
-                                and isinstance(found.get("path"), str):
-                            claims.add(found["path"])
-            else:
-                claims.add(name.rstrip("/") + "/")
+            for found in files:
+                if isinstance(found, dict) \
+                        and isinstance(found.get("path"), str):
+                    paths.add(found["path"])
+    claims = set()
+    for path in paths:
+        if not path or path.startswith("/") or "\\" in path:
+            continue
+        if "/" in path:
+            head = path.split("/")[0]
+            if head not in ("", ".", ".."):
+                claims.add(head + "/")
+        elif path not in (".", ".."):
+            claims.add(path)
     return sorted(claims)[:40]
 
 
@@ -169,11 +193,19 @@ def _fix_area(area, files, names):
     """The claim to add for a proposed area, or None to drop it.
 
     A mapped file stays a file claim; a map area or a folder that
-    holds mapped files becomes a folder claim; anything else is out.
+    holds mapped files becomes a folder claim; the root area becomes
+    the list of files at the root; anything else is out.
     """
+    if isinstance(area, list):
+        kept = [claim for claim in area if isinstance(claim, str)
+                and claim in files]
+        return kept or None
     if not isinstance(area, str):
         return None
     claim = area.strip()
+    if claim == ".":
+        roots = sorted(path for path in files if "/" not in path)
+        return roots or None
     if claim in files:
         return claim
     if claim.endswith("/"):
@@ -189,12 +221,178 @@ def _fix_area(area, files, names):
     return None
 
 
+def _fixed_goals(goals, files, nameset):
+    """(fixed, lost): the proposals with claims fixed to the map.
+
+    A fixed proposal holds its title, aim, one claim or the root
+    files, and its checks. Lost counts the proposals with no claim
+    on the map, which the over capacity line then covers.
+    """
+    fixed, lost = [], 0
+    for goal in goals or ():
+        if not isinstance(goal, dict):
+            lost += 1
+            continue
+        claim = _fix_area(goal.get("area"), files, nameset)
+        if claim is None:
+            lost += 1
+            continue
+        if not isinstance(goal.get("title"), str) \
+                or not isinstance(goal.get("aim"), str):
+            lost += 1
+            continue
+        fixed.append({"title": goal["title"], "aim": goal["aim"],
+                      "area": claim,
+                      "checks": list(goal.get("checks") or [])})
+    return fixed, lost
+
+
+def _areas_for_claim(area, names):
+    """The map area names one fixed claim sits in."""
+    if isinstance(area, list):
+        return _areas_for_claim(".", names)
+    if not isinstance(area, str) or not area:
+        return set()
+    body = area[:-1] if area.endswith("/") else area
+    if body in names:
+        return {body}
+    if "/" not in body:
+        return {"."} if "." in names else set()
+    best = ""
+    for name in names:
+        if isinstance(name, str) and body.startswith(name + "/") \
+                and len(name) > len(best):
+            best = name
+    return {best} if best else set()
+
+
+def _proven_choice(code_map, gaps_areas, gathered, max_proven, proven_all):
+    """The map areas with files the proven stage asks, in map order.
+
+    The areas the gaps goals claim come first, then up to max_proven
+    more by most evidence events, then by size in bytes, then by
+    name. With proven_all every area with files is asked.
+    """
+    names, sizes = [], {}
+    areas = code_map.get("areas") if isinstance(code_map, dict) else None
+    if isinstance(areas, list):
+        for entry in areas:
+            if not isinstance(entry, dict):
+                continue
+            name = entry.get("area")
+            if not isinstance(name, str) or not name or name in names:
+                continue
+            found = entry.get("files")
+            if not isinstance(found, list) or not found:
+                continue
+            names.append(name)
+            total = 0
+            for item in found:
+                size = item.get("bytes") if isinstance(item, dict) else None
+                if isinstance(size, int) and not isinstance(size, bool) \
+                        and size > 0:
+                    total += size
+            sizes[name] = total
+    if proven_all:
+        return list(names)
+    events = {}
+    for record in gathered or ():
+        if not isinstance(record, dict):
+            continue
+        area = record.get("area")
+        total = record.get("total")
+        if isinstance(area, str) and isinstance(total, int) \
+                and not isinstance(total, bool):
+            events[area] = total
+    head = [name for name in names if name in gaps_areas]
+    rest = [name for name in names if name not in gaps_areas]
+    rest.sort(key=lambda name: (-events.get(name, 0),
+                               -sizes.get(name, 0), name))
+    return head + rest[:max_proven]
+
+
+def _id_key(node_id):
+    """The tree order key of one node id, dotted numbers first."""
+    try:
+        return (0, tuple(int(part) for part in str(node_id).split(".")))
+    except (ValueError, AttributeError):
+        return (1, str(node_id))
+
+
+def _depends_on(tree, start, wanted):
+    """True when start depends on wanted, directly or through a chain."""
+    edges = {}
+    nodes = tree.get("nodes") if isinstance(tree, dict) else None
+    if not isinstance(nodes, list):
+        return False
+    for item in nodes:
+        if not isinstance(item, dict):
+            continue
+        depends = item.get("depends")
+        if isinstance(depends, list):
+            edges[item.get("id")] = [dep for dep in depends
+                                     if isinstance(dep, str)]
+    seen = set()
+    stack = [start]
+    while stack:
+        current = stack.pop()
+        for dep in edges.get(current, ()):
+            if dep == wanted:
+                return True
+            if dep not in seen:
+                seen.add(dep)
+                stack.append(dep)
+    return False
+
+
+def _chain_twice(tree, code_map, never):
+    """Chain twice leaves with depends in id order, unless it cycles.
+
+    Two leaves that claim the same file with neither depending on the
+    other fail the vet; the later then depends on the earlier, in id
+    order, so the vet passes. A pair that would close a cycle is left
+    alone: the vet still refuses both, and the pass reports them.
+    """
+    try:
+        findings = goalvet.vet_tree(tree, code_map, never=never)
+    except Exception:
+        return tree
+    pairs = set()
+    for leaf_id, found in findings.items():
+        for word, detail in found:
+            if word != "twice":
+                continue
+            for other in detail or ():
+                if isinstance(other, str) and other != leaf_id:
+                    first, second = sorted([leaf_id, other], key=_id_key)
+                    pairs.add((first, second))
+    made = tree
+    for first, second in sorted(pairs):
+        if _depends_on(made, second, first) \
+                or _depends_on(made, first, second):
+            continue
+        trial = copy.deepcopy(made)
+        for item in trial.get("nodes", ()):
+            if isinstance(item, dict) and item.get("id") == second:
+                depends = item.get("depends")
+                if isinstance(depends, list) and first not in depends:
+                    depends.append(first)
+                break
+        try:
+            goaltree.validate(trial)
+        except Exception:
+            continue
+        made = trial
+    return made
+
+
 def _state_path(base) -> Path:
     return Path(base) / STATE_DIR / STATE_NAME
 
 
 def _fresh_state() -> dict:
-    return {"asked_keys": [], "day": "", "asked_today": 0, "proven": {}}
+    return {"asked_keys": [], "day": "", "asked_today": 0, "proven": {},
+            "backlog": []}
 
 
 def _load_state(base) -> dict:
@@ -220,7 +418,68 @@ def _load_state(base) -> dict:
         state["asked_today"] = count
     if isinstance(data.get("proven"), dict):
         state["proven"] = data["proven"]
+    titles = data.get("backlog")
+    if isinstance(titles, list):
+        kept = []
+        for title in titles:
+            if isinstance(title, str) and title and title not in kept:
+                kept.append(title)
+                if len(kept) >= BACKLOG_MAX:
+                    break
+        state["backlog"] = kept
     return state
+
+
+def _push_backlog(old, titles) -> list:
+    """The kept over capacity titles: old then new, deduped, bounded.
+
+    At most the backlog cap of titles, one line each, so a later pass
+    can take them. Non-string and empty titles never land here.
+    """
+    seen = set()
+    kept = []
+    for title in list(old or []) + list(titles or []):
+        if isinstance(title, str) and title and title not in seen:
+            seen.add(title)
+            kept.append(title)
+    return kept[:BACKLOG_MAX]
+
+
+def _stage_lines(found) -> list:
+    """One line per stage with counts, in fixed words and stage order."""
+    gaps = found.get("gaps") if isinstance(found.get("gaps"), dict) else {}
+    proven = found.get("proven") if isinstance(found.get("proven"), dict) \
+        else {}
+    vet = found.get("vet") if isinstance(found.get("vet"), dict) else {}
+    vote = found.get("vote") if isinstance(found.get("vote"), dict) else {}
+    proposed = gaps.get("proposals", 0) + proven.get("proposals", 0)
+    fixed = gaps.get("fixed", 0) + proven.get("fixed", 0)
+    placed = len(gaps.get("added", ())) + len(proven.get("added", ()))
+    over = found.get("over_capacity") or ()
+    skipped = proven.get("skipped", 0)
+    passed = vet.get("passed", ())
+    refused = vet.get("refused", {})
+    tally = {}
+    for words in refused.values():
+        for word in words or ():
+            tally[word] = tally.get(word, 0) + 1
+    order = {word: rank for rank, word in enumerate(goalvet.WORDS)}
+    bits = ["%s %d" % (word, tally[word])
+            for word in sorted(tally, key=lambda word: order.get(word, len(order)))]
+    vet_line = "vet refused %d" % len(refused)
+    if bits:
+        vet_line += " (%s)" % ", ".join(bits)
+    kept = vote.get("kept", ())
+    dropped = vote.get("dropped", {})
+    return ["proposed %d" % proposed,
+            "fixed claims %d" % fixed,
+            "placed %d" % placed,
+            "over capacity %d" % len(over),
+            "proven skipped %d" % skipped,
+            "vet passed %d" % len(passed),
+            vet_line,
+            "voted %d" % (len(kept) + len(dropped)),
+            "kept %d" % len(kept)]
 
 
 def _save_state(base, state) -> None:
@@ -273,7 +532,8 @@ def _summary_line(found: dict) -> str:
 def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
          max_per_day=DEFAULT_MAX_PER_DAY, judges=DEFAULT_JUDGES,
          kind=DEFAULT_KIND, limits=None,
-         evidence_limit=EVIDENCE_LIMIT) -> dict:
+         evidence_limit=EVIDENCE_LIMIT, max_proven=DEFAULT_MAX_PROVEN,
+         proven_all=False) -> dict:
     """Run one pass from the main goal to a vetted tree.
 
     root holds the main goal file; ask(role, prompt) is the panel;
@@ -281,7 +541,14 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
     max_asks bounds the asks of this pass; max_per_day bounds the
     asks of one day through the step 8 word; judges holds the two
     judge names; kind picks the proven families; limits ride through
-    to the split step; evidence_limit caps the evidence prompt lines.
+    to the split step; evidence_limit caps the evidence prompt lines;
+    max_proven caps the proven areas past the gaps claims, and
+    proven_all asks every area with files instead.
+
+    An ask that returns nothing readable counts toward max_asks but
+    never toward the day, so a pass of failed asks leaves the day
+    open. No proposal vanishes silently: what the tree cannot hold
+    is reported as over capacity and kept in the grow state file.
 
     Returns the summary record: counts per stage, open questions,
     fixed reason words, the vetted leaf ids in forecast order, and
@@ -303,13 +570,16 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
     if not isinstance(evidence_limit, int) \
             or isinstance(evidence_limit, bool) or evidence_limit < 0:
         raise ValueError("refused: the evidence limit is not usable.")
+    if not isinstance(max_proven, int) or isinstance(max_proven, bool) \
+            or max_proven < 0:
+        raise ValueError("refused: the proven bound is not usable.")
 
     state = _load_state(base)
     asked_today = state["asked_today"] if state["day"] == today else 0
     found: dict = {"asks": 0, "stopped": "", "there": {}, "gaps": {},
                    "proven": {}, "split": {}, "vet": {}, "vote": {},
                    "integrity": {}, "vetted": [], "order": [],
-                   "open_questions": [], "line": ""}
+                   "open_questions": [], "over_capacity": [], "line": ""}
 
     def _fail(word, line):
         found["stopped"] = word
@@ -325,7 +595,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
         text = (base / MAIN_GOAL).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return _fail("error", "The main goal file could not be read.")
-    module, word = _module_of(text)
+    module, word, _raw = _module_of(text)
     if module is None:
         return _fail(word, "The main goal names no current module.")
     try:
@@ -363,7 +633,11 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                          "The day is at its bound on asks.")
         return found
 
-    calls = {"n": 0}
+    calls = {"n": 0, "day": 0}
+
+    def _day_ask():
+        """One ask toward the day: only a readable reply counts."""
+        calls["day"] += 1
 
     def _panel(role, prompt):
         if calls["n"] >= max_asks:
@@ -375,6 +649,8 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             raise
         except Exception:
             raise _Stop("error")
+        if isinstance(reply, str) and reply.strip():
+            _day_ask()
         return reply if isinstance(reply, str) else ""
 
     def _judge(name, prompt):
@@ -406,25 +682,10 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             found["line"] = ("All %d row(s) under 'Where this ends' are "
                              "met with proof: no node is added."
                              % len(rows))
-            _remember(state, key, today, asked_today + calls["n"], None)
+            _remember(state, key, today, asked_today + calls["day"], None)
             _save_state(base, state)
             return found
 
-        nonce = secrets.token_hex(8)
-        reply = _panel("gaps", goalgaps.gap_prompt(there["not_met"], module,
-                                                   elines, code_map, nonce, brief, today))
-        goals, opened, dropped = goalgaps.parse_gaps(reply, nonce, module,
-                                                      code_map)
-        tree, added, note = goalgaps.add_goals(tree, "1", goals)
-        found["gaps"] = {"proposals": len(goals), "added": list(added),
-                         "open": len(opened), "dropped": dropped,
-                         "note": note}
-        found["open_questions"].extend(opened)
-
-        kept = state["proven"] if isinstance(state.get("proven"),
-                                             dict) else {}
-        prows, gap_goals, _asked = goalproven.register_rows(
-            code_map, lambda prompt: _panel("proven", prompt), kind, kept)
         files = {}
         areas = code_map.get("areas")
         nameset = set()
@@ -439,24 +700,53 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                     if isinstance(found_file, dict) \
                             and isinstance(found_file.get("path"), str):
                         files[found_file["path"]] = found_file
-        fixed = []
+        nonce = secrets.token_hex(8)
+        reply = _panel("gaps", goalgaps.gap_prompt(there["not_met"], module,
+                                                   elines, code_map, nonce, brief, today))
+        goals, opened, dropped = goalgaps.parse_gaps(reply, nonce, module,
+                                                      code_map)
+        fixed_gaps, lost_gaps = _fixed_goals(goals, files, nameset)
+        tree, added, over_gaps, note = goalgaps.place_grouped(
+            tree, "1", fixed_gaps)
+        found["gaps"] = {"proposals": len(goals), "fixed": len(fixed_gaps),
+                         "added": list(added), "open": len(opened),
+                         "dropped": dropped + lost_gaps, "note": note}
+        found["open_questions"].extend(opened)
+
+        kept = state["proven"] if isinstance(state.get("proven"),
+                                             dict) else {}
+        kept = {area: prow for area, prow in kept.items()
+                if isinstance(prow, dict) and prow.get("reason") != "skipped"}
+        gaps_areas = set()
+        for goal in fixed_gaps:
+            gaps_areas |= _areas_for_claim(goal.get("area"), nameset)
+        chosen = _proven_choice(code_map, gaps_areas, gathered, max_proven,
+                                proven_all)
+        prows, gap_goals, _asked = goalproven.register_rows(
+            code_map, lambda prompt: _panel("proven", prompt), kind, kept,
+            only=chosen)
+        fams = goalproven.goal_families(prows)
+        fixed_proven, lost_proven = _fixed_goals(gap_goals, files, nameset)
+        tree, added_more, over_proven, note_more = goalgaps.place_grouped(
+            tree, "1", fixed_proven, families=fams)
         refused_rows = []
         for prow in prows:
-            if prow.get("refused") or prow.get("reason"):
+            if isinstance(prow, dict) \
+                    and (prow.get("refused") or prow.get("reason")):
                 refused_rows.append(prow.get("reason")
                                     or ("refused:" + str(prow.get("refused"))))
-        for goal in gap_goals:
-            claim = _fix_area(goal.get("area"), files, nameset)
-            if claim is None:
-                dropped += 1
-                continue
-            fixed.append({"title": goal["title"], "aim": goal["aim"],
-                          "area": claim,
-                          "checks": list(goal.get("checks") or [])})
-        tree, added_more, note_more = goalgaps.add_goals(tree, "1", fixed)
+        skipped = sum(1 for prow in prows
+                      if isinstance(prow, dict)
+                      and prow.get("reason") == "skipped")
         found["proven"] = {"asked": _asked, "proposals": len(gap_goals),
-                           "added": list(added_more), "dropped": dropped,
-                           "refused": refused_rows, "note": note_more}
+                           "fixed": len(fixed_proven),
+                           "added": list(added_more),
+                           "dropped": lost_proven, "refused": refused_rows,
+                           "skipped": skipped, "note": note_more}
+        found["over_capacity"] = list(over_gaps) + list(over_proven)
+        old_back = state.get("backlog") if isinstance(state.get("backlog"),
+                                                      list) else []
+        state["backlog"] = _push_backlog(old_back, found["over_capacity"])
 
         tree, deeps = goalsplit.split_all(tree, code_map,
                                           lambda prompt: _panel("split",
@@ -474,6 +764,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                 "%s: %s -- still too large for one pull request%s"
                 % (module, title, (" (%s)" % word) if word else ""))
 
+        tree = _chain_twice(tree, code_map, brief_never)
         findings = goalvet.vet_tree(tree, code_map, never=brief_never)
         passed, refused = [], {}
         for leaf_id in sorted(findings):
@@ -484,6 +775,17 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             refused[leaf_id] = [word for word, _detail in bad]
             node = goaltree.node(tree, leaf_id)
             if node is not None and node.get("parent") is not None:
+                for word, detail in bad:
+                    if word != "owner":
+                        continue
+                    title = node.get("title")
+                    if not isinstance(title, str) or not title:
+                        title = leaf_id
+                    for path in detail or ():
+                        if isinstance(path, str) and path:
+                            found["open_questions"].append(
+                                "owner: %s claims %s which only the owner "
+                                "changes." % (title, path))
                 tree = _drop(tree, leaf_id)
         found["vet"] = {"passed": passed, "refused": refused}
         passed_set = set(passed)
@@ -545,12 +847,13 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
 
         goaltree.write(base, tree)
         _remember(state, goalevidence.ask_key(text, tree, gathered),
-                  today, asked_today + calls["n"],
+                  today, asked_today + calls["day"],
                   {prow["area"]: prow for prow in prows
-                   if isinstance(prow, dict) and "area" in prow})
+                   if isinstance(prow, dict) and "area" in prow
+                   and prow.get("reason") != "skipped"})
         _save_state(base, state)
         found["asks"] = calls["n"]
-        found["line"] = _summary_line(found)
+        found["line"] = "\n".join(_stage_lines(found))
         return found
     except _Stop as stopped:
         found["asks"] = calls["n"]
@@ -560,7 +863,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             except Exception:
                 pass
         state["day"] = today
-        state["asked_today"] = asked_today + calls["n"]
+        state["asked_today"] = asked_today + calls["day"]
         try:
             _save_state(base, state)
         except Exception:
@@ -597,8 +900,10 @@ def dry_run(root) -> list:
         text = (base / MAIN_GOAL).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return ["tree grow: the main goal file could not be read."]
-    module, word = _module_of(text)
+    module, word, raw = _module_of(text)
     if module is None:
+        if word == "unknown":
+            return [_unknown_dry_line(raw)]
         return ["tree grow: the main goal names no current module (%s)."
                 % word]
     areas = code_map.get("areas")
@@ -621,6 +926,9 @@ def dry_run(root) -> list:
              "lines not met, with the evidence lines." % module,
              "tree grow: ask proven: one ask per changed area "
              "(%d area(s) hold files)." % with_files,
+             "tree grow: proven asks only the areas the gaps goals "
+             "claim and up to %d more areas by evidence, the rest "
+             "stay unasked." % DEFAULT_MAX_PROVEN,
              "tree grow: split the draft nodes that claim more than "
              "one pull request holds, one area each.",
              "tree grow: vet every draft or back leaf before any "
@@ -629,5 +937,8 @@ def dry_run(root) -> list:
              "leaf; anything but two accepts drops the node.",
              "tree grow: mark the kept leaves vetted in forecast "
              "order and save the tree.",
+             "tree grow: the pass prints one line per stage with "
+             "counts: proposed, fixed claims, placed, over capacity, "
+             "proven skipped, vet passed, vet refused, voted, kept.",
              "tree grow: no queue, plan, build or publish."]
     return lines

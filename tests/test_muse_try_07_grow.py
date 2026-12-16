@@ -163,7 +163,7 @@ class StepGrowPassTests(unittest.TestCase):
         finally:
             tmp.cleanup()
 
-    def test_vet_failure_never_reaches_a_judge(self):
+    def test_twice_leaves_are_chained_and_then_pass(self):
         tmp, root = planted_root()
         try:
             fake = FakePanel(gaps_lines=[
@@ -174,16 +174,14 @@ class StepGrowPassTests(unittest.TestCase):
             ], proven_area=None)
             found = goalgrow.grow(root, fake, TODAY)
             self.assertEqual(found["stopped"], "")
-            self.assertEqual(sorted(found["vet"]["refused"]),
-                             ["1.1", "1.2"])
-            for words in found["vet"]["refused"].values():
-                self.assertIn("twice", words)
-            self.assertEqual(fake.judge_calls, [])
-            self.assertEqual(found["vetted"], [])
+            self.assertEqual(found["vet"]["refused"], {})
+            self.assertEqual(found["vet"]["passed"], ["1.1", "1.2"])
+            self.assertEqual(sorted(set(fake.judge_calls)), ["1.1", "1.2"])
+            self.assertEqual(found["vetted"], ["1.1", "1.2"])
             tree = goaltree.read(root)
             self.assertIsNone(goaltree.validate(tree))
-            self.assertEqual([node["id"] for node in tree["nodes"]],
-                             ["1"])
+            self.assertEqual(goaltree.node(tree, "1.2")["depends"], ["1.1"])
+            self.assertEqual(goaltree.node(tree, "1.1")["depends"], [])
         finally:
             tmp.cleanup()
 

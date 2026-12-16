@@ -3460,6 +3460,63 @@ Step 21 (2026-12-16): goalbrief reads project-brief.md of a project root, copies
 - Copy is bounded. The brief file is at most 20000 characters, each spec file at most 20000 bytes and at most 20 files. Links, dotfiles and secret looking names are not copied. Dry run writes nothing.
 - The vet knows Never touch. A leaf that claims a path under a Never touch prefix is refused with the new fixed word never. Past the end date the grow pass asks nothing and says so in one line.
 
+### 483. A main goal module is a second level or deeper heading, not a bullet under Context
+
+A main goal whose modules are listed as bullets under Context names no module that the tooling accepts. `current_module` in `deploy/maingoal.py` and `_module_of` in `umwayi/goalgrow.py` read the one name under `## Current module` and match it against the second level or deeper headings of the file, skipping the fixed parts (`Where this ends`, `Context`, `What the panel said`, `Current module`). A name that matches no heading is refused with the word `unknown`, before any helper runs, and the refusal line names the heading to add (`## NAME` with its text under it). The dry run of `tree grow` says the same. A bullet list of modules under Context keeps being refused until one of its names becomes a heading.
+
+- What happens today: on a root that lists its modules as bullets under Context, `ask`, the talk and `grow` all refuse with `unknown`, and `tree grow --dry-run` prints the one line with the heading to add. Nothing is asked and nothing is written.
+- Why it matters: the real root hit exactly this on the dry run. Bullets read as intent to a person but are not modules to the code, and the old line did not say what to do, so the refusal looked like a dead end.
+- A later fix: accept a bullet list of modules under Context as modules, or read the module from the tree record when the file has none. Until then the heading rule stands and the refusal line carries the repair.
+
+### 484. Not every held pass is named, and a lane in the shell changes loop tests
+
+The plan lane's line names four causes of a pass that planned nothing: the owner gate, no row, a plan waiting for the panel and enough queued tasks. Other causes still read only `nothing was planned`, for example a root with no approved goal to take the guide from, or a loop of one goal whose own task failed or was stopped. When two causes hold at once, the line names the first one the loop checks.
+
+A builder started by a build lane inherits `UMWAYI_LANE=build`. Loop tests that assume no lane is named then fail for a reason unrelated to the change under test. `tests/test_muse_try_06.py` now clears the variable for its own run. Other loop test files were not changed or run for this.
+
+### 485. What the --tree flag of the talk command does not cover
+
+- The flag only routes. With `--tree` the command runs the goal tree talk about the owner idea; without it the plain talk about main-goal.md runs unchanged. The flag carries no other meaning and changes no default.
+- One extra word only. `--tree` is the only word allowed after `--panel A,B,C`; any other extra word, or `--tree` twice, is the usage error (exit 64) and starts nothing.
+- The tree talk still needs a terminal. With no terminal the command refuses before reading the draft and starts no helper; the owner agree is never a file or a helper.
+- No tree names the grow command. The refusal is one line and carries the fixed text `python3 -m deploy.maingoal grow --guide NAME --judges A,B`.
+- The idea rides whole. The draft is read under the 60,000 character bound of the main goal file and the prompt carries the idea uncut, so an idea of 8,000 characters is never cut or refused.
+
+### 486. The goal flow runs on a project that is not this repository
+
+The goal flow assumed this repository: two docs parts by right for
+every task, `python3 -m unittest` as the only test command, the repo
+tools whenever the worktree holds them, and the supervisor pair as the
+only author of number commits. A planted project that is not Python and
+has no docs parts or tools folder could not run the flow: the plan named
+files by right the project does not have, the scope check required a
+status part that does not exist, and the config refused the project's
+own file for its new keys.
+
+- What happens today: the project's own file `umwayi.json` holds
+`project_name`, `pr_header`, `own_files`, `test_command`, `tools` and
+`commit_author`. Each is bounded and validated, unknown keys are
+ignored, and a bad file falls back to today's values the way the brand
+does. `own_files` holds at most 4 path templates with `{goal}` and
+`{task}`; an empty list means none, and the default is today's two.
+Callers that know the root ask `umwayi/anyproject.py` for the
+project's list; `goalpacket.own_files` is unchanged. A project with
+none skips the status and limits requirement, the builder card, the
+tester scope lines and the docs part of the pull request text. The plan
+prompt names the project's own files and test command, or today's
+words when the file is absent. The merge tool, the number tool and the
+generated list run only when the worktree holds them and the project
+uses them; otherwise the step is skipped with its fixed word, never an
+error. The number step does nothing for a project with no own files.
+Number commits by the project's author are recognised next to today's
+pair; the `umwayi/` prefix stays a push guard. `umwayi project start`
+clones the new repository through the injected gh runner before writing
+the root files into the clone, resumable by its own state record.
+- Why it matters: umwayi-os exists to build other people's projects
+and this repository is only the first test case. Without the project
+file the flow cannot start, build, or publish anywhere else.
+- A later fix: the grow fixes, which ride another branch.
+
 ## Goal loop fix publish (G-0090)
 
 ### 380. The loop tries to publish a fix tip once and does not fetch main first
@@ -3974,3 +4031,9 @@ repository's own text stays byte for byte.
   steps only run checks the packet names as python3 -m unittest
   sentences; a planted project with no such checks opens its pull
   request without them, which the step test proves.
+
+## Grow pass fixes
+
+### 487. What the fixed grow pass still does not cover
+
+The grow pass after the try 7 fixes (2026-12-16) still leaves work to later passes. The over capacity backlog in the grow state file keeps titles only, one line each and at most 300, so a later pass can read what did not fit but cannot rebuild the aim, claim and checks from the backlog alone. The proven stage asks the areas the gaps goals claim and up to 12 more by most evidence events then size, so an area with no recent evidence and a small tree waits for a later pass or the proven all flag. The twice chain orders leaves that claim the same file by id, which settles the vet but does not say which leaf the owner wants first. An ask that returns nothing readable never counts toward the day, so a panel that answers with blank lines keeps the day open while still spending the per pass bound.

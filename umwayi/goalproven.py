@@ -267,14 +267,43 @@ def area_hash(area) -> str:
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
 
 
-def register_rows(code_map, ask, kind, kept) -> tuple:
+def goal_families(rows) -> list:
+    """The guide family of each gap goal of kept rows, in goal order.
+
+    register_rows returns the flat gap goals area by area, each row
+    holding its goals under entries with the family beside the gap;
+    walking the same rows the same way gives the matching families,
+    one per goal. Rows refused or skipped carry no goals.
+    """
+    fams = []
+    for row in rows or ():
+        if not isinstance(row, dict):
+            continue
+        entries = row.get("entries")
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            gap = entry.get("gap")
+            if gap is None or gap == "none":
+                continue
+            family = entry.get("family")
+            fams.append(family if isinstance(family, str) else "")
+    return fams
+
+
+def register_rows(code_map, ask, kind, kept, only=None) -> tuple:
     """Ask the panel per changed area and keep one row per area.
 
     fields come from fields_for(kind). An area whose area_hash matches
     the kept row for that area is kept without asking. An area with no
-    files gets the stated reason no code. Any other area is asked once
-    with the slice of that one area; a reply that names no usable
-    mechanism gets the stated reason refused:nomech. Every area of the
+    files gets the stated reason no code. Any other asked area is
+    asked once with the slice of that one area; a reply that names no
+    usable mechanism gets the stated reason refused:nomech. With only
+    holding area names, only those areas are asked: any other area
+    with an unchanged kept row is kept without asking, and any other
+    area with files gets the stated reason skipped. Every area of the
     map gets a row or a stated reason. Returns (rows, gap_goals,
     asked_count): the rows in map order, the flat gap goal dicts, and
     the count of panel asks.
@@ -287,6 +316,9 @@ def register_rows(code_map, ask, kind, kept) -> tuple:
             if name is not None and name not in [a[0] for a in areas]:
                 areas.append((name, entry))
     old = kept if isinstance(kept, dict) else {}
+    wanted = None
+    if only is not None:
+        wanted = {name for name in only if isinstance(name, str)}
     rows = []
     gap_goals = []
     asked = 0
@@ -298,11 +330,16 @@ def register_rows(code_map, ask, kind, kept) -> tuple:
             prior_hash = prior.get("area_hash")
         elif isinstance(prior, str):
             prior_hash = prior
-        if isinstance(prior, dict) and prior_hash == digest:
+        if isinstance(prior, dict) and prior_hash == digest \
+                and prior.get("reason") != "skipped":
             rows.append(prior)
             continue
         if not _area_files(entry):
             rows.append({"area": name, "area_hash": digest, "reason": NO_CODE})
+            continue
+        if wanted is not None and name not in wanted:
+            rows.append({"area": name, "area_hash": digest,
+                         "reason": "skipped"})
             continue
         try:
             sliced, _left = codeslice.slice_text(code_map, [name])

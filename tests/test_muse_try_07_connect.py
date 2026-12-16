@@ -284,7 +284,10 @@ class GrowThroughDeployTests(unittest.TestCase):
             found, fake, lines = run_grow(root)
             self.assertEqual(found["stopped"], "")
             self.assertEqual(found["vetted"], ["1.1", "1.2", "1.3"])
-            self.assertTrue(lines and lines[0].startswith("3 leave(s) vetted"))
+            self.assertEqual(lines, ["proposed 3", "fixed claims 3",
+                                     "placed 3", "over capacity 0",
+                                     "proven skipped 0", "vet passed 3",
+                                     "vet refused 0", "voted 3", "kept 3"])
             tree = goaltree.read(root)
             self.assertIsNone(goaltree.validate(tree))
             states = {node["id"]: node["state"] for node in tree["nodes"]}
@@ -314,7 +317,8 @@ class GrowThroughDeployTests(unittest.TestCase):
                     root, "--guide", "guide-a",
                     "--judges", "judge-a,judge-b")
             self.assertEqual(code, 0)
-            self.assertTrue(any("3 leave(s) vetted" in line for line in out))
+            self.assertIn("kept 3", out)
+            self.assertIn("vet passed 3", out)
             tree = goaltree.read(root)
             self.assertIsNone(goaltree.validate(tree))
             states = {node["id"]: node["state"] for node in tree["nodes"]}

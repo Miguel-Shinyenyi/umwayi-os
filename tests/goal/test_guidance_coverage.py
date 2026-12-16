@@ -95,15 +95,15 @@ class Coverage(unittest.TestCase):
         self.assertEqual(missing, [], "a numbered rule has no guidance entry and is not in EXCLUDED")
 
     def test_the_scan_finds_the_known_rules(self):
-        self.assertEqual({n for _, _, n in scan_builder(read(BUILDER))}, set(range(1, 11)))
+        self.assertEqual({n for _, _, n in scan_builder(read(BUILDER))}, set(range(1, 12)))
         prod = scan_product(read(PRODUCT))
         self.assertEqual({n for _, _, n in prod}, set(range(1, 14)))
         self.assertEqual(len(prod), 13)
 
     def test_a_new_builder_rule_fails_until_covered(self):
         entries = guidance.load(REPO)
-        text = read(BUILDER).rstrip("\n") + "\n11. A new rule.\n"
-        self.assertEqual(uncovered(text, read(PRODUCT), entries), [(BUILDER, None, 11)])
+        text = read(BUILDER).rstrip("\n") + "\n12. A new rule.\n"  # 11 is the any-project rule, covered by any-project-first
+        self.assertEqual(uncovered(text, read(PRODUCT), entries), [(BUILDER, None, 12)])
 
     def test_a_new_safety_rule_fails_until_covered(self):
         entries = guidance.load(REPO)

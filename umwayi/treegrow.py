@@ -65,13 +65,17 @@ def make_ask(guide, judges, run):
     return _ask
 
 
-def run_pass(root, guide, judges, max_asks=32, run=None, now=None) -> dict:
+def run_pass(root, guide, judges, max_asks=32, run=None, now=None,
+             proven_all=False) -> dict:
     """Run the real grow pass with the named helpers.
 
     root holds the main goal file; guide names the guide agent and
     judges holds the two judge names; run(agent, prompt) is the helper
-    path the talk uses; now is the day. Returns the grow summary. A
-    bad name set raises ValueError with the fixed refusal line.
+    path the talk uses; now is the day. With proven_all every area
+    with files is asked in the proven stage, else only the areas the
+    gaps goals claim and a few more by evidence. Returns the grow
+    summary. A bad name set raises ValueError with the fixed refusal
+    line.
     """
     if not distinct(guide, judges):
         raise ValueError(REFUSAL)
@@ -82,4 +86,4 @@ def run_pass(root, guide, judges, max_asks=32, run=None, now=None) -> dict:
     day = now or _date.today().isoformat()
     ask = make_ask(guide, list(judges), run)
     return goalgrow.grow(base, ask, day, max_asks=max_asks,
-                         judges=tuple(judges))
+                         judges=tuple(judges), proven_all=proven_all)
