@@ -5132,7 +5132,7 @@ class _PlanRun(_Run):
             cap, _why = open_pass_cap(self, u, cap, why, f"Goal {self.goal}", "plan", plan_left,
                                       int(self.g["plan_budget_uu"]), plan_left, int(self.g["plan_budget_uu"]),
                                       day_left, u.limits["per_run"])
-            if cap >= 1:
+            if not budget.limited(u) and cap >= 1:
                 return cap, goalbudget.run_ids(budget.read_ledger(self.root))
         if cap < 1:
             self.say(f"The plan budget left does not cover a second planning run, so {stands}.")
