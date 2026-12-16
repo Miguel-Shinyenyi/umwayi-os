@@ -3197,7 +3197,7 @@ What the repair does not cover
 - The requests count needs the settled entry of the guide's run in the logbook. A run that never settled records the exit code only, with no `max_turns` word.
 - `tests/test_muse_try_06.py` proves each repair (`Q0654GuideTurnTests`, `Q0654LoopTurnTests`, `Q0656PlanGiveUpTests`, `Q0655RefusedRunTests`). One older test changed because it pinned the replaced refusal line (`tests/goal/test_plan_refused_ask.py` now expects the exit code and the requests).
 
-### 454. what the closed pull request, the merged failure, the behind-main hold, the answer wait, the stale shard and the timed tests do not cover
+### 455. what the closed pull request, the merged failure, the behind-main hold, the answer wait, the stale shard and the timed tests do not cover
 
 Repair of the loop (Q-0646, 2026-12-16): a pull request closed without a merge left its task in `in review` for ever (pull requests 444, 448, 454), while the loop kept saying `Main merge waits: pull request #448 of a task in review is not open`. The loop reads the state of the pull request through `goalpr.pr_state`, the same read family the main merge step uses. When GitHub says CLOSED, the task records a `pr_closed` event with the number only and moves out of `in review` to `needs owner` (reason `pr_closed`, under the fix try mark, which is the table's way from `in review` to `needs owner`), with one line naming the number, the goal, the task and the reason. The stale line stops. A MERGED pull request, an unreadable answer and a lock held at that moment still wait as before: the merge is the sync step's record, and the next pass looks again.
 
@@ -3213,8 +3213,6 @@ Timing (Q-0628, 2026-12-16): tests that count events against a clock failed now 
 
 Repair of the ask without a folder (Q-0682, 2026-12-16): when no rule matched an action, the logbook named the action type and the command word but not the folder the call came from, so the owner could not write a rule row that fits (the judge asked tool_bash and tool_write_file four times with no way to see from which folder). A no-rule `umwayi check` entry now ends its Added line with one fixed segment: `Matcher fields: platform P; type T; folder F; command word W`. P is the platform word the action carried and T the action type, both already known there. F is the working folder (`cwd`) of the action, and when the action has a path, also the folder of that path (its directory only, never the file name). Each value is bounded to 200 characters, one line, with no quotes or newlines; a value that holds a secret marker (`.env`, `.pem`, `id_rsa`, `id_ed25519`, `.aws`, `.netrc`, `serve.token`, `token`, `secret`) is written as `[secret]`, and a missing value is written `none`. The command text, the file name and the action JSON stay out of the logbook, and the old lines are unchanged. An entry with a matching rule logs as before, and the block readers read the longer line.
 
-Repair of the repeated ask (Q-0683, 2026-12-16): after the owner answered No to `The muse platform asks first: may it do tool_bash?` (and the same for tool_write_file), the next Ask me first for that type opened the same question again as a new row, because `queue add --if-not-open` only skips an open row of the same title. Before an adapter opens such a row it now looks for an answered decision row of the same platform and action type whose answer begins with No; when one exists no new row is opened and the run output says one fixed line with the platform and the type only: `Already answered No: The muse platform may not do tool_bash; nothing added`. A Yes answer, an open row and another action type behave as today, and `queue add --if-not-open` itself is unchanged.
-
 What the repair does not cover
 
 - The closed record moves only a task-branch entry in `in review` whose own pull request GitHub says CLOSED. A combined goal's pull request, a MERGED pull request and an unreadable answer are left to their old paths: the goal branch is brought up on its own, the merge is the sync step's record, and the wait line stays.
@@ -3224,9 +3222,8 @@ What the repair does not cover
 - The answer wait polls the lock 60 times, half a second apart. A terminal is still required first; a lock held past the wait refuses with the fixed line and changes nothing.
 - The shard fix needs the workflow file: give the failed job's upload `overwrite: true` so the rerun replaces the old report instead of failing beside it. Until the owner applies it, a rerun of only the failed job still reads the old report.
 - The death wait moves the fake clock again past a real minute, so a helper that never starts ends the run instead of hanging the test.
-- `tests/test_muse_try_06.py` proves each repair (`Q0646ClosedPrTests`, `Q0646ClosedPrLoopTests`, `Q0592MergedFromFailedTests`, `Q0645BehindStuckTests`, `Q0645BehindMergeLoopTests`, `Q0629AnswerLockWaitTests`, `Q0627ShardReportTests`, `Q0628FakeClockTests`). Three older pins moved with the contract they pin: `tests/goal/test_packet.py` allows `failed` to `merged` and the `pr_closed` reason with its cause, and the two flaky tests above run on the fake clock. Fix 4b adds `Q0682MatcherFieldsTests` (`tests/test_check_log.py`) and `AnsweredNoTests` (`tests/adapters/test_stdio.py`).
+- `tests/test_muse_try_06.py` proves each repair (`Q0646ClosedPrTests`, `Q0646ClosedPrLoopTests`, `Q0592MergedFromFailedTests`, `Q0645BehindStuckTests`, `Q0645BehindMergeLoopTests`, `Q0629AnswerLockWaitTests`, `Q0627ShardReportTests`, `Q0628FakeClockTests`). Three older pins moved with the contract they pin: `tests/goal/test_packet.py` allows `failed` to `merged` and the `pr_closed` reason with its cause, and the two flaky tests above run on the fake clock. Fix 4b adds `Q0682MatcherFieldsTests` (`tests/test_check_log.py`).
 - The Matcher fields line covers platform, type, folder and command word only; the command text, the file name and the action JSON stay out of the logbook. A value with a secret marker reads `[secret]` even when the rest is harmless, and an action with no folder reads `none`.
-- The answered-No suppression matches the exact ask title only: another action type, a Yes answer and an open row behave as today. An answer of `Noted` or `None` does not suppress; the answer must be `No` or start with `No` and a character that is not a letter or digit. The run still denies the call; only the duplicate row is skipped.
 
 ## Goal loop fix publish (G-0090)
 
@@ -3667,3 +3664,13 @@ restart cap is already reached is not started again on that pass, so every
 build loop counts as ended and the plan lane is still asked to end. In that
 situation the slice then runs down with planning stopped until the cap window
 moves on or the next slice starts.
+
+## Queue
+
+### 454. A kept No is read by simple rules, and some callers still call it an open question
+
+- An ask title is a decision title that ends with `?` or starts with `Ask me first in run`. Any other wording is not kept.
+- An answer counts as No when it is `No`, or `No` followed by punctuation and more words. `Not now` does not count.
+- A revisit-if has come only when it holds a YYYY-MM-DD date that is today or past (the earliest date counts). A revisit-if in words only, such as `when costs drop`, never comes by itself. The owner ends it with `umwayi decision reopen`.
+- A No typed into queue.md by hand has no logbook entry, so it is not kept.
+- Only `queue add --if-not-open` says the owner answered No. Other callers of `add_once` see `added` False and keep their old words, for example `already asks the owner about this`, while the row they name is answered or closed.

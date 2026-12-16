@@ -310,6 +310,7 @@
   "tests/test_goalpush_worktree.py": [],
   "tests/test_helpers.py": ["rules.yaml"],
   "tests/test_honest.py": [".kiro", "adapters", "docs", "rules.yaml"],
+  "tests/test_kept_no.py": [],
   "tests/test_landlock_probe.py": [],
   "tests/test_lessons_as_checks.py": ["docs", "docs-parts"],
   "tests/test_lessons_map.py": ["docs"],

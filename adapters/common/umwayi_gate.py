@@ -391,46 +391,12 @@ def check_platform_name(name: str) -> str:
     return name
 
 
-_ASK_TITLE = re.compile(r"^(.*) asks first: may it do (.*)\?$")
-_NO_ANSWER = re.compile(r"No(?:$|[^A-Za-z0-9])")
-
-
-def answered_no(root: Path, title: str) -> bool:
-    """Fix 4b Q-0683: True when queue.md holds an answered decision row with exactly this title whose answer is a No
-    (the answer stripped is `No`, or starts with `No` and a character that is not a letter or digit, so `Noted` does
-    not count). A missing or unreadable queue.md has none. Standard library only: the table is read as plain lines,
-    never through the umwayi package."""
-    try:
-        text = (Path(root) / "queue.md").read_text(encoding="utf-8")
-    except OSError:
-        return False
-    for line in text.splitlines():
-        s = line.strip()
-        if len(s) < 2 or not s.startswith("|") or not s.endswith("|"):
-            continue
-        cells = [c.strip() for c in s[1:-1].split("|")]
-        if len(cells) != 7:
-            continue
-        _rid, kind, row_title, status, _rec, answer, _answered = cells
-        if (kind == "decision" and status == "answered" and row_title == title
-                and _NO_ANSWER.match(answer.strip())):
-            return True
-    return False
-
-
 def add_queue_item(root: Path, title: str, recommendation: str, umwayi_src: Path | None = None,
                    timeout: float = 5.0, python: str | None = None) -> tuple[bool, str]:
     """Ask me first on a platform with no ask: one open decision for the owner, never two.
 
     Runs `umwayi queue add --kind decision --if-not-open`. Returns (ok, the line umwayi printed or why not).
-
-    Fix 4b Q-0683: when the owner already answered No to this exact ask (an answered decision row with the same
-    title), no new row is opened and the fixed line names the platform and the type only.
     """
-    m = _ASK_TITLE.match(title or "")
-    if m is not None and answered_no(root, title):
-        line = f"Already answered No: {m.group(1)} may not do {m.group(2)}; nothing added"
-        return True, " ".join(line.split())[:200]
     try:
         proc = subprocess.run(
             umwayi_command(root, python) + ["queue", "add", "--kind", "decision", title,
