@@ -426,6 +426,36 @@
       ]
     },
     {
+      "name": "project",
+      "path": [
+        "project"
+      ],
+      "help": "project commands (muse try 7, integration C): start a project, read its lessons",
+      "line": "project commands (muse try 7, integration C): start a project, read its lessons",
+      "children": [
+        {
+          "name": "start",
+          "path": [
+            "project",
+            "start"
+          ],
+          "help": "start a project from the recorded agree (needs a terminal); 0, 1, 2 or 64",
+          "line": "start a project from the recorded agree (needs a terminal)",
+          "children": []
+        },
+        {
+          "name": "lessons",
+          "path": [
+            "project",
+            "lessons"
+          ],
+          "help": "print the lesson rows of a project, file them with --file",
+          "line": "print the lesson rows of a project, file them with --file",
+          "children": []
+        }
+      ]
+    },
+    {
       "name": "autonomy",
       "path": [
         "autonomy"

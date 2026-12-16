@@ -501,10 +501,16 @@ def _tree_talk(root, draft, names, when: str, run=None, read_line=input, out=pri
     ask = lambda prompt: agent(str(root), names[0], prompt)  # noqa: E731  one member answers each round
     new_tree, record = goaltalk.run_talk(idea, tree, code_map, ask, read_line, out,
                                          max_rounds=MAX_ROUNDS, slice_folders=folders,
-                                         nonce=nonce)
+                                         nonce=nonce, day=when)
     if record.get("outcome") != "agreed":
         out(f"The talk ended ({record.get('outcome')}). The tree was not changed.")
         return False
+    try:
+        store = Path(root) / ".umwayi" / "talk-record.json"
+        store.parent.mkdir(parents=True, exist_ok=True)
+        store.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    except Exception:  # noqa: BLE001  the tree is written; a record copy that fails does not undo it
+        pass
     try:
         goaltree.write(root, new_tree)
     except Exception as error:  # noqa: BLE001  closed: a tree that cannot be written is not agreed

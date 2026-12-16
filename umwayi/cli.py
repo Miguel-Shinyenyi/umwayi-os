@@ -348,6 +348,19 @@ def build_parser() -> argparse.ArgumentParser:
     tsy = trsub.add_parser("sync", help="send the recorded goals and tasks back to the tree (integration B)")
     tsy.add_argument("--dry-run", action="store_true", help="write nothing, print what would change")
 
+    pj = sub.add_parser("project", help="project commands (muse try 7, integration C): start a project, read its lessons")
+    pjs = pj.add_subparsers(dest="project_command", parser_class=_Parser)
+    pst = pjs.add_parser("start", help="start a project from the recorded agree (needs a terminal); 0, 1, 2 or 64")
+    pst.add_argument("name", help="the repository name, letters, digits and dash")
+    pst.add_argument("--owner", required=True, help="the owner of the new repository")
+    pst.add_argument("--licence", default="MIT", help="an open source licence (default MIT)")
+    pst.add_argument("--dry-run", action="store_true", help="print what would be created, call nothing, write nothing")
+    pst.add_argument("--date", type=_date_arg, help="date YYYY-MM-DD (default: today, from the system clock)")
+    pls = pjs.add_parser("lessons", help="print the lesson rows of a project, file them with --file")
+    pls.add_argument("path", help="the project root to read lessons from")
+    pls.add_argument("--id", required=True, help="the project id, up to 40 letters, digits and dash")
+    pls.add_argument("--file", action="store_true", help="also file the rows into the queue of this root")
+
     au = sub.add_parser("autonomy", help="graded autonomy (layer 13): the owner's record, the score per class and "
                                          "autonomy.yaml; off by default")
     ausub = au.add_subparsers(dest="autonomy_command", parser_class=_Parser)
@@ -1266,6 +1279,71 @@ def _cmd_tree_sync(args, out) -> int:
         return EXIT_CRASH
 
 
+def _cmd_project(args, out) -> int:
+    """Muse try 7, integration C: `umwayi project start|lessons`."""
+    if getattr(args, "project_command", None) == "start":
+        return _cmd_project_start(args, out)
+    if getattr(args, "project_command", None) == "lessons":
+        return _cmd_project_lessons(args, out)
+    sys.stderr.write("umwayi: error: give project start or project lessons\n")
+    return EXIT_USAGE
+
+
+def _cmd_project_start(args, out) -> int:
+    """`umwayi project start NAME --owner OWNER [--licence MIT] [--dry-run]`."""
+    from umwayi import project as _project
+    try:
+        emit = lambda line: out.write(line + "\n")
+        return _project.start(Path(args.root), args.name, args.owner,
+                              licence=getattr(args, "licence", "MIT") or "MIT",
+                              dry_run=bool(getattr(args, "dry_run", False)),
+                              gh=_project.run_gh, read_line=input, out=emit,
+                              tty=_owner_terminal, day=getattr(args, "date", None))
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: project start: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_project_lessons(args, out) -> int:
+    """`umwayi project lessons PATH --id ID [--file]`."""
+    from umwayi import project as _project
+    try:
+        emit = lambda line: out.write(line + "\n")
+        rows = _project.lesson_lines(args.path, args.id)
+        if not rows:
+            out.write("No lessons.\n")
+        else:
+            for line in rows:
+                out.write(line + "\n")
+        if bool(getattr(args, "file", False)):
+            from umwayi import goallessons as _lessons
+            found = _lessons.lessons(args.path, args.id)
+            result = _lessons.file_lessons(Path(args.root), found)
+            try:
+                added, existing = list(result[0]), list(result[1])
+            except Exception:
+                added, existing = [], []
+            out.write(f"filed {len(added)} row(s), {len(existing)} already open.\n")
+        return 0
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: project lessons: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
 def _cmd_rules(args, out) -> int:
     """Layer 13, `umwayi rules due`, and W58a, `umwayi rules validate`. Their own error handling: 64 for usage, 2 for
     anything else, never 1 (13.R3.3)."""
@@ -2012,6 +2090,8 @@ def main(argv: list[str] | None = None, out=None) -> int:
             return _cmd_map(args, out)
         if args.command == "tree" and getattr(args, "tree_command", None):
             return _cmd_tree(args, out)
+        if args.command == "project" and getattr(args, "project_command", None):
+            return _cmd_project(args, out)
         if args.command == "decision" and getattr(args, "decision_command", None) == "reopen":
             r = decisions.reopen(Path(args.root), args.target, args.reason, args.by, args.date or _today())
             out.write("\n".join(decisions.render(r)) + "\n")

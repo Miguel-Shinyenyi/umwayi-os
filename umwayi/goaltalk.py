@@ -19,8 +19,11 @@ project is named here.
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import re
 import secrets
+from datetime import date as _date
 
 from umwayi import codeslice, goaledit, goalvet
 from umwayi import goaltree as _tree
@@ -428,7 +431,57 @@ def _named_ids(current, owner_lines) -> list:
     return sorted(found, key=lambda node_id: found[node_id])
 
 
-def _agree_existing(fresh, current, rounds, owner_lines, out):
+_AGREE_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,200}$")
+
+
+def _agree_day(value) -> str:
+    """A real YYYY-MM-DD day, or today when the value is not one."""
+    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        try:
+            _date.fromisoformat(value)
+            return value
+        except ValueError:
+            pass
+    return _date.today().isoformat()
+
+
+def _talk_day(kw) -> str:
+    """The talk day from keyword arguments, or today."""
+    if isinstance(kw, dict):
+        for key in ("day", "when", "date"):
+            try:
+                found = kw.get(key)
+            except Exception:
+                found = None
+            if isinstance(found, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", found):
+                try:
+                    _date.fromisoformat(found)
+                    return found
+                except ValueError:
+                    continue
+    return _date.today().isoformat()
+
+
+def agreement_id_for(agreed_text, day) -> str:
+    """The deterministic agreement id for agreed text and a day.
+
+    The sha256 of the text plus the day, prefixed to stay readable.
+    It fits the project start agreement id shape.
+    """
+    mark = _agree_day(day)
+    digest = hashlib.sha256(("%s\x00%s" % (str(agreed_text), mark)).encode("utf-8")).hexdigest()[:16]
+    return "agree-%s" % digest
+
+
+def _agree_text(made) -> str:
+    """The agreed text for the id: the new tree as sorted JSON."""
+    try:
+        return json.dumps(made, sort_keys=True, ensure_ascii=False)
+    except Exception:
+        return str(made)
+
+
+def _agree_existing(fresh, current, rounds, owner_lines, out, day=None):
     """Agree on a tree that exists: (new tree, record).
 
     Only the named nodes may change: each clear yes proposal that carries an
@@ -455,7 +508,8 @@ def _agree_existing(fresh, current, rounds, owner_lines, out):
         out("goal %s waits: the node is not ready for the change." % change.get("id"))
     return made, {"outcome": "agreed", "rounds": rounds,
                   "open_questions": _asked(current), "named": named_ids,
-                  "dropped": dropped, "waiting": result.get("waiting", [])}
+                  "dropped": dropped, "waiting": result.get("waiting", []),
+                  "agreement_id": agreement_id_for(_agree_text(made), day)}
 
 
 def run_talk(idea, tree, *args, max_rounds=6, judge=None, code_map=None,
@@ -541,8 +595,9 @@ def run_talk(idea, tree, *args, max_rounds=6, judge=None, code_map=None,
                 out("there is no panel answer to agree with.")
                 return copy.deepcopy(tree), {"outcome": "stopped", "rounds": rounds,
                                              "open_questions": [], "named": []}
+            talk_day = _talk_day(kw)
             if existing:
-                return _agree_existing(fresh, current, rounds, round_lines, out)
+                return _agree_existing(fresh, current, rounds, round_lines, out, talk_day)
             candidate = _propose(fresh, current, out)
             if candidate is None:
                 return copy.deepcopy(tree), {"outcome": "stopped", "rounds": rounds,
@@ -550,7 +605,8 @@ def run_talk(idea, tree, *args, max_rounds=6, judge=None, code_map=None,
                                              "named": _named_ids(current, round_lines)}
             done, asked = _finish(candidate, current, code_map, judge, read_line, out)
             return done, {"outcome": "agreed", "rounds": rounds, "open_questions": asked,
-                          "named": _named_ids(current, round_lines)}
+                          "named": _named_ids(current, round_lines),
+                          "agreement_id": agreement_id_for(_agree_text(done), talk_day)}
         if order.lower() == "change":
             said = _one_line(rest)
             if said:

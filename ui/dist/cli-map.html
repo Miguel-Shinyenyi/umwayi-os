@@ -89,6 +89,12 @@
           <li data-path="tree sync"><span class="row"><span class="name">sync</span><span class="what">send the recorded goals and tasks back to the tree (integration B)</span></span></li>
         </ul>
       </details></li>
+      <li data-path="project"><details><summary class="row"><span class="name">project</span><span class="what">project commands (muse try 7, integration C): start a project, read its lessons</span></summary>
+        <ul>
+          <li data-path="project start"><span class="row"><span class="name">start</span><span class="what">start a project from the recorded agree (needs a terminal)</span></span></li>
+          <li data-path="project lessons"><span class="row"><span class="name">lessons</span><span class="what">print the lesson rows of a project, file them with --file</span></span></li>
+        </ul>
+      </details></li>
       <li data-path="autonomy"><details><summary class="row"><span class="name">autonomy</span><span class="what">graded autonomy (layer 13): the owner's record, the score per class and autonomy.yaml</span></summary>
         <ul>
           <li data-path="autonomy status"><span class="row"><span class="name">status</span><span class="what">per class: the counts, the score, the thresholds and the first gate that holds it (changes nothing)</span></span></li>
@@ -255,7 +261,7 @@
     </ul>
   </nav>
   <footer>
-    <p>32 groups and 107 commands.</p>
+    <p>33 groups and 109 commands.</p>
     <p>Made from the command line when the page was built. To refresh it, run <code>python ui/tools/cli_map.py</code> and then <code>node build.mjs</code> in <code>ui</code>.</p>
   </footer>
 </main>
