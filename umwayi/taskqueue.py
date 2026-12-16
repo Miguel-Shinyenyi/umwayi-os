@@ -587,13 +587,61 @@ def open_tasks(root: Path) -> list:
     return sorted(rows, key=_order(root))
 
 
+_NO_ANSWER_TEXT = re.compile(r"no(?:\s*[.,;:!].*)?", re.IGNORECASE)
+_DATE_IN_TEXT = re.compile(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)")
+
+
+def is_ask_title(title: str) -> bool:
+    """True for the title of a row that asks the owner for permission: a question, or the broker's Ask me first row."""
+    return title.endswith("?") or title.startswith("Ask me first in run ")
+
+
+def kept_no(root: Path, title: str, when: str) -> Row | None:
+    """The decision row whose No still stands for this ask title on `when`, or None.
+
+    It stands if the newest answered decision row with this title says No, the logbook holds that answer with its
+    revisit-if, the row was not reopened, and no date in the revisit-if has come. A revisit-if with no date (`none`,
+    or words only) has not come. An answer the logbook does not know (typed into queue.md by hand) keeps nothing.
+    """
+    path = _queue_path(root)
+    if not is_ask_title(title) or not is_valid_date(when) or (not path.exists() and not path.is_symlink()):
+        return None
+    rows = [r for r in parse(_read(path)).rows if r.kind == "decision" and r.title == title and r.answer]
+    if not rows:
+        return None
+    from umwayi import decisions  # here: decisions imports this module
+
+    entries = logbook.read_checked(root)
+    answers: dict = {}  # id -> (index, revisit text)
+    reopened: set = set()
+    for i, e in enumerate(entries):
+        if e.source == decisions.ANSWER_SOURCE:
+            m = decisions._REVISIT.fullmatch(e.added)
+            if m:
+                answers[m.group(1)] = (i, m.group(2))
+        elif e.source == decisions.SOURCE:
+            m = decisions._REOPEN.fullmatch(e.added)
+            if m:
+                reopened.add(m.group(2))
+    newest = max(rows, key=lambda r: (r.answered, answers.get(r.id, (-1, ""))[0], _id_number(r.id)))
+    if not _NO_ANSWER_TEXT.fullmatch(newest.answer) or newest.id in reopened or newest.id not in answers:
+        return None
+    dates = [d for d in _DATE_IN_TEXT.findall(answers[newest.id][1]) if is_valid_date(d)]
+    if dates and min(dates) <= when:
+        return None
+    return newest
+
+
 @_one_writer
 def add_once(root: Path, kind: str, title: str, recommendation: str, when: str) -> tuple[Row, bool]:
-    """Add the row unless an open row of the same kind and title exists. Returns (row, added)."""
+    """Add the row unless an open row of the same kind and title exists, or the owner answered this ask title No and
+    that No still stands (`kept_no`). Returns (row, added); a row that was not added is the open row or the No row."""
     if kind not in KINDS:
         raise UsageError(f"kind must be one of: {', '.join(KINDS)}")
     title = _check_text(title, "title", MAX_TITLE, required=True)
     found = find_open(root, kind, title)
+    if found is None and kind == "decision":
+        found = kept_no(root, title, when)
     if found is not None:
         return found, False
     return add(root, kind, title, recommendation, when), True
