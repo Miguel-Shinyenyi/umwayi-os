@@ -349,6 +349,7 @@
   "tests/test_muse_try_07_brief.py": [],
   "tests/test_muse_try_07_commands.py": [],
   "tests/test_muse_try_07_connect.py": [],
+  "tests/test_muse_try_07_decouple.py": ["umwayi.json"],
   "tests/test_muse_try_07_draw.py": [],
   "tests/test_muse_try_07_edit.py": [],
   "tests/test_muse_try_07_evidence.py": [],
