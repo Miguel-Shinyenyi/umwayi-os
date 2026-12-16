@@ -544,6 +544,107 @@ class ReadOnlyAskTests(AnswerStepTests):
         self.assertFalse(panel.may_answer("config", {"answer": "No", "type": "tool_read"}))
 
 
+class PlanVoteShadowRowTests(Case):
+    def vote(self, goal, auto=True, **kw):
+        return panelstep.plan(self.root, goal, "claude-guide", ["claude-guide", "muse-code", "opencode"], run=self.judge,
+                              when=self.when, out=self.out.append, seed=SEED, shadow_file=self.shadow, auto=auto, **kw)
+
+    def test_split_plan_vote_row_keeps_reason_seed_round_and_votes(self):
+        goal = self.g_start()
+        self.answers = {"muse-code": "reject"}
+        before = len(shadow.read_rows(self.shadow)) if self.shadow.exists() else 0
+        self.assertEqual(self.vote(goal), "owner")
+        rows = shadow.read_rows(self.shadow)
+        self.assertEqual(len(rows), before + 1)
+        row = rows[-1]
+        self.assertEqual(row["word"], "judges_split")
+        self.assertEqual(row["seed"], SEED)
+        self.assertEqual(row["round"], 2)
+        self.assertEqual({v["verdict"] for v in row["votes"]}, {"accept", "reject"})
+        for v in row["votes"]:
+            self.assertIn("agent", v)
+            self.assertIn(v["verdict"], ("accept", "reject"))
+            self.assertTrue(v["codes"])
+            self.assertTrue(v["line"])
+
+    def test_plan_owner_paths_keep_same_reason_in_row_and_log(self):
+        self.g_approved()
+        goal = self.g_start()
+        self.rows("plan")
+        self.allow("panel_approve")
+        self.answers = {"muse-code": "reject", "opencode": "reject"}
+        self.out.clear()
+        self.assertEqual(self.vote(goal), "refuse")
+        row = shadow.read_rows(self.shadow)[-1]
+        self.assertEqual(row["word"], "judges_refuse")
+        self.assertTrue(any("judges_refuse" in line for line in self.out))
+        goal2 = self.g_start()
+        self.answers = {}
+        self.out.clear()
+        calls = []
+
+        def silent_run(root, agent, prompt):
+            calls.append(agent)
+            nonce = prompt.rsplit("Nonce: ", 1)[1].strip()
+            if len(calls) == 1:
+                return ""
+            return line(nonce, "accept", ["ok"], "fine")
+        self.assertEqual(panelstep.plan(self.root, goal2, "claude-guide", ["claude-guide", "muse-code", "opencode"],
+                                        run=silent_run, when=self.when, out=self.out.append, seed=SEED,
+                                        shadow_file=self.shadow, auto=True), "owner")
+        row = shadow.read_rows(self.shadow)[-1]
+        self.assertEqual(row["word"], "judge_silent")
+        self.assertTrue(any("judge_silent" in found for found in self.out))
+        goal3 = self.g_start()
+        self.out.clear()
+        self.answers = {}
+        from unittest import mock
+        with mock.patch.object(panelstep, "_plan_files", lambda root, g: ["docs/a.md", "rules.yaml"]):
+            self.assertEqual(self.vote(goal3), "owner")
+        row = shadow.read_rows(self.shadow)[-1]
+        never = panel.never_delegated(["docs/a.md", "rules.yaml"])
+        self.assertEqual(row["word"], never)
+        self.assertTrue(any(never in found for found in self.out))
+        goal4 = self.g_start()
+        self.out.clear()
+        self.answers = {}
+        few = self.root.parent / "panel-shadow-few.jsonl"  # no settled rows: too few, whatever the number
+        self.assertEqual(panelstep.plan(self.root, goal4, "claude-guide", ["claude-guide", "muse-code", "opencode"],
+                                        run=self.judge, when=self.when, out=self.out.append, seed=SEED,
+                                        shadow_file=few, auto=True), "approve")
+        row = shadow.read_rows(few)[-1]
+        self.assertEqual(row["word"], "shadow_not_enough")
+        self.assertTrue(any("shadow_not_enough" in found for found in self.out))
+
+    def test_approved_plan_row_keeps_agree_and_each_vote_adds_one_row(self):
+        self.g_approved()
+        goal = self.g_start()
+        self.terminal = False
+        self.rows("plan")
+        self.allow("panel_approve")
+        before = len(shadow.read_rows(self.shadow))
+        self.assertEqual(self.vote(goal), "approved", self.out + self.err)
+        rows = shadow.read_rows(self.shadow)
+        self.assertEqual(len(rows), before + 1)
+        self.assertEqual(rows[-1]["word"], "agree")
+        self.assertEqual(rows[-1]["seed"], SEED)
+
+    def test_settle_keeps_reason_seed_and_judge_lines(self):
+        goal = self.g_start()
+        self.answers = {"muse-code": "reject"}
+        self.assertEqual(self.vote(goal, auto=False), "owner")
+        pending = shadow.read_rows(self.shadow)[-1]
+        self.assertEqual(pending["word"], "judges_split")
+        self.assertEqual(self.g_approve(goal), 0, self.err)
+        self.assertEqual(shadow.settle(self.root, self.shadow), 1)
+        settled = shadow.read_rows(self.shadow)[-1]
+        self.assertEqual(settled["word"], pending["word"])
+        self.assertEqual(settled["seed"], pending["seed"])
+        self.assertEqual(settled["votes"], pending["votes"])
+        self.assertEqual({v["verdict"] for v in settled["votes"]}, {"accept", "reject"})
+        self.assertTrue(all(v["line"] for v in settled["votes"]))
+
+
 if __name__ == "__main__":
     unittest.main()
 
