@@ -482,3 +482,40 @@ class PlantedWireTests(unittest.TestCase):
         self.assertEqual(goaltree.node(goaltree.read(root), "1.1")["state"], "done")
         t = gs.read_task(root, goal, "T-02")
         self.assertEqual((t["state"], t["reason"]), ("queued", "root_current"))
+
+
+class DriverGrowAutoTests(unittest.TestCase):
+    """The driver line the owner added on 2026-12-16: one `grow --auto` per idle pass."""
+
+    def _driver(self, lines):
+        import types
+        from deploy import driver
+        d = types.SimpleNamespace(root="/nonexistent-root", environ={}, today=lambda: "2026-12-16",
+                                  out=lines.append, p=types.SimpleNamespace(id="self"))
+        return driver, d
+
+    def test_runs_the_command_and_prints_its_line_when_idle(self):
+        from unittest import mock
+        lines = []
+        driver, d = self._driver(lines)
+        done = mock.Mock(stdout="Main goal: the grow day bound is used. Nothing was started.\n", returncode=0)
+        with mock.patch("umwayi.scan.idle_now", return_value=True), \
+                mock.patch("subprocess.run", return_value=done) as run:
+            self.assertTrue(driver.Driver.grow_auto(d))
+        argv = run.call_args[0][0]
+        self.assertEqual(argv[1:], ["-m", "deploy.maingoal", "grow", "--auto"])
+        self.assertEqual(lines, ["Project self: Main goal: the grow day bound is used. Nothing was started."])
+
+    def test_not_idle_starts_nothing(self):
+        from unittest import mock
+        driver, d = self._driver([])
+        with mock.patch("umwayi.scan.idle_now", return_value=False), mock.patch("subprocess.run") as run:
+            self.assertFalse(driver.Driver.grow_auto(d))
+        run.assert_not_called()
+
+    def test_a_failure_never_raises(self):
+        from unittest import mock
+        driver, d = self._driver([])
+        with mock.patch("umwayi.scan.idle_now", return_value=True), \
+                mock.patch("subprocess.run", side_effect=OSError("no python")):
+            self.assertFalse(driver.Driver.grow_auto(d))

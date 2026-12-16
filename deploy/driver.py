@@ -658,6 +658,7 @@ class Driver:
         self.merge_judged()
         self.vote_waiting()
         self.maybe_scan()  # muse try 6, step 15: at most one scan a day, in an idle pass only, code only
+        self.grow_auto()  # muse try 7, Auto-6 step C: grow the goal tree when it is due, in an idle pass only
         return result
 
     # ---- the review lane
@@ -818,6 +819,26 @@ class Driver:
                                              root, read_state=lambda: rootstate.read(root, day))))
         except Exception:  # noqa: BLE001  a scan that cannot start waits for a later pass
             return False
+
+    def grow_auto(self) -> bool:
+        """Muse try 7, Auto-6 step C (the owner added this line on 2026-12-16): one `grow --auto` pass per idle pass.
+        The command decides itself: it starts helpers only when the tree has no open leaf and the day bound is not
+        used, and prints one line. A failure here never stops the slice."""
+        try:
+            import subprocess
+            import sys
+            from umwayi import scan as _scan
+            day = self.today()
+            if not _scan.idle_now(self.root, read_state=lambda: rootstate.read(self.root, day)):
+                return False
+            r = subprocess.run([sys.executable, "-m", "deploy.maingoal", "grow", "--auto"],
+                               cwd=str(self.root), capture_output=True, text=True, timeout=600,
+                               env=dict(self.environ, PYTHONPATH=TOOL, PYTHONDONTWRITEBYTECODE="1"))
+        except Exception:  # noqa: BLE001  a grow that cannot start waits for a later pass
+            return False
+        for line in (r.stdout or "").splitlines():
+            self.out(f"Project {self.p.id}: {line}")
+        return r.returncode == 0
 
     def keep(self, pause_s: int = KEEP_PAUSE_S, rounds=None) -> Result:
         """`keep`: the owner starts this once and no slice is started or restarted by hand after it (the owner,
