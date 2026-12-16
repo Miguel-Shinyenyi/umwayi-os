@@ -3225,6 +3225,12 @@ What the repair does not cover
 - `tests/test_muse_try_06.py` proves each repair (`Q0646ClosedPrTests`, `Q0646ClosedPrLoopTests`, `Q0592MergedFromFailedTests`, `Q0645BehindStuckTests`, `Q0645BehindMergeLoopTests`, `Q0629AnswerLockWaitTests`, `Q0627ShardReportTests`, `Q0628FakeClockTests`). Three older pins moved with the contract they pin: `tests/goal/test_packet.py` allows `failed` to `merged` and the `pr_closed` reason with its cause, and the two flaky tests above run on the fake clock. Fix 4b adds `Q0682MatcherFieldsTests` (`tests/test_check_log.py`).
 - The Matcher fields line covers platform, type, folder and command word only; the command text, the file name and the action JSON stay out of the logbook. A value with a secret marker reads `[secret]` even when the rest is harmless, and an action with no folder reads `none`.
 
+### 457. Not every held pass is named, and a lane in the shell changes loop tests
+
+The plan lane's line names four causes of a pass that planned nothing: the owner gate, no row, a plan waiting for the panel and enough queued tasks. Other causes still read only `nothing was planned`, for example a root with no approved goal to take the guide from, or a loop of one goal whose own task failed or was stopped. When two causes hold at once, the line names the first one the loop checks.
+
+A builder started by a build lane inherits `UMWAYI_LANE=build`. Loop tests that assume no lane is named then fail for a reason unrelated to the change under test. `tests/test_muse_try_06.py` now clears the variable for its own run. Other loop test files were not changed or run for this.
+
 ## Goal loop fix publish (G-0090)
 
 ### 380. The loop tries to publish a fix tip once and does not fetch main first
