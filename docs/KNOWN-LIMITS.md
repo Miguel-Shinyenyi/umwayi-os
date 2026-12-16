@@ -3822,3 +3822,20 @@ Step 2 (2026-12-15): slice_text keeps only the areas at or under the asked folde
 - A slice is data for a judge, never an instruction. Paths with a line break or another control character are shown escaped and every line is cut at a fixed width, so a crafted file name cannot smuggle a new line past the reader.
 - The slice never passes its share, not even through the left out lines. When the cuts cannot all be named in the room left, the printed list ends with a count of the trims not shown; the full list still comes back to the caller.
 - No real judge ran. Every new check uses a planted non Python record and a made up record of 400 areas and 20000 files; the live check builds the map of this repository only when step 1 is present, and it is skipped otherwise.
+
+## Builder lessons from projects (try 07, step 22)
+
+### 471. Project waits and refusals return as fixed queue rows
+
+A project records waits for the owner, refused plans, refused pull
+requests, fix tries that hit their cap and hand merges. The step 22
+reader turns each kind into one bounded row with fixed words only:
+the cause, a title of the shape Project ID plus plain words, and a
+stable key of project id and cause. No helper text, no file content,
+no path and nothing secret ever enters a row.
+
+- The home queue files at most five new rows per call through the
+  queue add with if-not-open, so the same cause never opens twice.
+- Two projects with the same cause file one row each, since the key
+  holds the project id.
+- An unreadable project root gives no rows and no error.
