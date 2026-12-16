@@ -22,6 +22,8 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-16 | 474 | every line the driver prints through its default output starts with the UTC date and time, once | python3 -B -m unittest tests.test_deploy_driver, 117 tests, OK |
+| 2026-12-16 | 473 | notify.send prints one log line with the UTC time, the title and the full text for each message it sends or fails to send | python3 -B -m unittest tests.test_deploy_notify, 27 tests, OK |
 | 2026-12-16 | 471 | a plan lane loop that the guard or a drain ends says held by the guard or held by the drain in its plan lane line | tests.goal.test_plan_lane_guard_drain 10 passed, tests.goal.test_loop_drain 7 passed |
 | 2026-12-16 | 470 | Open mode now starts every goal run with the full per-run cap | python3 -m unittest tests.test_open_mode_full_cap |
 | 2026-12-16 | 469 | Muse try 7 grow fixes: every proposal lands, twice chains, stage lines, proven choice, readable asks only | python3 -m unittest tests.test_muse_try_07_growfix |
