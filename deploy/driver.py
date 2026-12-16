@@ -516,6 +516,21 @@ class Driver:
         reader.start()
         return [proc, tail, reader]
 
+    def _builds_truly_ended(self, kids) -> bool:
+        """True when every build loop (all but the last, planning kid) genuinely ended.
+
+        A build that exited 3 with the restart line is started again, so it never ends the plan
+        lane, even past the restart rate cap, where a later look starts it. A build that exited 3
+        whose reader thread is still going may still print the restart line, so it counts as
+        possibly restartable until its output is fully read. Only an exit the restart step would
+        never take ends the plan lane."""
+        for proc, tail, reader in kids[:-1]:
+            if proc.poll() is None:
+                return False
+            if proc.poll() == 3 and (any(RESTART_MARK in line for line in tail) or reader.is_alive()):
+                return False
+        return True
+
     def once(self, deadline, drain_at, restarts=0) -> tuple:
         """The loop children of one slice: `loops` of them side by side, each on its own goal (a task has one
         supervisor, so two loops never build the same task). A child that asks to be started again is, while nothing
@@ -540,18 +555,6 @@ class Driver:
             while any(k[0].poll() is None for k in kids):
                 self.sleep(1)
                 tick += 1
-                # Every build loop ended: the plan lane is asked to end after the work in hand, and so the slice ends. Not in
-                # its first seconds (a loop that has not started up yet would be ended by the signal, not asked), and
-                # again each second until it has ended.
-                if (lanes and tick >= PLAN_END_AFTER_S and kids[-1][0].poll() is None
-                        and all(k[0].poll() is not None for k in kids[:-1])):
-                    if not plan_asked:
-                        plan_asked = True
-                        self.out(f"Project {self.p.id}: every build loop ended. The plan lane is asked to end after the work in hand.")
-                    try:
-                        kids[-1][0].send_signal(signal.SIGUSR1)
-                    except (ProcessLookupError, PermissionError):
-                        pass
                 if why is None:
                     if self.stop_asked():
                         why = "stop_flag"
@@ -602,6 +605,20 @@ class Driver:
                         self.out(f"Project {self.p.id}: main moved. The loop is started again ({len(recent)} of "
                                  f"{MAX_RESTARTS} in the last hour).")
                         kids[i] = self._start(envs[i])
+                # Every build loop ended: the plan lane is asked to end after the work in hand, and so the slice ends.
+                # This runs after the restarts above, so a build loop that only exited to start again after main moved
+                # never ends the plan lane: only genuine completion of every build loop asks it to end. Not in its
+                # first seconds (a loop that has not started up yet would be ended by the signal, not asked), and again
+                # each second until it has ended.
+                if (lanes and tick >= PLAN_END_AFTER_S and kids[-1][0].poll() is None
+                        and self._builds_truly_ended(kids)):
+                    if not plan_asked:
+                        plan_asked = True
+                        self.out(f"Project {self.p.id}: every build loop ended. The plan lane is asked to end after the work in hand.")
+                    try:
+                        kids[-1][0].send_signal(signal.SIGUSR1)
+                    except (ProcessLookupError, PermissionError):
+                        pass
         finally:
             for proc, _tail, reader in kids:
                 if proc.poll() is None:

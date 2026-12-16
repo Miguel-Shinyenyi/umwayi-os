@@ -3232,6 +3232,10 @@ The planning prompt lists the size of a file only when the owner's text writes i
 
 The plan check stops at the first problem, so a later task that is also over the context limit is not named. The numbers are not added to the reason given to the guide at its next plan. A task that lists more than 12 context files is refused as `context` with no numbers.
 
+### 453. The unrunnable check is found by its wording only
+
+The plan parser refuses a check as `unrunnable` when it begins with the task, goal, run or build as its subject and then says what becomes of that run, such as reaching review, being merged or needing no fix try (`umwayi/goalpacket.py`, `_LIVE_RUN`). A check that asks the same in other words, or in the middle of a sentence, is not refused. A check about another task that happens to begin with `The task is merged` would be refused.
+
 ## Old could not start rows (G-0096)
 
 ### 384. No test covers a refusal by agent run after the supervisor started it
@@ -3621,3 +3625,14 @@ Not covered: a merge fix try whose code resolution leaves a generated file the r
 
 - A work folder left behind by the older code for a failed read carries no `read-failed` marker, so the driver treats it as final and never tries it again.
 - Only fresh failed reads, marked from this change on, get the one more try.
+
+## Deploy driver lanes
+
+### 452. A restartable build exit at the hourly restart cap still ends the plan lane
+
+The fix keeps the plan lane scheduled only when the build loop is actually
+restarted. A build loop that exits with the restart line while the hourly
+restart cap is already reached is not started again on that pass, so every
+build loop counts as ended and the plan lane is still asked to end. In that
+situation the slice then runs down with planning stopped until the cap window
+moves on or the next slice starts.
