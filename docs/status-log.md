@@ -23,6 +23,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
 | 2026-12-16 | 453 | keep reason word and seed in plan vote rows and print them in reports | python3 -m unittest tests.test_panel_approves and tests.test_shadow_report tests.test_panel_votes |
+| 2026-12-16 | see the pull request | Try 6 fix 4: tasks and pull requests that were not fully hands off | `tests/test_muse_try_06.py` (the 35 new tests of Q-0646, Q-0592, Q-0645, Q-0629, Q-0627 and Q-0628) |
 | 2026-12-15 | 452 | A failed Muse panel run that names the credits keeps the first such message, bounded and without the prompt, in the state folder | python3 -B -m unittest tests.test_muse_route (38 tests, all pass) |
 | 2026-12-15 | 451 | Try 6 fix 3: a refused plan passes the guide turn, a failing guide stops the plan lane, a builder refusal records the run | python3 -m unittest tests.test_muse_try_06.Q0654GuideTurnTests tests.test_muse_try_06.Q0654LoopTurnTests tests.test_muse_try_06.Q0656PlanGiveUpTests tests.test_muse_try_06.Q0655RefusedRunTests |
 | 2026-12-15 | 450 | A plan with a task whose context is over the size limit is sent back to the guide once in the same run, and the tests and the guide now say so. | python3 -m unittest tests.goal.test_plan_context_correct tests.goal.test_plan_context_limit tests.goal.test_goalrun |
