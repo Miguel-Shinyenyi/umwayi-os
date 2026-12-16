@@ -3621,3 +3621,13 @@ Not covered: a merge fix try whose code resolution leaves a generated file the r
 
 - A work folder left behind by the older code for a failed read carries no `read-failed` marker, so the driver treats it as final and never tries it again.
 - Only fresh failed reads, marked from this change on, get the one more try.
+
+## Queue
+
+### 452. A kept No is read by simple rules, and some callers still call it an open question
+
+- An ask title is a decision title that ends with `?` or starts with `Ask me first in run`. Any other wording is not kept.
+- An answer counts as No when it is `No`, or `No` followed by punctuation and more words. `Not now` does not count.
+- A revisit-if has come only when it holds a YYYY-MM-DD date that is today or past (the earliest date counts). A revisit-if in words only, such as `when costs drop`, never comes by itself. The owner ends it with `umwayi decision reopen`.
+- A No typed into queue.md by hand has no logbook entry, so it is not kept.
+- Only `queue add --if-not-open` says the owner answered No. Other callers of `add_once` see `added` False and keep their old words, for example `already asks the owner about this`, while the row they name is answered or closed.
