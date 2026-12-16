@@ -144,8 +144,34 @@ def _today() -> str:
     return time.strftime("%Y-%m-%d", time.gmtime())
 
 
+_STAMP = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
+_STAMPED = re.compile(_STAMP + r"(?: |\Z)")
+_RELAYED_STAMPED = re.compile(r"(\[[^\]\n]*\]) (" + _STAMP + r")(?: |\Z)")
+
+
+def _now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _stamped(line: str) -> str:
+    """`line` with the UTC date and time in front (the format of `notify`'s log lines). A line that starts with such a
+    time is unchanged. A relayed line of a child that stamped it itself (the review lane, a notify line) gets the
+    child's time moved in front of the prefix, so it has one time only."""
+    if _STAMPED.match(line):
+        return line
+    relayed = _RELAYED_STAMPED.match(line)
+    if relayed:
+        return f"{relayed[2]} {relayed[1]} {line[relayed.end():]}"
+    return f"{_now().strftime('%Y-%m-%dT%H:%M:%SZ')} {line}"
+
+
+def _print(line="") -> None:
+    """The default output of the driver: each line with its time."""
+    print("\n".join(_stamped(part) for part in str(line).split("\n")), flush=True)
+
+
 class Driver:
-    def __init__(self, project, home=None, slice_s=SLICE_S, out=print, spawn=_spawn, clone=_clone, mono=time.monotonic,
+    def __init__(self, project, home=None, slice_s=SLICE_S, out=_print, spawn=_spawn, clone=_clone, mono=time.monotonic,
                  sleep=time.sleep, today=_today, environ=None, post=None, fetch=None, git=_git, goal_stop=_goal_stop):
         self.git, self.goal_stop = git, goal_stop
         self.p, self.home = project, Path(home or project.home)
@@ -1879,7 +1905,7 @@ class _Args(argparse.ArgumentParser):
         raise SystemExit(64)
 
 
-def main(argv=None, out=print, **kw) -> int:
+def main(argv=None, out=_print, **kw) -> int:
     ap = _Args(prog="python3 -m deploy.driver", add_help=False)
     ap.add_argument("command", choices=("run", "keep", "stop", "go", "review"))
     ap.add_argument("project")
