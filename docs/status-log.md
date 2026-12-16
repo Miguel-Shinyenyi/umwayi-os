@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-16 | 460 | The helper ask and the agent start and login asks keep the owner's No, add no row and name the row that holds it | tests.test_kept_no_asks (5 tests, pass), tests.test_helpers (68 tests, pass) |
 | 2026-12-16 | 459 | Try 6 fix 4: tasks and pull requests that were not fully hands off | `tests/test_muse_try_06.py` (the 35 new tests of Q-0646, Q-0592, Q-0645, Q-0629, Q-0627 and Q-0628) |
 | 2026-12-16 | 458 | an ask the owner answered No is not asked again until its revisit date comes or the decision is reopened | python3 -B -m unittest tests.test_kept_no, 12 tests pass |
 | 2026-12-16 | 457 | Derive starred test list from scan in test_ci_map | python3 -m unittest tests.test_ci_map |

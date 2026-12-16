@@ -1120,6 +1120,10 @@
    "seconds": 19.5,
    "shard": 1
   },
+  "tests/test_kept_no_asks.py": {
+   "seconds": 19.5,
+   "shard": 4
+  },
   "tests/test_landlock_probe.py": {
    "seconds": 19.5,
    "shard": 3

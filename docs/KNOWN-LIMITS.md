@@ -3674,3 +3674,7 @@ moves on or the next slice starts.
 - A revisit-if has come only when it holds a YYYY-MM-DD date that is today or past (the earliest date counts). A revisit-if in words only, such as `when costs drop`, never comes by itself. The owner ends it with `umwayi decision reopen`.
 - A No typed into queue.md by hand has no logbook entry, so it is not kept.
 - Only `queue add --if-not-open` says the owner answered No. Other callers of `add_once` see `added` False and keep their old words, for example `already asks the owner about this`, while the row they name is answered or closed.
+
+### 456. Some asks still call a kept No "already open"
+
+`taskqueue.add_once` adds no row for an ask title whose No still stands. The helper ask and the agent start and login asks tell the two cases apart. The budget ask (`umwayi/agents.py`, `_ask_budget`) and the schedule ask (`umwayi/schedule.py`, `_ask_rules`) do not. When the owner has answered one of them No, they add no row, but they print that the row "already asks the owner about this". This was read from the code and is not changed here.
