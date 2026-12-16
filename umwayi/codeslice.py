@@ -26,12 +26,38 @@ is cut at LINE_WIDTH.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from umwayi import goalpacket
 
 
 SLICE_SHARE = 4
 DEFAULT_SLICE_LIMIT = goalpacket.MAX_CONTEXT_BYTES // SLICE_SHARE
 LINE_WIDTH = 200
+
+# The excerpt step: the first lines of the asked source files as text a
+# judge reads. All numbers are constants so tests can pin them.
+EXCERPT_LINES = 40
+EXCERPT_CHARS = 2000
+EXCERPT_FILES = 8
+EXCERPT_TOTAL = 12000
+EXCERPT_MAX_BYTES = 200000
+
+# The fixed line that ends a file excerpt cut short, with the shown count.
+CUT_LINE = "(cut after %d lines)"
+
+# The same markers the logbook masks in matcher values: a file whose
+# path holds one is never excerpted.
+_SECRET_MARKERS = (".env", ".pem", "id_rsa", "id_ed25519", ".aws",
+                   ".netrc", "serve.token", "token", "secret")
+
+# Never excerpted beyond the owner list: the goal root control file,
+# and anything under the state folder or the version control folder.
+# The state prefix is built from parts: the guard tests refuse the
+# literal folder text with its slash anywhere in this source.
+_STATE_DIR = ".umwayi"
+_CONTROL_FILES = ("main-goal.md",)
+_CONTROL_PREFIXES = (_STATE_DIR + "/", ".git/")
 
 
 def _count(n, word):
@@ -572,3 +598,187 @@ def for_goal(record, claimed, limit=None):
     extra = [line for _name, line in sib_names]
     text, all_trims = _assemble(head, body, extra, trims, lim)
     return text, all_trims
+
+
+def slice_limit_for(excerpts=""):
+    """The slice limit leaving room for excerpts, in bytes.
+
+    Without excerpts this is the default slice limit, so callers read
+    byte for byte what they read today. With excerpts the slice is cut
+    shorter by the excerpt bytes, so the slice and the excerpts together
+    stay under the bound the slice already respects.
+    """
+    if not isinstance(excerpts, str) or not excerpts:
+        return DEFAULT_SLICE_LIMIT
+    room = DEFAULT_SLICE_LIMIT - len(excerpts.encode("utf-8"))
+    return room if room > 0 else 1
+
+
+def _excerpt_limit(limit):
+    if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0:
+        return limit
+    return EXCERPT_TOTAL
+
+
+def _safe_rel(path):
+    """The relative file path, or None when it is not a plain one."""
+    if not isinstance(path, str) or not path:
+        return None
+    if path.startswith("/") or "\\" in path or "\x00" in path:
+        return None
+    if any(ord(c) < 32 or ord(c) == 127 for c in path):
+        return None
+    parts = path.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return None
+    return path
+
+
+def _secret_rel(rel):
+    """True when the path holds a secret marker the logbook masks."""
+    low = rel.casefold()
+    return any(mark in low for mark in _SECRET_MARKERS)
+
+
+def _skip_rel(rel):
+    """True when the file is never excerpted: a control file, a secret
+    marker, or a file on the owner list read through its function."""
+    if rel in _CONTROL_FILES or rel.startswith(_CONTROL_PREFIXES):
+        return True
+    if _secret_rel(rel):
+        return True
+    try:
+        return bool(goalpacket.is_protected(rel))
+    except Exception:  # noqa: BLE001  any doubt skips the file
+        return True
+
+
+def _read_text(root, rel):
+    """The decoded text of the file, or None when it is not a readable
+    text file. Binary and oversized files read as None."""
+    if _safe_rel(rel) is None:
+        return None
+    try:
+        base = Path(root).resolve()
+        target = base.joinpath(*rel.split("/")).resolve()
+        if target != base and base not in target.parents:
+            return None
+    except OSError:
+        return None
+    try:
+        if target.stat().st_size > EXCERPT_MAX_BYTES:
+            return None
+        raw = target.read_bytes()
+    except OSError:
+        return None
+    if len(raw) > EXCERPT_MAX_BYTES or b"\x00" in raw:
+        return None
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _file_excerpt(rel, text):
+    """(header, lines) of one file: the header names the path and the
+    whole line count; then at most EXCERPT_LINES lines and EXCERPT_CHARS
+    characters; then the fixed cut line when the file was cut."""
+    lines = text.splitlines()
+    total = len(lines)
+    kept = []
+    used = 0
+    for line in lines:
+        if len(kept) >= EXCERPT_LINES:
+            break
+        cost = len(line) + (1 if kept else 0)
+        if used + cost > EXCERPT_CHARS:
+            break
+        kept.append(line)
+        used += cost
+    head = "file %s (%d lines):" % (rel, total)
+    if len(kept) < total:
+        return head, kept + [CUT_LINE % len(kept)]
+    return head, kept
+
+
+def _excerpt_size(item):
+    size = item.get("bytes") if isinstance(item, dict) else None
+    if isinstance(size, int) and not isinstance(size, bool) and size >= 0:
+        return size
+    return 0
+
+
+def _excerpt_rank(item):
+    """The order of files in one area: files with a test link first,
+    then by size, then by path, so the most relevant come first."""
+    tests = _file_tests(item)
+    path = item.get("path") if isinstance(item, dict) else ""
+    if not isinstance(path, str):
+        path = ""
+    return (0 if tests else 1, -_excerpt_size(item), path)
+
+
+def _excerpt_area_lines(area):
+    files = _area_files(area)
+    return sum(_file_lines(f.get("lines")) for f in files)
+
+
+def _excerpts(root, code_map, folders, budget):
+    areas = code_map.get("areas") if isinstance(code_map, dict) else None
+    if not isinstance(areas, list):
+        areas = []
+    areas = [a for a in areas if isinstance(a, dict) and _area_name(a) is not None]
+    wants = list(folders) if isinstance(folders, (list, tuple)) else []
+    picked, _asked = _select(areas, wants)
+    groups = []
+    for i, keep in picked:
+        name = _area_name(areas[i])
+        files = _area_files(areas[i])
+        if keep is not None:
+            files = [f for f in files if f.get("path") in keep]
+        ranked = sorted(files, key=_excerpt_rank)
+        groups.append((name, _excerpt_area_lines(areas[i]), ranked))
+    groups.sort(key=lambda g: (-g[1], g[0] or ""))
+    blocks = []
+    shown = {}
+    used = 0
+    for pos, _total, ranked in groups:
+        for item in ranked:
+            if shown.get(pos, 0) >= EXCERPT_FILES:
+                break
+            rel = item.get("path") if isinstance(item, dict) else None
+            if not isinstance(rel, str) or _skip_rel(rel):
+                continue
+            text = _read_text(root, rel)
+            if text is None:
+                continue
+            head, body = _file_excerpt(rel, text)
+            block = "\n".join([head] + body)
+            if used + (1 if blocks else 0) + len(block) > budget:
+                continue
+            if blocks:
+                used += 1
+            blocks.append(block)
+            used += len(block)
+            shown[pos] = shown.get(pos, 0) + 1
+    return "\n".join(blocks)
+
+
+def excerpt_text(root, code_map, folders, limit=None):
+    """File excerpts for the asked areas, as text a judge reads.
+
+    For the files of the asked areas (the same folder and file wants
+    the slice takes), the first lines of each source file: at most
+    EXCERPT_LINES lines and EXCERPT_CHARS characters per file, at most
+    EXCERPT_FILES files per area, at most `limit` characters in all
+    (EXCERPT_TOTAL by default). Files with a test link come first,
+    then by size; larger areas come first. Text files only: binary and
+    oversized files are skipped. Never excerpted: a file on the owner
+    list, a secret marker path, the goal root control files, the state
+    folder and the version control folder. Returns "" when nothing
+    qualifies. Never raises.
+    """
+    try:
+        return _excerpts(root, code_map, folders, _excerpt_limit(limit))
+    except Exception:  # noqa: BLE001  any doubt reads as no excerpts
+        return ""

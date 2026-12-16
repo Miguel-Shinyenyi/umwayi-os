@@ -86,4 +86,5 @@ def run_pass(root, guide, judges, max_asks=32, run=None, now=None,
     day = now or _date.today().isoformat()
     ask = make_ask(guide, list(judges), run)
     return goalgrow.grow(base, ask, day, max_asks=max_asks,
-                         judges=tuple(judges), proven_all=proven_all)
+                         judges=tuple(judges), proven_all=proven_all,
+                         guide=guide)

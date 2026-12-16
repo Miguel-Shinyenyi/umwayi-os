@@ -70,14 +70,18 @@ def _data_block(title, text, nonce):
             "-----END DATA %s-----" % nonce]
 
 
-def vote_prompt(node_id, title, aim, slice_text, nonce):
+def vote_prompt(node_id, title, aim, slice_text, nonce, excerpts=""):
     """The whole prompt of one judge for one node.
 
     Fixed sentences, the node aim and only the slice for the node own
     areas as nonce-tagged data, and the verdict shape with the panel
     tag, the panel codes and the nonce. The slice names its rules marks
     in plain words; the prompt never carries the map itself.
+    With excerpts the prompt also carries the file excerpts of the node
+    own areas as nonce-tagged data; without them the text is byte for
+    byte today's.
     """
+    exc = excerpts if isinstance(excerpts, str) else ""
     lines = [
         "You are a judge of one goal node of this project. You only read: change nothing, run nothing.",
         "Use no tool. Judge from the text below.",
@@ -86,6 +90,8 @@ def vote_prompt(node_id, title, aim, slice_text, nonce):
     ]
     lines += _data_block("The aim of node %s" % node_id, "%s\n%s" % (title, aim), nonce)
     lines += _data_block("The slice of the node own areas", slice_text, nonce)
+    if exc:
+        lines += _data_block("The file excerpts of the node own areas", exc, nonce)
     lines.append("End with exactly one line, and nothing after it: %s %s "
                  "{\"verdict\": \"accept\" or \"reject\", \"codes\": [...], \"line\": \"one short sentence\"}"
                  % (panel.TAG, nonce))
@@ -131,7 +137,19 @@ def _vote_row(node_id, digest, names, words, rule, accepts):
             "rule": rule, "accepts": accepts, "day": DAY}
 
 
-def vote_node(tree, node_id, code_map, judges, judge, record, *, seen):
+def _judge_excerpts(excerpts, name, wants) -> str:
+    """The excerpt text for one judge call: the string itself, the value
+    the callable returns for the agent name and wants, or "" on doubt."""
+    if callable(excerpts):
+        try:
+            found = excerpts(name, wants)
+        except Exception:  # noqa: BLE001  a failing excerpt reader reads as none
+            return ""
+        return found if isinstance(found, str) else ""
+    return excerpts if isinstance(excerpts, str) else ""
+
+
+def vote_node(tree, node_id, code_map, judges, judge, record, *, seen, excerpts=None):
     """One panel vote on one node: (new tree, result).
 
     `judges` holds the two judge names. `judge(name, prompt)` returns
@@ -144,7 +162,8 @@ def vote_node(tree, node_id, code_map, judges, judge, record, *, seen):
     once with the word again and no judge call. The result holds node,
     kept, reason, rule, words, accepts, hash and calls. The input tree
     is never changed. `seen` is only read: the hash is returned so the
-    caller keeps it.
+    caller keeps it. `excerpts` is the text itself or a callable of the
+    judge name and wants; without it the prompt is byte for byte today's.
     """
     names = list(judges) if isinstance(judges, (list, tuple)) else []
     if len(names) != 2 or any(not isinstance(n, str) or not n for n in names) or names[0] == names[1]:
@@ -170,12 +189,6 @@ def vote_node(tree, node_id, code_map, judges, judge, record, *, seen):
                                              "rule": rule, "words": words, "accepts": 0,
                                              "hash": digest, "calls": 0}
     wants = [c for c in node.get("area", []) if isinstance(c, str)]
-    try:
-        slice_text, _left_out = codeslice.slice_text(code_map, wants)
-    except Exception:
-        slice_text = ""
-    if not isinstance(slice_text, str):
-        slice_text = ""
     title = node.get("title") if isinstance(node.get("title"), str) else ""
     aim = node.get("aim") if isinstance(node.get("aim"), str) else ""
     verdicts = []
@@ -183,7 +196,15 @@ def vote_node(tree, node_id, code_map, judges, judge, record, *, seen):
     calls = 0
     for name in names:
         nonce = secrets.token_hex(8)
-        prompt = vote_prompt(node_id, title, aim, slice_text, nonce)
+        exc = _judge_excerpts(excerpts, name, wants)
+        try:
+            slice_text, _left_out = codeslice.slice_text(code_map, wants,
+                                                         limit=codeslice.slice_limit_for(exc))
+        except Exception:
+            slice_text = ""
+        if not isinstance(slice_text, str):
+            slice_text = ""
+        prompt = vote_prompt(node_id, title, aim, slice_text, nonce, excerpts=exc)
         try:
             answer = judge(name, prompt)
         except Exception:
