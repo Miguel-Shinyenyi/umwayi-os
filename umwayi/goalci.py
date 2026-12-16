@@ -270,8 +270,13 @@ def note_closed_without_merge(ctx, say, repo, mine, open_now):
                 tv = view.get(goal).tasks.get(task) if view.get(goal) is not None else None
                 if tv is None or tv.state != "in review" or tv.branch != branch:
                     continue  # recorded, merged or stopped while GitHub was asked: nothing to do, and no stale line
-                goallog.Writer(gs.events_path(ctx.root, goal, task), lambda: ctx.now).open().append(
-                    goallog.PR_CLOSED_KIND, {"pr": number})
+                recorded = _close_recorded(ctx, goal, task, number)
+                if recorded is None:
+                    left.append((goal, task, number, branch))
+                    continue
+                if not recorded:
+                    goallog.Writer(gs.events_path(ctx.root, goal, task), lambda: ctx.now).open().append(
+                        goallog.PR_CLOSED_KIND, {"pr": number})
                 gs.change_state(ctx.root, goal, task, "needs owner", "pr_closed", when=ctx.when, now=ctx.now,
                                 fix_try=True)
         except (UmwayiError, OSError, ValueError):
@@ -280,6 +285,22 @@ def note_closed_without_merge(ctx, say, repo, mine, open_now):
         say(f"Loop: pull request #{number} was closed without being merged. Goal {goal} task {task} needs you "
             "(reason pr_closed).")
     return left
+
+
+def _close_recorded(ctx, goal, task, number):
+    """True when the close of `number` is already recorded since the task last entered `in review`: an earlier pass
+    wrote the event and its state change then failed. None when the event log cannot be read. A close from before the
+    task came back to review does not count."""
+    events = _events(ctx, goal, task)
+    if events is None:
+        return None
+    found = False
+    for e in events:
+        if e["kind"] == "state" and e["data"]["to"] == "in review":
+            found = False
+        elif e["kind"] == goallog.PR_CLOSED_KIND and e["data"]["pr"] == number:
+            found = True
+    return found
 
 
 def _events(ctx, goal, task):

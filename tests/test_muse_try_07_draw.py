@@ -124,6 +124,52 @@ class Step17DrawTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in rows], ["1.1", "1.2", "1.3"])
 
 
+class Step17PlanLaneTests(unittest.TestCase):
+    """Q-0736: a drawn row is taken by the plan lane of the module."""
+
+    def test_a_drawn_row_is_accepted_by_row_of_module(self):
+        from types import SimpleNamespace
+        from umwayi import goal as goallane
+        record = vetted(make_tree(), "1.1", "1.2", "1.3")
+        plan = goalorder.plan_order(record)
+        rows, _held = goaldraw.draw(record, "shop", plan)
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertTrue(row["title"].startswith("shop:"), row["title"])
+            self.assertLessEqual(len(row["title"]), 200)
+            self.assertNotIn("|", row["title"])
+            self.assertNotIn("\n", row["title"])
+            queued = SimpleNamespace(title=row["title"], recommendation=goaldraw.queue_line(row))
+            self.assertTrue(goallane._row_of_module(queued, "shop"), row)
+            self.assertEqual(goaldraw.node_of(queued.recommendation), row["id"])
+
+    def test_a_two_word_module_marks_with_its_first_word(self):
+        from types import SimpleNamespace
+        from umwayi import goal as goallane
+        record = goaltree.new_tree("Shop front", "Sell goods", "Run the shop front.",
+                                   ["src/"], TODAY)
+        record = goaltree.add_child(record, "1", "Cart work", "Do the cart work.",
+                                    ["src/cart.ts"], checks=["true"])
+        record = goaltree.set_state(record, "1.1", "vetted")
+        plan = goalorder.plan_order(record)
+        rows, _held = goaldraw.draw(record, "Shop front", plan)
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0]["title"].startswith("Shop:"), rows[0]["title"])
+        queued = SimpleNamespace(title=rows[0]["title"], recommendation=goaldraw.queue_line(rows[0]))
+        self.assertTrue(goallane._row_of_module(queued, "Shop front"), rows[0])
+
+    def test_a_title_with_the_mark_already_is_not_marked_twice(self):
+        record = goaltree.new_tree("shop", "Sell goods", "Run the shop front.",
+                                   ["src/"], TODAY)
+        record = goaltree.add_child(record, "1", "shop: special work", "Do the special work.",
+                                    ["src/cart.ts"], checks=["true"])
+        record = goaltree.set_state(record, "1.1", "vetted")
+        plan = goalorder.plan_order(record)
+        rows, _held = goaldraw.draw(record, "shop", plan)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["title"], "shop: special work")
+
+
 class Step17TailTests(unittest.TestCase):
     def test_the_tail_round_trips(self):
         record = vetted(make_tree(), "1.1")

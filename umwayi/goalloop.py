@@ -175,6 +175,7 @@ class _State:
         self.plan_misses = 0  # calls in a row that left no plan
         self.plan_fail_hist = []  # (guide, way) of consecutive planning failures since the last plan that was made
         self.plan_fail_seeded = False  # the refused goals on record were read into the history once
+        self.plan_held = []  # G-0303: what held the last `_keep_ready` that planned nothing, when it has a name
         self.moved = False  # G-0135: main moved since this loop began
         self.fail_open = False  # G-0149: this pass found no hold because GitHub could not be read or an error was met
 
@@ -1810,8 +1811,10 @@ def _guide_turn(ctx, g, environ=None) -> tuple:
         return same
 
 
-def _wants_plan(ctx, goal):
-    """The goal record to plan with, or None when no planning run may start now."""
+def _wants_plan(ctx, goal, held=None):
+    """The goal record to plan with, or None when no planning run may start now. When the owner gate, a waiting plan
+    or enough queued tasks is why, its name is appended to `held` for the plan lane's line (G-0303)."""
+    held = [] if held is None else held
     if _halt(ctx, goal):
         return None
     if _owner_waiting_count(ctx) >= MAX_OWNER_PLANS:
@@ -1826,9 +1829,16 @@ def _wants_plan(ctx, goal):
     if _gate(ctx):
         _own, waiting, unreadable = _gate_all(ctx) if goal == ALL else ([], set(), False)
         if goal != ALL or unreadable or not waiting:
+            held.append("the gate")
             return None
     # The plan lane plans while a task is being built: a planning run holds the plan lock, not the run lock (G-0120).
-    if _plan_waits(ctx) or _queued_count(ctx) >= MIN_QUEUED or (lane() != PLAN_LANE and not gr.run_free(ctx.root)):
+    if _plan_waits(ctx):
+        held.append("a waiting plan")
+        return None
+    if _queued_count(ctx) >= MIN_QUEUED:
+        held.append("queued tasks")
+        return None
+    if lane() != PLAN_LANE and not gr.run_free(ctx.root):
         return None
     return _recorded_planner(ctx, goal)
 
@@ -2017,6 +2027,7 @@ def _plan_once(ctx, goal, g, st):
             try:
                 row = _peek_row(ctx)
                 if row is None:
+                    st.plan_held.append("no row")
                     return "nothing"  # no row left to plan from: no `goal next` call goes out for it
             except UmwayiError:
                 pass  # not merely no row (records unreadable): the real call below says it, exactly as before
@@ -2037,6 +2048,7 @@ def _plan_once(ctx, goal, g, st):
             raise
         except UmwayiError as e:
             if str(e).startswith(_NO_ROW):
+                st.plan_held.append("no row")
                 return "nothing"
             ctx.warn(f"Loop: no plan was made. {e}")
             _note_plan_failure(ctx, st, used, before)
@@ -2072,6 +2084,7 @@ def _keep_ready(ctx, goal, st):
     of the list has failed since the last plan that was made, so the lane plans nothing more in this run) or
     `skipped` (this lane, or the wait between attempts, plans nothing now). Muse try 6, step 3 (Q-0554) starts
     more goals after it (`_fill_ready`)."""
+    st.plan_held = []
     if lane() == BUILD_LANE:  # a build lane never plans: the plan lane of its project does
         return "skipped"
     owner = _owner_waiting_goals(ctx)
@@ -2091,7 +2104,7 @@ def _keep_ready(ctx, goal, st):
         if st.plan_passes < min(PLAN_AGAIN_PASSES * 2 ** min(st.plan_misses, 4), PLAN_AGAIN_MAX):
             return "skipped"
     try:
-        g = _wants_plan(ctx, goal)
+        g = _wants_plan(ctx, goal, held=st.plan_held)
         if g is None:
             return "nothing"
     except UmwayiError:
@@ -2263,10 +2276,12 @@ def _held_back(ctx, st, every=False):
     return goal
 
 
-def _lane_line(ctx, prior):
+def _lane_line(ctx, prior, held=()):
     """One line that says what the plan lane did in this pass and why: how many plans wait for the owner, how many
     are ready of at most MAX_READY_PLANS (and of which module, when one is named), and what came of the planning.
-    Which row a made plan came from is said where it was made (`_plan_once`). Reads only."""
+    A pass that planned nothing also names what held it, when that has a name (`held`, G-0303): the gate, no row, a
+    waiting plan or queued tasks. Which row a made plan came from is said where it was made (`_plan_once`). Reads
+    only."""
     owner = _owner_waiting_count(ctx)
     ready, most = _ready_total(ctx), _max_ready_plans()
     module = gl._main_module(ctx.root)
@@ -2274,6 +2289,8 @@ def _lane_line(ctx, prior):
     did = {"made": "a plan was made", "nothing": "nothing was planned",
            "failed": "the planning run failed", "skipped": "planning waits",
            "stopped": "planning stopped after repeated failures"}.get(prior, "nothing was planned")
+    if prior == "nothing" and held:
+        did += f", held by {held[0]}"
     plans = "plan waits" if owner == 1 else "plans wait"
     return (f"Loop: plan lane: {owner} {plans} for the owner, {ready} of at most {most} ready{where}; {did}.")
 
@@ -2290,7 +2307,7 @@ def _plan_pass(ctx, goal, st):
         prior = _keep_ready(ctx, goal, st)
         _fill_ready(ctx, goal, st, prior)
         if prior != "capped":  # the cap says its own line; every other pass says what the lane did and why
-            st.note(ctx, _lane_line(ctx, prior))
+            st.note(ctx, _lane_line(ctx, prior, st.plan_held))
     except gs.GoalLockBusy:
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
     st.idle = True

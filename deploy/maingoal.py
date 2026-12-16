@@ -9,9 +9,10 @@ same way.
 
     python3 -m deploy.maingoal ROOT                   print the main goal and whether its shape is right; start nothing
     python3 -m deploy.maingoal ROOT --ask GUIDE       ask the guide once and add what is left as task rows
-    python3 -m deploy.maingoal ROOT --talk DRAFT --panel A,B,C
+    python3 -m deploy.maingoal ROOT --talk DRAFT --panel A,B,C [--tree]
                                                       the owner and the panel talk a draft over; the file is created
-                                                      only when they agree (see "How a main goal is made" below)
+                                                      only when they agree (see "How a main goal is made" below);
+                                                      with --tree the talk is instead about the goal tree
     python3 -m deploy.maingoal grow --guide NAME --judges A,B [--max-asks N] [--dry-run]
                                                       one real grow pass from the main goal to a vetted tree with
                                                       a named guide and two named judges (see `grow` below); the root
@@ -78,21 +79,36 @@ class MainGoalError(Exception):
 
 MODULE_LINES = {
     "none": "refused: the main goal names no current module",
-    "unknown": "refused: the current module is not a module of the main goal",
+    "unknown": 'refused: the current module is not a module of the main goal. Add a heading line "## NAME" for it, with its text under it.',
 }
+_UNKNOWN_NAME_MAX = 60
 _MODULE_RESERVED = ("where this ends", "context", "what the panel said", "current module")
+
+
+def _clean_module_name(name) -> str:
+    """One bounded line for the refused module name: single spaced, no quotes, at most 60 characters."""
+    clean = " ".join(str(name).split()).replace('"', "'")[:_UNKNOWN_NAME_MAX].strip()
+    return clean or "NAME"
+
+
+def unknown_line(name) -> str:
+    """The refused unknown-module line with the heading to add named."""
+    return MODULE_LINES["unknown"].replace('"## NAME"', '"## %s"' % _clean_module_name(name), 1)
 
 
 class ModuleError(MainGoalError):
     """The current module of main-goal.md: missing or not a module of the file. One fixed word."""
 
-    def __init__(self, word):
-        super().__init__(MODULE_LINES[word])
+    def __init__(self, word, name=None):
+        if word == "unknown" and name is not None:
+            super().__init__(unknown_line(name))
+        else:
+            super().__init__(MODULE_LINES[word])
         self.word = word
 
 
-def _refuse_module(word):
-    raise ModuleError(word)
+def _refuse_module(word, name=None):
+    raise ModuleError(word, name)
 
 
 @dataclass(frozen=True)
@@ -219,12 +235,12 @@ def _current_name(text):
 def current_module(text) -> str:
     """The current module the file names under `## Current module`. Raises ModuleError with the word `none`
     when the line is missing or empty, or `unknown` when the name is not a heading of a module in the file.
-    One fixed line each, never a path."""
+    The unknown line names the heading to add (`## NAME`); the none line is unchanged. Never a path."""
     name = _current_name(text)
     if not name:
         _refuse_module("none")
     if name.lower() not in {m.lower() for m in modules(text)}:
-        _refuse_module("unknown")
+        _refuse_module("unknown", name)
     return name
 
 
@@ -270,11 +286,32 @@ def plannable(root) -> int:
     return sum(not taskqueue.asks_the_owner(r.title) for r in taskqueue.open_tasks(Path(root)))
 
 
+MAX_DROPPED_NAMED = 40  # dropped answer rows named in the one logbook entry of an ask
+_DROPPED_TITLE_MAX = 40  # characters of one dropped row title kept in that entry
+
+
+def _dropped_note(dropped) -> str:
+    """What the one logbook entry of an ask says about its dropped answer rows: their 1-based places and titles,
+    at most MAX_DROPPED_NAMED of them, then how many more were dropped. `none` when nothing was dropped. One
+    printable line, so the logbook writer never refuses it."""
+    if not dropped:
+        return "none"
+    parts = []
+    for pos, title in list(dropped)[:MAX_DROPPED_NAMED]:
+        clean = "".join(c if c.isprintable() else " " for c in " ".join(str(title).split()))
+        parts.append("#%d %s" % (pos, " ".join(clean.split())[:_DROPPED_TITLE_MAX]))
+    shown = "; ".join(parts)
+    if len(dropped) > MAX_DROPPED_NAMED:
+        shown += " (+%d more)" % (len(dropped) - MAX_DROPPED_NAMED)
+    return shown
+
+
 def ask(root, guide: str, when: str, run=None, out=print, nonce=lambda: secrets.token_hex(8)) -> Answer | None:
     """Ask the guide once and add what is left as task rows. Returns the answer, or None when there was none. A row
     whose title is already in the queue, open or closed, is not added again; a title or text the queue refuses is
     passed over. The current module is read first: a missing one or one that is not a module of the file raises
-    ModuleError before the guide runs. A row of another module is dropped and counted in one line. One logbook
+    ModuleError before the guide runs. A row of another module is dropped and counted in one line, and named in the
+    one logbook entry of the ask (at most MAX_DROPPED_NAMED places and titles, then a count). One logbook
     entry says what was asked and what came of it."""
     from deploy import shadow
     from umwayi import logbook, taskqueue
@@ -289,11 +326,11 @@ def ask(root, guide: str, when: str, run=None, out=print, nonce=lambda: secrets.
         out(f"Main goal: the guide {guide} gave no answer that could be read. Nothing was added.")
         return None
     known, added = set(open_t) | set(closed_t), []
-    dropped = 0
-    for title, what in answer.left:
+    dropped = []
+    for pos, (title, what) in enumerate(answer.left, 1):
         if any(_row_of_module(title, what, other) for other in others) \
                 and not _row_of_module(title, what, module):
-            dropped += 1  # a row of another module: dropped, never added, never changed
+            dropped.append((pos, title))  # a row of another module: dropped, never added, never changed
             continue
         title = (ROW_PREFIX + title)[:taskqueue.MAX_TITLE]
         if title in known:
@@ -308,7 +345,8 @@ def ask(root, guide: str, when: str, run=None, out=print, nonce=lambda: secrets.
     try:
         logbook.append(Path(root), logbook.Entry(shadow.log_today(root, when), "umwayi main goal",
                                                  f"The guide {guide} was asked: are we there? Answer: "
-                                                 f"{'yes' if answer.there else 'no'}; task rows added: {', '.join(added) or 'none'}",
+                                                 f"{'yes' if answer.there else 'no'}; task rows added: {', '.join(added) or 'none'}; "
+                                                 f"dropped outside the current module: {_dropped_note(dropped)}",
                                                  f"{FILE} is in shape; the answer carried this question's nonce",
                                                  "Nothing was approved, closed or built by this entry."))
     except Exception:  # noqa: BLE001  the rows are written; a logbook that cannot be written does not undo them
@@ -318,7 +356,7 @@ def ask(root, guide: str, when: str, run=None, out=print, nonce=lambda: secrets.
     else:
         out(f"Main goal: not there yet. {len(added)} task row(s) added ({', '.join(added) or 'none new'}).")
     if dropped:
-        out(f"Main goal: {dropped} named row(s) outside the current module were dropped.")
+        out(f"Main goal: {len(dropped)} named row(s) outside the current module were dropped.")
     return answer
 
 
@@ -575,13 +613,13 @@ def _tree_talk(root, draft, names, when: str, run=None, read_line=input, out=pri
     if not (tty or sys.stdin.isatty)():
         out("Ask me first: the goal tree is agreed by the owner at a terminal. Nothing was started.")
         return False
-    idea = _draft(draft)
+    idea = _draft(Path(draft))
     try:
         tree = goaltree.read(root)
     except Exception:  # noqa: BLE001  closed: a tree out of shape cannot be talked over
         tree = None
     if tree is None:
-        out("No tree yet: grow one with the tree command first. Nothing was written.")
+        out("No tree yet: grow one with the tree command first with python3 -m deploy.maingoal grow --guide NAME --judges A,B. Nothing was written.")
         return False
     try:
         code_map = codemap.build(root)
@@ -660,19 +698,25 @@ def _draft(path: Path) -> str:
 
 def main(argv=None, out=print, today=None, **kw) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
-    usage = ("usage: python3 -m deploy.maingoal ROOT [--ask GUIDE | --talk DRAFT --panel A,B,C]\n"
+    usage = ("usage: python3 -m deploy.maingoal ROOT [--ask GUIDE | --talk DRAFT --panel A,B,C [--tree]]\n"
              "       python3 -m deploy.maingoal grow --guide NAME --judges A,B [--max-asks N] [--dry-run]")
     if argv[:1] == ["grow"]:
         return _main_grow(argv[1:], out=out, today=today, run=kw.get("run"))
-    if len(argv) == 5 and argv[1] == "--talk" and argv[3] == "--panel":
+    if len(argv) in (5, 6) and argv[1] == "--talk" and argv[3] == "--panel":
         names = argv[4].split(",")
         if len(names) != 3 or len(set(names)) != 3 or not all(_NAME.fullmatch(n) for n in names):
+            out(usage)
+            return 64
+        tail = argv[5:]
+        if tail not in ([], ["--tree"]):
             out(usage)
             return 64
         if today is None:
             import datetime
             today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
         try:
+            kw = dict(kw)
+            kw["tree"] = bool(tail)
             return 0 if talk(argv[0], argv[2], names, today, out=out, **kw) else 2
         except MainGoalError as e:
             out(f"No: {e}. Nothing was written.")

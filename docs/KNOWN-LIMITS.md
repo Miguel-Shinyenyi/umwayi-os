@@ -3460,6 +3460,28 @@ Step 21 (2026-12-16): goalbrief reads project-brief.md of a project root, copies
 - Copy is bounded. The brief file is at most 20000 characters, each spec file at most 20000 bytes and at most 20 files. Links, dotfiles and secret looking names are not copied. Dry run writes nothing.
 - The vet knows Never touch. A leaf that claims a path under a Never touch prefix is refused with the new fixed word never. Past the end date the grow pass asks nothing and says so in one line.
 
+### 483. A main goal module is a second level or deeper heading, not a bullet under Context
+
+A main goal whose modules are listed as bullets under Context names no module that the tooling accepts. `current_module` in `deploy/maingoal.py` and `_module_of` in `umwayi/goalgrow.py` read the one name under `## Current module` and match it against the second level or deeper headings of the file, skipping the fixed parts (`Where this ends`, `Context`, `What the panel said`, `Current module`). A name that matches no heading is refused with the word `unknown`, before any helper runs, and the refusal line names the heading to add (`## NAME` with its text under it). The dry run of `tree grow` says the same. A bullet list of modules under Context keeps being refused until one of its names becomes a heading.
+
+- What happens today: on a root that lists its modules as bullets under Context, `ask`, the talk and `grow` all refuse with `unknown`, and `tree grow --dry-run` prints the one line with the heading to add. Nothing is asked and nothing is written.
+- Why it matters: the real root hit exactly this on the dry run. Bullets read as intent to a person but are not modules to the code, and the old line did not say what to do, so the refusal looked like a dead end.
+- A later fix: accept a bullet list of modules under Context as modules, or read the module from the tree record when the file has none. Until then the heading rule stands and the refusal line carries the repair.
+
+### 484. Not every held pass is named, and a lane in the shell changes loop tests
+
+The plan lane's line names four causes of a pass that planned nothing: the owner gate, no row, a plan waiting for the panel and enough queued tasks. Other causes still read only `nothing was planned`, for example a root with no approved goal to take the guide from, or a loop of one goal whose own task failed or was stopped. When two causes hold at once, the line names the first one the loop checks.
+
+A builder started by a build lane inherits `UMWAYI_LANE=build`. Loop tests that assume no lane is named then fail for a reason unrelated to the change under test. `tests/test_muse_try_06.py` now clears the variable for its own run. Other loop test files were not changed or run for this.
+
+### 485. What the --tree flag of the talk command does not cover
+
+- The flag only routes. With `--tree` the command runs the goal tree talk about the owner idea; without it the plain talk about main-goal.md runs unchanged. The flag carries no other meaning and changes no default.
+- One extra word only. `--tree` is the only word allowed after `--panel A,B,C`; any other extra word, or `--tree` twice, is the usage error (exit 64) and starts nothing.
+- The tree talk still needs a terminal. With no terminal the command refuses before reading the draft and starts no helper; the owner agree is never a file or a helper.
+- No tree names the grow command. The refusal is one line and carries the fixed text `python3 -m deploy.maingoal grow --guide NAME --judges A,B`.
+- The idea rides whole. The draft is read under the 60,000 character bound of the main goal file and the prompt carries the idea uncut, so an idea of 8,000 characters is never cut or refused.
+
 ## Goal loop fix publish (G-0090)
 
 ### 380. The loop tries to publish a fix tip once and does not fetch main first

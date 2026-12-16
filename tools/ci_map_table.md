@@ -79,6 +79,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_card_commands.py` | `umwayi.json` |
 | `tests/goal/test_check_answer_limits.py` | `umwayi.json` |
 | `tests/goal/test_cli.py` | `umwayi.json` |
+| `tests/goal/test_closed_pr_once.py` | `umwayi.json` |
 | `tests/goal/test_docs_parts.py` | `.gitignore`, `PROJECT.md`, `README.md`, `docs`, `docs-parts` |
 | `tests/goal/test_entries.py` | `umwayi.json` |
 | `tests/goal/test_failed_report.py` | `umwayi.json` |
@@ -135,6 +136,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_plan_context_limit.py` | `umwayi.json` |
 | `tests/goal/test_plan_context_refusal.py` | `umwayi.json` |
 | `tests/goal/test_plan_expiry.py` | `umwayi.json` |
+| `tests/goal/test_plan_lane_held.py` | `umwayi.json` |
 | `tests/goal/test_plan_layout.py` | `umwayi.json` |
 | `tests/goal/test_plan_lock.py` | `umwayi.json` |
 | `tests/goal/test_plan_over_budget.py` | `umwayi.json` |

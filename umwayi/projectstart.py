@@ -274,8 +274,11 @@ def _request(argv) -> dict:
                 raise StartError(USAGE)
     except IndexError:
         raise StartError(USAGE) from None
-    for key in ("--owner", "--name", "--folder", "--registry", "--record", "--aim"):
+    for key in ("--folder", "--registry", "--record", "--aim"):
         if not want[key]:
+            raise StartError(USAGE)
+    for key in ("--owner", "--name"):
+        if want[key] is None:  # an empty owner or name reaches _checked, which refuses it with BAD_NAME
             raise StartError(USAGE)
     return {"owner": want["--owner"], "name": want["--name"], "folder": want["--folder"],
             "registry": want["--registry"], "record": want["--record"], "aim": want["--aim"],
@@ -309,7 +312,7 @@ def _checked(request) -> tuple:
     if request["private"] or request.get("plan"):
         raise StartError(PRIVATE)
     owner, name = request["owner"], request["name"]
-    if not _NAME.match(owner) or not _NAME.match(name):
+    if not _NAME.fullmatch(owner) or not _NAME.fullmatch(name):
         raise StartError(BAD_NAME)
     licence = request["licence"]
     if licence not in OPEN_LICENCES:
