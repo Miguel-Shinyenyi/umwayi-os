@@ -28,6 +28,16 @@ _ID_RE = re.compile(r"[1-9][0-9]*(?:\.[1-9][0-9]*)*")
 _TAIL_RE = re.compile(r"\[node ([1-9][0-9]*(?:\.[1-9][0-9]*)*)\]\s*$")
 
 
+def _module_mark(module) -> str:
+    """How a drawn row title marks its module: the first word of the module name and a colon.
+
+    The same rule the plan lane and the main goal guide use: kept here, not imported from another lane,
+    so this module stays pure and starts no helper. The plan lane takes a row only when its title starts
+    with this mark or the whole module name sits in its title or recommendation.
+    """
+    return "%s:" % str(module).split()[0]
+
+
 def _sort_key(node_id):
     return tuple(int(part) for part in node_id.split("."))
 
@@ -91,15 +101,19 @@ def draw(tree, module, order, queued_ids=(), limit=DEFAULT_LIMIT):
     Returns (rows, held). Rows holds at most `limit` dicts
     {"id", "title", "text", "node"} for vetted leaves of the module
     named by `module`, in the forecast order of `order`, skipping the
-    ids of `queued_ids`. Held maps every other vetted leaf in that
-    order whose depends are not all done to the reason word "depends".
+    ids of `queued_ids`. Every title starts with the module mark (the
+    first word of the module name and a colon), so the plan lane takes
+    it; a title that already starts with the mark is kept. Held maps
+    every other vetted leaf in that order whose depends are not all
+    done to the reason word "depends".
 
     A tree of another module draws no row: the whole tree is that
     module work, so a module mismatch draws nothing. The input tree
     never changes.
     """
-    if not isinstance(module, str):
+    if not isinstance(module, str) or not str(module).split():
         return [], {}
+    mark = _module_mark(module)
     try:
         by_id = _leaves_by_id(tree)
     except Exception:
@@ -127,9 +141,12 @@ def draw(tree, module, order, queued_ids=(), limit=DEFAULT_LIMIT):
             held[lid] = HELD_DEPENDS
             continue
         if len(rows) < size:
+            title = _one_line(node.get("title"), lid)
+            if not title.lower().startswith(mark.lower()):
+                title = _one_line("%s %s" % (mark, title), mark)
             rows.append({
                 "id": lid,
-                "title": _one_line(node.get("title"), lid),
+                "title": title,
                 "text": _one_line(node.get("aim"), node.get("title")),
                 "node": lid,
             })

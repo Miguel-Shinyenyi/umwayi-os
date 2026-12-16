@@ -38,6 +38,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-16 | 456 | The plan check refuses an acceptance check that only the task's own live run could answer, and the guide is told so | tests.goal.test_plan_unrunnable_check, 7 tests pass |
 | 2026-12-16 | 455 | Restartable build exits no longer end the plan lane early | python3 -m unittest tests.goal.test_loop_lanes_q0630 |
 | 2026-12-16 | 453 | keep reason word and seed in plan vote rows and print them in reports | python3 -m unittest tests.test_panel_approves and tests.test_shadow_report tests.test_panel_votes |
+| 2026-12-16 | see the pull request | Muse Code try 7 end to end follow-up: three faults the dry run on the real root found | python3 -m unittest tests.test_muse_try_07_module tests.test_muse_try_07_draw tests.test_muse_try_07_start tests.test_muse_try_07_connect |
 | 2026-12-15 | 462 | Muse Code try 7, step 10: one vote per node by two judges, with the judges rule and the vote record | python3 -m unittest tests.test_muse_try_07_vote |
 | 2026-12-15 | 462 | Muse Code try 7, step 19: the tree status view, leaf counts and the status line | python3 -m unittest tests.test_muse_try_07_view |
 | 2026-12-15 | 462 | Muse Code try 7, step 11: the deterministic vet of a leaf, with one line per leaf on the tree command | python3 -m unittest tests.test_muse_try_07_vet |

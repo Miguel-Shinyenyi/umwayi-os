@@ -138,7 +138,8 @@ class Step04CurrentModuleTests(Case):
         with self.assertRaises(maingoal.ModuleError) as cm:
             maingoal.current_module(bad)
         self.assertEqual(cm.exception.word, "unknown")
-        self.assertEqual(str(cm.exception), maingoal.MODULE_LINES["unknown"])
+        self.assertIn('## Till side', str(cm.exception))
+        self.assertNotIn("\n", str(cm.exception))
 
     def test_the_fixed_lines_are_single_lines_with_no_path(self):
         for word in ("none", "unknown"):
@@ -187,7 +188,64 @@ class Step04AskRefusalTests(Case):
         code = maingoal.main([str(self.root), "--ask", "g"], out=self.out.append,
                              run=guide({"there": True, "left": []}), today=WHEN)
         self.assertEqual(code, 2)
-        self.assertTrue(any(maingoal.MODULE_LINES["unknown"] in line for line in self.out), self.out)
+        self.assertTrue(any('## Till side' in line and "not a module of the main goal" in line for line in self.out), self.out)
+
+    def test_the_unknown_line_names_the_heading_and_the_none_line_is_unchanged(self):
+        self.assertEqual(maingoal.MODULE_LINES["none"], "refused: the main goal names no current module")
+        bad = SHOP_GOAL.replace("Shop front\n\n## Shop front", "Till side\n\n## Shop front")
+        with self.assertRaises(maingoal.ModuleError) as cm:
+            maingoal.current_module(bad)
+        line = str(cm.exception)
+        self.assertEqual(cm.exception.word, "unknown")
+        self.assertTrue(line.startswith("refused: the current module is not a module of the main goal. "), line)
+        self.assertIn('## Till side', line)
+        self.assertNotIn("\n", line)
+        self.assertLessEqual(len(line), 300)
+        self.assertEqual(maingoal.unknown_line("  Till   side\nnext"), maingoal.unknown_line("Till side next"))
+        self.assertNotIn("\n", maingoal.unknown_line("a\nb"))
+        self.assertIn('## Till side', maingoal.unknown_line("Till side"))
+        long_line = maingoal.unknown_line("x" * 200)
+        self.assertNotIn("\n", long_line)
+        self.assertLessEqual(len(long_line), len(maingoal.MODULE_LINES["unknown"]) + 60)
+
+    def test_the_unknown_dry_run_line_names_the_heading(self):
+        import tempfile
+        from tests.planted import make_planted_project
+        from umwayi import goalgrow
+        tmp = tempfile.TemporaryDirectory(prefix="umwayi-dry-")
+        try:
+            root = make_planted_project(Path(tmp.name) / "planted")
+            (root / "main-goal.md").write_text(
+                SHOP_GOAL.replace("Shop front\n\n## Shop front", "Till side\n\n## Shop front"), encoding="utf-8")
+            lines = goalgrow.dry_run(root)
+            self.assertEqual(len(lines), 1)
+            self.assertIn("unknown", lines[0])
+            self.assertIn('## Till side', lines[0])
+            self.assertNotIn("\n", lines[0])
+            (root / "main-goal.md").write_text(
+                SHOP_GOAL.replace("## Current module\n\nShop front\n", ""), encoding="utf-8")
+            lines = goalgrow.dry_run(root)
+            self.assertEqual(lines, ["tree grow: the main goal names no current module (none)."])
+        finally:
+            tmp.cleanup()
+
+    def test_tree_grow_dry_run_through_the_command_names_the_heading(self):
+        import io
+        import tempfile
+        from tests.planted import make_planted_project
+        from umwayi import cli
+        tmp = tempfile.TemporaryDirectory(prefix="umwayi-dry-")
+        try:
+            root = make_planted_project(Path(tmp.name) / "planted")
+            (root / "main-goal.md").write_text(
+                SHOP_GOAL.replace("Shop front\n\n## Shop front", "Till side\n\n## Shop front"), encoding="utf-8")
+            out = io.StringIO()
+            code = cli.main(["--root", str(root), "tree", "grow", "--dry-run"], out=out)
+            self.assertEqual(code, 0)
+            self.assertIn("unknown", out.getvalue())
+            self.assertIn('## Till side', out.getvalue())
+        finally:
+            tmp.cleanup()
 
 
 class Step04OutsideDropTests(Case):
@@ -214,6 +272,33 @@ class Step04OutsideDropTests(Case):
         maingoal.ask(self.root, "g", WHEN, run=run, out=self.out.append)
         self.assertEqual(self.titles(), ["Main goal: Show the list"])
         self.assertTrue(any("outside the current module" in line for line in self.out), self.out)
+
+    def test_one_ask_writes_one_entry_naming_the_dropped_rows(self):
+        self.write()
+        run = guide({"there": False, "left": [
+            {"title": "Store: count the till", "what": "Count the goods in the till."},
+            {"title": "Show the sale board", "what": "Add the board to the shop front."}]})
+        maingoal.ask(self.root, "g", WHEN, run=run, out=self.out.append)
+        self.assertEqual(self.titles(), ["Main goal: Show the sale board"])
+        text = (self.root / "LOGBOOK.md").read_text(encoding="utf-8")
+        self.assertEqual(text.count("- Source: umwayi main goal"), 1)
+        blocks = text.split("- Source: umwayi main goal")
+        self.assertEqual(len(blocks), 2)
+        self.assertIn("#1 Store: count the till", blocks[1])
+        self.assertIn("task rows added", blocks[1])
+        maingoal.ask(self.root, "g", WHEN, run=run, out=self.out.append)  # asked again: one more entry, same note
+        text = (self.root / "LOGBOOK.md").read_text(encoding="utf-8")
+        self.assertEqual(text.count("- Source: umwayi main goal"), 2)
+
+    def test_the_dropped_note_is_bounded_with_a_count(self):
+        self.assertEqual(maingoal._dropped_note([]), "none")
+        self.assertEqual(maingoal._dropped_note([(1, "Store: count the till")]), "#1 Store: count the till")
+        many = [(n, "Store row %d" % n) for n in range(1, 46)]
+        note = maingoal._dropped_note(many)
+        self.assertNotIn("\n", note)
+        self.assertTrue(note.endswith("(+5 more)"), note)
+        self.assertEqual(note.count("#"), 40)
+        self.assertLessEqual(len(note), 40 * 50)
 
 
 class Step04ModuleRootTests(Case):
