@@ -34,6 +34,15 @@ recent: a claim overlaps a claim in recent_claims, the lately merged goals.
 nocheck: the leaf has no check, or no check is a command that could run.
 A leaf with at least one runnable check passes; its other checks
 (sentences) stay as they are as the acceptance checks of the leaf.
+A check is runnable only when its first word is a program on PATH or a
+file of the project, the line splits with shlex, and it does not read
+as prose. It reads as prose when every later word is plain (letters
+and apostrophes only) and there are at least 2 later words. A line
+that equals or starts with the project test command or a project tools
+entry is a command anyway, as is a language runner with a second word
+outside a small stop list. A leaf with only prose checks is refused
+nocheck with the count; when a prose check starts with a program name
+the detail adds reads as a sentence.
 big: the claimed files are over a limit the caller gives, or the leaf own
   text is. A limit key that is absent is not checked.
 
@@ -45,8 +54,10 @@ that with own; this module knows no such folder itself.
 
 from __future__ import annotations
 
+import shlex
 import shutil
 
+from umwayi import anyproject
 from umwayi import goaltree
 
 WORDS = ("notleaf", "missing", "owner", "ask", "guarded", "twice",
@@ -67,6 +78,19 @@ LINES = {
     "big": "refused: the leaf is over its size limit.",
     "never": "refused: the leaf touches a never touch path.",
 }
+
+RUNNERS = frozenset((
+    "python3", "python", "node", "npm", "npx", "pnpm", "yarn", "go",
+    "cargo", "sh", "bash", "make", "pytest", "mvn", "gradle", "dotnet",
+    "ruby", "php", "swift", "deno", "bun",
+))
+
+STOP = frozenset((
+    "that", "the", "a", "an", "it", "sure", "all", "each", "every",
+    "this", "if", "whether", "to",
+))
+
+PROSE_PHRASE = "reads as a sentence"
 
 
 def fixed_line(word):
@@ -180,8 +204,146 @@ def _goal_hits(claims, goals):
     return hit
 
 
+def _is_plain_word(word):
+    """True when the word holds letters and inner apostrophes only."""
+    if not isinstance(word, str) or not word:
+        return False
+    if '"' in word or "`" in word:
+        return False
+    if word.startswith("'") or word.endswith("'"):
+        return False
+    letters = 0
+    for ch in word:
+        if ch == "'":
+            continue
+        if "a" <= ch <= "z" or "A" <= ch <= "Z":
+            letters += 1
+            continue
+        return False
+    return letters > 0
+
+
+def _reads_as_prose(words):
+    """True when the later words are plain words only, at least 2."""
+    if not isinstance(words, list) or len(words) < 3:
+        return False
+    for word in words[1:]:
+        if not _is_plain_word(word):
+            return False
+    return True
+
+
+def _is_runner_save(first, second):
+    """True when a runner has a second word outside the stop list."""
+    if first not in RUNNERS:
+        return False
+    if not isinstance(second, str) or not second:
+        return False
+    return second.lower() not in STOP
+
+
+def _norm_line(value):
+    """One space between words, no ends. Empty for a non string."""
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.split())
+
+
+def _starts_with_cmd(line, cmd):
+    """True when the line equals the command or starts with it and a space."""
+    if not line or not cmd:
+        return False
+    if line == cmd:
+        return True
+    if len(line) > len(cmd) and line.startswith(cmd):
+        return line[len(cmd)].isspace()
+    return False
+
+
+def _tools_list(tools):
+    """The command strings found in a tools value, in stable order."""
+    if tools is None:
+        return []
+    if isinstance(tools, str):
+        found = [tools] if tools.strip() else []
+        return [_norm_line(c) for c in found if _norm_line(c)]
+    if isinstance(tools, dict):
+        out = []
+        for key in sorted(k for k in tools if isinstance(k, str)):
+            norm = _norm_line(key)
+            if norm and norm not in out:
+                out.append(norm)
+        for key in sorted(tools, key=repr):
+            try:
+                value = tools[key]
+            except Exception:
+                continue
+            if isinstance(value, str):
+                norm = _norm_line(value)
+                if norm and norm not in out:
+                    out.append(norm)
+        return out
+    if isinstance(tools, (list, tuple, set, frozenset)):
+        out = []
+        for item in tools:
+            if isinstance(item, str):
+                norm = _norm_line(item)
+                if norm and norm not in out:
+                    out.append(norm)
+        return out
+    return []
+
+
+def _is_known_command(line, test_command, known_tools):
+    """True when the line equals or starts with the test command or a tool."""
+    norm = _norm_line(line)
+    if not norm:
+        return False
+    cmds = []
+    if isinstance(test_command, str):
+        norm_cmd = _norm_line(test_command)
+        if norm_cmd:
+            cmds.append(norm_cmd)
+    cmds.extend(known_tools or [])
+    for cmd in cmds:
+        if _starts_with_cmd(norm, cmd):
+            return True
+    return False
+
+
+def _check_fate(line, files, finder, test_command, known_tools):
+    """(runnable, prose_with_program) for one check line. Pure."""
+    words = line.split() if isinstance(line, str) else []
+    first = words[0] if words else None
+    if first is None:
+        return (False, False)
+    try:
+        found = finder(first) is not None
+    except Exception:
+        found = False
+    if not found and first not in files:
+        return (False, False)
+    try:
+        shlex.split(line)
+        parses = True
+    except Exception:
+        parses = False
+    prose = _reads_as_prose(words)
+    second = words[1] if len(words) > 1 else None
+    if prose:
+        if _is_known_command(line, test_command, known_tools):
+            return (parses, False)
+        if _is_runner_save(first, second):
+            return (parses, False)
+        return (False, True)
+    if not parses:
+        return (False, False)
+    return (True, False)
+
+
 def vet_leaf(tree, node_id, code_map, *, open_claims=(), recent_claims=(),
-             guards=None, limits=None, which=None, own=(), never=()):
+             guards=None, limits=None, which=None, own=(), never=(),
+             test_command=None, tools=None):
     """Every finding for one leaf, in table order. Empty when it passes."""
     leaves = goaltree.leaves(tree)
     node = goaltree.node(tree, node_id)
@@ -279,18 +441,37 @@ def vet_leaf(tree, node_id, code_map, *, open_claims=(), recent_claims=(),
         findings.append(("nocheck", ()))
     else:
         finder = shutil.which if which is None else which
+        if test_command is None:
+            try:
+                effective_test = anyproject.DEFAULT_TEST_COMMAND
+            except Exception:
+                effective_test = "python3 -m unittest"
+        else:
+            effective_test = test_command
+        try:
+            known_tools = _tools_list(tools)
+        except Exception:
+            known_tools = []
         runnable = 0
         sentences = 0
+        prose_program = 0
         for line in checks:
-            words = line.split() if isinstance(line, str) else []
-            first = words[0] if words else None
-            if first is not None and (finder(first) is not None
-                                      or first in files):
+            try:
+                is_run, is_prose = _check_fate(
+                    line, files, finder, effective_test, known_tools)
+            except Exception:
+                is_run, is_prose = (False, False)
+            if is_run:
                 runnable += 1
             else:
                 sentences += 1
+                if is_prose:
+                    prose_program += 1
         if runnable == 0:
-            findings.append(("nocheck", (sentences,)))
+            if prose_program:
+                findings.append(("nocheck", (sentences, PROSE_PHRASE)))
+            else:
+                findings.append(("nocheck", (sentences,)))
 
     wanted = limits if isinstance(limits, dict) else {}
     parts = []

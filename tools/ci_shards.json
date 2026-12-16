@@ -1356,6 +1356,10 @@
    "seconds": 19.5,
    "shard": 5
   },
+  "tests/test_muse_try_07_vetstrict.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/test_muse_try_07_view.py": {
    "seconds": 19.5,
    "shard": 6
