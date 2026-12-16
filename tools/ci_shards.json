@@ -604,6 +604,10 @@
    "seconds": 19.5,
    "shard": 4
   },
+  "tests/goal/test_plan_lane_held.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/goal/test_plan_layout.py": {
    "seconds": 19.5,
    "shard": 3
@@ -1331,6 +1335,10 @@
   "tests/test_muse_try_07_tree.py": {
    "seconds": 19.5,
    "shard": 3
+  },
+  "tests/test_muse_try_07_treeflag.py": {
+   "seconds": 19.5,
+   "shard": 2
   },
   "tests/test_muse_try_07_vet.py": {
    "seconds": 19.5,

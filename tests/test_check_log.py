@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.helpers import entry_text, write_sealed_logbook, hold_logbook_lock, without_logbook_lock
-from umwayi import logbook, rules
+from umwayi import goalrun, logbook, rules
 from umwayi.cli import main
 from umwayi.logbook import parse
 
@@ -381,6 +381,23 @@ class Q0682MatcherFieldsTests(CheckLogBase):
         self.assertEqual(rules.clean_matcher_value("TOKEN=abc"), "[secret]")
         self.assertEqual(rules.clean_matcher_value("id_rsa"), "[secret]")
         self.assertEqual(rules.clean_matcher_value("/work/tree"), "/work/tree")
+
+    def test_yes_rule_match_has_no_matcher_fields_line(self):
+        self.check(json.dumps({"type": "read"}))
+        self.assertNotIn("Matcher fields", self.added())
+
+    def test_no_rule_match_has_no_matcher_fields_line(self):
+        self.check(json.dumps({"type": "payment"}))
+        self.assertNotIn("Matcher fields", self.added())
+
+    def test_count_added_matches_no_rule_tool_line_with_matcher_fields(self):
+        self.check(json.dumps({"type": "tool_bash", "platform": "muse", "command": "git status",
+                               "cwd": "/work/tree", "path": "/work/tree/notes/plan.md"}))
+        added = self.added()
+        self.assertIn("Matcher fields", added)
+        matched = goalrun._COUNT_ADDED.match(added)
+        self.assertIsNotNone(matched)
+        self.assertEqual(matched.group("answer"), "Ask me first")
 
 
 if __name__ == "__main__":

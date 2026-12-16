@@ -51,6 +51,16 @@ TODAY = "2026-12-15"
 AT = "2026-12-14T10:00:00Z"
 
 
+def setUpModule():
+    # G-0303: a lane loop names its lane in the environment, and its builders inherit it. These tests name their own
+    # lane where they need one and assume none otherwise.
+    env = mock.patch.dict(os.environ)
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+    os.environ.pop("UMWAYI_LANE", None)
+
+
+
 def verdict_line(nonce, verdict, codes, line):
     return f"{panel.TAG} {nonce} " + json.dumps({"verdict": verdict, "codes": codes, "line": line})
 
@@ -2647,7 +2657,7 @@ class Q0554RepairOwnerWaitTests(loop_all.AllCase):
         self.assertEqual([g for g in gs.list_goals(self.root) if g not in (goal, waiting)], [])
         self.assertNotIn(waiting, goalloop._owner_waiting_goals(self.ctx()))
         self.assertIn("Loop: plan lane: 0 plans wait for the owner", self.text())
-        self.assertIn("nothing was planned.", self.text())
+        self.assertIn("nothing was planned, held by a waiting plan.", self.text())
 
     def test_queued_tasks_that_may_start_count_and_tasks_behind_the_owner_do_not(self):
         goal = self.g_ready(3)

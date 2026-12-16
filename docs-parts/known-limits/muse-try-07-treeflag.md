@@ -1,6 +1,6 @@
 section: Goal loop
 title: What the --tree flag of the talk command does not cover
-number: 484
+number: 485
 
 - The flag only routes. With `--tree` the command runs the goal tree talk about the owner idea; without it the plain talk about main-goal.md runs unchanged. The flag carries no other meaning and changes no default.
 - One extra word only. `--tree` is the only word allowed after `--panel A,B,C`; any other extra word, or `--tree` twice, is the usage error (exit 64) and starts nothing.
