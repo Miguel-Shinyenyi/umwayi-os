@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-16 | 470 | Open mode now starts every goal run with the full per-run cap | python3 -m unittest tests.test_open_mode_full_cap |
 | 2026-12-16 | 469 | Muse try 7 grow fixes: every proposal lands, twice chains, stage lines, proven choice, readable asks only | python3 -m unittest tests.test_muse_try_07_growfix |
 | 2026-12-16 | 469 | Decouple the build flow from this repository (muse try 7, items Any-1 to Any-6) | python3 -m unittest tests.test_muse_try_07_decouple tests.test_muse_try_07_anyproject tests.test_muse_try_07_start |
 | 2026-12-16 | 467 | Muse Code try 7, treeflag: the --tree flag starts the goal tree talk from the command line | python3 -m unittest tests.test_muse_try_07_treeflag |

@@ -2593,6 +2593,9 @@ class _Run:
         share = getattr(self, "_side_caps", {}).get(role)
         if share is not None and cap >= 1:
             cap = max(1, min(cap, share))  # side by side: this run's share of what the task has left
+        if share is not None and not budget.limited(u) and per_run >= 1 and cap < per_run:
+            cap = _say_open_pass(self, f"Goal {self.goal} task {self.task}", "side", share, None,
+                                 per_run)
         if cap < 1:
             if why == "goal":
                 self.stop_goal_for_budget()
@@ -5275,14 +5278,14 @@ class _PlanRun(_Run):
         ledger = budget.read_ledger(self.root)
         day_left = goalbudget.day_left_uu(ledger, u, agent, platform, self.env.when()) if u is not None else 0
         cap = goalbudget.cap(plan_left, plan_left, u.limits["per_run"] if u is not None else 0, day_left)
-        if cap < 1 and u is not None:
+        if u is not None and cap < u.limits["per_run"]:
             _cap, why = goalbudget.next_cap(plan_left, plan_left, u.limits["per_run"], day_left)
             if why == "goal":  # both slots hold the plan budget here; it is the plan budget that binds
                 why = "plan"
             cap, _why = open_pass_cap(self, u, cap, why, f"Goal {self.goal}", "plan", plan_left,
                                       int(self.g["plan_budget_uu"]), plan_left, int(self.g["plan_budget_uu"]),
                                       day_left, u.limits["per_run"])
-            if cap >= 1:
+            if not budget.limited(u) and cap >= 1:
                 return cap, goalbudget.run_ids(budget.read_ledger(self.root))
         if cap < 1:
             self.say(f"The plan budget left does not cover a second planning run, so {stands}.")
@@ -5643,13 +5646,24 @@ def _say_open_pass(run, subject, limit, have, of, per_run):
 def open_pass_cap(run, u, cap, why, subject, own, own_left, own_budget, goal_left, goal_budget, day_left,
                   per_run):
     """Muse try 6, step 19 (Q-0616): in open mode a spent counted budget starts the run with the per-run cap instead
-    of refusing it. Returns the capped (cap, why) unchanged when the mode is capped, when it allows the run, or when
-    even the per-run cap does not fit (per_run still caps every start). Else one logbook line under
-    `budget.OPEN_SOURCE` and one said line name the limit that would have stopped the run, the figure, and that open
-    mode let it pass, and the run goes on with (per_run, "ok"). `own` is the run's own budget word: task, fix or plan.
-    A logbook that cannot be written ends the run as an unwritten record does."""
-    if budget.limited(u) or cap >= 1 or per_run < 1:
+    of refusing it. G-0305-T-01: in open mode any counted budget that would cap the run below the per-run cap starts
+    the run with the per-run cap, not only a spent one. Returns the capped (cap, why) unchanged when the mode is
+    capped, when every budget allows the per-run cap, or when even the per-run cap does not fit (per_run still caps
+    every start). Else one logbook line under `budget.OPEN_SOURCE` and one said line name the limit that would have
+    capped the run, the figure, and that open mode let it pass, and the run goes on with (per_run, "ok"). `own` is
+    the run's own budget word: task, fix or plan. A logbook that cannot be written ends the run as an unwritten
+    record does."""
+    if budget.limited(u) or per_run < 1:
         return cap, why
+    if cap >= per_run:
+        return cap, why
+    if why == "ok":
+        # G-0305-T-01: a budget allows the run but below per_run. Name the budget that binds.
+        cands = [(own_left, own, own_budget), (goal_left, "goal", goal_budget), (day_left, "day", None)]
+        ints = [(v, n, b) for v, n, b in cands if isinstance(v, int) and not isinstance(v, bool)]
+        if ints:
+            v, n, b = min(ints, key=lambda t: t[0])
+            return _say_open_pass(run, subject, n, v, b, per_run), "ok"
     return _say_open_pass(run, subject, *_open_limit(why, own, own_left, own_budget, goal_left,
                                                      goal_budget, day_left), per_run), "ok"
 
