@@ -349,10 +349,6 @@ def write(root, record):
     if os.path.lexists(path) and os.path.islink(path):
         _refuse("shape")
     path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.chmod(path.parent, 0o700)
-    except OSError:
-        pass
     fsutil.atomic_write(path, data, 0o600)
 
 

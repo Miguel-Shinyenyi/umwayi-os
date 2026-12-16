@@ -226,11 +226,6 @@ def _load_state(base) -> dict:
 def _save_state(base, state) -> None:
     path = _state_path(base)
     path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        import os
-        os.chmod(path.parent, 0o700)
-    except OSError:
-        pass
     data = (json.dumps(state, indent=2, sort_keys=True) + "\n"
             ).encode("utf-8")
     fsutil.atomic_write(path, data, 0o600)

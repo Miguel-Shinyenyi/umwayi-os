@@ -1,4 +1,4 @@
-"""Muse try 7, integration C: thin project commands.
+"""Muse try 7, integration C: thin project start and lessons.
 
 `start` builds the argv of projectstart from the current root and runs
 it only after a recorded agree that carries an agreement id. The talk
@@ -6,8 +6,8 @@ record lives at the talk record file under the dot folder of the root.
 The aim is read from the main goal file of the root. A real run needs
 a terminal, prints what it will create, and waits for the person to
 type the repository name. A dry run calls nothing and writes nothing.
-`run_gh` is the real hosting service runner; it lives here, outside
-the core start module, so tests pass a fake instead.
+`run_gh` is the real hosting service runner; it reaches the gh runner
+of goalpr, the one module that may start it, so tests pass a fake instead.
 
 `lessons` prints the lesson rows of one project, and with filing it
 writes them into the queue of the current root through goallessons.
@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 from datetime import date
 from pathlib import Path
 
@@ -109,14 +108,17 @@ def aim_of(root) -> str:
 
 
 def run_gh(args):
-    """The real hosting service runner: gh with args, outside the core."""
+    """The real hosting service runner: gh with args, through goalpr."""
+    from umwayi import goalpr as _goalpr
     try:
-        done = subprocess.run(["gh"] + list(args), capture_output=True,
-                              text=True, timeout=120)
+        code, out = _goalpr._gh(["gh"] + list(args))
     except Exception as error:
         return (1, "gh could not start: %s" % type(error).__name__)
-    text = (done.stdout or "") + (done.stderr or "")
-    return (done.returncode, text)
+    if isinstance(out, (bytes, bytearray)):
+        text = bytes(out).decode("utf-8", "replace")
+    else:
+        text = str(out or "")
+    return (code, text)
 
 
 def start(root, name, owner, licence="MIT", dry_run=False, gh=None,
