@@ -22,6 +22,12 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-16 | 459 | Try 6 fix 4: tasks and pull requests that were not fully hands off | `tests/test_muse_try_06.py` (the 35 new tests of Q-0646, Q-0592, Q-0645, Q-0629, Q-0627 and Q-0628) |
+| 2026-12-16 | 458 | an ask the owner answered No is not asked again until its revisit date comes or the decision is reopened | python3 -B -m unittest tests.test_kept_no, 12 tests pass |
+| 2026-12-16 | 457 | Derive starred test list from scan in test_ci_map | python3 -m unittest tests.test_ci_map |
+| 2026-12-16 | 456 | The plan check refuses an acceptance check that only the task's own live run could answer, and the guide is told so | tests.goal.test_plan_unrunnable_check, 7 tests pass |
+| 2026-12-16 | 455 | Restartable build exits no longer end the plan lane early | python3 -m unittest tests.goal.test_loop_lanes_q0630 |
+| 2026-12-16 | 453 | keep reason word and seed in plan vote rows and print them in reports | python3 -m unittest tests.test_panel_approves and tests.test_shadow_report tests.test_panel_votes |
 | 2026-12-16 | see the pull request | 10.52 try 07 step 22 docs half: builder lessons from projects as fixed queue rows, at most five new rows per call with if-not-open dedupe | docs checks only |
 | 2026-12-16 | see the pull request | Muse Code try 7, step 0.2 docs half: planted project pull requests in their own name, this repository text byte for byte | python3 -m unittest tests.test_muse_try_07_anyproject |
 | 2026-12-16 | see the pull request | Muse Code try 7, step 20: one command starts a project from nothing, in five resumable parts after an agree | python3 -m unittest tests.test_muse_try_07_start |
@@ -31,6 +37,8 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-16 | see the pull request | Muse Code try 7, integration C: commands for starting a project and for its lessons | python3 -m unittest tests.test_muse_try_07_commands |
 | 2026-12-16 | see the pull request | Muse Code try 7, step 21: a project that starts from an event set of rules | python3 -m unittest tests.test_muse_try_07_brief |
 | 2026-12-16 | see the pull request | Muse Code try 7, step 18: what a merge, a refusal, or a conflict sends back to the tree | python3 -m unittest tests.test_muse_try_07_back |
+| 2026-12-15 | 455 | Restartable build exit keeps the plan lane scheduled | python3 -m unittest tests.goal.test_loop_lanes_q0630 |
+| 2026-12-15 | 452 | A failed Muse panel run that names the credits keeps the first such message, bounded and without the prompt, in the state folder | python3 -B -m unittest tests.test_muse_route (38 tests, all pass) |
 | 2026-12-15 | 451 | Try 6 fix 3: a refused plan passes the guide turn, a failing guide stops the plan lane, a builder refusal records the run | python3 -m unittest tests.test_muse_try_06.Q0654GuideTurnTests tests.test_muse_try_06.Q0654LoopTurnTests tests.test_muse_try_06.Q0656PlanGiveUpTests tests.test_muse_try_06.Q0655RefusedRunTests |
 | 2026-12-15 | 450 | A plan with a task whose context is over the size limit is sent back to the guide once in the same run, and the tests and the guide now say so. | python3 -m unittest tests.goal.test_plan_context_correct tests.goal.test_plan_context_limit tests.goal.test_goalrun |
 | 2026-12-15 | 449 | Try 6 fix 2: in open mode a cap below one run starts with the per-run cap, and a yes on a refused branch renames it aside and rebuilds | python3 -m unittest tests.test_muse_try_06.Q0641OpenDoomedCapTests tests.test_muse_try_06.Q0639RefusedOrphanTests |

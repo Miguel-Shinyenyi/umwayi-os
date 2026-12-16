@@ -1,6 +1,6 @@
 section: Builder lessons from projects (try 07, step 0.2)
 title: What any project pull requests do and do not cover
-number: 475
+number: 480
 
 Step 0.2 (2026-12-16): a planted project that is not this repository
 opens a pull request in its own name. The name and the header line

@@ -1,6 +1,6 @@
 section: Goal loop
 title: What the one command start of a project from nothing does not cover
-number: 469
+number: 474
 
 Step 20 (2026-12-16): projectstart runs five parts in order after an agree recorded in the talk, once per agreement id, and resumes a stopped start without creating a second repository.
 

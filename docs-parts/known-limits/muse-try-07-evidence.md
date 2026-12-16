@@ -1,6 +1,6 @@
 section: Goal loop
 title: What the failure evidence for the flawless ask does not cover
-number: 461
+number: 466
 
 Step 8 (2026-12-15): goalevidence gathers, per area of the code map, what went wrong since the last ask: refused records by refusal word, stopped or failed tasks, tasks that need the owner, and fix tries from the fix try events, plus conflicts and scan findings the caller passes in. The counts order most events first, then area name; the prompt lines hold fixed words and counts only, never a title or a task text path. One ask is keyed on the sha256 of the main goal text, the tree and the gathered counts, with a bound on asks per day.
 

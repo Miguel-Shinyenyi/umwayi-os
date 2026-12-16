@@ -217,6 +217,39 @@ def _published(ctx):
     return out
 
 
+def note_closed_without_merge(ctx, say, repo, mine, open_now):
+    """Q-0646: the tasks of `mine` whose pull request is not open and GitHub says CLOSED (not merged) leave
+    `in review`: a `pr_closed` event with the number only is recorded and the task needs the owner (reason
+    `pr_closed`, under the fix try mark, which is the table's way from `in review` to `needs owner`). Says one
+    line per task. Returns the entries still without a recorded close: the ones of another branch, the ones
+    GitHub does not say CLOSED for, and the ones that could not be recorded. Reads GitHub through
+    `goalpr.pr_state`, the same read family the main merge step uses."""
+    left = []
+    for goal, task, number, branch in mine:
+        if branch != gp.branch_name(goal, task):
+            left.append((goal, task, number, branch))
+            continue
+        if goalpr.pr_state(repo, number) != "CLOSED":
+            left.append((goal, task, number, branch))
+            continue
+        try:
+            with gs.lock(ctx.root):
+                view = gs.view(ctx.root)
+                tv = view.get(goal).tasks.get(task) if view.get(goal) is not None else None
+                if tv is None or tv.state != "in review" or tv.branch != branch:
+                    continue  # recorded, merged or stopped while GitHub was asked: nothing to do, and no stale line
+                goallog.Writer(gs.events_path(ctx.root, goal, task), lambda: ctx.now).open().append(
+                    goallog.PR_CLOSED_KIND, {"pr": number})
+                gs.change_state(ctx.root, goal, task, "needs owner", "pr_closed", when=ctx.when, now=ctx.now,
+                                fix_try=True)
+        except (UmwayiError, OSError, ValueError):
+            left.append((goal, task, number, branch))
+            continue
+        say(f"Loop: pull request #{number} was closed without being merged. Goal {goal} task {task} needs you "
+            "(reason pr_closed).")
+    return left
+
+
 def _events(ctx, goal, task):
     """The events of the task, or None when the event log cannot be read."""
     path = gs.events_path(ctx.root, goal, task)

@@ -1,6 +1,6 @@
 section: Goal loop
 title: What tree grow, draw and sync with named helpers do not cover
-number: 473
+number: 478
 
 Integration B (2026-12-16): tree grow runs the real goalgrow pass with a named guide and two named judges; tree draw queues vetted leaves with the node tail and marks them queued; tree sync sends recorded goals and tasks back through goalback and saves the tree.
 

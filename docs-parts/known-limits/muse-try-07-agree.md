@@ -1,6 +1,6 @@
 section: Goal loop
 title: What the dated agree part added to the main goal file does not cover
-number: 466
+number: 471
 
 Step 15 (2026-12-15): on agree one dated part is added at the end of main-goal.md through goalagree, and one logbook line goes out with the hash before and after.
 

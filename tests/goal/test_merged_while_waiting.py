@@ -81,7 +81,8 @@ class MergedWhileWaitingTests(cs.CmdCase):
 
     def test_the_table_lets_only_a_task_that_needs_the_owner_take_this_way(self):
         self.assertTrue(gp.can_move("needs owner", "merged"))
-        for old in ("queued", "running", "failed", "stopped", "merged"):
+        self.assertTrue(gp.can_move("failed", "merged"))  # Q-0592: its own pull request was merged after it failed
+        for old in ("queued", "running", "stopped", "merged"):
             self.assertFalse(gp.can_move(old, "merged"), old)
         self.assertFalse(gs.fix_move_ok("needs owner", "merged"))
 

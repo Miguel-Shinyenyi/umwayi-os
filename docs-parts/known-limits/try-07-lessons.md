@@ -1,6 +1,6 @@
 section: Builder lessons from projects (try 07, step 22)
 title: Project waits and refusals return as fixed queue rows
-number: 472
+number: 477
 
 A project records waits for the owner, refused plans, refused pull
 requests, fix tries that hit their cap and hand merges. The step 22

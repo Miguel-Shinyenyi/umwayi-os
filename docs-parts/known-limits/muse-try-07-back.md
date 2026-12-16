@@ -1,6 +1,6 @@
 section: Goal loop
 title: What sending a merge, a refusal, or a conflict back does not cover
-number: 470
+number: 475
 
 Step 18 (2026-12-16): goalback sends one pull request event back to the tree: merged marks the leaf done and closes each parent whose children are all done up the tree; refused twice or conflict sends the leaf back for vetting with the reason and stops fix tries; refused once changes nothing.
 

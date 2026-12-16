@@ -1,6 +1,6 @@
 section: Goal loop
 title: What the project start and lessons commands do not cover
-number: 474
+number: 479
 
 Integration C (2026-12-16): `umwayi project start` runs projectstart with the recorded agree of this root, and `umwayi project lessons` prints and files the rows of goallessons.
 

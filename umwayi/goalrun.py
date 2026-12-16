@@ -801,6 +801,7 @@ REFUSAL_HINTS = {
     RULED: "a task listed a file in a folder that the owner's rules refuse every builder to write (the tools folder is one): leave that file out, or plan the work without it",
     "goal": "a task goal was not one sentence of the allowed length",
     "checks": "a check was not one sentence of the allowed length, or a task had none or too many",
+    gp.UNRUNNABLE: "a check could only be answered by the task's own live run, such as the task reaching review: write a check that a test can answer",
     "size": "a task size was outside 15 to 90 minutes",
     "total": "the tasks were too many minutes in all",
     "count": "the plan did not have 1 to 8 tasks",
@@ -998,6 +999,8 @@ def _planning_text(goal_text, nonce, more=""):
         "counts as a second sentence, so never put a quoted sentence that ends in a full stop inside a goal or a check. "
         f"A plan with a goal or a check longer than {gp.TEXT_MAX} characters, shorter than {gp.TEXT_MIN} characters, or "
         "with two sentences, is refused.\n"
+        "A check that only the task's own live run could answer, such as the task reaches review or the task is merged, "
+        "is refused: write a check that a test can answer.\n"
         "umwayi adds two files to every task by right: docs-parts/status-log/G-NNNN-T-NN.md and "
         "docs-parts/known-limits/G-NNNN-T-NN.md, with the goal and task numbers filled in. Do not list them in the "
         "files. Never name them in a check that says no other file changed or that only some files changed.\n"
@@ -1262,8 +1265,10 @@ def child_argv(name, cap_uu, workdir, model_effort=(), scope_file=None, run_id=N
 # W56: the added line of a `umwayi check` entry (rules.log_entry) that blocked a tool call: a rule or no rule gave No or
 # Ask me first to an action type `tool_...`. A kill switch entry ("The kill switch gave No") is not a block by a rule.
 # W55b: a blocked shell call also names the first word of its command (rules.command_word).
+# Fix 4b Q-0682: a no-rule entry ends with the Matcher fields line (rules.matcher_fields), which is not a group.
 _BLOCK_ADDED = re.compile(r"(?:Rule (?P<rule>[a-z0-9][a-z0-9_-]{0,99}) gave|No rule gave) (?P<answer>No|Ask me first); "
-                          r"action type: (?P<type>tool_[A-Za-z0-9_.:-]{1,40})(?:; command word: (?P<word>[a-z0-9_.+-]{1,24}))?")
+                          r"action type: (?P<type>tool_[A-Za-z0-9_.:-]{1,40})(?:; command word: (?P<word>[a-z0-9_.+-]{1,24}))?"
+                          r"(?:; Matcher fields: .*)?")
 BLOCK_SOURCE = "umwayi check"
 # W78 5(g): every No and Ask me first answer to a tool call or a permission request of a helper, counted and nothing else
 _COUNT_ADDED = re.compile(r"(?:Rule [a-z0-9][a-z0-9_-]{0,99} gave|No rule gave) (?P<answer>No|Ask me first); "

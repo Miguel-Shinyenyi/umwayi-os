@@ -512,6 +512,10 @@
    "seconds": 19.5,
    "shard": 3
   },
+  "tests/goal/test_loop_lanes_q0630.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/goal/test_loop_one_waiting.py": {
    "seconds": 19.5,
    "shard": 1
@@ -615,6 +619,10 @@
   "tests/goal/test_plan_refused_ask.py": {
    "seconds": 19.5,
    "shard": 2
+  },
+  "tests/goal/test_plan_unrunnable_check.py": {
+   "seconds": 19.5,
+   "shard": 1
   },
   "tests/goal/test_planning_prompt_limits.py": {
    "seconds": 19.5,
@@ -1108,6 +1116,10 @@
    "seconds": 16.0,
    "shard": 5
   },
+  "tests/test_kept_no.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/test_landlock_probe.py": {
    "seconds": 19.5,
    "shard": 3
@@ -1219,6 +1231,110 @@
   "tests/test_muse_try_06.py": {
    "seconds": 19.5,
    "shard": 6
+  },
+  "tests/test_muse_try_07.py": {
+   "seconds": 19.5,
+   "shard": 4
+  },
+  "tests/test_muse_try_07_agree.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
+  "tests/test_muse_try_07_anyproject.py": {
+   "seconds": 19.5,
+   "shard": 5
+  },
+  "tests/test_muse_try_07_back.py": {
+   "seconds": 19.5,
+   "shard": 4
+  },
+  "tests/test_muse_try_07_brief.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
+  "tests/test_muse_try_07_commands.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
+  "tests/test_muse_try_07_connect.py": {
+   "seconds": 19.5,
+   "shard": 5
+  },
+  "tests/test_muse_try_07_draw.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
+  "tests/test_muse_try_07_edit.py": {
+   "seconds": 19.5,
+   "shard": 4
+  },
+  "tests/test_muse_try_07_evidence.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
+  "tests/test_muse_try_07_gaps.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
+  "tests/test_muse_try_07_grow.py": {
+   "seconds": 19.5,
+   "shard": 5
+  },
+  "tests/test_muse_try_07_integrity.py": {
+   "seconds": 19.5,
+   "shard": 6
+  },
+  "tests/test_muse_try_07_lessons.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
+  "tests/test_muse_try_07_module.py": {
+   "seconds": 19.5,
+   "shard": 4
+  },
+  "tests/test_muse_try_07_order.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
+  "tests/test_muse_try_07_proven.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
+  "tests/test_muse_try_07_slice.py": {
+   "seconds": 19.5,
+   "shard": 5
+  },
+  "tests/test_muse_try_07_split.py": {
+   "seconds": 19.5,
+   "shard": 6
+  },
+  "tests/test_muse_try_07_start.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
+  "tests/test_muse_try_07_talk.py": {
+   "seconds": 19.5,
+   "shard": 4
+  },
+  "tests/test_muse_try_07_there.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
+  "tests/test_muse_try_07_tree.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
+  "tests/test_muse_try_07_vet.py": {
+   "seconds": 19.5,
+   "shard": 5
+  },
+  "tests/test_muse_try_07_view.py": {
+   "seconds": 19.5,
+   "shard": 6
+  },
+  "tests/test_muse_try_07_vote.py": {
+   "seconds": 19.5,
+   "shard": 1
   },
   "tests/test_one_pull_request_at_a_time.py": {
    "seconds": 19.5,

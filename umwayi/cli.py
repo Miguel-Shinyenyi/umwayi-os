@@ -1564,7 +1564,9 @@ def _cmd_queue(args, out) -> int:
     when = args.date or _today()
     if cmd == "add":
         row, added = taskqueue.add_row(root, args.kind, args.title, args.recommendation, when, args.if_not_open)
-        out.write(f"{'Added' if added else 'Already open, nothing added:'} {row.id} ({row.kind}): {row.title}\n")
+        said = "Added" if added else ("Already open, nothing added:" if row.status == "open"
+                                      else "The owner answered No, nothing added:")
+        out.write(f"{said} {row.id} ({row.kind}): {row.title}\n")
     elif cmd == "answer":
         if not _owner_terminal():
             if not _queue_answer_rule(root, args.id, when):

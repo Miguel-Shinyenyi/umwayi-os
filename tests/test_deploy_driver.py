@@ -188,9 +188,34 @@ class SliceTests(Case):
         r = self.driver().run()
         self.assertEqual((r.exit, r.reason, len(self.spawned)), (3, "loop_asked", 1))
 
+    def logged_lines(self, modes):
+        """How many `[toy] ...` lines every spawned loop child has logged once `modes` children started. A
+        `restart` child logs three lines (its start, the fast forward line and the restart line); any other mode
+        logs one. The driver's reader thread appends each line to the tail before it reaches the log, so when the
+        log holds them the restart check sees them too."""
+        return sum(3 if mode == "restart" else 1 for mode in modes[:len(self.spawned)])
+
+    def draining_sleep(self, modes):
+        """Q-0628: `Case.sleep` with the same fake clock, but each call also waits (bounded, real time) until
+        every line of every spawned loop child reached the log. The restart check reads the reader thread's
+        tail, so without the wait a slow machine misses a restart by timing. The fake clock still moves by
+        exactly the asked seconds per call and nothing else reads the wait."""
+        real = self.sleep
+
+        def sleep(seconds):
+            real(seconds)
+            end = time.monotonic() + 30
+            while sum(1 for line in self.out if line.startswith("[toy]")) < self.logged_lines(modes):
+                if time.monotonic() >= end:
+                    break
+                time.sleep(0.005)
+        return sleep
+
     def test_the_restart_cap_is_a_rate_over_an_hour_and_not_a_count_for_the_slice(self):
         # scan 16 (Q-0382): restarts spread over the day never used up the slice's count; a burst still is bounded
-        self.modes(*["restart"] * 5, "exit 0")
+        modes = ["restart"] * 5 + ["exit 0"]
+        self.modes(*modes)
+        self.sleep = self.draining_sleep(modes)  # the driver's clock stays fake; only this test waits out the readers
         with mock.patch.object(driver, "MAX_RESTARTS", 2), mock.patch.object(driver, "RESTART_WINDOW_S", 0):
             r = self.driver().run()  # with no window nothing is recent, so every restart is taken
         self.assertEqual((r.exit, r.reason, r.restarts, len(self.spawned)), (0, "loop_ended", 5, 6), self.out)

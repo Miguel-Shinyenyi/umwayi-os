@@ -1,6 +1,6 @@
 section: Goal loop
 title: What the terminal talk that turns an idea into a tree does not cover
-number: 464
+number: 469
 
 - The panel is one answer per round. The talk asks one panel member each round and reads only the tagged lines with that round nonce; an untagged line or a line with another nonce is not read, and a round with no readable answer still spends the round.
 - The owner text is data with a bound. Each owner line is cut to a fixed length and carried between nonce-tagged data markers; a line the terminal cannot read counts as stop, and an empty line counts as stop too.

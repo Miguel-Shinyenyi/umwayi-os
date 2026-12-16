@@ -1,6 +1,6 @@
 section: Goal loop
 title: What the proven system register does not check
-number: 463
+number: 468
 
 Step 7 (2026-12-15): goalproven keeps one row per area of the code map with the problem, the proven system, its mechanism, what the project does today, and the gap as a goal. The panel is asked only for areas whose area hash changed since the kept rows. Each gap becomes a goal dict with title, aim, area and checks for the step 6 path.
 

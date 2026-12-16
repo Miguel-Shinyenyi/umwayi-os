@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.helpers import entry_text, write_sealed_logbook, hold_logbook_lock, without_logbook_lock
-from umwayi import logbook
+from umwayi import logbook, rules
 from umwayi.cli import main
 from umwayi.logbook import parse
 
@@ -335,6 +335,52 @@ class NoLogTests(CheckLogBase):
     def test_the_default_is_to_log(self):
         self.check('{"type": "read"}')
         self.assertTrue(self.log.exists())
+
+
+class Q0682MatcherFieldsTests(CheckLogBase):
+    """Fix 4b Q-0682: a no-rule entry names the matcher fields the owner writes the rule row from."""
+
+    def added(self):
+        return self.entries()[-1].entry.added
+
+    def test_cwd_and_path_log_both_folders(self):
+        self.check(json.dumps({"type": "tool_bash", "platform": "muse", "command": "git status",
+                               "cwd": "/work/tree", "path": "/work/tree/notes/plan.md"}))
+        self.assertEqual(
+            self.added(),
+            "No rule gave Ask me first; action type: tool_bash; command word: git; "
+            "Matcher fields: platform muse; type tool_bash; folder /work/tree, /work/tree/notes; command word git")
+
+    def test_secret_marker_folder_is_masked_and_the_file_name_stays_out(self):
+        self.check(json.dumps({"type": "tool_write_file", "platform": "muse", "cwd": "/home/u/proj",
+                               "path": "/home/u/.aws/config"}))
+        self.assertIn("folder /home/u/proj, [secret]", self.added())
+        text = self.log.read_text(encoding="utf-8")
+        self.assertNotIn("config", text)
+        self.assertNotIn(".aws", text)
+
+    def test_no_cwd_logs_none(self):
+        self.check(json.dumps({"type": "tool_read", "platform": "muse"}))
+        self.assertIn("Matcher fields: platform muse; type tool_read; folder none; command word none", self.added())
+
+    def test_old_lines_are_unchanged(self):
+        self.check(json.dumps({"type": "tool_bash", "platform": "muse", "command": "git status", "cwd": "/work"}))
+        self.assertTrue(self.added().startswith(
+            "No rule gave Ask me first; action type: tool_bash; command word: git; Matcher fields: "))
+        last = self.entries()[-1].entry
+        self.assertEqual(last.not_done, "The action was not run. The action JSON was not stored in the logbook.")
+        self.assertEqual(logbook.verify(self.root).problems, [])
+
+    def test_matcher_values_are_one_line_bounded_and_unquoted(self):
+        self.assertEqual(rules.clean_matcher_value(None), "none")
+        self.assertEqual(rules.clean_matcher_value(""), "none")
+        self.assertEqual(rules.clean_matcher_value("   "), "none")
+        self.assertEqual(rules.clean_matcher_value("a\"b\nc'd"), "ab cd")
+        self.assertEqual(rules.clean_matcher_value("x" * 300), "x" * 200)
+        self.assertEqual(rules.clean_matcher_value("/home/u/.aws"), "[secret]")
+        self.assertEqual(rules.clean_matcher_value("TOKEN=abc"), "[secret]")
+        self.assertEqual(rules.clean_matcher_value("id_rsa"), "[secret]")
+        self.assertEqual(rules.clean_matcher_value("/work/tree"), "/work/tree")
 
 
 if __name__ == "__main__":

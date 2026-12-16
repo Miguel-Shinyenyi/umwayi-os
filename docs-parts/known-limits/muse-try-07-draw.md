@@ -1,6 +1,6 @@
 section: Goal loop
 title: What drawing the queue from the vetted leaves does not cover
-number: 468
+number: 473
 
 Step 17 (2026-12-16): goaldraw draws the next queue rows from the vetted leaves of the current module in forecast order, and reads the node area and checks a plan must keep.
 

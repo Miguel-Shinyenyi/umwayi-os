@@ -1,6 +1,6 @@
 section: Goal loop
 title: What the in place edit of a tree that exists does not cover
-number: 467
+number: 472
 
 Step 16 (2026-12-15): goaledit changes the named nodes of a tree that exists in place, and the talk with existing=True applies only the named proposals on agree.
 
