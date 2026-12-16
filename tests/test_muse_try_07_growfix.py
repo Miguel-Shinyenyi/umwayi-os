@@ -280,7 +280,9 @@ class Item1GroupingTests(unittest.TestCase):
                 found["line"].splitlines(),
                 ["proposed 15", "fixed claims 15", "placed 7",
                  "over capacity 8", "proven skipped 0", "vet passed 7",
-                 "vet refused 0", "voted 7", "kept 7"])
+                 "vet refused 0", "voted 7", "kept 7",
+                 "excerpts off for first: the agents file could not be read",
+                 "excerpts off for second: the agents file could not be read"])
             tree = goaltree.read(root)
             self.assertIsNone(goaltree.validate(tree))
         finally:
@@ -384,11 +386,11 @@ class Item3StageLinesTests(unittest.TestCase):
             self.assertEqual(
                 [first for first, _rest in words],
                 ["proposed", "fixed", "placed", "over", "proven", "vet",
-                 "vet", "voted", "kept"])
+                 "vet", "voted", "kept", "excerpts", "excerpts"])
             self.assertEqual(
                 [second for _first, second in words],
                 ["2", "claims", "2", "capacity", "skipped", "passed",
-                 "refused", "2", "2"])
+                 "refused", "2", "2", "off", "off"])
         finally:
             tmp.cleanup()
 
@@ -442,7 +444,9 @@ class Item5DayCountTests(unittest.TestCase):
             found = goalgrow.grow(root, fake, TODAY)
             self.assertEqual(found["stopped"], "empty")
             self.assertEqual(found["line"],
-                             "stopped: proven answered nothing 3 times in a row")
+                             "stopped: proven (guide) answered nothing 3 times in a row\n"
+                             "excerpts off for first: the agents file could not be read\n"
+                             "excerpts off for second: the agents file could not be read")
             self.assertEqual(found["asks"], 5)
             state = json.loads(
                 (root / ".umwayi" / "goal-grow.json").read_text(

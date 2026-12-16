@@ -508,9 +508,10 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None) -> d
     project (the UMWAYI_GUIDES list or the goal records, and the projects file's panel at this root).
 
     A pass runs only when (a) a tree exists, (b) it has no open leaf (every leaf done, or the tree has only its
-    root), (c) the grow day bound is not used, and (d) the guide and two judges can be taken from the project's panel:
-    three different names the project's rules allow, seated by the panel rules (`shadow.judges_for`). The current
-    module is read first: a refused module never starts. Otherwise one line says why and nothing runs.
+    root), (c) the grow day bounds are not used (readable asks and helper calls), and (d) the guide and two judges
+    can be taken from the project's panel: three different names the project's rules allow, seated by the panel rules
+    (`shadow.judges_for`). The current module is read first: a refused module never starts. Otherwise one line says
+    why and nothing runs. The helper call cap refuses with the fixed word `calls` and a line that states the numbers.
 
     Returns {"ran": whether a pass ran, "word": the fixed reason when none ran ("" when one ran),
     "line": the printed line, "found": the grow summary or None}."""
@@ -547,9 +548,14 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None) -> d
     try:
         state = goalgrow._load_state(base)
     except Exception:  # noqa: BLE001 closed: an unreadable grow state never blocks a pass
-        state = {"day": "", "asked_today": 0}
+        state = {"day": "", "asked_today": 0, "calls_today": 0}
     if state.get("day") == today and state.get("asked_today", 0) >= goalgrow.DEFAULT_MAX_PER_DAY:
         return _say("bound", "Main goal: the grow day bound is used.")
+    if state.get("day") == today and state.get("calls_today", 0) >= goalgrow.MAX_CALLS_PER_DAY:
+        made = state.get("calls_today", 0)
+        line = "Main goal: grow --auto asked %d of %d helper calls today." % (made, goalgrow.MAX_CALLS_PER_DAY)
+        out(line)
+        return {"ran": False, "word": "calls", "line": line, "found": None}
     guide_list = list(guides) if guides is not None else list(_project_guides(base))
     panel_names = list(panel) if panel is not None else list(_project_panel(base))
     guide = next((g for g in guide_list if isinstance(g, str) and g), None)
@@ -581,6 +587,15 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None) -> d
                 f"{summary or 'the tree grew.'}")
         out(line)
         return {"ran": True, "word": "", "line": line, "found": found}
+    if stopped == "calls":
+        try:
+            after = goalgrow._load_state(base)
+            made = after.get("calls_today", 0) if after.get("day") == today else 0
+        except Exception:  # noqa: BLE001 closed: an unreadable state still names the cap
+            made = goalgrow.MAX_CALLS_PER_DAY
+        line = "Main goal: grow --auto asked %d of %d helper calls today." % (made, goalgrow.MAX_CALLS_PER_DAY)
+        out(line)
+        return {"ran": True, "word": stopped, "line": line, "found": found}
     line = f"Main goal: the grow pass stopped ({stopped})."
     out(line)
     return {"ran": True, "word": stopped, "line": line, "found": found}

@@ -1292,6 +1292,14 @@
    "seconds": 19.5,
    "shard": 2
   },
+  "tests/test_muse_try_07_excerpt.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
+  "tests/test_muse_try_07_g299.py": {
+   "seconds": 19.5,
+   "shard": 4
+  },
   "tests/test_muse_try_07_gaps.py": {
    "seconds": 19.5,
    "shard": 3
@@ -1365,6 +1373,10 @@
    "shard": 1
   },
   "tests/test_muse_try_07_wire.py": {
+   "seconds": 19.5,
+   "shard": 6
+  },
+  "tests/test_no_root_reports.py": {
    "seconds": 19.5,
    "shard": 6
   },

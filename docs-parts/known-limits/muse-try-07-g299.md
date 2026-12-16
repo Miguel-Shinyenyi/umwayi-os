@@ -1,0 +1,5 @@
+section: Grow pass fixes
+title: What the G-0299 fixes still leave open
+number: 490
+
+The G-0299 pass (2026-12-16) fails closed on excerpts, caps helper calls per day, logs stale requeues and dead helpers, and keeps reports out of the root. Excerpts go only to a public root plus a known non-Muse agent; an unreadable agents file, an unknown name, a missing or unreadable units file, a public mark that is not exactly true, or a known Muse agent all read as off with a fixed pass line per agent. A grow pass makes at most 32 asks, and a day makes at most 60 helper calls in all passes together; unreadable replies count toward the call cap but not toward the readable ask bound of 6, the day resets both, and grow minus auto refuses with calls when the cap is reached. A stale requeue writes one logbook entry with the goal, the task and root_current; any other wait reason stays waiting. A helper that answers nothing 3 times in a row stops the pass with the agent, the guide or judge role and the count on the pass line and in one logbook entry. Reports named MUSE-REPORT star md are refused at the root by a guard test.
