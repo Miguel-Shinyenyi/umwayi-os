@@ -3,7 +3,8 @@
 Messages are built here from fixed sentences, ids and counts. Nothing of a helper's output, no path, no code and no secret
 can be part of one: `events` takes two `rootstate.RootState` values and returns words and numbers only. The topic is read
 from the environment variable NTFY_TOPIC at the moment of sending (a Modal Secret sets it) and is never printed, logged
-or kept. A message that cannot be sent is counted and never raises: the work goes on.
+or kept. Each message sent, or not taken, over a usable topic prints one line with the UTC time, the title and the text.
+A message that cannot be sent is counted and never raises: the work goes on.
 
 Sent at once: needs owner (an open decision row, a task that needs the owner, a plan to approve, a stopped or failed
 task), budget (50, 20, 10 percent of the day's cap left, and the stop at 5), done (a pull request opened, every task
@@ -19,6 +20,7 @@ import os
 import re
 import urllib.request
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 TOPIC_ENV = "NTFY_TOPIC"  # the name only; the value is the owner's secret
 SERVER_ENV = "NTFY_SERVER"
@@ -176,9 +178,28 @@ def _post(url: str, data: bytes, headers: dict) -> int:
         return r.status
 
 
-def send(message: Message, environ=None, post=_post) -> bool:
-    """Send one message. False when there is no usable topic, the text is not safe, or the server did not take it. The
-    topic is never part of what this returns, prints or raises."""
+def _print(line: str) -> None:
+    print(line, flush=True)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _log_line(word: str, title: str, text: str, topic: str, log, clock) -> None:
+    """One line about one send: the UTC time, `word` (sent or not sent), the title and the text. No error text is taken,
+    as it could name the URL, and the topic is masked. A log or clock that fails changes nothing for the caller."""
+    try:
+        when = clock().astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        log(f"{when} notify {word}: {title}: {text}".replace(topic, "***"))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def send(message: Message, environ=None, post=_post, log=_print, clock=_now) -> bool:
+    """Send one message. False when there is no usable topic, the text is not safe, or the server did not take it. A
+    safe message over a usable topic gives one line to `log`, sent or not sent. The topic is never part of what this
+    returns, prints or raises."""
     environ = os.environ if environ is None else environ
     topic, server = environ.get(TOPIC_ENV, ""), environ.get(SERVER_ENV, DEFAULT_SERVER)
     if not _TOPIC.fullmatch(topic) or not (_SERVER.fullmatch(server) or _TEST_SERVER.fullmatch(server)):
@@ -187,9 +208,11 @@ def send(message: Message, environ=None, post=_post) -> bool:
         return False
     priority, title = KINDS[message.kind]
     try:
-        return post(f"{server}/{topic}", message.text.encode("ascii"), {"Title": f"umwayi: {title}", "Priority": priority}) == 200
+        ok = post(f"{server}/{topic}", message.text.encode("ascii"), {"Title": f"umwayi: {title}", "Priority": priority}) == 200
     except Exception:  # noqa: BLE001  a failed send never stops the work, and its error could name the topic
-        return False
+        ok = False
+    _log_line("sent" if ok else "not sent", title, message.text, topic, log, clock)
+    return ok
 
 
 def load_sent(path) -> dict:
@@ -242,7 +265,7 @@ def credit_notes(project: str, day: str, provider: str, age_days, none_day) -> l
 
 
 def tell(project: str, day: str, old, new, cap_uu: int, state_path, environ=None, post=_post, show=None, extra=(),
-         open_mode: bool = False) -> tuple:
+         open_mode: bool = False, log=_print, clock=_now) -> tuple:
     """Send what is new and the day's digest when it has not gone yet. (sent, failed) counts. A message that failed is not
     remembered, so the next look sends it again. With no topic set and a `show`, each message is given to `show` as one
     line and is remembered as told: a slice on a laptop loses no message (seen 2026-12-12: 0 sent, 4 not sent)."""
@@ -265,7 +288,7 @@ def tell(project: str, day: str, old, new, cap_uu: int, state_path, environ=None
         todo.append(digest(project, day, new, cap_uu, open_mode=open_mode))
     ok = bad = 0
     for m in todo:
-        if send(m, environ, post):
+        if send(m, environ, post, log, clock):
             ok += 1
             if m.kind == "digest":
                 state["digest"] = day
