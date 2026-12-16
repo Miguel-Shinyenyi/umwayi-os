@@ -334,11 +334,14 @@ class StateTableTests(unittest.TestCase):
         gen.run_property(self, make, check, cases=1500, seeds=gen.SEEDS)
 
     def test_reasons_are_a_closed_list_per_state(self):
+        queued = {"approved", "answered", "resumed",
+                  "root_current"}  # root_current: the loop requeued a stale task once the root was current (Auto-7)
         failed = {"builder", "outcome", "scope", "tests", "rejected", "stalled", "looping", "budget", "timeout", "readonly",
                   "tester", "check", "empty"}  # empty: a build that made nothing (cause nothing_built)
         stopped = {"kill", "owner", "log", "signal", "unanswered", "supervisor"}
         needs = {"ask", "unclear", "busy", "dirty", "leftover", "stale", "config", "fix_cap",
                  "pr_closed"}  # fix_cap: G-0033 T-01; pr_closed: Q-0646, its pull request was closed without a merge
+        self.assertEqual(set(gp.REASONS["queued"]), queued)
         self.assertEqual(set(gp.REASONS["failed"]), failed)
         self.assertEqual(set(gp.REASONS["stopped"]), stopped)
         self.assertEqual(set(gp.REASONS["needs owner"]), needs)

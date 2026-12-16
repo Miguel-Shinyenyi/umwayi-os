@@ -31,7 +31,9 @@ twice: another leaf claims the same file, or a folder that holds it, or a
   or through a chain.
 open: a claim overlaps a claim in open_claims, the open goals.
 recent: a claim overlaps a claim in recent_claims, the lately merged goals.
-nocheck: the leaf has no check, or a check is not a command that could run.
+nocheck: the leaf has no check, or no check is a command that could run.
+A leaf with at least one runnable check passes; its other checks
+(sentences) stay as they are as the acceptance checks of the leaf.
 big: the claimed files are over a limit the caller gives, or the leaf own
   text is. A limit key that is absent is not checked.
 
@@ -277,14 +279,18 @@ def vet_leaf(tree, node_id, code_map, *, open_claims=(), recent_claims=(),
         findings.append(("nocheck", ()))
     else:
         finder = shutil.which if which is None else which
-        bad_checks = []
+        runnable = 0
+        sentences = 0
         for line in checks:
             words = line.split() if isinstance(line, str) else []
             first = words[0] if words else None
-            if first is None or (finder(first) is None and first not in files):
-                bad_checks.append(line)
-        if bad_checks:
-            findings.append(("nocheck", tuple(bad_checks)))
+            if first is not None and (finder(first) is not None
+                                      or first in files):
+                runnable += 1
+            else:
+                sentences += 1
+        if runnable == 0:
+            findings.append(("nocheck", (sentences,)))
 
     wanted = limits if isinstance(limits, dict) else {}
     parts = []

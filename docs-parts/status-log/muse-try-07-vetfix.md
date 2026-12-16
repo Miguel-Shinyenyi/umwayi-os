@@ -1,0 +1,6 @@
+date: 2026-12-16
+pr: 475
+what: Muse try 7 vet fix: a leaf passes with one runnable check, prompts ask for a command, refused leaves are named, owner files stay out, empty agents stop the pass
+tests: python3 -m unittest tests.test_muse_try_07_vet tests.test_muse_try_07_gaps tests.test_muse_try_07_proven tests.test_muse_try_07_grow tests.test_muse_try_07_growfix
+
+A leaf with at least one runnable check now passes the vet and keeps its sentence checks as acceptance checks; a leaf with no check or sentences only is still refused with nocheck, and the detail carries the sentence count. The gaps and proven prompts each say the checks hold at least one command that runs from the project root, naming the project own test command. The stage lines print up to 8 refused leaves as refused title (word). A leaf that claims only protected control files never reaches the tree and is filed as an owner open question. Three empty replies in a row from the same agent stop the pass with a fixed line, and the asked key is recorded only when at least one leaf was voted on. The four real shop goals parse from the fixture, fail as written and pass with a command; a planted pass with the fixture replies vets the proven leaves and names the four refused shop goals in its stage lines.

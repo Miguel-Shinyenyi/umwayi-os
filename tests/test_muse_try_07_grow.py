@@ -318,6 +318,112 @@ class StepGrowCommandTests(unittest.TestCase):
             tmp.cleanup()
 
 
+class StepGrowRefusedLineTests(unittest.TestCase):
+    def test_stage_lines_name_each_refused_leaf(self):
+        found = {"gaps": {"proposals": 1, "fixed": 1, "added": ["1.1"]},
+                 "proven": {"proposals": 0, "fixed": 0, "added": [],
+                            "skipped": 0},
+                 "vet": {"passed": [],
+                         "refused": {"1.1": ["nocheck"]},
+                         "titles": {"1.1": "Cart work with a very long title that runs past the sixty character bound"}},
+                 "vote": {"kept": [], "dropped": {}},
+                 "over_capacity": []}
+        lines = goalgrow._stage_lines(found)
+        self.assertIn("vet refused 1 (nocheck 1)", lines)
+        pos = lines.index("vet refused 1 (nocheck 1)")
+        self.assertEqual(lines[pos + 1],
+                         "refused: Cart work with a very long title that runs past the sixty ch (nocheck)")
+        self.assertTrue(all("\n" not in line and '"' not in line and "'" not in line
+                            for line in lines))
+
+    def test_a_pass_prints_one_refused_line_per_nocheck_leaf(self):
+        tmp, root = planted_root()
+        try:
+            fake = FakePanel(gaps_lines=[
+                "goal|Shop front|Front work|Do the front work.|src/|"
+                "A sentence with no command|clear yes|",
+            ], proven_area=None)
+            found = goalgrow.grow(root, fake, TODAY)
+            self.assertEqual(found["stopped"], "")
+            self.assertEqual(found["vet"]["passed"], [])
+            self.assertIn("1.1", found["vet"]["refused"])
+            refused_lines = [line for line in found["line"].splitlines()
+                             if line.startswith("refused: ")]
+            self.assertEqual(refused_lines, ["refused: Front work (nocheck)"])
+        finally:
+            tmp.cleanup()
+
+
+class StepGrowOwnerFileTests(unittest.TestCase):
+    def test_a_leaf_claiming_only_an_owner_file_never_reaches_the_tree(self):
+        from umwayi import goalpacket
+        from tests.planted import commit_all
+        self.assertIn("queue.md", goalpacket.PROTECTED)
+        tmp, root = planted_root()
+        try:
+            (root / "queue.md").write_text("# Queue\n", encoding="utf-8")
+            commit_all(root, "add the queue file")
+            fake = FakePanel(gaps_lines=[
+                "goal|Shop front|Queue work|Tend the queue.|queue.md|"
+                "true|clear yes|",
+                "goal|Shop front|Front work|Do the front work.|src/|"
+                "true|clear yes|",
+            ], proven_area=None)
+            found = goalgrow.grow(root, fake, TODAY)
+            self.assertEqual(found["stopped"], "")
+            self.assertIn("1.1", found["vet"]["refused"])
+            self.assertEqual(found["vet"]["refused"]["1.1"], ["owner"])
+            self.assertTrue(any(line.startswith("owner: Queue work claims queue.md")
+                                for line in found["open_questions"]))
+            tree = goaltree.read(root)
+            areas = [node.get("area") for node in tree["nodes"]]
+            self.assertNotIn(["queue.md"], areas)
+            self.assertIn("1.2", found["vetted"])
+        finally:
+            tmp.cleanup()
+
+
+class StepGrowEmptyTests(unittest.TestCase):
+    def test_three_empty_replies_in_a_row_stop_the_pass(self):
+        tmp, root = planted_root()
+        try:
+            found = goalgrow.grow(root, lambda role, prompt: "", TODAY)
+            self.assertEqual(found["stopped"], "empty")
+            self.assertEqual(found["line"],
+                             "stopped: proven answered nothing 3 times in a row")
+        finally:
+            tmp.cleanup()
+
+    def test_no_vote_means_the_asked_key_is_not_recorded(self):
+        import json
+        tmp, root = planted_root()
+        try:
+            fake = FakePanel(gaps_lines=[
+                "goal|Shop front|Front work|Do the front work.|src/|"
+                "A sentence with no command|clear yes|",
+            ], proven_area=None)
+            found = goalgrow.grow(root, fake, TODAY, max_per_day=32)
+            self.assertEqual(found["stopped"], "")
+            self.assertEqual(found["vote"]["kept"], [])
+            self.assertEqual(found["vote"]["dropped"], {})
+            state = json.loads((root / ".umwayi" / "goal-grow.json").read_text(
+                encoding="utf-8"))
+            self.assertEqual(state["asked_keys"], [])
+            calls = []
+            fake2 = FakePanel(gaps_lines=fake.gaps_lines, proven_area=None)
+            orig = fake2.__call__
+
+            def _count(role, prompt):
+                calls.append(role)
+                return orig(role, prompt)
+
+            again = goalgrow.grow(root, _count, TODAY, max_per_day=32)
+            self.assertNotEqual(again["stopped"], "same")
+            self.assertTrue(calls)
+        finally:
+            tmp.cleanup()
+
+
 class StepGrowSourceTests(unittest.TestCase):
     def test_the_source_holds_no_name_or_path_of_the_host_project(self):
         source = (REPO / "umwayi" / "goalgrow.py").read_text(

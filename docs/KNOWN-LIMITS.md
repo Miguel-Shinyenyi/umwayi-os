@@ -3517,6 +3517,13 @@ and this repository is only the first test case. Without the project
 file the flow cannot start, build, or publish anywhere else.
 - A later fix: the grow fixes, which ride another branch.
 
+### 489. What the loop now runs by itself in the goal creation flow
+
+- The plan lane syncs the tree and draws rows on its own. After the merges are observed, `treesync.run` runs once per pass and `treedraw.run` queues the missing rows up to the ready count. Each prints one fixed loop line; a problem prints one fixed waits line and the pass goes on. With no tree file neither step runs and nothing is printed.
+- A grow pass never starts by itself. `grow --auto` runs one only when a tree exists, no leaf is open, the grow day bound is not used, and the guide and two judges seat from the project's panel. Otherwise one line says which condition held and nothing runs. A refused current module never starts.
+- `stale` is the reason of the cause `main_behind_origin`, not a decision of its own. When the root holds origin/main again, the loop requeues the task with the new reason `root_current` and says one line; no answer is recorded. While the root stays behind, the task waits for the owner as before.
+- A panel-run answer or merge that is refused or fails leaves one logbook entry with the fixed word `refused`, the goal and the task, and no helper text. Person-run commands write no such entry. The merge step itself is unchanged: its refusal words stay in the driver's log for the owner to record.
+
 ## Goal loop fix publish (G-0090)
 
 ### 380. The loop tries to publish a fix tip once and does not fetch main first
@@ -4037,3 +4044,9 @@ repository's own text stays byte for byte.
 ### 487. What the fixed grow pass still does not cover
 
 The grow pass after the try 7 fixes (2026-12-16) still leaves work to later passes. The over capacity backlog in the grow state file keeps titles only, one line each and at most 300, so a later pass can read what did not fit but cannot rebuild the aim, claim and checks from the backlog alone. The proven stage asks the areas the gaps goals claim and up to 12 more by most evidence events then size, so an area with no recent evidence and a small tree waits for a later pass or the proven all flag. The twice chain orders leaves that claim the same file by id, which settles the vet but does not say which leaf the owner wants first. An ask that returns nothing readable never counts toward the day, so a panel that answers with blank lines keeps the day open while still spending the per pass bound.
+
+### 488. What the vet fix pass still does not cover
+
+The vet fix pass (2026-12-16) keeps product goals whose checks hold a runnable command, tells both prompts to ask for one, names refused leaves in the stage lines, keeps owner control files out of the tree, stops on repeated empty answers and lets a voteless pass run again. It still leaves work to the guide and to later passes. The vet never runs a check: a first word on PATH or a file of the map passes, and a command that fails from the project root still passes. A leaf with sentences only is refused, never repaired; the next pass needs the guide to follow the prompt and give a command. The owner filter covers the protected list only: main-goal.md and other owner-adjacent files still reach the vet when the map holds them. The empty stop counts per role, so agents that take turns answering empty never trip it. The stage lines name at most 8 refused leaves by title only, with the first table word. A pass with votes but no keeps still records its asked key; only a pass with no vote at all runs again the same day.
+
+The excerpt step (2026-12-16, Out-9) appends the first lines of the asked source files to the there, gaps, proven and judge vote prompts, so the helpers read code instead of file names only: at most 40 lines and 2,000 characters per file, 8 files per area, 12,000 characters per ask, test-linked files first. Binary, oversized, secret-marker, owner-list, control and state files are never excerpted, and each excerpt is wrapped in the same nonce-marked data block as the slice. The project key `excerpts` in umwayi.json turns it off (prompts then read byte for byte as before), and a Muse agent on a root the owner did not mark public gets the map only, with an `excerpts off for <agent>: the root is not public` line on the pass. Slices shrink by the excerpt bytes, so prompts stay under the 51,200 byte slice bound.

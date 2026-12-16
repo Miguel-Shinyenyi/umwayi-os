@@ -186,6 +186,39 @@ class Step07ParseTests(unittest.TestCase):
             tmp.cleanup()
 
 
+class Step07CommandTests(unittest.TestCase):
+    def test_the_prompt_names_a_runnable_check_and_the_project_command(self):
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            sliced, _left = codeslice.slice_text(code_map, ["src"])
+            prompt = goalproven.proven_prompt("src", sliced, "n0nce")
+            self.assertIn("at least one command that runs from the project root", prompt)
+            self.assertIn("python3 -m unittest", prompt)
+            self.assertIn("may also hold sentences", prompt)
+            self.assertIn("owner control records", prompt)
+        finally:
+            tmp.cleanup()
+
+    def test_a_project_file_with_its_own_test_command_shows_that_one(self):
+        import json
+        tmp, root = planted_root()
+        try:
+            (root / "umwayi.json").write_text(json.dumps({"test_command": "go test ./..."}),
+                                              encoding="utf-8")
+            from umwayi import anyproject
+            shown = anyproject.test_command(root)
+            self.assertEqual(shown, "go test ./...")
+            code_map = codemap.build(root)
+            sliced, _left = codeslice.slice_text(code_map, ["src"])
+            prompt = goalproven.proven_prompt("src", sliced, "n0nce",
+                                              test_command=shown)
+            self.assertIn("go test ./...", prompt)
+            self.assertIn("at least one command that runs from the project root", prompt)
+        finally:
+            tmp.cleanup()
+
+
 class Step07RegisterTests(unittest.TestCase):
     def test_every_map_area_gets_a_row_and_gaps_become_goals(self):
         tmp, root = planted_root()

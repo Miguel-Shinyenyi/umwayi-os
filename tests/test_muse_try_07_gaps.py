@@ -247,6 +247,30 @@ class Step06PlantedTests(unittest.TestCase):
             tmp.cleanup()
 
 
+class Step06CommandTests(unittest.TestCase):
+    def test_the_prompt_names_a_runnable_check_and_the_project_command(self):
+        prompt = goalgaps.gap_prompt(ROWS, MODULE, evidence(), small_map(), "n0nce")
+        self.assertIn("at least one command that runs from the project root", prompt)
+        self.assertIn("python3 -m unittest", prompt)
+        self.assertIn("may also hold sentences", prompt)
+
+    def test_a_project_file_with_its_own_test_command_shows_that_one(self):
+        import json
+        tmp, root = planted_root()
+        try:
+            (root / "umwayi.json").write_text(json.dumps({"test_command": "npm test"}),
+                                              encoding="utf-8")
+            from umwayi import anyproject
+            shown = anyproject.test_command(root)
+            self.assertEqual(shown, "npm test")
+            prompt = goalgaps.gap_prompt(ROWS, MODULE, evidence(), small_map(),
+                                         "n0nce", test_command=shown)
+            self.assertIn("npm test", prompt)
+            self.assertIn("at least one command that runs from the project root", prompt)
+        finally:
+            tmp.cleanup()
+
+
 class Step06RepoTests(unittest.TestCase):
     def test_this_repository_map_with_a_fake_panel(self):
         code_map = codemap.build(REPO)

@@ -80,6 +80,22 @@ class AskFirst(UmwayiError):
     """Ask me first: exit 3."""
 
 
+REFUSAL_WORD = "refused"  # Auto-8: the fixed word of the one logbook entry of an answer or merge command that the
+# panel ran (not a person) and that is refused or fails
+
+
+def _note_panel_refusal(ctx, source, goal, task):
+    """Auto-8: one logbook entry for an answer or merge command run by the panel (not a person) that is refused or
+    fails: the fixed refusal word, the goal, the task, and nothing else (no helper text). Best effort: a logbook that
+    cannot be written does not mask the refusal or failure itself."""
+    try:
+        _need_goal(goal)
+        _need_task(task)
+        logbook.append(ctx.root, logbook.Entry(ctx.when, source, f"{REFUSAL_WORD} {goal} {task}", "none", "nothing"))
+    except Exception:  # noqa: BLE001 the entry is visibility only
+        pass
+
+
 # ----------------------------------------------------------------------------------------------- the context
 
 
@@ -1057,7 +1073,19 @@ def _answer_locked(ctx, sleep=time.sleep):
 
 
 def answer(ctx, goal, task, word):
-    """The owner's answer to a task that needs them (W9.R9.6). It is not a Yes to the rules."""
+    """The owner's answer to a task that needs them (W9.R9.6). It is not a Yes to the rules.
+
+    Auto-8: when the panel ran it (not a person) and it is refused or fails, one logbook entry says so."""
+    try:
+        return _answer(ctx, goal, task, word)
+    except (UmwayiError, OSError):
+        if ctx.panel == "panel_answer" and not ctx.tty():
+            _note_panel_refusal(ctx, "umwayi goal answer", goal, task)
+        raise
+
+
+def _answer(ctx, goal, task, word):
+    """The answer itself; `answer` above only adds the panel refusal entry."""
     _need_goal(goal)
     _need_task(task)
     if word not in ("yes", "no"):
@@ -1148,7 +1176,19 @@ def _budget_lines(t):
 
 
 def merged(ctx, goal, task, commit=None):
-    """The owner's declaration that a task is merged (W9.R17.3): the commit must exist and be on the local main."""
+    """The owner's declaration that a task is merged (W9.R17.3): the commit must exist and be on the local main.
+
+    Auto-8: when the panel ran it (not a person) and it is refused or fails, one logbook entry says so."""
+    try:
+        return _merged(ctx, goal, task, commit)
+    except (UmwayiError, OSError):
+        if ctx.panel == "panel_merged" and not ctx.tty():
+            _note_panel_refusal(ctx, "umwayi goal merged", goal, task)
+        raise
+
+
+def _merged(ctx, goal, task, commit=None):
+    """The declaration itself; `merged` above only adds the panel refusal entry."""
     _need_goal(goal)
     _need_task(task)
     if commit is not None and not _SHA.fullmatch(commit):

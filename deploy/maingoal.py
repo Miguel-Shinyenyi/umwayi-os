@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import secrets
 import sys
@@ -398,9 +399,9 @@ def _main_grow(args, out=print, today=None, run=None) -> int:
     with the agents error when not), and a bad name set is refused with the fixed line (2, nothing asked and
     nothing written). The root is the current folder."""
     from umwayi.errors import ConfigError, UsageError
-    usage = ("usage: python3 -m deploy.maingoal grow --guide NAME --judges A,B [--max-asks N] "
-             "[--proven-all] [--dry-run]")
-    guide, judges_arg, max_asks, dry, proven_all = None, None, 32, False, False
+    usage = ("usage: python3 -m deploy.maingoal grow (--guide NAME --judges A,B [--max-asks N] "
+             "[--proven-all] [--dry-run] | --auto)")
+    guide, judges_arg, max_asks, dry, proven_all, auto = None, None, 32, False, False, False
     seen = set()
     i = 0
     while i < len(args):
@@ -419,17 +420,24 @@ def _main_grow(args, out=print, today=None, run=None) -> int:
                     out(usage)
                     return 64
             i += 2
-        elif flag in ("--dry-run", "--proven-all") and flag not in seen:
+        elif flag in ("--dry-run", "--proven-all", "--auto") and flag not in seen:
             seen.add(flag)
             if flag == "--dry-run":
                 dry = True
-            else:
+            elif flag == "--proven-all":
                 proven_all = True
+            else:
+                auto = True
             i += 1
         else:
             out(usage)
             return 64
     root = Path.cwd()
+    if auto:
+        if guide is not None or judges_arg is not None or max_asks != 32 or dry or proven_all or len(args) != 1:
+            out(usage)
+            return 64
+        return _main_auto(out=out, today=today, run=run)
     if dry:
         from umwayi import goalgrow
         for line in goalgrow.dry_run(root):
@@ -455,6 +463,143 @@ def _main_grow(args, out=print, today=None, run=None) -> int:
     if found.get("stopped") not in ("", "same"):
         return 2
     return 0
+
+
+def _project_panel(root) -> tuple:
+    """The panel names of the project file's project whose root is this root, or (). Never raises: without a readable
+    projects file, or no project at this root, there is no panel to take."""
+    try:
+        from deploy import projects
+        base = Path(root).resolve()
+        for p in projects.load():
+            if Path(p.root).resolve() == base:
+                return tuple(p.panel)
+    except Exception:  # noqa: BLE001 closed: no readable project means no panel
+        pass
+    return ()
+
+
+def _project_guides(root) -> tuple:
+    """The guide names to plan with: the UMWAYI_GUIDES list first (the driver sets it from the project's guides),
+    else the guide of the newest goal that names one. Never raises: without either there is no guide to take."""
+    try:
+        names = [n for n in (os.environ.get("UMWAYI_GUIDES") or "").split(",") if n]
+        if names:
+            return tuple(names)
+    except Exception:  # noqa: BLE001 closed: an unreadable environment names no guide
+        pass
+    try:
+        from umwayi import goalstate as gs
+        for name in reversed(gs.list_goals(root)):
+            guide = gs.read_goal(root, name).get("guide")
+            if isinstance(guide, str) and guide:
+                return (guide,)
+    except Exception:  # noqa: BLE001 closed: unreadable goal records name no guide
+        pass
+    return ()
+
+
+def grow_due(root, when=None, run=None, out=print, guides=None, panel=None) -> dict:
+    """Auto-6, step C: decide whether a grow pass runs now, and run it. Prints exactly one line.
+
+    `root` holds the main goal file; the root is the current folder for the command. `when` is the day
+    (UTC today when not given); `run(root, agent, prompt)` is the helper path, None meaning the same path the talk
+    uses. `guides` and `panel` name the project's guides and panel for a test; when not given they are read from the
+    project (the UMWAYI_GUIDES list or the goal records, and the projects file's panel at this root).
+
+    A pass runs only when (a) a tree exists, (b) it has no open leaf (every leaf done, or the tree has only its
+    root), (c) the grow day bound is not used, and (d) the guide and two judges can be taken from the project's panel:
+    three different names the project's rules allow, seated by the panel rules (`shadow.judges_for`). The current
+    module is read first: a refused module never starts. Otherwise one line says why and nothing runs.
+
+    Returns {"ran": whether a pass ran, "word": the fixed reason when none ran ("" when one ran),
+    "line": the printed line, "found": the grow summary or None}."""
+    import datetime
+    from umwayi import goalgrow, goaltree, treegrow
+    from umwayi.errors import ConfigError, UsageError
+    base = Path(root)
+    today = when or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+
+    def _say(word, text):
+        line = f"{text} Nothing was started."
+        out(line)
+        return {"ran": False, "word": word, "line": line, "found": None}
+
+    try:
+        current_module(read(base))  # refused here, before anything runs, so a bad module spends nothing
+    except MainGoalError as e:
+        line = f"No: {e}. Nothing was started."
+        out(line)
+        return {"ran": False, "word": "refused", "line": line, "found": None}
+    try:
+        tree = goaltree.read(base)
+    except Exception:  # noqa: BLE001 closed: a tree out of shape is no tree to grow
+        tree = None
+    if tree is None:
+        return _say("no_tree", "Main goal: no goal tree yet.")
+    try:
+        nodes = tree.get("nodes", [])
+        open_leaves = [] if len(nodes) <= 1 else [n for n in goaltree.leaves(tree) if n.get("state") != "done"]
+    except Exception:  # noqa: BLE001 closed: a tree that cannot be listed is no tree to grow
+        return _say("no_tree", "Main goal: the goal tree could not be read.")
+    if open_leaves:
+        return _say("open_leaves", "Main goal: the goal tree still has open leaves.")
+    try:
+        state = goalgrow._load_state(base)
+    except Exception:  # noqa: BLE001 closed: an unreadable grow state never blocks a pass
+        state = {"day": "", "asked_today": 0}
+    if state.get("day") == today and state.get("asked_today", 0) >= goalgrow.DEFAULT_MAX_PER_DAY:
+        return _say("bound", "Main goal: the grow day bound is used.")
+    guide_list = list(guides) if guides is not None else list(_project_guides(base))
+    panel_names = list(panel) if panel is not None else list(_project_panel(base))
+    guide = next((g for g in guide_list if isinstance(g, str) and g), None)
+    judges = None
+    if guide is not None and panel_names:
+        from deploy import shadow
+        seed = hashlib.sha256(f"{today}|grow".encode("utf-8")).hexdigest()[:32]
+        try:
+            judges = list(shadow.judges_for(guide, panel_names, seed, "grow", root=str(base)).judges)
+        except Exception:  # noqa: BLE001 closed: no seatable pair means no triple
+            judges = None
+    if guide is None or not judges or not treegrow.distinct(guide, judges):
+        return _say("no_triple", "Main goal: no guide and two judges can be taken from the project's panel.")
+    collected = []
+    try:
+        found = grow(base, guide, judges, today, run=run, out=collected.append)
+    except (UsageError, ConfigError) as e:
+        line = f"umwayi: error: {e}"
+        out(line)
+        return {"ran": True, "word": "error", "line": line, "found": None}
+    except ValueError as e:
+        line = f"{e}"
+        out(line)
+        return {"ran": True, "word": "refused", "line": line, "found": None}
+    summary = " ".join(str(found.get("line") or "").split())
+    stopped = found.get("stopped") or ""
+    if stopped in ("", "same"):
+        line = (f"Main goal: a grow pass ran (guide {guide}, judges {judges[0]},{judges[1]}): "
+                f"{summary or 'the tree grew.'}")
+        out(line)
+        return {"ran": True, "word": "", "line": line, "found": found}
+    line = f"Main goal: the grow pass stopped ({stopped})."
+    out(line)
+    return {"ran": True, "word": stopped, "line": line, "found": found}
+
+
+def _main_auto(out=print, today=None, run=None) -> int:
+    """The `grow --auto` command: `grow_due` decides and prints one line; the exit mirrors a named pass (2 when the
+    pass was refused or stopped, 64 on an unusable value, else 0, including when nothing was due). The root is the
+    current folder."""
+    import datetime
+    root = Path.cwd()
+    if today is None:
+        today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    result = grow_due(root, when=today, run=run, out=out)
+    if not result["ran"]:
+        return 2 if result["word"] == "refused" else 0
+    if result["found"] is None:
+        return 2 if result["word"] in ("refused", "error") else 0
+    return 0 if result["found"].get("stopped") in ("", "same") else 2
 
 
 @dataclass(frozen=True)

@@ -137,13 +137,73 @@ def _block(title: str, body: str, nonce: str) -> list:
             "end " + mark]
 
 
-def there_prompt(rows, code_map, nonce: str, brief=None, today=None) -> str:
+def _flat(text: str) -> str:
+    """The text casefolded with every other character a blank, single spaced."""
+    return " ".join("".join(c if c.isalnum() or c == "_" else " " for c in text.casefold()).split())
+
+
+def _word_hit(name: str, blob: str) -> bool:
+    """True when the area name stands in the blob as its own word."""
+    if not name or not blob:
+        return False
+    flat = _flat(name)
+    if not flat:
+        return False
+    return (" " + flat + " ") in (" " + _flat(blob) + " ")
+
+
+def excerpt_folders(rows, code_map) -> list:
+    """The areas the row texts name, or every area when none is named.
+
+    An area is named when its name stands in a row text as its own word
+    or when one of its file paths stands in a row text; the root area
+    never counts as named. The fallback is every area name in map
+    order: the excerpt step reads the largest areas first and stops at
+    its own cap. Pure.
+    """
+    names = []
+    paths_of = {}
+    areas = code_map.get("areas") if isinstance(code_map, dict) else None
+    if isinstance(areas, list):
+        for area in areas:
+            if not isinstance(area, dict):
+                continue
+            name = area.get("area")
+            if not isinstance(name, str) or not name or name in names:
+                continue
+            names.append(name)
+            found = area.get("files")
+            if isinstance(found, list):
+                paths_of[name] = [e.get("path") for e in found
+                                  if isinstance(e, dict) and isinstance(e.get("path"), str)]
+            else:
+                paths_of[name] = []
+    blob = "\n".join(r for r in (rows or ()) if isinstance(r, str)).casefold()
+    if blob:
+        named = []
+        for name in names:
+            if name == ".":
+                continue
+            if _word_hit(name.casefold(), blob):
+                named.append(name)
+                continue
+            if any(p.casefold() in blob for p in paths_of[name] if isinstance(p, str)):
+                named.append(name)
+        if named:
+            return named
+    return list(names)
+
+
+def there_prompt(rows, code_map, nonce: str, brief=None, today=None, excerpts="") -> str:
     """The whole question for the panel: the rows and the code map slice
     for the whole map as nonce-tagged data. The answer is one line per row:
-    `row N|yes or partly or no|proof path|proof test or command|one line`."""
+    `row N|yes or partly or no|proof path|proof test or command|one line`.
+    With excerpts the prompt also carries the file excerpts as
+    nonce-tagged data; without them the text is byte for byte today's."""
     listed = list(rows) if isinstance(rows, (list, tuple)) else []
+    exc = excerpts if isinstance(excerpts, str) else ""
     try:
-        sliced, _left = codeslice.slice_text(code_map, ["."], limit=SLICE_LIMIT)
+        sliced, _left = codeslice.slice_text(code_map, ["."], limit=codeslice.slice_limit_for(exc))
     except Exception:
         sliced = ""
     if not isinstance(sliced, str):
@@ -158,6 +218,8 @@ def there_prompt(rows, code_map, nonce: str, brief=None, today=None) -> str:
              "N is the row number starting at 1. The one line says in one sentence why the verdict holds."]
     lines += _block("The rows to judge", "\n".join("%d. %s" % (n + 1, r) for n, r in enumerate(listed)), mark)
     lines += _block("The code map slice for the whole map", sliced, mark)
+    if exc:
+        lines += _block("The file excerpts", exc, mark)
     if brief is not None and isinstance(brief, dict) and brief.get("end_date"):
         try:
             from umwayi import goalbrief as _gb

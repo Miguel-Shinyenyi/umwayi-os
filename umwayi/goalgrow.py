@@ -44,7 +44,9 @@ from datetime import date as _date
 from datetime import datetime as _datetime
 from pathlib import Path
 
+from umwayi import anyproject
 from umwayi import codemap
+from umwayi import codeslice
 from umwayi import fsutil
 from umwayi import goalevidence
 from umwayi import goalgaps
@@ -52,6 +54,7 @@ from umwayi import goalintegrity
 from umwayi import goalthere
 from umwayi import goaltree
 from umwayi import goalorder
+from umwayi import goalpacket
 from umwayi import goalproven
 from umwayi import goalsplit
 from umwayi import goalvet
@@ -78,8 +81,12 @@ _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _STOP_WORDS = ("same", "limit", "bound", "error", "none", "unknown")
 
 
-class _Stop(Exception):
-    """The pass stops early with one fixed word."""
+class _Stop(BaseException):
+    """The pass stops early with one fixed word.
+
+    A BaseException so no broad ask wrapper mistakes it for an empty
+    answer: register_rows and the vote caller both turn an Exception
+    into a kept empty row, and a stop must reach the pass instead."""
 
     def __init__(self, word):
         super().__init__(word)
@@ -471,13 +478,25 @@ def _stage_lines(found) -> list:
         vet_line += " (%s)" % ", ".join(bits)
     kept = vote.get("kept", ())
     dropped = vote.get("dropped", {})
+    titles = vet.get("titles", {}) if isinstance(vet.get("titles", {}), dict) else {}
+    detail_lines = []
+    for leaf_id in sorted(refused):
+        words = refused[leaf_id] if isinstance(refused[leaf_id], (list, tuple)) else ()
+        word = words[0] if words else ""
+        raw = titles.get(leaf_id, leaf_id)
+        clean = " ".join(str(raw).split()).replace('"', "").replace("'", "")[:60].strip()
+        if not clean:
+            clean = str(leaf_id)
+        detail_lines.append("refused: %s (%s)" % (clean, word))
+        if len(detail_lines) >= 8:
+            break
     return ["proposed %d" % proposed,
             "fixed claims %d" % fixed,
             "placed %d" % placed,
             "over capacity %d" % len(over),
             "proven skipped %d" % skipped,
             "vet passed %d" % len(passed),
-            vet_line,
+            vet_line] + detail_lines + [
             "voted %d" % (len(kept) + len(dropped)),
             "kept %d" % len(kept)]
 
@@ -529,11 +548,80 @@ def _summary_line(found: dict) -> str:
             "%d open question(s)." % (len(vetted), asked, len(opened)))
 
 
+def _excerpts_on(base) -> bool:
+    """True when the project key lets helpers carry source excerpts.
+
+    The key reads through the project file reader like the other
+    keys; it defaults to true, and any doubt reads as true, so roots
+    without the file keep today's helpers plus excerpts.
+    """
+    try:
+        return anyproject.excerpts(base)
+    except Exception:  # noqa: BLE001  any doubt reads as on
+        return True
+
+
+def _muse_agent(base, name) -> bool:
+    """True when the named agent of the root runs on the Muse platform.
+
+    Read through the agents reader; a missing file or name reads as
+    False, so only a root that really names a Muse agent is treated
+    as one.
+    """
+    try:
+        from umwayi import agents as _agents
+        found = _agents.load(Path(base))
+        return _agents.find(found, name).platform == "muse"
+    except Exception:  # noqa: BLE001  an unreadable file names no Muse agent
+        return False
+
+
+def _root_public(base, today) -> bool:
+    """True when the owner marked the root public.
+
+    The same mark the Muse route checks before a free-credit run:
+    exactly true on the units mark, anything else reading as not
+    public (a missing or broken file reads as not public too). Only
+    the units reader is used here, so this module never touches the
+    Muse route module itself. Any doubt reads as not public.
+    """
+    try:
+        from umwayi import units as _units
+        return _units.load(Path(base), today).public is True
+    except Exception:  # noqa: BLE001  any doubt reads as not public
+        return False
+
+
+def _excerpt_state(base, today, guide, judges):
+    """(allowed, notes) for the excerpt step of one pass.
+
+    allowed maps every named helper to True except a Muse agent asked
+    on a root the owner did not mark public, which reads False with
+    one line in notes: `excerpts off for <agent>: the root is not
+    public`. With the project key off every helper reads False and
+    notes stays empty, so the pass line says nothing and the prompts
+    read byte for byte what they read today.
+    """
+    names = sorted({n for n in (([guide] if isinstance(guide, str) else []) + list(judges or ()))
+                    if isinstance(n, str) and n})
+    if not _excerpts_on(base):
+        return {n: False for n in names}, []
+    public = _root_public(base, today)
+    allowed, notes = {}, []
+    for name in names:
+        if not public and _muse_agent(base, name):
+            allowed[name] = False
+            notes.append("excerpts off for %s: the root is not public" % name)
+        else:
+            allowed[name] = True
+    return allowed, notes
+
+
 def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
          max_per_day=DEFAULT_MAX_PER_DAY, judges=DEFAULT_JUDGES,
          kind=DEFAULT_KIND, limits=None,
          evidence_limit=EVIDENCE_LIMIT, max_proven=DEFAULT_MAX_PROVEN,
-         proven_all=False) -> dict:
+         proven_all=False, guide=None) -> dict:
     """Run one pass from the main goal to a vetted tree.
 
     root holds the main goal file; ask(role, prompt) is the panel;
@@ -543,7 +631,10 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
     judge names; kind picks the proven families; limits ride through
     to the split step; evidence_limit caps the evidence prompt lines;
     max_proven caps the proven areas past the gaps claims, and
-    proven_all asks every area with files instead.
+    proven_all asks every area with files instead. guide names the
+    guide agent so the excerpt step knows whose prompt each ask builds:
+    a Muse agent on a root the owner did not mark public gets the map
+    only, and the pass line says so.
 
     An ask that returns nothing readable counts toward max_asks but
     never toward the day, so a pass of failed asks leaves the day
@@ -561,6 +652,34 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
     if len(names) != 2 or any(not isinstance(n, str) or not n for n in names) \
             or names[0] == names[1]:
         raise ValueError("refused: two different judge names are needed.")
+    excerpt_ok, excerpt_notes = _excerpt_state(base, today, guide, names)
+
+    def _finish_line(line):
+        """The pass line with the excerpt notes after it."""
+        if excerpt_notes:
+            if line:
+                return line + "\n" + "\n".join(excerpt_notes)
+            return "\n".join(excerpt_notes)
+        return line
+
+    def _guide_excerpts(folders):
+        """The excerpt text for a guide ask, or "" when it is off."""
+        agent = guide if isinstance(guide, str) else ""
+        if not excerpt_ok.get(agent, True):
+            return ""
+        try:
+            return codeslice.excerpt_text(base, code_map, folders)
+        except Exception:  # noqa: BLE001  any doubt reads as no excerpts
+            return ""
+
+    def _judge_excerpts(name, wants):
+        """The excerpt text for one judge ask, or "" when it is off."""
+        if not excerpt_ok.get(name, True):
+            return ""
+        try:
+            return codeslice.excerpt_text(base, code_map, wants)
+        except Exception:  # noqa: BLE001  any doubt reads as no excerpts
+            return ""
     if not isinstance(max_asks, int) or isinstance(max_asks, bool) \
             or max_asks < 1:
         raise ValueError("refused: the bound on asks is not usable.")
@@ -611,7 +730,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
         try:
             if _gb.is_past(brief_end, today):
                 found["stopped"] = "past"
-                found["line"] = "The brief ended %s: no ask runs past the end date." % brief_end
+                found["line"] = _finish_line("The brief ended %s: no ask runs past the end date." % brief_end)
                 found["asks"] = 0
                 return found
         except Exception:
@@ -628,12 +747,12 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                                       asked_today, max_per_day)
     if not ok:
         found["stopped"] = why
-        found["line"] = ("The same main goal, tree and evidence was "
-                         "asked before." if why == "same" else
-                         "The day is at its bound on asks.")
+        found["line"] = _finish_line("The same main goal, tree and evidence was "
+                                     "asked before." if why == "same" else
+                                     "The day is at its bound on asks.")
         return found
 
-    calls = {"n": 0, "day": 0}
+    calls = {"n": 0, "day": 0, "empty_role": "", "empty_run": 0}
 
     def _day_ask():
         """One ask toward the day: only a readable reply counts."""
@@ -648,9 +767,22 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
         except _Stop:
             raise
         except Exception:
+            if role == "judge":
+                return ""
             raise _Stop("error")
         if isinstance(reply, str) and reply.strip():
             _day_ask()
+            calls["empty_role"] = ""
+            calls["empty_run"] = 0
+        else:
+            if role == calls["empty_role"]:
+                calls["empty_run"] += 1
+            else:
+                calls["empty_role"] = role
+                calls["empty_run"] = 1
+            if calls["empty_run"] >= 3:
+                raise _Stop("empty:" + str(role))
+            reply = ""
         return reply if isinstance(reply, str) else ""
 
     def _judge(name, prompt):
@@ -671,17 +803,19 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                 pass
         rows = goalthere.end_lines(text)
         nonce = secrets.token_hex(8)
+        folders = goalthere.excerpt_folders(rows, code_map)
         reply = _panel("there", goalthere.there_prompt(rows, code_map,
-                                                       nonce, brief, today))
+                                                       nonce, brief, today,
+                                                       excerpts=_guide_excerpts(folders)))
         there = goalthere.parse_there(reply, nonce, rows, code_map)
         found["there"] = {"rows": len(rows), "met": len(there["met"]),
                           "not_met": len(there.get("not_met", [])),
                           "downgraded": there["downgraded"]}
         if not there.get("not_met"):
             found["asks"] = calls["n"]
-            found["line"] = ("All %d row(s) under 'Where this ends' are "
-                             "met with proof: no node is added."
-                             % len(rows))
+            found["line"] = _finish_line("All %d row(s) under 'Where this ends' are "
+                                         "met with proof: no node is added."
+                                         % len(rows))
             _remember(state, key, today, asked_today + calls["day"], None)
             _save_state(base, state)
             return found
@@ -701,8 +835,14 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                             and isinstance(found_file.get("path"), str):
                         files[found_file["path"]] = found_file
         nonce = secrets.token_hex(8)
+        try:
+            test_cmd = anyproject.test_command(base)
+        except Exception:
+            test_cmd = None
         reply = _panel("gaps", goalgaps.gap_prompt(there["not_met"], module,
-                                                   elines, code_map, nonce, brief, today))
+                                                   elines, code_map, nonce, brief, today,
+                                                   test_command=test_cmd,
+                                                   excerpts=_guide_excerpts(["."])))
         goals, opened, dropped = goalgaps.parse_gaps(reply, nonce, module,
                                                       code_map)
         fixed_gaps, lost_gaps = _fixed_goals(goals, files, nameset)
@@ -724,7 +864,8 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                                 proven_all)
         prows, gap_goals, _asked = goalproven.register_rows(
             code_map, lambda prompt: _panel("proven", prompt), kind, kept,
-            only=chosen)
+            only=chosen, test_command=test_cmd,
+            excerpts=lambda area: _guide_excerpts([area]))
         fams = goalproven.goal_families(prows)
         fixed_proven, lost_proven = _fixed_goals(gap_goals, files, nameset)
         tree, added_more, over_proven, note_more = goalgaps.place_grouped(
@@ -765,8 +906,29 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                 % (module, title, (" (%s)" % word) if word else ""))
 
         tree = _chain_twice(tree, code_map, brief_never)
+        owner_only = {}
+        for leaf in list(goaltree.leaves(tree)):
+            if leaf.get("state") not in ("draft", "back"):
+                continue
+            claims = [c for c in (leaf.get("area") or [])
+                      if isinstance(c, str) and c]
+            if not claims:
+                continue
+            try:
+                prot = [goalpacket.is_protected(c) for c in claims]
+            except Exception:
+                prot = []
+            if prot and all(prot):
+                title = leaf.get("title")
+                if not isinstance(title, str) or not title:
+                    title = leaf["id"]
+                owner_only[leaf["id"]] = title
+                found["open_questions"].append(
+                    "owner: %s claims %s which only the owner "
+                    "changes." % (title, claims[0]))
+                tree = _drop(tree, leaf["id"])
         findings = goalvet.vet_tree(tree, code_map, never=brief_never)
-        passed, refused = [], {}
+        passed, refused, titles = [], {}, dict(owner_only)
         for leaf_id in sorted(findings):
             bad = goalvet.refusals(findings[leaf_id])
             if not bad:
@@ -775,19 +937,23 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             refused[leaf_id] = [word for word, _detail in bad]
             node = goaltree.node(tree, leaf_id)
             if node is not None and node.get("parent") is not None:
+                title = node.get("title")
+                if not isinstance(title, str) or not title:
+                    title = leaf_id
+                titles[leaf_id] = title
                 for word, detail in bad:
                     if word != "owner":
                         continue
-                    title = node.get("title")
-                    if not isinstance(title, str) or not title:
-                        title = leaf_id
                     for path in detail or ():
                         if isinstance(path, str) and path:
                             found["open_questions"].append(
                                 "owner: %s claims %s which only the owner "
                                 "changes." % (title, path))
                 tree = _drop(tree, leaf_id)
-        found["vet"] = {"passed": passed, "refused": refused}
+        for leaf_id in sorted(owner_only):
+            refused[leaf_id] = ["owner"]
+        found["vet"] = {"passed": passed, "refused": refused,
+                        "titles": titles}
         passed_set = set(passed)
 
         vote_rows = []
@@ -804,7 +970,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                 raise _Stop("bound")
             made, result = goalvote.vote_node(
                 tree, leaf_id, code_map, names, _judge,
-                vote_rows.append, seen=seen)
+                vote_rows.append, seen=seen, excerpts=_judge_excerpts)
             tree = made
             rules[result["rule"]] = rules.get(result["rule"], 0) + 1
             if result["kept"]:
@@ -846,14 +1012,22 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
         found["vetted"] = vetted
 
         goaltree.write(base, tree)
-        _remember(state, goalevidence.ask_key(text, tree, gathered),
-                  today, asked_today + calls["day"],
-                  {prow["area"]: prow for prow in prows
-                   if isinstance(prow, dict) and "area" in prow
-                   and prow.get("reason") != "skipped"})
+        voted = len(found["vote"].get("kept", ())) + len(found["vote"].get("dropped", {}))
+        if voted > 0:
+            _remember(state, goalevidence.ask_key(text, tree, gathered),
+                      today, asked_today + calls["day"],
+                      {prow["area"]: prow for prow in prows
+                       if isinstance(prow, dict) and "area" in prow
+                       and prow.get("reason") != "skipped"})
+        else:
+            state["day"] = today
+            state["asked_today"] = asked_today + calls["day"]
+            state["proven"] = {prow["area"]: prow for prow in prows
+                               if isinstance(prow, dict) and "area" in prow
+                               and prow.get("reason") != "skipped"}
         _save_state(base, state)
         found["asks"] = calls["n"]
-        found["line"] = "\n".join(_stage_lines(found))
+        found["line"] = _finish_line("\n".join(_stage_lines(found)))
         return found
     except _Stop as stopped:
         found["asks"] = calls["n"]
@@ -868,8 +1042,15 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             _save_state(base, state)
         except Exception:
             pass
+        if stopped.word.startswith("empty:"):
+            agent = stopped.word.split(":", 1)[1] or "judge"
+            agent = " ".join(str(agent).split())[:60] or "judge"
+            found["stopped"] = "empty"
+            found["line"] = _finish_line("stopped: %s answered nothing 3 times "
+                                         "in a row" % agent)
+            return found
         found["stopped"] = stopped.word
-        found["line"] = _summary_line(found)
+        found["line"] = _finish_line(_summary_line(found))
         return found
 
 

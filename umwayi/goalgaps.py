@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import secrets
 
+from umwayi import anyproject
 from umwayi import codeslice
 from umwayi import goaltree
 
@@ -173,7 +174,8 @@ def _block(title, body, nonce):
             "end " + mark]
 
 
-def gap_prompt(not_met, module, evidence_lines, code_map, nonce, brief=None, today=None):
+def gap_prompt(not_met, module, evidence_lines, code_map, nonce, brief=None,
+             today=None, test_command=None, excerpts=""):
     """The whole question for the panel: the unmet rows, the module
     name, the evidence lines and the slice of the whole map as
     nonce-tagged data. The answer is one line per goal:
@@ -182,12 +184,15 @@ def gap_prompt(not_met, module, evidence_lines, code_map, nonce, brief=None, tod
 
     checks holds one or more checks joined with a semicolon. The open
     question says what is still unclear; it is read only when clear is
-    no. End lines carry the nonce so an echoed prompt never parses."""
+    no. End lines carry the nonce so an echoed prompt never parses.
+    With excerpts the prompt also carries the file excerpts as
+    nonce-tagged data; without them the text is byte for byte today's."""
     rows = list(not_met) if isinstance(not_met, (list, tuple)) else []
     name = _one_line(module) if isinstance(module, str) else ""
     evidence = [line for line in (evidence_lines or []) if isinstance(line, str)]
+    exc = excerpts if isinstance(excerpts, str) else ""
     try:
-        sliced, _left = codeslice.slice_text(code_map, ["."], limit=SLICE_LIMIT)
+        sliced, _left = codeslice.slice_text(code_map, ["."], limit=codeslice.slice_limit_for(exc))
     except Exception:
         sliced = ""
     if not isinstance(sliced, str):
@@ -202,10 +207,20 @@ def gap_prompt(not_met, module, evidence_lines, code_map, nonce, brief=None, tod
              "folder or file inside the map, checks holds one or more checks joined with a semicolon.",
              "clear yes means the goal is ready to queue. clear no means you are not sure: the goal is filed as an",
              "open question instead and no node is added for it. The open question says what is still unclear."]
+    try:
+        cmd = test_command if isinstance(test_command, str) and test_command.strip() else anyproject.DEFAULT_TEST_COMMAND
+    except Exception:
+        cmd = "python3 -m unittest"
+    cmd = " ".join(str(cmd).split())
+    lines += ["Each goal's checks hold at least one command that runs from the project root once the goal is built",
+              "(for example the project's own test command `%s`, `npm test`, `go test ./...`, `sh check.sh`," % cmd,
+              "or `python3 -m unittest tests.x`), and may also hold sentences."]
     lines += _block("The lines not met", "\n".join("%d. %s" % (n + 1, _one_line(r)) for n, r in enumerate(rows)), mark)
     lines += _block("The current module", name, mark)
     lines += _block("The failure evidence", "\n".join(evidence) or "(none)", mark)
     lines += _block("The code map slice for the whole map", sliced, mark)
+    if exc:
+        lines += _block("The file excerpts", exc, mark)
     if brief is not None and isinstance(brief, dict) and brief.get("end_date"):
         try:
             from umwayi import goalbrief as _gb

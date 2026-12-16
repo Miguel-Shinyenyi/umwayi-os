@@ -30,6 +30,9 @@ values like the brand does:
   holds it. An absent tool means skip, never an error.
 * `commit_author`: who the supervisor's commits say wrote them, as
   `{"name": ..., "email": ...}`. The default is today's pair.
+* `excerpts`: whether the goal helpers may read the first lines of
+  the project source files into their prompts. True by default; false
+  means off, and the prompts read byte for byte what they read today.
 """
 
 from __future__ import annotations
@@ -279,3 +282,17 @@ def commit_author(root) -> tuple:
             and " " not in email and "\n" not in email and "\r" not in email):
         return default
     return (name, email)
+
+
+def excerpts(root) -> bool:
+    """True when the goal helpers may carry source file excerpts in
+    their prompts for the project at root. The default is true; false
+    means off, and the prompts read byte for byte what they read
+    today. A missing file, a missing key or a value outside its shape
+    reads as true. Never raises."""
+    raw = _config(root).get("excerpts")
+    if raw is None:
+        return True
+    if isinstance(raw, bool):
+        return raw
+    return True
