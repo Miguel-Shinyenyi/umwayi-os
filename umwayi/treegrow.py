@@ -23,6 +23,9 @@ MISSING = ("umwayi: tree grow: the real pass is not wired: it would ask a guide 
            "the helper path the main goal talk uses, run or shadow._agent_run, "
            "with the judges seated by the panel rules; only --dry-run is shipped. "
            "Nothing was asked and nothing was changed.")
+MOVED = ("umwayi: tree grow: the real pass runs outside the core: "
+         "python3 -m deploy.maingoal grow --guide NAME --judges A,B [--max-asks N]. "
+         "Nothing was asked and nothing was changed.")
 
 
 def parse_judges(value) -> list:

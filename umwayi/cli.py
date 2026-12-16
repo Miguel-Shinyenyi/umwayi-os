@@ -1121,40 +1121,15 @@ def _cmd_tree_status(args, out) -> int:
         return EXIT_CRASH
 
 
-def _tree_agent_run(root, agent, prompt) -> str:
-    """One helper run through `umwayi agent run`, the same helper path
-    the main goal talk reaches through shadow._agent_run: the same
-    argument list, the same read only prompt, and the same kill switch
-    and budget checks inside the agent run. Local here so the core
-    never reaches deploy/."""
-    import subprocess as _subprocess
-    import time as _time
-    from umwayi import muse as _muse
-    tool = str(Path(__file__).resolve().parents[1])
-    argv = [sys.executable, "-m", "umwayi", "--root", str(root),
-            "agent", "run", agent, "-"]
-    proc = _subprocess.run(argv, input=prompt, text=True,
-                           capture_output=True, cwd=tool, timeout=1800,
-                           check=False,
-                           env={**os.environ, "PYTHONPATH": tool})
-    if proc.returncode != 0:
-        if _muse.no_credits(proc.stdout):
-            _muse.mark_no_credits(str(root), _time.strftime("%Y-%m-%d",
-                                                            _time.gmtime()))
-        return ""
-    answer = _muse.final_text(proc.stdout)
-    return proc.stdout if answer is None else answer
-
-
 def _cmd_tree_grow(args, out) -> int:
     """Muse try 7, integration B: `umwayi tree grow --guide NAME --judges A,B [--max-asks N] [--dry-run]`.
 
     With --dry-run, prints what one pass would ask. Asks nobody and
     writes nothing. Without the guide and judges flags, refuses as
-    before. With them, runs the real grow pass: guide roles go to the
-    guide and judge roles go to the two judges in turn, through the
-    same helper path the main goal talk uses. The kill switch and the
-    existing budget checks of that path apply."""
+    before. With them, refuses with the one line that names the real
+    pass outside the core. The core starts no helper program: the real
+    pass is `python3 -m deploy.maingoal grow`, which reaches the helper
+    through the same path the main goal talk uses."""
     from umwayi import goalgrow as _goalgrow
     from umwayi import treegrow as _treegrow
     try:
@@ -1163,7 +1138,6 @@ def _cmd_tree_grow(args, out) -> int:
             return 0
         guide = getattr(args, "guide", None)
         judges_arg = getattr(args, "judges", None)
-        max_asks = getattr(args, "max_asks", 32)
         if not guide or not judges_arg:
             sys.stderr.write(_treegrow.MISSING + "\n")
             return 2
@@ -1171,35 +1145,8 @@ def _cmd_tree_grow(args, out) -> int:
         if not _treegrow.distinct(guide, judges):
             sys.stderr.write(_treegrow.REFUSAL + "\n")
             return 2
-        if not isinstance(max_asks, int) or isinstance(max_asks, bool) or max_asks < 1:
-            sys.stderr.write(_treegrow.REFUSAL + "\n")
-            return 2
-        try:
-            found_agents = agents.load(Path(args.root))
-            agents.find(found_agents, guide)
-            for name in judges:
-                agents.find(found_agents, name)
-        except (UsageError, ConfigError) as e:
-            sys.stderr.write(f"umwayi: error: {e}\n")
-            return EXIT_USAGE
-        root = str(Path(args.root))
-
-        def _run(agent, prompt):
-            return _tree_agent_run(root, agent, prompt)
-
-        found = _treegrow.run_pass(Path(args.root), guide, judges,
-                                   max_asks=max_asks, run=_run,
-                                   now=_today())
-        out.write(found.get("line", "") + "\n")
-        if found.get("stopped") not in ("", "same"):
-            return 2
-        return 0
-    except ValueError as e:
-        sys.stderr.write(f"{e}\n")
+        sys.stderr.write(_treegrow.MOVED + "\n")
         return 2
-    except (UsageError, ConfigError) as e:
-        sys.stderr.write(f"umwayi: error: {e}\n")
-        return EXIT_USAGE
     except (Exception, KeyboardInterrupt) as e:
         try:
             sys.stderr.write("umwayi: tree grow: stopped by an unexpected error "

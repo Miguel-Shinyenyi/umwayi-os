@@ -12,6 +12,10 @@ same way.
     python3 -m deploy.maingoal ROOT --talk DRAFT --panel A,B,C
                                                       the owner and the panel talk a draft over; the file is created
                                                       only when they agree (see "How a main goal is made" below)
+    python3 -m deploy.maingoal grow --guide NAME --judges A,B [--max-asks N] [--dry-run]
+                                                      one real grow pass from the main goal to a vetted tree with
+                                                      a named guide and two named judges (see `grow` below); the root
+                                                      is the current folder
 
 How a main goal is made (the owner, 2026-12-12). It is not written alone: it is a talk between the owner and the panel.
 The owner brings a draft, a file in the shape of `main-goal.md`. Each of the three panel members reads it and says
@@ -318,6 +322,95 @@ def ask(root, guide: str, when: str, run=None, out=print, nonce=lambda: secrets.
     return answer
 
 
+def grow(root, guide, judges, when: str, max_asks=32, run=None, out=print) -> dict:
+    """One real grow pass from the main goal to a vetted tree (Muse try 7, integration B).
+
+    root holds the main goal file; guide names the guide agent and judges holds the two judge names;
+    when is the day. run(root, agent, prompt) is the helper path; None means shadow._agent_run, the same
+    path the talk uses, so the kill switch and the budget checks of that path apply. Helpers run read only
+    through the prompts of umwayi/treegrow.py, which also holds the one rule both passes share: the guide
+    and the two judges must name three different agents. The named agents must exist in the root's
+    agents.yaml: a missing file or name raises the agents error. A bad name set raises ValueError with the
+    fixed refusal line. Returns the grow summary; the tree record is saved whenever it changed."""
+    from deploy import shadow
+    from umwayi import agents, treegrow
+    found_agents = agents.load(Path(root))
+    agents.find(found_agents, guide)
+    for name in judges:
+        agents.find(found_agents, name)
+    helper = run or shadow._agent_run
+    base = str(root)
+
+    def _run(agent, prompt):
+        return helper(base, agent, prompt)
+
+    found = treegrow.run_pass(Path(root), guide, list(judges), max_asks=max_asks, run=_run, now=when)
+    out(found.get("line", ""))
+    return found
+
+
+def _main_grow(args, out=print, today=None, run=None) -> int:
+    """The `grow` command: one real grow pass outside the core, with the argument style of the talk command.
+
+    Fixed flags, 64 with the usage line when they are not in shape. With --dry-run, prints the same dry run
+    text the core prints and starts nobody. Else the named agents must exist in the root's agents.yaml (64
+    with the agents error when not), and a bad name set is refused with the fixed line (2, nothing asked and
+    nothing written). The root is the current folder."""
+    from umwayi.errors import ConfigError, UsageError
+    usage = "usage: python3 -m deploy.maingoal grow --guide NAME --judges A,B [--max-asks N] [--dry-run]"
+    guide, judges_arg, max_asks, dry = None, None, 32, False
+    seen = set()
+    i = 0
+    while i < len(args):
+        flag = args[i]
+        if flag in ("--guide", "--judges", "--max-asks") and flag not in seen and i + 1 < len(args):
+            seen.add(flag)
+            value = args[i + 1]
+            if flag == "--guide":
+                guide = value
+            elif flag == "--judges":
+                judges_arg = value
+            else:
+                try:
+                    max_asks = int(value, 10)
+                except ValueError:
+                    out(usage)
+                    return 64
+            i += 2
+        elif flag == "--dry-run" and flag not in seen:
+            seen.add(flag)
+            dry = True
+            i += 1
+        else:
+            out(usage)
+            return 64
+    root = Path.cwd()
+    if dry:
+        from umwayi import goalgrow
+        for line in goalgrow.dry_run(root):
+            out(line)
+        return 0
+    if not guide or not judges_arg:
+        out(usage)
+        return 64
+    from umwayi import treegrow
+    judges = treegrow.parse_judges(judges_arg)
+    if today is None:
+        import datetime
+        today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    try:
+        found = grow(root, guide, judges, today, max_asks=max_asks, run=run, out=out)
+    except (UsageError, ConfigError) as e:
+        out(f"umwayi: error: {e}")
+        return 64
+    except ValueError as e:
+        out(f"{e}")
+        return 2
+    if found.get("stopped") not in ("", "same"):
+        return 2
+    return 0
+
+
 @dataclass(frozen=True)
 class View:
     feasible: str   # one of FEASIBLE
@@ -567,7 +660,10 @@ def _draft(path: Path) -> str:
 
 def main(argv=None, out=print, today=None, **kw) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
-    usage = "usage: python3 -m deploy.maingoal ROOT [--ask GUIDE | --talk DRAFT --panel A,B,C]"
+    usage = ("usage: python3 -m deploy.maingoal ROOT [--ask GUIDE | --talk DRAFT --panel A,B,C]\n"
+             "       python3 -m deploy.maingoal grow --guide NAME --judges A,B [--max-asks N] [--dry-run]")
+    if argv[:1] == ["grow"]:
+        return _main_grow(argv[1:], out=out, today=today, run=kw.get("run"))
     if len(argv) == 5 and argv[1] == "--talk" and argv[3] == "--panel":
         names = argv[4].split(",")
         if len(names) != 3 or len(set(names)) != 3 or not all(_NAME.fullmatch(n) for n in names):

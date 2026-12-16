@@ -1,10 +1,10 @@
-"""Muse try 7, integration B (2026-12-16): tree grow, draw and sync.
+"""Muse try 7, integration B (2026-12-16): grow, draw and sync.
 
-Three commands next to the existing tree commands, each thin, with
-logic in a new umwayi module: grow runs the real goalgrow pass with
-a named guide and two named judges; draw queues vetted leaves with
-the node tail and marks them queued; sync sends recorded goals and
-tasks back through goalback and saves the tree.
+The real grow pass runs outside the core as
+`python3 -m deploy.maingoal grow`, with a named guide and two named
+judges; draw and sync stay thin tree commands. The fake helpers below
+stand in for deploy.shadow._agent_run, the same helper path the main
+goal talk uses.
 
 These tests run on the planted web front and database of
 tests/planted.py with a real map from codemap.build, a main goal
@@ -31,10 +31,12 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from tests.planted import make_planted_project  # noqa: E402
+from deploy import maingoal, shadow  # noqa: E402
 from umwayi import (  # noqa: E402
     cli,
     goaldraw,
     goalback,
+    goalgrow,
     goallog,
     goalorder,
     goalpacket as gp,
@@ -97,7 +99,7 @@ def verdict_text(nonce, verdict, codes, line):
 
 
 class FakeHelpers:
-    """Fake helper runs with the signature of cli._tree_agent_run.
+    """Fake helper runs with the signature of deploy.shadow._agent_run.
 
     Records (agent, role-ish prompt) and answers in the real formats.
     """
@@ -194,7 +196,7 @@ def snapshot(root):
 
 @contextmanager
 def fake_run(fake):
-    with mock.patch.object(cli, "_tree_agent_run", fake):
+    with mock.patch.object(shadow, "_agent_run", fake):
         yield fake
 
 
@@ -204,6 +206,35 @@ def run_cli(root, *argv):
     with mock.patch("sys.stderr", err):
         code = cli.main(["--root", str(root), *argv], out=out)
     return code, out.getvalue(), err.getvalue()
+
+
+@contextmanager
+def chdir(path):
+    prev = os.getcwd()
+    os.chdir(path)
+    try:
+        yield
+    finally:
+        os.chdir(prev)
+
+
+def run_grow(root, fake=None, guide="guide-a",
+             judges=("judge-a", "judge-b")):
+    """One real grow pass through deploy.maingoal with a fake deploy runner."""
+    fake = fake if fake is not None else FakeHelpers(proven_area="public")
+    lines = []
+    with fake_run(fake):
+        found = maingoal.grow(str(root), guide, list(judges), TODAY,
+                              out=lines.append)
+    return found, fake, lines
+
+
+def run_mgrow(root, *argv):
+    """The `python3 -m deploy.maingoal grow` command with a fake deploy runner."""
+    out = []
+    with chdir(root):
+        code = maingoal.main(["grow", *argv], out=out.append)
+    return code, out
 
 
 def draw_leaves(root):
@@ -244,18 +275,16 @@ def make_goal_files(root, goal_id, row_id, packet_goal, task_state="merged",
         (gs.goal_dir(base, goal_id) / "T-01.events.jsonl").write_bytes(lines)
 
 
-class GrowThroughCliTests(unittest.TestCase):
-    def test_grow_runs_a_vetted_tree_through_the_command(self):
+class GrowThroughDeployTests(unittest.TestCase):
+    def test_grow_runs_a_vetted_tree_through_deploy(self):
         tmp, root = planted_root()
         work = tempfile.TemporaryDirectory()
         try:
             write_agents(root, work.name)
-            fake = FakeHelpers(proven_area="public")
-            with fake_run(fake):
-                code, out, _err = run_cli(
-                    root, "tree", "grow", "--guide", "guide-a",
-                    "--judges", "judge-a,judge-b")
-            self.assertEqual(code, 0)
+            found, fake, lines = run_grow(root)
+            self.assertEqual(found["stopped"], "")
+            self.assertEqual(found["vetted"], ["1.1", "1.2", "1.3"])
+            self.assertTrue(lines and lines[0].startswith("3 leave(s) vetted"))
             tree = goaltree.read(root)
             self.assertIsNone(goaltree.validate(tree))
             states = {node["id"]: node["state"] for node in tree["nodes"]}
@@ -274,6 +303,139 @@ class GrowThroughCliTests(unittest.TestCase):
             tmp.cleanup()
             work.cleanup()
 
+    def test_grow_through_the_command_names_guide_and_judges(self):
+        tmp, root = planted_root()
+        work = tempfile.TemporaryDirectory()
+        try:
+            write_agents(root, work.name)
+            fake = FakeHelpers(proven_area="public")
+            with fake_run(fake):
+                code, out = run_mgrow(
+                    root, "--guide", "guide-a",
+                    "--judges", "judge-a,judge-b")
+            self.assertEqual(code, 0)
+            self.assertTrue(any("3 leave(s) vetted" in line for line in out))
+            tree = goaltree.read(root)
+            self.assertIsNone(goaltree.validate(tree))
+            states = {node["id"]: node["state"] for node in tree["nodes"]}
+            self.assertEqual(states, {"1": "draft", "1.1": "vetted",
+                                      "1.2": "vetted", "1.3": "vetted"})
+        finally:
+            tmp.cleanup()
+            work.cleanup()
+
+    def test_grow_dry_run_asks_nobody_and_writes_nothing(self):
+        tmp, root = planted_root()
+        work = tempfile.TemporaryDirectory()
+        try:
+            write_agents(root, work.name)
+            fake = FakeHelpers(proven_area="public")
+            with fake_run(fake):
+                code, out = run_mgrow(root, "--dry-run")
+            self.assertEqual(code, 0)
+            self.assertEqual(out, goalgrow.dry_run(root))
+            self.assertTrue(any("ask there" in line for line in out))
+            self.assertEqual(fake.calls, [])
+            self.assertFalse((root / ".umwayi").exists())
+        finally:
+            tmp.cleanup()
+            work.cleanup()
+
+    def test_grow_with_same_names_refuses_one_fixed_line(self):
+        tmp, root = planted_root()
+        work = tempfile.TemporaryDirectory()
+        try:
+            write_agents(root, work.name)
+            for judges in (["judge-a", "judge-a"],
+                           ["guide-a", "judge-b"],
+                           ["judge-a", "guide-a"]):
+                fake = FakeHelpers(proven_area="public")
+                with fake_run(fake):
+                    with self.assertRaises(ValueError) as raised:
+                        maingoal.grow(str(root), "guide-a", judges, TODAY,
+                                      out=lambda _line: None)
+                self.assertEqual(str(raised.exception), treegrow.REFUSAL)
+                self.assertEqual(fake.calls, [])
+            self.assertFalse((root / ".umwayi" / "goal-tree.json").exists())
+        finally:
+            tmp.cleanup()
+            work.cleanup()
+
+    def test_grow_with_same_names_refuses_through_the_command(self):
+        tmp, root = planted_root()
+        work = tempfile.TemporaryDirectory()
+        try:
+            write_agents(root, work.name)
+            fake = FakeHelpers(proven_area="public")
+            with fake_run(fake):
+                code, out = run_mgrow(
+                    root, "--guide", "guide-a",
+                    "--judges", "judge-a,judge-a")
+            self.assertEqual(code, 2)
+            self.assertEqual(out, [treegrow.REFUSAL])
+            self.assertEqual(fake.calls, [])
+            self.assertFalse((root / ".umwayi" / "goal-tree.json").exists())
+        finally:
+            tmp.cleanup()
+            work.cleanup()
+
+    def test_grow_with_an_unknown_name_is_a_usage_error(self):
+        tmp, root = planted_root()
+        work = tempfile.TemporaryDirectory()
+        try:
+            write_agents(root, work.name)
+            fake = FakeHelpers(proven_area="public")
+            with fake_run(fake):
+                code, out = run_mgrow(
+                    root, "--guide", "guide-a",
+                    "--judges", "judge-a,nobody")
+            self.assertEqual(code, 64)
+            self.assertEqual(len(out), 1)
+            self.assertIn("umwayi: error: agent: there is no agent named nobody",
+                          out[0])
+            self.assertEqual(fake.calls, [])
+            self.assertFalse((root / ".umwayi").exists())
+            with self.assertRaises(Exception):
+                maingoal.grow(str(root), "nobody", ["judge-a", "judge-b"],
+                              TODAY, out=lambda _line: None)
+            self.assertEqual(fake.calls, [])
+        finally:
+            tmp.cleanup()
+            work.cleanup()
+
+    def test_grow_without_flags_is_a_usage_error(self):
+        tmp, root = planted_root()
+        try:
+            with fake_run(FakeHelpers(proven_area="public")) as fake:
+                code, out = run_mgrow(root, "--guide", "guide-a")
+            self.assertEqual(code, 64)
+            self.assertEqual(len(out), 1)
+            self.assertIn("deploy.maingoal grow", out[0])
+            self.assertEqual(fake.calls, [])
+            self.assertFalse((root / ".umwayi").exists())
+        finally:
+            tmp.cleanup()
+
+    def test_grow_with_a_bad_bound_is_a_usage_error(self):
+        tmp, root = planted_root()
+        work = tempfile.TemporaryDirectory()
+        try:
+            write_agents(root, work.name)
+            with fake_run(FakeHelpers(proven_area="public")) as fake:
+                code, out = run_mgrow(
+                    root, "--guide", "guide-a",
+                    "--judges", "judge-a,judge-b", "--max-asks", "many")
+            self.assertEqual(code, 64)
+            self.assertEqual(len(out), 1)
+            self.assertIn("deploy.maingoal grow", out[0])
+            self.assertEqual(fake.calls, [])
+            self.assertFalse((root / ".umwayi").exists())
+        finally:
+            tmp.cleanup()
+            work.cleanup()
+
+
+class GrowRefusedByCliTests(unittest.TestCase):
     def test_grow_without_flags_refuses_as_before(self):
         tmp, root = planted_root()
         try:
@@ -303,6 +465,25 @@ class GrowThroughCliTests(unittest.TestCase):
             tmp.cleanup()
             work.cleanup()
 
+    def test_grow_with_names_names_the_deploy_pass_and_starts_nothing(self):
+        tmp, root = planted_root()
+        work = tempfile.TemporaryDirectory()
+        try:
+            write_agents(root, work.name)
+            fake = FakeHelpers(proven_area="public")
+            with fake_run(fake):
+                code, _out, err = run_cli(
+                    root, "tree", "grow", "--guide", "guide-a",
+                    "--judges", "judge-a,judge-b")
+            self.assertEqual(code, 2)
+            self.assertEqual(err.strip(), treegrow.MOVED)
+            self.assertIn("python3 -m deploy.maingoal grow", err)
+            self.assertEqual(fake.calls, [])
+            self.assertFalse((root / ".umwayi").exists())
+        finally:
+            tmp.cleanup()
+            work.cleanup()
+
 
 class DrawThroughCliTests(unittest.TestCase):
     def test_draw_writes_rows_once_and_marks_nodes_queued(self):
@@ -310,11 +491,8 @@ class DrawThroughCliTests(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         try:
             write_agents(root, work.name)
-            with fake_run(FakeHelpers(proven_area="public")):
-                code, _out, _err = run_cli(
-                    root, "tree", "grow", "--guide", "guide-a",
-                    "--judges", "judge-a,judge-b")
-            self.assertEqual(code, 0)
+            found, _fake, _lines = run_grow(root)
+            self.assertEqual(found["stopped"], "")
             code, out, _err = run_cli(root, "tree", "draw")
             self.assertEqual(code, 0)
             self.assertIn("row(s) added", out)
@@ -338,9 +516,7 @@ class DrawThroughCliTests(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         try:
             write_agents(root, work.name)
-            with fake_run(FakeHelpers(proven_area="public")):
-                run_cli(root, "tree", "grow", "--guide", "guide-a",
-                        "--judges", "judge-a,judge-b")
+            run_grow(root)
             before = snapshot(root)
             code, out, _err = run_cli(root, "tree", "draw", "--dry-run")
             self.assertEqual(code, 0)
@@ -353,11 +529,8 @@ class DrawThroughCliTests(unittest.TestCase):
 
 class SyncThroughCliTests(unittest.TestCase):
     def _grown_drawn(self, root):
-        with fake_run(FakeHelpers(proven_area="public")):
-            code, _out, _err = run_cli(
-                root, "tree", "grow", "--guide", "guide-a",
-                "--judges", "judge-a,judge-b")
-        self.assertEqual(code, 0)
+        found, _fake, _lines = run_grow(root)
+        self.assertEqual(found["stopped"], "")
         code, _out, _err = run_cli(root, "tree", "draw")
         self.assertEqual(code, 0)
         rows = {goaldraw.node_of(r.recommendation): r
@@ -421,11 +594,8 @@ class EndToEndTests(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         try:
             write_agents(root, work.name)
-            with fake_run(FakeHelpers(proven_area="public")):
-                code, _out, _err = run_cli(
-                    root, "tree", "grow", "--guide", "guide-a",
-                    "--judges", "judge-a,judge-b")
-            self.assertEqual(code, 0)
+            found, _fake, _lines = run_grow(root)
+            self.assertEqual(found["stopped"], "")
             code, _out, _err = run_cli(root, "tree", "draw")
             self.assertEqual(code, 0)
             rows = {goaldraw.node_of(r.recommendation): r
@@ -482,6 +652,26 @@ class ConnectSourceTests(unittest.TestCase):
             self.assertNotIn("subprocess", source)
             self.assertNotIn("from deploy", source)
             self.assertNotIn("import deploy", source)
+
+    def test_cli_starts_no_program_and_reaches_no_helper_module(self):
+        source = (REPO / "umwayi" / "cli.py").read_text(encoding="utf-8")
+        self.assertIsNone(re.search(r"(?m)^\s*(import|from)\s+subprocess",
+                                    source))
+        self.assertIsNone(re.search(r"from umwayi import[^\n]*\bmuse\b"
+                                    r"|umwayi\.muse\b|import muse\b", source))
+        parsed = ast.parse(source)
+        for each in ast.walk(parsed):
+            if isinstance(each, ast.Import):
+                names = [a.name for a in each.names]
+            elif isinstance(each, ast.ImportFrom) and each.level == 0:
+                names = [each.module or ""]
+            else:
+                continue
+            for dotted in names:
+                top = dotted.split(".")[0]
+                self.assertNotEqual(top, "subprocess", dotted)
+                self.assertNotEqual(top, "deploy", dotted)
+        ast.parse(source, feature_version=(3, 10))
 
 
 if __name__ == "__main__":

@@ -3438,7 +3438,7 @@ Integration B (2026-12-16): tree grow runs the real goalgrow pass with a named g
 - Sync maps through the queue row. Each goal maps to its node through the [node ID] tail of the queue row it was planned from, then each mapped task event runs goalback.apply_event. A merged task marks its leaf done, a twice refused one goes back, and the tree says are_we_there when the last leaf is done. The same event twice gives the same tree.
 - No loop is touched. Sync never starts, plans, builds or publishes; it reads goalstate files, queue rows and task event logs, applies the mapped events and writes the tree only.
 
-The helper call lives in deploy/shadow._agent_run, reached from umwayi/cli._tree_agent_run. It is the same path the main goal talk uses, so the command module starts no program itself.
+The real pass is `python3 -m deploy.maingoal grow --guide NAME --judges A,B [--max-asks N]`, not `umwayi tree grow`: that command reaches the helper through deploy/shadow._agent_run. It is the same path the main goal talk uses, so the kill switch and the budget checks of that path apply. `umwayi tree grow` with a guide and judges refuses with the one line that names that pass; only --dry-run is shipped in the core, which starts no program itself.
 
 ### 480. What the project start and lessons commands do not cover
 
