@@ -152,6 +152,38 @@ def read_runs(gh, repo, sha):
     return sorted(newest.values(), key=lambda r: -r["databaseId"])
 
 
+def newest_per_workflow(runs):
+    """The newest non-skipped run of each workflow, newest first. A shadow of `read_runs`: `read_runs` already
+    keeps one run per workflow, but a caller that looks at redness must not call an older failure red after a
+    newer run of the same workflow passed. Skipped runs never count, as in `read_runs`. Entries without a
+    workflow name are kept on their own, so single-entry fakes still read as before. When both runs carry a
+    database id the larger id wins whatever the list order; without ids the later entry wins."""
+    if not isinstance(runs, list):
+        return []
+    newest = {}
+    for pos, r in enumerate(runs):
+        if not isinstance(r, dict):
+            continue
+        if r.get("conclusion") == "skipped":
+            continue
+        name = r.get("workflowName")
+        if not isinstance(name, str):
+            newest[("unnamed", pos)] = r
+            continue
+        cur = newest.get(name)
+        if cur is None:
+            newest[name] = r
+            continue
+        old_id = cur.get("databaseId")
+        new_id = r.get("databaseId")
+        if _id(old_id) and _id(new_id):
+            if new_id > old_id:
+                newest[name] = r
+        else:
+            newest[name] = r
+    return sorted(newest.values(), key=lambda r: -r["databaseId"] if _id(r.get("databaseId")) else 0)
+
+
 CUT_OFF = ("cancelled", "timed_out")
 
 

@@ -935,10 +935,11 @@ def _bring_up_goal(ctx, st, repo, open_now, mine, at, ran) -> bool:
 
 def _behind_and_stuck(ctx, goal, task, number, branch, head, repo) -> bool:
     """Q-0645, Q-0447: True when the pull request sits behind main and held: its CI is red, or both judges
-    rejected it with fix tries left. Only then does the main merge step take a mergeable pull request like a
-    conflicting one, so main is merged into the task branch once before the next fix try. Reads only; anything
-    that cannot be read is False. No new git words: the behind check is the read `goal publish` already uses,
-    and the merge itself is the conflicting path below."""
+    rejected it with fix tries left. Red means the newest run of a workflow failed: an older failure that a
+    newer run of the same workflow passed is not red. Only then does the main merge step take a mergeable pull
+    request like a conflicting one, so main is merged into the task branch once before the next fix try. Reads
+    only; anything that cannot be read is False. No new git words: the behind check is the read `goal publish`
+    already uses, and the merge itself is the conflicting path below."""
     from umwayi import goalfix, goalgit as gg  # late: only this read needs them
 
     try:
@@ -959,8 +960,10 @@ def _behind_and_stuck(ctx, goal, task, number, branch, head, repo) -> bool:
             runs = goalci.read_runs(gh, repo, head)
         except (UmwayiError, OSError, ValueError):
             runs = None
-        if runs is not None and any(r.get("conclusion") == "failure" for r in runs):
-            return True
+        if runs is not None:
+            newest = goalci.newest_per_workflow(runs)
+            if any(r.get("conclusion") == "failure" for r in newest):
+                return True
     if not events:
         return False  # the reject check below needs the log; red alone already answered above
     pending = None
