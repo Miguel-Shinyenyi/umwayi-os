@@ -135,6 +135,14 @@ class NodeScannerTests(unittest.TestCase):
                                    "site/test/b.test.mjs"), {"ui/dist/index.html"})
 
 
+def starred_python(entries):
+    return sorted(f for f, t in entries.items() if "*" in t)
+
+
+def assert_starred_match(testcase, map_python, scan_python):
+    testcase.assertEqual(starred_python(map_python), starred_python(scan_python))
+
+
 class RealMapTests(unittest.TestCase):
     def test_the_map_loads(self):
         self.assertEqual(DATA["version"], 1)
@@ -163,9 +171,31 @@ class RealMapTests(unittest.TestCase):
         kiro = [f for f, t in py.items() if ".kiro" in t]
         self.assertGreaterEqual(len(adapters), 20)
         self.assertGreaterEqual(len(kiro), 3)  # the other .kiro mentions are Kiro's own home folder in temporary roots
-        self.assertEqual(sorted(f for f, t in py.items() if "*" in t),
-                         ["tests/adapters/test_claude_code.py", "tests/agents/test_claude_acp_package.py",
-                          "tests/test_builder_rules.py", "tests/test_muse_route.py"])  # W57: it uses the hook harness of test_claude_code; test_muse_route.py is starred because the CI map says so
+        assert_starred_match(self, py, SCANS[0])
+
+    def test_the_scan_stars_claude_code(self):
+        self.assertIn("*", SCANS[0]["tests/adapters/test_claude_code.py"])
+
+    def test_a_new_starred_file_needs_no_edit_to_the_derived_assertion(self):
+        map_py = copy.deepcopy(DATA["python"])
+        scan_py = {k: set(v) for k, v in SCANS[0].items()}
+        map_py["tests/test_zzz_new_starred.py"] = ["*"]
+        scan_py["tests/test_zzz_new_starred.py"] = {"*"}
+        assert_starred_match(self, map_py, scan_py)
+
+    def test_PLANTED_FAULT_a_starred_map_entry_whose_scan_has_no_star_fails(self):
+        name = next(n for n, t in SCANS[0].items() if "*" not in t)
+        map_py = copy.deepcopy(DATA["python"])
+        map_py[name] = sorted(set(map_py[name]) | {"*"})
+        with self.assertRaises(AssertionError):
+            assert_starred_match(self, map_py, SCANS[0])
+
+    def test_PLANTED_FAULT_a_missing_star_in_the_map_for_a_starred_scan_fails(self):
+        name = next(n for n, t in SCANS[0].items() if "*" in t)
+        map_py = copy.deepcopy(DATA["python"])
+        map_py[name] = [t for t in map_py[name] if t != "*"]
+        with self.assertRaises(AssertionError):
+            assert_starred_match(self, map_py, SCANS[0])
 
     def test_node_tests_that_read_outside_their_package(self):
         node = DATA["node"]
