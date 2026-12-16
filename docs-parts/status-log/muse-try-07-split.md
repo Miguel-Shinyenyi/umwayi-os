@@ -1,5 +1,5 @@
 date: 2026-12-15
-pr: none
+pr: 462
 what: Muse Code try 7, step 9: split a goal node that is too large for one pull request, with children of one area each
 tests: python3 -m unittest tests.test_muse_try_07_split
 

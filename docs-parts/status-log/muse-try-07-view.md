@@ -1,5 +1,5 @@
 date: 2026-12-15
-pr: none
+pr: 462
 what: Muse Code try 7, step 19: the tree status view, leaf counts and the status line
 tests: python3 -m unittest tests.test_muse_try_07_view
 

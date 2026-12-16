@@ -1,5 +1,5 @@
 date: 2026-12-15
-pr: none
+pr: 462
 what: Muse Code try 7, step 10: one vote per node by two judges, with the judges rule and the vote record
 tests: python3 -m unittest tests.test_muse_try_07_vote
 

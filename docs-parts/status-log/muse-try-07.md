@@ -1,5 +1,5 @@
 date: 2026-12-15
-pr: none
+pr: 462
 what: Muse Code try 7, step 1: the code map that leads the planning of a goal, built with fixed code and no helper
 tests: python3 -m unittest tests.test_muse_try_07
 

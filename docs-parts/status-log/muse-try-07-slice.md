@@ -1,5 +1,5 @@
 date: 2026-12-15
-pr: none
+pr: 462
 what: Muse Code try 7, step 2: the judge for a goal reads only the slice of the code map its goal is about, cut to a share of the plan context cap
 tests: python3 -m unittest tests.test_muse_try_07_slice
 

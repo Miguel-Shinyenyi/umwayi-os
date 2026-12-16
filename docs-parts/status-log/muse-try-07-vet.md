@@ -1,5 +1,5 @@
 date: 2026-12-15
-pr: none
+pr: 462
 what: Muse Code try 7, step 11: the deterministic vet of a leaf, with one line per leaf on the tree command
 tests: python3 -m unittest tests.test_muse_try_07_vet
 

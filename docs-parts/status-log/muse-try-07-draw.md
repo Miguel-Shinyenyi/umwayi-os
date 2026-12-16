@@ -1,5 +1,5 @@
 date: 2026-12-16
-pr: none
+pr: 462
 what: Muse Code try 7, step 17: drawing the queue from the vetted leaves
 tests: python3 -m unittest tests.test_muse_try_07_draw
 

@@ -1,5 +1,5 @@
 date: 2026-12-16
-pr: none
+pr: 462
 what: Muse Code try 7, integration C: commands for starting a project and for its lessons
 tests: python3 -m unittest tests.test_muse_try_07_commands
 

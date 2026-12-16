@@ -1,5 +1,5 @@
 date: 2026-12-16
-pr: none
+pr: 462
 what: Muse Code try 7, integration A: one grow pass from a main goal to a vetted tree
 tests: python3 -m unittest tests.test_muse_try_07_grow
 
