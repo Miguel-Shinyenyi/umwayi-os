@@ -24,6 +24,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | --- | --- | --- | --- |
 | 2026-12-16 | see the pull request | Muse Code try 7, step 20: one command starts a project from nothing, in five resumable parts after an agree | python3 -m unittest tests.test_muse_try_07_start |
 | 2026-12-16 | see the pull request | Muse Code try 7, step 17: drawing the queue from the vetted leaves | python3 -m unittest tests.test_muse_try_07_draw |
+| 2026-12-16 | see the pull request | Muse Code try 7, step 18: what a merge, a refusal, or a conflict sends back to the tree | python3 -m unittest tests.test_muse_try_07_back |
 | 2026-12-15 | 451 | Try 6 fix 3: a refused plan passes the guide turn, a failing guide stops the plan lane, a builder refusal records the run | python3 -m unittest tests.test_muse_try_06.Q0654GuideTurnTests tests.test_muse_try_06.Q0654LoopTurnTests tests.test_muse_try_06.Q0656PlanGiveUpTests tests.test_muse_try_06.Q0655RefusedRunTests |
 | 2026-12-15 | 450 | A plan with a task whose context is over the size limit is sent back to the guide once in the same run, and the tests and the guide now say so. | python3 -m unittest tests.goal.test_plan_context_correct tests.goal.test_plan_context_limit tests.goal.test_goalrun |
 | 2026-12-15 | 449 | Try 6 fix 2: in open mode a cap below one run starts with the per-run cap, and a yes on a refused branch renames it aside and rebuilds | python3 -m unittest tests.test_muse_try_06.Q0641OpenDoomedCapTests tests.test_muse_try_06.Q0639RefusedOrphanTests |

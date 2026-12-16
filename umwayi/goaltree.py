@@ -4,7 +4,7 @@ One record file in a goal root holds the tree of goals of the project's
 current module: version, module, made and nodes. A node has an id of dotted
 numbers (the root is 1, a child adds one number), a title, an aim, an area
 of claims, the claimed files that are new, checks, depends, a parent and a
-state. Every function takes the project root where it reads or writes; the
+state, and an optional one line refusal reason. Every function takes the project root where it reads or writes; the
 rest take records only. Nothing here names any one project: each root, each
 module name and each claim is given by the caller.
 
@@ -39,6 +39,8 @@ OUT_DIR = "." + "umwayi"
 OUT_NAME = "goal-tree.json"
 
 NODE_KEYS = ("id", "title", "aim", "area", "new", "checks", "depends", "parent", "state")
+REASON_KEY = "reason"
+REASON_MAX = 120
 RECORD_KEYS = ("version", "module", "made", "nodes")
 STATES = ("draft", "vetted", "queued", "building", "done", "back")
 ALLOWED = {
@@ -135,6 +137,13 @@ def _made_ok(value):
     return True
 
 
+def _reason_ok(value):
+    """A bounded one line refusal reason on a node: 1 to 120 printable
+    characters. Control characters (including the line break) refuse it,
+    so the field stays one line."""
+    return _text_ok(value, 1, REASON_MAX)
+
+
 def _id_ok(value):
     return isinstance(value, str) and _ID_RE.fullmatch(value) is not None
 
@@ -208,7 +217,14 @@ def validate(record):
         _refuse("size")
     seen = set()
     for item in nodes:
-        if not isinstance(item, dict) or set(item) != set(NODE_KEYS):
+        if not isinstance(item, dict):
+            _refuse("shape")
+        keys = set(item)
+        if keys == set(NODE_KEYS):
+            pass
+        elif keys == set(NODE_KEYS) | {REASON_KEY} and _reason_ok(item[REASON_KEY]):
+            pass
+        else:
             _refuse("shape")
         if not _id_ok(item["id"]):
             _refuse("shape")
