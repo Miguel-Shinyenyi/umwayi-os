@@ -306,6 +306,166 @@
       ]
     },
     {
+      "name": "map",
+      "path": [
+        "map"
+      ],
+      "help": "the code map of the project (muse try 7, step 1): the file map that leads planning; code only, no helper",
+      "line": "the code map of the project (muse try 7, step 1): the file map that leads planning",
+      "children": [
+        {
+          "name": "build",
+          "path": [
+            "map",
+            "build"
+          ],
+          "help": "walk the tracked files and write .umwayi/code-map.json (code only)",
+          "line": "walk the tracked files and write .umwayi/code-map.json (code only)",
+          "children": []
+        },
+        {
+          "name": "show",
+          "path": [
+            "map",
+            "show"
+          ],
+          "help": "print the areas of .umwayi/code-map.json, or one area (changes nothing)",
+          "line": "print the areas of .umwayi/code-map.json, or one area (changes nothing)",
+          "children": []
+        }
+      ]
+    },
+    {
+      "name": "tree",
+      "path": [
+        "tree"
+      ],
+      "help": "the goal tree of the project (muse try 7, step 3): the tree of goals of the current module; code only, no helper",
+      "line": "the goal tree of the project (muse try 7, step 3): the tree of goals of the current module",
+      "children": [
+        {
+          "name": "show",
+          "path": [
+            "tree",
+            "show"
+          ],
+          "help": "print the tree of .umwayi/goal-tree.json, indented, one line per node (changes nothing)",
+          "line": "print the tree of .umwayi/goal-tree.json, indented, one line per node (changes nothing)",
+          "children": []
+        },
+        {
+          "name": "status",
+          "path": [
+            "tree",
+            "status"
+          ],
+          "help": "print the tree with states and claimed areas, then the leaf counts (changes nothing)",
+          "line": "print the tree with states and claimed areas, then the leaf counts (changes nothing)",
+          "children": []
+        },
+        {
+          "name": "vet",
+          "path": [
+            "tree",
+            "vet"
+          ],
+          "help": "vet every draft or back leaf against the code map of the root, one line per leaf (changes nothing)",
+          "line": "vet every draft or back leaf against the code map of the root, one line per leaf (changes nothing)",
+          "children": []
+        },
+        {
+          "name": "keep",
+          "path": [
+            "tree",
+            "keep"
+          ],
+          "help": "print the keep, add and frozen counts and the prompt lines of one leaf (changes nothing)",
+          "line": "print the keep, add and frozen counts and the prompt lines of one leaf (changes nothing)",
+          "children": []
+        },
+        {
+          "name": "order",
+          "path": [
+            "tree",
+            "order"
+          ],
+          "help": "order the draft, vetted and back leaves by claims and depends lines: waves, pairs and blocked leaves (changes nothing)",
+          "line": "order the draft, vetted and back leaves by claims and depends lines: waves, pairs and blocked leaves (changes nothing)",
+          "children": []
+        },
+        {
+          "name": "grow",
+          "path": [
+            "tree",
+            "grow"
+          ],
+          "help": "run one grow pass from the main goal to a vetted tree (integration B; --dry-run asks nobody and writes nothing)",
+          "line": "run one grow pass from the main goal to a vetted tree (integration B; --dry-run asks nobody and writes nothing)",
+          "children": []
+        },
+        {
+          "name": "draw",
+          "path": [
+            "tree",
+            "draw"
+          ],
+          "help": "queue the vetted leaves of the current module, in forecast order, with the node tail (integration B)",
+          "line": "queue the vetted leaves of the current module, in forecast order, with the node tail (integration B)",
+          "children": []
+        },
+        {
+          "name": "sync",
+          "path": [
+            "tree",
+            "sync"
+          ],
+          "help": "send the recorded goals and tasks back to the tree (integration B)",
+          "line": "send the recorded goals and tasks back to the tree (integration B)",
+          "children": []
+        }
+      ]
+    },
+    {
+      "name": "project",
+      "path": [
+        "project"
+      ],
+      "help": "project commands (muse try 7, integration C): start a project, read its lessons",
+      "line": "project commands (muse try 7, integration C): start a project, read its lessons",
+      "children": [
+        {
+          "name": "start",
+          "path": [
+            "project",
+            "start"
+          ],
+          "help": "start a project from the recorded agree (needs a terminal); 0, 1, 2 or 64",
+          "line": "start a project from the recorded agree (needs a terminal)",
+          "children": []
+        },
+        {
+          "name": "lessons",
+          "path": [
+            "project",
+            "lessons"
+          ],
+          "help": "print the lesson rows of a project, file them with --file",
+          "line": "print the lesson rows of a project, file them with --file",
+          "children": []
+        },
+        {
+          "name": "brief",
+          "path": [
+            "project",
+            "brief"
+          ],
+          "help": "copy a project brief and its spec files into this root; 0, 1 or 64",
+          "line": "copy a project brief and its spec files into this root",
+          "children": []
+        }
+      ]
+    },
+    {
       "name": "autonomy",
       "path": [
         "autonomy"

@@ -12,6 +12,10 @@ same way.
     python3 -m deploy.maingoal ROOT --talk DRAFT --panel A,B,C
                                                       the owner and the panel talk a draft over; the file is created
                                                       only when they agree (see "How a main goal is made" below)
+    python3 -m deploy.maingoal grow --guide NAME --judges A,B [--max-asks N] [--dry-run]
+                                                      one real grow pass from the main goal to a vetted tree with
+                                                      a named guide and two named judges (see `grow` below); the root
+                                                      is the current folder
 
 How a main goal is made (the owner, 2026-12-12). It is not written alone: it is a talk between the owner and the panel.
 The owner brings a draft, a file in the shape of `main-goal.md`. Each of the three panel members reads it and says
@@ -29,6 +33,12 @@ adds task rows, at most MAX_NEW a time, through the queue's one writer. It close
 changes no file but `queue.md` and the logbook. Every row it adds still needs a plan, the plan's approval and every
 gate of a task. `main-goal.md` itself is the owner's: a plan or a pull request that changes it goes to the owner
 (`umwayi/panel.py`, the never list). Cooperative: nothing here stops a helper; the gates of a task do.
+
+The current module (Muse try 7, step 4). The file names one current module under `## Current module`, and each
+module of the file is a second level or deeper heading. `current_module` reads the name, or raises ModuleError
+with `none` or `unknown`. `ask` and the talk refuse before any helper runs when the module is bad, and `ask`
+drops rows of other modules, counted in one line. `module_root` says whether a tree record's root title is the
+current module (`same`, `other`, `empty`).
 
 Exit codes: 0 done, 2 the file is missing or not in shape or the guide gave no answer, 64 usage. Standard library only.
 """
@@ -64,6 +74,40 @@ _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 
 class MainGoalError(Exception):
     """main-goal.md is missing or not in shape. One fixed line, never the file's text."""
+
+
+MODULE_LINES = {
+    "none": "refused: the main goal names no current module",
+    "unknown": 'refused: the current module is not a module of the main goal. Add a heading line "## NAME" for it, with its text under it.',
+}
+_UNKNOWN_NAME_MAX = 60
+_MODULE_RESERVED = ("where this ends", "context", "what the panel said", "current module")
+
+
+def _clean_module_name(name) -> str:
+    """One bounded line for the refused module name: single spaced, no quotes, at most 60 characters."""
+    clean = " ".join(str(name).split()).replace('"', "'")[:_UNKNOWN_NAME_MAX].strip()
+    return clean or "NAME"
+
+
+def unknown_line(name) -> str:
+    """The refused unknown-module line with the heading to add named."""
+    return MODULE_LINES["unknown"].replace('"## NAME"', '"## %s"' % _clean_module_name(name), 1)
+
+
+class ModuleError(MainGoalError):
+    """The current module of main-goal.md: missing or not a module of the file. One fixed word."""
+
+    def __init__(self, word, name=None):
+        if word == "unknown" and name is not None:
+            super().__init__(unknown_line(name))
+        else:
+            super().__init__(MODULE_LINES[word])
+        self.word = word
+
+
+def _refuse_module(word, name=None):
+    raise ModuleError(word, name)
 
 
 @dataclass(frozen=True)
@@ -160,6 +204,79 @@ def key(root) -> str | None:
     return hashlib.sha256(json.dumps([text, open_t, closed_t]).encode("utf-8")).hexdigest()[:16]
 
 
+def modules(text) -> list:
+    """The modules of the file: each second level or deeper heading that is not one of the fixed parts
+    (`Where this ends`, `Context`, `What the panel said`, `Current module`), in file order."""
+    out = []
+    for line in (text or "").splitlines():
+        m = re.match(r"\s*(#{2,6})\s+(.*?)\s*$", line)
+        if m and m.group(2).strip() and m.group(2).strip().lower() not in _MODULE_RESERVED:
+            out.append(m.group(2).strip())
+    return out
+
+
+def _current_name(text):
+    """The raw name on the first line that is not empty under `## Current module`, or None."""
+    lines = (text or "").splitlines()
+    for i, line in enumerate(lines):
+        if re.match(r"\s*#{1,6}\s*current\s+module\s*$", line, re.IGNORECASE) is None:
+            continue
+        for later in lines[i + 1:]:
+            if re.match(r"\s*#{1,6}(\s|$)", later):
+                return None
+            name = later.strip().strip("`\"'")
+            if name:
+                return name
+        return None
+    return None
+
+
+def current_module(text) -> str:
+    """The current module the file names under `## Current module`. Raises ModuleError with the word `none`
+    when the line is missing or empty, or `unknown` when the name is not a heading of a module in the file.
+    The unknown line names the heading to add (`## NAME`); the none line is unchanged. Never a path."""
+    name = _current_name(text)
+    if not name:
+        _refuse_module("none")
+    if name.lower() not in {m.lower() for m in modules(text)}:
+        _refuse_module("unknown", name)
+    return name
+
+
+def _module_mark(module) -> str:
+    """How a row title marks the module: the first word of the module name and a colon."""
+    return f"{module.split()[0]}:"
+
+
+def _row_of_module(title, what, module) -> bool:
+    """True when the named row is of the module: its title starts with the first word of the module name
+    and a colon, or the whole module name sits in its title or text, without regard to case."""
+    lowered = module.lower()
+    if (title or "").lower().startswith(_module_mark(module).lower()):
+        return True
+    return lowered in f"{title or ''}\n{what or ''}".lower()
+
+
+def module_root(tree_record, text) -> str:
+    """Whether the tree record's root node title is the file's current module: `same`, `other` or `empty`
+    (empty when the file names no current module). Pure: it reads no file and writes none."""
+    name = _current_name(text)
+    if not name:
+        return "empty"
+    title = None
+    try:
+        nodes = tree_record.get("nodes") if isinstance(tree_record, dict) else None
+        for item in nodes or []:
+            if isinstance(item, dict) and item.get("parent") is None:
+                title = item.get("title")
+                break
+    except Exception:  # noqa: BLE001  a record out of shape is simply not the current module
+        title = None
+    if isinstance(title, str) and title.strip().lower() == name.strip().lower():
+        return "same"
+    return "other"
+
+
 def plannable(root) -> int:
     """How many open task rows `goal next` could plan from: the rows that do not ask the owner to decide."""
     from umwayi import taskqueue
@@ -168,14 +285,39 @@ def plannable(root) -> int:
     return sum(not taskqueue.asks_the_owner(r.title) for r in taskqueue.open_tasks(Path(root)))
 
 
+MAX_DROPPED_NAMED = 40  # dropped answer rows named in the one logbook entry of an ask
+_DROPPED_TITLE_MAX = 40  # characters of one dropped row title kept in that entry
+
+
+def _dropped_note(dropped) -> str:
+    """What the one logbook entry of an ask says about its dropped answer rows: their 1-based places and titles,
+    at most MAX_DROPPED_NAMED of them, then how many more were dropped. `none` when nothing was dropped. One
+    printable line, so the logbook writer never refuses it."""
+    if not dropped:
+        return "none"
+    parts = []
+    for pos, title in list(dropped)[:MAX_DROPPED_NAMED]:
+        clean = "".join(c if c.isprintable() else " " for c in " ".join(str(title).split()))
+        parts.append("#%d %s" % (pos, " ".join(clean.split())[:_DROPPED_TITLE_MAX]))
+    shown = "; ".join(parts)
+    if len(dropped) > MAX_DROPPED_NAMED:
+        shown += " (+%d more)" % (len(dropped) - MAX_DROPPED_NAMED)
+    return shown
+
+
 def ask(root, guide: str, when: str, run=None, out=print, nonce=lambda: secrets.token_hex(8)) -> Answer | None:
     """Ask the guide once and add what is left as task rows. Returns the answer, or None when there was none. A row
     whose title is already in the queue, open or closed, is not added again; a title or text the queue refuses is
-    passed over. One logbook entry says what was asked and what came of it."""
+    passed over. The current module is read first: a missing one or one that is not a module of the file raises
+    ModuleError before the guide runs. A row of another module is dropped and counted in one line, and named in the
+    one logbook entry of the ask (at most MAX_DROPPED_NAMED places and titles, then a count). One logbook
+    entry says what was asked and what came of it."""
     from deploy import shadow
     from umwayi import logbook, taskqueue
     from umwayi.errors import UmwayiError
     text = read(root)
+    module = current_module(text)  # refused here, before the guide runs, so a bad module spends nothing
+    others = [m for m in modules(text) if m.lower() != module.lower()]
     open_t, closed_t = _titles(root)
     n = nonce()
     answer = parse((run or shadow._agent_run)(str(root), guide, prompt(text, open_t, closed_t, n)), n)
@@ -183,7 +325,12 @@ def ask(root, guide: str, when: str, run=None, out=print, nonce=lambda: secrets.
         out(f"Main goal: the guide {guide} gave no answer that could be read. Nothing was added.")
         return None
     known, added = set(open_t) | set(closed_t), []
-    for title, what in answer.left:
+    dropped = []
+    for pos, (title, what) in enumerate(answer.left, 1):
+        if any(_row_of_module(title, what, other) for other in others) \
+                and not _row_of_module(title, what, module):
+            dropped.append((pos, title))  # a row of another module: dropped, never added, never changed
+            continue
         title = (ROW_PREFIX + title)[:taskqueue.MAX_TITLE]
         if title in known:
             continue
@@ -197,7 +344,8 @@ def ask(root, guide: str, when: str, run=None, out=print, nonce=lambda: secrets.
     try:
         logbook.append(Path(root), logbook.Entry(shadow.log_today(root, when), "umwayi main goal",
                                                  f"The guide {guide} was asked: are we there? Answer: "
-                                                 f"{'yes' if answer.there else 'no'}; task rows added: {', '.join(added) or 'none'}",
+                                                 f"{'yes' if answer.there else 'no'}; task rows added: {', '.join(added) or 'none'}; "
+                                                 f"dropped outside the current module: {_dropped_note(dropped)}",
                                                  f"{FILE} is in shape; the answer carried this question's nonce",
                                                  "Nothing was approved, closed or built by this entry."))
     except Exception:  # noqa: BLE001  the rows are written; a logbook that cannot be written does not undo them
@@ -206,7 +354,98 @@ def ask(root, guide: str, when: str, run=None, out=print, nonce=lambda: secrets.
         out(f"Main goal: the guide {guide} says we are there. Read {FILE}: add what comes next, or the work ends here.")
     else:
         out(f"Main goal: not there yet. {len(added)} task row(s) added ({', '.join(added) or 'none new'}).")
+    if dropped:
+        out(f"Main goal: {len(dropped)} named row(s) outside the current module were dropped.")
     return answer
+
+
+def grow(root, guide, judges, when: str, max_asks=32, run=None, out=print) -> dict:
+    """One real grow pass from the main goal to a vetted tree (Muse try 7, integration B).
+
+    root holds the main goal file; guide names the guide agent and judges holds the two judge names;
+    when is the day. run(root, agent, prompt) is the helper path; None means shadow._agent_run, the same
+    path the talk uses, so the kill switch and the budget checks of that path apply. Helpers run read only
+    through the prompts of umwayi/treegrow.py, which also holds the one rule both passes share: the guide
+    and the two judges must name three different agents. The named agents must exist in the root's
+    agents.yaml: a missing file or name raises the agents error. A bad name set raises ValueError with the
+    fixed refusal line. Returns the grow summary; the tree record is saved whenever it changed."""
+    from deploy import shadow
+    from umwayi import agents, treegrow
+    found_agents = agents.load(Path(root))
+    agents.find(found_agents, guide)
+    for name in judges:
+        agents.find(found_agents, name)
+    helper = run or shadow._agent_run
+    base = str(root)
+
+    def _run(agent, prompt):
+        return helper(base, agent, prompt)
+
+    found = treegrow.run_pass(Path(root), guide, list(judges), max_asks=max_asks, run=_run, now=when)
+    out(found.get("line", ""))
+    return found
+
+
+def _main_grow(args, out=print, today=None, run=None) -> int:
+    """The `grow` command: one real grow pass outside the core, with the argument style of the talk command.
+
+    Fixed flags, 64 with the usage line when they are not in shape. With --dry-run, prints the same dry run
+    text the core prints and starts nobody. Else the named agents must exist in the root's agents.yaml (64
+    with the agents error when not), and a bad name set is refused with the fixed line (2, nothing asked and
+    nothing written). The root is the current folder."""
+    from umwayi.errors import ConfigError, UsageError
+    usage = "usage: python3 -m deploy.maingoal grow --guide NAME --judges A,B [--max-asks N] [--dry-run]"
+    guide, judges_arg, max_asks, dry = None, None, 32, False
+    seen = set()
+    i = 0
+    while i < len(args):
+        flag = args[i]
+        if flag in ("--guide", "--judges", "--max-asks") and flag not in seen and i + 1 < len(args):
+            seen.add(flag)
+            value = args[i + 1]
+            if flag == "--guide":
+                guide = value
+            elif flag == "--judges":
+                judges_arg = value
+            else:
+                try:
+                    max_asks = int(value, 10)
+                except ValueError:
+                    out(usage)
+                    return 64
+            i += 2
+        elif flag == "--dry-run" and flag not in seen:
+            seen.add(flag)
+            dry = True
+            i += 1
+        else:
+            out(usage)
+            return 64
+    root = Path.cwd()
+    if dry:
+        from umwayi import goalgrow
+        for line in goalgrow.dry_run(root):
+            out(line)
+        return 0
+    if not guide or not judges_arg:
+        out(usage)
+        return 64
+    from umwayi import treegrow
+    judges = treegrow.parse_judges(judges_arg)
+    if today is None:
+        import datetime
+        today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    try:
+        found = grow(root, guide, judges, today, max_asks=max_asks, run=run, out=out)
+    except (UsageError, ConfigError) as e:
+        out(f"umwayi: error: {e}")
+        return 64
+    except ValueError as e:
+        out(f"{e}")
+        return 2
+    if found.get("stopped") not in ("", "same"):
+        return 2
+    return 0
 
 
 @dataclass(frozen=True)
@@ -293,9 +532,14 @@ def with_verdict(text: str, names, views, verdict: str, when: str) -> str:
 
 
 def talk(root, draft, names, when: str, run=None, read_line=input, out=print, tty=None,
-         nonce=lambda: secrets.token_hex(8)) -> bool:
+         nonce=lambda: secrets.token_hex(8), tree=False) -> bool:
     """The talk between the owner and the panel about a draft (see the module text). True when main-goal.md was written.
-    It needs a person at a terminal: the owner's `agree` is the owner's own word, never a file's or a helper's."""
+    It needs a person at a terminal: the owner's `agree` is the owner's own word, never a file's or a helper's.
+    The draft's current module is read each round: a missing one or one that is not a module of the draft raises
+    ModuleError before the members read. With tree=True the talk is instead about the goal tree of the project:
+    the draft is the owner's idea, the panel proposes goals, and agree writes the vetted tree."""
+    if tree:
+        return _tree_talk(root, draft, names, when, run=run, read_line=read_line, out=out, tty=tty, nonce=nonce)
     from deploy import shadow
     from umwayi import logbook
     from umwayi.fsutil import atomic_write
@@ -305,6 +549,7 @@ def talk(root, draft, names, when: str, run=None, read_line=input, out=print, tt
     draft, said = Path(draft), []
     for round_n in range(1, MAX_ROUNDS + 1):
         text = _draft(draft)  # read again each round: the owner may have changed it
+        current_module(text)  # refused here, before the members read, so a bad module spends nothing
         out(f"Round {round_n} of at most {MAX_ROUNDS}: the three panel members read the draft.")
         views = []
         for name in names:
@@ -359,6 +604,83 @@ def talk(root, draft, names, when: str, run=None, read_line=input, out=print, tt
     return False
 
 
+def _tree_talk(root, draft, names, when: str, run=None, read_line=input, out=print, tty=None,
+               nonce=lambda: secrets.token_hex(8)) -> bool:
+    """The tree talk of step 14: the draft is the owner's idea, the panel proposes goals, agree writes the vetted tree."""
+    from deploy import shadow
+    from umwayi import codemap, goalagree, goaltree, goaltalk
+    if not (tty or sys.stdin.isatty)():
+        out("Ask me first: the goal tree is agreed by the owner at a terminal. Nothing was started.")
+        return False
+    idea = _draft(draft)
+    try:
+        tree = goaltree.read(root)
+    except Exception:  # noqa: BLE001  closed: a tree out of shape cannot be talked over
+        tree = None
+    if tree is None:
+        out("No tree yet: grow one with the tree command first. Nothing was written.")
+        return False
+    try:
+        code_map = codemap.build(root)
+    except Exception as error:  # noqa: BLE001  closed: without a map the panel cannot answer
+        out(f"No: {error}. Nothing was written.")
+        return False
+    roots = [item for item in tree["nodes"] if item.get("parent") is None]
+    folders = list(roots[0].get("area", ())) if len(roots) == 1 else []
+    try:
+        from umwayi import goalbrief as _gb
+        brief = _gb.load(root)
+    except Exception as error:
+        out(str(error))
+        return False
+    agent = run or shadow._agent_run
+    ask = lambda prompt: agent(str(root), names[0], prompt)  # noqa: E731  one member answers each round
+    new_tree, record = goaltalk.run_talk(idea, tree, code_map, ask, read_line, out,
+                                         max_rounds=MAX_ROUNDS, slice_folders=folders,
+                                         nonce=nonce, day=when, brief=brief)
+    if record.get("outcome") != "agreed":
+        out(f"The talk ended ({record.get('outcome')}). The tree was not changed.")
+        return False
+    try:
+        store = Path(root) / ".umwayi" / "talk-record.json"
+        store.parent.mkdir(parents=True, exist_ok=True)
+        store.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    except Exception:  # noqa: BLE001  the tree is written; a record copy that fails does not undo it
+        pass
+    try:
+        goaltree.write(root, new_tree)
+    except Exception as error:  # noqa: BLE001  closed: a tree that cannot be written is not agreed
+        out(f"No: {error}. Nothing was written.")
+        return False
+    for line in record.get("open_questions", ()):
+        out(f"Open question: {line}")
+    out(f"The tree is written after a talk of {record.get('rounds')} round(s).")
+    try:
+        from umwayi import logbook
+        target = Path(root) / FILE
+        if not target.exists() and not target.is_symlink():
+            from umwayi.fsutil import atomic_write
+            atomic_write(target, idea.encode("utf-8"))
+        def _log(line):
+            logbook.append(Path(root), logbook.Entry(shadow.log_today(root, when), "umwayi main goal",
+                                                     line,
+                                                     "the owner typed agree at a terminal; the tree was vetted leaf by leaf",
+                                                     "No task row was added and nothing was started by this entry."))
+        end_date = brief.get("end_date") if isinstance(brief, dict) else None
+        goalagree.agree_write(root, new_tree, record, when, _log, end_date=end_date) if end_date else goalagree.agree_write(root, new_tree, record, when, _log)
+    except goalagree.AgreeError as error:
+        if error.word == "again":
+            out(f"{FILE} already holds this day with this hash. Nothing more was added.")
+            return True
+        out(f"No: {error}. {FILE} was not updated.")
+        return False
+    except Exception as error:  # noqa: BLE001  closed: a main goal that cannot be updated is not agreed
+        out(f"No: {error}. {FILE} was not updated.")
+        return False
+    out(f"{FILE} carries the dated part for {when}.")
+    return True
+
+
 def _draft(path: Path) -> str:
     """The draft's text, checked like the file itself: it has to be in shape before the panel reads it."""
     holder = path.parent
@@ -375,7 +697,10 @@ def _draft(path: Path) -> str:
 
 def main(argv=None, out=print, today=None, **kw) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
-    usage = "usage: python3 -m deploy.maingoal ROOT [--ask GUIDE | --talk DRAFT --panel A,B,C]"
+    usage = ("usage: python3 -m deploy.maingoal ROOT [--ask GUIDE | --talk DRAFT --panel A,B,C]\n"
+             "       python3 -m deploy.maingoal grow --guide NAME --judges A,B [--max-asks N] [--dry-run]")
+    if argv[:1] == ["grow"]:
+        return _main_grow(argv[1:], out=out, today=today, run=kw.get("run"))
     if len(argv) == 5 and argv[1] == "--talk" and argv[3] == "--panel":
         names = argv[4].split(",")
         if len(names) != 3 or len(set(names)) != 3 or not all(_NAME.fullmatch(n) for n in names):

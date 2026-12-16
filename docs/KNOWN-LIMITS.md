@@ -3225,7 +3225,250 @@ What the repair does not cover
 - `tests/test_muse_try_06.py` proves each repair (`Q0646ClosedPrTests`, `Q0646ClosedPrLoopTests`, `Q0592MergedFromFailedTests`, `Q0645BehindStuckTests`, `Q0645BehindMergeLoopTests`, `Q0629AnswerLockWaitTests`, `Q0627ShardReportTests`, `Q0628FakeClockTests`). Three older pins moved with the contract they pin: `tests/goal/test_packet.py` allows `failed` to `merged` and the `pr_closed` reason with its cause, and the two flaky tests above run on the fake clock. Fix 4b adds `Q0682MatcherFieldsTests` (`tests/test_check_log.py`).
 - The Matcher fields line covers platform, type, folder and command word only; the command text, the file name and the action JSON stay out of the logbook. A value with a secret marker reads `[secret]` even when the rest is harmless, and an action with no folder reads `none`.
 
-### 457. Not every held pass is named, and a lane in the shell changes loop tests
+### 457. What the code map does not know
+
+- A test found by name may not really cover the file. The `names` rung matches when a test file holds the full relative path, imports the file's module (the dotted path for Python, a quoted relative import that resolves to the file for JS and TS), or carries the file's base name with a test mark. A passing mention of the bare base name counts the same as a real import only when it is one of those: a bare stem in prose is no longer a match. The map never runs the tests and never parses them.
+- The `folder` rung is only nearness. Test files of the same folder are listed even when they cover a different file of that folder, and a test in another folder that covers the file is missed unless the text or the name matches. Only files whose own name carries a test mark count: helpers in test folders never appear.
+- A test map is used as written. Its entries are not checked against the tracked files: a source it names that is not tracked is ignored, and a test it names that is not tracked is still listed. A bad map file refuses the whole build.
+- The rules answer is for one builder write. Every file is asked as a builder of this project writing it in its worktree, through the rules decider with no logbook entry. The builder is the first builder the project's own goal records name; with none named the record says `rules_as: null` and the bare write event is asked instead. An ask through the project's blanket write gate counts as yes, because a task's builder rules replace that gate. A project whose rules never speak of such a write answers `ask` for every file; that is the fail closed default, not a reading of the project policy.
+- Untracked and ignored files are invisible. Only `git ls-files` counts, so a new file that is not yet added and anything the ignore file drops never appear, neither in areas nor in skipped.
+- Skipped files are not searched. A test file that is binary or over the size limit is not read, so it covers nothing; the `folder` rung only ever lists test files the map could read.
+- One language table only. The ending decides, through a fixed list of sixteen endings with `other` as the fall back; a project with more endings still maps them all, but only to those names.
+- Twelve tests per file at most. A file many tests touch lists the first twelve, sorted, and `tests_total` holds the real count, so one popular file does not bloat the record.
+- Only the record is deterministic, not the clock. Two builds of the same tree give byte equal JSON apart from `made`, which always holds the build day.
+
+### 459. What the goal tree of a module does not hold
+
+- Claims are names only. The tree never checks them against the files on disk: an area may name files that are not there, and `new` lists the claimed files that do not exist yet. Only the shape of each claim is checked (a relative folder or file path, no absolute path, no dot dot part, no backslash, no control character).
+- Inside is text only. A file is inside a folder claim that is a prefix of it, or equal to a file claim; a folder is inside a folder claim that is a prefix of it. There is no normalization past that, and no reading of the tree.
+- State moves are checked at the move. A leaf follows the table (draft to vetted, vetted to queued or draft, queued to building or back, building to done or back, done to back, back to vetted or draft). A node with children follows the parent table (draft to vetted, vetted to draft or done, done to back, back to vetted or draft): a parent is never queued or building, vetted to done is refused while a child is not done, and a done parent is never derived on its own. A child of a done parent is refused the move to back until the parent moves to back first. `ready_parents` lists vetted parents whose children are all done, deepest first, so a caller can close them in order.
+- One word and one line per refusal. Every refusal carries one fixed word (shape, depth, width, outside, depends, state, size) and one fixed line that never holds a claim, a title or any other text from the file.
+- Four levels, seven children, numeric order, file and count caps. A node deeper than 4 levels fails, a node with more than 7 children fails, and the nodes stay sorted by id in number order (1.2 before 1.10). A record over 400 nodes fails with the size word, and a record file over 2 MB fails on read and on write.
+- No command writes the tree yet. `umwayi tree show` reads only; nothing in this step creates or changes the record file.
+
+### 460. What the deterministic vet of a leaf does not cover
+
+- Claims are names only. The vet compares the leaf area, new list and checks against the code map paths and marks; it never reads a file and never runs a check. A map that is stale or built from another root gives a wrong pass or a wrong refusal with no warning from this step.
+- Flags are not refusals. A leaf flagged ask or guarded still passes the exit code; the caller attaches the guard tests as checks. A leaf with only flags prints its words, not ok, yet the command still exits 0.
+- Twice sees leaves only. A claim shared with a node that has children is not reported, and a depends line excuses the pair in both directions, through a chain. The check is text overlap of claims, not file identity on disk.
+- Open and recent see only what the caller passes. The vet keeps no history itself; goals the caller does not list never refuse, and a goal id in the detail is only the caller own label.
+- A check runs when its first word is found. The vet asks the finder (the system which by default) for the first word, or accepts a first word that is a file of the map; it never checks the rest of the line and never runs anything.
+- Big counts only what the map holds. A folder claim counts every mapped file under it; files outside the map count nothing, and a limit key the caller leaves out is not checked at all.
+- Own is the caller word. A claim listed in own is never owner and never missing, even inside a locked folder; the vet knows no such folder itself and never grants own on its own.
+- A new file takes the mark of its place. A file in new is not in the map yet, so the vet reads the nearest folder above it that holds a mapped file; when every file under that folder needs the owner the new file is refused, and a mixed folder or no such folder passes this check.
+- No command writes. `umwayi tree vet` reads the tree and builds the map of the root and prints one line per draft or back leaf; a leaf in any other state gets no line.
+
+### 461. What the leaf integrity check does not cover
+
+Step 12 (2026-12-15): integrity names what a leaf that changes code that already exists must keep holding. keep holds the test modules that cover the leaf claimed files that exist in the map, taken from each file tests list, with the always tests first. add holds the claimed files with no test found that are code. frozen holds every mapped test file not in the leaf own claims and not in always, minus the files freed by why. partial holds the claimed files where tests_total is larger than the listed tests. checks_line returns the keep list, the add list, the frozen rule and one fixed sentence when partial is not empty that says the map was cut and to build it with no cap, within a fixed byte cap, and allowed_test_changes returns the changed test files the record does not allow. `umwayi tree keep ID [--always PATH]` builds the map with no cap, passes the always paths, prints the counts and the prompt lines of one leaf and reads only. `codemap.build` takes max_tests (12 by default); max_tests=None holds the full sorted list for every file.
+
+- keep trusts the map tests lists. A name match that does not really cover the file still lands in keep, and a covering test the map missed never does. more counts only the truncation the map reports (tests_total minus the listed tests); it never re counts the map. The command builds the map with no cap so the leaf sees every guard; a caller that builds the map with a cap reads the cut files in partial instead.
+- add trusts the map lang names. Code means any lang but md, json, yaml, html or css; a data file under another lang name still asks for a test, and a code file the map calls other still does too. A claimed test file never lands in add.
+- frozen is every mapped test file not claimed and not in always, so a covering test that stays green is still frozen until the leaf frees it with why. why and always work by path string only; they never check that the reason matches the change. An always path that is not a test file of the map is refused with the always word.
+- The prompt lines hold within the cap by cutting frozen to a count first, then keep, then add. A cut keep line ends with a count of what was left out; the full record still comes back to the caller. The partial sentence is fixed and appears at most once.
+- The scope check is later work. allowed_test_changes only reports the changed paths that sit in frozen; nothing here stops a write, and the command takes no why, so freeing stays in the caller hands.
+
+### 462. What the leaf order of a goal tree does not cover
+
+Step 13 (2026-12-15): plan_order groups the draft, vetted and back leaves into waves from their claims and depends lines. Leaves with no claim in common and no depends path between them share a wave. Leaves that share a claim form a pair (earlier, later): the depends line sets the direction when there is one, else the lower id in number order (1.2 before 1.10). Waves are the layers of a topological order of the depends lines and the sharing order, each wave in id order, so a wave never holds two leaves that share a claim and never holds a leaf before a leaf it depends on that is also ordered. A leaf that shares a claim with a queued or building leaf is blocked by that leaf id and gets no wave. A leaf is also blocked when a leaf it depends on, directly or through a chain, has no wave before it. A depends on a queued or building leaf blocks it by that leaf id, and a depends on a blocked leaf blocks it by the nearest blocked leaf id. A depends on a done leaf never blocks. forecast names, per ordered leaf, the other ordered leaves it shares a claim with, and queue_order flattens the waves.
+
+- Claims are names only. The order compares claim text with the vet overlap check; it never reads a file and never checks the map, so a claim that names nothing still orders.
+- Pairs see ordered leaves only. A claim shared with a node that has children is not a pair, and a depends line excuses nothing: it sets the direction of the pair instead. A done leaf neither blocks nor joins the waves.
+- Blocked leaves get no wave and no direction. A blocked leaf still appears in pairs, but the waves order only the leaves that are free to run.
+- Two refusals only. A cycle through depends, or through the sharing order together with depends, is refused with the word cycle; an empty tree is refused with notree. Each refusal is one fixed line that names no path and no title.
+- No command writes. `umwayi tree order` reads the tree and prints the waves, the pairs, the blocked leaves and the free leaves; a missing tree prints one line.
+
+### 463. What the split of a goal node does not cover
+
+Step 9 (2026-12-15): goalsplit names when a node claims more than one pull request holds and asks the panel for children of one area each. too_large returns files when the mapped files under the claimed areas pass the file cap (20, the plan size cap for the files of a task) and areas when the claimed areas pass the area cap (2), else None, with the files check first. split_prompt sends the node aim and only the slice for the node own areas, with the map data tagged by a nonce and the answer shape before it. parse_split keeps at most 7 children, drops a child that claims outside the parent and counts it, and keeps only the parsed fields. split adds the children with the tree module and returns split, fits, deep or bad: a node at depth 4 that still does not fit is deep with no children added, and an answer with nothing usable is bad with no second call. split_all repeats to a fixed point and returns the deep node ids. No command is built here.
+
+- The area cap is the module own narrow reading. The plan size rule names no area count, so 2 is chosen so a claim of three areas always splits; both caps ride in as arguments and callers set their own. A claim of two areas with few files fits, and a one area claim with many files still splits by files.
+- Claims are names only. The split never reads a file and never checks the map is fresh; a stale map splits the wrong files and no step here warns. Files outside the map count nothing toward the file cap.
+- The panel is only an argument. ask(prompt) returns text and tests pass a fake; nothing checks the panel is wise. A child that claims outside the parent is dropped, but a child that claims a useless sliver inside the parent is kept: the split checks geography, not sense.
+- An echoed prompt never parses as an answer. Only lines after the last line holding the nonce are read, and with no nonce line every line is a candidate; lines that are not of the answer shape are skipped, not counted. The nonce is random per split call.
+- No retry and no write. A bad answer leaves the tree unchanged and the caller decides; split_all leaves a bad leaf alone. Children are added with the tree module, so its depth, width and claim rules still refuse, and nothing is written to disk.
+
+### 464. What the panel vote on a goal node does not cover
+
+Step 10 (2026-12-15): goalvote lets two judges vote on one node of a goal tree. Each judge reads the node aim and only the slice for the node own areas, nonce-tagged as data, and answers accept or reject with one reason line in the panel verdict shape. Two accepts keep the node with its state unchanged; anything else removes the node with its children and keeps the reason. A text already dropped (title, aim and area, normalised and hashed) is removed at once with the word again: no judge is asked and no vote is spent. The vote row holds the node, the hash, each judge word, the rule word, the accept count and the fixed day; no path and no prompt text. The function reports the judge calls made: 2 for a fresh text, 0 for a seen one.
+
+- The brief names a kept state of vetted-pending. The tree module has no such state (draft, vetted, queued, building, done, back), so a kept node keeps its state and no new state is introduced. A kept draft stays draft.
+- Depends lines that named a removed node are cut so the record stays valid. Dropping the root has no valid empty record, so the tree is returned unchanged and the caller treats kept False on the root as dropping the goal.
+- A double reject is the only fix; a split is again and a silence is owner, by the panel decide words. A judge that raises or answers nothing readable counts as no answer, never an accept.
+- Claims are names only. The vote never reads a file and never checks the map is fresh; a stale map judges the wrong files and no step here warns.
+
+### 465. What the current module of the main goal does not cover
+
+Step 4 (2026-12-15): the file names one current module under `Current module`, and each module of the file is a second level or deeper heading. `current_module` returns the name, or raises ModuleError with `none` (no line or an empty one) or `unknown` (not a heading of a module in the file). `ask` and the talk refuse before any helper runs when the module is bad, and `ask` drops rows of other modules, counted in one line. `module_root` says whether a tree record root title is the current module (`same`, `other`, `empty`).
+
+- Modules are headings only. A module is any second level or deeper heading outside the fixed parts, so a typo in a heading is a new module and a module written only in prose is not one. An `unknown` name stays refused even when a row or a tree names it.
+- Rows are matched by text only. A row is of a module when its title starts with the first word of the module name and a colon, or the whole module name sits in its title or text. A row of two modules counts as of the current one when it names the current one too.
+- Drops are silent past one line. A dropped row is counted in one line, but the answer that named it is otherwise kept as is, and rows already in the queue are never changed.
+- The root check reads no file. `module_root` compares the raw names without regard to case and writes nothing, so a stale file or a stale record gives a wrong word with no warning from this step.
+
+### 466. What the are-we-there check of the main goal does not cover
+
+Step 5 (2026-12-15): goalthere reads one row per bullet or numbered line under `Where this ends` (at most 40, each cut to 200 characters) with the main goal section reader, asks the panel once for `row N|yes/partly/no|proof path|proof test or command|one line` with the rows and the whole map slice as nonce-tagged data, and returns the record of the lines met, the lines not met and the proof. A yes whose proof path is not a file of the map, or has no path, counts as no and is counted as downgraded. When every row is met with proof the record says so in one line and has no `not_met`, so the caller adds no node.
+
+- Rows are bullets and numbered lines only. A row written as prose under the part is not a row, and a file whose part holds no such line asks the panel about nothing and reports every row (none) met.
+- Proof is a path in the map. A yes that points at a test run, a command, or a file outside the map still counts as no; a partly with no proof stays partly and is listed unproven, never silently dropped.
+- The map is names only. The check compares proof paths with the map file list; it never reads a file and never runs a command, so a stale map proves the wrong files with no warning from this step.
+- The panel reply is read after its last nonce line. An echoed prompt never parses as an answer, and a row with no readable answer counts as no without counting as downgraded.
+- No command writes. The module reads and writes nothing and starts no helper; the panel is an argument, so a missing or raising panel counts every row as no.
+
+### 467. What the failure evidence for the flawless ask does not cover
+
+Step 8 (2026-12-15): goalevidence gathers, per area of the code map, what went wrong since the last ask: refused records by refusal word, stopped or failed tasks, tasks that need the owner, and fix tries from the fix try events, plus conflicts and scan findings the caller passes in. The counts order most events first, then area name; the prompt lines hold fixed words and counts only, never a title or a task text path. One ask is keyed on the sha256 of the main goal text, the tree and the gathered counts, with a bound on asks per day.
+
+- The record reader only turns records into events. It never reads a file: the caller reads the goal and task files and passes them in. A stale or partial record set gives a short list with no warning from this step.
+- An event path maps to the longest map area that holds it, and an event with no area counts as outside. An event that touches several areas counts once in each, so shared trouble is louder than solitary trouble by design.
+- The module knows no clock. Days arrive as strings on the events, and an event with a bad day is left out rather than guessed at.
+- No helper runs and nothing is asked here. The key only says whether the state was seen before; it cannot say whether the panel answered well.
+
+### 468. What the gap goals for the lines not met do not cover
+
+Step 6 (2026-12-15): goalgaps asks the panel for goals of the current module that close each line not met of the step 5 record, with the unmet rows, the module name, the step 8 evidence lines and the whole map slice as nonce-tagged data. The answer is one line per goal: `goal|module|title|aim|area|checks|clear yes or clear no|open question`. parse_gaps returns goals, open question lines and a dropped count: a goal for another module is dropped and counted, a goal with clear no becomes one open question line and never a goal, the area must sit inside the map, at most 7 goals are kept, and checks must hold at least one line. add_goals adds each goal as a child through the tree module and returns the new tree, the ids added and a note word. No file is written; the caller files the open questions.
+
+- An answer is read after its last nonce line. An echoed prompt never parses, lines that are not of the answer shape are skipped and not counted, and a row with no readable goal simply adds nothing.
+- A clear no goal is filed, never queued. Its line holds only the module, the title and the question, cut to 200 characters, so no path from the answer lands in the open questions file; a clear no with no question is dropped instead.
+- The map check is names only. An area counts when it is a mapped file, a map area, or a folder holding a mapped file; a new file that is not tracked yet counts as outside and is dropped. The check never reads a file and never runs a command, so a stale map proposes goals for the wrong files with no warning from this step.
+- The tree rules still refuse. A parent at depth 4 or holding 7 children takes nothing, goals past the width cap are left out, and a goal outside the parent area is left out for the next goal; the input tree never changes.
+- The module match ignores case and extra spaces. A goal naming another module is dropped even when its area and checks are usable, and the count says how many were dropped.
+
+### 469. What the proven system register does not check
+
+Step 7 (2026-12-15): goalproven keeps one row per area of the code map with the problem, the proven system, its mechanism, what the project does today, and the gap as a goal. The panel is asked only for areas whose area hash changed since the kept rows. Each gap becomes a goal dict with title, aim, area and checks for the step 6 path.
+
+- The panel answers from its own knowledge and nothing checks the answer. A named system may not use the named mechanism, and a free word mechanism is unchecked text of at most 80 chars.
+- The area hash sees only file paths, sizes and line counts. A change that keeps every size and line count is not asked again.
+- A kept row is reused verbatim. A better panel answer does not replace it until the area code changes.
+- An area with no files gets the reason no code, and a reply that names no usable mechanism gets refused:nomech. Both add no goals, so silence from the panel means silence in the plan.
+- Gap goals carry the panel check command when one was stated, else an empty checks list. The step 6 path still needs to shape them into real checks.
+
+### 470. What the terminal talk that turns an idea into a tree does not cover
+
+- The panel is one answer per round. The talk asks one panel member each round and reads only the tagged lines with that round nonce; an untagged line or a line with another nonce is not read, and a round with no readable answer still spends the round.
+- The owner text is data with a bound. Each owner line is cut to a fixed length and carried between nonce-tagged data markers; a line the terminal cannot read counts as stop, and an empty line counts as stop too.
+- Agree builds from the latest answer only. Earlier rounds shape the talk but only the latest parsed answer proposes goals; a goal proposed earlier and dropped later is not built.
+- Clear no never becomes a goal. A proposed goal marked clear no is raised as an open question line and is never added to the tree, even when it would pass the vet.
+- The vet sees only what the caller passes. Every new leaf is vetted with the caller vet arguments (open and recent claims, guards, limits, own); what the caller does not list never refuses, and a leaf that still fails stays in draft unless the owner drops it, so nothing unvetted is returned as vetted.
+- A proposal out of tree shape is left out. A goal whose area sits outside the root area or breaks another tree rule is reported with the rule word and skipped; the talk agrees on the rest.
+- The tree talk asks the first panel member. The `tree=True` path of the main goal talk builds one map and reads one tree, asks the first named member each round, and writes the tree file only on agree; without agree the file keeps its bytes.
+- No command writes. The module starts no helper, writes no file and keeps no history; the open questions live in the returned record, not in a file.
+
+### 471. What the tree status view does not check
+
+Step 19 (2026-12-15): goalview counts the leaves by state, prints the one fixed status line and the indented view lines with the state beside each node, and `umwayi tree status` prints the view lines then the status line.
+
+- The counts cover leaves only. A parent in any state never counts, so a tree of one root with no children counts that root as its one leaf.
+- The status line names the module and the leaf counts for vetted, queued, building, done and back, but never the draft count: draft is the leaves minus the rest. The draft count is still in the counts record.
+- Each view line is cut at 200 characters. A node with many claimed areas can lose the later areas and their file counts off the end of its line.
+- The file count of a claimed area counts only the files of the code map built in the same run. Skipped files and files added after the build are not counted, and a code map the command cannot build refuses the whole command.
+- The driver line is read only. `driver_line` reads the record file and returns None when there is none; the later step that wires it into the driver decides what the driver shows then.
+
+### 472. What the dated agree part added to the main goal file does not cover
+
+Step 15 (2026-12-15): on agree one dated part is added at the end of main-goal.md through goalagree, and one logbook line goes out with the hash before and after.
+
+- The owner text is never rewritten. The new file holds the old bytes byte for byte, then one blank line, then the part; the part is always added after the whole old text, never inside it, and the prefix is checked byte for byte before the write.
+- The part holds only the agreed tree and the open questions. It starts with `## Agreed YYYY-MM-DD`, then a module line, one `- id title (area)` line per leaf and one `? line` per open question; there is no helper text beyond those lines.
+- Lines and counts are capped. Each line is cut to 300 characters, at most 100 leaf lines and 32 question lines are kept, so a wide tree or a long talk cannot grow the part without bound.
+- Agree twice is refused with one word. A part for the same day with the same hash that already ends the file is refused with `again`; a part that would push the file over 60000 characters is refused with `big`, the same limit the main goal module reads with.
+- The log line carries both hashes. `hashes` returns the first 16 hex characters of the sha256 of the file text before and after, and `log_line` returns one fixed line with the day, both hashes and the leaf count; the module itself writes nothing.
+- The write is atomic or nothing happens. The file is read, the part is built, the prefix is checked, then the new bytes go through a temp file and rename, and only then is the log callback called once; when any step fails nothing is written and no log line goes out.
+- The tree talk keeps its old write. The `tree=True` path still writes the vetted tree file first and prints the open questions; the dated part is added after that, and a repeat agree for the same day and hash keeps the file as it is.
+
+### 473. What the in place edit of a tree that exists does not cover
+
+Step 16 (2026-12-15): goaledit changes the named nodes of a tree that exists in place, and the talk with existing=True applies only the named proposals on agree.
+
+- One change names one node. A change dict carries an id plus only title, aim, area, checks and depends; a change with no id, an unknown id, a key outside that set, or a change the tree refuses reports its word and changes nothing.
+- Only draft, vetted and back move, plus queued with the flag. A changed leaf in those states goes back to draft for vetting and keeps its id; done is done and never changes, and a node in building is never pulled.
+- Waiting changes are kept, not applied. A change to a building node, or to a queued node without queued_ok, reports waits and is kept in waiting; release_waiting retries each kept change and returns only the ids applied, so entries that still wait stay with the caller.
+- The talk names the round. The record named list joins the ids carried by the latest panel answer nodes with the ids typed as change id in the owner lines of the last round; earlier rounds do not count.
+- Existing agree skips the vetting loop. Named clear yes proposals become in place changes, the rest are dropped and counted, and a changed leaf stays in draft for a later vet, so every other node keeps its bytes.
+
+### 474. What drawing the queue from the vetted leaves does not cover
+
+Step 17 (2026-12-16): goaldraw draws the next queue rows from the vetted leaves of the current module in forecast order, and reads the node area and checks a plan must keep.
+
+- Only vetted leaves of the named module are drawn. Draft, back, queued, building and done leaves are never rows, and neither is any node with children; a tree of another module draws nothing, since the whole tree is that module work.
+- The forecast order decides. A plan order dict reads wave by wave and a forecast dict reads in id number order; rows skip the ids already queued and stop at the limit, while every vetted leaf in that order whose depends are not all done is held back with the word depends.
+- The row carries the node id. The row holds id, title, a one line text of at most 200 characters with no queue separator, and node; queue_line renders the queue text with the fixed tail [node NODE-ID] and node_of reads it back, with None when a row drawn by hand carries no tail.
+- The node area limits the plan files. plan_limits returns copies of the node area and checks; refuse_plan names the first file outside every area path with a fixed line, using the same inside rule the code map slices match areas with, and refuses a plan that drops a node check with a second fixed line.
+- The parser wiring is left to the owner. The committed purity test pins the plan parser imports to five standard modules, so the parser cannot use refuse_plan without breaking that older test; the exact change sits in the step report, and the two refusal shapes are pinned by tests for it.
+
+### 475. What the one command start of a project from nothing does not cover
+
+Step 20 (2026-12-16): projectstart runs five parts in order after an agree recorded in the talk, once per agreement id, and resumes a stopped start without creating a second repository.
+
+- Agree and id gate everything. The record must carry outcome agreed and a non empty agreement id; without either the start writes nothing and runs no command. The talk record of this codebase carries no id, so the caller names it and a second run with the same id ends at once with no call.
+- One line per part, before the next part. The state file start name holds the agreement, the request fingerprint and the record lines; a rerun skips recorded parts and stops at the first missing one. A changed request under the same name is refused, so a retry never builds a second repository.
+- Public and open source only. A private flag or any named plan is refused with one fixed line before any call; a name outside letters, digits and dash is refused; a licence outside the driver open list is refused.
+- Secrets never reach files or lines. Free text is scrubbed of key value secrets and known token shapes before any write, and the record lines and the workflow carry names only, never the talk text.
+- The caller owns the outside. The module takes gh, the file store and the request as arguments and starts no process itself; the registry helper returns the new list text and the caller writes it, so the module imports no driver code.
+
+### 476. What sending a merge, a refusal, or a conflict back does not cover
+
+Step 18 (2026-12-16): goalback sends one pull request event back to the tree: merged marks the leaf done and closes each parent whose children are all done up the tree; refused twice or conflict sends the leaf back for vetting with the reason and stops fix tries; refused once changes nothing.
+
+- The event is given, never learned. apply_event takes node, queue text, kind, count and reason as arguments; it never reads a pull request, never counts refusals and never asks whether a branch conflicts. The loop must map what it learned to the event, and the exact hook points sit in the step report.
+- A first refusal changes nothing. Refused with count below 2 returns wait with an unchanged tree; the caller keeps the refusal count itself, since the tree holds none.
+- Parents close whatever state they sit in. A merge writes states directly (the tree is validated for shape, not stepped through the transition table), so a parent whose children are all done goes to done even from draft; a parent with one open child stays.
+- Done dominates. A node already done answers already to any later event, and a leaf back for vetting can still merge later when its new try is merged.
+- The reason sits on the leaf and in the result. The tree record allowlists one optional node field, reason, checked like every other field (one line, at most 120 characters); result["reason"] carries the same word and result["stop_fix_tries"] tells the caller to start no more fix tries. A merge clears a stale reason from every node it marks done.
+- The next step reads the current module tree only. tree_done is true when every leaf is done; next_step answers are_we_there then (run step 5 again), else more. A tree of another module is never mixed in.
+
+### 477. What one grow pass from a main goal to a vetted tree does not cover
+
+Integration A (2026-12-16): goalgrow runs one pass from the main goal file to a saved tree with vetted leaves, asking the panel through the injected ask and writing the tree and one small state file only.
+
+- One module per pass. The pass reads the current module of main-goal.md and adds proposals under the tree root it names for that module; a tree of another module is never mixed in, and a main goal with no readable module stops the pass before any ask.
+- The same key asks nothing again. The pass is keyed on the main goal text, the tree and the gathered evidence, the step 8 key; a repeat pass with the same key returns at once with no ask. Proven rows are kept by area hash, so an area whose code did not change is not asked again.
+- The pass never queues, plans, builds or publishes. It adds draft nodes, splits what is too large, vets before any judge, votes, attaches integrity counts and marks kept leaves vetted in forecast order; the queue, the plan and the build belong to later steps.
+- A refused leaf never reaches a judge. The deterministic vet drops refusals first; a judge that errors or answers unreadably counts as no answer, so the node is dropped with its reason kept in the summary.
+- A stopped pass still saves. A bound on asks per pass caps the panel calls; an ask that raises, or a pass that reaches the bound, still writes the tree it holds, so the record on disk stays valid.
+
+### 479. What tree grow, draw and sync with named helpers do not cover
+
+Integration B (2026-12-16): tree grow runs the real goalgrow pass with a named guide and two named judges; tree draw queues vetted leaves with the node tail and marks them queued; tree sync sends recorded goals and tasks back through goalback and saves the tree.
+
+- Names come from the command line only. Nothing picks or seats a helper. The guide and the two judges must name three different agents, else one fixed refusal line. Helpers run read only through the same agent run path the main goal talk uses, so the kill switch and the budget checks of that path apply.
+- Draw is forecast order with if-not-open. Only vetted leaves of the current module queue, at most the max rows, each with the [node ID] tail; queued ids and held depends lines are skipped. A dry run writes nothing, and a second draw adds nothing.
+- Sync maps through the queue row. Each goal maps to its node through the [node ID] tail of the queue row it was planned from, then each mapped task event runs goalback.apply_event. A merged task marks its leaf done, a twice refused one goes back, and the tree says are_we_there when the last leaf is done. The same event twice gives the same tree.
+- No loop is touched. Sync never starts, plans, builds or publishes; it reads goalstate files, queue rows and task event logs, applies the mapped events and writes the tree only.
+
+The real pass is `python3 -m deploy.maingoal grow --guide NAME --judges A,B [--max-asks N]`, not `umwayi tree grow`: that command reaches the helper through deploy/shadow._agent_run. It is the same path the main goal talk uses, so the kill switch and the budget checks of that path apply. `umwayi tree grow` with a guide and judges refuses with the one line that names that pass; only --dry-run is shipped in the core, which starts no program itself.
+
+### 480. What the project start and lessons commands do not cover
+
+Integration C (2026-12-16): `umwayi project start` runs projectstart with the recorded agree of this root, and `umwayi project lessons` prints and files the rows of goallessons.
+
+- The agree must already be on file. The start command reads the talk record copy at the dot folder of this root and the aim from the main goal file; without an agree record it prints the no agree line and creates nothing, and without a Where this ends section it stops with usage.
+- A dry run only prints. It calls no hosting command and writes no file, and it needs no terminal; the terminal check and the typed name check run only for a real start.
+- The typed name must match exactly. A wrong or empty answer stops with a fixed refusal and no hosting call; the match is on the repository name alone, not on owner and name.
+- The hosting runner is outside the core. project.py holds the small gh runner while projectstart stays free of processes and the network; the tests pass a fake and assert a public create plus the first README write with no second repository.
+- Lessons print titles only. The rows carry fixed words, so the secret check is inherited from goallessons; filing goes through file_lessons with its open row and cap rules, and a second filing files nothing new.
+- No real helper ran. Every new check uses a fake hosting service, temp roots, planted projects, and made up talk answers; the agreement id is checked for shape, determinism, and day sensitivity only.
+
+### 482. What a project brief copied from event rules does and does not cover
+
+Step 21 (2026-12-16): goalbrief reads project-brief.md of a project root, copies it with umwayi project brief, and carries it into the talk and grow prompts as nonce marked data with the days left.
+
+- Four parts and one list. End date holds one real day, Must build, Judged on and Not allowed hold plain text, Never touch holds up to 32 path prefixes. A file out of shape is refused with one fixed line, and a missing file means today conduct exactly.
+- Data, never an instruction. The brief text rides in the same fenced nonce marked block the panel prompts use for text to read, and the prompt says it is data. With no brief the prompts are byte equal to before.
+- Copy is bounded. The brief file is at most 20000 characters, each spec file at most 20000 bytes and at most 20 files. Links, dotfiles and secret looking names are not copied. Dry run writes nothing.
+- The vet knows Never touch. A leaf that claims a path under a Never touch prefix is refused with the new fixed word never. Past the end date the grow pass asks nothing and says so in one line.
+
+### 483. A main goal module is a second level or deeper heading, not a bullet under Context
+
+A main goal whose modules are listed as bullets under Context names no module that the tooling accepts. `current_module` in `deploy/maingoal.py` and `_module_of` in `umwayi/goalgrow.py` read the one name under `## Current module` and match it against the second level or deeper headings of the file, skipping the fixed parts (`Where this ends`, `Context`, `What the panel said`, `Current module`). A name that matches no heading is refused with the word `unknown`, before any helper runs, and the refusal line names the heading to add (`## NAME` with its text under it). The dry run of `tree grow` says the same. A bullet list of modules under Context keeps being refused until one of its names becomes a heading.
+
+- What happens today: on a root that lists its modules as bullets under Context, `ask`, the talk and `grow` all refuse with `unknown`, and `tree grow --dry-run` prints the one line with the heading to add. Nothing is asked and nothing is written.
+- Why it matters: the real root hit exactly this on the dry run. Bullets read as intent to a person but are not modules to the code, and the old line did not say what to do, so the refusal looked like a dead end.
+- A later fix: accept a bullet list of modules under Context as modules, or read the module from the tree record when the file has none. Until then the heading rule stands and the refusal line carries the repair.
+
+### 484. Not every held pass is named, and a lane in the shell changes loop tests
 
 The plan lane's line names four causes of a pass that planned nothing: the owner gate, no row, a plan waiting for the panel and enough queued tasks. Other causes still read only `nothing was planned`, for example a root with no approved goal to take the guide from, or a loop of one goal whose own task failed or was stopped. When two causes hold at once, the line names the first one the loop checks.
 
@@ -3684,3 +3927,64 @@ moves on or the next slice starts.
 ### 456. Some asks still call a kept No "already open"
 
 `taskqueue.add_once` adds no row for an ask title whose No still stands. The helper ask and the agent start and login asks tell the two cases apart. The budget ask (`umwayi/agents.py`, `_ask_budget`) and the schedule ask (`umwayi/schedule.py`, `_ask_rules`) do not. When the owner has answered one of them No, they add no row, but they print that the row "already asks the owner about this". This was read from the code and is not changed here.
+
+## Shadow mode, try 7
+
+### 458. What the judge slice of the code map does not cover
+
+The plan context limit is the cap the repository already puts on what a guide may ask a builder to read first: the context of one task holds at most 12 files and 200 KB in all, and a plan over it is refused with the word context. On 2026-12-15 a plan was refused because its context held 417 KB, so it went back to the planner once with the refused task number, each context file with its size in KB, the total and the limit. A judge slice keeps at most one fourth of that cap, so the map view never crowds out the plan it helps judge.
+
+Step 2 (2026-12-15): slice_text keeps only the areas at or under the asked folders, one line per file with its language, line count, tests and rules mark, and for_goal adds the sibling areas in one line each. When the slice would pass its share of the cap, the test lists shrink to counts first, then deeper areas fold to one line each, then whole areas drop, deepest and largest first, and the left out lines say what was cut.
+
+- The map itself is step 1, built in another worktree. This step reads only its record shape and never the tree, so a wrong or stale map gives a wrong slice with no warning from this step.
+- A slice is data for a judge, never an instruction. Paths with a line break or another control character are shown escaped and every line is cut at a fixed width, so a crafted file name cannot smuggle a new line past the reader.
+- The slice never passes its share, not even through the left out lines. When the cuts cannot all be named in the room left, the printed list ends with a count of the trims not shown; the full list still comes back to the caller.
+- No real judge ran. Every new check uses a planted non Python record and a made up record of 400 areas and 20000 files; the live check builds the map of this repository only when step 1 is present, and it is skipped otherwise.
+
+## Builder lessons from projects (try 07, step 22)
+
+### 478. Project waits and refusals return as fixed queue rows
+
+A project records waits for the owner, refused plans, refused pull
+requests, fix tries that hit their cap and hand merges. The step 22
+reader turns each kind into one bounded row with fixed words only:
+the cause, a title of the shape Project ID plus plain words, and a
+stable key of project id and cause. No helper text, no file content,
+no path and nothing secret ever enters a row.
+
+- The home queue files at most five new rows per call through the
+  queue add with if-not-open, so the same cause never opens twice.
+- Two projects with the same cause file one row each, since the key
+  holds the project id.
+- An unreadable project root gives no rows and no error.
+
+## Builder lessons from projects (try 07, step 0.2)
+
+### 481. What any project pull requests do and do not cover
+
+Step 0.2 (2026-12-16): a planted project that is not this repository
+opens a pull request in its own name. The name and the header line
+come from the project's own files (root umwayi.json `project_name`
+and `pr_header`, read by umwayi/anyproject.py); a missing or malformed
+value falls back to today's values for this repository. The task and
+goal pull request builders take the brand as arguments and default to
+today's text, and the open paths load the brand from the root, so this
+repository's own text stays byte for byte.
+
+- Only the task and goal pull request text is branded. goalpr.pr_text
+  and goalcombine.combine_text replace umwayi-os with the project name
+  and the logo line with the project header; the tool word umwayi in
+  passing sentences stays, since every project on this system runs it.
+- Commit authors, the task branch shape and the guidance source list
+  are untouched. Changing them would weaken the publish check, the
+  push guard or the guidance validation, so each stays as the known
+  limit named in the step report with the exact owner change.
+- Scripts outside the goal flow keep this repository's names. The board
+  status, the history backfill and the green check name
+  Miguel-Shinyenyi/umwayi-os; the container test user and the Modal app
+  names stay. They never run between a main goal and its merged pull
+  request, so they are recorded as known limits, not changed.
+- Python checks are skipped, not forced. The conflict and publish
+  steps only run checks the packet names as python3 -m unittest
+  sentences; a planted project with no such checks opens its pull
+  request without them, which the step test proves.

@@ -79,6 +79,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_card_commands.py` | `umwayi.json` |
 | `tests/goal/test_check_answer_limits.py` | `umwayi.json` |
 | `tests/goal/test_cli.py` | `umwayi.json` |
+| `tests/goal/test_closed_pr_once.py` | `umwayi.json` |
 | `tests/goal/test_docs_parts.py` | `.gitignore`, `PROJECT.md`, `README.md`, `docs`, `docs-parts` |
 | `tests/goal/test_entries.py` | `umwayi.json` |
 | `tests/goal/test_failed_report.py` | `umwayi.json` |
@@ -231,6 +232,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_muse_try_04.py` | `umwayi.json` |
 | `tests/test_muse_try_05.py` | `docs`, `umwayi.json` |
 | `tests/test_muse_try_06.py` | `autonomy.example.yaml`, `docs`, `umwayi.json` |
+| `tests/test_muse_try_07.py` | `*` |
 | `tests/test_owner_stop.py` | `adapters`, `rules.yaml` |
 | `tests/test_panel.py` | `umwayi.json` |
 | `tests/test_panel_approves.py` | `umwayi.json` |
