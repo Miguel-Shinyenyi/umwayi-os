@@ -2292,6 +2292,27 @@ def _lane_line(ctx, prior, held=()):
     return (f"Loop: plan lane: {owner} {plans} for the owner, {ready} of at most {most} ready{where}; {did}.")
 
 
+def _ended_by(ctx, what):
+    """G-0303: a plan lane loop that the guard or a drain ends says so in its plan lane line. Another lane says nothing.
+    The counts of the line are read from records; when they cannot be read the line goes without them, so the line never
+    changes how the loop ends."""
+    if lane() != PLAN_LANE:
+        return
+    try:
+        line = _lane_line(ctx, "nothing", [what])
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+        line = f"Loop: plan lane: nothing was planned, held by {what}."
+    ctx.say(line)
+
+
+def _say_halt(ctx, halt):
+    """Say the line that ends the loop, after the plan lane line when a drain is what ends it."""
+    if halt == (OK, DRAIN_LINE):
+        _ended_by(ctx, "the drain")
+    (ctx.say if halt[0] == OK else ctx.warn)(halt[1])
+    return halt[0]
+
+
 def _plan_pass(ctx, goal, st):
     """One pass of the plan lane: it keeps a plan ready and does nothing else. It starts no task, publishes nothing,
     repairs nothing and records no merge: those are the build lane's. It asks for a plan in every pass in which the
@@ -2323,9 +2344,12 @@ def _pass_steps(ctx, goal, st):
     st.begin()
     halt = _halt(ctx, goal)
     if halt:
-        (ctx.say if halt[0] == OK else ctx.warn)(halt[1])
-        return halt[0]
-    gl._guard(ctx)
+        return _say_halt(ctx, halt)
+    try:
+        gl._guard(ctx)
+    except (gl.AskFirst, guidance.AskFirst):
+        _ended_by(ctx, "the guard")
+        raise
     if lane() == PLAN_LANE:
         return _plan_pass(ctx, goal, st)
     try:
@@ -2523,8 +2547,7 @@ def _wait(ctx, goal, wait_s, sleep):
         sleep(1)
         halt = _halt(ctx, goal)
         if halt:
-            (ctx.say if halt[0] == OK else ctx.warn)(halt[1])
-            return halt[0]
+            return _say_halt(ctx, halt)
     return None
 
 
