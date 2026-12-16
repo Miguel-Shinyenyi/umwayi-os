@@ -1,8 +1,11 @@
 """deploy/notify.py and deploy/rootstate.py (G-0256 T-05): what the owner is told, once, in ids and counts only."""
+import contextlib
 import http.server
+import io
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from deploy import notify, rootstate as rs
@@ -133,6 +136,75 @@ class SendTests(unittest.TestCase):
         env = {notify.TOPIC_ENV: TOPIC, notify.SERVER_ENV: f"http://127.0.0.1:{server.server_port}"}
         self.assertTrue(notify.send(self.m, env))
         self.assertEqual(got, [(f"/{TOPIC}", "umwayi: Needs you", self.m.text.encode())])
+
+
+class LogLineTests(unittest.TestCase):
+    def setUp(self):
+        self.lines = []
+        self.env = {notify.TOPIC_ENV: TOPIC}
+        self.m = notify.Message("k", "owner", "Project toy: 1 task(s) needs you (G-0001 T-01).")
+
+    def send(self, post, message=None, env=None):
+        return notify.send(message or self.m, self.env if env is None else env, post, log=self.lines.append,
+                           clock=lambda: datetime(2026, 12, 16, 9, 5, 7, tzinfo=timezone.utc))
+
+    def test_a_send_logs_one_line_with_the_time_the_title_and_the_text(self):
+        self.assertTrue(self.send(lambda *a: 200))
+        self.assertEqual(self.lines, [f"2026-12-16T09:05:07Z notify sent: Needs you: {self.m.text}"])
+
+    def test_the_default_log_prints_and_a_clock_in_another_zone_is_shown_in_utc(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            notify.send(self.m, self.env, lambda *a: 200,
+                        clock=lambda: datetime(2026, 12, 16, 11, 5, 7, tzinfo=timezone(timedelta(hours=2))))
+        self.assertEqual(out.getvalue(), f"2026-12-16T09:05:07Z notify sent: Needs you: {self.m.text}\n")
+
+    def test_a_failed_post_or_a_500_logs_one_line_not_sent(self):
+        def boom(url, data, headers):
+            raise OSError("down")
+        for post in (boom, lambda *a: 500):
+            self.lines.clear()
+            self.assertFalse(self.send(post))
+            self.assertEqual(self.lines, [f"2026-12-16T09:05:07Z notify not sent: Needs you: {self.m.text}"])
+
+    def test_tell_logs_one_line_per_message(self):
+        texts = ["First notice.", "Second notice."]
+        extra = [notify.Message(f"x:{n}", "owner", t) for n, t in enumerate(texts)]
+        texts.append(notify.digest("toy", DAY, state(), 100).text)
+        with tempfile.TemporaryDirectory() as tmp:
+            got = notify.tell("toy", DAY, None, state(), 100, Path(tmp) / "s.json", self.env, lambda *a: 200,
+                              extra=extra, log=self.lines.append)
+        self.assertEqual(got, (3, 0))
+        self.assertEqual(len(self.lines), got[0])
+        for line, text in zip(self.lines, texts):
+            self.assertIn(" notify sent: ", line)
+            self.assertTrue(line.endswith(f": {text}"), line)
+
+    def test_no_line_holds_the_topic(self):
+        def boom(url, data, headers):
+            raise OSError(url)
+        self.send(boom)
+        self.send(lambda *a: 500)
+        self.send(lambda *a: 200)
+        self.send(lambda *a: 200, notify.Message("k", "owner", f"a text with {TOPIC} in it"))
+        self.assertEqual(len(self.lines), 4)
+        for line in self.lines:
+            self.assertNotIn(TOPIC, line)
+
+    def test_an_unsafe_text_is_not_printed_and_no_topic_logs_nothing(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertFalse(self.send(lambda *a: 200, notify.Message("k", "owner", "unsafe/text")))
+            self.assertFalse(notify.send(notify.Message("k", "owner", "unsafe/text"), self.env, lambda *a: 200))
+            self.assertFalse(self.send(lambda *a: 200, env={}))
+            self.assertFalse(notify.send(self.m, {}, lambda *a: 200))
+        self.assertEqual((self.lines, out.getvalue()), ([], ""))
+
+    def test_a_log_that_raises_changes_nothing(self):
+        def bad(line):
+            raise RuntimeError("no log")
+        self.assertTrue(notify.send(self.m, self.env, lambda *a: 200, log=bad))
+        self.assertFalse(notify.send(self.m, self.env, lambda *a: 500, log=bad))
 
 
 class TellTests(unittest.TestCase):
