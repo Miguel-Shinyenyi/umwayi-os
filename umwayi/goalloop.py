@@ -99,7 +99,7 @@ import sys
 import threading
 import time
 
-from umwayi import budget, fsutil, goal as gl, goalci, goalcombine, goalconflict, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, logbook
+from umwayi import budget, fsutil, goal as gl, goalci, goalcombine, goalconflict, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, treedraw, treesync
 from umwayi import goalbranch, goalsync, guidance, kill, rules, taskqueue, trouble, units
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
@@ -2151,6 +2151,155 @@ def _is_covered(ctx, goal):
         return False
 
 
+def _tree_observe(ctx, st):
+    """The merges the tree sync reads: `observe_merges` for every approved goal that is not stopped, under the goal
+    lock, the same observation step 3 of the build lane makes. A busy lock or a record that cannot be read skips the
+    fresh merges with one fixed line, and the pass goes on."""
+    try:
+        with gr.waited_goal_lock(ctx.root, ctx.env().sleep):
+            env = ctx.env()
+            for goal in gs.list_goals(ctx.root):
+                try:
+                    g = gs.read_goal(ctx.root, goal)
+                except UmwayiError:
+                    continue
+                if g["approved"] and not g["stopped"]:
+                    gr.observe_merges(env, goal)
+    except Exception:  # noqa: BLE001 a busy lock, an unreadable record, or git that cannot be read
+        st.note(ctx, "Loop: tree sync waits: merges could not be observed.")
+
+
+def _tree_sync(ctx, st):
+    """Auto-6, step A: run `treesync.run` once per pass. It is idempotent, so running it again changes nothing new.
+    One logbook entry, only when it changed a node. Never an error that stops the pass: any problem is one fixed
+    line and the pass goes on."""
+    try:
+        found = treesync.run(ctx.root)
+    except Exception:  # noqa: BLE001 a tree, a record or a queue row that cannot be read or written
+        st.note(ctx, "Loop: tree sync waits: the tree could not be synced.")
+        return
+    applied = [a for a in found.get("applied", ()) if isinstance(a, dict)]
+    done = sum(1 for a in applied if a.get("word") == "done")
+    back = sum(1 for a in applied if a.get("word") == "back")
+    st.note(ctx, f"Loop: tree sync: {done} leaf(s) done, {back} sent back for vetting.")
+    if not (done or back):
+        return
+    try:
+        logbook.append(ctx.root, logbook.Entry(ctx.when, "umwayi goal loop",
+                                               f"Tree sync: {done} leaf(s) done, {back} sent back for vetting.",
+                                               "the recorded goals and tasks",
+                                               "No task was planned, approved or built by this entry."))
+    except Exception:  # noqa: BLE001 a logbook that cannot be written does not undo the sync
+        st.note(ctx, "Loop: tree sync waits: the logbook could not be written.")
+
+
+def _tree_draw(ctx, st, tree):
+    """Auto-6, step B: when fewer open plannable rows of the current module than the plan lane keeps ready, queue the
+    missing number (at most three) of vetted leaves the tree holds and the queue lacks. Nothing runs and nothing is
+    said when nothing is missing or no vetted leaf waits. Never an error that stops the pass."""
+    try:
+        module = treedraw.current_module(ctx.root, tree)
+    except Exception:  # noqa: BLE001 a module that cannot be read draws nothing
+        st.note(ctx, "Loop: tree draw waits: the module could not be read.")
+        return
+    try:
+        open_rows = taskqueue.open_tasks(ctx.root)  # a missing queue.md simply has none
+    except Exception:  # noqa: BLE001 a queue that cannot be read draws nothing
+        st.note(ctx, "Loop: tree draw waits: the queue could not be read.")
+        return
+    if module:
+        have = sum(1 for r in open_rows
+                   if not taskqueue.asks_the_owner(r.title) and gl._row_of_module(r, module))
+    else:
+        have = sum(1 for r in open_rows if not taskqueue.asks_the_owner(r.title))
+    missing = _max_ready_plans() - have
+    if missing <= 0:
+        return
+    try:
+        rows, _held, _module = treedraw.draw_rows(ctx.root, min(missing, 3))
+    except Exception:  # noqa: BLE001 a tree that cannot be drawn queues nothing
+        st.note(ctx, "Loop: tree draw waits: the tree could not be drawn.")
+        return
+    if not rows:
+        return  # no vetted leaf waits to be queued: nothing runs and nothing is said
+    try:
+        found = treedraw.run(ctx.root, limit=min(missing, 3))
+    except Exception:  # noqa: BLE001 a queue or tree that cannot be written queues nothing
+        st.note(ctx, "Loop: tree draw waits: its rows could not be queued.")
+        return
+    added = found.get("added", ())
+    st.note(ctx, f"Loop: tree draw: {len(added)} row(s) queued.")
+
+
+def _tree_steps(ctx, st):
+    """Auto-6, steps A and B in the plan lane pass: after the loop has seen merges, sync the tree once and draw the
+    missing rows. No tree: neither step runs and nothing is printed, as before. Never an error that stops the pass."""
+    try:
+        tree = goaltree.read(ctx.root)
+    except Exception:  # noqa: BLE001 a tree that cannot be read syncs and draws nothing
+        st.note(ctx, "Loop: tree sync waits: the goal tree could not be read.")
+        return
+    if tree is None:
+        return
+    _tree_observe(ctx, st)
+    _tree_sync(ctx, st)
+    _tree_draw(ctx, st, tree)
+
+
+def _requeue_stale_task(ctx, goal, task, t):
+    """The owner's yes without the answer: the same state change `answer_approval` makes for yes, with reason
+    `answered` replaced by `root_current`. No `Approval answered` entry is written, because the owner did not answer;
+    the queue row is answered and closed as the root being current again."""
+    next_state, reason = gp.reason_for("root_now_current")
+    a = t.get("approval") or {}
+    row = a.get("row")
+    try:
+        gs.change_state(ctx.root, goal, task, next_state, reason, when=ctx.when, now=ctx.now,
+                        close_row=(row, "Root current") if row else None)
+    except (UmwayiError, OSError):
+        return False
+    return True
+
+
+def _requeue_stale(ctx, st):
+    """Auto-7: `stale` is not a decision, it is the reason of the cause `main_behind_origin`: the root was behind
+    origin/main when the task tried to start. When the loop sees a task that needs the owner with reason `stale` and
+    the root now holds origin/main (the read-only question of `umwayi/goalsync.py`, through `goalgit.stale`), the loop
+    puts the task back in `queued` itself and says one line. When the root is still behind, or git cannot say, the task
+    waits for the owner as before. The panel code and the owner's answer command are unchanged."""
+    try:
+        goals = gs.list_goals(ctx.root)
+    except UmwayiError:
+        return
+    try:
+        with gr.waited_goal_lock(ctx.root, ctx.env().sleep):
+            for goal in sorted(goals):
+                try:
+                    tasks = gs.list_tasks(ctx.root, goal)
+                except UmwayiError:
+                    continue
+                for task in sorted(tasks):
+                    try:
+                        t = gs.read_task(ctx.root, goal, task)
+                    except UmwayiError:
+                        continue
+                    if t["state"] != "needs owner" or t.get("reason") != "stale":
+                        continue
+                    try:
+                        behind = gr.gg.stale(ctx.root)
+                    except (UmwayiError, gr.gg.Refused, OSError):
+                        continue  # git cannot say: the task waits for the owner as before
+                    if behind:
+                        continue
+                    if _requeue_stale_task(ctx, goal, task, t):
+                        st.note(ctx, f"Loop: goal {goal} task {task} waited for the owner (stale), but the root is "
+                                    "current now. It is queued again.")
+    except gs.GoalLockBusy:
+        return  # another goal command holds the goal lock: the next pass looks again
+    except (UmwayiError, OSError):
+        return
+
+
 def _may_start(ctx, goal, st):
     """Steps 5 and 6: (True, None, halted goals), or (False, what the pass returns, None) when nothing may start."""
     end, halted = _end_all(ctx, st) if goal == ALL else (_end(ctx, goal), set())
@@ -2300,6 +2449,8 @@ def _plan_pass(ctx, goal, st):
     st.note(ctx, "Loop: this is the plan lane. It keeps a plan ready and builds nothing.")
     st.planned = False  # each pass may plan: `_wants_plan` says no while a plan waits or enough tasks are queued
     try:
+        _tree_steps(ctx, st)  # Auto-6: after merges, sync the tree once and draw the missing rows
+        _requeue_stale(ctx, st)  # Auto-7: a stale wait whose root is current goes back to queued
         # Muse try 6, step 3 (Q-0554): then more, until enough plans or runnable goals exist.
         prior = _keep_ready(ctx, goal, st)
         _fill_ready(ctx, goal, st, prior)
@@ -2334,6 +2485,7 @@ def _pass_steps(ctx, goal, st):
         st.idle = st.soon = True
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
         return None
+    _requeue_stale(ctx, st)  # Auto-7: a stale wait whose root is current goes back to queued
     every = goal == ALL
     _adopt(ctx, st)
     _publish(ctx, st, every)
