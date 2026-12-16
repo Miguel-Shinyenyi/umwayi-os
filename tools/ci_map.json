@@ -364,6 +364,7 @@
   "tests/test_muse_try_07_talk.py": [],
   "tests/test_muse_try_07_there.py": [],
   "tests/test_muse_try_07_tree.py": [],
+  "tests/test_muse_try_07_treeflag.py": [],
   "tests/test_muse_try_07_vet.py": [],
   "tests/test_muse_try_07_view.py": [],
   "tests/test_muse_try_07_vote.py": [],

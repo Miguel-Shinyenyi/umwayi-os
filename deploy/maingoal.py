@@ -9,9 +9,10 @@ same way.
 
     python3 -m deploy.maingoal ROOT                   print the main goal and whether its shape is right; start nothing
     python3 -m deploy.maingoal ROOT --ask GUIDE       ask the guide once and add what is left as task rows
-    python3 -m deploy.maingoal ROOT --talk DRAFT --panel A,B,C
+    python3 -m deploy.maingoal ROOT --talk DRAFT --panel A,B,C [--tree]
                                                       the owner and the panel talk a draft over; the file is created
-                                                      only when they agree (see "How a main goal is made" below)
+                                                      only when they agree (see "How a main goal is made" below);
+                                                      with --tree the talk is instead about the goal tree
     python3 -m deploy.maingoal grow --guide NAME --judges A,B [--max-asks N] [--dry-run]
                                                       one real grow pass from the main goal to a vetted tree with
                                                       a named guide and two named judges (see `grow` below); the root
@@ -612,13 +613,13 @@ def _tree_talk(root, draft, names, when: str, run=None, read_line=input, out=pri
     if not (tty or sys.stdin.isatty)():
         out("Ask me first: the goal tree is agreed by the owner at a terminal. Nothing was started.")
         return False
-    idea = _draft(draft)
+    idea = _draft(Path(draft))
     try:
         tree = goaltree.read(root)
     except Exception:  # noqa: BLE001  closed: a tree out of shape cannot be talked over
         tree = None
     if tree is None:
-        out("No tree yet: grow one with the tree command first. Nothing was written.")
+        out("No tree yet: grow one with the tree command first with python3 -m deploy.maingoal grow --guide NAME --judges A,B. Nothing was written.")
         return False
     try:
         code_map = codemap.build(root)
@@ -697,19 +698,25 @@ def _draft(path: Path) -> str:
 
 def main(argv=None, out=print, today=None, **kw) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
-    usage = ("usage: python3 -m deploy.maingoal ROOT [--ask GUIDE | --talk DRAFT --panel A,B,C]\n"
+    usage = ("usage: python3 -m deploy.maingoal ROOT [--ask GUIDE | --talk DRAFT --panel A,B,C [--tree]]\n"
              "       python3 -m deploy.maingoal grow --guide NAME --judges A,B [--max-asks N] [--dry-run]")
     if argv[:1] == ["grow"]:
         return _main_grow(argv[1:], out=out, today=today, run=kw.get("run"))
-    if len(argv) == 5 and argv[1] == "--talk" and argv[3] == "--panel":
+    if len(argv) in (5, 6) and argv[1] == "--talk" and argv[3] == "--panel":
         names = argv[4].split(",")
         if len(names) != 3 or len(set(names)) != 3 or not all(_NAME.fullmatch(n) for n in names):
+            out(usage)
+            return 64
+        tail = argv[5:]
+        if tail not in ([], ["--tree"]):
             out(usage)
             return 64
         if today is None:
             import datetime
             today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
         try:
+            kw = dict(kw)
+            kw["tree"] = bool(tail)
             return 0 if talk(argv[0], argv[2], names, today, out=out, **kw) else 2
         except MainGoalError as e:
             out(f"No: {e}. Nothing was written.")
