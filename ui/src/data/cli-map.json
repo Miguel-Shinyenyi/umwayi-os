@@ -392,6 +392,16 @@
           "help": "order the draft, vetted and back leaves by claims and depends lines: waves, pairs and blocked leaves (changes nothing)",
           "line": "order the draft, vetted and back leaves by claims and depends lines: waves, pairs and blocked leaves (changes nothing)",
           "children": []
+        },
+        {
+          "name": "grow",
+          "path": [
+            "tree",
+            "grow"
+          ],
+          "help": "run one grow pass from the main goal to a vetted tree (integration A; --dry-run asks nobody and writes nothing)",
+          "line": "run one grow pass from the main goal to a vetted tree (integration A; --dry-run asks nobody and writes nothing)",
+          "children": []
         }
       ]
     },

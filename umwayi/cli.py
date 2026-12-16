@@ -337,6 +337,8 @@ def build_parser() -> argparse.ArgumentParser:
     tkp.add_argument("node_id", help="the leaf id, for example 1.1")
     tkp.add_argument("--always", action="append", default=[], help="a test file that runs on every change (repeat)")
     trsub.add_parser("order", help="order the draft, vetted and back leaves by claims and depends lines: waves, pairs and blocked leaves (changes nothing)")
+    tgr = trsub.add_parser("grow", help="run one grow pass from the main goal to a vetted tree (integration A; --dry-run asks nobody and writes nothing)")
+    tgr.add_argument("--dry-run", action="store_true", help="ask nobody, write nothing, print what the pass would ask")
 
     au = sub.add_parser("autonomy", help="graded autonomy (layer 13): the owner's record, the score per class and "
                                          "autonomy.yaml; off by default")
@@ -912,6 +914,8 @@ def _cmd_tree(args, out) -> int:
             return _cmd_tree_order(args, out)
         if getattr(args, "tree_command", None) == "status":
             return _cmd_tree_status(args, out)
+        if getattr(args, "tree_command", None) == "grow":
+            return _cmd_tree_grow(args, out)
         record = _goaltree.read(Path(args.root))
         if record is None:
             out.write("No tree yet.\n")
@@ -1082,6 +1086,37 @@ def _cmd_tree_status(args, out) -> int:
     except (Exception, KeyboardInterrupt) as e:
         try:
             sys.stderr.write("umwayi: tree status: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_tree_grow(args, out) -> int:
+    """Muse try 7, integration A: `umwayi tree grow [--dry-run]`.
+
+    With --dry-run, prints what one pass would ask. Asks nobody and
+    writes nothing. Without it, refuses: the real pass asks a guide
+    and two judges, and that wiring is not shipped here (see the
+    message and the step report)."""
+    from umwayi import goalgrow as _goalgrow
+    try:
+        if getattr(args, "dry_run", False):
+            out.write("\n".join(_goalgrow.dry_run(Path(args.root))) + "\n")
+            return 0
+        sys.stderr.write(
+            "umwayi: tree grow: the real pass is not wired: it would ask a guide "
+            "(roles there, gaps, proven, split) and two judges (role judge) through "
+            "the helper path the main goal talk uses, run or shadow._agent_run, "
+            "with the judges seated by the panel rules; only --dry-run is shipped. "
+            "Nothing was asked and nothing was changed.\n")
+        return 2
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: tree grow: stopped by an unexpected error "
                              f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
         except Exception:
             pass
