@@ -1,6 +1,6 @@
 section: Goal loop
 title: what the closed pull request, the merged failure, the behind-main hold, the answer wait, the stale shard and the timed tests do not cover
-number: 452
+number: 454
 
 Repair of the loop (Q-0646, 2026-12-16): a pull request closed without a merge left its task in `in review` for ever (pull requests 444, 448, 454), while the loop kept saying `Main merge waits: pull request #448 of a task in review is not open`. The loop reads the state of the pull request through `goalpr.pr_state`, the same read family the main merge step uses. When GitHub says CLOSED, the task records a `pr_closed` event with the number only and moves out of `in review` to `needs owner` (reason `pr_closed`, under the fix try mark, which is the table's way from `in review` to `needs owner`), with one line naming the number, the goal, the task and the reason. The stale line stops. A MERGED pull request, an unreadable answer and a lock held at that moment still wait as before: the merge is the sync step's record, and the next pass looks again.
 
