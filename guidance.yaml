@@ -735,3 +735,12 @@ guidance:
     tier: 4
     source_hash: "b9558cd0ada25d211e36ccdde59e33ecaa03c7771683233f09db4f062c0987ab"
     review_by: "2027-02-22"
+  - id: any-project-first
+    source_repo: umwayi-os
+    source: ".kiro/steering/builder-workflow.md#11"
+    text: "Build for any project, not only this repository."
+    kind: advise
+    prompt_line: "Build for any project, not only this repository: read what the flow needs from the project's own files, and say what a tool could not analyse."
+    applies_to: task
+    tier: 4
+    source_hash: "00a3caf4ad0417f9ab5de2ce6f6fa7d93fbcee41fec0343a63ecf0175758a608"
