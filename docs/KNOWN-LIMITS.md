@@ -3474,7 +3474,15 @@ The plan lane's line names four causes of a pass that planned nothing: the owner
 
 A builder started by a build lane inherits `UMWAYI_LANE=build`. Loop tests that assume no lane is named then fail for a reason unrelated to the change under test. `tests/test_muse_try_06.py` now clears the variable for its own run. Other loop test files were not changed or run for this.
 
-### 485. The goal flow runs on a project that is not this repository
+### 485. What the --tree flag of the talk command does not cover
+
+- The flag only routes. With `--tree` the command runs the goal tree talk about the owner idea; without it the plain talk about main-goal.md runs unchanged. The flag carries no other meaning and changes no default.
+- One extra word only. `--tree` is the only word allowed after `--panel A,B,C`; any other extra word, or `--tree` twice, is the usage error (exit 64) and starts nothing.
+- The tree talk still needs a terminal. With no terminal the command refuses before reading the draft and starts no helper; the owner agree is never a file or a helper.
+- No tree names the grow command. The refusal is one line and carries the fixed text `python3 -m deploy.maingoal grow --guide NAME --judges A,B`.
+- The idea rides whole. The draft is read under the 60,000 character bound of the main goal file and the prompt carries the idea uncut, so an idea of 8,000 characters is never cut or refused.
+
+### 486. The goal flow runs on a project that is not this repository
 
 The goal flow assumed this repository: two docs parts by right for
 every task, `python3 -m unittest` as the only test command, the repo
@@ -4026,6 +4034,6 @@ repository's own text stays byte for byte.
 
 ## Grow pass fixes
 
-### 486. What the fixed grow pass still does not cover
+### 487. What the fixed grow pass still does not cover
 
 The grow pass after the try 7 fixes (2026-12-16) still leaves work to later passes. The over capacity backlog in the grow state file keeps titles only, one line each and at most 300, so a later pass can read what did not fit but cannot rebuild the aim, claim and checks from the backlog alone. The proven stage asks the areas the gaps goals claim and up to 12 more by most evidence events then size, so an area with no recent evidence and a small tree waits for a later pass or the proven all flag. The twice chain orders leaves that claim the same file by id, which settles the vet but does not say which leaf the owner wants first. An ask that returns nothing readable never counts toward the day, so a panel that answers with blank lines keeps the day open while still spending the per pass bound.
