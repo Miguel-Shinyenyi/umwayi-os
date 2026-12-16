@@ -24,15 +24,17 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import stat
 import sys
 import tempfile
 
-from umwayi import goalgit as gg, goalpacket as gp, goalstate as gs, kill
+from umwayi import anyproject, goalgit as gg, goalpacket as gp, goalstate as gs, kill
 from umwayi.errors import UmwayiError
 
 ORIGIN_MAIN = "refs/remotes/origin/main"
 GENERATED_LIST = "tools/generated_files.json"
+UNITTEST = "python3 -m unittest"
 MARKER = 40  # the length of a conflict marker of `merge-file`; a file that holds such a line is not resolved
 _SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 _CHECK = re.compile(r"(The command )?python3(?: -[Bb])? -m unittest((?: tests(?:\.[A-Za-z_][A-Za-z0-9_]*)+)+)"
@@ -66,24 +68,50 @@ def _run_check(argv: list, worktree: str):
     return goalrun._run_tool(argv, worktree, goalrun.tool_environ())
 
 
-def check_argvs(checks) -> list:
-    """The argument lists of the checks that are a unittest sentence of the fixed shape. Pure. Other checks give nothing."""
-    out = []
-    for text in checks:
-        m = _CHECK.fullmatch(text) if isinstance(text, str) else None
-        if m:
-            out.append([sys.executable, "-B", "-m", "unittest", *m.group(2).split()])
-    return out
+def check_argvs(checks, command=None) -> list:
+    """The argument lists of the checks that name the test command. The
+    default command reads the unittest sentences of the fixed shape, as
+    before; another command of the project reads its own two wordings
+    (`<cmd> passes` and `The command <cmd> exits 0`). Pure. Other
+    checks give nothing; a command that cannot be split gives nothing,
+    never an error."""
+    if command is None or command == UNITTEST:
+        out = []
+        for text in checks:
+            m = _CHECK.fullmatch(text) if isinstance(text, str) else None
+            if m:
+                out.append([sys.executable, "-B", "-m", "unittest", *m.group(2).split()])
+        return out
+    try:
+        argv = shlex.split(command)
+    except (ValueError, AttributeError):
+        return []
+    if not argv:
+        return []
+    wants = {f"{command} passes", f"{command} passes.",
+             f"The command {command} exits 0", f"The command {command} exits 0."}
+    return [list(argv) for text in checks if isinstance(text, str) and text.strip() in wants]
+
+
+def _project_command(root):
+    """The test command of the project at root, or None on any doubt
+    (the checks then read as today)."""
+    try:
+        return anyproject.test_command(root)
+    except Exception:  # noqa: BLE001  the checks read as before
+        return None
 
 
 def task_checks(root, goal: str, task: str) -> list:
-    """`check_argvs` of the approved packet of the task. Empty when the record cannot be read or its hash does not fit."""
+    """`check_argvs` of the approved packet of the task, with the
+    project's own test command. Empty when the record cannot be read
+    or its hash does not fit."""
     try:
         t = gs.read_task(root, goal, task)
         packet = gp.packet_from_dict(t["packet"])
     except (UmwayiError, ValueError):
         return []
-    return check_argvs(packet.checks) if packet.sha256() == t["sha256"] else []
+    return check_argvs(packet.checks, _project_command(root)) if packet.sha256() == t["sha256"] else []
 
 
 def only_adds(base: list, side: list) -> bool:

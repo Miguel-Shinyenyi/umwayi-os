@@ -1,0 +1,13 @@
+section: Goal loop
+title: What the code map does not know
+number: 457
+
+- A test found by name may not really cover the file. The `names` rung matches when a test file holds the full relative path, imports the file's module (the dotted path for Python, a quoted relative import that resolves to the file for JS and TS), or carries the file's base name with a test mark. A passing mention of the bare base name counts the same as a real import only when it is one of those: a bare stem in prose is no longer a match. The map never runs the tests and never parses them.
+- The `folder` rung is only nearness. Test files of the same folder are listed even when they cover a different file of that folder, and a test in another folder that covers the file is missed unless the text or the name matches. Only files whose own name carries a test mark count: helpers in test folders never appear.
+- A test map is used as written. Its entries are not checked against the tracked files: a source it names that is not tracked is ignored, and a test it names that is not tracked is still listed. A bad map file refuses the whole build.
+- The rules answer is for one builder write. Every file is asked as a builder of this project writing it in its worktree, through the rules decider with no logbook entry. The builder is the first builder the project's own goal records name; with none named the record says `rules_as: null` and the bare write event is asked instead. An ask through the project's blanket write gate counts as yes, because a task's builder rules replace that gate. A project whose rules never speak of such a write answers `ask` for every file; that is the fail closed default, not a reading of the project policy.
+- Untracked and ignored files are invisible. Only `git ls-files` counts, so a new file that is not yet added and anything the ignore file drops never appear, neither in areas nor in skipped.
+- Skipped files are not searched. A test file that is binary or over the size limit is not read, so it covers nothing; the `folder` rung only ever lists test files the map could read.
+- One language table only. The ending decides, through a fixed list of sixteen endings with `other` as the fall back; a project with more endings still maps them all, but only to those names.
+- Twelve tests per file at most. A file many tests touch lists the first twelve, sorted, and `tests_total` holds the real count, so one popular file does not bloat the record.
+- Only the record is deterministic, not the clock. Two builds of the same tree give byte equal JSON apart from `made`, which always holds the build day.

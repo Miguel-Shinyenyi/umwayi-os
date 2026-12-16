@@ -320,6 +320,51 @@ def build_parser() -> argparse.ArgumentParser:
                                                  "characters)")
     snk.add_argument("--date", type=_date_arg, help="date YYYY-MM-DD (default: today, from the system clock)")
 
+    mp = sub.add_parser("map", help="the code map of the project (muse try 7, step 1): the file map that leads "
+                                    "planning; code only, no helper")
+    mpsub = mp.add_subparsers(dest="map_command", parser_class=_Parser)
+    mpb = mpsub.add_parser("build", help="walk the tracked files and write .umwayi/code-map.json (code only)")
+    mpb.add_argument("--test-map", help="a JSON file inside the project that maps source files to test files")
+    mps = mpsub.add_parser("show", help="print the areas of .umwayi/code-map.json, or one area (changes nothing)")
+    mps.add_argument("folder", nargs="?", help="one area, for example src (default: every area)")
+
+    tr = sub.add_parser("tree", help="the goal tree of the project (muse try 7, step 3): the tree of goals of the current module; code only, no helper")
+    trsub = tr.add_subparsers(dest="tree_command", parser_class=_Parser)
+    trsub.add_parser("show", help="print the tree of .umwayi/goal-tree.json, indented, one line per node (changes nothing)")
+    trsub.add_parser("status", help="print the tree with states and claimed areas, then the leaf counts (changes nothing)")
+    trsub.add_parser("vet", help="vet every draft or back leaf against the code map of the root, one line per leaf (changes nothing)")
+    tkp = trsub.add_parser("keep", help="print the keep, add and frozen counts and the prompt lines of one leaf (changes nothing)")
+    tkp.add_argument("node_id", help="the leaf id, for example 1.1")
+    tkp.add_argument("--always", action="append", default=[], help="a test file that runs on every change (repeat)")
+    trsub.add_parser("order", help="order the draft, vetted and back leaves by claims and depends lines: waves, pairs and blocked leaves (changes nothing)")
+    tgr = trsub.add_parser("grow", help="run one grow pass from the main goal to a vetted tree (integration B; --dry-run asks nobody and writes nothing)")
+    tgr.add_argument("--dry-run", action="store_true", help="ask nobody, write nothing, print what the pass would ask")
+    tgr.add_argument("--guide", help="the guide: an agent name from agents.yaml")
+    tgr.add_argument("--judges", help="the two judges: two agent names from agents.yaml, as A,B")
+    tgr.add_argument("--max-asks", type=_whole, default=32, help="the bound on asks of one pass (default 32)")
+    tdr = trsub.add_parser("draw", help="queue the vetted leaves of the current module, in forecast order, with the node tail (integration B)")
+    tdr.add_argument("--max", type=_whole, default=5, help="at most this many rows at a time (default 5)")
+    tdr.add_argument("--dry-run", action="store_true", help="write nothing, print what would queue")
+    tsy = trsub.add_parser("sync", help="send the recorded goals and tasks back to the tree (integration B)")
+    tsy.add_argument("--dry-run", action="store_true", help="write nothing, print what would change")
+
+    pj = sub.add_parser("project", help="project commands (muse try 7, integration C): start a project, read its lessons")
+    pjs = pj.add_subparsers(dest="project_command", parser_class=_Parser)
+    pst = pjs.add_parser("start", help="start a project from the recorded agree (needs a terminal); 0, 1, 2 or 64")
+    pst.add_argument("name", help="the repository name, letters, digits and dash")
+    pst.add_argument("--owner", required=True, help="the owner of the new repository")
+    pst.add_argument("--licence", default="MIT", help="an open source licence (default MIT)")
+    pst.add_argument("--dry-run", action="store_true", help="print what would be created, call nothing, write nothing")
+    pst.add_argument("--date", type=_date_arg, help="date YYYY-MM-DD (default: today, from the system clock)")
+    pls = pjs.add_parser("lessons", help="print the lesson rows of a project, file them with --file")
+    pls.add_argument("path", help="the project root to read lessons from")
+    pls.add_argument("--id", required=True, help="the project id, up to 40 letters, digits and dash")
+    pls.add_argument("--file", action="store_true", help="also file the rows into the queue of this root")
+    pbr = pjs.add_parser("brief", help="copy a project brief and its spec files into this root; 0, 1 or 64")
+    pbr.add_argument("file", help="the brief file to copy in as project-brief.md")
+    pbr.add_argument("--spec", help="a local spec folder of text files to copy in")
+    pbr.add_argument("--dry-run", action="store_true", help="print what would be copied, write nothing")
+
     au = sub.add_parser("autonomy", help="graded autonomy (layer 13): the owner's record, the score per class and "
                                          "autonomy.yaml; off by default")
     ausub = au.add_subparsers(dest="autonomy_command", parser_class=_Parser)
@@ -844,6 +889,427 @@ def _cmd_scan(args, out) -> int:
     except (Exception, KeyboardInterrupt) as e:
         try:
             sys.stderr.write(f"umwayi: scan {getattr(args, 'scan_command', '?')}: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_map(args, out) -> int:
+    """Muse try 7, step 1: `umwayi map build|show`. Build walks the tracked files with code only; show reads."""
+    from umwayi import codemap as _codemap
+    try:
+        root = Path(args.root)
+        if args.map_command == "build":
+            record = _codemap.build(root, test_map=args.test_map)
+            path = _codemap.record_path(root)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            from umwayi.fsutil import atomic_write
+            atomic_write(path, (json.dumps(record, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+            files = sum(len(a.get("files", [])) for a in record["areas"])
+            out.write(f"Wrote .umwayi/code-map.json: {len(record['areas'])} areas, {files} files, "
+                      f"{len(record['skipped'])} skipped.\n")
+            return 0
+        out.write("\n".join(_codemap.show_lines(root, args.folder)) + "\n")
+        return 0
+    except _codemap.CodemapError as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return 2
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write(f"umwayi: map {getattr(args, 'map_command', '?')}: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_tree(args, out) -> int:
+    """Muse try 7, steps 3 and 11: `umwayi tree show|vet`. Reads only; nothing is written in either step."""
+    from umwayi import goaltree as _goaltree
+    try:
+        if getattr(args, "tree_command", None) == "vet":
+            return _cmd_tree_vet(args, out)
+        if getattr(args, "tree_command", None) == "keep":
+            return _cmd_tree_keep(args, out)
+        if getattr(args, "tree_command", None) == "order":
+            return _cmd_tree_order(args, out)
+        if getattr(args, "tree_command", None) == "status":
+            return _cmd_tree_status(args, out)
+        if getattr(args, "tree_command", None) == "grow":
+            return _cmd_tree_grow(args, out)
+        if getattr(args, "tree_command", None) == "draw":
+            return _cmd_tree_draw(args, out)
+        if getattr(args, "tree_command", None) == "sync":
+            return _cmd_tree_sync(args, out)
+        record = _goaltree.read(Path(args.root))
+        if record is None:
+            out.write("No tree yet.\n")
+            return 0
+        out.write("\n".join(_goaltree.show_lines(record)) + "\n")
+        return 0
+    except _goaltree.TreeError as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return 2
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: tree show: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_tree_vet(args, out) -> int:
+    """Muse try 7, step 11: `umwayi tree vet`. Reads the tree and builds the map of the root, prints one line
+    per draft or back leaf, and exits 0 when no leaf is refused, 2 otherwise. Reads only; changes no state."""
+    from umwayi import codemap as _codemap
+    from umwayi import goaltree as _goaltree
+    from umwayi import goalvet as _goalvet
+    try:
+        record = _goaltree.read(Path(args.root))
+        if record is None:
+            out.write("No tree yet.\n")
+            return 0
+        code_map = _codemap.build(Path(args.root))
+        found = _goalvet.vet_tree(record, code_map)
+        refused = False
+        for leaf_id, findings in found.items():
+            words = [word for word, _detail in findings]
+            if words:
+                out.write(f"{leaf_id}: {', '.join(words)}\n")
+            else:
+                out.write(f"{leaf_id}: ok\n")
+            if _goalvet.refusals(findings):
+                refused = True
+        return 2 if refused else 0
+    except (_goaltree.TreeError, _codemap.CodemapError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return 2
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: tree vet: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_tree_keep(args, out) -> int:
+    """Muse try 7, step 12: `umwayi tree keep ID [--always PATH]`. Reads the tree and builds the map of the root
+    with no cap, prints the keep, add and frozen counts and the prompt lines of one leaf. Reads only; changes
+    no state."""
+    from umwayi import codemap as _codemap
+    from umwayi import goalintegrity as _goalkeep
+    from umwayi import goaltree as _goaltree
+    try:
+        record = _goaltree.read(Path(args.root))
+        if record is None:
+            out.write("No tree yet.\n")
+            return 0
+        code_map = _codemap.build(Path(args.root), max_tests=None)
+        found = _goalkeep.integrity(record, args.node_id, code_map, always=getattr(args, "always", None) or [])
+        lines = _goalkeep.checks_line(found)
+        out.write(f"keep: {len(found['keep'])}\n")
+        out.write(f"add: {len(found['add'])}\n")
+        out.write(f"frozen: {len(found['frozen'])}\n")
+        out.write("\n".join(lines) + "\n")
+        return 0
+    except (_goaltree.TreeError, _codemap.CodemapError, _goalkeep.IntegrityError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return 2
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: tree keep: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_tree_order(args, out) -> int:
+    """Muse try 7, step 13: `umwayi tree order`. Reads the tree, prints the waves, the pairs and the
+    blocked leaves, and exits 0, or 2 when the order has a cycle. Reads only; changes no state."""
+    from umwayi import goaltree as _goaltree
+    from umwayi import goalorder as _goalorder
+    try:
+        record = _goaltree.read(Path(args.root))
+        if record is None:
+            out.write("No tree yet.\n")
+            return 0
+        plan = _goalorder.plan_order(record)
+        out.write("waves:\n")
+        if plan["waves"]:
+            for pos, wave in enumerate(plan["waves"], 1):
+                out.write(f"{pos}: " + ", ".join(wave) + "\n")
+        else:
+            out.write("none\n")
+        out.write("pairs:\n")
+        if plan["pairs"]:
+            for first, second in plan["pairs"]:
+                out.write(f"{first} before {second}\n")
+        else:
+            out.write("none\n")
+        out.write("blocked:\n")
+        if plan["blocked"]:
+            for leaf_id in sorted(plan["blocked"], key=lambda lid: tuple(int(p) for p in lid.split("."))):
+                out.write(f"{leaf_id} waits for " + ", ".join(plan["blocked"][leaf_id]) + "\n")
+        else:
+            out.write("none\n")
+        if plan["free"]:
+            out.write("free: " + ", ".join(plan["free"]) + "\n")
+        else:
+            out.write("free: none\n")
+        return 0
+    except _goalorder.OrderError as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return 2
+    except _goaltree.TreeError as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return 2
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: tree order: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_tree_status(args, out) -> int:
+    """Muse try 7, step 19: `umwayi tree status`. Reads the tree and builds the map of the root, prints the
+    view lines with states and claimed areas, then the one status line. Reads only; changes no state."""
+    from umwayi import codemap as _codemap
+    from umwayi import goaltree as _goaltree
+    from umwayi import goalview as _goalview
+    try:
+        record = _goaltree.read(Path(args.root))
+        if record is None:
+            out.write("No tree yet.\n")
+            return 0
+        code_map = _codemap.build(Path(args.root))
+        out.write("\n".join(_goalview.view_lines(record, code_map)) + "\n")
+        out.write(_goalview.status_line(record) + "\n")
+        return 0
+    except (_goaltree.TreeError, _codemap.CodemapError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return 2
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: tree status: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_tree_grow(args, out) -> int:
+    """Muse try 7, integration B: `umwayi tree grow --guide NAME --judges A,B [--max-asks N] [--dry-run]`.
+
+    With --dry-run, prints what one pass would ask. Asks nobody and
+    writes nothing. Without the guide and judges flags, refuses as
+    before. With them, refuses with the one line that names the real
+    pass outside the core. The core starts no helper program: the real
+    pass is `python3 -m deploy.maingoal grow`, which reaches the helper
+    through the same path the main goal talk uses."""
+    from umwayi import goalgrow as _goalgrow
+    from umwayi import treegrow as _treegrow
+    try:
+        if getattr(args, "dry_run", False):
+            out.write("\n".join(_goalgrow.dry_run(Path(args.root))) + "\n")
+            return 0
+        guide = getattr(args, "guide", None)
+        judges_arg = getattr(args, "judges", None)
+        if not guide or not judges_arg:
+            sys.stderr.write(_treegrow.MISSING + "\n")
+            return 2
+        judges = _treegrow.parse_judges(judges_arg)
+        if not _treegrow.distinct(guide, judges):
+            sys.stderr.write(_treegrow.REFUSAL + "\n")
+            return 2
+        sys.stderr.write(_treegrow.MOVED + "\n")
+        return 2
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: tree grow: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_tree_draw(args, out) -> int:
+    """Muse try 7, integration B: `umwayi tree draw [--max N] [--dry-run]`.
+
+    Vetted leaves of the current module, in forecast order, become task
+    rows in the queue with the [node ID] tail, if not open; their nodes
+    go to queued. A dry run writes nothing."""
+    from umwayi import treedraw as _treedraw
+    try:
+        limit = getattr(args, "max", 5)
+        if getattr(args, "dry_run", False):
+            out.write("\n".join(_treedraw.dry_lines(Path(args.root), limit)) + "\n")
+            return 0
+        found = _treedraw.run(Path(args.root), limit=limit,
+                              dry_run=False, now=_today())
+        if found.get("module") is None:
+            out.write("No tree yet.\n")
+            return 0
+        added = found.get("added", [])
+        rows = found.get("rows", [])
+        out.write("tree draw: %d row(s) added (%s); %d vetted leave(s) drawn.\n"
+                  % (len(added), ", ".join(added) or "none", len(rows)))
+        return 0
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: tree draw: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_tree_sync(args, out) -> int:
+    """Muse try 7, integration B: `umwayi tree sync [--dry-run]`.
+
+    Reads the root recorded goals and tasks, maps each to its node
+    through the [node ID] tail of the queue row it was planned from,
+    calls goalback.apply_event and saves the tree. Idempotent. Says
+    are_we_there when the last leaf is done."""
+    from umwayi import treesync as _treesync
+    try:
+        if getattr(args, "dry_run", False):
+            found = _treesync.run(Path(args.root), dry_run=True)
+            if not found.get("words") and not found.get("unmapped"):
+                out.write("tree sync: no tree yet or nothing recorded.\n")
+                return 0
+            for line in found.get("words", []):
+                out.write("tree sync: would apply %s.\n" % line)
+            for item in found.get("unmapped", []):
+                out.write("tree sync: no link for goal %s.\n" % item.get("goal"))
+            out.write("tree sync: dry run: nothing was written.\n")
+            return 0
+        found = _treesync.run(Path(args.root), dry_run=False)
+        for line in found.get("words", []):
+            out.write("tree sync: %s.\n" % line)
+        if found.get("next") == "are_we_there":
+            out.write("tree sync: are_we_there.\n")
+        else:
+            out.write("tree sync: %s.\n" % found.get("next", "more"))
+        return 0
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: tree sync: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_project(args, out) -> int:
+    """Muse try 7, integration C: `umwayi project start|lessons|brief`."""
+    if getattr(args, "project_command", None) == "start":
+        return _cmd_project_start(args, out)
+    if getattr(args, "project_command", None) == "lessons":
+        return _cmd_project_lessons(args, out)
+    if getattr(args, "project_command", None) == "brief":
+        return _cmd_project_brief(args, out)
+    sys.stderr.write("umwayi: error: give project start, project lessons or project brief\n")
+    return EXIT_USAGE
+
+
+def _cmd_project_start(args, out) -> int:
+    """`umwayi project start NAME --owner OWNER [--licence MIT] [--dry-run]`."""
+    from umwayi import project as _project
+    try:
+        emit = lambda line: out.write(line + "\n")
+        return _project.start(Path(args.root), args.name, args.owner,
+                              licence=getattr(args, "licence", "MIT") or "MIT",
+                              dry_run=bool(getattr(args, "dry_run", False)),
+                              gh=_project.run_gh, read_line=input, out=emit,
+                              tty=_owner_terminal, day=getattr(args, "date", None))
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: project start: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_project_lessons(args, out) -> int:
+    """`umwayi project lessons PATH --id ID [--file]`."""
+    from umwayi import project as _project
+    try:
+        emit = lambda line: out.write(line + "\n")
+        rows = _project.lesson_lines(args.path, args.id)
+        if not rows:
+            out.write("No lessons.\n")
+        else:
+            for line in rows:
+                out.write(line + "\n")
+        if bool(getattr(args, "file", False)):
+            from umwayi import goallessons as _lessons
+            found = _lessons.lessons(args.path, args.id)
+            result = _lessons.file_lessons(Path(args.root), found)
+            try:
+                added, existing = list(result[0]), list(result[1])
+            except Exception:
+                added, existing = [], []
+            out.write(f"filed {len(added)} row(s), {len(existing)} already open.\n")
+        return 0
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: project lessons: stopped by an unexpected error "
+                             f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
+        except Exception:
+            pass
+        return EXIT_CRASH
+
+
+def _cmd_project_brief(args, out) -> int:
+    """`umwayi project brief FILE [--spec DIR] [--dry-run]`."""
+    from umwayi import goalbrief as _brief
+    try:
+        emit = lambda line: out.write(line + "\n")
+        return _brief.install(Path(args.root), args.file, getattr(args, "spec", None),
+                              bool(getattr(args, "dry_run", False)), emit)
+    except (UsageError, ConfigError) as e:
+        sys.stderr.write(f"umwayi: error: {e}\n")
+        return EXIT_USAGE
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            sys.stderr.write("umwayi: project brief: stopped by an unexpected error "
                              f"({type(e).__name__}). Exit {EXIT_CRASH}. Nothing was changed.\n")
         except Exception:
             pass
@@ -1594,6 +2060,12 @@ def main(argv: list[str] | None = None, out=None) -> int:
             return _cmd_amend(args, out)
         if args.command == "scan" and getattr(args, "scan_command", None):
             return _cmd_scan(args, out)
+        if args.command == "map" and getattr(args, "map_command", None):
+            return _cmd_map(args, out)
+        if args.command == "tree" and getattr(args, "tree_command", None):
+            return _cmd_tree(args, out)
+        if args.command == "project" and getattr(args, "project_command", None):
+            return _cmd_project(args, out)
         if args.command == "decision" and getattr(args, "decision_command", None) == "reopen":
             r = decisions.reopen(Path(args.root), args.target, args.reason, args.by, args.date or _today())
             out.write("\n".join(decisions.render(r)) + "\n")

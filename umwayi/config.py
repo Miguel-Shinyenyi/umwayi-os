@@ -18,7 +18,10 @@ from umwayi.errors import ConfigError
 CONFIG_NAME = "umwayi.json"
 MAX_CONFIG_BYTES = 64 * 1024  # an umwayi.json larger than this is refused unread (S.2)
 _REQUIRED = {"memory_dir", "private_paths"}
-_OPTIONAL = {"social_channels", "provenance", "goal_pr", "open_pull_requests"}  # layer 7: channel names for the social helper; W49: {"record": true}
+_OPTIONAL = {"social_channels", "provenance", "goal_pr", "open_pull_requests",  # layer 7: channel names for the social helper; W49: {"record": true}
+             "project_name", "pr_header", "own_files", "test_command", "tools",
+             "commit_author"}  # muse try 7, decouple: the project's own file (umwayi/anyproject.py reads and
+# validates them, falling back to today's values; the config keeps only the private list from this file)
 _CHANNEL = re.compile(r"^[a-z][a-z0-9-]{0,19}$")
 MAX_CHANNELS = 5
 

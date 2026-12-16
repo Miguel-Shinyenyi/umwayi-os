@@ -41,7 +41,7 @@ import shutil
 import subprocess
 import tempfile
 
-from umwayi import fsutil, goalfix as gf, goallog, goalpacket as gp, goalpublish, goalpush
+from umwayi import anyproject, fsutil, goalfix as gf, goallog, goalpacket as gp, goalpublish, goalpush
 from umwayi import goalstate as gs, kill, logbook
 from umwayi.errors import UmwayiError
 
@@ -145,7 +145,13 @@ def builder_story(root, goal: str, task: str) -> str | None:
     and the one made here is removed again; a worktree that was already there stays."""
     try:
         from umwayi import goaldocs, goalgit as gg, goalworktree
-        status, _limits = gp.own_files(goal, task)
+        try:
+            own = anyproject.own_files_for(root, goal, task)
+        except Exception:  # noqa: BLE001  any doubt reads as today
+            own = gp.own_files(goal, task)
+        if not own:
+            return None  # a project with no own files: no story from a docs part
+        status = own[0]
         tree = gg.worktree_path(gg.real_root(root), goal, task)
         made = not os.path.lexists(tree)
         if made and goalworktree.ensure(root, goal, task) is not None:
@@ -190,14 +196,17 @@ def task_run_names(root, goal: str, task: str, g, t):
 
 
 def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int, story=None, video=False,
-            builder=None, tester=None) -> tuple:
+            builder=None, tester=None, project="umwayi-os", header=None) -> tuple:
     """(title, body) of the draft pull request of one task. Pure. `t` is the task file, `g` the goal file, `verdicts` the tester's
     (number, word) pairs and `files` the number of files changed. Fixed words, ids, counts and the packet's own sentences;
     and, the owner, 2026-12-12, the builder's own story of the change when it wrote a usable one (`story`, the free
     text of its status file, cleaned by `story_of`). Before that every pull request told the same fixed story with the
     same picture. With no usable story the fixed one stands, as before. The body names the builder and the tester of
     the task's own runs (muse try 6, step 17): the task's own roles, else its goal's, unless `builder` or `tester` is
-    given (the stamped builder of the newest passed fix try, read by `task_run_names`)."""
+    given (the stamped builder of the newest passed fix try, read by `task_run_names`).
+    `project` is the name the project's own files give (umwayi/anyproject.py): where the fixed sentences say
+    umwayi-os, another project's name takes its place, and `header` replaces the logo line. Both default to today's
+    values for this repository, so the default text stays byte for byte."""
     p = t["packet"]
     sentence = _clean(p.get("goal", ""), 200)
     checks = [_clean(c, 300) for c in p.get("checks", ())]
@@ -216,10 +225,11 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
     spent, budget = int(t.get("spent_uu") or 0), p.get("budget_uu")
     title = _clean(f"{goal} {task}: {sentence}", 120)
     told = story_of(story)
+    say = anyproject.say  # say(project, text): another project's name takes the place of umwayi-os
     fixed = [
-        f"umwayi-os built this change itself, as task {task} of goal {goal}. The goal was planned by the guide {guide} and approved "
-        "by the owner, or by the panel under the owner's rule, with the budget the owner last chose. The task in one sentence: "
-        + sentence,
+        say(project, f"umwayi-os built this change itself, as task {task} of goal {goal}. The goal was planned by the guide {guide} and approved "
+            "by the owner, or by the panel under the owner's rule, with the budget the owner last chose. The task in one sentence: "
+            + sentence),
         "",
         f"The builder {builder} wrote the change in its own git worktree and committed it on the branch of the task. The tester {tester}, "
         f"which did not build it, checked it against the {len(checks)} acceptance checks of the plan and passed {passed} of them. Then "
@@ -242,22 +252,22 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
                   else "Video: none, videos are off in units.yaml." if not video
                   else "Video: none, the builder wrote no usable story to make it from." if told is None
                   else "Video: none, a word on screen is not allowed in a video.")
-    body = [HEADER, "", "Owner stop: yes. umwayi-os opened this pull request itself. The owner merges it, or the panel under the "
-            "owner's rule for merges; the goal loop never does.",
+    body = [anyproject.header_for(project, header), "", say(project, "Owner stop: yes. umwayi-os opened this pull request itself. The owner merges it, or the panel under the "
+            "owner's rule for merges; the goal loop never does."),
             video_line,
             "Limits and honesty: the tester and the guide are AI helpers; their pass is not a proof. Cooperative today.", "",
             "## Story", "", *story, "",
             *([*script, ""] if script else []),
             "## How it was built (said plainly)", "",
-            f"By an umwayi-os goal: {goal} {task}, builder {builder}, tester {tester}, guide {guide}. No person edited the code of this "
-            "branch. The derived files a goal cannot make (generated maps, the pull request number) may still need a person.", "",
+            say(project, f"By an umwayi-os goal: {goal} {task}, builder {builder}, tester {tester}, guide {guide}. No person edited the code of this "
+            "branch. The derived files a goal cannot make (generated maps, the pull request number) may still need a person."), "",
             "## Record", "",
             f"- Branch `{gp.branch_name(goal, task)}`, reviewed tip `{tip}`, {files} files changed.",
             f"- Spent: {spent} of {budget} UU on this task.",
             f"- The tester's verdicts: {passed} of {len(checks)} pass.",
             *[f"- Check {i}: {c}" for i, c in enumerate(checks, 1)],
             "", "- [ ] The owner read the diff (umwayi cannot tick this)", "",
-            f"Built-by: umwayi-os goal {goal} task {task}"]
+            say(project, f"Built-by: umwayi-os goal {goal} task {task}")]
     return title, "\n".join(body) + "\n"
 
 
@@ -816,9 +826,11 @@ def open_draft(root, goal: str, task: str, repo: str, *, when: str, verdicts=(),
         return "gh", None
     try:
         made = task_run_names(root, goal, task, gs.read_goal(root, goal), gs.read_task(root, goal, task))
+        mark = anyproject.brand(root)  # the project's own files name the pull request, not this repository
         title, body = pr_text(goal, task, gs.read_task(root, goal, task), gs.read_goal(root, goal), tuple(verdicts), int(files),
                               story=builder_story(root, goal, task), video=video_word(root, when) == "within_cap",
-                              builder=made[0], tester=made[1])
+                              builder=made[0], tester=made[1],
+                              project=mark["name"], header=mark["header"])
     except (UmwayiError, KeyError, TypeError, ValueError):
         return "state", None
     if not _log(root, when, goal, task, "draft pull request attempt starts", "Pull requests to open: 1.", "None was opened yet."):
