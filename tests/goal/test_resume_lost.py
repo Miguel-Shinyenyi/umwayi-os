@@ -67,7 +67,9 @@ class ResumeTests(ResumeCase):
     def test_a_supervisor_lost_while_the_builder_ran_runs_the_builder_again_in_its_worktree(self):
         goal = self.approved(1)
         half = {"steps": [{"write": "umwayi/piece1.py", "text": "half\n"}, {"sleep": 20}], "spend": 2}
-        self.lose(goal, [half], lambda: self.children.started() == 1 and (self.tree(goal) / "umwayi" / "piece1.py").exists())
+        piece = lambda: self.tree(goal) / "umwayi" / "piece1.py"
+        # its text, not its existence: a file exists for a moment before what is written to it is there
+        self.lose(goal, [half], lambda: self.children.started() == 1 and piece().exists() and piece().read_text() == "half\n")
         tree = self.tree(goal)
         self.assertEqual((tree / "umwayi" / "piece1.py").read_text(), "half\n")  # what the builder had written is there
         self.assertEqual(gr.lost_point(self.root, goal, "T-01")[0], "builder")
