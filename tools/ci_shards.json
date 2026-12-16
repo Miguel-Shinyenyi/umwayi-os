@@ -604,6 +604,10 @@
    "seconds": 19.5,
    "shard": 4
   },
+  "tests/goal/test_plan_lane_guard_drain.py": {
+   "seconds": 19.5,
+   "shard": 5
+  },
   "tests/goal/test_plan_lane_held.py": {
    "seconds": 19.5,
    "shard": 3
@@ -1359,6 +1363,10 @@
   "tests/test_muse_try_07_vote.py": {
    "seconds": 19.5,
    "shard": 1
+  },
+  "tests/test_muse_try_07_wire.py": {
+   "seconds": 19.5,
+   "shard": 6
   },
   "tests/test_one_pull_request_at_a_time.py": {
    "seconds": 19.5,
