@@ -71,6 +71,31 @@
           <li data-path="scan keep"><span class="row"><span class="name">keep</span><span class="what">the owner marks a key as kept: never reported or queued again (needs a terminal)</span></span></li>
         </ul>
       </details></li>
+      <li data-path="map"><details><summary class="row"><span class="name">map</span><span class="what">the code map of the project (muse try 7, step 1): the file map that leads planning</span></summary>
+        <ul>
+          <li data-path="map build"><span class="row"><span class="name">build</span><span class="what">walk the tracked files and write .umwayi/code-map.json (code only)</span></span></li>
+          <li data-path="map show"><span class="row"><span class="name">show</span><span class="what">print the areas of .umwayi/code-map.json, or one area (changes nothing)</span></span></li>
+        </ul>
+      </details></li>
+      <li data-path="tree"><details><summary class="row"><span class="name">tree</span><span class="what">the goal tree of the project (muse try 7, step 3): the tree of goals of the current module</span></summary>
+        <ul>
+          <li data-path="tree show"><span class="row"><span class="name">show</span><span class="what">print the tree of .umwayi/goal-tree.json, indented, one line per node (changes nothing)</span></span></li>
+          <li data-path="tree status"><span class="row"><span class="name">status</span><span class="what">print the tree with states and claimed areas, then the leaf counts (changes nothing)</span></span></li>
+          <li data-path="tree vet"><span class="row"><span class="name">vet</span><span class="what">vet every draft or back leaf against the code map of the root, one line per leaf (changes nothing)</span></span></li>
+          <li data-path="tree keep"><span class="row"><span class="name">keep</span><span class="what">print the keep, add and frozen counts and the prompt lines of one leaf (changes nothing)</span></span></li>
+          <li data-path="tree order"><span class="row"><span class="name">order</span><span class="what">order the draft, vetted and back leaves by claims and depends lines: waves, pairs and blocked leaves (changes nothing)</span></span></li>
+          <li data-path="tree grow"><span class="row"><span class="name">grow</span><span class="what">run one grow pass from the main goal to a vetted tree (integration B; --dry-run asks nobody and writes nothing)</span></span></li>
+          <li data-path="tree draw"><span class="row"><span class="name">draw</span><span class="what">queue the vetted leaves of the current module, in forecast order, with the node tail (integration B)</span></span></li>
+          <li data-path="tree sync"><span class="row"><span class="name">sync</span><span class="what">send the recorded goals and tasks back to the tree (integration B)</span></span></li>
+        </ul>
+      </details></li>
+      <li data-path="project"><details><summary class="row"><span class="name">project</span><span class="what">project commands (muse try 7, integration C): start a project, read its lessons</span></summary>
+        <ul>
+          <li data-path="project start"><span class="row"><span class="name">start</span><span class="what">start a project from the recorded agree (needs a terminal)</span></span></li>
+          <li data-path="project lessons"><span class="row"><span class="name">lessons</span><span class="what">print the lesson rows of a project, file them with --file</span></span></li>
+          <li data-path="project brief"><span class="row"><span class="name">brief</span><span class="what">copy a project brief and its spec files into this root</span></span></li>
+        </ul>
+      </details></li>
       <li data-path="autonomy"><details><summary class="row"><span class="name">autonomy</span><span class="what">graded autonomy (layer 13): the owner's record, the score per class and autonomy.yaml</span></summary>
         <ul>
           <li data-path="autonomy status"><span class="row"><span class="name">status</span><span class="what">per class: the counts, the score, the thresholds and the first gate that holds it (changes nothing)</span></span></li>
@@ -237,7 +262,7 @@
     </ul>
   </nav>
   <footer>
-    <p>30 groups and 97 commands.</p>
+    <p>33 groups and 110 commands.</p>
     <p>Made from the command line when the page was built. To refresh it, run <code>python ui/tools/cli_map.py</code> and then <code>node build.mjs</code> in <code>ui</code>.</p>
   </footer>
 </main>

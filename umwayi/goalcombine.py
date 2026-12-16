@@ -265,26 +265,34 @@ def combine_branches(root, goal: str, tasks, main_tip: str, run=None):
 def combine_text(root, goal: str, tasks) -> tuple:
     """(title, body) of the one goal pull request: one story per task, each
     naming the builder and tester of THAT task's own runs (step 17), the union
-    of the checks, and the spend per task and in total. Pure apart from reads."""
-    from umwayi import goalpr, goalstate as gs
+    of the checks, and the spend per task and in total. Pure apart from reads.
+    The project's own files name the pull request (umwayi/anyproject.py);
+    this repository's own files keep today's text byte for byte."""
+    from umwayi import anyproject, goalpr, goalstate as gs
 
     g = gs.read_goal(root, goal)
     title = str(g.get("text") or goal)[:120]
+    try:
+        mark = anyproject.brand(root)
+    except Exception:  # noqa: BLE001  any doubt keeps today's text for this repository
+        mark = {"name": "umwayi-os", "header": None}
+    say = anyproject.say
     parts, total, checks = [], 0, []
     for task in tasks:
         t = gs.read_task(root, goal, task)
-        _t, body = goalpr.pr_text(goal, task, t, g, (), 0, story=goalpr.builder_story(root, goal, task))
+        _t, body = goalpr.pr_text(goal, task, t, g, (), 0, story=goalpr.builder_story(root, goal, task),
+                                  project=mark["name"], header=mark["header"])
         parts.append(f"# {goal} {task}\n\n{body}")
         total += int(t.get("spent_uu") or 0)
         for c in (t.get("packet") or {}).get("checks", ()):
             if c not in checks:
                 checks.append(c)
-    head = [f"umwayi-os built this goal itself, as {len(tasks)} tasks combined into one pull request.",
+    head = [say(mark["name"], f"umwayi-os built this goal itself, as {len(tasks)} tasks combined into one pull request."),
             "", f"Tasks: {', '.join(tasks)}. Spend in total: {total} UU.",
             "", "Checks (the union of the tasks' checks):",
             *["", *[f"- Check {i}: {c}" for i, c in enumerate(checks, 1)]],
-            "", "Owner stop: yes. umwayi-os opened this pull request itself. The owner merges it, or the panel under "
-            "the owner's rule for merges; the goal loop never does."]
+            "", say(mark["name"], "Owner stop: yes. umwayi-os opened this pull request itself. The owner merges it, or the panel under "
+            "the owner's rule for merges; the goal loop never does.")]
     return f"{goal}: {title}"[:200], "\n".join(head) + "\n\n" + "\n\n".join(parts)
 
 
