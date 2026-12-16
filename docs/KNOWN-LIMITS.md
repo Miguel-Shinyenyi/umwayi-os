@@ -3468,6 +3468,12 @@ A main goal whose modules are listed as bullets under Context names no module th
 - Why it matters: the real root hit exactly this on the dry run. Bullets read as intent to a person but are not modules to the code, and the old line did not say what to do, so the refusal looked like a dead end.
 - A later fix: accept a bullet list of modules under Context as modules, or read the module from the tree record when the file has none. Until then the heading rule stands and the refusal line carries the repair.
 
+### 484. Not every held pass is named, and a lane in the shell changes loop tests
+
+The plan lane's line names four causes of a pass that planned nothing: the owner gate, no row, a plan waiting for the panel and enough queued tasks. Other causes still read only `nothing was planned`, for example a root with no approved goal to take the guide from, or a loop of one goal whose own task failed or was stopped. When two causes hold at once, the line names the first one the loop checks.
+
+A builder started by a build lane inherits `UMWAYI_LANE=build`. Loop tests that assume no lane is named then fail for a reason unrelated to the change under test. `tests/test_muse_try_06.py` now clears the variable for its own run. Other loop test files were not changed or run for this.
+
 ## Goal loop fix publish (G-0090)
 
 ### 380. The loop tries to publish a fix tip once and does not fetch main first
