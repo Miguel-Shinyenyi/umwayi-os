@@ -1,5 +1,5 @@
 date: 2026-12-16
-pr: none
+pr: 475
 what: Wire the loop to run the goal creation steps and the retries itself (muse try 7, items Auto-6 to Auto-8)
 tests: python3 -m unittest tests.test_muse_try_07_wire
 

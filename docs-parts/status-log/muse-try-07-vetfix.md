@@ -1,5 +1,5 @@
 date: 2026-12-16
-pr: none
+pr: 475
 what: Muse try 7 vet fix: a leaf passes with one runnable check, prompts ask for a command, refused leaves are named, owner files stay out, empty agents stop the pass
 tests: python3 -m unittest tests.test_muse_try_07_vet tests.test_muse_try_07_gaps tests.test_muse_try_07_proven tests.test_muse_try_07_grow tests.test_muse_try_07_growfix
 
