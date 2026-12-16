@@ -1348,10 +1348,6 @@
    "seconds": 19.5,
    "shard": 6
   },
-  "tests/test_open_mode_full_cap.py": {
-   "seconds": 19.5,
-   "shard": 2
-  },
   "tests/test_owner_stop.py": {
    "seconds": 20.5,
    "shard": 3
