@@ -230,11 +230,13 @@ class BaseStepTests(Base):
                 self.helper().step("read_calendar", self.ok_work)
         self.assertEqual([r.id for r in taskqueue.list_rows(self.root)], ["Q-0001"])
         self.assertIn("queue item Q-0001 was already open", self.entries()[-1].added)
-        # once answered, the next stop asks again
+        # once answered No, the No is kept: the next stop adds no row and names the row that holds it
         taskqueue.answer(self.root, "Q-0001", "no", "2026-11-07", revisit_if="none")
-        with self.assertRaises(Stop):
+        with self.assertRaises(Stop) as cm:
             self.helper().step("read_calendar", self.ok_work)
-        self.assertEqual([r.id for r in taskqueue.list_rows(self.root)], ["Q-0001", "Q-0002"])
+        self.assertEqual(cm.exception.code, 3)
+        self.assertEqual([r.id for r in taskqueue.list_rows(self.root)], ["Q-0001"])
+        self.assertIn("the owner answered No in queue item Q-0001", self.entries()[-1].added)
 
     def test_answering_the_queue_item_does_not_let_the_helper_go_on(self):
         with self.assertRaises(Stop):

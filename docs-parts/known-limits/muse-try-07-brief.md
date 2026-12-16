@@ -1,6 +1,6 @@
 section: Goal loop
 title: What a project brief copied from event rules does and does not cover
-number: 481
+number: 482
 
 Step 21 (2026-12-16): goalbrief reads project-brief.md of a project root, copies it with umwayi project brief, and carries it into the talk and grow prompts as nonce marked data with the days left.
 

@@ -1,6 +1,6 @@
 section: Goal loop
 title: What the current module of the main goal does not cover
-number: 464
+number: 465
 
 Step 4 (2026-12-15): the file names one current module under `Current module`, and each module of the file is a second level or deeper heading. `current_module` returns the name, or raises ModuleError with `none` (no line or an empty one) or `unknown` (not a heading of a module in the file). `ask` and the talk refuse before any helper runs when the module is bad, and `ask` drops rows of other modules, counted in one line. `module_root` says whether a tree record root title is the current module (`same`, `other`, `empty`).
 

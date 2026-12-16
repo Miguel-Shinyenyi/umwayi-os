@@ -2828,6 +2828,8 @@ class _Run:
             row, added = taskqueue.add_once(self.root, "decision", title, recommendation, self.clock())
         except UmwayiError as e:
             return f"The queue item could not be added ({str(e).rstrip('. ')})."
+        if not added and row.status != "open":
+            return f"The owner answered No to this in queue item {row.id}, and that No still stands. Nothing was added."
         if not added:
             return f"Queue item {row.id} already asks the owner about this. Nothing was added."
         if self.mode == LOGIN:

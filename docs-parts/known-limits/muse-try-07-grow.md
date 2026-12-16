@@ -1,6 +1,6 @@
 section: Goal loop
 title: What one grow pass from a main goal to a vetted tree does not cover
-number: 476
+number: 477
 
 Integration A (2026-12-16): goalgrow runs one pass from the main goal file to a saved tree with vetted leaves, asking the panel through the injected ask and writing the tree and one small state file only.
 

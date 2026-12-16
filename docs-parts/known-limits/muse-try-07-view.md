@@ -1,6 +1,6 @@
 section: Goal loop
 title: What the tree status view does not check
-number: 470
+number: 471
 
 Step 19 (2026-12-15): goalview counts the leaves by state, prints the one fixed status line and the indented view lines with the state beside each node, and `umwayi tree status` prints the view lines then the status line.
 

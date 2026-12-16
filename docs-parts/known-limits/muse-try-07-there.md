@@ -1,6 +1,6 @@
 section: Goal loop
 title: What the are-we-there check of the main goal does not cover
-number: 465
+number: 466
 
 Step 5 (2026-12-15): goalthere reads one row per bullet or numbered line under `Where this ends` (at most 40, each cut to 200 characters) with the main goal section reader, asks the panel once for `row N|yes/partly/no|proof path|proof test or command|one line` with the rows and the whole map slice as nonce-tagged data, and returns the record of the lines met, the lines not met and the proof. A yes whose proof path is not a file of the map, or has no path, counts as no and is counted as downgraded. When every row is met with proof the record says so in one line and has no `not_met`, so the caller adds no node.
 

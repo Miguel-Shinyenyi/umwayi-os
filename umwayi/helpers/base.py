@@ -266,17 +266,18 @@ class Helper:
     # ----------------------------------------------------------- the queue
 
     def _ask_owner(self, type_: str, command: str | None = None) -> tuple[str, str]:
-        """Add one open decision for the owner, or point to the one already open."""
+        """Add one open decision for the owner, or point to the one already open or to the one whose No still stands."""
         title = f"{self.label} asks first: may it do {type_}" + (f" ({command})" if command else "") + "?"
         try:
-            if (self.root / taskqueue.QUEUE_NAME).exists():
-                for r in taskqueue.list_rows(self.root, status="open", kind="decision"):
-                    if r.title == title:
-                        return (f"Queue item {r.id} already asks the owner about this. Nothing was added.",
-                                f"queue item {r.id} was already open")
-            row = taskqueue.add(self.root, "decision", title, ASK_RECOMMENDATION, self.today)
+            row, added = taskqueue.add_once(self.root, "decision", title, ASK_RECOMMENDATION, self.today)
         except UmwayiError as e:
             return (f"The queue item could not be added ({_why(e)}).", "the queue item could not be added")
+        if not added:
+            if row.status == "open":
+                return (f"Queue item {row.id} already asks the owner about this. Nothing was added.",
+                        f"queue item {row.id} was already open")
+            return (f"The owner answered No to this in queue item {row.id}, and that No still stands. Nothing was added.",
+                    f"the owner answered No in queue item {row.id}")
         return (f"Added queue item {row.id} (decision) for the owner. Answer it with: "
                 f"umwayi queue answer {row.id} --answer TEXT --revisit-if TEXT", f"queue item {row.id} added")
 
