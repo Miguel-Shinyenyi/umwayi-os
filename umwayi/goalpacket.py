@@ -308,6 +308,24 @@ def layout_problem(files, context, kind, goal=""):
 COVERED = "covered"  # the word of a plan that is no plan: the work is already in the repository
 
 
+UNRUNNABLE = "unrunnable"  # a check that only the task's own live run could answer: no tester can pass or fail it
+# Only a check whose subject is the task itself (or its goal, run or build) and whose verb is what becomes of that run.
+# A check that starts with another subject, such as `A test shows that a task reaches review`, is left alone.
+_LIVE_RUN = re.compile(
+    r"(?:the|this)\s+(?:task|goal|run|build)(?:'s\s+own\s+(?:run|build))?\s+(?:then\s+)?(?:"
+    r"(?:reaches|gets\s+to|goes\s+to|arrives\s+(?:at|in)|ends\s+(?:up\s+)?in|enters)\s+(?:the\s+)?review\b"
+    r"|is\s+merged\b"
+    r"|(?:finishes|completes|ends|passes|succeeds)\s+(?:without|on\s+(?:its|the)\s+first)\b"
+    r"|needs\s+no\s+(?:fix|owner|second|other)\b"
+    r"|spends\s+no\b)",
+    re.IGNORECASE)
+
+
+def unrunnable_check(check):
+    """True when the text of one acceptance check asks what becomes of the task's own live run. Pure."""
+    return _LIVE_RUN.match(check) is not None
+
+
 class PlanError(ValueError):
     """A plan or packet that is refused. `word` is a fixed word, `index` the packet number (1 based) or 0. For a
     context entry that was refused (W55b), `entry` is its place in the packet's context list (1 based) and `why` one
@@ -537,6 +555,8 @@ def _guide_task(t, i, file_size, is_private):
     checks = t["checks"]
     if not isinstance(checks, list) or not 1 <= len(checks) <= MAX_CHECKS or not all(_text_ok(c) for c in checks):
         raise PlanError("checks", i)
+    if any(unrunnable_check(c) for c in checks):
+        raise PlanError(UNRUNNABLE, i)
     size = t["size"]
     if not _int(size) or not MIN_SIZE <= size <= MAX_SIZE:
         raise PlanError("size", i)
