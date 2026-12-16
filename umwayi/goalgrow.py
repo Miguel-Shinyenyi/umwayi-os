@@ -44,6 +44,7 @@ from datetime import date as _date
 from datetime import datetime as _datetime
 from pathlib import Path
 
+from umwayi import anyproject
 from umwayi import codemap
 from umwayi import fsutil
 from umwayi import goalevidence
@@ -52,6 +53,7 @@ from umwayi import goalintegrity
 from umwayi import goalthere
 from umwayi import goaltree
 from umwayi import goalorder
+from umwayi import goalpacket
 from umwayi import goalproven
 from umwayi import goalsplit
 from umwayi import goalvet
@@ -78,8 +80,12 @@ _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _STOP_WORDS = ("same", "limit", "bound", "error", "none", "unknown")
 
 
-class _Stop(Exception):
-    """The pass stops early with one fixed word."""
+class _Stop(BaseException):
+    """The pass stops early with one fixed word.
+
+    A BaseException so no broad ask wrapper mistakes it for an empty
+    answer: register_rows and the vote caller both turn an Exception
+    into a kept empty row, and a stop must reach the pass instead."""
 
     def __init__(self, word):
         super().__init__(word)
@@ -471,13 +477,25 @@ def _stage_lines(found) -> list:
         vet_line += " (%s)" % ", ".join(bits)
     kept = vote.get("kept", ())
     dropped = vote.get("dropped", {})
+    titles = vet.get("titles", {}) if isinstance(vet.get("titles", {}), dict) else {}
+    detail_lines = []
+    for leaf_id in sorted(refused):
+        words = refused[leaf_id] if isinstance(refused[leaf_id], (list, tuple)) else ()
+        word = words[0] if words else ""
+        raw = titles.get(leaf_id, leaf_id)
+        clean = " ".join(str(raw).split()).replace('"', "").replace("'", "")[:60].strip()
+        if not clean:
+            clean = str(leaf_id)
+        detail_lines.append("refused: %s (%s)" % (clean, word))
+        if len(detail_lines) >= 8:
+            break
     return ["proposed %d" % proposed,
             "fixed claims %d" % fixed,
             "placed %d" % placed,
             "over capacity %d" % len(over),
             "proven skipped %d" % skipped,
             "vet passed %d" % len(passed),
-            vet_line,
+            vet_line] + detail_lines + [
             "voted %d" % (len(kept) + len(dropped)),
             "kept %d" % len(kept)]
 
@@ -633,7 +651,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                          "The day is at its bound on asks.")
         return found
 
-    calls = {"n": 0, "day": 0}
+    calls = {"n": 0, "day": 0, "empty_role": "", "empty_run": 0}
 
     def _day_ask():
         """One ask toward the day: only a readable reply counts."""
@@ -648,9 +666,22 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
         except _Stop:
             raise
         except Exception:
+            if role == "judge":
+                return ""
             raise _Stop("error")
         if isinstance(reply, str) and reply.strip():
             _day_ask()
+            calls["empty_role"] = ""
+            calls["empty_run"] = 0
+        else:
+            if role == calls["empty_role"]:
+                calls["empty_run"] += 1
+            else:
+                calls["empty_role"] = role
+                calls["empty_run"] = 1
+            if calls["empty_run"] >= 3:
+                raise _Stop("empty:" + str(role))
+            reply = ""
         return reply if isinstance(reply, str) else ""
 
     def _judge(name, prompt):
@@ -701,8 +732,13 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                             and isinstance(found_file.get("path"), str):
                         files[found_file["path"]] = found_file
         nonce = secrets.token_hex(8)
+        try:
+            test_cmd = anyproject.test_command(base)
+        except Exception:
+            test_cmd = None
         reply = _panel("gaps", goalgaps.gap_prompt(there["not_met"], module,
-                                                   elines, code_map, nonce, brief, today))
+                                                   elines, code_map, nonce, brief, today,
+                                                   test_command=test_cmd))
         goals, opened, dropped = goalgaps.parse_gaps(reply, nonce, module,
                                                       code_map)
         fixed_gaps, lost_gaps = _fixed_goals(goals, files, nameset)
@@ -724,7 +760,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                                 proven_all)
         prows, gap_goals, _asked = goalproven.register_rows(
             code_map, lambda prompt: _panel("proven", prompt), kind, kept,
-            only=chosen)
+            only=chosen, test_command=test_cmd)
         fams = goalproven.goal_families(prows)
         fixed_proven, lost_proven = _fixed_goals(gap_goals, files, nameset)
         tree, added_more, over_proven, note_more = goalgaps.place_grouped(
@@ -765,8 +801,29 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                 % (module, title, (" (%s)" % word) if word else ""))
 
         tree = _chain_twice(tree, code_map, brief_never)
+        owner_only = {}
+        for leaf in list(goaltree.leaves(tree)):
+            if leaf.get("state") not in ("draft", "back"):
+                continue
+            claims = [c for c in (leaf.get("area") or [])
+                      if isinstance(c, str) and c]
+            if not claims:
+                continue
+            try:
+                prot = [goalpacket.is_protected(c) for c in claims]
+            except Exception:
+                prot = []
+            if prot and all(prot):
+                title = leaf.get("title")
+                if not isinstance(title, str) or not title:
+                    title = leaf["id"]
+                owner_only[leaf["id"]] = title
+                found["open_questions"].append(
+                    "owner: %s claims %s which only the owner "
+                    "changes." % (title, claims[0]))
+                tree = _drop(tree, leaf["id"])
         findings = goalvet.vet_tree(tree, code_map, never=brief_never)
-        passed, refused = [], {}
+        passed, refused, titles = [], {}, dict(owner_only)
         for leaf_id in sorted(findings):
             bad = goalvet.refusals(findings[leaf_id])
             if not bad:
@@ -775,19 +832,23 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             refused[leaf_id] = [word for word, _detail in bad]
             node = goaltree.node(tree, leaf_id)
             if node is not None and node.get("parent") is not None:
+                title = node.get("title")
+                if not isinstance(title, str) or not title:
+                    title = leaf_id
+                titles[leaf_id] = title
                 for word, detail in bad:
                     if word != "owner":
                         continue
-                    title = node.get("title")
-                    if not isinstance(title, str) or not title:
-                        title = leaf_id
                     for path in detail or ():
                         if isinstance(path, str) and path:
                             found["open_questions"].append(
                                 "owner: %s claims %s which only the owner "
                                 "changes." % (title, path))
                 tree = _drop(tree, leaf_id)
-        found["vet"] = {"passed": passed, "refused": refused}
+        for leaf_id in sorted(owner_only):
+            refused[leaf_id] = ["owner"]
+        found["vet"] = {"passed": passed, "refused": refused,
+                        "titles": titles}
         passed_set = set(passed)
 
         vote_rows = []
@@ -846,11 +907,19 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
         found["vetted"] = vetted
 
         goaltree.write(base, tree)
-        _remember(state, goalevidence.ask_key(text, tree, gathered),
-                  today, asked_today + calls["day"],
-                  {prow["area"]: prow for prow in prows
-                   if isinstance(prow, dict) and "area" in prow
-                   and prow.get("reason") != "skipped"})
+        voted = len(found["vote"].get("kept", ())) + len(found["vote"].get("dropped", {}))
+        if voted > 0:
+            _remember(state, goalevidence.ask_key(text, tree, gathered),
+                      today, asked_today + calls["day"],
+                      {prow["area"]: prow for prow in prows
+                       if isinstance(prow, dict) and "area" in prow
+                       and prow.get("reason") != "skipped"})
+        else:
+            state["day"] = today
+            state["asked_today"] = asked_today + calls["day"]
+            state["proven"] = {prow["area"]: prow for prow in prows
+                               if isinstance(prow, dict) and "area" in prow
+                               and prow.get("reason") != "skipped"}
         _save_state(base, state)
         found["asks"] = calls["n"]
         found["line"] = "\n".join(_stage_lines(found))
@@ -868,6 +937,13 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             _save_state(base, state)
         except Exception:
             pass
+        if stopped.word.startswith("empty:"):
+            agent = stopped.word.split(":", 1)[1] or "judge"
+            agent = " ".join(str(agent).split())[:60] or "judge"
+            found["stopped"] = "empty"
+            found["line"] = ("stopped: %s answered nothing 3 times "
+                             "in a row" % agent)
+            return found
         found["stopped"] = stopped.word
         found["line"] = _summary_line(found)
         return found

@@ -440,9 +440,10 @@ class Item5DayCountTests(unittest.TestCase):
             for area in (".", "go", "js", "public", "py", "tests/data"):
                 fake.proven[area] = None
             found = goalgrow.grow(root, fake, TODAY)
-            self.assertEqual(found["stopped"], "")
-            self.assertEqual(found["asks"], 10)
-            self.assertEqual(found["proven"]["asked"], 8)
+            self.assertEqual(found["stopped"], "empty")
+            self.assertEqual(found["line"],
+                             "stopped: proven answered nothing 3 times in a row")
+            self.assertEqual(found["asks"], 5)
             state = json.loads(
                 (root / ".umwayi" / "goal-grow.json").read_text(
                     encoding="utf-8"))

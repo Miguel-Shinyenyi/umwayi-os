@@ -1,0 +1,8 @@
+I could not verify any row. Every source, test and schema file I tried to read from the map returned "File does not exist", including `README.md` and `main-goal.md`. I ran no tests. My one shell attempt, a read-only grep, was blocked by a hook because it named a guarded file, and I did not retry it. These verdicts mean no proof was available to me. They do not show that the features were never built. Check that the map (2026-12-16) matches this working directory.
+
+row 1|no|none|none|`src/cart.ts`, `src/app.ts` and `public/index.html` could not be read, so nothing shows that a visitor can add a book and see the count.
+row 2|no|none|none|`db/schema.sql` and `db/migrate.sql` could not be read, so nothing shows that the cart is stored in the database between visits.
+row 3|no|none|none|No checkout code or order schema could be read, so nothing shows that an order row is written with the books and the time.
+row 4|no|none|none|`public/page.test.ts` could not be read and no check command was verified, so test coverage of every page is unproven.
+Agent u-guide2 finished (exit 0) after 15 s.
+Budget: run c209fff59d0541f9 settled, measured 10 UU (96978 micros).

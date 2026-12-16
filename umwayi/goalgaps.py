@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import secrets
 
+from umwayi import anyproject
 from umwayi import codeslice
 from umwayi import goaltree
 
@@ -173,7 +174,8 @@ def _block(title, body, nonce):
             "end " + mark]
 
 
-def gap_prompt(not_met, module, evidence_lines, code_map, nonce, brief=None, today=None):
+def gap_prompt(not_met, module, evidence_lines, code_map, nonce, brief=None,
+             today=None, test_command=None):
     """The whole question for the panel: the unmet rows, the module
     name, the evidence lines and the slice of the whole map as
     nonce-tagged data. The answer is one line per goal:
@@ -202,6 +204,14 @@ def gap_prompt(not_met, module, evidence_lines, code_map, nonce, brief=None, tod
              "folder or file inside the map, checks holds one or more checks joined with a semicolon.",
              "clear yes means the goal is ready to queue. clear no means you are not sure: the goal is filed as an",
              "open question instead and no node is added for it. The open question says what is still unclear."]
+    try:
+        cmd = test_command if isinstance(test_command, str) and test_command.strip() else anyproject.DEFAULT_TEST_COMMAND
+    except Exception:
+        cmd = "python3 -m unittest"
+    cmd = " ".join(str(cmd).split())
+    lines += ["Each goal's checks hold at least one command that runs from the project root once the goal is built",
+              "(for example the project's own test command `%s`, `npm test`, `go test ./...`, `sh check.sh`," % cmd,
+              "or `python3 -m unittest tests.x`), and may also hold sentences."]
     lines += _block("The lines not met", "\n".join("%d. %s" % (n + 1, _one_line(r)) for n, r in enumerate(rows)), mark)
     lines += _block("The current module", name, mark)
     lines += _block("The failure evidence", "\n".join(evidence) or "(none)", mark)

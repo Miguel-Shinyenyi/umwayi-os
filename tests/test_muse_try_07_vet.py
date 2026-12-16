@@ -553,5 +553,78 @@ class Step11NewFileOwnerTests(unittest.TestCase):
             tmp.cleanup()
 
 
+def npm_only(name):
+    """A fake PATH with only npm on it, for the sentence check tests."""
+    return "/bin/" + name if name == "npm" else None
+
+
+class Step11SentenceCheckTests(unittest.TestCase):
+    def test_sentences_only_are_refused_with_nocheck(self):
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            tree = make_tree(["src/cart.ts"],
+                             checks=["A test adds two books and sees a count of 2",
+                                     "A test with an empty cart sees a count of 0"])
+            findings = goalvet.vet_leaf(tree, "1.1", code_map, which=npm_only)
+            self.assertEqual(words_of(findings), ["nocheck"])
+            self.assertEqual(findings[0][1], (2,))
+        finally:
+            tmp.cleanup()
+
+    def test_one_command_plus_sentences_passes(self):
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            tree = make_tree(["src/cart.ts"],
+                             checks=["npm test",
+                                     "A test adds two books and sees a count of 2"])
+            self.assertEqual(goalvet.vet_leaf(tree, "1.1", code_map,
+                                              which=npm_only), [])
+        finally:
+            tmp.cleanup()
+
+    def test_commands_only_pass(self):
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            tree = make_tree(["src/cart.ts"],
+                             checks=["npm test", "npm run lint"])
+            self.assertEqual(goalvet.vet_leaf(tree, "1.1", code_map,
+                                              which=npm_only), [])
+        finally:
+            tmp.cleanup()
+
+
+class Step11RealShopGoalsTests(unittest.TestCase):
+    def test_the_four_shop_goals_from_the_fixture(self):
+        from umwayi import goalgaps
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            reply = (REPO / "tests" / "data"
+                     / "grow_real_shop_gaps_reply.txt").read_text(encoding="utf-8")
+            goals, opened, _dropped = goalgaps.parse_gaps(
+                reply, "zzz", "Storefront", code_map)
+            self.assertEqual(len(goals), 4)
+            self.assertEqual(len(opened), 1)
+            for goal in goals:
+                area = goal["area"]
+                claim = area if area.endswith("/") or "/" in area \
+                    else area + "/"
+                tree = make_tree([claim], checks=list(goal["checks"]))
+                as_written = goalvet.vet_leaf(tree, "1.1", code_map,
+                                              which=npm_only)
+                self.assertEqual(words_of(as_written), ["nocheck"],
+                                 goal["title"])
+                with_command = make_tree(
+                    [claim], checks=["npm test"] + list(goal["checks"]))
+                self.assertEqual(goalvet.vet_leaf(with_command, "1.1",
+                                                  code_map, which=npm_only),
+                                 [], goal["title"])
+        finally:
+            tmp.cleanup()
+
+
 if __name__ == "__main__":
     unittest.main()

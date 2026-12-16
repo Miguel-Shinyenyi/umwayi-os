@@ -1,0 +1,5 @@
+section: Grow pass fixes
+title: What the vet fix pass still does not cover
+number: 488
+
+The vet fix pass (2026-12-16) keeps product goals whose checks hold a runnable command, tells both prompts to ask for one, names refused leaves in the stage lines, keeps owner control files out of the tree, stops on repeated empty answers and lets a voteless pass run again. It still leaves work to the guide and to later passes. The vet never runs a check: a first word on PATH or a file of the map passes, and a command that fails from the project root still passes. A leaf with sentences only is refused, never repaired; the next pass needs the guide to follow the prompt and give a command. The owner filter covers the protected list only: main-goal.md and other owner-adjacent files still reach the vet when the map holds them. The empty stop counts per role, so agents that take turns answering empty never trip it. The stage lines name at most 8 refused leaves by title only, with the first table word. A pass with votes but no keeps still records its asked key; only a pass with no vote at all runs again the same day.
