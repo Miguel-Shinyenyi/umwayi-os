@@ -238,7 +238,7 @@ def _select(areas, wants):
     return out, asked
 
 
-def _file_line(item, show_counts):
+def _file_line(item, show_counts, show_ask=True):
     path = _cut(_escape(str(item.get("path", ""))))
     lang = _escape(str(item.get("lang", "")))
     lines = _count(_file_lines(item.get("lines")), "line")
@@ -254,7 +254,7 @@ def _file_line(item, show_counts):
     mark = _file_mark(item)
     if mark == "no":
         text += ", owner only"
-    elif mark == "ask":
+    elif mark == "ask" and show_ask:
         text += ", asks first"
     return _cut(text + ")")
 
@@ -265,14 +265,21 @@ def _mark_counts(files):
     return no, ask
 
 
-def _block_variants(name, files):
+def _block_variants(name, files, show_ask=True):
     header = _cut("area %s: %s" % (_escape(name), _count(len(files), "file")))
-    full = [header] + [_file_line(f, False) for f in files]
-    counted = [header] + [_file_line(f, True) for f in files]
+    full = [header] + [_file_line(f, False, show_ask) for f in files]
+    counted = [header] + [_file_line(f, True, show_ask) for f in files]
     total = sum(_file_lines(f.get("lines")) for f in files)
     no, ask = _mark_counts(files)
-    folded = "area %s: %s, %s folded, %d owner only, %d asks first" % (
-        _escape(name), _count(len(files), "file"), _count(total, "line"), no, ask)
+    if show_ask:
+        folded = "area %s: %s, %s folded, %d owner only, %d asks first" % (
+            _escape(name), _count(len(files), "file"), _count(total, "line"), no, ask)
+    elif no > 0:
+        folded = "area %s: %s, %s folded, %d owner only" % (
+            _escape(name), _count(len(files), "file"), _count(total, "line"), no)
+    else:
+        folded = "area %s: %s, %s folded" % (
+            _escape(name), _count(len(files), "file"), _count(total, "line"))
     return full, counted, _cut(folded), total
 
 
@@ -284,13 +291,27 @@ def _rules_as_of(record):
     return None
 
 
-def _head_text(nareas, nfiles, made, n_no, n_ask, rules_as):
+def _show_ask_of(record):
+    if not isinstance(record, dict):
+        return False
+    if record.get("rules_file") is not True:
+        return False
+    return _rules_as_of(record) is not None
+
+
+def _head_text(nareas, nfiles, made, n_no, n_ask, rules_as, show_ask=True):
     if rules_as is None:
         who = "no builder named"
     else:
         who = "rules for %s" % _escape(rules_as)
-    return "code map slice: %s, %s (map %s, %s: %d owner only, %d asks first)" % (
-        _count(nareas, "area"), _count(nfiles, "file"), made, who, n_no, n_ask)
+    if show_ask:
+        return "code map slice: %s, %s (map %s, %s: %d owner only, %d asks first)" % (
+            _count(nareas, "area"), _count(nfiles, "file"), made, who, n_no, n_ask)
+    if n_no > 0:
+        return "code map slice: %s, %s (map %s, %s: %d owner only)" % (
+            _count(nareas, "area"), _count(nfiles, "file"), made, who, n_no)
+    return "code map slice: %s, %s (map %s, %s)" % (
+        _count(nareas, "area"), _count(nfiles, "file"), made, who)
 
 
 def _made_of(record):
@@ -310,11 +331,11 @@ def _drop_rank(item):
     return 0
 
 
-def _refresh(st):
+def _refresh(st, show_ask=True):
     shown = [j for j in range(len(st["files"])) if j not in st["gone"]]
     st["shown"] = shown
     files = [st["files"][j] for j in shown]
-    full, counted, _folded, _total_lines = _block_variants(st["name"], files)
+    full, counted, _folded, _total_lines = _block_variants(st["name"], files, show_ask)
     st["full"] = full
     st["counted"] = counted
     st["full_b"] = _total(full)
@@ -329,6 +350,7 @@ def _core(record, wants, limit):
     areas = [a for a in areas if isinstance(a, dict) and _area_name(a) is not None]
     made = _made_of(record)
     rules_as = _rules_as_of(record)
+    show_ask = _show_ask_of(record)
     picked, asked = _select(areas, wants)
     state = {}
     sel_no = 0
@@ -341,11 +363,11 @@ def _core(record, wants, limit):
         no, ask = _mark_counts(files)
         sel_no += no
         sel_ask += ask
-        _full, _counted, folded, total = _block_variants(name, files)
+        _full, _counted, folded, total = _block_variants(name, files, show_ask)
         state[i] = {"name": name, "mode": "full", "files": files, "gone": set(),
                     "folded": folded, "nlines": total,
                     "depth": _depth(name)}
-        _refresh(state[i])
+        _refresh(state[i], show_ask)
     fold_order = sorted([i for i in state if i not in asked],
                         key=lambda i: (-state[i]["depth"], -state[i]["nfiles"], state[i]["name"]))
     drop_order = sorted(state, key=lambda i: (-state[i]["depth"], -state[i]["nfiles"], state[i]["name"]))
@@ -372,7 +394,7 @@ def _core(record, wants, limit):
                 key = "counted_b" if show_counts else "full_b"
                 body_b += state[i][key]
                 body_lines += len(state[i]["full"])
-        head = _cut(_head_text(nareas, nfiles, made, sel_no, sel_ask, rules_as))
+        head = _cut(_head_text(nareas, nfiles, made, sel_no, sel_ask, rules_as, show_ask))
         trailer = _trailer(trims)
         total = _size(head) + body_b + _total(trailer)
         total += max(0, blocks - 1)
@@ -422,7 +444,7 @@ def _core(record, wants, limit):
         if found is not None:
             i, j = found
             state[i]["gone"].add(j)
-            _refresh(state[i])
+            _refresh(state[i], show_ask)
             trims.append("file %s left out" % _escape(str(state[i]["files"][j].get("path", ""))))
             continue
         while drop_at < len(drop_order) and state[drop_order[drop_at]]["mode"] == "dropped":
@@ -434,11 +456,11 @@ def _core(record, wants, limit):
             trims.append("area %s: %s left out" % (_escape(state[i]["name"]), _count(state[i]["nfiles"], "file")))
             continue
         break
-    head, body = _build(state, show_counts, made, sel_no, sel_ask, rules_as)
+    head, body = _build(state, show_counts, made, sel_no, sel_ask, rules_as, show_ask)
     return head, body, trims
 
 
-def _build(state, show_counts, made, n_no, n_ask, rules_as):
+def _build(state, show_counts, made, n_no, n_ask, rules_as, show_ask=True):
     nareas = 0
     nfiles = 0
     body = []
@@ -454,7 +476,7 @@ def _build(state, show_counts, made, n_no, n_ask, rules_as):
             lines = state[i]["counted"] if show_counts else state[i]["full"]
             body.extend(lines)
             nfiles += state[i]["nfiles"]
-    return _cut(_head_text(nareas, nfiles, made, n_no, n_ask, rules_as)), body
+    return _cut(_head_text(nareas, nfiles, made, n_no, n_ask, rules_as, show_ask)), body
 
 
 def _trailer(trims):
@@ -527,11 +549,13 @@ def slice_text(record, folders, limit=None):
     folders holds folder or file paths. A claimed folder takes its own
     area and every area under it, with or without a closing slash; a
     file path takes its own area with only that file. Each file line
-    names its rules mark in plain words unless the file says yes; a
-    folded area line counts its no and ask files; the head line counts
-    the no and ask files of the whole slice and names who the marks are
-    for. When the text is cut, a file marked no is the last kind of line
-    dropped inside its area, and the head count is never cut. Returns
+    names its rules mark in plain words unless the file says yes, but
+    the ask mark shows only when the record has a rules file and names
+    a builder; a folded area line counts its no and ask files, dropping
+    the ask count and a zero no count when the ask mark is hidden; the
+    head line counts the same way and names who the marks are for. When
+    the text is cut, a file marked no is the last kind of line dropped
+    inside its area, and the head count is never cut. Returns
     (text, left_out): the judge text and the plain lines that say what
     was cut, also printed at the end of the text while they fit. The
     text never passes the limit.

@@ -97,8 +97,9 @@ class Step02SliceTests(unittest.TestCase):
         text, left_out = codeslice.slice_text(planted(), ["src"])
         self.assertIn("1 area, 3 files", text)
         self.assertIn("area src: 3 files", text)
-        self.assertIn("src/app.ts (ts, 120 lines, tests: src/app.test.ts, asks first)", text)
-        self.assertIn("src/cart.test.ts (ts, 45 lines, no test found, asks first)", text)
+        self.assertIn("src/app.ts (ts, 120 lines, tests: src/app.test.ts)", text)
+        self.assertIn("src/cart.test.ts (ts, 45 lines, no test found)", text)
+        self.assertNotIn("asks first", text)
         self.assertNotIn("db/schema.sql", text)
         self.assertNotIn("public/index.html", text)
         self.assertEqual(left_out, [])
@@ -107,7 +108,8 @@ class Step02SliceTests(unittest.TestCase):
         text, left_out = codeslice.slice_text(planted(), ["src/cart.ts"])
         self.assertIn("1 area, 1 file", text)
         self.assertIn("area src: 1 file", text)
-        self.assertIn("src/cart.ts (ts, 90 lines, tests: src/cart.test.ts, asks first)", text)
+        self.assertIn("src/cart.ts (ts, 90 lines, tests: src/cart.test.ts)", text)
+        self.assertNotIn("asks first", text)
         self.assertNotIn("src/app.ts (", text)
         self.assertEqual(left_out, [])
 
@@ -116,8 +118,7 @@ class Step02SliceTests(unittest.TestCase):
                   "areas": [], "skipped": []}
         text, left_out = codeslice.slice_text(record, ["."])
         self.assertEqual(text, "code map slice: 0 areas, 0 files "
-                               "(map 2026-12-10, no builder named: "
-                               "0 owner only, 0 asks first)")
+                               "(map 2026-12-10, no builder named)")
         self.assertEqual(left_out, [])
 
     def test_the_same_input_gives_the_same_text(self):
@@ -191,8 +192,8 @@ class Step02RulesMarkTests(unittest.TestCase):
         text, _left_out = codeslice.slice_text(planted(), ["src"])
         head = text.split("\n")[0]
         self.assertIn("no builder named", head)
-        self.assertIn("0 owner only", head)
-        self.assertIn("3 asks first", head)
+        self.assertNotIn("owner only", head)
+        self.assertNotIn("asks first", head)
 
     def test_a_no_file_survives_a_cut_that_drops_other_lines(self):
         text, left_out = codeslice.slice_text(marked_record(), ["a/deep"], limit=250)
@@ -309,13 +310,15 @@ class Step02ForGoalTests(unittest.TestCase):
         text, _left_out = codeslice.for_goal(
             planted(), {"folders": ["src"], "files": []})
         self.assertIn("area src: 3 files", text)
-        self.assertIn("src/app.ts (ts, 120 lines, tests: src/app.test.ts, asks first)", text)
-        self.assertIn("src/cart.ts (ts, 90 lines, tests: src/cart.test.ts, asks first)", text)
+        self.assertIn("src/app.ts (ts, 120 lines, tests: src/app.test.ts)", text)
+        self.assertIn("src/cart.ts (ts, 90 lines, tests: src/cart.test.ts)", text)
+        self.assertNotIn("asks first", text)
 
     def test_for_goal_shows_siblings_in_one_line_each(self):
         text, _left_out = codeslice.for_goal(
             planted(), {"folders": [], "files": ["src/cart.ts"]})
-        self.assertIn("src/cart.ts (ts, 90 lines, tests: src/cart.test.ts, asks first)", text)
+        self.assertIn("src/cart.ts (ts, 90 lines, tests: src/cart.test.ts)", text)
+        self.assertNotIn("asks first", text)
         self.assertNotIn("src/app.ts (", text)
         self.assertIn("sibling db: 1 file, 40 lines", text)
         self.assertIn("sibling public: 1 file, 20 lines", text)
@@ -383,9 +386,70 @@ class Step02LiveMapTests(unittest.TestCase):
         root = planted_root(self)
         add_rules_file(root)
         record = codemap.build(str(root))
+        record["rules_as"] = "ann"
         text, _left_out = codeslice.slice_text(record, ["db"])
         self.assertIn("db/schema.sql", text)
         self.assertIn("asks first", text)
+
+
+class Step02AsksFirstGateTests(unittest.TestCase):
+    def test_planted_project_with_no_rules_shows_no_marks(self):
+        import umwayi.codemap as codemap
+        record = codemap.build(str(planted_root(self)))
+        self.assertFalse(record["rules_file"])
+        self.assertIsNone(record["rules_as"])
+        text, _left_out = codeslice.slice_text(record, ["db"])
+        self.assertIn("db/schema.sql (sql, 4 lines, no test found)", text)
+        self.assertNotIn("asks first", text)
+        self.assertNotIn("owner only", text)
+        full, _ = codeslice.slice_text(record, ["."])
+        self.assertNotIn("asks first", full)
+        self.assertNotIn("owner only", full)
+
+    def test_repo_slice_with_builder_keeps_the_old_bytes(self):
+        import umwayi.codemap as codemap
+        record = codemap.build(str(REPO))
+        self.assertTrue(record["rules_file"])
+        live, _ = codeslice.slice_text(record, ["adapters/__init__.py"])
+        self.assertNotIn("asks first", live)
+        record["rules_as"] = "ann"
+        text, _left_out = codeslice.slice_text(record, ["adapters/__init__.py"])
+        self.assertIn(
+            "adapters/__init__.py (py, 1 line, "
+            "tests: tests/test_muse_try_07_slice.py, asks first)", text)
+        head = text.split("\n")[0]
+        self.assertIn("rules for ann", head)
+        self.assertIn("0 owner only", head)
+        self.assertIn("1 asks first", head)
+
+    def test_rules_file_plus_builder_keeps_both_marks(self):
+        text, _left_out = codeslice.slice_text(marked_record(), ["a/deep"])
+        self.assertIn(
+            "a/deep/shut.py (py, 10 lines, no test found, owner only)", text)
+        self.assertIn(
+            "a/deep/hold.py (py, 10 lines, no test found, asks first)", text)
+        head = text.split("\n")[0]
+        self.assertIn("1 owner only", head)
+        self.assertIn("1 asks first", head)
+        folded, _ = codeslice.slice_text(marked_record(), ["."], limit=300)
+        self.assertIn("1 owner only, 1 asks first", folded)
+
+    def test_proven_prompt_for_db_holds_no_asks_first(self):
+        import umwayi.codemap as codemap
+        from umwayi import goalproven
+        root = planted_root(self)
+        record = codemap.build(str(root))
+        sliced, _ = codeslice.slice_text(record, ["db"])
+        exc = codeslice.excerpt_text(str(root), record, ["db"])
+        prompt = goalproven.proven_prompt("db", sliced, "nonce0001", excerpts=exc)
+        self.assertNotIn("asks first", prompt)
+        self.assertIn("db/schema.sql", prompt)
+        add_rules_file(root)
+        record2 = codemap.build(str(root))
+        sliced2, _ = codeslice.slice_text(record2, ["db"])
+        exc2 = codeslice.excerpt_text(str(root), record2, ["db"])
+        prompt2 = goalproven.proven_prompt("db", sliced2, "nonce0002", excerpts=exc2)
+        self.assertNotIn("asks first", prompt2)
 
 
 if __name__ == "__main__":
