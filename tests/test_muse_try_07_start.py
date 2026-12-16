@@ -214,6 +214,36 @@ class StartTests(unittest.TestCase):
         self.assertNotIn("FAKETOKEN99", goal)
         self.assertIn("REDACTED", goal)
 
+    def test_a_name_with_a_slash_dot_newline_or_empty_is_refused(self):
+        for bad in ("shop/cart", "shop.cart", "shop\ncart", "", "shop cart\n", "shop-cart\n"):
+            with self.subTest(name=repr(bad)):
+                store = FakeStore()
+                store.write(self.registry, seed_registry())
+                gh = FakeGh()
+                out = []
+                code = projectstart.main(start_argv(self.base, self.registry,
+                                                    name=bad),
+                                         out.append, gh, store)
+                self.assertEqual(code, 1, out)
+                self.assertEqual(out, [projectstart.BAD_NAME])
+                self.assertEqual(gh.calls, [])
+                self.assertEqual(set(store.files), {self.registry})
+
+    def test_an_owner_with_a_slash_newline_or_empty_is_refused(self):
+        for bad in ("ac/me", "acme\n", "", "ac.me"):
+            with self.subTest(owner=repr(bad)):
+                store = FakeStore()
+                store.write(self.registry, seed_registry())
+                gh = FakeGh()
+                argv = start_argv(self.base, self.registry)
+                argv[argv.index("--owner") + 1] = bad
+                out = []
+                code = projectstart.main(argv, out.append, gh, store)
+                self.assertEqual(code, 1, out)
+                self.assertEqual(out, [projectstart.BAD_NAME])
+                self.assertEqual(gh.calls, [])
+                self.assertEqual(set(store.files), {self.registry})
+
     def test_a_bad_name_is_refused_and_a_bad_entry_id_is_refused(self):
         out = []
         code = projectstart.main(start_argv(self.base, self.registry,

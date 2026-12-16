@@ -113,11 +113,28 @@ def _modules_of(text) -> list:
     return out
 
 
+_UNKNOWN_NAME_MAX = 60
+
+
+def _clean_module_name(name) -> str:
+    """One bounded line for the refused module name, the same rule as the main goal module reader."""
+    clean = " ".join(str(name).split()).replace('"', "'")[:_UNKNOWN_NAME_MAX].strip()
+    return clean or "NAME"
+
+
+def _unknown_dry_line(raw) -> str:
+    """The dry run line for an unknown module: it names the heading to add."""
+    clean = _clean_module_name(raw)
+    return ('tree grow: the main goal names no current module (unknown %s). '
+            'Add a heading line "## %s" for it, with its text under it.' % (clean, clean))
+
+
 def _module_of(text):
-    """(module, word): the current module and an empty word, or (None, word).
+    """(module, word, raw): the current module and an empty word, or (None, word, raw).
 
     The word is empty when the module is found, none when the line is
     missing or empty, unknown when the name is not a module heading.
+    Raw is the named line, or None when there is none.
     """
     lines = (text or "").splitlines()
     raw = None
@@ -134,11 +151,11 @@ def _module_of(text):
                 break
         break
     if not raw:
-        return None, "none"
+        return None, "none", None
     for name in _modules_of(text):
         if name.lower() == raw.lower():
-            return name, ""
-    return None, "unknown"
+            return name, "", raw
+    return None, "unknown", raw
 
 
 def _root_area(code_map) -> list:
@@ -325,7 +342,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
         text = (base / MAIN_GOAL).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return _fail("error", "The main goal file could not be read.")
-    module, word = _module_of(text)
+    module, word, _raw = _module_of(text)
     if module is None:
         return _fail(word, "The main goal names no current module.")
     try:
@@ -597,8 +614,10 @@ def dry_run(root) -> list:
         text = (base / MAIN_GOAL).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return ["tree grow: the main goal file could not be read."]
-    module, word = _module_of(text)
+    module, word, raw = _module_of(text)
     if module is None:
+        if word == "unknown":
+            return [_unknown_dry_line(raw)]
         return ["tree grow: the main goal names no current module (%s)."
                 % word]
     areas = code_map.get("areas")
