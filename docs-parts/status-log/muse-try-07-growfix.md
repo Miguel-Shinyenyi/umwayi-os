@@ -1,5 +1,5 @@
 date: 2026-12-16
-pr: none
+pr: 469
 what: Muse try 7 grow fixes: every proposal lands, twice chains, stage lines, proven choice, readable asks only
 tests: python3 -m unittest tests.test_muse_try_07_growfix
 

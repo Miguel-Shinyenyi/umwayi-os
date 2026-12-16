@@ -1,5 +1,5 @@
 date: 2026-12-16
-pr: none
+pr: 469
 what: Decouple the build flow from this repository (muse try 7, items Any-1 to Any-6)
 tests: python3 -m unittest tests.test_muse_try_07_decouple tests.test_muse_try_07_anyproject tests.test_muse_try_07_start
 

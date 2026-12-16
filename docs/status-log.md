@@ -22,6 +22,8 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-16 | 469 | Muse try 7 grow fixes: every proposal lands, twice chains, stage lines, proven choice, readable asks only | python3 -m unittest tests.test_muse_try_07_growfix |
+| 2026-12-16 | 469 | Decouple the build flow from this repository (muse try 7, items Any-1 to Any-6) | python3 -m unittest tests.test_muse_try_07_decouple tests.test_muse_try_07_anyproject tests.test_muse_try_07_start |
 | 2026-12-16 | 467 | Muse Code try 7, treeflag: the --tree flag starts the goal tree talk from the command line | python3 -m unittest tests.test_muse_try_07_treeflag |
 | 2026-12-16 | 466 | The plan lane line names what held a pass that planned nothing: the gate, no row, a waiting plan or queued tasks | after the merge of main, python3 -B -m unittest tests.goal.test_plan_lane_held (7 pass) and python3 -B -m unittest tests.test_muse_try_06 (423 pass) |
 | 2026-12-16 | 465 | check log tests for rule matched lines and the supervisor count pattern | python3 -m unittest tests.test_check_log |
@@ -43,8 +45,6 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-16 | 456 | The plan check refuses an acceptance check that only the task's own live run could answer, and the guide is told so | tests.goal.test_plan_unrunnable_check, 7 tests pass |
 | 2026-12-16 | 455 | Restartable build exits no longer end the plan lane early | python3 -m unittest tests.goal.test_loop_lanes_q0630 |
 | 2026-12-16 | 453 | keep reason word and seed in plan vote rows and print them in reports | python3 -m unittest tests.test_panel_approves and tests.test_shadow_report tests.test_panel_votes |
-| 2026-12-16 | see the pull request | Muse try 7 grow fixes: every proposal lands, twice chains, stage lines, proven choice, readable asks only | python3 -m unittest tests.test_muse_try_07_growfix |
-| 2026-12-16 | see the pull request | Decouple the build flow from this repository (muse try 7, items Any-1 to Any-6) | python3 -m unittest tests.test_muse_try_07_decouple tests.test_muse_try_07_anyproject tests.test_muse_try_07_start |
 | 2026-12-15 | 462 | Muse Code try 7, step 10: one vote per node by two judges, with the judges rule and the vote record | python3 -m unittest tests.test_muse_try_07_vote |
 | 2026-12-15 | 462 | Muse Code try 7, step 19: the tree status view, leaf counts and the status line | python3 -m unittest tests.test_muse_try_07_view |
 | 2026-12-15 | 462 | Muse Code try 7, step 11: the deterministic vet of a leaf, with one line per leaf on the tree command | python3 -m unittest tests.test_muse_try_07_vet |
