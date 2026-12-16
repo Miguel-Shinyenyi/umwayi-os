@@ -600,6 +600,10 @@
    "seconds": 19.5,
    "shard": 4
   },
+  "tests/goal/test_plan_lane_guard_drain.py": {
+   "seconds": 19.5,
+   "shard": 5
+  },
   "tests/goal/test_plan_lane_held.py": {
    "seconds": 19.5,
    "shard": 3
