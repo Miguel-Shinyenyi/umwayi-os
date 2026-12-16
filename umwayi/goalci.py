@@ -954,3 +954,122 @@ def _second_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, 
             return True
     say(f"CI: the fix try of goal {goal} task {task} ended as {o.state or 'unknown'} ({o.word or 'unknown'}).")
     return True
+
+
+# ----------------------------------------------------------------------------------------------- Q-0726 queue guard
+# Fails a task diff that drops test names from existing test files. A file
+# rename with no content change passes, and a diff that only adds test names
+# passes. Pure inspection of unified diff text. No shell. No reads.
+
+_Q0726_DEF = re.compile(r"^\s*(?:async\s+)?def\s+(test[A-Za-z0-9_]*)\s*\(")
+
+
+def _q0726_is_test_file(path):
+    """True for a Python test file path. Kept small on purpose."""
+    if not isinstance(path, str) or not path.endswith(".py"):
+        return False
+    base = path.rsplit("/", 1)[-1]
+    if base.startswith("test_") or base.endswith("_test.py"):
+        return True
+    return "/tests/" in path or path.startswith("tests/") or "/test/" in path or path.startswith("test/")
+
+
+def _q0726_def_name(code):
+    m = _Q0726_DEF.match(code)
+    return m.group(1) if m else None
+
+
+def _q0726_paths(header_old, header_new):
+    def clean(header):
+        if header in ("/dev/null", "dev/null"):
+            return None
+        if header.startswith(("a/", "b/")):
+            return header[2:]
+        return header
+    return clean(header_old), clean(header_new)
+
+
+def dropped_test_names(diff):
+    """Sorted test names removed from existing test files with no matching add.
+
+    `diff` is unified diff text (str or bytes) such as `git diff` writes.
+    A name counts as kept when it is added back in any test file of the same
+    diff, so a move across files passes. A file rename with no content change
+    has no removed names and passes. Anything unreadable passes with no names.
+    """
+    if isinstance(diff, (bytes, bytearray)):
+        try:
+            diff = bytes(diff).decode("utf-8", "replace")
+        except (ValueError, UnicodeDecodeError):
+            return []
+    if not isinstance(diff, str) or not diff:
+        return []
+    removed, added = [], set()
+    old_path, new_path = None, None
+    old_is_test, new_is_test = False, False
+    is_new_file, is_deleted = False, False
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            old_path, new_path = None, None
+            old_is_test, new_is_test = False, False
+            is_new_file, is_deleted = False, False
+        elif line.startswith("new file mode"):
+            is_new_file = True
+        elif line.startswith("deleted file mode"):
+            is_deleted = True
+        elif line.startswith("rename from "):
+            old_path = line[len("rename from "):].strip()
+            old_is_test = _q0726_is_test_file(old_path)
+        elif line.startswith("rename to "):
+            new_path = line[len("rename to "):].strip()
+            new_is_test = _q0726_is_test_file(new_path)
+        elif line.startswith("--- "):
+            header_old = line[4:].strip().split("\t", 1)[0]
+            other_old, other_new = _q0726_paths(header_old, "")
+            if other_old is not None:
+                old_path = other_old
+                old_is_test = _q0726_is_test_file(old_path)
+            if other_old is None:
+                is_new_file = True
+        elif line.startswith("+++ "):
+            header_new = line[4:].strip().split("\t", 1)[0]
+            other_old, other_new = _q0726_paths("", header_new)
+            if other_new is not None:
+                new_path = other_new
+                new_is_test = _q0726_is_test_file(new_path)
+            if other_new is None:
+                is_deleted = True
+        elif line.startswith("-") and not line.startswith("---"):
+            name = _q0726_def_name(line[1:])
+            if name and (old_is_test or new_is_test) and not is_new_file:
+                if name not in removed:
+                    removed.append(name)
+        elif line.startswith("+") and not line.startswith("+++"):
+            name = _q0726_def_name(line[1:])
+            if name and (old_is_test or new_is_test):
+                added.add(name)
+    return sorted(n for n in removed if n not in added)
+
+
+def diff_drops_tests(diff):
+    """True when `diff` drops at least one test name from an existing test file."""
+    return bool(dropped_test_names(diff))
+
+
+def queue_guard(diff):
+    """Queue guard verdict for `diff`: (passes, reason).
+
+    Passes is True when the diff keeps every test name of existing test files.
+    Reason names the first dropped test, or says why the diff passes.
+    """
+    dropped = dropped_test_names(diff)
+    if dropped:
+        return False, f"drops test {dropped[0]} from an existing test file"
+    return True, "keeps every test name of existing test files"
+
+
+# Aliases for callers that reach for a neighboring spelling. Same behavior.
+queue_diff_drops_tests = diff_drops_tests
+check_queue_diff = queue_guard
+guard_queue_diff = queue_guard
+q0726_dropped_test_names = dropped_test_names
