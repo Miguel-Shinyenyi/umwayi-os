@@ -34,7 +34,7 @@ The aim: umwayi-os runs away from the laptop, several independent projects side 
 | `umwayi/blocklist.py`, `deploy/safety.py` | The owner's blocklist. umwayi pushes with git's hooks off, so the check is inside the one function that pushes (`goalpush._push_logged`): a push that holds an entry is refused with a count, never the word, and a hackathon project with no blocklist pushes nothing. `deploy/safety.py` installs the same scan as a pre-push hook for a push made by hand in the clone, and refuses any address but the project's repo. | `tests/goal/test_goal_pr_mode.py`, `tests/test_deploy_safety.py` |
 | `deploy/snapshot.py` | Numbered, checked snapshots of a project's home on its Volume, a lease and the owner's stop flag. | `tests/test_deploy_snapshot.py` |
 | `deploy/container.py` | The steps of one container around the driver, as root. | `tests/test_deploy_container.py` |
-| `deploy/modal_projects.py` | The Modal app: one function, one Volume and one schedule per project. Names four Secrets, reads none. Installs the AI helper at one exact version when `HELPER_VERSION` is set. | `tests/test_modal_projects.py` (as source) |
+| `deploy/modal_projects.py` | The Modal app: one function, one Volume and one schedule per project. Names four Secrets, reads none. Installs the AI helper CLIs at exact versions (Claude Code and Codex). No API key is used (G-0304 PR 4). | `tests/test_modal_projects.py` (as source) |
 | `deploy/projects.example.json` | Examples only: a toy hackathon project and two hackathon entries with a deadline, each with a place holder repo and `enabled` false. | `tests/test_deploy_projects.py` |
 | `deploy/first_goal.py` | The first small real goal, started by the owner: at most 300 UU in all. Without `--start` it only prints. | `tests/test_deploy_proof.py` |
 | `deploy/proof.py` | The proof harness: each later run of the owner writes one result row. `probe`, `snapshot`, `conflict` record; `kill-resume FILE ROOT GOAL` kills a goal loop in the middle of a task, starts it again and sees the task go on; `conflict-watch FILE ROOT NUMBER` times how long a pull request conflicts with main. | `tests/test_deploy_proof.py` |
@@ -90,11 +90,12 @@ Repair (2026-12-15): the pass that waits on two finished tasks keeps its single 
 **The steps to deploy, when the owner wants to.** Nothing here was run. Each step is the owner's; from the umwayi-os folder, after this pull request is merged.
 
 1. **Modal sign-in, once.** `python3 -m pip install modal`, then `python3 -m modal setup` (a browser sign-in). Set a spending limit on the Modal account.
-2. **Four Modal Secrets,** in the Modal dashboard or with `modal secret create NAME KEY=VALUE`. This repo holds only their names and the names of the variables they set:
+2. **Four Modal Secrets** (no API key in any of them), in the Modal dashboard or with `modal secret create NAME KEY=VALUE`. This repo holds only their names and the names of the variables they set:
    - `umwayi-github` sets `GH_TOKEN`: a fine grained token for the project's public repo (contents and pull requests).
    - `umwayi-ntfy` sets `NTFY_TOPIC`: a random topic name of at least 16 letters and digits. Subscribe to it in the ntfy app on the phone.
    - `umwayi-blocklist` sets `UMWAYI_BLOCKLIST`: names that must never be pushed, one per line.
-   - `umwayi-helper` sets the sign-in variable of the AI helper: one of `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENCODE_API_KEY`. Muse Code uses no variable: the owner signs it in once inside the container (step 7), and every slice start checks it with `muse usage` as the project's user.
+   - `umwayi-cli-signin` sets `CLAUDE_CODE_OAUTH_TOKEN`: the subscription token that `claude setup-token` prints on a machine where you are signed in to Claude (not an API key). Modal has no optional Secret, so this one must exist before a deploy. If you want no token there, create it with `modal secret create umwayi-cli-signin UMWAYI_CLI_SIGNIN=unused`; nothing reads that name. The old `umwayi-helper` Secret is gone.
+   - Every other helper keeps its sign-in in login files, so it takes no variable. Those files live on the private Volume `umwayi-cli-logins`, in a folder per user, never in a snapshot. See [Sign-in of each helper](#sign-in-of-each-helper-g-0304-pr-4).
 3. **The probe.** `modal run deploy/modal_projects.py::probe`, then record it: `python3 -m deploy.proof probe proof-results.jsonl 'WHAT IT PRINTED'`. Go on only when `useradd`, `runuser` and `flock_disk` are true (Q-m3).
 4. **The helper's version.** `HELPER_VERSION` in `deploy/modal_projects.py` is `2.1.346`: what `claude --version` said on the owner's Mac on 2026-12-12, where the adapter and the gate were tested. To change it, set three numbers through a pull request. Every slice start prints the installed version of each helper and the pin, names `helper_unpinned` (no pin) or `helper_version_changed` (another version, or one that cannot be read) and goes on, and the driver writes the versions into the project's logbook.
 5. **Enable one project.** Set `"enabled": true` for it in `deploy/projects.json` through a pull request. For a hackathon project, copy its entry from `deploy/projects.example.json` and put the real repo in place of the place holder.
@@ -104,12 +105,124 @@ Repair (2026-12-15): the pass that waits on two finished tasks keeps its single 
 9. **Stop one project.** `modal run deploy/modal_projects.py::flag --project ID`: the loop ends after the work in hand, and no slice starts until `--no-stop`.
 10. **Look.** `python3 -m deploy.review ROOT --cap UU` for the end review of a root; `python3 -m deploy.proof table` for the proof rows; `python3 -m deploy.shadow report` for the panel's shadow rows.
 
-**Muse runs on the owner's stored sign-in (Q-0595, 2026-12-15).** `MUSE_API_KEY` is gone from the container and the doc: the name never worked (`muse login --help` says `META_API_KEY` takes priority, and umwayi strips every Muse and Meta key variable before a start), and no Muse or Meta key variable reaches a container. The slice start prints one line per installed helper with the word signed in or not signed in and how to repair it, and starts only with at least one sign-in; with fewer than three panel platforms signed in one more line says the panel will do nothing there. The sign-in is kept at `~/.config/muse/auth.json` of the project's user in the project's home (or `MUSE_AUTH_PATH`), and the snapshot keeps it with its modes, because a snapshot holds the whole home: it lives only in the owner's Modal Volume, never in the repository, a log or a pull request. OpenCode is unchanged: it still signs in by variable here, although `opencode auth login` exists, so the same gap is open for it and waits for a later task.
+**Muse runs on the owner's stored sign-in (Q-0595, 2026-12-15).** `MUSE_API_KEY` is gone from the container and the doc: the name never worked (`muse login --help` says `META_API_KEY` takes priority, and umwayi strips every Muse and Meta key variable before a start), and no Muse or Meta key variable reaches a container. The slice start prints one line per installed helper with the word signed in or not signed in and how to repair it, and starts only with at least one sign-in; with fewer than three panel platforms signed in one more line says the panel will do nothing there. The sign-in is `~/.config/muse/auth.json` of the project's user (or `MUSE_AUTH_PATH`). Since G-0304 PR 4 the snapshot no longer keeps it: it lives on the private Volume `umwayi-cli-logins`, is copied into the home for the slice only, and is never in the repository, a log or a pull request. OpenCode is unchanged: it still signs in by variable here, although `opencode auth login` exists, so the same gap is open for it and waits for a later task.
+
+### Merge to main deploys to Modal (G-0304 PR 4, the owner 2026-12-17)
+
+The aim: a merge to `main` puts that commit on Modal without a person typing `modal deploy`. All model access is a signed-in CLI on a subscription (free tier included). No API key is used anywhere in the pipeline, the image or the container.
+
+**The pipeline.** `.github/workflows/deploy.yml` runs after the `tests` workflow finished with success on a push to `main`. It checks out that exact commit, checks that it is on `main`, installs the Modal client at one exact version (`modal==1.7.1`), and runs `python -m modal deploy deploy/modal_projects.py`. It also runs `deploy/modal_web.py` when the repository variable `DEPLOY_ACCOUNTS` is `true`. The last step prints the deployed commit. It never runs on a pull request, runs one deploy at a time and never cancels one that has started. Projects stay disabled in `deploy/projects.json` until the owner enables one, so a deploy schedules nothing.
+
+**Rollback.** In the GitHub Actions tab, run the workflow `deploy` by hand and give an earlier commit of `main` in `ref`. A commit that is not on `main` is refused.
+
+**GitHub secrets (the owner creates them; Claude Code never sees them).**
+
+| Name | Kind | What it is |
+| --- | --- | --- |
+| `MODAL_TOKEN_ID` | repository secret | The id of a Modal token made for deploys (`modal token new`, or a service token in the Modal dashboard). |
+| `MODAL_TOKEN_SECRET` | repository secret | The secret of the same token. |
+| `DEPLOY_ACCOUNTS` | repository variable | `true` once the accounts web app's Volume and Secret exist. Anything else skips that app. |
+
+Until the two secrets exist the workflow deploys nothing and says so in its log. It does not fail.
+
+**Modal Secrets (the owner creates them in Modal; the names are in the code, the values never are).**
+
+| Secret | Variable | Who makes it |
+| --- | --- | --- |
+| `umwayi-github` | `GH_TOKEN` | The owner: a fine grained token for the project's public repo. |
+| `umwayi-ntfy` | `NTFY_TOPIC` | The owner: a long random topic name. |
+| `umwayi-blocklist` | `UMWAYI_BLOCKLIST` | The owner: names that must never be pushed. |
+| `umwayi-cli-signin` | `CLAUDE_CODE_OAUTH_TOKEN` | The owner: the token `claude setup-token` prints. Required to exist. |
+| `umwayi-accounts` | `UMWAYI_GOOGLE_CLIENT_ID`, `UMWAYI_SESSION_KEY` | The owner, for the accounts web app only (`DEPLOY_ACCOUNTS`). |
+
+**The first deploy, by hand, watched.** From the umwayi-os folder, once the Secrets above exist: `python3 -m modal deploy deploy/modal_projects.py`, then `modal run deploy/modal_projects.py::probe`, then one slice (steps 3 to 6 above). Only then give the two GitHub secrets. The first run on a real Modal is the first proof that the options in `modal_projects.py` are right.
+
+#### Sign-in of each helper (G-0304 PR 4)
+
+At every slice start the container runs each installed helper's own read only status command as the project's user, keeps only the exit code and prints one line: `signed in`, `not signed in (repair: ...)` or `sign_in_unchecked`. No value is printed. The names of the commands are from each CLI's own help on the owner's Mac (2026-12-17).
+
+| Helper | In the image | Status command | What carries the sign-in | State |
+| --- | --- | --- | --- | --- |
+| Claude Code | yes, `2.1.346` | `claude auth status` | A token variable: `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` (the help says it needs a Claude subscription), set by the Secret `umwayi-cli-signin`. | The container side is built. **Owner decision, not built:** umwayi's own Claude gate (`umwayi/agents.py`, [the sign-in note](seatbelt-signin-design.md)) refuses `CLAUDE_CODE_OAUTH_TOKEN` unless the Claude agent in the project's `agents.yaml` has `token_env: CLAUDE_CODE_OAUTH_TOKEN` and `confine: true`. `agents.yaml` is the owner's file, so I did not touch it. Whether `confine: true` works on Modal (gVisor may not offer Landlock) and whether `claude auth status` reads the variable are unverified. |
+| Codex | yes, `0.178.0` | `codex login status` | Login files (the sign-in with a ChatGPT plan). Its only variable is an API key, which is not used. | From the private Volume, once its user has signed in there (steps below). |
+| Muse Code | yes, by its own installer (the one unpinned line, see below) | `muse usage` | Login files (`muse login`). Its launcher script uses the OIDC device code grant (read in `~/.local/bin/muse` on 2026-12-17, not run), so a sign-in needs no browser callback. | From the private Volume once its user has signed in there. Whether the program is in the image depends on whether the launcher can fetch it without a sign-in at build time (unverified). |
+| OpenCode | yes, `2.3.0` (the release file of `deploy/imagecmds.py`, sha256 checked) | none (`opencode auth list` exits 0 with no account) | Login files. | From the private Volume once its user has signed in there. With no status command it is reported as `sign_in_unchecked`, so the panel counts at most 2 of 3 platforms in a container. |
+| Copilot CLI, Kimi Code, Amp | yes: `@github/copilot` `1.0.128`, `@moonshot-ai/kimi-code` `2.10.1`, `@sourcegraph/amp` `0.0.1797508834-gd564a8` (npm, exact) | none was read | Login files in the folders that exist on the owner's Mac by name (`~/.copilot`, `~/.config/github-copilot`, `~/.kimi-code`, `~/.config/amp`, `~/.local/share/amp`). No file was opened. | Route CLIs of G-0304 PR 1. Reported `sign_in_unchecked`. |
+| Droid, Mistral Vibe, Antigravity (`agy`) | yes: Droid `1.36.0` and Antigravity `1.6.0` (checked downloads), `mistral-vibe` `3.2.4` (pip, exact) | none was read | Login files: `~/.factory` and `~/.vibe` exist on the owner's Mac by name. For `agy` no folder was found by name, so its whitelist entry is empty and its sign-in cannot be kept until the first sign-in shows where it lands. | Route CLIs of G-0304 PR 1. Reported `sign_in_unchecked`. |
+
+Not used at all: Kiro CLI and Gemini CLI. They were not among the CLIs the owner confirmed installed on the Mac, so they are not in the image, the whitelist, the status table or the helper list.
+
+#### How the helpers get into the image (every line pinned and checked)
+
+Every line that installs a program in `deploy/modal_projects.py` is one of three kinds, and a test (`tests/test_g0304_logins.py`) refuses anything else: an `npm install --global PACKAGE@VERSION` or a `pip install PACKAGE==X.Y.Z` of one exact version, or a download that is written to a file, compared with a checksum kept in `deploy/imagecmds.py` (`sha256sum -c`, or `sha512sum -c` where the publisher gives sha512), and only then used. Never `curl ... | sh` or `| bash`, never `latest`, never a range. One named exception is Muse Code (below).
+
+- **Node.js 24.24.0** replaces the apt Node 18: the exact tarball, with the checksum from the `SHASUMS256.txt` that nodejs.org publishes for that version. Kimi Code needs Node 24.15 or later (its npm `engines`). Claude Code and Codex run on it too (their `engines` say Node 18 or later and Node 16 or later).
+- **Claude Code 2.1.346, Codex 0.178.0, Copilot CLI 1.0.128, Kimi Code 2.10.1, Amp 0.0.1797508834-gd564a8**: npm at those exact versions. Amp releases a new version several times a day; the pinned one existed on the registry on 2026-12-17.
+- **Mistral Vibe 3.2.4**: `pip install mistral-vibe==3.2.4` (it needs Python 3.12 or later and the image has 3.12). Only the top package is pinned; its dependencies are not.
+- **OpenCode 2.3.0**: the release file `opencode-linux-x64.tar.gz` from the project's GitHub release, with the checksum GitHub shows as the file's `digest`. The npm package `opencode-ai` is not used: its newest release (1.x) is older than the owner's.
+- **Droid 1.36.0**: the binary of that version from `downloads.factory.ai`, with the `.sha256` file Factory publishes for that exact path (the path Factory's own install script uses). The checksum comes from the same host as the file, so it shows the file was not damaged, not that Factory is honest.
+- **Antigravity 1.6.0** (`agy`): the Linux file from Google's storage bucket, with the `sha512` of the manifest that Antigravity's own install script reads. The Mac has 1.5.32; the Linux manifest served 1.6.0, so the image is one release ahead.
+- **Muse Code, the one unpinned installer.** This line is unpinned by the owner's decision 2026-12-17: Muse's launcher follows a moving channel (`muse-stable`) and publishes no checksum we can pin. The line downloads `https://dev.meta.ai/install.sh` to a file (no pipe), runs it from that file with its install folder set to `/opt/muse/bin`, tries to have the launcher fetch the program (`MUSE_LAUNCHER_INSTALL=1`), and writes the script's sha256 and the output of `muse --version` into `/opt/umwayi-os/build-info.txt` inside the image. A wrapper in `/usr/local/bin/muse` starts the launcher with `MUSE_NO_AUTO_UPDATE=1`, so a slice never tries to write into the root-owned folder. Where the program lands: next to the launcher, in `/opt/muse/bin`, in the image, not in the home. The sign-in stays in `~/.config/muse` and goes through the login Volume, never the snapshot, so a snapshot restore needs no download. **Unverified:** whether the launcher can fetch the program at build time without a sign-in (its help says the program comes after sign-in). If it cannot, the image has the launcher but no program: `muse` then says the installed binary is missing, the status check reads it as not signed in, and nothing starts on Muse until the owner decides how to bring the program in.
+- **Hermes Agent is left out.** Its installer (`https://hermes-agent.nousresearch.com/install.sh`) is a 72 KB script that clones a git repository and downloads its own Python tools; it publishes no checksum for itself, its PyPI package `hermes-agent` (0.19.0, Python below 3.14) is not the version on the Mac (1.0.6), and the exception above is Muse's alone.
+- **Not used at all: Kiro CLI and Gemini CLI.** The owner confirmed the CLIs installed on the Mac: Claude Code, Codex, Muse Code, OpenCode and the route CLIs agy, vibe, kimi, hermes, amp, droid and copilot. These two were not among them.
+- Every helper command the container knows (`claude`, `codex`, `muse`, `opencode`, `copilot`, `kimi`, `amp`, `droid`, `vibe`, `agy`) is installed by one of those lines; `tests/test_g0304_logins.py` checks that for each one.
+
+The checksums were read on 2026-12-17 over HTTPS from nodejs.org, GitHub's API, Factory's download host and Antigravity's manifest. Nothing was installed or built: no installer ran, and no image was built, so whether the OpenCode archive holds a file named `opencode` at its top level, whether the Antigravity archive holds a file named `agy`, whether the Droid binary runs on the image's Debian, and whether Claude Code and Codex run on Node 24 here, are unverified.
+
+#### Where the login files live: one private Volume, a folder per user (the owner decided 2026-12-17)
+
+The sign-in files of Codex, Muse Code, OpenCode and the route CLIs (and the files of Claude Code, if it has any) are kept on one Modal Volume, `umwayi-cli-logins`, and never in a project's snapshot. Signing in by hand inside a slice's container and leaving the sign-in in the snapshot is not an option any more: a snapshot holds the whole home, so it would have put the sign-ins on every project's Volume.
+
+**The admin's subscriptions are the admin's alone.** Login state is per user. The Volume has one top-level folder per user, named by the user's id (the id of `umwayi/accounts.py`: exactly 16 hex characters; anything else, a `..` or a slash is refused), and inside it a mirror of the home: `/logins/<user id>/.codex/...` is what `~/.codex/...` should hold. A project says who owns it with the optional key `owner` of its entry in `deploy/projects.json` (the same id). A slice copies in only the folder of that owner. A project with no `owner`, or whose owner has no folder, gets no sign-in file from anyone, and a CLI that needs one is reported not signed in. There is no fallback to the admin's folder. Each non-admin user signs in to each CLI and each tool on their own. Making that fast for a user (a page in the accounts app, a one-click flow) is **left for later and not built**; until then only a user who can open `login_shell` can put a folder on the Volume, which is the admin.
+
+What a slice does (`deploy/logins.py`, `deploy/container.py`):
+
+1. It looks at the owner's folder only and prints one line with CLI names only (`codex present, muse absent, ...`).
+2. After the project's user exists and the snapshot is restored, it copies only the folders in `snapshot.LOGIN_PATHS` from that folder into the home: folders mode 0700, files mode 0600, owned by the project user. A folder with a symlink, a file over 1 MiB or more than 64 files is refused whole and named by CLI only.
+3. It checks the sign-in again with each helper's status command, now that the files are there. With none signed in, nothing starts.
+4. When the driver ends it keeps what a CLI refreshed (a file that already exists in the owner's folder and now differs) through the function `save_logins`, the one function that has the Volume writable, and only in that owner's folder. Only existing files are written, each under a temporary name and then renamed, at most 1 MiB and 64 files per folder, no symlink followed or written, a path with `..` or an absolute path refused.
+5. It deletes every copy from the home before the snapshot is written, and again on any way out (an error, an exit, a SIGTERM). The snapshot code also leaves the same paths out when it writes and when it unpacks, so a snapshot made before this change loses them on restore.
+
+Nothing prints, logs or returns what a login file holds or its name. A report says only which CLI folders were present, absent or refused, and two counts for a refresh.
+
+The Volume is mounted in `deploy/modal_projects.py` only: read only in each project's slice function (`with_mount_options(read_only=True)`, Modal SDK 1.4.3 and later; the workflow pins 1.7.1), writable in `save_logins` and `login_shell`. It is not mounted in `modal_web.py`, in `probe_container`, `set_flag` or `shell_project`. A slice mounts the whole Volume, so other users' folders are present in its container, read only; the code reads only the owner's. That is a rule of the code, not a wall (see the limits page of the same number).
+
+**The first sign-in, by hand (owner steps; the admin's folder).** Each helper's sign-in is typed by its user. Nothing here signs in for anyone.
+
+1. `modal volume create umwayi-cli-logins` (the first deploy creates it too).
+2. `modal shell deploy/modal_projects.py::login_shell`. This container has the Volume and no Secret.
+3. In that shell: `export HOME=/logins/<your user id>` (make the folder first with `mkdir -p`), then sign each helper in as its own help says, so each writes into your folder:
+   - Codex: `codex login --device-auth` (the option is in its help). No browser callback is needed.
+   - Claude Code: no login file. On your own machine run `claude setup-token` and put the printed token in the Secret `umwayi-cli-signin` as `CLAUDE_CODE_OAUTH_TOKEN`.
+   - OpenCode: `opencode auth login` (its help has `--method`; a device code flow is **unverified**). It has no status command.
+   - Muse Code: `muse login` (its launcher uses a device code grant, read in `~/.local/bin/muse`, not run).
+   - Copilot CLI, Kimi Code, Amp, Droid, Vibe, Antigravity: each CLI's own `login` or first start. No help text was read for a device code option, so each may need a browser callback that a container cannot receive: **unverified**.
+   A browser callback to a local address cannot reach a container: use a device code option where the list above names one.
+4. Confirm each with its own status command, still with the same `HOME`: `codex login status`, `muse usage`. Claude Code is checked with `claude auth status` in a slice. OpenCode and the route CLIs have no status command, so a slice reports them `sign_in_unchecked`.
+5. `chmod -R go-rwx /logins`, then `exit`. Then `modal volume ls umwayi-cli-logins /` must show your folder (names only). **Unverified:** whether Modal commits the Volume when a shell ends. If the folder is missing, run `sync` before `exit` and tell me. Whether a Volume keeps file modes is what `modal run deploy/modal_projects.py::probe` reports as `volume_keeps_owner`.
+6. Put your user id in the `owner` key of the project in `deploy/projects.json`.
+
+**Revoking a sign-in.** (1) Sign out at the provider (its own page of signed-in devices or sessions). (2) Delete the folder from the Volume: `modal volume rm umwayi-cli-logins /<user id>/.codex -r` (the folder name is one in `snapshot.LOGIN_PATHS`). To remove one user's whole set: `modal volume rm umwayi-cli-logins /<user id> -r`. To remove everything: `modal volume delete umwayi-cli-logins`. (3) To rotate, sign in again with the steps above. A slice that finds no sign-in says `not signed in` and starts nothing.
+
+**The Claude token is still shared.** The Secret `umwayi-cli-signin` sets `CLAUDE_CODE_OAUTH_TOKEN`, and every project function gets every Secret. That token is the admin's Claude subscription, so today it reaches every project's slice. With only the admin's project enabled this is the admin's alone. Before a project owned by anyone else is enabled, the token must go to the admin's projects only (an owner decision; not built).
+
+**The push guard.** The guards (`umwayi/blocklist.py` and `deploy/safety.py`) have no built in list: they refuse only the words of the owner's Secret `umwayi-blocklist`. Add the login folder names to it, one per line: `.codex`, `.claude.json`, `.config/muse`, `.config/opencode`, `.local/share/opencode`, `.copilot`, `.config/github-copilot`, `.kimi-code`, `.config/amp`, `.local/share/amp`, `.factory`, `.vibe`. A word on the list also refuses a push whose text mentions it, so a project whose files talk about these folders would be refused too. A built in default would need an edit of those two files and was not made.
+
+What this does not do is in the limits page of the same number (cooperative, not enforced).
+
+#### Owner decisions that remain (G-0304 PR 4)
+
+1. The Claude gate: `umwayi/agents.py` refuses `CLAUDE_CODE_OAUTH_TOKEN` unless the Claude agent in `agents.yaml` has `token_env: CLAUDE_CODE_OAUTH_TOKEN` and `confine: true`. `agents.yaml` is the owner's file and was not changed.
+2. The Claude token in `umwayi-cli-signin` reaches every project's slice. It must go to the admin's projects only before a project owned by anyone else is enabled.
+3. One Volume with a folder per user (built), or one Volume per user mounted only in that user's slice (a wall, not a rule of the code).
+4. Whether to add the login folder names to the Secret `umwayi-blocklist`, or to give the two push guards a built in list.
+5. Muse Code is the one unpinned installer, by the owner's decision of 2026-12-17. Whether to keep it so, or to pin it when Meta publishes a versioned file with a checksum.
+6. Making each user's own sign-in fast (a page in the accounts app): left for later and not built; queued as Q-0803.
 
 ### Not built, not proven
 
 - **No real run on Modal yet.** `deploy/modal_projects.py` was never imported by a real `modal`: the names of its options are from Modal's documents and may need a change at the first run.
-- **The helper in the image is not proven.** `HELPER_VERSION` is `2.1.346`, but no image was built with it, so whether that version installs from the registry and signs in headless is not shown. Only Claude Code is pinned; Muse Code and OpenCode are not installed in the image.
+- **The helpers in the image are not proven.** Claude Code `2.1.346` and Codex `0.178.0` are pinned and both versions exist on the npm registry (read 2026-12-17), but no image was built with them, so whether they install on the image's Node 24 and sign in headless is not shown. The same holds for every other helper in the image.
 - **The panel has never run a real judge.** Every test uses made up answers. `goal_merge` is Ask me first until the owner writes a Yes rule.
 - **The proof harness has not been run.** `proof-results.jsonl` does not exist until the owner runs it.
 - **A task cut by a dying container goes on from the newest snapshot** ([goals page](goals.md#a-task-whose-supervisor-ended-goes-on-g-0256)). A snapshot is written every half hour while a slice runs and at its end, so at most that much is redone. A snapshot of a running slice was never restored for real.

@@ -27,9 +27,10 @@ KINDS = ("self", "hackathon")
 USER_PREFIX = "umwayi-"
 HOME_BASE = "/home"
 KEYS = {"id", "kind", "repo", "branch_prefix", "volume", "queue_file", "daily_cap_uu", "schedule", "enabled", "licence",
-        "deadline", "loops", "panel", "panel_merges", "panel_approves", "panel_after", "builders", "testers", "guides", "lanes"}
+        "deadline", "loops", "panel", "panel_merges", "panel_approves", "panel_after", "builders", "testers", "guides", "lanes",
+        "owner"}
 REQUIRED = KEYS - {"licence", "deadline", "loops", "panel", "panel_merges", "panel_approves", "panel_after", "builders", "testers", "guides",
-                   "lanes"}
+                   "lanes", "owner"}
 _AGENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 MAX_LOOPS = 4
 MAX_CAP_UU = 100_000
@@ -75,6 +76,9 @@ class Project:
     # The owner, 2026-12-13: planning, building and review go side by side. One more loop only plans, the `loops` loops
     # only build, and the panel acts during the slice, not after it. False: one loop does both in turn, as before.
     lanes: bool = False
+    # G-0304 PR 4: the id of the user who owns the project (the id of umwayi/accounts.py: 16 hex characters). It names the
+    # folder of the private sign in Volume a slice may copy from (`deploy/logins.py`). None: no sign in file is copied.
+    owner: str | None = None
 
     def past_deadline(self, day: str) -> bool:
         """True when `day` (YYYY-MM-DD) is after the deadline. No deadline is never past."""
@@ -146,10 +150,23 @@ def _one(n: int, raw) -> Project:
                    raw["daily_cap_uu"], raw["schedule"], raw["enabled"], licence, deadline, loops, tuple(names),
                    _panel_merges(raw, names, where), _panel_flag(raw, "panel_approves", names, where),
                    _panel_after(raw, names, where), _builders(raw, names, where),
-                   _builders(raw, names, where, "testers"), _builders(raw, names, where, "guides"), _lanes(raw, where))
+                   _builders(raw, names, where, "testers"), _builders(raw, names, where, "guides"), _lanes(raw, where),
+                   _owner(raw, where))
 
 
 MAX_BUILDERS = 6
+_OWNER = re.compile(r"[0-9a-f]{16}")  # the user id format of umwayi/accounts.py (_ID_RE)
+
+
+def _owner(raw, where):
+    """`owner`: the id of the user who owns the project, or not given. Anything else is refused."""
+    if "owner" not in raw or raw["owner"] is None:  # a file written from the dataclass has `"owner": null`
+        return None
+    value = raw["owner"]
+    if not (isinstance(value, str) and _OWNER.fullmatch(value)):
+        raise ProjectsError(f"{where} has an owner that is not allowed (a user id of 16 hex characters)")
+    return value
+
 
 
 def _builders(raw, names, where, key="builders") -> tuple:

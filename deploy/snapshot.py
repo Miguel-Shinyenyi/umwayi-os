@@ -9,7 +9,8 @@ A snapshot is taken at the end of a slice, when the goal loop has ended, so noth
 hour while a slice runs, so a container that dies loses at most that much. A snapshot of a running slice can hold a
 file that was being written: the logbook has its own repair for a torn end, a task that was running is found lost and
 goes on from its kept work, and `restore` takes away the lock files git leaves when it is cut (`clear_git_locks`: in a
-new container nobody holds them). Standard library only. Nothing here reads what the files say.
+new container nobody holds them). A snapshot never holds a helper's sign in (`LOGIN_PATHS`): they are left out when it is written and when it is unpacked.
+Standard library only. Nothing here reads what the files say.
 """
 from __future__ import annotations
 
@@ -20,6 +21,27 @@ import tarfile
 from pathlib import Path
 
 KEEP = 3
+# G-0304 PR 4: where each helper CLI keeps its sign-in, relative to the home. Names only: nothing here opens any of
+# them. A snapshot never holds one (`save` leaves them out, `restore` does not unpack them from an older snapshot): the
+# sign-ins live on their own private Volume (`deploy/logins.py`). Every folder of a CLI is left out whole, because the
+# names of the files inside differ by version; the cost is that a CLI's own history in these folders is not kept
+# between slices. Where each folder comes from: Muse Code from its own launcher script (`~/.config/muse/auth.json`), Codex
+# from its docs (`~/.codex/auth.json`), OpenCode (v2 keeps a database in its data folder) from public docs and third party pages, Claude Code from its docs, and
+# Copilot, Kimi, Amp, Droid and Vibe from the folder names that exist on the owner's Mac (names only, no file opened). None of
+# these was read from a CLI on a container; the paths are unverified there.
+LOGIN_PATHS = {
+    "claude": (".claude", ".claude.json"),
+    "codex": (".codex",),
+    "muse": (".config/muse",),
+    "opencode": (".config/opencode", ".local/share/opencode"),
+    "copilot": (".copilot", ".config/github-copilot"),
+    "kimi": (".kimi-code",),
+    "amp": (".config/amp", ".local/share/amp"),
+    "droid": (".factory",),
+    "vibe": (".vibe",),
+    "agy": (),  # the folder was not found on the owner's Mac by name; the first sign in must show where it lands
+}
+LOGIN_EXCLUDES = tuple(path for paths in LOGIN_PATHS.values() for path in paths)
 LEASE = "LEASE"
 STOP = "STOP"  # next to the snapshots: the owner's stop flag for the project, copied into its home before a slice
 _NAME = re.compile(r"snap-([0-9]{8})\.tar")
@@ -32,6 +54,20 @@ def _sha256(path) -> str:
         for block in iter(lambda: f.read(CHUNK), b""):
             h.update(block)
     return h.hexdigest()
+
+
+def is_login_path(name: str) -> bool:
+    """True when a path inside a home (as a tar names it: `./.codex/x`, `.codex/x` or `.codex`) is one of the sign in
+    paths or lies under one."""
+    rel = str(name)
+    while rel.startswith("./"):
+        rel = rel[2:]
+    rel = rel.strip("/")
+    return any(rel == path or rel.startswith(path + "/") for path in LOGIN_EXCLUDES)
+
+
+def _without_logins(info: tarfile.TarInfo):
+    return None if is_login_path(info.name) else info
 
 
 def numbers(store) -> list:
@@ -60,7 +96,7 @@ def save(home, store, keep: int = KEEP) -> int | None:
         store.mkdir(parents=True, exist_ok=True)
         with open(tmp, "wb") as f:
             with tarfile.open(fileobj=f, mode="w", format=tarfile.PAX_FORMAT) as t:
-                t.add(home, arcname=".", recursive=True)
+                t.add(home, arcname=".", recursive=True, filter=_without_logins)
             f.flush()
             os.fsync(f.fileno())
         digest = _sha256(tmp)
@@ -122,6 +158,9 @@ def restore(store, home) -> int | None:
                 members = t.getmembers()
                 if not all(_inside(m) for m in members):
                     continue
+                # a snapshot written before the sign ins moved off it may hold one: it is not unpacked
+                members = [m for m in members if not is_login_path(m.name)
+                           and not (m.islnk() and is_login_path(m.linkname))]
                 kw = {"filter": "tar"} if hasattr(tarfile, "tar_filter") else {}  # newer Pythons check once more
                 t.extractall(home, members=members, numeric_owner=True, **kw)  # noqa: S202  every member was checked above
             clear_git_locks(home)

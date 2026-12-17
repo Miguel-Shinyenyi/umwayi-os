@@ -2850,9 +2850,15 @@ class Q0595Case(unittest.TestCase):
         self.calls, self.out, self.usage_envs = [], [], []
         self.usage_exit = 1
         self.usage_raise = None
+        self.claude_exit = 1  # G-0304 PR 4: `claude auth status`; no API key variable signs anything in
+        self.codex_exit = 1
 
     def fake_run(self, argv, **kw):
         self.calls.append((list(argv), kw))
+        if argv[-2:] == ["auth", "status"]:
+            return self.claude_exit
+        if argv[-2:] == ["login", "status"]:
+            return self.codex_exit
         if argv[-1] == "usage":
             self.usage_envs.append(kw.get("env") or {})
             if self.usage_raise is not None:
@@ -2919,12 +2925,23 @@ class Q0595MuseSigninTests(Q0595Case):
         for name in kw["env"]:
             self.assertFalse(muse.is_key_variable(name), name)
 
-    def test_claude_and_opencode_still_sign_in_by_variable(self):
-        self.assertTrue(slice_container._signed_in("claude", {"ANTHROPIC_API_KEY": "c"}))
-        self.assertTrue(slice_container._signed_in("claude", {"CLAUDE_CODE_OAUTH_TOKEN": "c"}))
-        self.assertFalse(slice_container._signed_in("claude", {}))
-        self.assertTrue(slice_container._signed_in("opencode", {"OPENCODE_API_KEY": "o"}))
-        self.assertFalse(slice_container._signed_in("opencode", {}))
+    def test_claude_signs_in_by_its_status_command_and_opencode_is_unchecked(self):
+        # G-0304 PR 4: no API key variable signs a helper in. Claude is signed in when `claude auth status` exits 0, run as
+        # the project's user; its subscription token variable, if set, is the only variable passed. OpenCode has no status
+        # command, so it is unchecked even with an API key variable set.
+        self.claude_exit = 0
+        self.assertTrue(slice_container._signed_in("claude", {"ANTHROPIC_API_KEY": "c"}, self.p, self.which, self.fake_run))
+        argv, kw = self.calls[-1]
+        self.assertEqual(argv, ["runuser", "-u", "umwayi-toy", "--", "/usr/bin/claude", "auth", "status"])
+        self.assertNotIn("ANTHROPIC_API_KEY", kw["env"])
+        self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", kw["env"])
+        self.assertTrue(slice_container._signed_in("claude", {"CLAUDE_CODE_OAUTH_TOKEN": "c"}, self.p, self.which, self.fake_run))
+        self.assertEqual(self.calls[-1][1]["env"]["CLAUDE_CODE_OAUTH_TOKEN"], "c")
+        self.claude_exit = 1
+        self.assertFalse(slice_container._signed_in("claude", {}, self.p, self.which, self.fake_run))
+        self.assertFalse(slice_container._signed_in("claude", {"CLAUDE_CODE_OAUTH_TOKEN": "c"}))  # no runner: runs nothing
+        self.assertIsNone(slice_container._signed_in("opencode", {"OPENCODE_API_KEY": "o"}, self.p, self.which, self.fake_run))
+        self.assertIsNone(slice_container._signed_in("opencode", {}, self.p, self.which, self.fake_run))
 
     def test_a_stored_sign_in_counts_with_no_variable_set(self):
         self.usage_exit = 0
@@ -2950,33 +2967,39 @@ class Q0595SliceLinesTests(Q0595Case):
         return r, out
 
     def test_one_helper_signed_in_starts_and_none_does_not(self):
-        r, out = self.slice({"ANTHROPIC_API_KEY": "c"})
+        self.claude_exit = 0
+        r, out = self.slice({"CLAUDE_CODE_OAUTH_TOKEN": "c"})
         self.assertEqual(r["exit"], 0)
         self.assertTrue(any("helper claude: signed in." in ln for ln in out))
+        self.claude_exit = 1
         r, out = self.slice({"GH_TOKEN": "g"})
         self.assertEqual((r["exit"], r["why"]), (3, "no_sign_in_variable"))
         self.assertIn("Ask me first", out[-1])
 
     def test_the_lines_name_no_value_and_the_panel_line_counts_platforms(self):
         secret = "s3cr3t-" + "x" * 20
-        r, out = self.slice({"ANTHROPIC_API_KEY": secret, "OPENCODE_API_KEY": secret})
+        self.claude_exit = 0
+        r, out = self.slice({"CLAUDE_CODE_OAUTH_TOKEN": secret, "OPENCODE_API_KEY": secret})
         self.assertEqual(r["exit"], 0)
         self.assertTrue(any("helper muse: not signed in" in ln for ln in out))
-        self.assertTrue(any("2 of 3 panel platforms signed in" in ln and "will do nothing" in ln for ln in out))
+        self.assertTrue(any("helper opencode: installed, sign_in_unchecked" in ln for ln in out))
+        self.assertTrue(any("1 of 3 panel platforms signed in" in ln and "will do nothing" in ln for ln in out))
         self.assertNotIn(secret, "\n".join(out))
         self.assertNotIn(secret, "\n".join(self.usage_envs[0].values()))
 
-    def test_three_signed_in_platforms_print_no_panel_line(self):
-        self.usage_exit = 0
-        r, out = self.slice({"ANTHROPIC_API_KEY": "c", "OPENCODE_API_KEY": "o"})
+    def test_opencode_has_no_status_command_so_the_panel_never_counts_three_signed_in_platforms(self):
+        # G-0304 PR 4: with no API key variable and no status command for OpenCode, 2 of 3 is the most a container reports
+        self.usage_exit, self.claude_exit = 0, 0
+        r, out = self.slice({"CLAUDE_CODE_OAUTH_TOKEN": "c", "OPENCODE_API_KEY": "o"})
         self.assertEqual(r["exit"], 0)
-        self.assertFalse(any("panel platforms" in ln for ln in out))
+        self.assertTrue(any("2 of 3 panel platforms signed in" in ln for ln in out))
 
 
 class Q0595SnapshotTests(unittest.TestCase):
-    """Point 3: the snapshot keeps the owner's stored sign-in place, with its modes."""
+    """Point 3, changed by G-0304 PR 4 (the owner 2026-12-17): the snapshot no longer keeps the owner's stored sign-in. It
+    lives on the private Volume `umwayi-cli-logins` and is copied in for a slice only (tests/test_g0304_logins.py)."""
 
-    def test_save_and_restore_keep_the_sign_in_file_and_its_mode(self):
+    def test_save_and_restore_leave_the_sign_in_file_out_and_keep_the_rest(self):
         import shutil
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -2986,12 +3009,14 @@ class Q0595SnapshotTests(unittest.TestCase):
         place.parent.mkdir(parents=True)
         place.write_text('{"providers": {"meta": {"mechanism": "oauth"}}}\n', encoding="utf-8")
         os.chmod(place, 0o600)
+        (home / "root").mkdir()
+        (home / "root" / "work.txt").write_text("work\n", encoding="utf-8")
         n = slice_snapshot.save(home, store)
         self.assertEqual(n, 1)
         shutil.rmtree(home)  # a new container: the disk is gone
         self.assertEqual(slice_snapshot.restore(store, home), 1)
-        self.assertTrue(place.is_file())
-        self.assertEqual(os.stat(place).st_mode & 0o777, 0o600)
+        self.assertFalse(place.exists(), "the sign-in is not in the snapshot")
+        self.assertEqual((home / "root" / "work.txt").read_text(encoding="utf-8"), "work\n")
 
 
 from umwayi import amend, goallog, logbook, panel, rules

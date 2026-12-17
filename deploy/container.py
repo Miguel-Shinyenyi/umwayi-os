@@ -13,25 +13,32 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import subprocess
 import threading
 import time
 
-from deploy import driver, snapshot
+from deploy import driver, logins as login_store, snapshot
 from umwayi import muse as muse_route
 
 TOOL = driver.TOOL
 LABEL = "cooperative"
-# No Muse or Meta key variable is passed on to a container, ever: `MUSE_API_KEY` never worked (muse reads
-# `META_API_KEY`, and `child_env` of umwayi/muse.py removes every such name before a Muse start), and a container
-# has no stored sign-in until the owner signs in there (docs/modal-deploy.md). `child_environ` also drops any
-# name `muse.is_key_variable` calls a key variable, so a later addition cannot leak one.
-PASSED_ON = ("GH_TOKEN", "NTFY_TOPIC", "NTFY_SERVER", "UMWAYI_BLOCKLIST", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
-             "OPENCODE_API_KEY")
-HELPER_VARS = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENCODE_API_KEY")  # a sign-in, by name
-HELPER_COMMANDS = ("claude", "muse", "opencode", "kiro-cli")
+# No API key of any kind is passed on to a container, and none is read (G-0304 PR 4, the owner 2026-12-17: every helper
+# is a signed-in CLI on a subscription). `MUSE_API_KEY` never worked (muse reads `META_API_KEY`, and `child_env` of
+# umwayi/muse.py removes every such name before a Muse start). `CLAUDE_CODE_OAUTH_TOKEN` is not an API key: it is the
+# subscription token that `claude setup-token` prints, set from the Secret umwayi-cli-signin. `child_environ` also drops
+# any name `muse.is_key_variable` calls a key variable, so a later addition cannot leak one.
+PASSED_ON = ("GH_TOKEN", "NTFY_TOPIC", "NTFY_SERVER", "UMWAYI_BLOCKLIST", "CLAUDE_CODE_OAUTH_TOKEN")
+HELPER_VARS = ("CLAUDE_CODE_OAUTH_TOKEN",)  # the one sign-in variable a CLI takes for a subscription, by name
+HELPER_COMMANDS = ("claude", "muse", "opencode", "codex", "copilot", "kimi", "amp", "droid", "vibe", "agy")
+# A helper's own read only status command, a fixed argument list from the help of the installed CLI. It exits 0 when
+# signed in. Its output is thrown away: only the exit code is read. A helper not named here has no status command
+# (opencode: `auth list` exits 0 with no account; the route CLIs: none was read) and is reported as
+# `sign_in_unchecked`, never as signed in.
+STATUS_COMMANDS = {"claude": ("auth", "status"), "codex": ("login", "status"), "muse": ("usage",)}
 PANEL_HELPERS = ("claude", "muse", "opencode")  # the panel needs one helper each of these three
-MUSE_SIGNIN_S = 60  # `muse usage` starts no model turn and must answer within this
+STATUS_S = 60  # a status command starts no model turn and must answer within this
+UNCHECKED = "sign_in_unchecked"
 HELPER_MISSING, NO_SIGN_IN = "helper_missing", "no_sign_in_variable"
 MARGIN_S = 600  # after the slice: the driver's own end, then the snapshot
 FLAG_EVERY_S = 60
@@ -75,41 +82,44 @@ def child_environ(project, environ) -> dict:
 
 
 SIGNIN_REPAIR = {
-    "claude": "set ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN in the umwayi-helper Secret",
-    "muse": "sign in once as the project's user with muse login (docs/modal-deploy.md)",
-    "opencode": "set OPENCODE_API_KEY in the umwayi-helper Secret",
+    "claude": "run `claude setup-token` on a machine you are signed in on and put CLAUDE_CODE_OAUTH_TOKEN in the Secret "
+              "umwayi-cli-signin (docs/modal-deploy.md)",
+    "muse": "the owner signs in once with `muse login` in the login container (docs/modal-deploy.md)",
+    "codex": "the owner signs in once with `codex login --device-auth` in the login container (docs/modal-deploy.md)",
+    "opencode": "the owner signs in once with `opencode auth login` in the login container (docs/modal-deploy.md)",
+    **{name: f"the owner signs in once with `{name}` in the login container (docs/modal-deploy.md)"
+       for name in ("copilot", "kimi", "amp", "droid", "vibe", "agy")},
 }
 
 
 def _signed_in(name, environ, project=None, which=None, run=_run) -> bool | None:
-    """Whether helper `name` can sign in. None for a helper with no check (kiro-cli): it is installed but neither
-    a panel platform nor checked. True or False otherwise; only names are read, never a value.
+    """Whether helper `name` is signed in, by its own status command. None for a helper with no status command
+    (`sign_in_unchecked`). True or False otherwise; only the exit code is read, never any output or value.
 
-    Claude and OpenCode are signed in by their variable, as before. Muse is signed in when `muse usage`, run as
-    the project's user with the key variables removed, exits 0 (docs/muse-route-design.md): the stored sign-in
-    of the owner. Without a project and a runner (older callers, tests) Muse counts as not signed in: the check
-    runs nothing then. A missing command, a missing home, a refused run and a late answer all read as not signed
-    in, never as an error."""
-    if name == "claude":
-        return bool(environ.get("ANTHROPIC_API_KEY") or environ.get("CLAUDE_CODE_OAUTH_TOKEN"))
-    if name == "opencode":
-        return bool(environ.get("OPENCODE_API_KEY"))
-    if name == "muse":
-        if project is None or run is None:
-            return False
-        import shutil
-        found = (which or shutil.which)("muse")
-        if not found:
-            return False
-        env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user,
-               "LOGNAME": project.user, "LANG": "C.UTF-8"}  # built from nothing: no key variable reaches it
-        try:
-            return run(as_user(project, [found, "usage"]), env=env,
-                       cwd=project.home if os.path.isdir(project.home) else None,
-                       timeout=MUSE_SIGNIN_S) == 0
-        except (OSError, subprocess.SubprocessError):
-            return False
-    return None
+    The command runs as the project's user with an environment built from nothing: a path, the home and, for Claude,
+    the subscription token variable if it is set. It never gets a key variable. Without a project and a runner (older
+    callers, tests) the check runs nothing and the helper counts as not signed in. A missing command, a missing home,
+    a refused run and a late answer all read as not signed in, never as an error."""
+    tail = STATUS_COMMANDS.get(name)
+    if tail is None:
+        return None
+    if project is None or run is None:
+        return False
+    import shutil
+    found = (which or shutil.which)(name)
+    if not found:
+        return False
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user,
+           "LOGNAME": project.user, "LANG": "C.UTF-8"}
+    for var in HELPER_VARS if name == "claude" else ():
+        if environ.get(var) and not muse_route.is_key_variable(var):
+            env[var] = environ[var]
+    try:
+        return run(as_user(project, [found, *tail]), env=env, cwd=project.home if os.path.isdir(project.home) else None,
+                   timeout=STATUS_S, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL) == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def signin_report(project, environ, which=None, run=_run) -> dict:
@@ -126,7 +136,7 @@ def signin_report(project, environ, which=None, run=_run) -> dict:
         installed = True
         state = _signed_in(name, environ, project, which, run)
         if state is None:
-            lines.append(f"project {project.id}: helper {name}: installed, no sign-in check (not a panel platform).")
+            lines.append(f"project {project.id}: helper {name}: installed, {UNCHECKED} (it has no status command).")
         elif state:
             lines.append(f"project {project.id}: helper {name}: signed in.")
             if name in PANEL_HELPERS:
@@ -143,8 +153,8 @@ def panel_short_line(project_id, signed: int) -> str:
 
 def helper_problem(environ, which=None, project=None, run=None) -> str | None:
     """The start check of T-04: None, or the fixed word of why no AI helper can work here. It looks for a helper's
-    command on the path and for that helper's own sign-in: a variable for Claude and OpenCode, `muse usage` for
-    Muse. It reads names only, never a value. umwayi's own gate still proves the sign-in when the helper starts.
+    command on the path and for that helper's own status command (`claude auth status`, `muse usage`). It reads
+    exit codes only, never a value. umwayi's own gate still proves the sign-in when the helper starts.
 
     Without a project and a runner (older callers, tests) the Muse check runs nothing and Muse counts as not
     signed in."""
@@ -208,8 +218,9 @@ PIN_TEXT = {
 }
 HELPER_TEXT = {
     HELPER_MISSING: "no AI helper is installed in this container (none of: " + ", ".join(HELPER_COMMANDS) + ")",
-    NO_SIGN_IN: "no AI helper is signed in in this container (the Secret umwayi-helper sets one of: "
-                + ", ".join(HELPER_VARS) + "; Muse signs in once as the project's user, docs/modal-deploy.md)",
+    NO_SIGN_IN: "no AI helper is signed in in this container (the Secret umwayi-cli-signin sets "
+                + ", ".join(HELPER_VARS) + " from `claude setup-token`; Muse signs in once as the project's user; "
+                "no API key is used anywhere, docs/modal-deploy.md)",
 }
 
 
@@ -230,7 +241,11 @@ def mirror_flag(project, store) -> None:
 
 
 def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, environ=None, commit=lambda: None,
-              reload=None, now=time.time, out=print, which=None, pin="", version_of=_version_of) -> dict:
+              reload=None, now=time.time, out=print, which=None, pin="", version_of=_version_of, logins=None,
+              save_logins=None, logins_commit=lambda: None, owner_of=None, chown=os.chown) -> dict:
+    """One slice. `logins` is the folder where the private Volume of sign ins is mounted (None: no sign in files, only
+    the token variable). Only the folder of the project's owner is read (`project.owner`, a user id); with no owner, or
+    no folder for it, no sign in file is copied and a CLI that needs one is not signed in. There is no fallback. `save_logins(payload)` keeps refreshed sign in files (default: write them into `logins`)."""
     environ = os.environ if environ is None else environ
     result = {"project": project.id, "label": LABEL, "exit": None, "restored": None, "saved": None, "why": None}
     if not project.enabled:
@@ -240,7 +255,17 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         out(line)
     if report["installed"] and report["signed"] < 3:
         out(panel_short_line(project.id, report["signed"]))
-    problem = HELPER_MISSING if not report["installed"] else (None if report["signed"] >= 1 else NO_SIGN_IN)
+    # the owner's own folder, or none: a project never reads another user's folder, and has no fallback to the admin's
+    login_base = login_store.owner_base(logins, getattr(project, "owner", None)) if logins else None
+    on_volume = login_store.present(login_base) if logins else {}
+    if logins:
+        out(login_store.line(project.id, {"present": [c for c, v in on_volume.items() if v],
+                                          "absent": [c for c, v in on_volume.items() if not v]}))
+        if login_base is None:
+            out(f"project {project.id}: no owner is set for this project, so no sign in file is copied from anyone.")
+    # a sign in file is only in the home after the restore, so the check is repeated then (below)
+    problem = (HELPER_MISSING if not report["installed"]
+               else (None if report["signed"] >= 1 or any(on_volume.values()) else NO_SIGN_IN))
     if problem:  # said plainly, before anything is restored or started
         out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[problem]}. Nothing was started.")
         return dict(result, exit=3, why=problem)
@@ -255,11 +280,21 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         return dict(result, exit=0, why="lease_held")
     commit()
     done = threading.Event()
+    previous = _on_term()
     try:
         if not os.path.isdir(os.path.join(project.home, "root")):
             result["restored"] = snapshot.restore(store, project.home)
         if not ensure_user(project, run, exists):
             return dict(result, exit=2, why="user_not_made")
+        if logins:
+            installed = login_store.install(login_base, project.home, (owner_of or _owner_of)(project), chown)
+            out(login_store.line(project.id, installed))
+            again = signin_report(project, environ, which, run)
+            for text in again["lines"]:
+                out(text)
+            if again["signed"] < 1:
+                out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[NO_SIGN_IN]}. Nothing was started.")
+                return dict(result, exit=3, why=NO_SIGN_IN)
         mirror_flag(project, store)
         env = child_environ(project, environ)
         env[VERSIONS_ENV], env[PIN_ENV] = result["helpers"], pin or "none"  # the driver writes them into the logbook
@@ -291,6 +326,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         except subprocess.TimeoutExpired:
             result["exit"], result["why"] = 2, "driver_timeout"
         done.set()
+        if logins:  # the sign ins leave the home before the snapshot is written
+            _end_logins(project, login_base, save_logins, logins_commit, out)
         result["saved"] = snapshot.save(project.home, store)
         if result["saved"] is None:
             result["why"] = result["why"] or "snapshot_not_saved"
@@ -298,10 +335,56 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         return result
     finally:
         done.set()
+        if logins:  # whatever way the slice ended (an error, a kill signal), no copy stays in the home
+            _end_logins(project, login_base, save_logins, logins_commit, out)
+        _restore_term(previous)
         snapshot.release(store)
         commit()
         out(f"project {result['project']} ({LABEL}): exit {result['exit']}, snapshot restored {result['restored']}, "
             f"saved {result['saved']}")
+
+
+def _owner_of(project):
+    """(uid, gid) of the project's user, or None when it cannot be read."""
+    import pwd
+    try:
+        entry = pwd.getpwnam(project.user)
+        return entry.pw_uid, entry.pw_gid
+    except KeyError:
+        return None
+
+
+def _end_logins(project, base, save, commit, out) -> None:
+    """Keep what a CLI refreshed, then delete every sign in copy from the home. Safe to call twice: the second call finds
+    nothing to keep and nothing to delete. It never raises and never says what a file holds."""
+    try:
+        changed = login_store.collect(base, project.home) if base is not None else {}
+        if changed:
+            written, refused = (save or (lambda payload: login_store.write_back(base, payload)))(changed) or (0, 0)
+            commit()
+            out(f"project {project.id}: refreshed sign in files kept on the private Volume: {written}, refused: {refused}.")
+    except Exception:  # noqa: BLE001  a refresh that cannot be kept means the owner signs in again; the copies still go
+        out(f"project {project.id}: refreshed sign in files could not be kept on the private Volume.")
+    login_store.remove(project.home)
+
+
+def _on_term():
+    """Turn a SIGTERM into SystemExit so the `finally` of the slice runs and the sign in copies are deleted. Only the
+    main thread may set a handler; anywhere else nothing changes."""
+    def handler(signum, frame):
+        raise SystemExit(128 + signum)
+    try:
+        return signal.signal(signal.SIGTERM, handler)
+    except (ValueError, OSError):
+        return None
+
+
+def _restore_term(previous) -> None:
+    if previous is not None:
+        try:
+            signal.signal(signal.SIGTERM, previous)
+        except (ValueError, OSError):
+            pass
 
 
 SHELL_LEASE_S = 4 * 3600  # how long a session may hold the project: no slice starts meanwhile
