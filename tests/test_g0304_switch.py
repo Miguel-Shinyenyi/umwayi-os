@@ -89,13 +89,18 @@ class LimitTests(unittest.TestCase):
         self.assertEqual(state["seats"], ["claude-code", "amp", "muse"])
         self.assertEqual(state["used_up"]["opencode"], NOW + rsw.DEFAULT_RESET_S)
 
-    def test_an_unknown_message_counts_as_a_limit(self):
+    def test_an_unknown_stop_is_shown_first_and_swaps_only_on_a_repeat(self):
+        # G-0309 point 1 replaced the old rule that any non-zero exit swapped at once
         root = make_root(self)
         accept(root, "amp")
         rsw.fill_seats(root, NOW)
-        out = rsw.on_run_end(root, 2, 3, "something nobody listed", NOW)
-        self.assertEqual(out["switch"]["kind"], "unknown")
-        self.assertEqual(out["switch"]["from"], "muse")
+        first = rsw.on_run_end(root, 2, 3, "something nobody listed", NOW)
+        self.assertIsNone(first["switch"])
+        self.assertEqual(first["line"], rsw.LINE_UNKNOWN % (2, "muse", 3))
+        self.assertEqual(rsw.read_state(root)["seats"], ["claude-code", "opencode", "muse"])
+        second = rsw.on_run_end(root, 2, 3, "something nobody listed", NOW + 5)
+        self.assertEqual(second["switch"]["kind"], "unknown")
+        self.assertEqual(second["switch"]["from"], "muse")
 
     def test_a_clean_exit_is_not_a_limit(self):
         root = make_root(self)
@@ -222,7 +227,7 @@ class HandoverTests(unittest.TestCase):
         root = make_root(self)
         self.notes(root, "Done: piece.py. Left: its test.")
         got = rsw.handover_notes(root, "G-0001-T-01", "opencode", ["umwayi/piece.py"], record=self.RECORD)
-        self.assertEqual(sorted(got), ["line", "notes", "restart_name", "slice"])
+        self.assertEqual(sorted(got), ["line", "notes", "ok", "restart_name", "slice"])
         self.assertEqual(got["notes"], "Done: piece.py. Left: its test.")
         self.assertIn("umwayi/piece.py", got["slice"])
         self.assertNotIn("opencode", got["slice"])
