@@ -32,7 +32,7 @@ Nothing of that is ever in the repository, a record, or a test.
 
 ## Current state
 
-The module has eleven parts. Parts 1 to 4 are built. Parts 5 to 11 are specified here and not built.
+The module has eleven parts. Parts 1 to 5 are built. Parts 6 to 11 are specified here and not built.
 The order is 1, then 2, then 3, then 4, then 5 and 6, then 7, then 8 and 9, then 10, then 11.
 
 ### Part 1: accounts core (built)
@@ -143,10 +143,18 @@ Checks for part 4:
 Pure code: the message record, the history, the send with the injected reply.
 Owner steps: none for the code. The real panel wiring is the host's (part 10).
 
-### Part 5: task board and mind map data (specified, not built)
+### Part 5: task board and mind map data (built)
 
-Part 5 builds read models from a project's tasks and tree: the task list as a task board showing each task's progress through the steps of shadow mode, and a tree like mind map of the project.
+Part 5 is pure code in `umwayi/accountboard.py`, tested in `tests/test_muse_try_08_board.py`. It has no network and no clock.
+It builds read models from a project's work folder: the task list as a task board showing each task's progress through the steps of shadow mode, and a tree like mind map of the project.
 Both are pure reads. They change nothing.
+`accountprojects.project_root` returns the folder `<root>/accounts/<uid>/projects/<pid>/work/`, derived from the store root and the validated ids, never from user text, created on demand. The session user must own the project or be an admin; an admin read is audited and visible to that user.
+The board steps are the state words of `goalpacket.STATES` in order. Tasks come from the goal records and from the open queue rows no goal was planned from (state `queued`, step 0).
+Missing or corrupt records are skipped and counted under `unreadable`, never crashed on and never invented.
+The story flag reads the builder's status part `docs-parts/status-log/<goal>-<task>.md`; the video flag reads the clip `videos/pr-<number>.mp4` the status part names; the number comes from the part's `pr` header.
+The mind map returns the part 3 outline with, under each module the tree names, the nested nodes of `.umwayi/goal-tree.json`, each node's checks count, and the goal tasks and open queue rows attached to a leaf by the `[node ID]` tail tag.
+No tree file means the modules only. A corrupt tree fails closed. A link inside the work folder is never followed.
+Limits are 500 tasks newest first (open queue rows, then goal records) and 400 nodes.
 Order: after part 4, with part 6, because both read the project the chat grows.
 
 Checks for part 5:
@@ -296,6 +304,12 @@ Owner steps: none beyond part 10.
 - The chat audit reuses what `get_project` (part 4). The part 1 audit set is closed, so a new what would need an accounts change; a chat read is a project read, and the named user sees it through the same `audit_for` path.
 - Caps for part 4: message text 8 KiB, 2000 messages per project, 30 sends per rolling 60 seconds, history page at most 200, chat file 24 MiB, rate file 64 KiB. The full chat and the secret guard keep their own fixed lines; all else uses the part 1 line.
 - modal is imported only in `deploy/modal_web.py` (part 10), so every other part stays pure and testable with fakes. The real panel is wired there too: it calls the same `send` shape with the goal talk code as `panel_reply`.
+- The work folder is derived, not given (part 5). `project_root` builds `<root>/accounts/<uid>/projects/<pid>/work/` from the store root and the list held ids, after the part 3 ownership check, so no user text ever reaches a path. It is created on demand and a link at its place is refused.
+- The work helper takes no clock (part 5). Audits need a stamp, so an admin `project_root` read is logged with when None, like the part 4 admin poll read.
+- The board reuses the existing state words (part 5). Steps are `goalpacket.STATES` in order, queue rows not yet goals read as `queued` at step 0, and a state outside that list maps to step None instead of a new word.
+- Skip and count, never crash and never invent (part 5). An unreadable goal, task, story part, clip or queue row is skipped and counted under `unreadable`. A corrupt tree fails closed because the map cannot be drawn from it, while a missing tree gives the modules only. A link anywhere a task file lives is never followed; the task counts as unreadable.
+- Story, video and number read from the records the builders already write (part 5). The story flag parses the status part, the number is its `pr` header, and the video flag checks `videos/pr-<number>.mp4`. Part 6 writes those records; part 5 only reads them.
+- Caps for part 5: 500 tasks newest first (open queue rows by row number, then goal tasks by goal and task), 400 nodes. An admin board or map view appends one audit entry per backing read, all with what `get_project`.
 
 ## Open questions
 

@@ -58,6 +58,7 @@ __all__ = [
     "goal_at",
     "set_modules",
     "project_outline",
+    "project_root",
 ]
 
 MAX_MODULES = 12
@@ -542,3 +543,32 @@ def project_outline(store: accounts.Store, session_user, pid, now) -> dict:
                 for module in project["modules"]
             ],
         }
+
+
+def project_root(store: accounts.Store, session_user, pid):
+    """The work folder of one project, created on demand.
+
+    The folder is `<root>/accounts/<uid>/projects/<pid>/work/`, derived from
+    the store root and the validated ids, never from user text. The pid must
+    sit in the owning user's part 1 list, like part 3 reads, so a bad pid, a
+    path trick or another user's pid is refused before any path is touched.
+    Only the owner reaches their own folder. An admin read of another user's
+    folder is audited with what `get_project` and when None (this helper
+    takes no clock), and the named user reads it through `audit_for`, like
+    the part 3 chat history. A work path that is a link or not a folder is
+    refused, so a planted link is never followed.
+    """
+    me = _me(store, session_user, None)
+    with store.locked():
+        owner = _owner_of(store, me, pid)
+        work = store.project_dir(owner, pid) / "work"
+        if os.path.islink(work):
+            _refuse()
+        if os.path.lexists(work) and not os.path.isdir(work):
+            _refuse()
+        work.mkdir(parents=True, exist_ok=True)
+        if owner != me["id"]:
+            store.append_audit(
+                {"who": me["id"], "what": "get_project", "user": owner, "when": None}
+            )
+        return work

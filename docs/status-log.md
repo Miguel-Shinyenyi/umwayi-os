@@ -30,6 +30,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-17 | 476 | Muse try 7 options, a known-limits part listing the options of the helper tools and of GitHub that umwayi-os does not use yet | python3 -m unittest tests.test_limits_numbers tests.test_limit_number_clash tests.test_generated_files tests.test_docs |
 | 2026-12-17 | see the pull request | Muse try 8, part 3 of users and user accounts: projects and modules with versioned main goals | tests/test_muse_try_08_projects.py |
 | 2026-12-17 | see the pull request | Muse try 8, part 4 of users and user accounts: project chat with the panel | tests/test_muse_try_08_chat.py |
+| 2026-12-17 | see the pull request | Muse try 8, part 5 of users and user accounts: task board and mind map | tests/test_muse_try_08_board.py |
 | 2026-12-17 | see the pull request | Muse try 8, part 2 of users and user accounts: design corrected to Modal plus sign in and sign up | tests/test_muse_try_08_auth.py |
 | 2026-12-17 | see the pull request | Muse try 8, part 1 of users and user accounts: design doc plus accounts core | tests/test_muse_try_08_accounts.py |
 | 2026-12-16 | 476 | Muse try 7 vetstrict, a check is runnable only when it parses as a command | python3 -m unittest tests.test_muse_try_07_vetstrict tests.test_muse_try_07_vet tests.test_muse_try_07_proven tests.test_muse_try_07_gaps |
