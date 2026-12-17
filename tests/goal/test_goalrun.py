@@ -1468,6 +1468,56 @@ class KillTests(StartCase):
         self.assertEqual((out.exit, out.state, out.reason, out.word), (2, "queued", "resumed", "signal_received"))
         self.assertIsNotNone(self.children.procs[0].poll())
 
+    def written(self, goal, files=None, status=True):
+        """The steps of a builder that wrote its files (and its status part) and then went quiet, with no commit."""
+        steps = rs.builder_steps(goal, "T-01", files=files, status=rs.STATUS_PART if status else None)
+        return steps[:-3] + [{"silent": 7}]
+
+    def test_a_signal_after_the_builder_wrote_its_work_commits_it_on_the_task_branch(self):
+        # G-0329 T-01: finished work is committed, so the tree is clean and the branch holds it
+        goal = self.approved(1)
+        self.make_env([{"steps": self.written(goal), "spend": 1}], policy=gw.Policy(stall_s=10_000))
+        self.at_tick(3, lambda: self.env.stop.set("signal"))
+        out = gr.run_task(self.env, goal, "T-01")
+        self.assertEqual((out.state, out.reason), ("queued", "resumed"))
+        base = gs.read_task(self.root, goal, "T-01")["base"]
+        path = self.port.worktree_path(self.root, goal, "T-01")
+        self.assertEqual(rs.git(path, "status", "--porcelain"), "")
+        self.assertEqual(rs.git(self.root, "rev-list", "--count", f"{base}..umwayi/g-0001-t-01"), "1")
+        self.assertIn("umwayi/piece1.py", rs.git(self.root, "ls-tree", "-r", "--name-only", "umwayi/g-0001-t-01").split())
+
+    def test_a_signal_before_the_builder_wrote_its_status_part_commits_nothing(self):
+        goal = self.approved(1)
+        self.make_env([{"steps": self.written(goal, status=False), "spend": 1}], policy=gw.Policy(stall_s=10_000))
+        self.at_tick(3, lambda: self.env.stop.set("signal"))
+        out = gr.run_task(self.env, goal, "T-01")
+        self.assertEqual((out.state, out.reason), ("queued", "resumed"))
+        base = gs.read_task(self.root, goal, "T-01")["base"]
+        self.assertEqual(rs.git(self.root, "rev-list", "--count", f"{base}..umwayi/g-0001-t-01"), "0")
+        self.assertNotEqual(rs.git(self.port.worktree_path(self.root, goal, "T-01"), "status", "--porcelain"), "")
+
+    def test_a_fix_try_cut_by_a_signal_commits_its_work_and_the_next_try_starts_from_that_commit(self):
+        goal = self.approved(1)
+        first = self.run_task(goal, "T-01", [{"steps": rs.builder_steps(), "spend": 2},
+                                             {"steps": rs.tester_steps(("fail",)), "spend": 1}])
+        self.assertEqual((first.state, first.reason), ("failed", "tests"))
+        reviewed = gs.read_task(self.root, goal, "T-01")["tip"]
+        self.make_env([{"steps": [{"write": "umwayi/piece1.py", "text": "x = 2\n"}, {"silent": 7}], "spend": 1}],
+                      policy=gw.Policy(stall_s=10_000))
+        self.at_tick(self.ticks + 3, lambda: self.env.stop.set("signal"))
+        cut = gr.run_fix_try(self.env, goal, "T-01")
+        self.assertEqual(cut.word, "signal_received")
+        path = self.port.worktree_path(self.root, goal, "T-01")
+        self.assertEqual(rs.git(path, "status", "--porcelain"), "")
+        signal_commit = rs.git(self.root, "rev-parse", "umwayi/g-0001-t-01")
+        self.assertNotEqual(signal_commit, reviewed)
+        self.make_env([{"steps": rs.builder_steps(files={"umwayi/piece1.py": "x = 3\n"}), "spend": 1},
+                       {"steps": rs.tester_steps(), "spend": 1}, {"steps": rs.check_steps(), "spend": 1}])
+        out = gr.run_fix_try(self.env, goal, "T-01")
+        self.assertNotEqual((out.state, out.reason), ("needs owner", "dirty"), out)
+        self.assertEqual((out.exit, out.state), (0, "in review"), out)
+        self.assertEqual(rs.git(self.root, "merge-base", "--is-ancestor", signal_commit, "umwayi/g-0001-t-01", check=False), "")
+
     def test_a_real_sigterm_to_the_supervisor_process_is_caught(self):
         if threading.current_thread() is not threading.main_thread():
             self.skipTest("handlers are only installed in the main thread")
