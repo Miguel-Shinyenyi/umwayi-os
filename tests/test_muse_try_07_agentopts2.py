@@ -32,7 +32,7 @@ from umwayi import agentflags, agents, goalgaps, goalproven, muse, panel  # noqa
 from umwayi.agents import Agent  # noqa: E402
 from umwayi.errors import UsageError  # noqa: E402
 
-ASK_DIR = Path("/Users/miguelshinyenyi/Documents/muse-trial/real-asks")
+ASK_DIR = REPO / "tests" / "data"  # two saved judge replies of a real tree pass: an accept and a reject
 GAPS_REPLY = REPO / "tests" / "data" / "grow_real_shop_gaps_reply.txt"
 
 VOTE_SCHEMA = {"type": "object",
@@ -400,10 +400,10 @@ class VoteParseTests(unittest.TestCase):
         return nonce, obj
 
     def test_ask16_accept_parses_equal(self):
-        self.check_both("ask16-reply.txt")
+        self.check_both("vote_reply_accept.txt")
 
     def test_ask17_reject_parses_equal(self):
-        self.check_both("ask17-reply.txt")
+        self.check_both("vote_reply_reject.txt")
 
     def test_wrong_shape_is_a_value_error(self):
         for bad in ('{"verdict": "maybe"}', "[1, 2]", '"hi"', "42",
