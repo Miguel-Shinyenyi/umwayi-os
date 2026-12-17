@@ -583,10 +583,7 @@ def check_text(text: str, root: Path) -> tuple:
                 names.add(name)
         pname = item.get("platform")
         plat = PLATFORMS.get(pname) if isinstance(pname, str) else None
-        if "platform" in item and plat is None and isinstance(pname, str) and pname in routetable.names():
-            problem(f"{label}: platform {pname} is a free route, not an agent platform: it stays disabled until a "
-                    f"recorded probe and the owner's acceptance line (umwayi agent probe {pname})", "agents", i, "platform")
-        elif "platform" in item and plat is None:
+        if "platform" in item and plat is None:
             problem(f"{label}: platform must be one of: {', '.join(PLATFORMS)}", "agents", i, "platform")
         cmd = item.get("command")
         if "command" in item and plat is not None and not (isinstance(cmd, str) and cmd in plat.commands):

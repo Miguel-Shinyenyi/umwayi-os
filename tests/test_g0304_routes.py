@@ -73,17 +73,9 @@ class TableTests(unittest.TestCase):
 
 
 class AgentsYamlTests(Case):
-    def test_a_route_as_an_agent_platform_is_refused_with_its_own_line(self):
+    def test_a_route_name_is_not_an_agent_platform(self):
         (self.root / "agents.yaml").write_text(
             "agents:\n  - name: g\n    platform: gemini\n    command: gemini\n    workdir: .\n", encoding="utf-8")
-        res = agents.validate_file(self.root, None)
-        text = "\n".join(res.lines)
-        self.assertIn("is a free route", text)
-        self.assertNotIn("platform must be one of", text)
-
-    def test_an_unknown_platform_keeps_the_old_line(self):
-        (self.root / "agents.yaml").write_text(
-            "agents:\n  - name: g\n    platform: nosuch\n    command: x\n    workdir: .\n", encoding="utf-8")
         text = "\n".join(agents.validate_file(self.root, None).lines)
         self.assertIn("platform must be one of: claude-code, kiro, opencode, muse", text)
 

@@ -8,4 +8,4 @@ number: 510
 - The probe stores the output's shape and length, never its text. The sign-in and terminal verdicts come from word patterns over the output, so a CLI that words its message in a way the patterns miss reads as "yes" or "no terminal" wrongly. The record is evidence for the owner's yes, not proof.
 - Route data use is `unverified` for ten routes and `local` for the laptop Ollama. A route with an `unverified` data use must not touch a private root. That refusal is built with the switch in a later change.
 - Ollama on Modal is in the table and is not probed. It waits for the Modal step, which waits for the owner's word to deploy.
-- A route name is not an agent platform. `agents.yaml` with `platform: codex` is refused with one fixed line. The four existing platforms are unchanged.
+- A route name is not an agent platform. `agents.yaml` with `platform: codex` is refused with the same line as any unknown platform, which names the four real platforms. Existing tests use `codex` as their unknown platform, so no new line was added for it.
