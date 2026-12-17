@@ -7,4 +7,6 @@ The owner asked for every free command line helper to be added, with a switch be
 
 Think of a row of new tools on a shelf in a workshop. Each has a tag with what it claims to do, and a lock on the shelf. The probe is a test cut on scrap wood. The owner holds the key and turns it only after reading the result. The picture stops being true on one point: the tags were written from a plan, and a tag can be wrong until a real cut proves it.
 
+The probe also has a sweep mode, `umwayi agent probe NAME --sweep`. It walks a short list of candidate models for a route, cheapest first, at medium effort, and records the first that answers. The table now holds each CLI's own model and effort flags. Whether a model is free stays `unknown` until the owner says so.
+
 This change does not switch between routes, does not hand notes over, does not deploy to Modal, and does not run any real command line helper.

@@ -85,43 +85,38 @@ def _write(root, name, rec):
     os.replace(str(tmp), str(path))
 
 
-def probe(root, name, now=None, run=subprocess.run) -> Out:
-    """Probe one route. Code 0: a probe was recorded. 3: nothing was run. 64: not a route name."""
-    if routetable.validate():
-        return Out(3, ["agent probe: the route table is not valid. Nothing was run."])
-    route = routetable.get(name)
-    if route is None:
-        return Out(64, [FIXED_UNKNOWN % (name if isinstance(name, str) and NAME_OK(name) else "that word")])
-    if route.modal_step:
-        return Out(3, [FIXED_MODAL % name])
-    exe = shutil.which(route.command)
-    if exe is None:
-        return Out(3, [FIXED_MISSING % (name, route.command)])
+def _attempt(route, exe, model, run):
+    """One run of the route with one candidate model. (code, text, timed_out, seconds, ok_start). ok_start False means
+    the program could not start at all."""
     env = {k: os.environ[k] for k in ENV_KEEP if k in os.environ}
     scratch = _scratch()
     started = time.monotonic()
     timed_out = False
     code = None
     text = ""
+    argv = routetable.command_argv(route, exe, model, PROMPT)
     try:
-        cp = run([exe] + list(route.noninteractive) + [PROMPT], cwd=str(scratch), env=env,
-                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=TIMEOUT_S)
+        cp = run(argv, cwd=str(scratch), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                 stderr=subprocess.STDOUT, timeout=TIMEOUT_S)
         code = cp.returncode
         text = (cp.stdout or b"")[:MAX_OUT].decode("utf-8", "replace")
     except subprocess.TimeoutExpired as e:
         timed_out = True
         text = ((e.stdout or b"") if isinstance(e.stdout, (bytes, bytearray)) else b"")[:MAX_OUT].decode("utf-8", "replace")
     except OSError:
-        shutil.rmtree(scratch, ignore_errors=True)
-        return Out(3, [FIXED_MISSING % (name, route.command)])
+        return None, "", False, 0.0, False
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+    return code, text, timed_out, round(time.monotonic() - started, 1), True
+
+
+def _record_of(route, code, text, timed_out, seconds, now):
     signin = "unknown"
     if SIGNIN.search(text):
         signin = "no"
     elif code == 0:
         signin = "yes"
-    rec = {
+    return {
         "ran": True,
         "exit_code": code,
         "timed_out": timed_out,
@@ -130,15 +125,82 @@ def probe(root, name, now=None, run=subprocess.run) -> Out:
         "needs_terminal": bool(timed_out or TTY.search(text)),
         "signin_enough": signin,
         "limit_signal_seen": _limit(route, code, text),
-        "seconds": round(time.monotonic() - started, 1),
+        "seconds": seconds,
         "when": now if isinstance(now, str) else time.strftime("%Y-%m-%d", time.gmtime()),
     }
+
+
+def _summary(name, rec):
+    return ("agent probe: %s: exit %s, output %s (%d chars), terminal needed: %s, sign-in enough: %s, limit signal seen: %s."
+            % (name, "none" if rec["exit_code"] is None else rec["exit_code"], rec["output_shape"], rec["output_chars"],
+               "yes" if rec["needs_terminal"] else "no", rec["signin_enough"], "yes" if rec["limit_signal_seen"] else "no"))
+
+
+def _precheck(name):
+    """(route, exe, Out or None). An Out means stop with it."""
+    if routetable.validate():
+        return None, None, Out(3, ["agent probe: the route table is not valid. Nothing was run."])
+    route = routetable.get(name)
+    if route is None:
+        return None, None, Out(64, [FIXED_UNKNOWN % (name if isinstance(name, str) and NAME_OK(name) else "that word")])
+    if route.modal_step:
+        return None, None, Out(3, [FIXED_MODAL % name])
+    exe = shutil.which(route.command)
+    if exe is None:
+        return None, None, Out(3, [FIXED_MISSING % (name, route.command)])
+    return route, exe, None
+
+
+def probe(root, name, now=None, run=subprocess.run) -> Out:
+    """Probe one route. Code 0: a probe was recorded. 3: nothing was run. 64: not a route name."""
+    route, exe, stop = _precheck(name)
+    if stop is not None:
+        return stop
+    code, text, timed_out, seconds, started = _attempt(route, exe, None, run)
+    if not started:
+        return Out(3, [FIXED_MISSING % (name, route.command)])
+    rec = _record_of(route, code, text, timed_out, seconds, now)
     _write(root, name, rec)
-    lines = ["agent probe: %s: exit %s, output %s (%d chars), terminal needed: %s, sign-in enough: %s, limit signal seen: %s."
-             % (name, "none" if code is None else code, rec["output_shape"], rec["output_chars"],
-                "yes" if rec["needs_terminal"] else "no", signin, "yes" if rec["limit_signal_seen"] else "no"),
-             "Recorded in .umwayi/probes.json. " + FIXED_DISABLED % name]
-    return Out(0, lines)
+    return Out(0, [_summary(name, rec), "Recorded in .umwayi/probes.json. " + FIXED_DISABLED % name])
+
+
+MAX_ATTEMPTS = 4
+
+
+def sweep(root, name, now=None, run=subprocess.run) -> Out:
+    """Try the route's candidate models in order, cheapest first, at medium effort, and stop at the first that exits 0
+    with a one line answer: that is the working model. All attempts are recorded (model, effort, exit code, shape,
+    limit signal, seconds), never any output text. `free` is always `unknown`: a probe cannot know a price."""
+    route, exe, stop = _precheck(name)
+    if stop is not None:
+        return stop
+    attempts = []
+    working = None
+    last = None
+    for model in route.candidates[:MAX_ATTEMPTS]:
+        code, text, timed_out, seconds, started = _attempt(route, exe, model, run)
+        if not started:
+            return Out(3, [FIXED_MISSING % (name, route.command)])
+        rec = _record_of(route, code, text, timed_out, seconds, now)
+        last = rec
+        effort = route.effort if route.effort_flag and not (route.effort_in_name and model is not None) else (
+            "in the model name" if route.effort_in_name and model is not None else "none")
+        attempts.append({"model": model if model is not None else "default", "effort": effort,
+                         "exit_code": code, "timed_out": timed_out, "output_shape": rec["output_shape"],
+                         "limit_signal_seen": rec["limit_signal_seen"], "seconds": seconds})
+        if code == 0 and not timed_out and rec["output_shape"] == "one line":
+            working = attempts[-1]["model"]
+            break
+    rec = dict(last)
+    rec["sweep"] = {"attempts": attempts, "working_model": working, "free": "unknown"}
+    _write(root, name, rec)
+    if working is None:
+        line = "agent probe: %s: sweep tried %d model(s) at medium effort, none answered with one line. Free: unknown." % (
+            name, len(attempts))
+    else:
+        line = "agent probe: %s: sweep tried %d model(s), working model %s at medium effort. Free: unknown (the owner confirms it from the plan)." % (
+            name, len(attempts), working)
+    return Out(0, [line, "Recorded in .umwayi/probes.json. " + FIXED_DISABLED % name])
 
 
 def NAME_OK(word) -> bool:
