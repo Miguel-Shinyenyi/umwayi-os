@@ -30,6 +30,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-17 | 476 | Muse try 7 options, a known-limits part listing the options of the helper tools and of GitHub that umwayi-os does not use yet | python3 -m unittest tests.test_limits_numbers tests.test_limit_number_clash tests.test_generated_files tests.test_docs |
 | 2026-12-17 | see the pull request | Muse try 8, part 7 of users and user accounts: linked tools | tests/test_muse_try_08_tools.py |
 | 2026-12-17 | see the pull request | Muse try 8, part 6 of users and user accounts: stories, videos and the bible | tests/test_muse_try_08_story.py |
+| 2026-12-17 | see the pull request | Muse try 8, part 10 of users and user accounts: the Modal web app | tests/test_muse_try_08_routes.py |
 | 2026-12-17 | see the pull request | Muse try 8, part 8 of users and user accounts: issue reports and the admin handoff | tests/test_muse_try_08_reports.py |
 | 2026-12-17 | see the pull request | Muse try 8, part 3 of users and user accounts: projects and modules with versioned main goals | tests/test_muse_try_08_projects.py |
 | 2026-12-17 | see the pull request | Muse try 8, part 4 of users and user accounts: project chat with the panel | tests/test_muse_try_08_chat.py |

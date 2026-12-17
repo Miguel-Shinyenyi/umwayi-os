@@ -1428,6 +1428,10 @@
    "seconds": 19.5,
    "shard": 1
   },
+  "tests/test_muse_try_08_routes.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/test_muse_try_08_story.py": {
    "seconds": 19.5,
    "shard": 5
