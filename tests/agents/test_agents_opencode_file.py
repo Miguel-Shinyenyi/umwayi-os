@@ -216,7 +216,7 @@ def rejected():
            len(base.splitlines()) + 1)
     # provider and model on the other platforms
     yield ("provider for claude", CLAUDE_AGENT + "    provider: ollama\n", "provider is only for platform opencode", 7)
-    yield ("model for claude", CLAUDE_AGENT + "    model: ollama/x\n", "model is only for platform opencode", 7)
+    # `model` for claude-code is allowed since Muse try 7 (the agentmodel file covers it), so no rejected case stays here.
     yield ("provider for kiro", KIRO_AGENT.replace("{transport}", "acp") + "    provider: ollama\n",
            "provider is only for platform opencode", 8)
     yield ("model for kiro", KIRO_AGENT.replace("{transport}", "cli") + "    model: ollama/x\n",
