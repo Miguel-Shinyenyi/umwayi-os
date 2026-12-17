@@ -1,5 +1,5 @@
 date: 2026-12-17
-pr: none
+pr: 480
 what: Muse try 7 judgeprompt, the judge reads the aim as a change not made yet
 tests: python3 -m unittest tests.test_muse_try_07_judgeprompt tests.test_muse_try_07_vote tests.test_muse_try_07_excerpt
 

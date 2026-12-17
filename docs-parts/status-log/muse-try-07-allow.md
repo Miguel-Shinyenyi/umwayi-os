@@ -1,5 +1,5 @@
 date: 2026-12-17
-pr: none
+pr: 480
 what: Muse Code try 7, allow pass: excerpts follow the project key, the replay key carries the prompt version, claims gain named areas, nocheck leaves get one repair ask
 tests: python3 -m unittest tests.test_muse_try_07_allow tests.test_muse_try_07_excerpt
 
