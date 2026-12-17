@@ -32,7 +32,7 @@ Nothing of that is ever in the repository, a record, or a test.
 
 ## Current state
 
-The module has eleven parts. Parts 1 to 3 are built. Parts 4 to 11 are specified here and not built.
+The module has eleven parts. Parts 1 to 4 are built. Parts 5 to 11 are specified here and not built.
 The order is 1, then 2, then 3, then 4, then 5 and 6, then 7, then 8 and 9, then 10, then 11.
 
 ### Part 1: accounts core (built)
@@ -123,16 +123,21 @@ Checks for part 3:
 Pure code: the project record, the module records, the versioned main goal, the outline.
 Owner steps: none for part 3.
 
-### Part 4: chat (specified, not built)
+### Part 4: chat (built)
 
-Part 4 is a conversation per project: messages, history, and the panel's reply through an injected function, so the real panel and the fake are the same call.
-The panel judges and vets the idea in the chat and guides the user. A continued conversation updates the main goal, which updates the tasks.
+Part 4 is pure code in `umwayi/accountchat.py`, tested in `tests/test_muse_try_08_chat.py`. It has no network and no clock except a passed `now`.
+Each project keeps `chat.jsonl` with one message per line (n, role, text, when, and the goal version on a panel message that saved a new main goal).
+`send` stores the user message first, then runs the injected `panel_reply` with the project name, the part 3 outline, the current main goal text, and the last 10 messages.
+A raising panel or a bad shape stores one system line (`The panel could not answer. Nothing was changed.`) and keeps the user message.
+A reply goal that differs saves through part 3 `save_goal` with the version kept on the panel message; an identical goal saves nothing; an oversize goal stores the panel message without a version plus a system message with the fixed refusal line.
+Limits are 8 KiB per message, 2000 messages per project (the 2001st is refused with `This chat is full for now.`), 30 user messages per rolling 60 seconds per user across projects by the passed `now` (stamps in `<root>/accounts/<uid>/chat-rate.json`), and a secret guard that refuses shaped text with `That looks like a secret. It was not saved. Keep secrets in the host's settings.` without storing it.
+Reads follow the part 1 isolation rules: an admin read of another user's chat is audited with what `get_project` and visible to that user, and writes stay owner only.
 Order: after part 3, before parts 5 and 6, because the board and the bible read what the chat grows.
 
 Checks for part 4:
 
-- Messages persist in order per project. History reads them back oldest first.
-- The reply runs through the injected function. Tests use a fake. The real panel keeps the same call shape.
+- Messages persist in order per project. History reads them back oldest first, with `after` paging and `last_n`.
+- The reply runs through the injected function. Tests use a fake. The real panel keeps the same call shape; it is wired in part 10.
 - Another user's project chat is refused with one fixed line. A corrupt history fails closed.
 
 Pure code: the message record, the history, the send with the injected reply.
@@ -281,7 +286,16 @@ Owner steps: none beyond part 10.
 - Admin project reads audit with what `get_project` (part 3). Writes stay owner only, like part 1 self only writes.
 - Project files sit behind one new store method (part 3). `FileStore.project_dir` validates both ids and returns the folder. All part 3 caps and shapes stay in the new module.
 - Caps for part 3: goal text 256 KiB, module goal 8 KiB, 12 modules, project file 256 KiB, versions file 8 MiB. Anything past a cap is refused with the fixed line.
-- modal is imported only in `deploy/modal_web.py` (part 10), so every other part stays pure and testable with fakes.
+- The chat stores the user message first (part 4). The reply can fail after the user line is stored, so the user line lands before the panel call and the reply handling stores at most two more lines. Nothing the panel does can unstore the user's words.
+- The panel reply is validated as a shape (part 4). A non dict, a non message text, or a non string goal counts as a bad shape and stores the system line, so a broken panel reads as one fixed line instead of corrupt history.
+- An oversize reply goal keeps the reply and refuses the save (part 4). The panel text may hold reasoning the user should see, so the panel message is stored without a version and a system message with the fixed line follows it. The goal file is unchanged.
+- Secret shapes are built from pieces (part 4). The guard test fails on a literal secret shape under `umwayi/`, so the patterns concatenate short fragments and no literal ever sits in the source or a test. Tests build their values from pieces too.
+- Append one line plus fsync for chat (part 4). Like the part 3 versions file and the part 1 audit log, each message is one full line write under the file lock, and readers recheck gapless numbering, so a crash mid write fails closed on the next read.
+- The rate stamps live beside the user, not the project (part 4). The limit counts a user's messages across projects, so the stamps sit in `<root>/accounts/<uid>/chat-rate.json`. A corrupt file fails closed because the limit cannot be checked.
+- The chat history takes no clock (part 4). Polling passes the last seen n, not a stamp, so an admin poll read is audited with when None. The send clock stays numeric because it drives the rate window.
+- The chat audit reuses what `get_project` (part 4). The part 1 audit set is closed, so a new what would need an accounts change; a chat read is a project read, and the named user sees it through the same `audit_for` path.
+- Caps for part 4: message text 8 KiB, 2000 messages per project, 30 sends per rolling 60 seconds, history page at most 200, chat file 24 MiB, rate file 64 KiB. The full chat and the secret guard keep their own fixed lines; all else uses the part 1 line.
+- modal is imported only in `deploy/modal_web.py` (part 10), so every other part stays pure and testable with fakes. The real panel is wired there too: it calls the same `send` shape with the goal talk code as `panel_reply`.
 
 ## Open questions
 

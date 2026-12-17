@@ -383,6 +383,7 @@
   "tests/test_muse_try_07_wire.py": ["umwayi.json"],
   "tests/test_muse_try_08_accounts.py": [],
   "tests/test_muse_try_08_auth.py": [],
+  "tests/test_muse_try_08_chat.py": [],
   "tests/test_muse_try_08_projects.py": [],
   "tests/test_no_root_reports.py": ["*"],
   "tests/test_one_pull_request_at_a_time.py": [],

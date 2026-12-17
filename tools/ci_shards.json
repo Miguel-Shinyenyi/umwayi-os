@@ -1408,6 +1408,10 @@
    "seconds": 19.5,
    "shard": 5
   },
+  "tests/test_muse_try_08_chat.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/test_muse_try_08_projects.py": {
    "seconds": 19.5,
    "shard": 6
