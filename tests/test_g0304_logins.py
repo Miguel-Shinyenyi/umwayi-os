@@ -49,7 +49,7 @@ class Base(unittest.TestCase):
 
 class SnapshotTests(Base):
     def test_the_list_names_each_cli_and_holds_names_only(self):
-        self.assertEqual(sorted(snapshot.LOGIN_PATHS), ["claude", "codex", "gemini", "muse", "opencode"])
+        self.assertEqual(sorted(snapshot.LOGIN_PATHS), ["claude", "codex", "gemini", "kiro", "muse", "opencode"])
         for path in snapshot.LOGIN_EXCLUDES:
             self.assertTrue(logins.safe_rel(path), path)
 
@@ -110,7 +110,7 @@ class InstallTests(Base):
         owned = []
         report = logins.install(self.mount, self.home, (4242, 4343), lambda path, uid, gid: owned.append((path, uid, gid)))
         self.assertEqual(sorted(report["present"]), ["claude", "codex"])
-        self.assertEqual(sorted(report["absent"]), ["gemini", "muse", "opencode"])
+        self.assertEqual(sorted(report["absent"]), ["gemini", "kiro", "muse", "opencode"])
         self.assertEqual(report["refused"], [])
         self.assertFalse((self.home / "not-a-login").exists())
         self.assertFalse((self.home / "root").exists())
@@ -484,6 +484,122 @@ class ModalSourceTests(unittest.TestCase):
         self.assertIn('return {"written": written, "refused": refused}', MODAL)
 
 
+# One row per helper command the container knows (container.HELPER_COMMANDS): its login key in snapshot.LOGIN_PATHS, how the
+# image installs it, and its status command (None: none, so it is reported `sign_in_unchecked`).
+EVERY_CLI = {
+    "claude": ("claude", "npm:@anthropic-ai/claude-code", ("auth", "status")),
+    "codex": ("codex", "npm:@openai/codex", ("login", "status")),
+    "gemini": ("gemini", "npm:@google/gemini-cli", None),
+    "opencode": ("opencode", "download:opencode", None),
+    "kiro-cli": ("kiro", "download:kirocli", ("whoami",)),
+    "muse": ("muse", None, ("usage",)),  # not in the image: see the limits part
+}
+
+
+def fake_program(folder, name, exit_code, version="1.2.3"):
+    """A program that records its arguments, prints a planted key on both streams, and exits with `exit_code`."""
+    path = Path(folder) / name
+    path.write_text("#!/bin/sh\necho \"%s $*\" >> \"%s/calls.txt\"\nif [ \"$1\" = \"--version\" ]; then echo %s; exit 0; fi\n"
+                    "echo %s\necho %s >&2\nexit %d\n" % (name, folder, version, PLANT_TEXT, PLANT_TEXT, exit_code), encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return str(path)
+
+
+class EveryCliTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.bin = self.base / "bin"
+        self.bin.mkdir()
+        self.p = types.SimpleNamespace(id="toy", user="umwayi-toy", home=str(self.home), enabled=True, owner=None)
+        self.seen = []
+
+    def which(self, name):
+        found = self.bin / name
+        return str(found) if found.exists() else None
+
+    def run_as_self(self, argv, **kw):
+        self.seen.append((list(argv), kw))
+        argv = argv[4:] if argv[:2] == ["runuser", "-u"] else argv
+        import subprocess
+        return subprocess.run(argv, check=False, env=kw.get("env"), stdout=kw.get("stdout"), stderr=kw.get("stderr"),
+                              stdin=kw.get("stdin"), timeout=kw.get("timeout")).returncode
+
+    def report(self, environ=None):
+        return container.signin_report(self.p, environ or {}, self.which, self.run_as_self)
+
+    def test_the_table_covers_exactly_the_helper_commands_of_the_container(self):
+        self.assertEqual(sorted(EVERY_CLI), sorted(container.HELPER_COMMANDS))
+        for name, (_key, _how, status) in EVERY_CLI.items():
+            self.assertEqual(container.STATUS_COMMANDS.get(name), status, name)
+
+    def test_each_cli_has_a_login_folder_in_the_whitelist_and_a_repair_line(self):
+        for name, (key, _how, _status) in EVERY_CLI.items():
+            self.assertTrue(snapshot.LOGIN_PATHS.get(key), name)
+            for path in snapshot.LOGIN_PATHS[key]:
+                self.assertTrue(logins.safe_rel(path), path)
+            self.assertIn(name, container.SIGNIN_REPAIR, name)
+
+    def test_each_cli_is_installed_by_an_exact_npm_version_or_a_checked_download_or_left_out_with_a_reason(self):
+        lines = [f"npm:{constant('HELPER_PACKAGE')}"] + [f"npm:{p}" for p, _v in constant("EXTRA_HELPERS")]
+        downloads = " ".join(list(imagecmds.OPENCODE_COMMANDS) + list(imagecmds.KIRO_COMMANDS))
+        for name, (_key, how, _status) in EVERY_CLI.items():
+            if how is None:
+                self.assertEqual(name, "muse")
+            elif how.startswith("npm:"):
+                self.assertIn(how, lines, name)
+            else:
+                self.assertIn(how.split(":", 1)[1], downloads, name)
+
+    def test_a_cli_that_is_not_installed_is_not_reported_and_one_that_is_installed_is_found(self):
+        for name in EVERY_CLI:
+            with self.subTest(cli=name):
+                self.assertFalse(self.report()["installed"])
+                fake_program(self.bin, name, 0)
+                r = self.report()
+                self.assertTrue(r["installed"], name)
+                self.assertTrue(any(f"helper {name}:" in line for line in r["lines"]), name)
+                self.assertEqual(container.helper_versions(self.which, lambda path: "1.2.3"), {name: "1.2.3"})
+                (self.bin / name).unlink()
+
+    def test_signed_in_not_signed_in_or_unchecked_for_each_cli_by_its_own_status_command(self):
+        for name, (_key, _how, status) in EVERY_CLI.items():
+            for code in (0, 1):
+                with self.subTest(cli=name, exit=code):
+                    (self.bin / "calls.txt").unlink(missing_ok=True)
+                    fake_program(self.bin, name, code)
+                    text = "\n".join(self.report({"CLAUDE_CODE_OAUTH_TOKEN": "tok"})["lines"])
+                    if status is None:
+                        self.assertIn(f"helper {name}: installed, sign_in_unchecked", text)
+                        self.assertFalse((self.bin / "calls.txt").exists(), "nothing runs for a CLI with no status command")
+                    elif code == 0:
+                        self.assertIn(f"helper {name}: signed in.", text)
+                        self.assertIn(f"{name} {' '.join(status)}", (self.bin / "calls.txt").read_text())
+                    else:
+                        self.assertIn(f"helper {name}: not signed in (repair:", text)
+                    (self.bin / name).unlink()
+
+    def test_a_planted_key_that_a_cli_prints_is_never_echoed_by_the_report_or_the_slice(self):
+        for name in EVERY_CLI:
+            fake_program(self.bin, name, 1)
+        r = self.report({"CLAUDE_CODE_OAUTH_TOKEN": PLANT_TEXT})
+        self.assertNotIn(PLANT_TEXT, "\n".join(r["lines"]))
+        for _argv, kw in self.seen:
+            self.assertEqual(kw["stdout"], __import__("subprocess").DEVNULL)
+            self.assertEqual(kw["stderr"], __import__("subprocess").DEVNULL)
+        out = []
+        container.run_slice(self.p, 300, self.base / "store", run=self.run_as_self, exists=lambda u: True,
+                            environ={"CLAUDE_CODE_OAUTH_TOKEN": PLANT_TEXT}, out=out.append, which=self.which,
+                            version_of=lambda path: "1.2.3", now=lambda: 1000)
+        self.assertNotIn(PLANT_TEXT, "\n".join(out))
+
+    def test_only_claude_gets_the_token_variable_and_the_kiro_check_uses_whoami_alone(self):
+        fake_program(self.bin, "kiro-cli", 0)
+        self.report({"CLAUDE_CODE_OAUTH_TOKEN": "tok"})
+        argv, kw = self.seen[-1]
+        self.assertEqual(argv[-2:], [str(self.bin / "kiro-cli"), "whoami"])
+        self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", kw["env"])
+
+
 NPM_LINE = re.compile(r"npm install --global (@?[a-z0-9][a-z0-9._/-]*)@(\d+\.\d+\.\d+)")
 DOWNLOAD = re.compile(r"curl -fsSLo (/tmp/[A-Za-z0-9._-]+) (https://[^ ]+) && echo \"([0-9a-f]{64})  (/tmp/[A-Za-z0-9._-]+)\" "
                       r"\| sha256sum -c - && (.+) && rm -f (/tmp/[A-Za-z0-9._-]+)")
@@ -547,25 +663,27 @@ class InstallLineTests(unittest.TestCase):
                    "f'npm install --global {_package}@{_version}'"}
         self.assertEqual([c for c in calls if c not in allowed], [])
         loops = re.findall(r"for _command in imagecmds\.([A-Z_]+):\n\s+_base = _base\.run_commands\(_command\)", MODAL)
-        self.assertEqual(loops, ["NODE_COMMANDS", "OPENCODE_COMMANDS"])
+        self.assertEqual(loops, ["NODE_COMMANDS", "KIRO_COMMANDS", "OPENCODE_COMMANDS"])
         self.assertNotIn("apt_install(\"nodejs\"", MODAL)
 
     def test_the_lines_the_image_really_runs_pass_the_checker(self):
         lines = [f"npm install --global {constant('HELPER_PACKAGE')}@{constant('HELPER_VERSION')}"]
         lines += [f"npm install --global {pkg}@{version}" for pkg, version in constant("EXTRA_HELPERS")]
-        lines += list(imagecmds.NODE_COMMANDS) + list(imagecmds.OPENCODE_COMMANDS)
-        self.assertEqual(len(lines), 5)
+        lines += list(imagecmds.NODE_COMMANDS) + list(imagecmds.KIRO_COMMANDS) + list(imagecmds.OPENCODE_COMMANDS)
+        self.assertEqual(len(lines), 6)
         for line in lines:
             self.assertIsNone(bad_install(line), line)
         self.assertEqual(sorted(p for p, _v in constant("EXTRA_HELPERS")), ["@google/gemini-cli", "@openai/codex"])
 
     def test_the_versions_and_checksums_in_the_download_lines_belong_together(self):
-        for sha in (imagecmds.NODE_SHA256, imagecmds.OPENCODE_SHA256):
+        for sha in (imagecmds.NODE_SHA256, imagecmds.OPENCODE_SHA256, imagecmds.KIRO_SHA256):
             self.assertRegex(sha, r"^[0-9a-f]{64}$")
         self.assertIn(f"v{imagecmds.NODE_VERSION}/", imagecmds.NODE_URL)
         self.assertIn(imagecmds.NODE_VERSION, imagecmds.NODE_FILE)
         self.assertIn(f"v{imagecmds.OPENCODE_VERSION}/", imagecmds.OPENCODE_URL)
         self.assertGreaterEqual(int(imagecmds.NODE_VERSION.split(".")[0]), 20, "Gemini CLI needs Node 20 or later")
+        self.assertIn(f"/stable/{imagecmds.KIRO_VERSION}/", imagecmds.KIRO_URL)
+        self.assertIn(imagecmds.KIRO_SHA256, imagecmds.KIRO_COMMANDS[0])
         self.assertIn(imagecmds.NODE_SHA256, imagecmds.NODE_COMMANDS[0])
         self.assertIn(imagecmds.OPENCODE_SHA256, imagecmds.OPENCODE_COMMANDS[0])
 

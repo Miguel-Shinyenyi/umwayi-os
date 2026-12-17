@@ -148,7 +148,7 @@ At every slice start the container runs each installed helper's own read only st
 | Muse Code | **no** | `muse usage` | Login files (`muse login`). Its launcher script uses the OIDC device code grant (read in `~/.local/bin/muse` on 2026-12-17, not run), so a sign-in needs no browser callback. | From the private Volume once its user has signed in there. **Not in the image:** see below. |
 | OpenCode | yes, `2.3.0` (the release file of `deploy/imagecmds.py`, sha256 checked) | none (`opencode auth list` exits 0 with no account) | Login files. | From the private Volume once its user has signed in there. With no status command it is reported as `sign_in_unchecked`, so the panel counts at most 2 of 3 platforms in a container. |
 | Gemini CLI | yes, `0.74.0` (npm, on the pinned Node 22) | none | Login files (a Google sign-in). Its only variable is an API key, which is not used. | From the private Volume once its user has signed in there. |
-| Kiro CLI | no | not checked (not a panel platform) | Login files. | Not used in a container. |
+| Kiro CLI | yes, `3.3.0` (the release zip of `deploy/imagecmds.py`, sha256 checked) | `kiro-cli whoami` (its exit code only; `agents.py` uses the same check) | Login files: `~/.local/share/kiro-cli/data.sqlite3`, from third party pages, not Kiro's own docs (unverified). `kiro-cli login --use-device-flow` exists (read in its help). | From the private Volume once its user has signed in there. |
 
 #### How the helpers get into the image (every line pinned and checked)
 
@@ -156,9 +156,10 @@ Every line that installs a program in `deploy/modal_projects.py` is one of two k
 
 - **Node.js 22.24.0** replaces the apt Node 18: the exact tarball, with the checksum from the `SHASUMS256.txt` that nodejs.org publishes for that version. Gemini CLI needs Node 20 or later. Claude Code and Codex then run on it too (their `engines` say Node 18 or later and Node 16 or later).
 - **Claude Code 2.1.346, Codex 0.178.0, Gemini CLI 0.74.0**: npm at those exact versions.
+- **Kiro CLI 3.3.0**: the release zip `kirocli-x86_64-linux.zip` from `prod.download.cli.kiro.dev`, with the `sha256` that Kiro's own version index (`index.json`) lists for it, read the way Kiro's install script reads it. The zip's own `install.sh` runs only after the checksum passed, as a global install without any shell setup. `unzip` is added to the image for it. Whether the x86_64 glibc package runs on the image's Debian is unverified.
 - **OpenCode 2.3.0**: the release file `opencode-linux-x64.tar.gz` from the project's GitHub release, with the checksum GitHub shows as the file's `digest`. The npm package `opencode-ai` is not used: its newest release (1.x) is older than the owner's.
 - **Muse Code is left out.** Its own launcher (`https://api.meta.ai/muse-launcher.sh`) downloads the program after a sign-in and follows a moving channel (`muse-stable`) with its own updates, so no version of it can be pinned with a checksum of ours when the image is built. It can come in later only if Meta publishes a versioned file with a checksum.
-- Kiro CLI is not installed (not a panel platform).
+- Every helper command the container knows (`claude`, `codex`, `gemini`, `opencode`, `kiro-cli`, `muse`) is either installed by one of those lines or named here as left out; `tests/test_g0304_logins.py` checks that for each one. The seven route CLIs of G-0304 PR 1 (agy, copilot, vibe, kimi, hermes, amp, droid) are not in this image: PR 1 is not merged, so they are not in the agents code yet.
 
 The checksums were read on 2026-12-17 over HTTPS from nodejs.org and from GitHub's API. Nothing was installed or built: no installer ran on the owner's Mac, and no image was built, so whether the OpenCode archive holds a file named `opencode` at its top level, and whether Claude Code and Codex run on Node 22 here, are unverified.
 
@@ -184,8 +185,15 @@ The Volume is mounted in `deploy/modal_projects.py` only: read only in each proj
 
 1. `modal volume create umwayi-cli-logins` (the first deploy creates it too).
 2. `modal shell deploy/modal_projects.py::login_shell`. This container has the Volume and no Secret.
-3. In that shell: `export HOME=/logins/<your user id>` (make the folder first with `mkdir -p`), then each helper's own login: `codex login`, `muse login`, `opencode auth login`, `gemini`, so each writes into your folder. A browser callback to a local address cannot reach a container, so use a device code option where the helper has one. Muse Code has one (its launcher uses the device code grant). **Unverified:** my search of `codex login --help`, `claude auth login --help`, `opencode auth login --help` and `gemini --help` for the words device, browser and token found none, so I do not know that those have a device code flow.
-4. Confirm each with its own status command, still with the same `HOME`: `codex login status`, `muse usage`.
+3. In that shell: `export HOME=/logins/<your user id>` (make the folder first with `mkdir -p`), then sign each helper in as its own help says, so each writes into your folder:
+   - Codex: `codex login --device-auth` (the option is in its help). No browser callback is needed.
+   - Kiro CLI: `kiro-cli login --use-device-flow` (the option is in its help).
+   - Claude Code: no login file. On your own machine run `claude setup-token` and put the printed token in the Secret `umwayi-cli-signin` as `CLAUDE_CODE_OAUTH_TOKEN`.
+   - OpenCode: `opencode auth login` (its help has `--method`; a device code flow is **unverified**). It has no status command.
+   - Gemini CLI: run `gemini` and choose the Google sign-in. It opens a browser callback to a local address, which a container cannot receive: a device code flow is **unverified**, so this may not work in the container. It has no status command.
+   - Muse Code: it is not in the image (see above), so it cannot sign in there. Its launcher uses a device code grant (read in `~/.local/bin/muse`, not run), so the sign-in itself would work in a container once Muse can be installed.
+   A browser callback to a local address cannot reach a container: use a device code option where the list above names one.
+4. Confirm each with its own status command, still with the same `HOME`: `codex login status`, `kiro-cli whoami`, `muse usage`. Claude Code is checked with `claude auth status` in a slice. OpenCode and Gemini CLI have no status command, so a slice reports them `sign_in_unchecked`.
 5. `chmod -R go-rwx /logins`, then `exit`. Then `modal volume ls umwayi-cli-logins /` must show your folder (names only). **Unverified:** whether Modal commits the Volume when a shell ends. If the folder is missing, run `sync` before `exit` and tell me. Whether a Volume keeps file modes is what `modal run deploy/modal_projects.py::probe` reports as `volume_keeps_owner`.
 6. Put your user id in the `owner` key of the project in `deploy/projects.json`.
 
@@ -204,7 +212,7 @@ What this does not do is in the limits page of the same number (cooperative, not
 3. One Volume with a folder per user (built), or one Volume per user mounted only in that user's slice (a wall, not a rule of the code).
 4. Whether to add the login folder names to the Secret `umwayi-blocklist`, or to give the two push guards a built in list.
 5. Whether Muse Code comes into the image if Meta publishes a versioned file with a checksum.
-6. Making each user's own sign-in fast (a page in the accounts app): left for later, not built.
+6. Making each user's own sign-in fast (a page in the accounts app): left for later and not built; queued as Q-0803.
 
 ### Not built, not proven
 

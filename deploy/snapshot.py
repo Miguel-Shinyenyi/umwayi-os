@@ -25,13 +25,17 @@ KEEP = 3
 # them. A snapshot never holds one (`save` leaves them out, `restore` does not unpack them from an older snapshot): the
 # sign-ins live on their own private Volume (`deploy/logins.py`). Every folder of a CLI is left out whole, because the
 # names of the files inside differ by version; the cost is that a CLI's own history in these folders is not kept
-# between slices. Kiro CLI is not listed: it is not in the image and its folder is not verified.
+# between slices. Where each folder comes from: Muse Code from its own launcher script (`~/.config/muse/auth.json`), Codex
+# from its docs (`~/.codex/auth.json`), Gemini CLI and OpenCode (v2 keeps a database in its data folder) and Kiro CLI
+# (`~/.local/share/kiro-cli/data.sqlite3`) from public docs and third party pages, Claude Code from its docs. None of
+# these was read from a CLI on a container; the paths are unverified there.
 LOGIN_PATHS = {
     "claude": (".claude", ".claude.json"),
     "codex": (".codex",),
     "muse": (".config/muse",),
     "opencode": (".config/opencode", ".local/share/opencode"),
     "gemini": (".gemini",),
+    "kiro": (".local/share/kiro-cli",),
 }
 LOGIN_EXCLUDES = tuple(path for paths in LOGIN_PATHS.values() for path in paths)
 LEASE = "LEASE"

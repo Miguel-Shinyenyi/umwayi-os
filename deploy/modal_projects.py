@@ -51,22 +51,25 @@ SECRET_NAMES = ("umwayi-github", "umwayi-ntfy", "umwayi-blocklist", "umwayi-cli-
 HELPER_PACKAGE = "@anthropic-ai/claude-code"
 HELPER_VERSION = "2.1.346"  # G-0263: what `claude --version` said on the owner's Mac on 2026-12-12, where the gate was tested
 # G-0304 PR 4: more helper CLIs, each at one exact version that also exists on the npm registry (checked 2026-12-17).
-# Node is the exact tarball of `deploy/imagecmds.py` (Gemini CLI needs Node 20 or later; apt has 18), and OpenCode is the
-# release file of that module, both checked by sha256 before anything runs. Every line that installs a program is one of
-# these two kinds (`tests/test_g0304_logins.py` reads them). Left out, named in docs/modal-deploy.md: Muse Code, whose
-# own launcher downloads it after a sign in and follows a moving channel, so it cannot be pinned with a checksum.
+# Node, Kiro CLI and OpenCode are the exact release files of `deploy/imagecmds.py` (Gemini CLI needs Node 20 or later and
+# apt has 18), each checked by sha256 before anything runs. Every line that installs a program is one of these two kinds,
+# an exact npm version or a checked download (`tests/test_g0304_logins.py` reads them). Left out, named in
+# docs/modal-deploy.md: Muse Code, whose own launcher downloads it after a sign in and follows a moving channel, so it
+# cannot be pinned with a checksum.
 EXTRA_HELPERS = (("@openai/codex", "0.178.0"), ("@google/gemini-cli", "0.74.0"))
 REPO = pathlib.Path(__file__).resolve().parent.parent
 PROJECTS = pj.load()
 
 _base = modal.Image.debian_slim(python_version="3.12").apt_install("git", "gh", "util-linux", "passwd", "curl",
-                                                                   "ca-certificates", "xz-utils")
+                                                                   "ca-certificates", "xz-utils", "unzip")
 for _command in imagecmds.NODE_COMMANDS:
     _base = _base.run_commands(_command)
 if HELPER_VERSION:
     _base = _base.run_commands(f"npm install --global {HELPER_PACKAGE}@{HELPER_VERSION}")
 for _package, _version in EXTRA_HELPERS:
     _base = _base.run_commands(f"npm install --global {_package}@{_version}")
+for _command in imagecmds.KIRO_COMMANDS:
+    _base = _base.run_commands(_command)
 for _command in imagecmds.OPENCODE_COMMANDS:
     _base = _base.run_commands(_command)
 image = _base.add_local_dir(REPO, remote_path=TOOL,
