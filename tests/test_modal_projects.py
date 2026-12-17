@@ -70,24 +70,24 @@ class DeployFolderTests(unittest.TestCase):
     def sources(self):
         return {p.name: code_only(p.read_text(encoding="utf-8")) for p in sorted(DEPLOY.glob("*.py"))}
 
-    def test_only_the_two_modal_files_import_modal(self):
+    def test_only_the_modal_files_import_modal(self):  # modal_web.py, the accounts web app of try 8 part 10, is the third
         users = sorted(name for name, code in self.sources().items() if re.search(r"^\s*import modal\b", code, re.M))
-        self.assertEqual(users, ["modal_app.py", "modal_projects.py"])
+        self.assertEqual(users, ["modal_app.py", "modal_projects.py", "modal_web.py"])
 
     def test_the_network_is_used_by_the_notifier_only_and_nothing_is_submitted_anywhere(self):
         net = sorted(name for name, code in self.sources().items()
                      if re.search(r"\b(?:import|from)\s+(urllib|http\.client|http|socket|requests|httpx|ftplib|smtplib)\b", code))
-        self.assertEqual(net, ["notify.py"])
+        self.assertEqual(net, ["accountwire.py", "notify.py"])  # accountwire.py: the Google key fetch and the tool whoami of the accounts app
         for name, code in self.sources().items():
             if name == "safety.py":  # the guard names these sites and commands in order to refuse them
                 continue
             self.assertIsNone(re.search(r"(?i)devpost|linkedin|twitter|x\.com|pypi\.org/legacy|npm publish|gh release", code), name)
 
-    def test_processes_are_started_by_nine_files_with_fixed_argument_lists(self):
+    def test_processes_are_started_by_ten_files_with_fixed_argument_lists(self):
         # storyclip.py (the owner, 2026-12-12) starts vhs, ffmpeg, ffprobe and gh, each with a fixed argument list
         starters = sorted(name for name, code in self.sources().items() if "subprocess" in code)
-        self.assertEqual(starters, ["container.py", "driver.py", "first_goal.py", "modal_app.py", "panelstep.py", "proof.py",
-                                    "safety.py", "shadow.py", "storyclip.py"])
+        self.assertEqual(starters, ["accountwire.py", "container.py", "driver.py", "first_goal.py", "modal_app.py", "panelstep.py",
+                                    "proof.py", "safety.py", "shadow.py", "storyclip.py"])  # accountwire.py: one fixed list argv, the queue add
         for name, code in self.sources().items():
             self.assertNotIn("shell=True", code, name)
             self.assertNotIn("os.system", code, name)
