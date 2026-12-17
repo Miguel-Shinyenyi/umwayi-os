@@ -439,6 +439,8 @@ def _print_behind(root, out) -> bool:
     from umwayi import growtools as _gt
     count = _gt.behind_count(root)
     if count is None:
+        if not _gt.behind_known(root):
+            out(_gt.BEHIND_UNKNOWN_LINE)
         return False
     out(_gt.behind_line(count))
     return True
@@ -484,10 +486,8 @@ def _grow_recorded(root, guide, judges, when: str, max_asks=32, run=None, out=pr
         out(fsutil.LOCK_BUSY_TEXT)
         return {"line": fsutil.LOCK_BUSY_TEXT, "stopped": "locked"}
     finally:
-        try:
-            sink.finalize()
-        except Exception:  # noqa: BLE001 the printed summary still returns
-            pass
+        from umwayi import growtools as _gtf
+        _gtf.finalize_report(sink, out)
     for line in str(found.get("line", "")).splitlines() or [""]:
         out(line)
     return found
@@ -1281,11 +1281,14 @@ def keep(root, every=GROW_EVERY_S, rounds=None, out=print, sleep=None, due=None,
                 pass
             try:
                 _behind_round = None
+                from umwayi import growtools as _gtr
                 try:
-                    from umwayi import growtools as _gtr
                     _behind_round = _gtr.behind_count(base)
-                except Exception:  # noqa: BLE001 a check that cannot run still runs the pass
+                except Exception:  # noqa: BLE001 a check that cannot run still runs the pass, and says so
                     _behind_round = None
+                    out("Main goal: the behind check could not run. The pass runs anyway.")
+                if _behind_round is None and not _gtr.behind_known(base):
+                    out(_gtr.BEHIND_UNKNOWN_LINE)
                 if _behind_round is not None:
                     out(_gtr.behind_line(_behind_round))
                     if save_asks is not None and due is None:
@@ -1294,9 +1297,9 @@ def keep(root, every=GROW_EVERY_S, rounds=None, out=print, sleep=None, due=None,
                             _rdir = _resolve_save_dir(base, save_asks) / ("round-%d" % made)
                             _rsink = _gtr.SaveAsks(_rdir, _dtr.datetime.now(
                                 _dtr.timezone.utc).strftime("%Y-%m-%d"))
-                            _rsink.finalize()  # the round still leaves its subfolder with no asks
+                            _gtr.finalize_report(_rsink, out)  # the round still leaves its subfolder with no asks
                         except Exception:  # noqa: BLE001 a skipped round never ends the runner
-                            pass
+                            out(_gtr.FINALIZE_LINE)
                 elif save_asks is not None and due is None:
                     from umwayi import growtools as _gts
                     _round_dir = _resolve_save_dir(base, save_asks) / ("round-%d" % made)

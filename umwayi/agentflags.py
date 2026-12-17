@@ -306,8 +306,18 @@ def check_permission_profile(value) -> str:
     return value
 
 
+PROFILE_UNCHECKED_LINE = ("agent: the permission profile {name} is not checked against Muse's own list of profiles "
+                          "(its help names none). A wrong name fails when Muse starts.")
+_PROFILE_SAID = set()
+
+
 def muse_profile_argv(value) -> list:
-    return ["--permission-profile", check_permission_profile(value)]
+    name = check_permission_profile(value)
+    if name not in _PROFILE_SAID:  # said once per profile and process, on stderr, when the run's command is built
+        _PROFILE_SAID.add(name)
+        import sys as _sys
+        print(PROFILE_UNCHECKED_LINE.format(name=name), file=_sys.stderr)
+    return ["--permission-profile", name]
 
 
 def schema_wanted(agent, schema) -> bool:
@@ -315,9 +325,19 @@ def schema_wanted(agent, schema) -> bool:
     return getattr(agent, "schema", False) is True and isinstance(schema, dict)
 
 
-def write_schema_temp(schema: dict) -> str:
-    """The temp file holding the schema JSON for Muse `--output-schema`."""
-    fd, path = tempfile.mkstemp(prefix="umwayi-schema-", suffix=".json")
+def write_schema_temp(schema: dict, root=None) -> str:
+    """The file holding the schema JSON for Muse `--output-schema`, mode 600. With a root it sits in the project's
+    own ignored `.umwayi/tmp` folder (mode 700), so a file left by a killed process is at least in that folder;
+    without a root, or when that folder cannot be made, it is an OS temp file."""
+    folder = None
+    if root is not None:
+        try:
+            folder = Path(root) / ".umwayi" / "tmp"
+            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+            os.chmod(str(folder), 0o700)
+        except OSError:
+            folder = None
+    fd, path = tempfile.mkstemp(prefix="umwayi-schema-", suffix=".json", dir=str(folder) if folder else None)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(schema, f, separators=(",", ":"), sort_keys=True)
         f.write("\n")
@@ -341,11 +361,11 @@ def claude_schema_argv(agent, schema) -> list:
             "--output-format", "json"]
 
 
-def muse_schema_argv(agent, schema) -> list:
-    """['--output-schema', FILE] when wanted; the file is OS temp, JSON."""
+def muse_schema_argv(agent, schema, root=None) -> list:
+    """['--output-schema', FILE] when wanted; the file is JSON, mode 600, under the root's .umwayi/tmp when a root is given."""
     if not schema_wanted(agent, schema):
         return []
-    return ["--output-schema", write_schema_temp(schema)]
+    return ["--output-schema", write_schema_temp(schema, root)]
 
 
 def claude_extra(agent, root, schema=None) -> list:
@@ -375,7 +395,7 @@ def muse_extra(agent, root, schema=None) -> list:
         argv += muse_images_argv(list(agent.images), root)
     if getattr(agent, "permission_profile", None) is not None:
         argv += muse_profile_argv(agent.permission_profile)
-    argv += muse_schema_argv(agent, schema)
+    argv += muse_schema_argv(agent, schema, root)
     return argv
 
 
