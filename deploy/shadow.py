@@ -1250,6 +1250,106 @@ def report(file=RESULTS, needed: int = panel.SHADOW_NEEDED) -> list:
     return lines
 
 
+CLEAN_STOPS = ("", "done")
+"""Stop causes that mean the run finished without human help.
+
+An empty stop cause means nothing stopped the run. The word `done`
+means it finished its own work. Any other stop cause names a place
+where a person was needed, and it is counted with that exact word.
+"""
+
+
+def run_needs_person(row) -> bool:
+    """Pure: True when one run record needed a person.
+
+    A row needs a person when its `stop_cause` holds any word beside
+    the clean ones in `CLEAN_STOPS`. Anything unreadable counts as
+    needing nobody, so a bad row can never inflate the human count.
+    """
+    if not isinstance(row, dict):
+        return False
+    cause = row.get("stop_cause")
+    text = cause.strip() if isinstance(cause, str) else ""
+    return text not in CLEAN_STOPS
+
+
+def flawless_share(runs) -> float:
+    """Pure: the share of recorded runs that needed nobody.
+
+    Flawless means `run_needs_person` is False. The share is the
+    flawless count divided by all recorded runs. No runs means 0.0,
+    so an empty file never divides by zero.
+    """
+    rows = list(runs or ())
+    if not rows:
+        return 0.0
+    human = sum(1 for r in rows if run_needs_person(r))
+    return (len(rows) - human) / len(rows)
+
+
+def human_needed_counts(runs) -> dict:
+    """Pure: how many runs that needed a person ended with each stop cause.
+
+    Only runs where `run_needs_person` is True are counted. The key is
+    the stripped `stop_cause` word. Runs with no readable cause are
+    passed over, so the listed causes always explain the count.
+    """
+    counts: dict = {}
+    for row in runs or ():
+        if not run_needs_person(row):
+            continue
+        cause = row.get("stop_cause") if isinstance(row, dict) else None
+        text = cause.strip() if isinstance(cause, str) else ""
+        if not text:
+            continue
+        counts[text] = counts.get(text, 0) + 1
+    return counts
+
+
+def read_run_records(file) -> list:
+    """The recorded run rows of one JSONL file, oldest first.
+
+    Each line that reads as a dict is kept. A line that is not JSON,
+    or a file that cannot be read, is passed over, so recorded
+    evidence is never guessed.
+    """
+    out = []
+    try:
+        text = Path(file).read_text(encoding="utf-8")
+    except OSError:
+        return []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            out.append(row)
+    return out
+
+
+def report_runs(file) -> list:
+    """Lines about the recorded runs: total, flawless share, human count and causes.
+
+    The flawless share is runs without human help divided by all
+    recorded runs. Runs that needed a person are counted separately,
+    with each stop cause and its count, most common first.
+    """
+    rows = read_run_records(file)
+    total = len(rows)
+    human = sum(1 for r in rows if run_needs_person(r))
+    good = total - human
+    share = flawless_share(rows)
+    lines = [f"Shadow runs: {total} recorded run(s), {good} flawless, flawless share {share:.3f}.",
+             f"Runs that needed a person: {human}."]
+    counts = human_needed_counts(rows)
+    for cause in sorted(counts, key=lambda c: (-counts[c], c)):
+        lines.append(f"  {cause}: {counts[cause]}")
+    return lines
+
+
 def names_after(argv) -> list:
     """The two to six names after `--panel`, up to the next option or the end. Anything else is a ValueError."""
     names = []

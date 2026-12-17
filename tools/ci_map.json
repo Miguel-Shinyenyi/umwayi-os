@@ -452,6 +452,7 @@
   "tests/test_scope.py": ["adapters"],
   "tests/test_seatbelt.py": [],
   "tests/test_seatbelt_git.py": [],
+  "tests/test_shadow_flawless.py": [],
   "tests/test_shadow_report.py": ["umwayi.json"],
   "tests/test_shadow_run_report.py": [],
   "tests/test_site_assets.py": ["adapters", "site", "ui", "ui/dist"],
