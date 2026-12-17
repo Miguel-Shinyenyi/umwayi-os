@@ -1,5 +1,5 @@
 date: 2026-12-17
-pr: none
+pr: 488
 what: Muse try 8, part 6 of users and user accounts: stories, videos and the bible
 tests: tests/test_muse_try_08_story.py
 

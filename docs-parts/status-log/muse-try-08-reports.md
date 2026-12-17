@@ -1,5 +1,5 @@
 date: 2026-12-17
-pr: none
+pr: 488
 what: Muse try 8, part 8 of users and user accounts: issue reports and the admin handoff
 tests: tests/test_muse_try_08_reports.py
 
