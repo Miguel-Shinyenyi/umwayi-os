@@ -237,6 +237,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_muse_try_06.py` | `autonomy.example.yaml`, `docs`, `umwayi.json` |
 | `tests/test_muse_try_07.py` | `*` |
 | `tests/test_muse_try_07_agentmodel.py` | `adapters` |
+| `tests/test_muse_try_07_agentopts.py` | `adapters` |
 | `tests/test_muse_try_07_decouple.py` | `umwayi.json` |
 | `tests/test_muse_try_07_g299.py` | `umwayi.json` |
 | `tests/test_muse_try_07_g301.py` | `umwayi.json` |
