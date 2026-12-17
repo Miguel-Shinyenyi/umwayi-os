@@ -438,6 +438,7 @@
   "tests/test_seatbelt.py": [],
   "tests/test_seatbelt_git.py": [],
   "tests/test_shadow_report.py": ["umwayi.json"],
+  "tests/test_shadow_run_report.py": [],
   "tests/test_site_assets.py": ["adapters", "site", "ui", "ui/dist"],
   "tests/test_site_package.py": ["site", "ui"],
   "tests/test_skipped_required_check.py": ["docs"],
