@@ -38,6 +38,14 @@ NO_ANSWER = "no answer"
 UNKNOWN = "unknown"
 MAX_EXTRA_AREAS = 6
 
+JUDGE_FUTURE_LINES = (
+    "The aim describes a change that is not made yet. Judge the aim against what the slice shows today, not whether the change already exists.",
+    "A file, test or helper that the aim or the node's new files list names is created by the goal and need not be in the slice.",
+    "The files the goal creates block below lists those paths when the goal creates files.",
+    "Reject for a missing test only when the aim asks for no test, or names a test file that the slice shows already exists and contradicts.",
+    "Never give the codes tests_missing and wrong_behaviour for something the goal itself adds or fixes.",
+)
+
 _PATH_TOKEN = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+")
 
 
@@ -75,7 +83,7 @@ def _data_block(title, text, nonce):
             "-----END DATA %s-----" % nonce]
 
 
-def vote_prompt(node_id, title, aim, slice_text, nonce, excerpts=""):
+def vote_prompt(node_id, title, aim, slice_text, nonce, excerpts="", new_files=(), new=None):
     """The whole prompt of one judge for one node.
 
     Fixed sentences, the node aim and only the slice for the node own
@@ -83,17 +91,30 @@ def vote_prompt(node_id, title, aim, slice_text, nonce, excerpts=""):
     tag, the panel codes and the nonce. The slice names its rules marks
     in plain words; the prompt never carries the map itself.
     With excerpts the prompt also carries the file excerpts of the node
-    own areas as nonce-tagged data; without them the text is byte for
-    byte today's.
+    own areas as nonce-tagged data.
+    The aim is a change not made yet: JUDGE_FUTURE_LINES says so before
+    the data blocks, and the node new list is carried as the files the
+    goal creates block when present. Without new files the text
+    is the old text plus those fixed lines only.
     """
     exc = excerpts if isinstance(excerpts, str) else ""
+    raw = new if new is not None else new_files
+    if isinstance(raw, (list, tuple)):
+        creates = [p for p in raw if isinstance(p, str) and p]
+    elif isinstance(raw, str) and raw:
+        creates = [raw]
+    else:
+        creates = []
     lines = [
         "You are a judge of one goal node of this project. You only read: change nothing, run nothing.",
         "Use no tool. Judge from the text below.",
         "Accept only when the aim fits the slice and stays inside its claims. Otherwise reject and say why with codes.",
         "Codes you may use: %s. An accept has exactly the code ok." % ", ".join(panel.CODES),
     ]
+    lines += list(JUDGE_FUTURE_LINES)
     lines += _data_block("The aim of node %s" % node_id, "%s\n%s" % (title, aim), nonce)
+    if creates:
+        lines += _data_block("Files the goal creates", "\n".join(creates), nonce)
     lines += _data_block("The slice of the node own areas", slice_text, nonce)
     if exc:
         lines += _data_block("The file excerpts of the node own areas", exc, nonce)
@@ -381,6 +402,11 @@ def vote_node(tree, node_id, code_map, judges, judge, record, *, seen, excerpts=
     title = node.get("title") if isinstance(node.get("title"), str) else ""
     aim = node.get("aim") if isinstance(node.get("aim"), str) else ""
     try:
+        _raw_new = node.get("new")
+    except Exception:
+        _raw_new = None
+    _creates = [p for p in _raw_new if isinstance(p, str) and p] if isinstance(_raw_new, list) else []
+    try:
         _extras = _extra_areas(node, code_map, wants)
     except Exception:
         _extras = []
@@ -398,7 +424,7 @@ def vote_node(tree, node_id, code_map, judges, judge, record, *, seen, excerpts=
             slice_text = ""
         if not isinstance(slice_text, str):
             slice_text = ""
-        prompt = vote_prompt(node_id, title, aim, slice_text, nonce, excerpts=exc)
+        prompt = vote_prompt(node_id, title, aim, slice_text, nonce, excerpts=exc, new_files=_creates)
         try:
             answer = judge(name, prompt)
         except Exception:
