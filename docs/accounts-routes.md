@@ -1,8 +1,14 @@
-# Accounts: the route contract (parts 9, 10 and 11 are built from this file in parallel)
+# Accounts: the route contract
+
+## Purpose
+
+This page is the route contract of the accounts module. Parts 9, 10 and 11 were built from it in parallel, and it stays as the spec the admin functions, the routes and the pages are tested against.
+
+## Current state
 
 Three builds read only this file and the parts 1 to 8 modules. If a build needs something this file does not say, it stops and reports. Do not guess.
 
-## Part 9: `umwayi/accountadmin.py` (pure)
+### Part 9: `umwayi/accountadmin.py` (pure)
 
 Every function takes `store, session_user, admin_emails, now` first. `admin_emails` is the list of lowercase emails the caller read from the owner's file. A non admin is refused with the part 1 fixed line. Every call appends one audit entry per user whose data was read (the part 1 audit set is closed: reuse the words `list_users`, `get_projects`, `reports` that exist). Nothing else is written.
 
@@ -11,7 +17,7 @@ Every function takes `store, session_user, admin_emails, now` first. `admin_emai
 - `all_reports(store, session_user, admin_emails, now, state=None) -> list`: the part 8 `admin_reports` result.
 - `hand_off(store, session_user, admin_emails, report_ref, queue_add)`: the part 8 function, re-exported.
 
-## Part 10: `umwayi/accountroutes.py` (pure) and `deploy/modal_web.py` (the only file that imports modal)
+### Part 10: `umwayi/accountroutes.py` (pure) and `deploy/modal_web.py` (the only file that imports modal)
 
 `accountroutes.dispatch(ctx, method, path, headers, body_bytes, now) -> (status:int, headers:dict, body_bytes)`. `ctx` is an object the wiring builds with: `store`, `admin_emails`, `session_key` (bytes), `client_id`, `google_keys` (callable returning the key list), `panel_reply` (the injected function of part 4), `prove` (the injected proof function of part 7), `queue_add` (part 8), `static` (a mapping path to bytes for the pages). The body and every answer are JSON (`application/json`) except static files. Errors: JSON `{"error": "<the module's fixed line>"}` with 400 (bad input), 401 (no or bad session), 403 (not admin or not yours), 404 (no such route), 405, 413 (body over 64 KiB), 429 (rate). A session is the cookie `session=<token>` (HttpOnly, SameSite=Strict, Secure) made by `accountauth.make_session`; every route except `POST /api/signin` and the static files needs it.
 
@@ -51,6 +57,15 @@ Every function takes `store, session_user, admin_emails, now` first. `admin_emai
 
 Rules for the routes: no account logic of their own; every path parameter is checked against `[0-9a-f]{16}` (pid), `G-[0-9]{4}` (goal), `T-[0-9]{2}` (task), digits (n); a route never reads the cookie from anywhere but the header; no route prints a token; the app holds no secret (the client id and the session key come from the environment in `deploy/modal_web.py` only). `modal` is imported only in `deploy/modal_web.py`; a guard test fails if any other file imports it or holds a secret shaped value.
 
-## Part 11: the pages (`accounts-ui/*.html`, `accounts-ui/*.js`, plain files, no build step, no outside library, no network except `fetch` of the routes above)
+### Part 11: the pages (`accounts-ui/*.html`, `accounts-ui/*.js`, plain files, no build step, no outside library, no network except `fetch` of the routes above)
 
 Pages: `index.html` (sign in with Google through the Google sign-in script URL as a constant, then redirect), `projects.html` (list and start a project), `project.html?pid=` (tabs: goal and chat, board, map, stories, bible), `tools.html` (link and verify tools), `report.html` (report an issue), `admin.html` (the three admin lists, hand off). All logic is in `accounts-ui/app.js` as pure functions `render*(data) -> html string` plus one `api(method, path, body)` that is the only caller of `fetch` and is injected in tests. A page never shows another user's data (it only shows what the routes return), escapes every value it puts in HTML, and holds no secret or token (the Google client id is read from a `<meta name="client-id">` that the server fills from its environment; the repository file holds the word `CLIENT_ID_HERE`). Tests: Node's own `node --test` with a fake `api`, and Python tests that read the files: every `api(` path used in the pages exists in the table above; no `innerHTML` assignment with an unescaped value; no secret shape; no `http://` URL; every page file named above exists.
+
+
+## Decisions log
+
+The route table, the error codes and the page rules above are the decisions. Each is pinned by a test in tests/test_muse_try_08_admin.py, tests/test_muse_try_08_routes.py or tests/test_muse_try_08_pages.py.
+
+## Open questions
+
+The panel reply route answers with a fixed stub line until it is wired to the goal talk code. That wiring is the owner's to order.
