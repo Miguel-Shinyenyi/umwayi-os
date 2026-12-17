@@ -150,6 +150,10 @@ REFUSED_MAX_TURNS_KEY = "refused_max_turns"
 # one pull request for the whole goal. Optional: a goal approved before this key keeps going as "task".
 PR_MODE_KEY = "pr_mode"
 PR_MODES = ("task", "goal")
+# Muse try 7, budget: the allowances granted on this goal, oldest first. Optional: only a goal with a grant has it.
+# Each entry holds the task, the UU added, the goal budget left at the grant, and the day. The logbook words are a
+# closed list, so the grant lives here and in the printed lines, not in the logbook.
+ALLOWANCES_KEY = "allowances"
 
 
 def _check_refused_ask(c):
@@ -236,9 +240,25 @@ def refused_context_words(c):
     return f"task {c['task']}, entry {c['entry']}, {c['why']}"
 
 
+def _check_allowances(v):
+    if not isinstance(v, list):
+        raise GoalError("the goal file has the wrong shape")
+    for e in v:
+        if not isinstance(e, dict) or set(e) != {"task", "uu", "left", "day"}:
+            raise GoalError("the goal file has the wrong shape")
+        if not (isinstance(e["task"], str) and _TASK_ID.fullmatch(e["task"])):
+            raise GoalError("the goal file has the wrong shape")
+        if not (isinstance(e["uu"], int) and not isinstance(e["uu"], bool) and e["uu"] >= 1):
+            raise GoalError("the goal file has the wrong shape")
+        if not (isinstance(e["left"], int) and not isinstance(e["left"], bool) and e["left"] >= 0):
+            raise GoalError("the goal file has the wrong shape")
+        _check_allowance_day(e["day"])
+    return v
+
+
 def _check_goal(obj, goal):
     keys = set(obj) - {PLAN_SPENT_KEY, REFUSED_CONTEXT_KEY, REFUSED_SIZE_KEY, REFUSED_PROTECTED_KEY, REFUSED_ASK_KEY,
-                       REFUSED_EXIT_KEY, REFUSED_REQUESTS_KEY, REFUSED_MAX_TURNS_KEY, PR_MODE_KEY}
+                       REFUSED_EXIT_KEY, REFUSED_REQUESTS_KEY, REFUSED_MAX_TURNS_KEY, PR_MODE_KEY, ALLOWANCES_KEY}
     if keys != set(GOAL_KEYS) or obj["goal"] != goal or obj["version"] != 1:
         raise GoalError("the goal file has the wrong shape")
     if PR_MODE_KEY in obj and obj[PR_MODE_KEY] not in PR_MODES:
@@ -261,6 +281,8 @@ def _check_goal(obj, goal):
         v = obj[PLAN_SPENT_KEY]
         if not (isinstance(v, int) and not isinstance(v, bool) and v >= 0):
             raise GoalError("the goal file has the wrong shape")
+    if ALLOWANCES_KEY in obj:
+        _check_allowances(obj[ALLOWANCES_KEY])
     return obj
 
 

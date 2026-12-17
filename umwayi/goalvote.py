@@ -332,6 +332,13 @@ def _extra_areas(node, code_map, wants):
                         continue
                 except Exception:
                     continue
+                try:
+                    _under = [p for p, a in path_to_area.items() if a == folder]
+                    if _under and all(isinstance(files.get(p), dict) and files.get(p).get("rules") == "no"
+                                      for p in _under):
+                        continue
+                except Exception:
+                    continue
                 extras.add(folder)
     if not extras:
         return []

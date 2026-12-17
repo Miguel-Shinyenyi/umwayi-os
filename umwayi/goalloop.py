@@ -2178,6 +2178,10 @@ def _tree_sync(ctx, st):
     except Exception:  # noqa: BLE001 a tree, a record or a queue row that cannot be read or written
         st.note(ctx, "Loop: tree sync waits: the tree could not be synced.")
         return
+    if isinstance(found, dict) and found.get("locked"):
+        from umwayi import fsutil as _fsutil
+        st.note(ctx, _fsutil.LOCK_BUSY_TEXT)
+        return
     applied = [a for a in found.get("applied", ()) if isinstance(a, dict)]
     done = sum(1 for a in applied if a.get("word") == "done")
     back = sum(1 for a in applied if a.get("word") == "back")
@@ -2226,6 +2230,10 @@ def _tree_draw(ctx, st, tree):
         found = treedraw.run(ctx.root, limit=min(missing, 3))
     except Exception:  # noqa: BLE001 a queue or tree that cannot be written queues nothing
         st.note(ctx, "Loop: tree draw waits: its rows could not be queued.")
+        return
+    if isinstance(found, dict) and found.get("locked"):
+        from umwayi import fsutil as _fsutil
+        st.note(ctx, _fsutil.LOCK_BUSY_TEXT)
         return
     added = found.get("added", ())
     st.note(ctx, f"Loop: tree draw: {len(added)} row(s) queued.")

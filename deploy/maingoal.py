@@ -392,9 +392,13 @@ def grow(root, guide, judges, when: str, max_asks=32, run=None, out=print, prove
     def _run(agent, prompt):
         return helper(base, agent, prompt)
 
-    with fsutil.file_lock(goaltree.lock_path(Path(root))):
-        found = treegrow.run_pass(Path(root), guide, list(judges), max_asks=max_asks, run=_run, now=when,
-                                  proven_all=proven_all)
+    try:
+        with fsutil.file_lock(goaltree.lock_path(Path(root))):
+            found = treegrow.run_pass(Path(root), guide, list(judges), max_asks=max_asks, run=_run, now=when,
+                                      proven_all=proven_all)
+    except fsutil.TreeLocked:
+        out(fsutil.LOCK_BUSY_TEXT)
+        return {"line": fsutil.LOCK_BUSY_TEXT, "stopped": "locked"}
     for line in str(found.get("line", "")).splitlines() or [""]:
         out(line)
     return found
@@ -620,6 +624,10 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, proj
         return {"ran": True, "word": "refused", "line": line, "found": None, "source": source}
     summary = " ".join(str(found.get("line") or "").split())
     stopped = found.get("stopped") or ""
+    if stopped == "locked":
+        from umwayi import fsutil as _fsutil
+        out(_fsutil.LOCK_BUSY_TEXT)
+        return {"ran": True, "word": stopped, "line": _fsutil.LOCK_BUSY_TEXT, "found": found, "source": source}
     if stopped in ("", "same"):
         line = (f"Main goal: a grow pass ran (guide {guide}, judges {judges[0]},{judges[1]}) from {source}: "
                 f"{summary or 'the tree grew.'}")
@@ -691,21 +699,65 @@ def _project_file_guides(root, path=None) -> tuple:
 
 def _agents_fallback(root) -> tuple:
     """(guides, panel) from the root's own agents.yaml, read with the agents module, names only: the panel is
-    every agent name in file order, the guides hold the first agent whose platform is claude-code, else the
-    first agent. ((), ()) when the file cannot be read. Never raises."""
+    at most six agents in file order with at least two platforms (the first agent of each platform in file
+    order, then fill in file order to six), of the panel helpers only, so the panel rules accept it. The
+    guides hold the first claude-code agent of the panel, else the first agent of the panel. ((), ()) when
+    the file cannot be read or no such panel can be seated. Never raises."""
     try:
         from umwayi import agents
+        from umwayi import panel as _panel
         found = agents.load(Path(root))
     except Exception:  # noqa: BLE001 closed: no readable agents file means no fallback
         return (), ()
     try:
-        names = [a.name for a in found if isinstance(getattr(a, "name", None), str) and a.name]
-        if not names:
-            return (), ()
+        ordered = []
+        seen = set()
         for a in found:
-            if getattr(a, "platform", None) == "claude-code" and a.name in names:
-                return (a.name,), tuple(names)
-        return (names[0],), tuple(names)
+            name = getattr(a, "name", None)
+            plat = getattr(a, "platform", None)
+            if not isinstance(name, str) or not name or name in seen:
+                continue
+            if plat not in _panel.PANEL_PLATFORMS:
+                continue
+            try:
+                if _panel._NAME.fullmatch(name) is None:
+                    continue
+            except Exception:  # noqa: BLE001 closed: a name that cannot be checked is not seated
+                continue
+            ordered.append(a)
+            seen.add(name)
+        if not ordered:
+            return (), ()
+        plats_in_order = []
+        for a in ordered:
+            if a.platform not in plats_in_order:
+                plats_in_order.append(a.platform)
+        by_first = {}
+        for a in ordered:
+            if a.platform not in by_first:
+                by_first[a.platform] = a
+        picked = []
+        picked_names = set()
+        for plat in plats_in_order:
+            a = by_first[plat]
+            picked.append(a)
+            picked_names.add(a.name)
+        for a in ordered:
+            if len(picked) >= _panel.MAX_PANEL:
+                break
+            if a.name in picked_names:
+                continue
+            picked.append(a)
+            picked_names.add(a.name)
+        if len({a.platform for a in picked}) < 2:
+            return (), ()
+        if not (_panel.MIN_PANEL <= len(picked) <= _panel.MAX_PANEL):
+            return (), ()
+        names = tuple(a.name for a in picked)
+        for a in picked:
+            if a.platform == "claude-code":
+                return (a.name,), names
+        return (picked[0].name,), names
     except Exception:  # noqa: BLE001 closed: an odd record means no fallback
         return (), ()
 
@@ -788,6 +840,25 @@ def _resolve_auto(root, guides, panel, projects) -> tuple:
                 _fell_guides, fell_panel = _agents_fallback(base)
                 if fell_panel:
                     panel_list, panel_level = list(fell_panel), 3
+        try:
+            from umwayi import agents as _agents
+            from umwayi import units as _units
+            import datetime as _dt
+            _today = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d")
+            try:
+                _public = _units.load(base, _today).public is True
+            except Exception:  # noqa: BLE001 closed: any doubt reads as not public
+                _public = False
+            if not _public and guide_list:
+                try:
+                    _found = _agents.load(base)
+                    _by_name = {a.name: a.platform for a in _found}
+                except Exception:  # noqa: BLE001 closed: an unreadable agents file seats by name alone
+                    _by_name = {}
+                guide_list = [g for g in guide_list
+                              if not (isinstance(g, str) and _by_name.get(g) == "muse")]
+        except Exception:  # noqa: BLE001 closed: a seating check that cannot run seats nothing new
+            pass
         if not guide_list or not panel_list:
             return guide_list, panel_list, ""
         return guide_list, panel_list, ("flags", "env", "projects", "agents")[max(guide_level, panel_level)]
@@ -905,6 +976,30 @@ def keep(root, every=GROW_EVERY_S, rounds=None, out=print, sleep=None, due=None)
                 return 0
             made += 1
             try:
+                from umwayi import goalgrow as _gg
+                import datetime as _dt
+                _today = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d")
+                try:
+                    _st = _gg._load_state(base)
+                except Exception:  # noqa: BLE001 closed: an unreadable state reads as fresh
+                    _st = {}
+                if isinstance(_st, dict) and _st.get("day") == _today:
+                    _calls, _asks = _st.get("calls_today", 0), _st.get("asked_today", 0)
+                else:
+                    _calls, _asks = 0, 0
+                try:
+                    _calls = int(_calls)
+                except Exception:  # noqa: BLE001 closed: a bad count reads as zero
+                    _calls = 0
+                try:
+                    _asks = int(_asks)
+                except Exception:  # noqa: BLE001 closed: a bad count reads as zero
+                    _asks = 0
+                out(f"Main goal: grow runner round {made}: calls used {_calls} of "
+                    f"{_gg.MAX_CALLS_PER_DAY}, asks used {_asks} of {_gg.DEFAULT_MAX_PER_DAY}.")
+            except Exception:  # noqa: BLE001 the round line never stops the runner
+                pass
+            try:
                 run_due()
                 fails = 0
             except Exception as error:  # noqa: BLE001 a failing round never ends the runner
@@ -912,7 +1007,7 @@ def keep(root, every=GROW_EVERY_S, rounds=None, out=print, sleep=None, due=None)
                 detail = " ".join(str(error).split())[:200] or type(error).__name__
                 out(f"Main goal: a grow round failed ({detail}). The runner goes on.")
                 if fails >= MAX_ROUND_FAILS:
-                    out(GROW_FAILS_LINE)
+                    out(f"{GROW_FAILS_LINE} Last error: {detail}")
                     return 0
             if rounds is not None and made >= rounds:
                 out(f"Main goal: the grow runner ends after {made} round(s).")
