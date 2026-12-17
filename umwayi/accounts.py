@@ -13,6 +13,7 @@ Layout under the root given to FileStore.open::
     <root>/accounts/<id>/user.json      one JSON file per user
     <root>/accounts/<id>/projects.json  the user's project list
     <root>/accounts/<id>/tools.json     the user's linked tools (part 7)
+    <root>/accounts/<id>/reports.json   the user's issue reports (part 8)
     <root>/accounts/audit.jsonl         one JSON object per line
 
 All writes use fsutil.atomic_write (or a locked append for the audit log) and
@@ -68,7 +69,7 @@ REFUSED = "The account request was refused."
 TOO_MANY_PROJECTS = "A user has up to 10 projects for now."
 
 _ID_RE = re.compile(r"[0-9a-f]{16}")
-_AUDIT_WHAT = ("get_user", "list_users", "get_projects", "get_project")
+_AUDIT_WHAT = ("get_user", "list_users", "get_projects", "get_project", "reports")
 _NAME_LIMIT = 80
 
 
@@ -210,6 +211,15 @@ class Store(abc.ABC):
         """
         raise NotImplementedError("this store serves no project files")
 
+    def reports_path(self, uid):
+        """The file for one user's issue reports (part 8).
+
+        Only FileStore serves files. Other backends override this when they
+        serve reports. The default raises, so a backend without reports
+        fails loudly instead of silently writing nowhere.
+        """
+        raise NotImplementedError("this store serves no report files")
+
     def tools_path(self, uid):
         """The file for one user's linked tools (part 7).
 
@@ -272,6 +282,16 @@ class FileStore(Store):
         """
         _check_id(uid)
         return self._accounts / uid / "tools.json"
+
+    def reports_path(self, uid):
+        """The file `<root>/accounts/<uid>/reports.json` (part 8).
+
+        The id passes the same check as user ids, so a path trick never
+        reaches the path. The file is returned, not created: readers must
+        not create, and writers make parents themselves.
+        """
+        _check_id(uid)
+        return self._accounts / uid / "reports.json"
 
     def _read_json(self, path: Path):
         try:

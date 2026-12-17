@@ -32,7 +32,7 @@ Nothing of that is ever in the repository, a record, or a test.
 
 ## Current state
 
-The module has eleven parts. Parts 1 to 7 are built. Parts 8 to 11 are specified here and not built.
+The module has eleven parts. Parts 1 to 8 are built. Parts 9 to 11 are specified here and not built.
 The order is 1, then 2, then 3, then 4, then 5 and 6, then 7, then 8 and 9, then 10, then 11.
 
 ### Part 1: accounts core (built)
@@ -203,13 +203,19 @@ Checks for part 7:
 Pure code: the record, the state changes, the proof call runner with a fake endpoint.
 Owner steps: token storage on the host, one secret per user and tool (see the open questions).
 
-### Part 8: issue reports and the admin handoff to the self build queue (specified, not built)
+### Part 8: issue reports and the admin handoff to the self build queue (built)
 
 Part 8 turns a user's error or gap into a report record.
 The record holds a kind, a short redacted text, and the user's id for the admin only.
 The admin side turns reports into queue rows for the self build.
 It uses the queue's own add command as the only writer.
 Order: after part 7, with part 9, because reports need users and tools to exist first.
+Built in `umwayi/accountreports.py`, tested in `tests/test_muse_try_08_reports.py`.
+A report stores n, kind, redacted text (at most 500 chars), an owned pid or
+None, state, the queue id or None, and when. The user reads their own
+reports without any id field. The admin list returns each report with the
+user id and is audited. `hand_off` calls the injected `queue_add` once with
+`User report (<kind>): <text cut to fit>` and stores the returned id.
 
 Checks for part 8:
 
@@ -324,6 +330,14 @@ Owner steps: none beyond part 10.
 - The tools audit reuses what `get_user` (part 7). The part 1 audit set stays closed, like the chat reusing `get_project`. Only an admin list of another user's tools is audited; writes stay owner only, so even an admin cannot unlink or verify another user's record.
 - The WHOAMI table is pure data (part 7). Each known tool names its whoami URL, the response field that names the account, and the Bearer header style. `other` maps to none, so its proof is always refused. The vercel and neon fields are the most defensible guess, not a checked fact.
 - Caps for part 7: 16 records per user, 3 per tool, label 80 chars, `other` name 40 chars, answered account 80 chars, `secret_ref` `[a-z0-9._-]{1,64}`. A duplicate (tool, label) is refused. Five tools times 3 caps the reachable total at 15; the 16 cap guards future tools.
+- One reports file per user behind a new store method (part 8). `FileStore.reports_path` validates the id like `project_dir` and returns `<root>/accounts/<uid>/reports.json`. Writes are atomic under the store lock with gapless n rechecked on every read, so a planted line fails closed. A stored report holds no user id and no email; the folder already says whose it is.
+- The redaction reuses the part 4 patterns, never copies them (part 8). `redact` runs the compiled part 4 shapes through substitution instead of refusal, then emails, 24 plus runs, `/Users/` and `/home/` paths, and controls. Whitespace collapses and the text cuts at 500 chars. A text that redacts to nothing is refused with its own fixed line before anything is stored.
+- The rate stamps live beside the user, not the report (part 8). Ten reports per rolling hour pass, counted in `<root>/accounts/<uid>/report-rate.json` by the passed `now`, like the part 4 chat rate file. A corrupt file fails closed because the limit cannot be checked.
+- The admin audit gains one word (part 8). The part 1 audit set stays closed, so `reports` joins it the way `get_project` did in part 3: the smallest accounts.py change beside the new store method. An admin list or handoff appends one entry per user with a listed report, and the named user sees it through `audit_for`.
+- The admin list adds the id in memory only (part 8). `my_reports` returns the stored records unchanged with no id field, while `admin_reports` returns each record with the user id attached. No email ever enters a record or a path.
+- The queue title comes from the redacted text only (part 8). `hand_off` builds `User report (<kind>): <text cut to fit>`, at most 200 chars with pipes flattened to spaces, calls the injected `queue_add` once, and stores the returned id while flipping the state to `queued`. Only a `new` report passes, so a queued report is never queued twice. A raise or a bad id shape leaves the report `new` with its own fixed line.
+- The guard names writers, not readers (part 8). The board and the story read queue rows through `taskqueue.list_rows`, so the guard test strips docstrings and fails only on `queue.md`, `taskqueue.add`, and `queue add` in code plus on any queue file written during a handoff.
+- Caps for part 8: report text 500 chars, 200 reports per user, reports file 256 KiB, 10 reports per rolling hour, rate file 64 KiB, title 200 chars. A closed state validates but nothing in this part sets it; part 9 or 10 will own that step.
 
 ## Open questions
 

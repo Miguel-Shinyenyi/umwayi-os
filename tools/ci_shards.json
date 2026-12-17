@@ -1420,6 +1420,10 @@
    "seconds": 19.5,
    "shard": 6
   },
+  "tests/test_muse_try_08_reports.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/test_muse_try_08_story.py": {
    "seconds": 19.5,
    "shard": 5
