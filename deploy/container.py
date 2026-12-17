@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import subprocess
 import threading
 import time
 
-from deploy import driver, snapshot
+from deploy import driver, logins as login_store, snapshot
 from umwayi import muse as muse_route
 
 TOOL = driver.TOOL
@@ -237,7 +238,11 @@ def mirror_flag(project, store) -> None:
 
 
 def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, environ=None, commit=lambda: None,
-              reload=None, now=time.time, out=print, which=None, pin="", version_of=_version_of) -> dict:
+              reload=None, now=time.time, out=print, which=None, pin="", version_of=_version_of, logins=None,
+              save_logins=None, logins_commit=lambda: None, owner_of=None, chown=os.chown) -> dict:
+    """One slice. `logins` is the folder where the private Volume of sign ins is mounted (None: no sign in files, only
+    the token variable). Only the folder of the project's owner is read (`project.owner`, a user id); with no owner, or
+    no folder for it, no sign in file is copied and a CLI that needs one is not signed in. There is no fallback. `save_logins(payload)` keeps refreshed sign in files (default: write them into `logins`)."""
     environ = os.environ if environ is None else environ
     result = {"project": project.id, "label": LABEL, "exit": None, "restored": None, "saved": None, "why": None}
     if not project.enabled:
@@ -247,7 +252,17 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         out(line)
     if report["installed"] and report["signed"] < 3:
         out(panel_short_line(project.id, report["signed"]))
-    problem = HELPER_MISSING if not report["installed"] else (None if report["signed"] >= 1 else NO_SIGN_IN)
+    # the owner's own folder, or none: a project never reads another user's folder, and has no fallback to the admin's
+    login_base = login_store.owner_base(logins, getattr(project, "owner", None)) if logins else None
+    on_volume = login_store.present(login_base) if logins else {}
+    if logins:
+        out(login_store.line(project.id, {"present": [c for c, v in on_volume.items() if v],
+                                          "absent": [c for c, v in on_volume.items() if not v]}))
+        if login_base is None:
+            out(f"project {project.id}: no owner is set for this project, so no sign in file is copied from anyone.")
+    # a sign in file is only in the home after the restore, so the check is repeated then (below)
+    problem = (HELPER_MISSING if not report["installed"]
+               else (None if report["signed"] >= 1 or any(on_volume.values()) else NO_SIGN_IN))
     if problem:  # said plainly, before anything is restored or started
         out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[problem]}. Nothing was started.")
         return dict(result, exit=3, why=problem)
@@ -262,11 +277,21 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         return dict(result, exit=0, why="lease_held")
     commit()
     done = threading.Event()
+    previous = _on_term()
     try:
         if not os.path.isdir(os.path.join(project.home, "root")):
             result["restored"] = snapshot.restore(store, project.home)
         if not ensure_user(project, run, exists):
             return dict(result, exit=2, why="user_not_made")
+        if logins:
+            installed = login_store.install(login_base, project.home, (owner_of or _owner_of)(project), chown)
+            out(login_store.line(project.id, installed))
+            again = signin_report(project, environ, which, run)
+            for text in again["lines"]:
+                out(text)
+            if again["signed"] < 1:
+                out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[NO_SIGN_IN]}. Nothing was started.")
+                return dict(result, exit=3, why=NO_SIGN_IN)
         mirror_flag(project, store)
         env = child_environ(project, environ)
         env[VERSIONS_ENV], env[PIN_ENV] = result["helpers"], pin or "none"  # the driver writes them into the logbook
@@ -298,6 +323,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         except subprocess.TimeoutExpired:
             result["exit"], result["why"] = 2, "driver_timeout"
         done.set()
+        if logins:  # the sign ins leave the home before the snapshot is written
+            _end_logins(project, login_base, save_logins, logins_commit, out)
         result["saved"] = snapshot.save(project.home, store)
         if result["saved"] is None:
             result["why"] = result["why"] or "snapshot_not_saved"
@@ -305,10 +332,56 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         return result
     finally:
         done.set()
+        if logins:  # whatever way the slice ended (an error, a kill signal), no copy stays in the home
+            _end_logins(project, login_base, save_logins, logins_commit, out)
+        _restore_term(previous)
         snapshot.release(store)
         commit()
         out(f"project {result['project']} ({LABEL}): exit {result['exit']}, snapshot restored {result['restored']}, "
             f"saved {result['saved']}")
+
+
+def _owner_of(project):
+    """(uid, gid) of the project's user, or None when it cannot be read."""
+    import pwd
+    try:
+        entry = pwd.getpwnam(project.user)
+        return entry.pw_uid, entry.pw_gid
+    except KeyError:
+        return None
+
+
+def _end_logins(project, base, save, commit, out) -> None:
+    """Keep what a CLI refreshed, then delete every sign in copy from the home. Safe to call twice: the second call finds
+    nothing to keep and nothing to delete. It never raises and never says what a file holds."""
+    try:
+        changed = login_store.collect(base, project.home) if base is not None else {}
+        if changed:
+            written, refused = (save or (lambda payload: login_store.write_back(base, payload)))(changed) or (0, 0)
+            commit()
+            out(f"project {project.id}: refreshed sign in files kept on the private Volume: {written}, refused: {refused}.")
+    except Exception:  # noqa: BLE001  a refresh that cannot be kept means the owner signs in again; the copies still go
+        out(f"project {project.id}: refreshed sign in files could not be kept on the private Volume.")
+    login_store.remove(project.home)
+
+
+def _on_term():
+    """Turn a SIGTERM into SystemExit so the `finally` of the slice runs and the sign in copies are deleted. Only the
+    main thread may set a handler; anywhere else nothing changes."""
+    def handler(signum, frame):
+        raise SystemExit(128 + signum)
+    try:
+        return signal.signal(signal.SIGTERM, handler)
+    except (ValueError, OSError):
+        return None
+
+
+def _restore_term(previous) -> None:
+    if previous is not None:
+        try:
+            signal.signal(signal.SIGTERM, previous)
+        except (ValueError, OSError):
+            pass
 
 
 SHELL_LEASE_S = 4 * 3600  # how long a session may hold the project: no slice starts meanwhile

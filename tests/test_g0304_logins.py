@@ -1,0 +1,640 @@
+"""G-0304 PR 4: the sign ins of the helper CLIs live on a private Volume and never in a project's snapshot.
+
+Everything runs on a temporary folder with planted fake files. No `modal`, no account and no real sign in exist here."""
+import ast
+import hashlib
+import io
+import os
+import re
+import signal
+import stat
+import tarfile
+import tempfile
+import types
+import unittest
+from pathlib import Path
+
+from deploy import container, imagecmds, logins, safety, snapshot
+from umwayi import blocklist
+
+REPO = Path(__file__).resolve().parent.parent
+MODAL = (REPO / "deploy" / "modal_projects.py").read_text(encoding="utf-8")
+WEB = (REPO / "deploy" / "modal_web.py").read_text(encoding="utf-8")
+DOC = (REPO / "docs" / "modal-deploy.md").read_text(encoding="utf-8")
+PLANT = b"planted-fake-login-" + b"q" * 16
+PLANT_TEXT = PLANT.decode()
+
+
+def put(base, rel, data=PLANT):
+    path = Path(base) / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+def names_in(tar_path):
+    with tarfile.open(tar_path) as t:
+        return [m.name for m in t.getmembers()]
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.mount, self.home, self.store = self.base / "logins", self.base / "home", self.base / "vol"
+        self.mount.mkdir()
+        self.home.mkdir()
+
+
+class SnapshotTests(Base):
+    def test_the_list_names_each_cli_and_holds_names_only(self):
+        self.assertEqual(sorted(snapshot.LOGIN_PATHS), ["claude", "codex", "gemini", "muse", "opencode"])
+        for path in snapshot.LOGIN_EXCLUDES:
+            self.assertTrue(logins.safe_rel(path), path)
+
+    def test_a_path_is_a_login_path_only_when_it_is_one_or_under_one(self):
+        for name in ("./.codex", ".codex/auth", "./.codex/a/b", ".config/muse", "./.config/muse/x", ".claude.json",
+                     "./.local/share/opencode/y"):
+            self.assertTrue(snapshot.is_login_path(name), name)
+        for name in (".codexx", ".config/musey", ".config", ".local/share", "root/.codex", "./root/work.txt",
+                     ".claude.json.bak"):
+            self.assertFalse(snapshot.is_login_path(name), name)
+
+    def test_a_snapshot_never_holds_a_planted_login_file_and_keeps_the_rest(self):
+        put(self.home, "root/work.txt", b"work\n")
+        for path in snapshot.LOGIN_EXCLUDES:
+            put(self.home, path if path.endswith(".json") else path + "/token.json")
+            if not path.endswith(".json"):
+                put(self.home, path + "/deep/er/file", PLANT)
+        put(self.home, ".claude.jsonx", b"not a login path, kept")
+        n = snapshot.save(self.home, self.store)
+        self.assertEqual(n, 1)
+        names = names_in(self.store / "snap-00000001.tar")
+        self.assertIn("./root/work.txt", names)
+        self.assertEqual([x for x in names if snapshot.is_login_path(x)], [])
+        raw = (self.store / "snap-00000001.tar").read_bytes()
+        self.assertNotIn(PLANT, raw)
+
+    def test_a_snapshot_written_earlier_that_holds_a_login_file_loses_it_on_restore(self):
+        self.store.mkdir()
+        tar = self.store / "snap-00000001.tar"
+        with tarfile.open(tar, "w") as t:
+            for name, data in ((".", None), ("./root", None), ("./root/work.txt", b"work\n"), ("./.codex", None),
+                               ("./.codex/auth.json", PLANT), ("./.claude.json", PLANT), ("./.config", None),
+                               ("./.config/muse", None), ("./.config/muse/a", PLANT), ("./.config/other", None)):
+                info = tarfile.TarInfo(name)
+                if data is None:
+                    info.type = tarfile.DIRTYPE
+                    info.mode = 0o755
+                    t.addfile(info)
+                else:
+                    info.size = len(data)
+                    info.mode = 0o600
+                    t.addfile(info, io.BytesIO(data))
+        (self.store / "snap-00000001.tar.sha256").write_text(hashlib.sha256(tar.read_bytes()).hexdigest() + "\n")
+        self.assertEqual(snapshot.restore(self.store, self.home), 1)
+        self.assertEqual((self.home / "root" / "work.txt").read_text(), "work\n")
+        for path in snapshot.LOGIN_EXCLUDES:
+            self.assertFalse((self.home / path).exists(), path)
+        self.assertTrue((self.home / ".config" / "other").is_dir())
+
+
+class InstallTests(Base):
+    def test_only_login_folders_are_copied_with_modes_700_and_600_and_the_project_user_owns_them(self):
+        put(self.mount, ".codex/auth.json")
+        put(self.mount, ".codex/sub/more.json")
+        put(self.mount, ".claude.json")
+        put(self.mount, "not-a-login/file", PLANT)
+        put(self.mount, "root/work.txt", PLANT)
+        owned = []
+        report = logins.install(self.mount, self.home, (4242, 4343), lambda path, uid, gid: owned.append((path, uid, gid)))
+        self.assertEqual(sorted(report["present"]), ["claude", "codex"])
+        self.assertEqual(sorted(report["absent"]), ["gemini", "muse", "opencode"])
+        self.assertEqual(report["refused"], [])
+        self.assertFalse((self.home / "not-a-login").exists())
+        self.assertFalse((self.home / "root").exists())
+        self.assertEqual((self.home / ".codex" / "auth.json").read_bytes(), PLANT)
+        for rel in (".codex/auth.json", ".codex/sub/more.json", ".claude.json"):
+            self.assertEqual(stat.S_IMODE(os.stat(self.home / rel).st_mode), 0o600, rel)
+        for rel in (".codex", ".codex/sub"):
+            self.assertEqual(stat.S_IMODE(os.stat(self.home / rel).st_mode), 0o700, rel)
+        self.assertTrue(owned and all(uid == 4242 and gid == 4343 for _p, uid, gid in owned))
+        self.assertIn(str(self.home / ".codex" / "auth.json"), [p for p, _u, _g in owned])
+
+    def test_a_login_folder_under_a_parent_makes_the_parents_mode_700_too(self):
+        put(self.mount, ".config/muse/auth")
+        logins.install(self.mount, self.home, None, lambda *a: None)
+        self.assertEqual(stat.S_IMODE(os.stat(self.home / ".config").st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(os.stat(self.home / ".config" / "muse").st_mode), 0o700)
+
+    def test_a_symlink_on_the_volume_is_refused_and_its_target_is_never_copied(self):
+        outside = put(self.base, "outside/secret", PLANT)
+        put(self.mount, ".codex/auth.json")
+        os.symlink(outside, self.mount / ".codex" / "link")
+        os.symlink(outside.parent, self.mount / ".gemini")
+        report = logins.install(self.mount, self.home, None, lambda *a: None)
+        self.assertEqual(sorted(report["refused"]), ["codex", "gemini"])
+        self.assertFalse((self.home / ".codex").exists(), "a refused folder is copied whole or not at all")
+        self.assertFalse((self.home / ".gemini").exists())
+        self.assertFalse(logins.present(self.mount)["gemini"], "a symlink does not count as present")
+
+    def test_an_oversize_file_and_too_many_files_are_refused(self):
+        put(self.mount, ".codex/big", b"x" * (logins.MAX_FILE + 1))
+        for i in range(logins.MAX_FILES + 1):
+            put(self.mount, f".gemini/f{i}", b"x")
+        put(self.mount, ".config/muse/ok", b"fine")
+        report = logins.install(self.mount, self.home, None, lambda *a: None)
+        self.assertEqual(sorted(report["refused"]), ["codex", "gemini"])
+        self.assertEqual(report["present"], ["muse"])
+        self.assertFalse((self.home / ".codex").exists())
+        self.assertFalse((self.home / ".gemini").exists())
+
+    def test_exactly_the_caps_are_allowed(self):
+        put(self.mount, ".codex/edge", b"x" * logins.MAX_FILE)
+        for i in range(logins.MAX_FILES):
+            put(self.mount, f".gemini/f{i}", b"x")
+        report = logins.install(self.mount, self.home, None, lambda *a: None)
+        self.assertEqual(sorted(report["present"]), ["codex", "gemini"])
+
+    def test_install_clears_a_login_copy_that_was_already_in_the_home(self):
+        put(self.home, ".codex/old", PLANT)
+        logins.install(self.mount, self.home, None, lambda *a: None)
+        self.assertFalse((self.home / ".codex").exists())
+
+    def test_the_report_line_names_clis_and_never_a_file_or_a_value(self):
+        put(self.mount, ".codex/auth.json")
+        text = logins.line("toy", logins.install(self.mount, self.home, None, lambda *a: None))
+        self.assertIn("codex present", text)
+        self.assertNotIn("auth.json", text)
+        self.assertNotIn(PLANT_TEXT, text)
+
+    def test_the_user_id_format_is_the_one_of_the_accounts_code(self):
+        from umwayi import accounts
+        self.assertEqual(logins.USER_ID.pattern, accounts._ID_RE.pattern)
+
+    def test_owner_base_takes_a_user_id_and_nothing_else(self):
+        uid = "0123456789abcdef"
+        self.assertEqual(logins.owner_base(self.mount, uid), str(self.mount / uid))
+        for bad in (None, "", "..", "../x", f"../{uid}", uid.upper(), uid[:-1], uid + "0", f"{uid}/x", "/etc", uid + "\n",
+                    "0123456789abcdeg", 5, ["x"]):
+            self.assertIsNone(logins.owner_base(self.mount, bad), repr(bad))
+        self.assertIsNone(logins.owner_base(None, uid))
+
+    def test_owner_base_refuses_a_user_folder_that_is_a_symlink_or_a_file(self):
+        uid, other = "0123456789abcdef", "fedcba9876543210"
+        os.symlink(self.base, self.mount / uid)
+        self.assertIsNone(logins.owner_base(self.mount, uid))
+        (self.mount / other).write_text("not a folder")
+        self.assertIsNone(logins.owner_base(self.mount, other))
+
+    def test_install_with_no_folder_copies_nothing_and_clears_the_home(self):
+        put(self.home, ".codex/old", PLANT)
+        report = logins.install(None, self.home, None, lambda *a: None)
+        self.assertEqual(report["present"], [])
+        self.assertEqual(sorted(report["absent"]), sorted(snapshot.LOGIN_PATHS))
+        self.assertFalse((self.home / ".codex").exists())
+        self.assertEqual(logins.present(None), {cli: False for cli in snapshot.LOGIN_PATHS})
+
+    def test_safe_rel(self):
+        for good in (".codex", ".codex/auth.json", ".config/muse/a/b"):
+            self.assertTrue(logins.safe_rel(good), good)
+        for bad in ("", "/etc/passwd", "../x", ".codex/../../x", ".codex//x", ".codex/./x", "a\x00b", "a\\b", None, 5):
+            self.assertFalse(logins.safe_rel(bad), repr(bad))
+
+    def test_remove_deletes_every_login_path_and_unlinks_a_symlink_without_following_it(self):
+        outside = put(self.base, "outside/keep", b"keep")
+        put(self.home, ".codex/a")
+        put(self.home, ".claude.json")
+        put(self.home, "root/work.txt", b"w")
+        os.symlink(outside.parent, self.home / ".gemini")
+        self.assertEqual(logins.remove(self.home), 3)
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()), ["root"])
+        self.assertEqual(outside.read_bytes(), b"keep", "the target of a symlink is never touched")
+
+
+class CollectAndWriteBackTests(Base):
+    def test_a_refreshed_file_is_collected_and_kept_with_a_rename(self):
+        put(self.mount, ".codex/auth.json", b"old")
+        put(self.home, ".codex/auth.json", b"new")
+        put(self.home, ".codex/brand-new", b"new file")
+        put(self.mount, ".codex/same", b"same")
+        put(self.home, ".codex/same", b"same")
+        changed = logins.collect(self.mount, self.home)
+        self.assertEqual(changed, {".codex/auth.json": b"new"}, "a new file and an unchanged file are not collected")
+        self.assertEqual(logins.write_back(self.mount, changed), (1, 0))
+        self.assertEqual((self.mount / ".codex" / "auth.json").read_bytes(), b"new")
+        self.assertEqual([p.name for p in (self.mount / ".codex").iterdir() if p.name.endswith(".tmp")], [])
+
+    def test_write_back_refuses_every_unsafe_or_unlisted_path(self):
+        put(self.mount, ".codex/auth.json", b"old")
+        put(self.mount, "elsewhere/file", b"old")
+        outside = put(self.base, "outside/file", b"old")
+        os.symlink(outside.parent, self.mount / ".gemini")
+        os.symlink(outside, self.mount / ".codex" / "link")
+        payload = {
+            "../outside/file": b"x",
+            ".codex/../../outside/file": b"x",
+            str(outside): b"x",
+            "/etc/passwd": b"x",
+            "elsewhere/file": b"x",  # not a login path
+            ".codex/not-there-yet": b"x",  # a new file: only a file that exists is refreshed
+            ".gemini/file": b"x",  # a symlink on the way
+            ".codex/link": b"x",  # the file itself is a symlink
+            ".codex/auth.json": "text, not bytes",
+        }
+        self.assertEqual(logins.write_back(self.mount, payload), (0, len(payload)))
+        self.assertEqual(outside.read_bytes(), b"old")
+        self.assertEqual((self.mount / "elsewhere" / "file").read_bytes(), b"old")
+        self.assertEqual((self.mount / ".codex" / "auth.json").read_bytes(), b"old")
+
+    def test_write_back_refuses_an_oversize_file_and_a_payload_that_is_not_a_dict(self):
+        put(self.mount, ".codex/auth.json", b"old")
+        self.assertEqual(logins.write_back(self.mount, {".codex/auth.json": b"x" * (logins.MAX_FILE + 1)}), (0, 1))
+        self.assertEqual(logins.write_back(self.mount, ["not", "a", "dict"]), (0, 0))
+        self.assertEqual((self.mount / ".codex" / "auth.json").read_bytes(), b"old")
+
+    def test_write_back_keeps_at_most_64_files_of_one_folder_per_call(self):
+        for i in range(logins.MAX_FILES + 3):
+            put(self.mount, f".codex/f{i}", b"old")
+        payload = {f".codex/f{i}": b"new" for i in range(logins.MAX_FILES + 3)}
+        self.assertEqual(logins.write_back(self.mount, payload), (logins.MAX_FILES, 3))
+
+
+class SliceTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.owner, self.other = "0123456789abcdef", "fedcba9876543210"
+        self.mine = self.mount / self.owner
+        self.p = types.SimpleNamespace(id="toy", user="umwayi-toy", home=str(self.home), enabled=True, owner=self.owner)
+        self.out, self.users, self.chowned, self.seen = [], set(), [], {}
+        self.driver_step = None
+        self.status_exit = 0
+        put(self.mine, ".codex/auth.json", b"old-token")
+        put(self.mine, ".config/muse/auth", b"old-muse")
+
+    def fake_run(self, argv, **kw):
+        if argv[0] == "useradd":
+            self.users.add(argv[-1])
+            os.makedirs(self.p.home, exist_ok=True)
+            return 0
+        if argv[-2:] in (["auth", "status"], ["login", "status"]) or argv[-1] == "usage":
+            return self.status_exit
+        if "deploy.driver" in argv:
+            self.seen["mid_run"] = sorted(
+                str(p.relative_to(self.home)) for path in snapshot.LOGIN_EXCLUDES for p in [self.home / path] if p.exists())
+            self.seen["modes"] = {rel: stat.S_IMODE(os.stat(self.home / rel).st_mode)
+                                  for rel in (".codex/auth.json", ".config/muse/auth") if (self.home / rel).exists()}
+            (self.home / "root").mkdir(exist_ok=True)
+            (self.home / "root" / "work.txt").write_text("work\n")
+            if self.driver_step:
+                self.driver_step()
+            return 0
+        return 0
+
+    def slice(self, environ=None, **kw):
+        return container.run_slice(
+            self.p, 300, self.store, run=self.fake_run, exists=lambda u: u in self.users, environ=environ or {},
+            out=self.out.append, which=lambda name: "/usr/bin/" + name, version_of=lambda path: "1.0.0",
+            now=lambda: 1000, logins=str(self.mount), owner_of=lambda project: (7, 8),
+            chown=lambda path, uid, gid: self.chowned.append((uid, gid)), **kw)
+
+    def logins_in_home(self):
+        return [path for path in snapshot.LOGIN_EXCLUDES if (self.home / path).exists()]
+
+    def test_the_sign_ins_are_in_the_home_while_the_slice_runs_and_gone_before_and_after_the_snapshot(self):
+        r = self.slice()
+        self.assertEqual((r["exit"], r["why"]), (0, None))
+        self.assertEqual(self.seen["mid_run"], [".codex", ".config/muse"])
+        self.assertEqual(self.seen["modes"], {".codex/auth.json": 0o600, ".config/muse/auth": 0o600})
+        self.assertIn((7, 8), self.chowned)
+        self.assertEqual(self.logins_in_home(), [], "no copy stays in the home")
+        self.assertEqual([x for x in names_in(self.store / "snap-00000001.tar") if snapshot.is_login_path(x)], [])
+        self.assertIn("./root/work.txt", names_in(self.store / "snap-00000001.tar"))
+
+    def test_a_token_that_a_cli_refreshed_is_kept_on_the_volume_and_no_value_is_printed(self):
+        def refresh():
+            (self.home / ".codex" / "auth.json").write_bytes(PLANT)
+        self.driver_step = refresh
+        kept = []
+        r = self.slice(save_logins=lambda payload: (kept.append(dict(payload)), (len(payload), 0))[1],
+                       logins_commit=lambda: kept.append("commit"))
+        self.assertEqual(r["exit"], 0)
+        self.assertEqual(kept, [{".codex/auth.json": PLANT}, "commit"])
+        self.assertEqual(self.logins_in_home(), [])
+        text = "\n".join(self.out)
+        self.assertNotIn(PLANT_TEXT, text)
+        self.assertNotIn("old-token", text)
+        self.assertNotIn("auth.json", text)
+        self.assertIn("codex present", text)
+        self.assertIn("gemini absent", text)
+
+    def test_without_a_saver_the_refresh_is_written_into_the_mount(self):
+        self.driver_step = lambda: (self.home / ".codex" / "auth.json").write_bytes(b"fresh")
+        self.slice()
+        self.assertEqual((self.mine / ".codex" / "auth.json").read_bytes(), b"fresh")
+
+    def test_a_slice_that_raises_still_leaves_no_login_file_in_the_home(self):
+        def boom():
+            raise RuntimeError("the driver blew up")
+        self.driver_step = boom
+        with self.assertRaises(RuntimeError):
+            self.slice()
+        self.assertEqual(self.logins_in_home(), [])
+
+    def test_an_exit_that_skips_the_normal_end_still_leaves_no_login_file(self):
+        def leave():
+            raise SystemExit(3)
+        self.driver_step = leave
+        with self.assertRaises(SystemExit):
+            self.slice()
+        self.assertEqual(self.logins_in_home(), [])
+
+    def test_a_kill_signal_leaves_no_login_file_and_the_old_handler_comes_back(self):
+        before = signal.getsignal(signal.SIGTERM)
+        self.driver_step = lambda: os.kill(os.getpid(), signal.SIGTERM)
+        with self.assertRaises(SystemExit):
+            self.slice()
+        self.assertEqual(self.logins_in_home(), [])
+        self.assertEqual(signal.getsignal(signal.SIGTERM), before)
+
+    def test_a_refresh_that_cannot_be_kept_is_said_without_a_value_and_the_copies_still_go(self):
+        def refresh():
+            (self.home / ".codex" / "auth.json").write_bytes(PLANT)
+
+        def failing(payload):
+            raise OSError("the Volume is read only")
+        self.driver_step = refresh
+        r = self.slice(save_logins=failing)
+        self.assertEqual(r["exit"], 0)
+        self.assertEqual(self.logins_in_home(), [])
+        self.assertIn("could not be kept", "\n".join(self.out))
+        self.assertNotIn(PLANT_TEXT, "\n".join(self.out))
+
+    def test_a_symlink_on_the_volume_is_refused_and_said_by_cli_name(self):
+        outside = put(self.base, "outside/secret", PLANT)
+        os.symlink(outside, self.mine / ".codex" / "link")
+        r = self.slice()
+        self.assertEqual(r["exit"], 0, "the muse sign in is still there")
+        self.assertIn("codex refused", "\n".join(self.out))
+        self.assertEqual(self.seen["mid_run"], [".config/muse"])
+
+    def test_with_nothing_signed_in_before_or_after_the_install_nothing_starts(self):
+        self.status_exit = 1
+        r = self.slice()
+        self.assertEqual((r["exit"], r["why"]), (3, "no_sign_in_variable"))
+        self.assertNotIn("mid_run", self.seen, "the driver never ran")
+        self.assertEqual(self.logins_in_home(), [])
+
+    def test_with_no_sign_in_on_the_volume_and_none_by_status_the_early_check_stops_it(self):
+        self.status_exit = 1
+        for path in ("auth.json",):
+            (self.mine / ".codex" / path).unlink()
+        (self.mine / ".config" / "muse" / "auth").unlink()
+        r = self.slice()
+        self.assertEqual((r["exit"], r["why"]), (3, "no_sign_in_variable"))
+        self.assertEqual(self.store.exists() and snapshot.numbers(self.store), [] if self.store.exists() else False)
+
+    def test_a_slice_for_user_b_never_reads_user_as_folder(self):
+        put(self.mount / self.other, ".codex/auth.json", b"A-admin-token")
+        put(self.mount / self.other, ".gemini/oauth", b"A-gemini-token")
+        self.p.owner = "aaaaaaaaaaaaaaaa"
+        put(self.mount / self.p.owner, ".config/muse/auth", b"B-muse-token")
+        touched = []
+        real_lstat, real_read = logins._lstat, logins._read
+        logins._lstat = lambda path: (touched.append(str(path)), real_lstat(path))[1]
+        logins._read = lambda path: (touched.append(str(path)), real_read(path))[1]
+        self.addCleanup(setattr, logins, "_lstat", real_lstat)
+        self.addCleanup(setattr, logins, "_read", real_read)
+        r = self.slice()
+        self.assertEqual(r["exit"], 0)
+        self.assertEqual(self.seen["mid_run"], [".config/muse"], "only B's own folder reached the home")
+        self.assertEqual([t for t in touched if self.other in t or self.owner in t], [], "A's folder is never touched")
+        self.assertEqual((self.mount / self.other / ".codex" / "auth.json").read_bytes(), b"A-admin-token")
+        text = "\n".join(self.out)
+        self.assertNotIn("A-admin-token", text)
+        self.assertNotIn("A-gemini-token", text)
+
+    def test_a_refresh_by_user_b_is_kept_in_bs_folder_and_never_in_as(self):
+        put(self.mount / self.other, ".codex/auth.json", b"A-token")
+        self.p.owner = "aaaaaaaaaaaaaaaa"
+        put(self.mount / self.p.owner, ".codex/auth.json", b"B-old")
+        self.driver_step = lambda: (self.home / ".codex" / "auth.json").write_bytes(b"B-new")
+        self.slice()
+        self.assertEqual((self.mount / self.p.owner / ".codex" / "auth.json").read_bytes(), b"B-new")
+        self.assertEqual((self.mount / self.other / ".codex" / "auth.json").read_bytes(), b"A-token")
+
+    def test_an_owner_with_no_folder_is_not_signed_in_and_never_gets_the_admins_login_set(self):
+        self.status_exit = 1  # the status command of a CLI with no sign in files says no
+        self.p.owner = "bbbbbbbbbbbbbbbb"  # no folder on the Volume; the admin's folder (self.owner) has files
+        r = self.slice()
+        self.assertEqual((r["exit"], r["why"]), (3, "no_sign_in_variable"))
+        self.assertNotIn("mid_run", self.seen, "the driver never ran")
+        self.assertEqual(self.logins_in_home(), [], "nothing from the admin's folder was copied")
+        text = "\n".join(self.out)
+        self.assertIn("codex absent", text)
+        self.assertIn("muse absent", text)
+
+    def test_a_project_with_no_owner_copies_nothing_from_anyone(self):
+        self.p.owner = None
+        self.status_exit = 1
+        r = self.slice()
+        self.assertEqual((r["exit"], r["why"]), (3, "no_sign_in_variable"))
+        self.assertEqual(self.logins_in_home(), [])
+        self.assertIn("no owner is set", "\n".join(self.out))
+
+    def test_without_a_logins_folder_nothing_changes(self):
+        r = container.run_slice(self.p, 300, self.store, run=self.fake_run, exists=lambda u: u in self.users,
+                                environ={}, out=self.out.append, which=lambda name: "/usr/bin/" + name,
+                                version_of=lambda path: "1.0.0", now=lambda: 1000)
+        self.assertEqual(r["exit"], 0)
+        self.assertNotIn("sign ins on the private Volume", "\n".join(self.out))
+
+
+def function_nodes(text):
+    return [n for n in ast.walk(ast.parse(text)) if isinstance(n, ast.FunctionDef)]
+
+
+class ModalSourceTests(unittest.TestCase):
+    def test_the_volume_is_named_in_modal_projects_and_never_in_the_web_app(self):
+        self.assertIn('LOGINS_VOLUME = "umwayi-cli-logins"', MODAL)
+        self.assertIn("modal.Volume.from_name(LOGINS_VOLUME, create_if_missing=True)", MODAL)
+        for text in ("umwayi-cli-logins", "LOGINS", "logins_volume", "/logins"):
+            self.assertNotIn(text, WEB, text)
+
+    def test_the_volume_is_mounted_only_in_the_slice_the_saver_and_the_login_shell(self):
+        mounted = {}
+        for node in function_nodes(MODAL):
+            for deco in node.decorator_list:
+                text = ast.unparse(deco)
+                if "LOGINS" in text:
+                    mounted[node.name] = text
+        self.assertEqual(sorted(mounted), ["login_shell", "run", "save_logins"])
+        self.assertIn("with_mount_options(read_only=True)", mounted["run"], "a slice cannot write the Volume")
+        for name in ("save_logins", "login_shell"):
+            self.assertNotIn("read_only", mounted[name])
+        for name in ("probe_container", "set_flag", "shell_project"):
+            deco = [ast.unparse(d) for n in function_nodes(MODAL) if n.name == name for d in n.decorator_list]
+            self.assertTrue(deco and all("LOGINS" not in d for d in deco), name)
+
+    def test_the_saver_and_the_login_shell_take_no_secret_and_the_saver_returns_counts_only(self):
+        for node in function_nodes(MODAL):
+            if node.name in ("save_logins", "login_shell"):
+                self.assertNotIn("secrets", ast.unparse(node.decorator_list[0]), node.name)
+        self.assertIn('return {"written": written, "refused": refused}', MODAL)
+
+
+NPM_LINE = re.compile(r"npm install --global (@?[a-z0-9][a-z0-9._/-]*)@(\d+\.\d+\.\d+)")
+DOWNLOAD = re.compile(r"curl -fsSLo (/tmp/[A-Za-z0-9._-]+) (https://[^ ]+) && echo \"([0-9a-f]{64})  (/tmp/[A-Za-z0-9._-]+)\" "
+                      r"\| sha256sum -c - && (.+) && rm -f (/tmp/[A-Za-z0-9._-]+)")
+
+
+def bad_install(command):
+    """None when an image line is an exact version package install or a download checked by sha256 before it is used,
+    else the reason it is not."""
+    if "latest" in command or re.search(r"\|\s*(ba|z)?sh\b", command) or "wget" in command:
+        return "latest, a pipe into a shell, or wget"
+    if NPM_LINE.fullmatch(command):
+        return None
+    m = DOWNLOAD.fullmatch(command)
+    if m is None:
+        return "neither an exact npm install nor a checked download"
+    path, _url, _sha, again, after, gone = m.groups()
+    if not (path == again == gone):
+        return "the checked file is not the downloaded file"
+    if "curl" in after or "sh -c" in after:
+        return "the step after the check downloads or shells out again"
+    return None
+
+
+def run_command_calls(text):
+    """For each `.run_commands(arg)` call in the source: the unparsed argument."""
+    return [ast.unparse(n.args[0]) for n in ast.walk(ast.parse(text))
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "run_commands" and n.args]
+
+
+def constant(name):
+    for node in ast.parse(MODAL).body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise AssertionError(name)
+
+
+class InstallLineTests(unittest.TestCase):
+    SHA = "a" * 64
+
+    def test_the_checker_refuses_a_line_that_is_not_pinned_or_not_checked(self):
+        good_dl = (f'curl -fsSLo /tmp/f.tgz https://example.test/f.tgz && echo "{self.SHA}  /tmp/f.tgz" | sha256sum -c - '
+                   "&& tar -xzf /tmp/f.tgz -C /usr/local/bin && rm -f /tmp/f.tgz")
+        self.assertIsNone(bad_install("npm install --global @scope/pkg@1.2.3"))
+        self.assertIsNone(bad_install(good_dl))
+        for bad in ("curl -fsSL https://example.test/install | sh", "curl -fsSL https://example.test/i | bash",
+                    "npm install --global pkg", "npm install --global pkg@latest", "npm install --global pkg@^1.2.3",
+                    "npm install --global pkg@1.2", "npm install --global pkg@1.2.3 other@1.0.0",
+                    "wget https://example.test/x && tar -xf x",
+                    'curl -fsSLo /tmp/f https://example.test/f && tar -xf /tmp/f',
+                    f'curl -fsSLo /tmp/f https://example.test/f && tar -xf /tmp/f && echo "{self.SHA}  /tmp/f" | sha256sum -c - && rm -f /tmp/f',
+                    f'curl -fsSLo /tmp/f http://example.test/f && echo "{self.SHA}  /tmp/f" | sha256sum -c - && tar -xf /tmp/f && rm -f /tmp/f',
+                    f'curl -fsSLo /tmp/f https://example.test/f && echo "{self.SHA}  /tmp/g" | sha256sum -c - && tar -xf /tmp/g && rm -f /tmp/f',
+                    f'curl -fsSLo /tmp/f https://example.test/f && echo "{self.SHA}  /tmp/f" | sha256sum -c - && curl https://example.test/z && rm -f /tmp/f',
+                    f'curl -fsSLo /tmp/f https://example.test/f && echo "{self.SHA[:-1]}  /tmp/f" | sha256sum -c - && tar -xf /tmp/f && rm -f /tmp/f'):
+            self.assertIsNotNone(bad_install(bad), bad)
+
+    def test_every_run_commands_call_in_modal_projects_is_an_exact_npm_install_or_a_listed_checked_download(self):
+        calls = run_command_calls(MODAL)
+        self.assertGreaterEqual(len(calls), 4)
+        allowed = {"_command", "f'npm install --global {HELPER_PACKAGE}@{HELPER_VERSION}'",
+                   "f'npm install --global {_package}@{_version}'"}
+        self.assertEqual([c for c in calls if c not in allowed], [])
+        loops = re.findall(r"for _command in imagecmds\.([A-Z_]+):\n\s+_base = _base\.run_commands\(_command\)", MODAL)
+        self.assertEqual(loops, ["NODE_COMMANDS", "OPENCODE_COMMANDS"])
+        self.assertNotIn("apt_install(\"nodejs\"", MODAL)
+
+    def test_the_lines_the_image_really_runs_pass_the_checker(self):
+        lines = [f"npm install --global {constant('HELPER_PACKAGE')}@{constant('HELPER_VERSION')}"]
+        lines += [f"npm install --global {pkg}@{version}" for pkg, version in constant("EXTRA_HELPERS")]
+        lines += list(imagecmds.NODE_COMMANDS) + list(imagecmds.OPENCODE_COMMANDS)
+        self.assertEqual(len(lines), 5)
+        for line in lines:
+            self.assertIsNone(bad_install(line), line)
+        self.assertEqual(sorted(p for p, _v in constant("EXTRA_HELPERS")), ["@google/gemini-cli", "@openai/codex"])
+
+    def test_the_versions_and_checksums_in_the_download_lines_belong_together(self):
+        for sha in (imagecmds.NODE_SHA256, imagecmds.OPENCODE_SHA256):
+            self.assertRegex(sha, r"^[0-9a-f]{64}$")
+        self.assertIn(f"v{imagecmds.NODE_VERSION}/", imagecmds.NODE_URL)
+        self.assertIn(imagecmds.NODE_VERSION, imagecmds.NODE_FILE)
+        self.assertIn(f"v{imagecmds.OPENCODE_VERSION}/", imagecmds.OPENCODE_URL)
+        self.assertGreaterEqual(int(imagecmds.NODE_VERSION.split(".")[0]), 20, "Gemini CLI needs Node 20 or later")
+        self.assertIn(imagecmds.NODE_SHA256, imagecmds.NODE_COMMANDS[0])
+        self.assertIn(imagecmds.OPENCODE_SHA256, imagecmds.OPENCODE_COMMANDS[0])
+
+    def test_muse_code_is_left_out_and_the_doc_says_why(self):
+        self.assertNotIn("muse", " ".join(run_command_calls(MODAL)).lower())
+        self.assertIn("moving channel", DOC)
+        self.assertIn("Muse Code", DOC)
+
+
+class PushGuardTests(unittest.TestCase):
+    """The push guards read the owner's blocklist (the Secret `umwayi-blocklist`): there is no built in list. So a staged
+    path under a login folder is refused only when its name is on that list. This pins both facts."""
+    TIP = "a" * 40
+    BASE = "b" * 40
+
+    def git_diff_naming(self, path):
+        text = f"msg\ndiff --git a/{path} b/{path}\n+++ b/{path}\n+x\n"
+        return lambda args, cwd=None: (0, text)
+
+    def test_with_the_login_folder_names_on_the_blocklist_both_guards_refuse_a_staged_login_path(self):
+        env = {"UMWAYI_BLOCKLIST": "\n".join(snapshot.LOGIN_EXCLUDES)}
+        for path in snapshot.LOGIN_EXCLUDES:
+            staged = path if path.endswith(".json") else path + "/auth.json"
+            code = safety.prepush("project", [f"refs/heads/x {self.TIP} refs/heads/x {self.BASE}"], env,
+                                  git=self.git_diff_naming(staged), out=lambda *_: None)
+            self.assertEqual(code, 1, path)
+            word, found = blocklist.refusal("/tmp/x", self.TIP, lambda argv: (0, f"+++ b/{staged}\n".encode()), env)
+            self.assertEqual(word, blocklist.BLOCKED, path)
+            self.assertGreaterEqual(found, 1, path)
+
+    def test_without_those_names_on_the_list_a_login_path_is_not_refused_so_the_owner_adds_them(self):
+        env = {"UMWAYI_BLOCKLIST": "some-client-name"}
+        code = safety.prepush("project", [f"refs/heads/x {self.TIP} refs/heads/x {self.BASE}"], env,
+                              git=self.git_diff_naming(".codex/auth.json"), out=lambda *_: None)
+        self.assertEqual(code, 0)
+        self.assertIn("login folder names", DOC)
+
+
+class ProjectOwnerTests(unittest.TestCase):
+    RAW = {"id": "toy", "kind": "self", "repo": "https://github.com/example-org/toy", "branch_prefix": "umwayi/",
+           "volume": "umwayi-project-toy", "queue_file": "queue.md", "daily_cap_uu": 10, "schedule": "0 */6 * * *",
+           "enabled": False}
+
+    def test_owner_is_optional_and_must_be_a_user_id(self):
+        from deploy import projects as pj
+        self.assertIsNone(pj._one(0, dict(self.RAW)).owner)
+        self.assertEqual(pj._one(0, dict(self.RAW, owner="0123456789abcdef")).owner, "0123456789abcdef")
+        for bad in ("", "admin", "../0123456789abcde", "0123456789ABCDEF", "0123456789abcde", 12345, None, ["x"]):
+            with self.assertRaises(pj.ProjectsError, msg=repr(bad)):
+                pj._one(0, dict(self.RAW, owner=bad))
+
+    def test_the_shipped_projects_file_still_loads(self):
+        from deploy import projects as pj
+        self.assertTrue(pj.load())
+
+
+class DocTests(unittest.TestCase):
+    def test_the_docs_name_the_private_volume_the_steps_and_the_revoke(self):
+        for text in ("umwayi-cli-logins", "login_shell", "modal volume create umwayi-cli-logins",
+                     "modal volume rm", "export HOME=/logins/<your user id>", "alone", "per user", "left for later"):
+            self.assertIn(text, DOC, text)
+
+    def test_the_snapshot_option_is_gone(self):
+        low = " ".join(DOC.lower().split())
+        for phrase in ("let the snapshot keep", "snapshot keeps the sign in", "snapshot keep it"):
+            self.assertNotIn(phrase, low, phrase)
+        limits = (REPO / "docs-parts" / "known-limits" / "G-0304-deploy.md").read_text(encoding="utf-8").lower()
+        self.assertNotIn("let the snapshot keep", limits)
+
+
+if __name__ == "__main__":
+    unittest.main()

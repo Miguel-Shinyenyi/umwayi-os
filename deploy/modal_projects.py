@@ -20,6 +20,8 @@ environment variables listed next to it:
 No API key is used anywhere (the owner 2026-12-17): every AI helper is a signed-in CLI on a subscription, and the
 Secret umwayi-helper is gone. Modal has no optional Secret, so a deploy needs umwayi-cli-signin to exist. A CLI that keeps
 its sign-in in login files has no variable to put there (docs/modal-deploy.md lists each as an owner decision).
+Volumes: besides each project's own Volume, one private Volume `umwayi-cli-logins` holds the sign ins of the helper CLIs, a
+folder per user id (`deploy/logins.py`). It is never part of a snapshot and never mounted by `modal_web.py`.
 Every run is labelled cooperative: nothing here is called enforced or confined. No project is enabled until the owner
 sets `enabled` in the projects file, so a deploy of this file as it is schedules nothing.
 
@@ -31,11 +33,16 @@ import pathlib
 
 import modal
 
-from deploy import projects as pj
+from deploy import imagecmds, projects as pj
 
 APP_NAME = "umwayi-os-projects"
 TOOL = "/opt/umwayi-os"
 VOLUMES = "/vol"
+# G-0304 PR 4: the sign ins of the helper CLIs live on one private Volume, mounted here and in `modal_projects.py` only
+# (never in `modal_web.py`, never in a project's snapshot). A slice mounts it read only; refreshed tokens are kept by
+# `save_logins`, the one function that mounts it writable. `login_shell` is the owner's container for the first sign in.
+LOGINS_VOLUME = "umwayi-cli-logins"
+LOGINS = "/logins"
 SLICE_S = 18000  # 5 hours: shorter than the shortest schedule a project should have (6 hours), so two slices do not meet
 TIMEOUT_S = SLICE_S + 1800
 SECRET_NAMES = ("umwayi-github", "umwayi-ntfy", "umwayi-blocklist", "umwayi-cli-signin")
@@ -44,24 +51,30 @@ SECRET_NAMES = ("umwayi-github", "umwayi-ntfy", "umwayi-blocklist", "umwayi-cli-
 HELPER_PACKAGE = "@anthropic-ai/claude-code"
 HELPER_VERSION = "2.1.346"  # G-0263: what `claude --version` said on the owner's Mac on 2026-12-12, where the gate was tested
 # G-0304 PR 4: more helper CLIs, each at one exact version that also exists on the npm registry (checked 2026-12-17).
-# Left out on purpose, named in docs/modal-deploy.md: OpenCode (the 2.x release of the owner's Mac is not on npm, whose
-# newest is 1.x) and Gemini CLI (0.74.0 needs Node 20 or later, and the image's Node from apt is 18).
-EXTRA_HELPERS = (("@openai/codex", "0.178.0"),)
+# Node is the exact tarball of `deploy/imagecmds.py` (Gemini CLI needs Node 20 or later; apt has 18), and OpenCode is the
+# release file of that module, both checked by sha256 before anything runs. Every line that installs a program is one of
+# these two kinds (`tests/test_g0304_logins.py` reads them). Left out, named in docs/modal-deploy.md: Muse Code, whose
+# own launcher downloads it after a sign in and follows a moving channel, so it cannot be pinned with a checksum.
+EXTRA_HELPERS = (("@openai/codex", "0.178.0"), ("@google/gemini-cli", "0.74.0"))
 REPO = pathlib.Path(__file__).resolve().parent.parent
 PROJECTS = pj.load()
 
-_base = modal.Image.debian_slim(python_version="3.12").apt_install("git", "gh", "util-linux", "passwd")
-if HELPER_VERSION or EXTRA_HELPERS:
-    _base = _base.apt_install("nodejs", "npm")
+_base = modal.Image.debian_slim(python_version="3.12").apt_install("git", "gh", "util-linux", "passwd", "curl",
+                                                                   "ca-certificates", "xz-utils")
+for _command in imagecmds.NODE_COMMANDS:
+    _base = _base.run_commands(_command)
 if HELPER_VERSION:
     _base = _base.run_commands(f"npm install --global {HELPER_PACKAGE}@{HELPER_VERSION}")
 for _package, _version in EXTRA_HELPERS:
     _base = _base.run_commands(f"npm install --global {_package}@{_version}")
+for _command in imagecmds.OPENCODE_COMMANDS:
+    _base = _base.run_commands(_command)
 image = _base.add_local_dir(REPO, remote_path=TOOL,
                             ignore=[".git", "**/.git", "**/node_modules", "**/__pycache__", ".umwayi", "memory/private"])
 app = modal.App(APP_NAME, image=image)
 volumes = {p.id: modal.Volume.from_name(p.volume, create_if_missing=True) for p in PROJECTS}
 secrets = [modal.Secret.from_name(name) for name in SECRET_NAMES]
+logins_volume = modal.Volume.from_name(LOGINS_VOLUME, create_if_missing=True)
 
 
 def _slice(project_id: str, slice_s: int) -> dict:
@@ -73,14 +86,23 @@ def _slice(project_id: str, slice_s: int) -> dict:
     project = pj.find(PROJECTS, project_id)
     volume = volumes[project.id]
     return container.run_slice(project, slice_s, f"{VOLUMES}/{project.id}", commit=volume.commit, reload=volume.reload,
-                               pin=HELPER_VERSION)
+                               pin=HELPER_VERSION, logins=LOGINS,
+                               save_logins=lambda payload: _keep_logins(project.owner, payload))
+
+
+def _keep_logins(owner, payload: dict):
+    """Hand refreshed sign in files to `save_logins`, the one function that has the Volume writable. Only the files that
+    already exist on the Volume are kept, and the answer is two counts."""
+    result = modal.Function.from_name(APP_NAME, "save_logins").remote(owner, payload)
+    return result["written"], result["refused"]
 
 
 def _make(project):
     """One Modal function per project: its own Volume and its own schedule. A project that is not enabled gets none."""
     schedule = modal.Cron(project.schedule) if project.enabled else None
 
-    @app.function(name=f"project_{project.id.replace('-', '_')}", volumes={f"{VOLUMES}/{project.id}": volumes[project.id]},
+    @app.function(name=f"project_{project.id.replace('-', '_')}", volumes={f"{VOLUMES}/{project.id}": volumes[project.id],
+                           LOGINS: logins_volume.with_mount_options(read_only=True)},
                   secrets=secrets, timeout=TIMEOUT_S, cpu=2.0, memory=4096, schedule=schedule, serialized=True)
     def run(slice_s: int = SLICE_S) -> dict:
         return _slice(project.id, slice_s)
@@ -124,6 +146,30 @@ def shell_project() -> str:
     and run `python3 -m deploy.container shell PROJECT` inside: that restores the project's snapshot, opens a shell as the
     project's user, and writes the next snapshot when the shell ends. Called as a function it does nothing."""
     return "open this with: modal shell deploy/modal_projects.py::shell_project"
+
+
+@app.function(timeout=300, volumes={LOGINS: logins_volume})
+def save_logins(owner: str, payload: dict) -> dict:
+    """Keep refreshed sign in files in one user's folder of the private Volume (`owner` is a user id, checked here). Each
+    file is checked again: a safe path under a login path, already in that folder as a regular file, at most 1 MiB, no
+    symlink. The answer is two counts, never a name."""
+    import sys
+
+    sys.path.insert(0, TOOL)
+    from deploy import logins
+
+    base = logins.owner_base(LOGINS, owner)
+    written, refused = logins.write_back(base, payload) if base is not None else (0, len(payload or ()))
+    logins_volume.commit()
+    return {"written": written, "refused": refused}
+
+
+@app.function(timeout=4 * 3600, cpu=1.0, memory=1024, volumes={LOGINS: logins_volume})
+def login_shell() -> str:
+    """The owner's container for the first sign in of each CLI. Open it with `modal shell
+    deploy/modal_projects.py::login_shell`, run `export HOME=/logins`, then each CLI's own login (docs/modal-deploy.md).
+    It has no Secret and no project Volume. Called as a function it does nothing."""
+    return "open this with: modal shell deploy/modal_projects.py::login_shell"
 
 
 @app.local_entrypoint()

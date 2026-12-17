@@ -58,11 +58,11 @@ class SecretTests(unittest.TestCase):
         self.assertNotIn("@latest", MODAL)
         self.assertIn("{_package}@{_version}", MODAL)
 
-    def test_opencode_and_gemini_are_left_out_of_the_image_and_the_doc_says_why(self):
+    def test_the_extra_helpers_are_codex_and_gemini_and_the_doc_names_what_is_left_out(self):
         packages = [p for p, _v in constant("EXTRA_HELPERS")]
-        self.assertEqual(packages, ["@openai/codex"])
-        self.assertIn("needs Node 20", DOC)
-        self.assertIn("not on npm", DOC)
+        self.assertEqual(packages, ["@openai/codex", "@google/gemini-cli"])
+        self.assertIn("Muse Code", DOC)
+        self.assertIn("checksum", DOC)
 
 
 def fake_cli(folder, name, exit_code, prints=PLANT):

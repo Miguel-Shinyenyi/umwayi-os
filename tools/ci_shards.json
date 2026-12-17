@@ -1044,6 +1044,10 @@
    "seconds": 9.6,
    "shard": 1
   },
+  "tests/test_g0304_logins.py": {
+   "seconds": 9.6,
+   "shard": 4
+  },
   "tests/test_g0305_fixes.py": {
    "seconds": 9.6,
    "shard": 3
