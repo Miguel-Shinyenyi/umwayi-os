@@ -538,8 +538,10 @@ def _static(ctx, text) -> tuple:
         key = "index.html"
     elif len(text.split("/")) == 3 and text.startswith("/static/"):
         key = text[len("/static/"):]  # the static mapping is keyed by bare file name, as deploy/modal_web.py loads it
-    else:
+    elif len(text.split("/")) == 2 and text.endswith(".html"):
         key = text.lstrip("/")
+    else:
+        return _refused(404)  # G-0307 point 3: a bare /app.js or /style.css is never a key, only a page or /static/NAME
     if not key or ".." in key.split("/") or "\\" in key or not key.strip("/"):
         return _refused(404)
     if key.startswith("/") or "\x00" in key:

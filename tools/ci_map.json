@@ -295,6 +295,7 @@
   "tests/test_g0305_fixes.py": ["tools"],
   "tests/test_g0306_fixes.py": ["docs"],
   "tests/test_g0306_wire.py": [],
+  "tests/test_g0307_fixes.py": ["docs"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

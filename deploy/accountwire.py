@@ -244,12 +244,18 @@ def pick_agent(agents, blocked):
 NO_SAFE_HELPER_LINE = "The panel cannot answer here: no helper is allowed to see a user's text."
 
 
+# The agent platforms whose data rule the owner decided before units.yaml listed providers. Every other platform or
+# route needs a `providers` entry in units.yaml, or no helper on it sees a user's text (fail closed).
+DATA_RULE_DECIDED = ("claude-code", "kiro", "opencode")
+
+
 def reads_user_text(root, name, today=None) -> bool:
     """True when the helper may be sent a user's chat or project text. HARD RULE (G-0306 point 3): a helper over a
     route on which the provider may train on or use what it is sent never receives it, because a user's text is not
     public repo work. The facts come from main's own data, nothing is invented:
       - an opencode agent on a route in `agents.FREE_OPENCODE_ROUTES` (the signed out free tier) is out;
       - an agent whose platform is a provider in units.yaml with `cost_kind: free_credits` is out (Muse today);
+      - a platform with no `providers` entry in units.yaml is out unless it is in DATA_RULE_DECIDED (G-0307 point 2);
       - a helper the agents file does not list, or a file that does not load, is out (it fails closed).
     The `public: true` mark of the root does not lift this: it says the repo holds nothing private, not the user's text."""
     try:
@@ -259,9 +265,11 @@ def reads_user_text(root, name, today=None) -> bool:
             return False
         loaded = units.load(Path(root), today or time.strftime("%Y-%m-%d", time.gmtime()))
         provider = loaded.providers.get(found.platform)
-        if provider is not None and provider.cost_kind == "free_credits":
-            return False
-        return True
+        if provider is not None:
+            return provider.cost_kind != "free_credits"
+        # G-0307 point 2: a platform absent from units.yaml is out, unless its data rule was decided before the file
+        # described providers. A new route therefore stays out until the owner adds its entry.
+        return found.platform in DATA_RULE_DECIDED
     except Exception:  # an unreadable file, an unknown name: no helper sees the text
         return False
 

@@ -187,17 +187,17 @@ class SigninLimitTests(unittest.TestCase):
 
     def test_no_source_header_shares_one_bucket_and_the_record_holds_no_address(self):
         ctx, store, *_ = make_ctx(self)
-        for _ in range(accountauth.SIGNIN_MAX):
+        for _ in range(accountauth.SIGNIN_UNKNOWN_MAX):  # G-0307 point 5: the shared bucket allows ten times a source
             self.assertEqual(self.attempt(ctx), 401)
         self.assertEqual(self.attempt(ctx), 429)
         text = store.counter_path("signin-rate").read_text()
         self.assertNotIn("203.0.113", text)
         self.assertNotIn("unknown", text)
 
-    def test_a_corrupt_record_refuses_closed(self):
+    def test_a_corrupt_record_is_reset_and_counting_starts_again(self):  # G-0307 point 5: fail open per source
         ctx, store, *_ = make_ctx(self)
         store.counter_path("signin-rate").write_text("not json", encoding="utf-8")
-        self.assertEqual(self.attempt(ctx, "203.0.113.9"), 429)
+        self.assertEqual(self.attempt(ctx, "203.0.113.9"), 401)
 
     def test_the_record_is_capped(self):
         ctx, store, *_ = make_ctx(self)

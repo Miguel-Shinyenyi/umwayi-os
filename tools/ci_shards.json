@@ -717,7 +717,7 @@
    "shard": 1
   },
   "tests/goal/test_signal_fix.py": {
-   "seconds": 19.5,
+   "seconds": 1.6,
    "shard": 5
   },
   "tests/goal/test_stacked_tasks.py": {
@@ -1041,7 +1041,7 @@
    "shard": 4
   },
   "tests/test_g0304_routes.py": {
-   "seconds": 19.5,
+   "seconds": 9.3,
    "shard": 3
   },
   "tests/test_g0305_fixes.py": {
@@ -1049,12 +1049,16 @@
    "shard": 1
   },
   "tests/test_g0306_fixes.py": {
-   "seconds": 19.5,
+   "seconds": 1.4,
    "shard": 2
   },
   "tests/test_g0306_wire.py": {
-   "seconds": 19.5,
+   "seconds": 0.1,
    "shard": 4
+  },
+  "tests/test_g0307_fixes.py": {
+   "seconds": 2.8,
+   "shard": 3
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
@@ -1493,51 +1497,51 @@
    "shard": 6
   },
   "tests/test_muse_try_08_accounts.py": {
-   "seconds": 19.5,
+   "seconds": 0.2,
    "shard": 3
   },
   "tests/test_muse_try_08_admin.py": {
-   "seconds": 19.5,
+   "seconds": 0.2,
    "shard": 5
   },
   "tests/test_muse_try_08_auth.py": {
-   "seconds": 19.5,
+   "seconds": 0.1,
    "shard": 6
   },
   "tests/test_muse_try_08_board.py": {
-   "seconds": 19.5,
+   "seconds": 0.2,
    "shard": 1
   },
   "tests/test_muse_try_08_chat.py": {
-   "seconds": 19.5,
+   "seconds": 0.3,
    "shard": 2
   },
   "tests/test_muse_try_08_pages.py": {
-   "seconds": 19.5,
+   "seconds": 0.1,
    "shard": 4
   },
   "tests/test_muse_try_08_panel.py": {
-   "seconds": 19.5,
+   "seconds": 0.2,
    "shard": 3
   },
   "tests/test_muse_try_08_projects.py": {
-   "seconds": 19.5,
+   "seconds": 0.2,
    "shard": 5
   },
   "tests/test_muse_try_08_reports.py": {
-   "seconds": 19.5,
+   "seconds": 0.4,
    "shard": 6
   },
   "tests/test_muse_try_08_routes.py": {
-   "seconds": 19.5,
+   "seconds": 0.2,
    "shard": 1
   },
   "tests/test_muse_try_08_story.py": {
-   "seconds": 19.5,
+   "seconds": 0.3,
    "shard": 2
   },
   "tests/test_muse_try_08_tools.py": {
-   "seconds": 19.5,
+   "seconds": 0.2,
    "shard": 4
   },
   "tests/test_no_root_reports.py": {

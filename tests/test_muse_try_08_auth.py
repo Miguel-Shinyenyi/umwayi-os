@@ -542,7 +542,7 @@ class BoundaryTests(Base):
             elif isinstance(node, ast.ImportFrom):
                 roots.add((node.module or "").split(".")[0])
         self.assertEqual(roots, {"__future__", "base64", "binascii", "hashlib", "hmac",
-                                 "json", "math", "re", "umwayi"})
+                                 "json", "math", "re", "sys", "umwayi"})  # sys: the fixed reset line goes to stderr (G-0307 point 5)
         text = Path(accountauth.__file__).read_text(encoding="utf-8")
         for word in ("socket", "urllib", "requests", "subprocess", "datetime",
                      "import time", "from time"):
