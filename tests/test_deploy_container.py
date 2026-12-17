@@ -24,6 +24,8 @@ class Case(unittest.TestCase):
         if argv[-1] == "usage":  # the fake Muse has no stored sign-in unless a test says otherwise
             self.usage_calls = getattr(self, "usage_calls", 0) + 1
             return getattr(self, "usage_exit", 1)
+        if argv[-2:] in (["auth", "status"], ["login", "status"]):  # G-0304 PR 4: a helper's own status command; signed in unless a test says so
+            return getattr(self, "status_exit", 0)
         if argv[0] == "useradd":
             self.users.add(argv[-1])
             os.makedirs(self.p.home, exist_ok=True)
@@ -39,7 +41,7 @@ class Case(unittest.TestCase):
 
     def slice(self, environ=None, now=1000, **kw):
         return container.run_slice(self.p, 300, self.store, run=self.fake_run, exists=lambda u: u in self.users,
-                                   environ=environ or {"ANTHROPIC_API_KEY": "k" * 20}, commit=lambda: self.commits.append(1),
+                                   environ=environ or {"CLAUDE_CODE_OAUTH_TOKEN": "k" * 20}, commit=lambda: self.commits.append(1),
                                    now=lambda: now, out=self.out.append, which=kw.pop("which", lambda name: "/usr/bin/" + name),
                                    version_of=kw.pop("version_of", lambda path: "2.1.346" if path.endswith("claude") else "1.0.0"),
                                    **kw)
@@ -118,7 +120,7 @@ class SliceTests(Case):
         self.assertTrue(snapshot.take_lease(self.store, 1000, 500))
         r = self.slice(now=1200)
         self.assertEqual((r["exit"], r["why"]), (0, "lease_held"))
-        self.assertTrue(all(a[-1] == "usage" for a, _kw in self.calls))  # only the sign-in probe ran
+        self.assertTrue(all(a[-1] in ("usage", "status") for a, _kw in self.calls))  # only the sign-in probe ran
         self.assertTrue((self.store / snapshot.LEASE).exists())  # the other container's lease is not taken away
         r = self.slice(now=1501)  # it ran out: taken over
         self.assertEqual((r["exit"], r["saved"]), (0, 1))
@@ -187,9 +189,10 @@ class HelperTests(Case):
         self.assertEqual((r["exit"], r["why"], self.calls), (3, "helper_missing", []))
         self.assertIn("no AI helper is installed in this container", self.out[-1])
         secret = "v" * 30
+        self.status_exit = 1  # G-0304 PR 4: `claude auth status` says not signed in (no API key variable is read any more)
         r = self.slice(environ={"GH_TOKEN": secret})
         self.assertEqual((r["exit"], r["why"]), (3, "no_sign_in_variable"))
-        self.assertTrue(self.calls and all(a[-1] == "usage" for a, _kw in self.calls))  # only the probe ran
+        self.assertTrue(self.calls and all(a[-1] in ("usage", "status") for a, _kw in self.calls))  # only the probe ran
         self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", self.out[-1])  # the names, so the owner knows what to set
         self.assertNotIn(secret, "\n".join(self.out))
         self.assertFalse(self.store.exists())  # no lease, no snapshot

@@ -13,10 +13,13 @@ is on the container's disk, so file locks behave as on any Linux; the Volume onl
 
 Secrets: this file names four Modal Secrets and never reads what they hold. The owner creates them; each sets the
 environment variables listed next to it:
-    umwayi-github     GH_TOKEN            a fine grained token: the project's public repo, contents and pull requests
-    umwayi-ntfy       NTFY_TOPIC          a long random topic name for notifications
-    umwayi-blocklist  UMWAYI_BLOCKLIST    names that must never be pushed, one per line
-    umwayi-helper     the sign-in variable of the AI helper that the project's agents.yaml uses
+    umwayi-github      GH_TOKEN               a fine grained token: the project's public repo, contents and pull requests
+    umwayi-ntfy        NTFY_TOPIC             a long random topic name for notifications
+    umwayi-blocklist   UMWAYI_BLOCKLIST       names that must never be pushed, one per line
+    umwayi-cli-signin  CLAUDE_CODE_OAUTH_TOKEN  the subscription token `claude setup-token` prints (not an API key)
+No API key is used anywhere (the owner 2026-12-17): every AI helper is a signed-in CLI on a subscription, and the
+Secret umwayi-helper is gone. Modal has no optional Secret, so a deploy needs umwayi-cli-signin to exist. A CLI that keeps
+its sign-in in login files has no variable to put there (docs/modal-deploy.md lists each as an owner decision).
 Every run is labelled cooperative: nothing here is called enforced or confined. No project is enabled until the owner
 sets `enabled` in the projects file, so a deploy of this file as it is schedules nothing.
 
@@ -35,17 +38,25 @@ TOOL = "/opt/umwayi-os"
 VOLUMES = "/vol"
 SLICE_S = 18000  # 5 hours: shorter than the shortest schedule a project should have (6 hours), so two slices do not meet
 TIMEOUT_S = SLICE_S + 1800
-SECRET_NAMES = ("umwayi-github", "umwayi-ntfy", "umwayi-blocklist", "umwayi-helper")
+SECRET_NAMES = ("umwayi-github", "umwayi-ntfy", "umwayi-blocklist", "umwayi-cli-signin")
 # T-04: the AI helper in the image, at one exact version. Empty means none is installed, and every slice then says
 # `helper_missing` and starts nothing. The owner sets the version (three numbers, no range, never `latest`).
 HELPER_PACKAGE = "@anthropic-ai/claude-code"
 HELPER_VERSION = "2.1.346"  # G-0263: what `claude --version` said on the owner's Mac on 2026-12-12, where the gate was tested
+# G-0304 PR 4: more helper CLIs, each at one exact version that also exists on the npm registry (checked 2026-12-17).
+# Left out on purpose, named in docs/modal-deploy.md: OpenCode (the 2.x release of the owner's Mac is not on npm, whose
+# newest is 1.x) and Gemini CLI (0.74.0 needs Node 20 or later, and the image's Node from apt is 18).
+EXTRA_HELPERS = (("@openai/codex", "0.178.0"),)
 REPO = pathlib.Path(__file__).resolve().parent.parent
 PROJECTS = pj.load()
 
 _base = modal.Image.debian_slim(python_version="3.12").apt_install("git", "gh", "util-linux", "passwd")
+if HELPER_VERSION or EXTRA_HELPERS:
+    _base = _base.apt_install("nodejs", "npm")
 if HELPER_VERSION:
-    _base = _base.apt_install("nodejs", "npm").run_commands(f"npm install --global {HELPER_PACKAGE}@{HELPER_VERSION}")
+    _base = _base.run_commands(f"npm install --global {HELPER_PACKAGE}@{HELPER_VERSION}")
+for _package, _version in EXTRA_HELPERS:
+    _base = _base.run_commands(f"npm install --global {_package}@{_version}")
 image = _base.add_local_dir(REPO, remote_path=TOOL,
                             ignore=[".git", "**/.git", "**/node_modules", "**/__pycache__", ".umwayi", "memory/private"])
 app = modal.App(APP_NAME, image=image)

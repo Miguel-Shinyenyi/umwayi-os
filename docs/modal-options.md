@@ -24,7 +24,7 @@ This page lists what the Modal code sets today for each scaling option, what Mod
 | cpu and memory, probe | 1.0 and 1024 MiB | [modal_projects.py](../deploy/modal_projects.py) line 83 |
 | cpu and memory, terminal session | 1.0 and 2048 MiB | [modal_projects.py](../deploy/modal_projects.py) lines 109 and 110 |
 | cpu and memory, test suite | 1.0 and 2048 MiB | [modal_app.py](../deploy/modal_app.py) line 50 |
-| secrets | four names, never read by the code: umwayi-github, umwayi-ntfy, umwayi-blocklist, umwayi-helper | [modal_projects.py](../deploy/modal_projects.py) lines 38, 53, 73, 109 and 110 |
+| secrets | four names, never read by the code: umwayi-github, umwayi-ntfy, umwayi-blocklist, umwayi-cli-signin (G-0304 PR 4: no API key, no umwayi-helper) | [modal_projects.py](../deploy/modal_projects.py) lines 38, 53, 73, 109 and 110 |
 | volumes | one per project, made on demand; the probe borrows the first project volume; the flag and shell functions mount every project volume | [modal_projects.py](../deploy/modal_projects.py) lines 51, 73, 83, 93, 109 and 110 |
 | schedule | one Cron per enabled project, taken from the projects file; the test app has none and is started by hand | [modal_projects.py](../deploy/modal_projects.py) line 70, [modal_app.py](../deploy/modal_app.py) |
 | Volume reload | every 60 seconds while a slice runs, plus a snapshot every 30 minutes; no reload before the first restore | [container.py](../deploy/container.py) lines 37, 38, 271 to 280 |

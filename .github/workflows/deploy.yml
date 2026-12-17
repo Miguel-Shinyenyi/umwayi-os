@@ -1,0 +1,74 @@
+name: deploy
+
+# G-0304 PR 4 (the owner, 2026-12-17): a merge to main deploys to Modal, once the tests of that merge have passed.
+#   - It runs after the `tests` workflow completed with success on a push to main, never on a pull request, so no code
+#     from a pull request ever meets the Modal tokens.
+#   - It runs by hand with a commit of main in `ref`. That is the rollback: give an earlier commit.
+#   - One deploy at a time. A deploy that has started is never cancelled halfway.
+#   - Until the owner sets the GitHub secrets MODAL_TOKEN_ID and MODAL_TOKEN_SECRET, it deploys nothing and says so.
+#   - The accounts web app deploys only when the repository variable DEPLOY_ACCOUNTS is `true`, because its Volume and
+#     Secret (umwayi-accounts) are the owner's to make first.
+# The tokens appear in one step only (the deploy step) and are never printed. Details: docs/modal-deploy.md.
+on:
+  workflow_run:
+    workflows: [tests]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: A commit that is on main. For a rollback, an earlier one.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The commit is on main
+        shell: bash
+        run: |
+          git merge-base --is-ancestor HEAD origin/main || { echo "This commit is not on main. Nothing was deployed."; exit 1; }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install the Modal client
+        shell: bash
+        run: python -m pip install "modal==1.7.1"
+      - name: Deploy to Modal
+        shell: bash
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          DEPLOY_ACCOUNTS: ${{ vars.DEPLOY_ACCOUNTS }}
+        run: |
+          if [ -z "$MODAL_TOKEN_ID" ] || [ -z "$MODAL_TOKEN_SECRET" ]; then
+            echo "The GitHub secrets MODAL_TOKEN_ID and MODAL_TOKEN_SECRET are not set. Nothing was deployed (docs/modal-deploy.md)."
+            echo "UMWAYI_DEPLOYED=no" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          python -m modal deploy deploy/modal_projects.py
+          if [ "$DEPLOY_ACCOUNTS" = "true" ]; then
+            python -m modal deploy deploy/modal_web.py
+          else
+            echo "DEPLOY_ACCOUNTS is not true: the accounts web app was not deployed."
+          fi
+          echo "UMWAYI_DEPLOYED=yes" >> "$GITHUB_ENV"
+      - name: The deployed commit
+        shell: bash
+        run: |
+          echo "commit $(git rev-parse HEAD), deployed to Modal: ${UMWAYI_DEPLOYED:-no}" | tee -a "$GITHUB_STEP_SUMMARY"
