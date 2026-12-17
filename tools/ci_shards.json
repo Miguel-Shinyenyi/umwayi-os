@@ -854,7 +854,7 @@
   },
   "tests/test_any_host_map.py": {
    "seconds": 19.5,
-   "shard": 5
+   "shard": 6
   },
   "tests/test_archive.py": {
    "seconds": 3.9,
@@ -938,7 +938,7 @@
   },
   "tests/test_config_audit.py": {
    "seconds": 19.5,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_confine.py": {
    "seconds": 19.5,
@@ -1294,7 +1294,7 @@
   },
   "tests/test_muse_try_07_anyhost.py": {
    "seconds": 19.5,
-   "shard": 6
+   "shard": 1
   },
   "tests/test_muse_try_07_anyhost_git.py": {
    "seconds": 19.5,
@@ -1334,7 +1334,7 @@
   },
   "tests/test_muse_try_07_capacity.py": {
    "seconds": 19.5,
-   "shard": 5
+   "shard": 6
   },
   "tests/test_muse_try_07_commands.py": {
    "seconds": 19.5,
@@ -1374,7 +1374,7 @@
   },
   "tests/test_muse_try_07_g302.py": {
    "seconds": 19.5,
-   "shard": 5
+   "shard": 1
   },
   "tests/test_muse_try_07_gaps.py": {
    "seconds": 19.5,
@@ -1394,7 +1394,7 @@
   },
   "tests/test_muse_try_07_growtools.py": {
    "seconds": 19.5,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_muse_try_07_integrity.py": {
    "seconds": 19.5,
@@ -1666,7 +1666,7 @@
   },
   "tests/test_scan_uncalled.py": {
    "seconds": 19.5,
-   "shard": 5
+   "shard": 4
   },
   "tests/test_schedule.py": {
    "seconds": 21.4,
