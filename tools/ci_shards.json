@@ -852,6 +852,10 @@
    "seconds": 19.5,
    "shard": 2
   },
+  "tests/test_any_host_map.py": {
+   "seconds": 19.5,
+   "shard": 5
+  },
   "tests/test_archive.py": {
    "seconds": 3.9,
    "shard": 3
@@ -1275,6 +1279,34 @@
   "tests/test_muse_try_07_allow.py": {
    "seconds": 19.5,
    "shard": 3
+  },
+  "tests/test_muse_try_07_anyhost.py": {
+   "seconds": 19.5,
+   "shard": 6
+  },
+  "tests/test_muse_try_07_anyhost_git.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
+  "tests/test_muse_try_07_anyhost_nohost.py": {
+   "seconds": 19.5,
+   "shard": 5
+  },
+  "tests/test_muse_try_07_anyhost_planted.py": {
+   "seconds": 19.5,
+   "shard": 6
+  },
+  "tests/test_muse_try_07_anyhost_pr.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
+  "tests/test_muse_try_07_anyhost_push.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
+  "tests/test_muse_try_07_anyhost_worktree.py": {
+   "seconds": 19.5,
+   "shard": 5
   },
   "tests/test_muse_try_07_anyproject.py": {
    "seconds": 19.5,

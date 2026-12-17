@@ -40,6 +40,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 
+from umwayi import anyproject
 from umwayi import goalpacket as gp
 from umwayi.errors import UmwayiError, UsageError
 
@@ -231,6 +232,65 @@ _PATTERNS = {"BRANCH": _BRANCH, "BASE": _SHA, "TIP": _SHA, "SHA": _SHA, "GOALBRA
              "GOAL": _GOAL, "TASK": _TASK, "KEPT": _KEPT}
 
 
+def _names(root=None):
+    """(remote, base) for the project at root: its umwayi.json entries, or today's values with no root. A present but
+    unreadable file, or a value outside its shape, raises ValueError with the fixed line."""
+    if root is None:
+        return anyproject.DEFAULT_REMOTE, anyproject.DEFAULT_BRANCH
+    return anyproject.remote(root), anyproject.default_branch(root)
+
+
+def _prefix(root=None):
+    """The task branch prefix for the project at root: its umwayi.json entry, or today's value with no root. A present
+    but unreadable file, or a value outside its shape, raises ValueError with the fixed line."""
+    if root is None:
+        return anyproject.DEFAULT_BRANCH_PREFIX
+    return anyproject.branch_prefix(root)
+
+
+def _substitute(words, remote: str, base: str) -> tuple:
+    """The command words for a remote or base outside today's values: `origin` and `main` take the project's own
+    names. Pure. Today's values read back unchanged."""
+    out = []
+    for w in words:
+        w = w.replace("refs/remotes/origin/main", "refs/remotes/" + remote + "/" + base)
+        w = w.replace("refs/heads/main", "refs/heads/" + base)
+        w = w.replace("origin/main", remote + "/" + base)
+        out.append(w)
+    return tuple(out)
+
+
+def _branch_re(prefix="umwayi/"):
+    """The task branch pattern for a prefix. Pure."""
+    return re.compile(re.escape(prefix) + r"g-[0-9]{4,}-t-[0-9]{2}")
+
+
+def _goalbranch_re(prefix="umwayi/"):
+    """The goal branch pattern for a prefix. Pure."""
+    return re.compile(re.escape(prefix) + r"g-[0-9]{4,6}")
+
+
+def _kept_re(prefix="umwayi/"):
+    """The kept branch pattern for a prefix. Pure."""
+    return re.compile(re.escape(prefix) + r"kept/g-[0-9]{4,}-t-[0-9]{2}-[1-9][0-9]*")
+
+
+def _fix_branch_re(prefix="umwayi/"):
+    """The task branch pattern with its groups, for a prefix. Pure."""
+    return re.compile(re.escape(prefix) + r"g-([0-9]{4,})-t-([0-9]{2})")
+
+
+def _patterns_for(root=None) -> dict:
+    """The parameter patterns: today's statics with no root or a default prefix, else the project's own prefix."""
+    if root is None:
+        return _PATTERNS
+    prefix = _prefix(root)
+    if prefix == anyproject.DEFAULT_BRANCH_PREFIX:
+        return _PATTERNS
+    return {"BRANCH": _branch_re(prefix), "BASE": _SHA, "TIP": _SHA, "SHA": _SHA,
+            "GOALBRANCH": _goalbranch_re(prefix), "GOAL": _GOAL, "TASK": _TASK, "KEPT": _kept_re(prefix)}
+
+
 def git_env(environ=None) -> dict:
     """The environment of every list: the program path and nothing else of the caller's, plus the fixed words."""
     environ = os.environ if environ is None else environ
@@ -249,35 +309,47 @@ def spawn_env(home: bool = False, environ=None) -> dict:
     return env
 
 
-def _command(name: str) -> tuple:
+def _command(name: str, root=None) -> tuple:
     """The entry of `COMMANDS`, `FIX_COMMANDS`, `PUBLISH_COMMANDS`, `MAIN_COMMANDS`, `STOPPED_COMMANDS`, `RESUME_COMMANDS`,
-    `FIX_TEST_COMMANDS`, `COMBINE_COMMANDS` or `KEPT_COMMANDS` for `name`. ValueError for any other name."""
+    `FIX_TEST_COMMANDS`, `COMBINE_COMMANDS` or `KEPT_COMMANDS` for `name`. ValueError for any other name. With a root,
+    the words name the project's own remote and base; with no root, or a default config, they are today's words."""
+    entry = None
     if isinstance(name, str):
         if name in COMMANDS:
-            return COMMANDS[name]
-        if name in FIX_COMMANDS:
-            return FIX_COMMANDS[name]
-        if name in PUBLISH_COMMANDS:
-            return PUBLISH_COMMANDS[name]
-        if name in MAIN_COMMANDS:
-            return MAIN_COMMANDS[name]
-        if name in STOPPED_COMMANDS:
-            return STOPPED_COMMANDS[name]
-        if name in RESUME_COMMANDS:
-            return RESUME_COMMANDS[name]
-        if name in FIX_TEST_COMMANDS:
-            return FIX_TEST_COMMANDS[name]
-        if name in COMBINE_COMMANDS:
-            return COMBINE_COMMANDS[name]
-        if name in KEPT_COMMANDS:
-            return KEPT_COMMANDS[name]
-    raise ValueError("unknown git command")
+            entry = COMMANDS[name]
+        elif name in FIX_COMMANDS:
+            entry = FIX_COMMANDS[name]
+        elif name in PUBLISH_COMMANDS:
+            entry = PUBLISH_COMMANDS[name]
+        elif name in MAIN_COMMANDS:
+            entry = MAIN_COMMANDS[name]
+        elif name in STOPPED_COMMANDS:
+            entry = STOPPED_COMMANDS[name]
+        elif name in RESUME_COMMANDS:
+            entry = RESUME_COMMANDS[name]
+        elif name in FIX_TEST_COMMANDS:
+            entry = FIX_TEST_COMMANDS[name]
+        elif name in COMBINE_COMMANDS:
+            entry = COMBINE_COMMANDS[name]
+        elif name in KEPT_COMMANDS:
+            entry = KEPT_COMMANDS[name]
+    if entry is None:
+        raise ValueError("unknown git command")
+    if root is None:
+        return entry
+    remote, base = _names(root)
+    if (remote, base) == (anyproject.DEFAULT_REMOTE, anyproject.DEFAULT_BRANCH):
+        return entry
+    kind, words, writes = entry
+    return kind, _substitute(words, remote, base), writes
 
 
-def argv_for(name: str, directory: str, **params) -> list:
-    """The argument list of one command. Pure. A parameter that does not match its pattern is a ValueError, and so is
-    a missing, extra or unknown one. `PATH` must be given as a string; `run_git` checks it with `check_path` first."""
-    words = _command(name)[1]
+def argv_for(name: str, directory: str, _root=None, **params) -> list:
+    """The argument list of one command. Pure when `_root` is left out. A parameter that does not match its pattern is
+    a ValueError, and so is a missing, extra or unknown one. `PATH` must be given as a string; `run_git` checks it with
+    `check_path` first. With `_root`, the words and the branch patterns are the project's own."""
+    words = _command(name, _root)[1]
+    patterns = _patterns_for(_root)
     if not isinstance(directory, str) or not directory.startswith("/") or "\x00" in directory:
         raise ValueError("bad directory")
     wanted = {m for w in words for m in re.findall(r"\{([A-Z]+)\}", w)}
@@ -292,7 +364,7 @@ def argv_for(name: str, directory: str, **params) -> list:
                     ok = isinstance(value, str) and value.startswith("/") and "\x00" not in value \
                         and "\n" not in value and 0 < len(value) <= MAX_PATH
                 else:
-                    ok = isinstance(value, str) and _PATTERNS[key].fullmatch(value) is not None
+                    ok = isinstance(value, str) and patterns[key].fullmatch(value) is not None
                 if not ok:
                     raise ValueError("bad " + key)
                 w = w.replace("{" + key + "}", value)
@@ -370,7 +442,7 @@ def run_git(name: str, root, worktree: str | None = None, at_root: bool = False,
     """Run one command of the list. `root` is the umwayi root. A command about a tree needs `worktree`, which must pass
     `check_path` first (or `at_root=True`, to ask the root repo itself, as the path check does for the common dir).
     GitError if git cannot be run; a non-zero exit is a result, not an error."""
-    kind, words, _ = _command(name)
+    kind, words, _ = _command(name, root)
     base = real_root(root)
     if kind == "tree" and not at_root:
         if worktree is None:
@@ -384,7 +456,7 @@ def run_git(name: str, root, worktree: str | None = None, at_root: bool = False,
         if "PATH" not in params:
             raise ValueError("wrong parameters")
         params = dict(params, PATH=check_path(root, params["PATH"]))
-    code, out = _spawn(argv_for(name, directory, **params))
+    code, out = _spawn(argv_for(name, directory, _root=root, **params))
     return GitResult(code, out)
 
 
@@ -404,9 +476,15 @@ def worktree_name(goal: str, task: str | None = None) -> str:
     return goal.lower() + ("-plan" if task is None else "-" + task.lower())
 
 
-def task_branch(goal: str, task: str) -> str:
+def task_branch(goal: str, task: str, prefix="umwayi/") -> str:
+    """The task branch of one task: the prefix and the lowercased ids. The default prefix is today's `umwayi/`, so the
+    default name is the one `goalpacket.branch_name` gives, byte for byte. Pure."""
     _ids(goal, task)
-    return gp.branch_name(goal, task)
+    if not anyproject.valid_branch_prefix(prefix):
+        raise ValueError("bad prefix")
+    if prefix == anyproject.DEFAULT_BRANCH_PREFIX:
+        return gp.branch_name(goal, task)
+    return f"{prefix}{goal.lower()}-{task.lower()}"
 
 
 def kept_branch(goal: str, task: str, n: int) -> str:
@@ -623,7 +701,7 @@ def origin_main_tip(root):
 def branch_behind_origin(root, branch: str) -> bool:
     """True when `refs/remotes/origin/main` exists and the task branch does not hold it (G-0043 T-02). A root with no
     `origin/main` is never behind. Reads only; umwayi never fetches here, so it is as fresh as the last fetch."""
-    if not (isinstance(branch, str) and _BRANCH.fullmatch(branch)):
+    if not (isinstance(branch, str) and _branch_re(_prefix(root)).fullmatch(branch)):
         raise ValueError("bad BRANCH")
     if not run_git("has_origin_main", root).ok:
         return False
@@ -639,7 +717,7 @@ def fork_point(root, branch: str):
     """The fork point of the task branch and the local `main` (their merge base), or None when git cannot say.
     A pull request changes its branch against its base branch, not against the older base the task started from, so
     the file count of the pull request counts from here (muse try 6, step 17). Reads only."""
-    if not (isinstance(branch, str) and _BRANCH.fullmatch(branch)):
+    if not (isinstance(branch, str) and _branch_re(_prefix(root)).fullmatch(branch)):
         return None
     try:
         r = run_git("fork_point", root, BRANCH=branch)
@@ -782,7 +860,7 @@ def leftover(root, goal: str, task: str | None = None) -> list:
     base = real_root(root)
     path = worktree_path(base, goal, task)
     wt = worktree_root_of(base)
-    branch = None if task is None else task_branch(goal, task)
+    branch = None if task is None else task_branch(goal, task, _prefix(root))
     found = []
     if _lstat(path) is not None:
         found.append(("folder", path))
@@ -896,7 +974,7 @@ def _make(root, goal, task, base) -> Made:
             added = run_git("worktree_add_detached", root, PATH=path, BASE=base)
             branch = None
         else:
-            branch = task_branch(goal, task)
+            branch = task_branch(goal, task, _prefix(root))
             added = run_git("worktree_add", root, BRANCH=branch, PATH=path, BASE=base)
         if not added.ok:
             raise Refused("config")  # nothing else is touched
@@ -946,13 +1024,16 @@ def make_plan(root, goal: str, base: str) -> Made:
 _FIX_BRANCH = re.compile(r"umwayi/g-([0-9]{4,})-t-([0-9]{2})")
 
 
-def fix_ids(branch) -> tuple:
-    """(goal, task) of a task branch `umwayi/g-NNNN-t-NN`. Pure; it starts no git. ValueError for any other name."""
-    m = _FIX_BRANCH.fullmatch(branch) if isinstance(branch, str) else None
+def fix_ids(branch, prefix="umwayi/") -> tuple:
+    """(goal, task) of a task branch `umwayi/g-NNNN-t-NN`. Pure; it starts no git. ValueError for any other name. With a
+    prefix, the branch is checked against that prefix instead."""
+    if not anyproject.valid_branch_prefix(prefix):
+        raise ValueError("bad prefix")
+    m = _fix_branch_re(prefix).fullmatch(branch) if isinstance(branch, str) else None
     if m is None:
         raise ValueError("bad task branch")
     goal, task = "G-" + m.group(1), "T-" + m.group(2)
-    if task_branch(goal, task) != branch:
+    if task_branch(goal, task, prefix) != branch:
         raise ValueError("bad task branch")
     return goal, task
 
@@ -988,7 +1069,7 @@ def make_fix(root, branch: str) -> Made:
     local `main` (`config`). The branch must exist (`no_branch`). Every `leftover` of the task stops it, apart from the
     branch itself, and the cap of eight worktrees still applies (`leftover`). A failed add is `config`. A wrong new
     worktree is removed (no force) and is `dirty`. `Made.base` is the tip of the branch the tree was checked out at."""
-    goal, task = fix_ids(branch)
+    goal, task = fix_ids(branch, _prefix(root))
     try:
         if not is_repo(root) or not has_main(root):
             raise Refused("config")
