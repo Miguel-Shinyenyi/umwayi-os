@@ -4179,3 +4179,12 @@ Read on 2026-12-16 from `muse exec --help`, `claude --help`, `gh pr merge --help
 - A project's own settings: `umwayi.json` has seven keys (project_name, pr_header, own_files, test_command, tools, commit_author, excerpts). It has no key for the default branch, the remote, the branch prefix or the code host. The code names the branch `main` in 116 places and the remote `origin` in 24, builds branch names as `umwayi/g-NNNN-t-NN`, and calls `gh` 41 times, so a project on another default branch or on GitLab or Bitbucket cannot be built yet.
 - units.yaml (version, public, providers, limits, video) and autonomy.yaml (ten keys) hold the owner's settings and were read only for their key lists; their ranges and what each key is for were not checked against use.
 - Not read: OpenCode beyond its ACP launch, `git` features beyond worktree, diff, log, merge, push, fetch, apply and notes, and the optional keys of rules.yaml and guidance.yaml.
+
+## Grow pass tools
+
+### 502. What the grow save, fresh and behind tools do not cover
+
+- `--save-asks DIR` keeps every helper prompt byte for byte with its reply, plus `asks.json` with N, role, agent, when and char counts. It refuses on a private root without the `excerpts: true` project key, a DIR that is not empty or inside `.git`, and a DIR under the root that git does not ignore. At most 200 asks are kept and one file holds at most 200 KiB, so a very long pass is cut and the counts still name the full reply.
+- `--fresh` copies the grow state and tree files to `.umwayi/backup/<UTC stamp>-...` (at most 10 stamps) and then clears the asked keys, the asked-today counter and all but the root node. It never clears `calls_today` and refuses when any node is queued or running. Manual use only: `keep` and `--auto` reject `--fresh`.
+- A root behind its local `origin/main` prints one fixed line naming the count. `grow --auto` and each `keep` round then run nothing; manual `grow` prints the line and still runs. A root that is not a git checkout, has no `origin/main` ref, or whose git call fails reads as not behind and still runs.
+- The save folder and the backup folder are runtime records, never tracked files: the save folder must sit where git ignores it, and the backup folder inherits the ignore mark of `.umwayi`.
