@@ -46,6 +46,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from umwayi import goallog, logbook, taskqueue
+from umwayi import goalgit as _goalgit
 from umwayi.errors import UmwayiError
 from umwayi.fsutil import atomic_write
 
@@ -592,6 +593,200 @@ def find_unsharded_tests(root: Path, budget: Budget) -> list:
     return out
 
 
+# --------------------------------------------------------------------------------------------- uncalled
+
+UNCALLED_LINE = "scan: uncalled skipped, git could not be read"
+UNCALLED_SINCE_DAYS = 30
+DEF_RX = re.compile(r"^\+(?:async\s+def\s+|def\s+|class\s+)([A-Za-z_][A-Za-z0-9_]*)")
+PR_RX = re.compile(r"#(\d+)")
+
+
+def _uncalled_git(root: Path, *args: str):
+    """(code, text) of one local git command, or None when git cannot be read. Local only, never the network."""
+    try:
+        code, out = _goalgit._spawn(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+                                      "-C", os.fspath(root), *args])
+    except Exception:  # noqa: BLE001  fail closed: no finding is ever invented
+        return None
+    try:
+        return code, out.decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _uncalled_since(root: Path, today: str) -> str:
+    """The day after the last scan's date, or 30 days back for the first scan. Plain dates only."""
+    sid = latest_id(root)
+    if sid is not None:
+        try:
+            at = load_report(root, sid).get("at")
+        except ScanError:
+            at = None
+        if isinstance(at, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", at):
+            return at
+    try:
+        return (_date.fromisoformat(today) - timedelta(days=UNCALLED_SINCE_DAYS)).isoformat()
+    except ValueError:
+        return today
+
+
+def _uncalled_merges(root: Path, since: str):
+    """[(hash, first_parent, pr)] of the merge commits since the given day, oldest first, or None on git failure.
+
+    Local only: `git log --merges --first-parent`. The pull request number comes from the merge message
+    (`#N`); a merge without one carries "unknown" and still counts, so its defs are still checked."""
+    got = _uncalled_git(root, "log", "--merges", "--first-parent", f"--since={since}",
+                        "--format=%H%x1f%P%x1f%s", "--")
+    if got is None:
+        return None
+    code, text = got
+    if code != 0:
+        return None
+    out = []
+    for line in text.splitlines():
+        parts = line.split("\x1f", 2)
+        if len(parts) != 3 or not re.fullmatch(r"[0-9a-f]{4,64}", parts[0]):
+            continue
+        parents = parts[1].split()
+        if not parents or not re.fullmatch(r"[0-9a-f]{4,64}", parents[0]):
+            continue
+        m = PR_RX.search(parts[2])
+        out.append((parts[0], parents[0], m.group(1) if m else "unknown"))
+    return out
+
+
+def _uncalled_added(root: Path, first_parent: str, head: str, folders: tuple):
+    """{(file, name): True} of the public module level functions and classes the merge added, or None on failure.
+
+    `git diff` of the merge's first parent range, added lines only. Only unindented `def` and `class` lines count:
+    a method or a nested def is never a finding. Dunder and private names are dropped here already."""
+    got = _uncalled_git(root, "diff", first_parent, head, "--unified=0", "--", *folders)
+    if got is None:
+        return None
+    code, text = got
+    if code != 0:
+        return None
+    out: dict = {}
+    rel: str | None = None
+    for line in text.splitlines():
+        if line.startswith("+++ "):
+            path = line[6:].strip()
+            if path.startswith('b/'):
+                path = path[2:]
+            rel = path.strip('"') if path != "/dev/null" else None
+            if rel is not None and (not rel.endswith(".py") or _is_test_rel(rel)):
+                rel = None
+            continue
+        if rel is None or not line.startswith("+") or line.startswith("+++"):
+            continue
+        m = DEF_RX.match(line)
+        if not m:
+            continue
+        name = m.group(1)
+        if name.startswith("_"):
+            continue
+        if Path(rel).name.endswith("_cli.py") or name == "main":
+            continue  # entry points of *_cli.py files are wired by the command line, not by a call
+        out[(rel, name)] = True
+    return out
+
+
+def _is_test_rel(rel: str) -> bool:
+    return rel == "tests" or rel.startswith("tests/") or Path(rel).name.startswith("test_")
+
+
+def _name_in_all(text: str, name: str) -> bool:
+    m = re.search(r"__all__\s*=\s*[\(\[][^\)\]]*", text)
+    if not m:
+        return False
+    return re.search(r"""['"]""" + re.escape(name) + r"""['"]""", m.group(0)) is not None
+
+
+def find_uncalled(root, budget: Budget, today: str, out=None) -> list:
+    """Rule (u): a public module level function or class that a commit merged since the previous scan added, and
+    that nothing calls. The first scan looks at the last 30 days of merge commits (`git log --merges
+    --first-parent`; local git only, no network); later scans look at merges since the last scan's date. Added
+    means an added `def` or `class` line in `git diff` of the merge's first parent range, at any depth of the
+    diff but only unindented lines, so methods and nested defs never count. References are counted with a word
+    boundary search over the project's own source folders (the scan's `umwayi/`, `deploy/`, `tools/`), outside
+    the defining file's own definition line and outside test files (`tests/`, `test_*.py`): a name with 0 such
+    references is a finding, `uncalled: NAME in FILE (added by pull request N)`. Skipped: dunder names, names
+    listed in a `__all__`, names used as a string in `getattr`, and entry points (`main`, files named like
+    `*_cli.py`). On a git failure no finding is invented: the scan prints one fixed line and this rule gives
+    nothing. Each finding holds its merge's pull request number."""
+    root = Path(root)
+    folders = tuple(d for d in SCAN_MODULE_DIRS if (root / d).is_dir() and not (root / d).is_symlink())
+    if not folders:
+        return []
+    merges = _uncalled_merges(root, _uncalled_since(root, today))
+    if merges is None:
+        if out is not None:
+            try:
+                out(UNCALLED_LINE)
+            except Exception:  # noqa: BLE001  the missed list below still says it
+                pass
+        if "uncalled: git could not be read" not in budget.missed:
+            budget.missed.append("uncalled: git could not be read")
+        return []
+    added: dict = {}
+    pr_of: dict = {}
+    for head, first_parent, pr in merges:
+        defs = _uncalled_added(root, first_parent, head, folders)
+        if defs is None:
+            if out is not None:
+                try:
+                    out(UNCALLED_LINE)
+                except Exception:  # noqa: BLE001
+                    pass
+            if "uncalled: git could not be read" not in budget.missed:
+                budget.missed.append("uncalled: git could not be read")
+            return []
+        for key in defs:
+            added[key] = True
+            pr_of.setdefault(key, pr)
+    if not added:
+        return []
+    rels = _walk_py(root, SCAN_MODULE_DIRS, budget)
+    texts: dict = {}
+    for rel in rels:
+        if _is_test_rel(rel):
+            continue
+        text = _read_text(root, rel, budget)
+        if text is not None:
+            texts[rel] = text
+    out_findings = []
+    for (rel, name), _ in sorted(added.items()):
+        if _is_test_rel(rel):
+            continue
+        if (rel, name) in {(f["file"], f["name"]) for f in out_findings}:
+            continue
+        own = texts.get(rel)
+        if own is not None and _name_in_all(own, name):
+            continue  # exported through __all__: that is a use
+        word = re.compile(r"\b" + re.escape(name) + r"\b")
+        get = re.compile(r"getattr\s*\([^)]*['\"]" + re.escape(name) + r"['\"]")
+        if any(get.search(t) for t in texts.values()):
+            continue  # reached through getattr: that is a use
+        defline = re.compile(r"^(?:async\s+def|def|class)\s+" + re.escape(name) + r"\b")
+        refs = 0
+        for scanned, text in texts.items():
+            for line in text.splitlines():
+                if scanned == rel and defline.match(line):
+                    continue  # the definition line itself names it: not a reference
+                if word.search(line):
+                    refs += 1
+                    break
+        if refs:
+            continue
+        pr = pr_of.get((rel, name), "unknown")
+        by = f"pull request {pr}" if pr != "unknown" else "a merge without a pull request number"
+        out_findings.append({"key": f"uncalled:{rel}:{name}", "kind": "uncalled", "file": rel, "name": name,
+                             "rule": "u", "named_in": 0,
+                             "detail": f"uncalled: {name} in {rel} (added by {by}). Nothing names it as a whole "
+                                       f"word outside its own definition line and outside test files."})
+    return out_findings
+
+
 # --------------------------------------------------------------------------------------------- harm
 
 
@@ -844,6 +1039,8 @@ def _row_title(finding: dict) -> str:
         action = f"set or remove unset switch {name} read in {finding['file']}"
     elif kind == "unsharded-test":
         action = f"put test {finding['file']} in a CI shard"
+    elif kind == "uncalled":
+        action = f"wire up or remove uncalled {name} from {finding['file']}"
     elif kind in ("rule-harm", "guard-harm"):
         action = f"review harmful {finding['file'] or name} ({finding['detail'].split(';')[0]})"
     elif kind == "check-harm":
@@ -1019,8 +1216,8 @@ def propose_harm_amendment(root, sid: str, finding: dict, today: str, out=None) 
 
 def _harm_order(finding: dict) -> tuple:
     order = {"rule-harm": 0, "guard-harm": 1, "check-harm": 2, "fix-cause-harm": 3, "deprecated": 4,
-             "unused-def": 5, "unused-module": 6, "unset-switch": 7, "unsharded-test": 8}
-    return (order.get(finding["kind"], 9), finding["key"])
+             "unused-def": 5, "unused-module": 6, "unset-switch": 7, "unsharded-test": 8, "uncalled": 9}
+    return (order.get(finding["kind"], 10), finding["key"])
 
 
 def scan_fixes_on(root) -> bool:
@@ -1073,6 +1270,8 @@ def run(root, today: str | None = None, deadline_s: float = SCAN_S, max_files: i
         findings += [f for f in find_unset_switches(root, budget) if live(f)]
     if budget.take_phase("unsharded tests"):
         findings += [f for f in find_unsharded_tests(root, budget) if live(f)]
+    if budget.take_phase("uncalled functions"):
+        findings += [f for f in find_uncalled(root, budget, today, out) if live(f)]
     harm_findings: list = []
     evidence: dict = {}
     step1 = True

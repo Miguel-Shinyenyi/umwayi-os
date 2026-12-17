@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import os
 
+from umwayi import anyproject
 from umwayi import goalgit as gg, goalstate as gs, kill
 from umwayi.errors import UmwayiError
 
@@ -33,7 +34,7 @@ def ensure(root, goal: str, task: str):
     """None if the task's worktree folder is there or was made again; `kill` if the switch is on and it is missing;
     `worktree` if it could not be made again. It never changes a folder that is there."""
     try:
-        branch = gg.task_branch(goal, task)
+        branch = gg.task_branch(goal, task, anyproject.branch_prefix(root))
         path = gg.worktree_path(gg.real_root(root), goal, task)
     except ValueError:
         return "worktree"
@@ -52,7 +53,7 @@ def remove(root, goal: str, task: str) -> bool:
     """Remove the task's worktree if it is clean at the tip of the task branch: `git worktree remove`, no force, the branch
     stays. False if it was left where it is. The caller asks this only for a worktree it made itself."""
     try:
-        head = gg.run_git("branch_exists", root, BRANCH=gg.task_branch(goal, task))
+        head = gg.run_git("branch_exists", root, BRANCH=gg.task_branch(goal, task, anyproject.branch_prefix(root)))
         return gg.remove_unused(root, goal, task, head.text()).removed
     except (gg.GitError, ValueError):
         return False
@@ -109,7 +110,7 @@ def _remove_stopped(root, goal: str, task: str) -> bool:
         if kill.stopped(kill.state(root)) or not gs.task_free(root, goal, task) \
                 or gs.read_task(root, goal, task)["state"] == "running":
             return False
-        tip = gg.run_git("branch_exists", root, BRANCH=gg.task_branch(goal, task))
+        tip = gg.run_git("branch_exists", root, BRANCH=gg.task_branch(goal, task, anyproject.branch_prefix(root)))
         return tip.ok and gg.reclaim(root, goal, task, tip.text()).removed
     except (UmwayiError, ValueError, OSError):
         return False

@@ -424,6 +424,15 @@ def _family_title(family, part):
     return base[:TITLE_MAX] or "Goals"
 
 
+def _cause_of(error) -> str:
+    """The over capacity cause of a failed add: width, depth or
+    outside from the tree refusal, else shape."""
+    word = getattr(error, "word", "")
+    if word in ("width", "depth", "outside"):
+        return word
+    return "shape"
+
+
 def place_grouped(tree, parent_id, goals, families=None):
     """Add every proposal under the parent, grouping what does not fit.
 
@@ -441,37 +450,64 @@ def place_grouped(tree, parent_id, goals, families=None):
     empty when every proposal landed. Over titles are the proposals
     that could not land: past the width cap, past the depth cap, with
     a claim outside the parent, or out of record shape. The input
-    tree is never changed.
+    tree is never changed. place_grouped_causes places the same way
+    and also reports one cause word per over title.
     """
+    made, ids, over, note, _causes = _place_with_causes(
+        tree, parent_id, goals, families)
+    return made, ids, over, note
+
+
+def place_grouped_causes(tree, parent_id, goals, families=None):
+    """Add every proposal under the parent, grouping what does not fit.
+
+    The same placement as place_grouped. Returns (new tree, ids
+    placed, over titles, note, causes): causes holds one word per over
+    title, in order, from the fixed words width, depth, outside and
+    shape. A missing parent counts every proposal as shape, since the
+    record has no such parent. The input tree is never changed.
+    """
+    return _place_with_causes(tree, parent_id, goals, families)
+
+
+def _place_with_causes(tree, parent_id, goals, families=None):
+    """(new tree, ids placed, over titles, note, causes): the shared
+    placement behind place_grouped and place_grouped_causes."""
     wanted = list(goals) if isinstance(goals, (list, tuple)) else []
     titles = [_goal_title(goal, pos) for pos, goal in enumerate(wanted)]
     node = goaltree.node(tree, parent_id)
     if node is None:
-        return tree, [], titles, "unknown"
+        return tree, [], titles, "unknown", ["shape"] * len(titles)
     if _depth_of(parent_id) >= MAX_DEPTH:
-        return tree, [], titles, "depth"
+        return tree, [], titles, "depth", ["depth"] * len(titles)
     room = MAX_WIDTH - len(goaltree.children(tree, parent_id))
     if room <= 0:
-        return tree, [], titles, "width"
+        return tree, [], titles, "width", ["width"] * len(titles)
+    causes: list = []
     if _depth_of(parent_id) > 1:
-        made, ids, over = _place_direct(tree, parent_id, wanted, titles)
+        made, ids, over = _place_direct(tree, parent_id, wanted, titles,
+                                        causes)
         if not over:
-            return made, ids, over, ""
+            return made, ids, over, "", causes
         full = len(goaltree.children(made, parent_id)) >= MAX_WIDTH
-        return made, ids, over, "width" if full else ""
+        return made, ids, over, "width" if full else "", causes
     if len(wanted) <= room:
-        made, ids, over = _place_direct(tree, parent_id, wanted, titles)
-        return made, ids, over, ""
-    return _place_nested(tree, parent_id, wanted, titles, families, room)
+        made, ids, over = _place_direct(tree, parent_id, wanted, titles,
+                                        causes)
+        return made, ids, over, "", causes
+    return _place_nested(tree, parent_id, wanted, titles, families, room,
+                         causes)
 
 
-def _place_direct(tree, parent_id, wanted, titles):
-    """Direct children in input order; what does not fit is over."""
+def _place_direct(tree, parent_id, wanted, titles, causes):
+    """Direct children in input order; what does not fit is over, with
+    one cause word per over title appended to causes."""
     made = tree
     ids, over = [], []
     for pos, goal in enumerate(wanted):
         if len(goaltree.children(made, parent_id)) >= MAX_WIDTH:
             over.append(titles[pos])
+            causes.append("width")
             continue
         try:
             area = _area_list(goal.get("area")) if isinstance(goal, dict) else []
@@ -479,16 +515,18 @@ def _place_direct(tree, parent_id, wanted, titles):
             made = goaltree.add_child(made, parent_id, goal["title"],
                                       goal["aim"], area,
                                       checks=list(checks or ()))
-        except Exception:
+        except Exception as error:
             over.append(titles[pos])
+            causes.append(_cause_of(error))
             continue
         kids = goaltree.children(made, parent_id)
         ids.append(kids[-1]["id"])
     return made, ids, over
 
 
-def _place_nested(tree, parent_id, wanted, titles, families, room):
-    """Every proposal under family and chunk nodes, in sorted order."""
+def _place_nested(tree, parent_id, wanted, titles, families, room, causes):
+    """Every proposal under family and chunk nodes, in sorted order,
+    with one cause word per over title appended to causes."""
     fams = [_goal_family(families, pos) for pos in range(len(wanted))]
     areas = [wanted[pos].get("area") if isinstance(wanted[pos], dict)
              else None for pos in range(len(wanted))]
@@ -524,6 +562,7 @@ def _place_nested(tree, parent_id, wanted, titles, families, room):
             for _top, idxs in chunks:
                 for pos in idxs:
                     over.append(titles[pos])
+                    causes.append("width")
             continue
         leaves = []
         for _top, idxs in chunks:
@@ -539,9 +578,10 @@ def _place_nested(tree, parent_id, wanted, titles, families, room):
                 "Goals of the %s family from one grow pass."
                 % (family or "whole module"),
                 _union_area([area for _pos, _goal, area, _checks in leaves]))
-        except Exception:
+        except Exception as error:
             for pos, _goal, _area, _checks in leaves:
                 over.append(titles[pos])
+                causes.append(_cause_of(error))
             continue
         family_id = goaltree.children(made, parent_id)[-1]["id"]
         total = len(chunks)
@@ -554,9 +594,10 @@ def _place_nested(tree, parent_id, wanted, titles, families, room):
                     _union_area([_area_list(wanted[pos].get("area"))
                                  if isinstance(wanted[pos], dict) else []
                                  for pos in idxs]))
-            except Exception:
+            except Exception as error:
                 for pos in idxs:
                     over.append(titles[pos])
+                    causes.append(_cause_of(error))
                 continue
             chunk_id = goaltree.children(made, family_id)[-1]["id"]
             for pos in idxs:
@@ -567,14 +608,15 @@ def _place_nested(tree, parent_id, wanted, titles, families, room):
                     made = goaltree.add_child(made, chunk_id, goal["title"],
                                               goal["aim"], area,
                                               checks=list(checks or ()))
-                except Exception:
+                except Exception as error:
                     over.append(titles[pos])
+                    causes.append(_cause_of(error))
                     continue
                 kids = goaltree.children(made, chunk_id)
                 ids.append(kids[-1]["id"])
         used += 1
     note = "width" if tight else ""
-    return made, ids, over, note
+    return made, ids, over, note, causes
 
 
 def add_goals(tree, parent_id, goals):

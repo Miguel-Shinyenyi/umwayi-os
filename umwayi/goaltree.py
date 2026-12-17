@@ -35,6 +35,9 @@ MAX_TREE_FILE = 2 * 1024 * 1024
 # Depth 4 and width 7 allow at most 1 + 7 + 49 + 343 = 400 nodes. A record
 # over this count is refused with the size word.
 MAX_NODES = 400
+# A node area holds at most 200 claims. Old tree files with a 40 entry
+# area still validate: the bound only grew.
+MAX_AREA_CLAIMS = 200
 OUT_DIR = "." + "umwayi"
 OUT_NAME = "goal-tree.json"
 
@@ -236,7 +239,7 @@ def validate(record):
         if not _text_ok(item["aim"], 1, 2000, "\n\t"):
             _refuse("shape")
         area = item["area"]
-        if (not isinstance(area, list) or not 1 <= len(area) <= 40
+        if (not isinstance(area, list) or not 1 <= len(area) <= MAX_AREA_CLAIMS
                 or any(not _claim_ok(claim) for claim in area)):
             _refuse("shape")
         new = item["new"]
@@ -369,7 +372,7 @@ def new_tree(module, title, aim, area, today):
         _refuse("shape")
     if not _text_ok(aim, 1, 2000, "\n\t"):
         _refuse("shape")
-    if (not isinstance(area, list) or not 1 <= len(area) <= 40
+    if (not isinstance(area, list) or not 1 <= len(area) <= MAX_AREA_CLAIMS
             or any(not _claim_ok(claim) for claim in area)):
         _refuse("shape")
     if not _made_ok(today):
@@ -415,7 +418,7 @@ def add_child(record, parent_id, title, aim, area, new=(), checks=(), depends=()
         _refuse("shape")
     if not _text_ok(aim, 1, 2000, "\n\t"):
         _refuse("shape")
-    if (not isinstance(area, (list, tuple)) or not 1 <= len(area) <= 40
+    if (not isinstance(area, (list, tuple)) or not 1 <= len(area) <= MAX_AREA_CLAIMS
             or any(not _claim_ok(claim) for claim in area)):
         _refuse("shape")
     if (not isinstance(new, (list, tuple))

@@ -1,0 +1,5 @@
+The aim doesn't fit this file. `deploy/shadow.py` is the panel's shadow mode, and its docstring says it never merges, approves, comments or pushes. It only asks GitHub for read-only data, has judges vote, and writes one row next to what the owner did. The aim asks it to open a pull request, wait for checks and merge, which reverses that rule. It also adds write actions to a file whose tests (including `tests/test_deploy_driver.py`) assume it is read only. The slice names no module for queue-to-merge work, and `deploy/driver.py` is a more likely home. The aim should say whether it means changing shadow mode, or it should point at the right file.
+
+UMWAYI-VERDICT 441b57336c3ddb3f {"verdict": "reject", "codes": ["not_the_goal", "scope"], "line": "deploy/shadow.py is a read-only judge that never merges, so an aim to open and merge pull requests contradicts it and belongs elsewhere."}
+Agent u-tester finished (exit 0) after 6 s.
+Budget: run a53b4f9a659c2017 settled, measured 6 UU (55493 micros).
