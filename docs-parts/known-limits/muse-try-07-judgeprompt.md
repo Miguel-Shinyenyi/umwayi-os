@@ -1,6 +1,6 @@
 section: Grow pass fixes
 title: What the judge future aim note and the created files block still do not cover
-number: 500
+number: 501
 
 The judge future note (Out-17, 2026-12-17) tells both judges that the aim describes a change not made yet. Judge the aim against what the slice shows today, not whether the change already exists. A file, test or helper that the aim or the new list names is created by the goal and need not be in the slice. Reject for a missing test only when the aim asks for no test, or names a test file the slice shows already exists and contradicts. Never give tests_missing and wrong_behaviour for something the goal itself adds or fixes. The node new list is carried as the files the goal creates block when it is not empty. Without new files the prompt is the old text plus the fixed lines only. The verdict line and the nonce handling are unchanged.
 
