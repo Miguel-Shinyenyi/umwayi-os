@@ -4127,6 +4127,10 @@ The created file check (Q-0684, 2026-12-17) counts a check as runnable when its 
 - File-like means a slash (relative only) or a basename with a lettered stem and a short alphanumeric extension. Flags, absolute paths, ./... and module dots like py.test_cart are not file-like and never refuse.
 - The prose check runs first. A line that reads as prose stays refused even when it names a created file.
 
+### 499. What the excerpt allowance pass still does not cover
+
+The allow pass (2026-12-17) lets the project key rule excerpts (false is off for all, true is on for all helpers on any root, a list is on for those only, absent is on for a known helper on a public root), keys the replay on the prompt templates, extends fixed claims with areas the aim or checks name, and repairs leaves refused only for nocheck with one guide ask each. It still leaves edges. A list entry matches a known agent name exactly, with no case folding, and an entry that names nobody never matches. The replay version hashes the guide, gaps, proven and judge prompt texts only, so a split prompt change asks nothing again. The claim step reads only tokens with a slash in them that are files of the map, so a bare file name never extends a claim, and at most four areas are added per leaf, in named order. A repair runs only for a leaf refused solely for nocheck, at most three per pass, and the reply parses whole, so the guide preamble lands in the leaf checks as sentences beside the new command.
+
 ## Helper tools and the repository
 
 ### 493. Options of the helper tools and of GitHub that umwayi-os does not use yet

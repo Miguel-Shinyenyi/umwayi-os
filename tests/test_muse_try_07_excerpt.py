@@ -1,12 +1,12 @@
-"""Muse try 7, excerpts (2026-12-16): fail closed plus the scratch checks.
+"""Muse try 7, excerpts (2026-12-16, allowance 2026-12-17): fail closed plus the scratch checks.
 
 The excerpt step appends the first lines of the asked source files to
-the there, gaps, proven and judge vote prompts. Fail closed: only a
-public root plus a known non-Muse agent gets excerpts. Every doubt
-means no excerpts for that agent: an unreadable agents file, a name
-that is not in the file, a missing or unreadable units file, or a
-public mark that is not exactly true. A known Muse agent gets no
-excerpts even on a public root.
+the there, gaps, proven and judge vote prompts. The project key rules:
+false is off for all, true is on for all helpers on any root, a list
+is on for those agents only. With the key absent a known helper on a
+public root gets excerpts, Muse included; a Muse agent on a root that
+is not public reads as off. Every doubt means no excerpts for that
+agent: an unreadable agents file or a name that is not in the file.
 
 These tests run on the planted web front and database of
 tests/planted.py with a real map from `codemap.build`, and on full
@@ -211,14 +211,21 @@ class ExcerptPromptTests(unittest.TestCase):
         finally:
             tmp.cleanup()
 
-    def test_the_project_key_defaults_to_true_and_false_means_off(self):
+    def test_the_project_key_parses_false_true_list_and_absent(self):
         tmp, root, _work = planted_root()
         try:
-            self.assertIs(anyproject.excerpts(root), True)
+            self.assertIsNone(anyproject.excerpts(root))
             (root / "umwayi.json").write_text(json.dumps({"excerpts": False}), encoding="utf-8")
             self.assertIs(anyproject.excerpts(root), False)
-            (root / "umwayi.json").write_text(json.dumps({"excerpts": "yes"}), encoding="utf-8")
+            (root / "umwayi.json").write_text(json.dumps({"excerpts": True}), encoding="utf-8")
             self.assertIs(anyproject.excerpts(root), True)
+            (root / "umwayi.json").write_text(json.dumps({"excerpts": ["guide-a", "judge-a"]}),
+                                              encoding="utf-8")
+            self.assertEqual(anyproject.excerpts(root), ["guide-a", "judge-a"])
+            (root / "umwayi.json").write_text(json.dumps({"excerpts": "yes"}), encoding="utf-8")
+            self.assertIsNone(anyproject.excerpts(root))
+            (root / "umwayi.json").write_text(json.dumps({"excerpts": ["guide-a", 7]}), encoding="utf-8")
+            self.assertIsNone(anyproject.excerpts(root))
         finally:
             tmp.cleanup()
 
@@ -294,7 +301,7 @@ class FailClosedTests(unittest.TestCase):
         finally:
             tmp.cleanup()
 
-    def test_a_muse_agent_on_a_public_root_gets_no_excerpts(self):
+    def test_a_muse_agent_on_a_public_root_gets_excerpts(self):
         tmp, root, work = planted_root()
         try:
             write_agents(root, work, [("muse-guide", "muse", "muse"),
@@ -305,11 +312,8 @@ class FailClosedTests(unittest.TestCase):
             fake = FakePanel()
             found = goalgrow.grow(root, fake, TODAY, guide="muse-guide",
                                   judges=("muse-j1", "muse-j2"))
-            for _role, prompt in fake.calls:
-                self.assertFalse(has_excerpt_line(prompt))
-            for agent in ("muse-guide", "muse-j1", "muse-j2"):
-                self.assertIn("excerpts off for %s: the agent runs on Muse" % agent,
-                              found["line"])
+            self.assertTrue(any(has_excerpt_line(p) for _role, p in fake.calls))
+            self.assertNotIn("excerpts off", found["line"])
         finally:
             tmp.cleanup()
 
@@ -343,6 +347,88 @@ class FailClosedTests(unittest.TestCase):
                                   judges=("judge-a", "judge-b"))
             self.assertTrue(any(has_excerpt_line(p) for _role, p in fake.calls))
             self.assertNotIn("excerpts off", found["line"])
+        finally:
+            tmp.cleanup()
+
+
+class ExcerptAllowanceTests(unittest.TestCase):
+    def test_true_lets_a_muse_agent_on_a_non_public_root_read(self):
+        tmp, root, work = planted_root()
+        try:
+            write_agents(root, work, [("muse-guide", "muse", "muse"),
+                                      ("muse-j1", "muse", "muse"),
+                                      ("muse-j2", "muse", "muse")])
+            (root / "umwayi.json").write_text(json.dumps({"excerpts": True}), encoding="utf-8")
+            commit_all(root, "add Muse agents and allow excerpts, no units file")
+            fake = FakePanel()
+            found = goalgrow.grow(root, fake, TODAY, guide="muse-guide",
+                                  judges=("muse-j1", "muse-j2"))
+            self.assertTrue(any(has_excerpt_line(p) for _role, p in fake.calls))
+            self.assertNotIn("excerpts off", found["line"])
+        finally:
+            tmp.cleanup()
+
+    def test_a_list_allows_only_the_named_agents(self):
+        tmp, root, work = planted_root()
+        try:
+            write_agents(root, work, [("guide-a", "claude-code", "claude"),
+                                      ("judge-a", "claude-code", "claude"),
+                                      ("judge-b", "claude-code", "claude")])
+            (root / "units.yaml").write_text(PUBLIC_UNITS, encoding="utf-8")
+            (root / "umwayi.json").write_text(json.dumps({"excerpts": ["guide-a"]}),
+                                              encoding="utf-8")
+            commit_all(root, "add known agents, mark public, allow the guide only")
+            fake = FakePanel()
+            found = goalgrow.grow(root, fake, TODAY, guide="guide-a",
+                                  judges=("judge-a", "judge-b"))
+            guide_prompts = [p for role, p in fake.calls if role != "judge"]
+            judge_prompts = [p for role, p in fake.calls if role == "judge"]
+            self.assertTrue(guide_prompts)
+            self.assertTrue(judge_prompts)
+            self.assertTrue(any(has_excerpt_line(p) for p in guide_prompts))
+            for prompt in judge_prompts:
+                self.assertFalse(has_excerpt_line(prompt))
+            for agent in ("judge-a", "judge-b"):
+                self.assertIn("excerpts off for %s: the project did not allow it" % agent,
+                              found["line"])
+            self.assertNotIn("excerpts off for guide-a", found["line"])
+        finally:
+            tmp.cleanup()
+
+    def test_false_means_no_excerpts_for_all(self):
+        tmp, root, work = planted_root()
+        try:
+            write_agents(root, work, [("guide-a", "claude-code", "claude"),
+                                      ("judge-a", "claude-code", "claude"),
+                                      ("judge-b", "claude-code", "claude")])
+            (root / "units.yaml").write_text(PUBLIC_UNITS, encoding="utf-8")
+            (root / "umwayi.json").write_text(json.dumps({"excerpts": False}), encoding="utf-8")
+            commit_all(root, "add known agents, mark public, turn excerpts off")
+            fake = FakePanel()
+            found = goalgrow.grow(root, fake, TODAY, guide="guide-a",
+                                  judges=("judge-a", "judge-b"))
+            self.assertTrue(fake.calls)
+            for _role, prompt in fake.calls:
+                self.assertFalse(has_excerpt_line(prompt))
+            self.assertNotIn("excerpts off", found["line"])
+        finally:
+            tmp.cleanup()
+
+    def test_a_muse_agent_on_a_non_public_root_gets_the_combined_note(self):
+        tmp, root, work = planted_root()
+        try:
+            write_agents(root, work, [("muse-guide", "muse", "muse"),
+                                      ("muse-j1", "muse", "muse"),
+                                      ("muse-j2", "muse", "muse")])
+            commit_all(root, "add Muse agents, no units file")
+            fake = FakePanel()
+            found = goalgrow.grow(root, fake, TODAY, guide="muse-guide",
+                                  judges=("muse-j1", "muse-j2"))
+            for _role, prompt in fake.calls:
+                self.assertFalse(has_excerpt_line(prompt))
+            for agent in ("muse-guide", "muse-j1", "muse-j2"):
+                self.assertIn("excerpts off for %s: the root is not public and the project "
+                              "did not allow it" % agent, found["line"])
         finally:
             tmp.cleanup()
 

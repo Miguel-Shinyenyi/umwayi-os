@@ -167,9 +167,16 @@ def evidence_lines(gathered, limit):
     return lines[:limit]
 
 
-def ask_key(main_goal_text, tree, gathered) -> str:
-    """The sha256 hex that keys one ask: stable for equal state."""
+def ask_key(main_goal_text, tree, gathered, version="") -> str:
+    """The sha256 hex that keys one ask: stable for equal state.
+
+    `version` is the caller code version: a changed prompt template
+    gives a new key for the same inputs, so the ask runs again. An
+    empty version keys exactly as before.
+    """
     payload = {"text": main_goal_text, "tree": tree, "gathered": gathered}
+    if version:
+        payload["version"] = version
     text = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
