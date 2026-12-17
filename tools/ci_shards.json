@@ -1040,6 +1040,14 @@
    "seconds": 0.0,
    "shard": 3
   },
+  "tests/test_g0304_deploy.py": {
+   "seconds": 9.3,
+   "shard": 6
+  },
+  "tests/test_g0304_logins.py": {
+   "seconds": 9.3,
+   "shard": 4
+  },
   "tests/test_g0304_routes.py": {
    "seconds": 9.3,
    "shard": 2
