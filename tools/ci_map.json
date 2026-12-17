@@ -365,6 +365,7 @@
   "tests/test_muse_try_07_module.py": [],
   "tests/test_muse_try_07_order.py": [],
   "tests/test_muse_try_07_proven.py": [],
+  "tests/test_muse_try_07_root.py": [],
   "tests/test_muse_try_07_slice.py": [],
   "tests/test_muse_try_07_split.py": [],
   "tests/test_muse_try_07_start.py": [],
