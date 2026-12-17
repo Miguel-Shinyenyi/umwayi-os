@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-18 | see the pull request | G-0309 and G-0310: fixes to the helper switch and the Modal deploy | python3 -m unittest tests.test_g0309_switch tests.test_g0310_deploy_fixes |
 | 2026-12-17 | 493 | G-0304 part 4: the Modal deploy pipeline, and helper sign-in by each CLI's own status command, no API key | tests.test_g0304_deploy tests.test_deploy_container tests.test_modal_projects tests.test_muse_try_06 |
 | 2026-12-17 | 492 | G-0304 part 2: three helper seats and the swap when one reaches its limit | python3 -m unittest tests.test_g0304_switch |
 | 2026-12-17 | 491 | G-0304 part 1, the free CLI route table and the probe command | python3 -m unittest tests.test_g0304_routes |
