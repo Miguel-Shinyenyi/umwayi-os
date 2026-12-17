@@ -17,6 +17,12 @@ function esc(value) {
     .replace(/'/g, "&#39;");
 }
 
+const BAD_REPLY = "The server sent a reply this page cannot read. Try again in a moment.";
+
+function enc(part) {
+  return encodeURIComponent(String(part));
+}
+
 async function api(method, path, body) {
   const options = {
     method: method,
@@ -27,11 +33,18 @@ async function api(method, path, body) {
     options.body = JSON.stringify(body);
   }
   const res = await fetch(path, options);
-  let data = {};
+  let data;
   try {
     data = await res.json();
   } catch (err) {
-    data = {};
+    const bad = new Error(BAD_REPLY);
+    bad.status = res.status;
+    throw bad;
+  }
+  if (data === null || typeof data !== "object") {
+    const bad = new Error(BAD_REPLY);
+    bad.status = res.status;
+    throw bad;
   }
   if (!res.ok) {
     const err = new Error(typeof data.error === "string" ? data.error : ("Request failed: " + res.status));
@@ -288,7 +301,7 @@ function stopChatPoll() {
 function chatPollTick(pid, listId, errorId) {
   const list = document.getElementById(listId);
   const after = list ? list.dataset.after || "0" : "0";
-  api("GET", `/api/projects/${pid}/chat?after=${after}`).then(function (data) {
+  api("GET", `/api/projects/${enc(pid)}/chat?after=${after}`).then(function (data) {
     const box = document.getElementById(listId);
     if (box) {
       box.innerHTML = renderChat(data.messages);
@@ -303,17 +316,22 @@ function chatPollTick(pid, listId, errorId) {
   });
 }
 
+let pollArgs = null;
+let visibilityBound = false;
+
 function startChatPoll(pid, listId, errorId) {
   stopChatPoll();
+  pollArgs = { pid: pid, listId: listId, errorId: errorId };
   chatTimer = setInterval(function () {
     chatPollTick(pid, listId, errorId);
   }, POLL_MS);
-  if (typeof document !== "undefined" && document.addEventListener) {
+  if (!visibilityBound && typeof document !== "undefined" && document.addEventListener) {
+    visibilityBound = true;  // one listener for the page, however often the poll restarts
     document.addEventListener("visibilitychange", function () {
       if (document.hidden) {
         stopChatPoll();
-      } else {
-        startChatPoll(pid, listId, errorId);
+      } else if (pollArgs !== null) {
+        startChatPoll(pollArgs.pid, pollArgs.listId, pollArgs.errorId);
       }
     });
   }
@@ -364,7 +382,7 @@ function initProjects() {
         api("POST", "/api/projects", { name: name }).then(function (created) {
           const pid = created.project.id;
           if (modules.length > 0) {
-            return api("PUT", `/api/projects/${pid}/modules`, { modules: modules });
+            return api("PUT", `/api/projects/${enc(pid)}/modules`, { modules: modules });
           }
           return created;
         }).then(function () {
@@ -384,8 +402,8 @@ function initProjects() {
 function initProject() {
   onPage("project", function () {
     const pid = pidOf();
-    api("GET", `/api/projects/${pid}`).then(function (data) {
-      return api("GET", `/api/projects/${pid}/goal`).then(function (goal) {
+    api("GET", `/api/projects/${enc(pid)}`).then(function (data) {
+      return api("GET", `/api/projects/${enc(pid)}/goal`).then(function (goal) {
         return { project: data.project, goal: goal.goal };
       });
     }).then(function (both) {
@@ -394,7 +412,7 @@ function initProject() {
       if (save) {
         save.addEventListener("click", function () {
           const text = document.getElementById("goal-text").value;
-          api("PUT", `/api/projects/${pid}/goal`, { text: text }).then(function (saved) {
+          api("PUT", `/api/projects/${enc(pid)}/goal`, { text: text }).then(function (saved) {
             document.getElementById("goal-saved").textContent = "Saved version " + saved.version + ".";
           }).catch(function (err) {
             if (isUnauthorized(err)) {
@@ -417,7 +435,7 @@ function initProject() {
       send.addEventListener("submit", function (ev) {
         ev.preventDefault();
         const text = document.getElementById("chat-text").value;
-        api("POST", `/api/projects/${pid}/chat`, { text: text }).then(function (data) {
+        api("POST", `/api/projects/${enc(pid)}/chat`, { text: text }).then(function (data) {
           document.getElementById("chat-list").innerHTML = renderChat(data.messages);
           document.getElementById("chat-text").value = "";
         }).catch(function (err) {
@@ -438,28 +456,28 @@ function initProject() {
           panel.hidden = panel.getAttribute("data-panel") !== name;
         });
         if (name === "board") {
-          api("GET", `/api/projects/${pid}/board`).then(function (data) {
+          api("GET", `/api/projects/${enc(pid)}/board`).then(function (data) {
             document.getElementById("board-box").innerHTML = renderBoard(data);
           }).catch(function (err) {
             showError("project-error", err);
           });
         }
         if (name === "map") {
-          api("GET", `/api/projects/${pid}/mindmap`).then(function (data) {
+          api("GET", `/api/projects/${enc(pid)}/mindmap`).then(function (data) {
             document.getElementById("map-box").innerHTML = renderMindmap(data);
           }).catch(function (err) {
             showError("project-error", err);
           });
         }
         if (name === "stories") {
-          api("GET", `/api/projects/${pid}/stories`).then(function (data) {
+          api("GET", `/api/projects/${enc(pid)}/stories`).then(function (data) {
             document.getElementById("stories-box").innerHTML = renderStories(data.stories);
           }).catch(function (err) {
             showError("project-error", err);
           });
         }
         if (name === "bible") {
-          api("GET", `/api/projects/${pid}/bible`).then(function (data) {
+          api("GET", `/api/projects/${enc(pid)}/bible`).then(function (data) {
             document.getElementById("bible-box").innerHTML = renderBible(data);
           }).catch(function (err) {
             showError("project-error", err);
@@ -608,10 +626,16 @@ function initAdmin() {
         ev.preventDefault();
         const n = document.getElementById("handoff-n").value;
         const uid = document.getElementById("handoff-uid").value;
-        api("POST", `/api/admin/reports/${n}/handoff`, { uid: uid }).then(function () {
+        document.getElementById("handoff-error").textContent = "";
+        api("POST", `/api/admin/reports/${enc(n)}/handoff`, { uid: uid }).then(function () {
           document.getElementById("admin-done").textContent = "Handed off report #" + n + ".";
         }).catch(function (err) {
-          refused("admin-users", err);
+          document.getElementById("admin-done").textContent = "";
+          if (isUnauthorized(err)) {
+            goLogin();
+            return;
+          }
+          showError("handoff-error", err);  // the failure shows in the handoff area, not in the users box
         });
       });
     }
@@ -650,6 +674,10 @@ if (typeof module !== "undefined" && module.exports) {
     isUnauthorized: isUnauthorized,
     POLL_MS: POLL_MS,
     GOOGLE_SCRIPT_URL: GOOGLE_SCRIPT_URL,
-    ADMIN_REFUSED: ADMIN_REFUSED
+    ADMIN_REFUSED: ADMIN_REFUSED,
+    BAD_REPLY: BAD_REPLY,
+    enc: enc,
+    startChatPoll: startChatPoll,
+    stopChatPoll: stopChatPoll
   };
 }
