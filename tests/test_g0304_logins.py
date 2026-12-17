@@ -651,6 +651,15 @@ def muse_problem(command):
         return "the Muse line does not record the script's sha256 and the version"
     if "npm " in command or "pip " in command or "curl" in command.replace("curl -fsSLo /tmp/muse-install.sh", ""):
         return "the Muse exception carries another download"
+    # G-0310 point 1: the script is checked against a pinned hash before it runs, and it runs as an unprivileged user
+    if not re.search(r'echo "[0-9a-f]{64}  /tmp/muse-install\.sh" \| sha256sum -c - && ', command):
+        return "the Muse installer script is not checked against a pinned sha256 before it runs"
+    if command.index("sha256sum -c -") > command.index("bash /tmp/muse-install.sh"):
+        return "the Muse installer runs before its hash is checked"
+    if not re.search(r"runuser -u \w+ -- env [^&]*bash /tmp/muse-install\.sh", command):
+        return "the Muse installer runs as root"
+    if "MUSE_NO_MODIFY_PATH=1" not in command:
+        return "the Muse installer may edit shell profiles"
     return None
 
 

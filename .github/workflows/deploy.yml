@@ -5,7 +5,8 @@ name: deploy
 #     from a pull request ever meets the Modal tokens.
 #   - It runs by hand with a commit of main in `ref`. That is the rollback: give an earlier commit.
 #   - One deploy at a time. A deploy that has started is never cancelled halfway.
-#   - Until the owner sets the GitHub secrets MODAL_TOKEN_ID and MODAL_TOKEN_SECRET, it deploys nothing and says so.
+#   - Until the owner sets the GitHub secrets MODAL_TOKEN_ID and MODAL_TOKEN_SECRET, it deploys nothing, exits green, and
+#     says so in the log and in one visible NOTICE line of the run summary (G-0310 point 4).
 #   - The accounts web app deploys only when the repository variable DEPLOY_ACCOUNTS is `true`, because its Volume and
 #     Secret (umwayi-accounts) are the owner's to make first.
 # The tokens appear in one step only (the deploy step) and are never printed. Details: docs/modal-deploy.md.
@@ -58,6 +59,7 @@ jobs:
         run: |
           if [ -z "$MODAL_TOKEN_ID" ] || [ -z "$MODAL_TOKEN_SECRET" ]; then
             echo "The GitHub secrets MODAL_TOKEN_ID and MODAL_TOKEN_SECRET are not set. Nothing was deployed (docs/modal-deploy.md)."
+            echo "NOTICE: nothing was deployed. The GitHub secrets MODAL_TOKEN_ID and MODAL_TOKEN_SECRET are not set, so this run is green and did nothing (docs/modal-deploy.md)." >> "$GITHUB_STEP_SUMMARY"
             echo "UMWAYI_DEPLOYED=no" >> "$GITHUB_ENV"
             exit 0
           fi

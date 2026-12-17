@@ -18,9 +18,10 @@ Sources, read on 2026-12-17 and not rebuilt since (no image was built):
   Antigravity the manifest that Antigravity's own install script reads
              (`.../manifests/linux_amd64.json`): a versioned URL and its `sha512`. The Mac has 1.5.32, the manifest
              of Linux served 1.6.0 on 2026-12-17, so the image is one release ahead of the Mac.
-Muse Code is the one named exception to the checksum rule, by the owner's decision of 2026-12-17: its launcher
-(`https://dev.meta.ai/install.sh`) follows a moving channel and publishes no checksum we can pin. The line downloads the
-script to a file (no pipe), records its sha256 and the version it installed in `BUILD_INFO`, and runs it.
+Muse Code is the one named exception to the pin rule, by the owner's decision of 2026-12-17: its launcher follows a moving
+channel and publishes no checksum we can pin. The line downloads the installer script to a file (no pipe), checks the
+script against a pinned sha256 (G-0310 point 1), runs it as an unprivileged user, and records its sha256 and the version
+it installed in `BUILD_INFO`. The launcher and the program the script fetches stay unpinned (see MUSE_COMMANDS below).
 Left out, and why, is in docs-parts/known-limits/G-0304-deploy.md (Hermes Agent).
 """
 from __future__ import annotations
@@ -74,18 +75,33 @@ AGY_COMMANDS = (
                      "mkdir -p /opt/agy && tar -xzf {file} -C /opt/agy && "
                      "ln -sf \"$(find /opt/agy -type f -name agy | head -n 1)\" /usr/local/bin/agy && test -x /usr/local/bin/agy"),
 )
-# Muse Code: the file is downloaded, never piped. `install.sh` puts only the launcher in MUSE_INSTALL_DIR; the launcher
-# fetches the program into the same folder (`MUSE_LAUNCHER_INSTALL=1`), and may need a sign in to do that. So the line
-# tries it at build time and records the outcome in BUILD_INFO either way. A wrapper in /usr/local/bin starts the
-# launcher with MUSE_NO_AUTO_UPDATE=1, so a slice never tries to write into the root-owned folder. If the program was not
-# fetched at build, `muse` says so and the sign in check reads it as not signed in (unverified; no image was built).
+# Muse Code (G-0310 point 1). `install.sh` was read on 2026-12-17 (text only, never run here): it downloads a launcher
+# from https://api.meta.ai/muse-launcher.sh over TLS 1.2, checks it only with `bash -n` and, when the server advertises an
+# `x-content-sha256` header, against that header (the checksum comes from the same server as the file, so it proves no
+# damage in transit and nothing more), puts it in MUSE_INSTALL_DIR, runs it once (`MUSE_LAUNCHER_INSTALL=1`) so it fetches
+# the program, and edits the shell profiles of HOME unless MUSE_NO_MODIFY_PATH is set. Three things are made safe here:
+#   1. the script itself is pinned: its sha256 (MUSE_INSTALLER_SHA256) is checked before it runs, so a changed script
+#      fails the image build loudly and the owner reads it before the pin moves;
+#   2. it runs as an unprivileged user (`museinst`, no login shell, home /opt/muse), never as root, with
+#      MUSE_NO_MODIFY_PATH=1 so no profile is edited; root only creates the folder, checks the hash and writes the wrapper;
+#   3. the hash of the script and the installed version are still written to BUILD_INFO, as a record.
+# What stays unpinned, and cannot be pinned from here: the launcher and the program it fetches, served from Meta's moving
+# channel with no checksum we can check independently. A wrapper in /usr/local/bin starts the launcher with
+# MUSE_NO_AUTO_UPDATE=1, so a slice never tries to write into the folder. If the program was not fetched at build,
+# `muse` says so and the sign in check reads it as not signed in (unverified; no image was built).
 MUSE_DIR = "/opt/muse/bin"
+MUSE_USER = "museinst"
+MUSE_INSTALLER_SHA256 = "5196d820127a241211c96cf38f0b2e30cff8506a82e9da9508cd5f826632a0ca"  # install.sh as read 2026-12-17
+_AS_MUSE = f"runuser -u {MUSE_USER} -- env HOME=/opt/muse MUSE_INSTALL_DIR={MUSE_DIR} MUSE_NO_MODIFY_PATH=1"
 MUSE_COMMANDS = (
-    f"mkdir -p /opt/umwayi-os {MUSE_DIR} && curl -fsSLo /tmp/muse-install.sh {MUSE_INSTALLER_URL} && "
-    f"sha256sum /tmp/muse-install.sh > {BUILD_INFO} && MUSE_INSTALL_DIR={MUSE_DIR} HOME=/opt/muse bash /tmp/muse-install.sh && "
-    f"(MUSE_LAUNCHER_INSTALL=1 HOME=/opt/muse {MUSE_DIR}/muse >> {BUILD_INFO} 2>&1 || "
+    f"mkdir -p /opt/umwayi-os && useradd --system --no-create-home --home-dir /opt/muse --shell /usr/sbin/nologin {MUSE_USER} && "
+    f"mkdir -p {MUSE_DIR} && chown -R {MUSE_USER} /opt/muse && "
+    f"curl -fsSLo /tmp/muse-install.sh {MUSE_INSTALLER_URL} && "
+    f'echo "{MUSE_INSTALLER_SHA256}  /tmp/muse-install.sh" | sha256sum -c - && '
+    f"sha256sum /tmp/muse-install.sh > {BUILD_INFO} && {_AS_MUSE} bash /tmp/muse-install.sh && "
+    f"({_AS_MUSE} MUSE_LAUNCHER_INSTALL=1 {MUSE_DIR}/muse >> {BUILD_INFO} 2>&1 || "
     f"echo 'muse program not fetched at build' >> {BUILD_INFO}) && "
-    f"(HOME=/opt/muse {MUSE_DIR}/muse --version >> {BUILD_INFO} 2>&1 || true) && "
+    f"({_AS_MUSE} {MUSE_DIR}/muse --version >> {BUILD_INFO} 2>&1 || true) && "
     f"printf '#!/bin/sh\\nMUSE_NO_AUTO_UPDATE=1 exec {MUSE_DIR}/muse \"$@\"\\n' > /usr/local/bin/muse && "
     "chmod 0755 /usr/local/bin/muse && chmod -R a+rX /opt/muse && rm -f /tmp/muse-install.sh && test -x /usr/local/bin/muse",
 )

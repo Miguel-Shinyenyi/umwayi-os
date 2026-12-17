@@ -22,12 +22,12 @@ class SnapshotTests(unittest.TestCase):
         os.symlink("LOGBOOK.md", self.home / "root" / "link")
         os.chmod(self.home / "root" / "LOGBOOK.md", 0o600)
 
-    def test_a_saved_home_comes_back_with_its_files_modes_and_links(self):
+    def test_a_saved_home_comes_back_with_its_files_and_modes_and_no_symlink(self):
         self.assertEqual(sn.save(self.home, self.store), 1)
         self.assertEqual(sn.restore(self.store, self.back), 1)
         log = self.back / "root" / "LOGBOOK.md"
         self.assertEqual((log.read_text(), log.stat().st_mode & 0o777), ("entry 1\n", 0o600))
-        self.assertEqual(os.readlink(self.back / "root" / "link"), "LOGBOOK.md")
+        self.assertFalse(os.path.lexists(self.back / "root" / "link"), "a symlink member is not unpacked (G-0310 point 6)")
         self.assertTrue((self.back / "root" / ".umwayi" / "run.lock").exists())
 
     def test_restore_takes_away_the_lock_files_a_cut_git_left_and_no_other(self):
