@@ -1,5 +1,5 @@
 date: 2026-12-17
-pr: none
+pr: 483
 what: Muse Code try 7, step 12: the rest of the agent options (Opt-1, Opt-5 to Opt-8)
 tests: python3 -m unittest tests.test_muse_try_07_agentopts
 

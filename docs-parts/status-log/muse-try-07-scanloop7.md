@@ -1,5 +1,5 @@
 date: 2026-12-17
-pr: none
+pr: 483
 what: Muse try 7 scan loop: the periodic scan gains an uncalled-function check for merge-added public functions, and the Loop-7 vet flake is chased
 tests: python3 -m unittest tests.test_scan_uncalled tests.test_muse_try_07_vet, and the Scan classes of tests.test_muse_try_06
 
