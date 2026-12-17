@@ -589,7 +589,7 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, proj
         out(line)
         return {"ran": False, "word": "unreadable", "line": line, "found": None}
     try:
-        state = goalgrow._load_state(base)
+        state = goalgrow.load_state(base)
     except Exception:  # noqa: BLE001 closed: the state was just checked readable; any remnant reads as fresh
         state = {"day": "", "asked_today": 0, "calls_today": 0}
     if state.get("day") == today and state.get("asked_today", 0) >= goalgrow.DEFAULT_MAX_PER_DAY:
@@ -635,7 +635,7 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, proj
         return {"ran": True, "word": "", "line": line, "found": found, "source": source}
     if stopped == "calls":
         try:
-            after = goalgrow._load_state(base)
+            after = goalgrow.load_state(base)
             made = after.get("calls_today", 0) if after.get("day") == today else 0
         except Exception:  # noqa: BLE001 closed: an unreadable state still names the cap
             made = goalgrow.MAX_CALLS_PER_DAY
@@ -853,10 +853,18 @@ def _resolve_auto(root, guides, panel, projects) -> tuple:
                 try:
                     _found = _agents.load(base)
                     _by_name = {a.name: a.platform for a in _found}
-                except Exception:  # noqa: BLE001 closed: an unreadable agents file seats by name alone
-                    _by_name = {}
-                guide_list = [g for g in guide_list
-                              if not (isinstance(g, str) and _by_name.get(g) == "muse")]
+                    guide_list = [g for g in guide_list
+                                  if not (isinstance(g, str) and _by_name.get(g) == "muse")]
+                except Exception:  # noqa: BLE001 closed: an unreadable agents file proves no guide absent
+                    try:
+                        _agents_present = os.path.lexists(
+                            os.fspath(_agents.agents_path(base, None)))
+                    except Exception:  # noqa: BLE001 closed: any doubt drops
+                        _agents_present = True
+                    if _agents_present:
+                        guide_list = []
+                    # absent keeps the old default: seat by name alone, like an
+                    # absent project file keeps the excerpt default (G-0302)
         except Exception:  # noqa: BLE001 closed: a seating check that cannot run seats nothing new
             pass
         if not guide_list or not panel_list:
@@ -980,7 +988,7 @@ def keep(root, every=GROW_EVERY_S, rounds=None, out=print, sleep=None, due=None)
                 import datetime as _dt
                 _today = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d")
                 try:
-                    _st = _gg._load_state(base)
+                    _st = _gg.load_state(base)
                 except Exception:  # noqa: BLE001 closed: an unreadable state reads as fresh
                     _st = {}
                 if isinstance(_st, dict) and _st.get("day") == _today:

@@ -362,6 +362,7 @@
   "tests/test_muse_try_07_excerpt.py": [],
   "tests/test_muse_try_07_g299.py": ["umwayi.json"],
   "tests/test_muse_try_07_g301.py": ["umwayi.json"],
+  "tests/test_muse_try_07_g302.py": ["docs-parts", "umwayi.json"],
   "tests/test_muse_try_07_gaps.py": [],
   "tests/test_muse_try_07_grow.py": [],
   "tests/test_muse_try_07_growfix.py": [],

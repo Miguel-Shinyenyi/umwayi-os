@@ -343,7 +343,9 @@ def _fixed_goals(goals, files, nameset):
     files, and its checks. A fixed claim then gains the areas of the
     paths the aim or checks name that sit outside it: at most the
     extra cap, never an owner or protected area, and never a path of
-    the proposal new list. Lost counts the proposals with no claim
+    the proposal new list. When the new list is unreadable (not a list
+    of strings) the extension is skipped for that node. Lost counts
+    the proposals with no claim
     on the map, which the over capacity line then covers.
     """
     fixed, lost = [], 0
@@ -359,10 +361,17 @@ def _fixed_goals(goals, files, nameset):
                 or not isinstance(goal.get("aim"), str):
             lost += 1
             continue
-        try:
-            new = list(goal.get("new") or ())
-        except Exception:  # noqa: BLE001  any doubt reads as no new list
+        raw_new = goal.get("new")
+        if raw_new is None:
             new = []
+        elif not isinstance(raw_new, list) or not all(isinstance(p, str) for p in raw_new):
+            area = claim
+            fixed.append({"title": goal["title"], "aim": goal["aim"],
+                          "area": area,
+                          "checks": list(goal.get("checks") or [])})
+            continue
+        else:
+            new = list(raw_new)
         area = _extend_claim(claim, goal["aim"], goal.get("checks"),
                              new, files, nameset)
         fixed.append({"title": goal["title"], "aim": goal["aim"],
@@ -519,8 +528,8 @@ def _fresh_state() -> dict:
             "proven": {}, "backlog": []}
 
 
-def _load_state(base) -> dict:
-    """The grow state, or a fresh one when it is missing or unreadable."""
+def load_state(base) -> dict:
+    """The grow state, or a fresh one when it is missing or unreadable (public name of `_load_state`)."""
     try:
         raw = _state_path(base).read_bytes()
     except OSError:
@@ -555,6 +564,11 @@ def _load_state(base) -> dict:
                     break
         state["backlog"] = kept
     return state
+
+
+def _load_state(base) -> dict:
+    """Private name kept for back-compat; calls `load_state`."""
+    return load_state(base)
 
 
 def _state_unreadable(base) -> bool:
@@ -710,12 +724,34 @@ def _summary_line(found: dict) -> str:
 
 def _excerpt_allowance(base):
     """The project excerpt allowance: False, True, a list of agent
-    names, or None when the key is absent. Any doubt reads as absent,
-    so roots without a readable file keep the default rule."""
+    names, or None when the key is absent. Absent reads as absent, so
+    roots without a project file keep the default rule; an unreadable
+    file never reads here (see `_project_file_unreadable`)."""
     try:
         return anyproject.excerpts(base)
     except Exception:  # noqa: BLE001  any doubt reads as absent
         return None
+
+
+def _project_file_unreadable(base) -> bool:
+    """True when umwayi.json exists but cannot be read as a mapping.
+
+    Absent stays False: the first pass of a project has no file yet.
+    A folder in place of the file, bytes that are not UTF-8 JSON, or
+    a JSON value that is not an object is True. Fail closed: the
+    excerpt step gives no excerpts on True."""
+    try:
+        path = Path(base) / "umwayi.json"
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return True
+    return not isinstance(data, dict)
 
 
 def _muse_agent(base, name):
@@ -766,6 +802,13 @@ def _excerpt_state(base, today, guide, judges):
     """
     names = sorted({n for n in (([guide] if isinstance(guide, str) else []) + list(judges or ()))
                     if isinstance(n, str) and n})
+    try:
+        project_unreadable = _project_file_unreadable(base)
+    except Exception:  # noqa: BLE001  any doubt fails closed
+        project_unreadable = True
+    if project_unreadable:
+        return ({n: False for n in names},
+                ["excerpts off for %s: the project file could not be read" % n for n in names])
     allow = _excerpt_allowance(base)
     if allow is False:
         return {n: False for n in names}, []
@@ -902,9 +945,21 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             or names[0] == names[1]:
         raise ValueError("refused: two different judge names are needed.")
     excerpt_ok, excerpt_notes = _excerpt_state(base, today, guide, names)
+    try:
+        _override = (not _project_file_unreadable(base)
+                     and _excerpt_allowance(base) is True
+                     and not _root_public(base, today))
+    except Exception:  # noqa: BLE001  any doubt means no override line
+        _override = False
+    _OVERRIDE_LINE = ("Main goal: excerpts are on for a root that is not public, "
+                      "because the project allowed it.")
 
     def _finish_line(line):
-        """The pass line with the excerpt notes after it, but only when at least one ask was made."""
+        """The pass line with the override line first and the excerpt notes after it."""
+        if _override and line and not line.startswith(_OVERRIDE_LINE):
+            line = _OVERRIDE_LINE + "\n" + line
+        elif _override and not line:
+            line = _OVERRIDE_LINE
         if excerpt_notes and calls["n"] > 0:
             if line:
                 return line + "\n" + "\n".join(excerpt_notes)
