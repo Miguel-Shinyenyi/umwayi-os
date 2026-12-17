@@ -497,8 +497,8 @@ _STATIC_TYPES = {
 def _static(ctx, text) -> tuple:
     if text == "/":
         key = "index.html"
-    elif len(text.split("/")) == 2 and text.endswith(".html"):
-        key = text.lstrip("/")
+    elif len(text.split("/")) == 3 and text.startswith("/static/"):
+        key = text[len("/static/"):]  # the static mapping is keyed by bare file name, as deploy/modal_web.py loads it
     else:
         key = text.lstrip("/")
     if not key or ".." in key.split("/") or "\\" in key or not key.strip("/"):

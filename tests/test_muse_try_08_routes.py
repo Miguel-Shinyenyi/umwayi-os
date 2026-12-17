@@ -262,7 +262,7 @@ class HappyPathTests(unittest.TestCase):
 
     def test_static_pages_come_from_ctx(self):
         ctx, store, admin, user, other = make_ctx(
-            self, static={"index.html": b"<h1>hi</h1>", "static/app.js": b"var a = 1;"}
+            self, static={"index.html": b"<h1>hi</h1>", "app.js": b"var a = 1;"}
         )
         status, heads, body, parsed = call(ctx, "GET", "/")
         self.assertEqual(status, 200)
@@ -274,6 +274,8 @@ class HappyPathTests(unittest.TestCase):
         status, _, _, parsed = call(ctx, "GET", "/nope.html")
         self.assertEqual(status, 404)
         status, _, _, parsed = call(ctx, "GET", "/static/../x")
+        self.assertEqual(status, 404)
+        status, _, _, _ = call(ctx, "GET", "/app.js")  # only /static/NAME serves a script
         self.assertEqual(status, 404)
 
 
