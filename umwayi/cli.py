@@ -1170,6 +1170,10 @@ def _cmd_tree_draw(args, out) -> int:
             return 0
         found = _treedraw.run(Path(args.root), limit=limit,
                               dry_run=False, now=_today())
+        if isinstance(found, dict) and found.get("locked"):
+            from umwayi import fsutil as _fsutil
+            out.write(_fsutil.LOCK_BUSY_TEXT + "\n")
+            return 0
         if found.get("module") is None:
             out.write("No tree yet.\n")
             return 0
@@ -1211,6 +1215,10 @@ def _cmd_tree_sync(args, out) -> int:
             out.write("tree sync: dry run: nothing was written.\n")
             return 0
         found = _treesync.run(Path(args.root), dry_run=False)
+        if isinstance(found, dict) and found.get("locked"):
+            from umwayi import fsutil as _fsutil
+            out.write(_fsutil.LOCK_BUSY_TEXT + "\n")
+            return 0
         for line in found.get("words", []):
             out.write("tree sync: %s.\n" % line)
         if found.get("next") == "are_we_there":

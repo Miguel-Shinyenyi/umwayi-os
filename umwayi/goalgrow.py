@@ -21,10 +21,10 @@ drops the node and keeps no node. Nothing is queued, planned, built
 or published by this module.
 
 Idempotent: the pass is keyed the way step 8 keys one ask, on the
-main goal text, the tree and the gathered evidence. The same main
-goal, tree and evidence asks nothing again: the stored key matches and
-the pass returns at once. A pass that stops halfway still writes the
-tree it holds, so the record on disk stays valid.
+main goal text, the tree, the gathered evidence and the prompt
+version. The same inputs ask nothing again: the stored key matches
+and the pass returns at once. A pass that stops halfway still writes
+the tree it holds, so the record on disk stays valid.
 
 Pure except for the edges: the standard library and the sibling
 record modules only. The project root arrives as an argument, so no
@@ -37,6 +37,7 @@ tree record and the state file, and only those.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import re
 import secrets
@@ -70,6 +71,12 @@ DEFAULT_MAX_PER_DAY = 6
 MAX_CALLS_PER_DAY = 60
 DEFAULT_MAX_PROVEN = 12
 BACKLOG_MAX = 300
+EXTRA_AREAS_MAX = 4
+MAX_REPAIRS = 3
+REPAIR_LINE = ("Replace each refused check with one command that runs "
+               "from the project root, exits 0 on success and non-zero "
+               "on failure, in this form: a program, then its arguments. "
+               "A test file the goal creates may be named.")
 DEFAULT_JUDGES = ("first", "second")
 DEFAULT_KIND = "other"
 
@@ -168,9 +175,16 @@ def _module_of(text):
     return None, "unknown", raw
 
 
-def _root_area(code_map) -> list:
-    """Claims that hold every mapped file: one folder claim per top
-    folder, and one file claim per file at the root."""
+def _root_area_cut(code_map, cap=None) -> tuple:
+    """(claims, dropped): the claims that hold every mapped file, with
+    the count of root files left out.
+
+    Every top folder claim comes first (sorted), then the root file
+    claims (sorted), cut at cap (the tree area cap when None). A folder
+    claim is never cut for a file: when the cap bites, the root files
+    are the ones left out, and dropped counts them."""
+    if cap is None:
+        cap = goaltree.MAX_AREA_CLAIMS
     paths = set()
     areas = code_map.get("areas") if isinstance(code_map, dict) else None
     if isinstance(areas, list):
@@ -184,17 +198,72 @@ def _root_area(code_map) -> list:
                 if isinstance(found, dict) \
                         and isinstance(found.get("path"), str):
                     paths.add(found["path"])
-    claims = set()
+    folders, files = set(), set()
     for path in paths:
         if not path or path.startswith("/") or "\\" in path:
             continue
         if "/" in path:
             head = path.split("/")[0]
             if head not in ("", ".", ".."):
-                claims.add(head + "/")
+                folders.add(head + "/")
         elif path not in (".", ".."):
-            claims.add(path)
-    return sorted(claims)[:40]
+            files.add(path)
+    folders = sorted(folders)
+    files = sorted(files)
+    if len(folders) + len(files) <= cap:
+        return folders + files, 0
+    if len(folders) >= cap:
+        return folders[:cap], len(files)
+    kept = cap - len(folders)
+    return folders + files[:kept], len(files) - kept
+
+
+def _root_area(code_map) -> list:
+    """Claims that hold every mapped file: one folder claim per top
+    folder, and one file claim per file at the root. Folders first."""
+    claims, _dropped = _root_area_cut(code_map)
+    return claims
+
+
+def refresh_root_area(tree, code_map):
+    """The tree with the root area refreshed to the full claim list.
+
+    When the root node area differs from _root_area(code_map) but every
+    claim it holds sits inside the full list (an older cut list, which
+    may name nested folders the current builder folds into top folder
+    claims), only the root node area is replaced by the full list;
+    children are untouched. When the root already matches, or holds a
+    claim the map does not have, the tree is returned unchanged. The
+    input never changes."""
+    if not isinstance(tree, dict):
+        return tree
+    nodes = tree.get("nodes")
+    if not isinstance(nodes, list) or not nodes:
+        return tree
+    full = _root_area(code_map)
+    if not full:
+        return tree
+    for item in nodes:
+        if isinstance(item, dict) and item.get("id") == "1" \
+                and item.get("parent") is None:
+            root = item
+            break
+    else:
+        return tree
+    area = root.get("area")
+    if not isinstance(area, list) or list(area) == full:
+        return tree
+    if any(not isinstance(claim, str) or not goaltree.inside(claim, full)
+           for claim in area):
+        return tree
+    made = copy.deepcopy(tree)
+    for item in made["nodes"]:
+        if isinstance(item, dict) and item.get("id") == "1" \
+                and item.get("parent") is None:
+            item["area"] = list(full)
+            break
+    goaltree.validate(made)
+    return made
 
 
 def _fix_area(area, files, names):
@@ -229,11 +298,116 @@ def _fix_area(area, files, names):
     return None
 
 
+def _named_paths(text):
+    """Candidate file paths named in free text, in order, deduped.
+
+    Each blank separated token is stripped of quotes, backticks and
+    sentence marks; what is left with a slash in it and no absolute
+    or parent part is a candidate. Only the caller decides: a token
+    counts when it is a file of the map.
+    """
+    out = []
+    seen = set()
+    for raw in (text or "").split():
+        token = raw.strip("`'\"()[],;:!?")
+        while token.startswith("./"):
+            token = token[2:]
+        token = token.rstrip(".")
+        if not token or "/" not in token or token in seen:
+            continue
+        if token.startswith("/") or "\\" in token:
+            continue
+        if ".." in token.split("/"):
+            continue
+        seen.add(token)
+        out.append(token)
+    return out
+
+
+def _area_of_path(path, names):
+    """The longest map area holding the path, or "" when none holds it."""
+    best = ""
+    for name in names or ():
+        if not isinstance(name, str) or not name or name == ".":
+            continue
+        if (path == name or path.startswith(name + "/")) \
+                and len(name) > len(best):
+            best = name
+    return best
+
+
+def _extra_blocked(extra, files):
+    """True when an extra claim must not be added: it is protected, or
+    every mapped file it holds needs the owner."""
+    try:
+        if goalpacket.is_protected(extra):
+            return True
+    except Exception:  # noqa: BLE001  any doubt skips the extra
+        return True
+    if extra.endswith("/"):
+        under = [found for found in files if found.startswith(extra)]
+        if not under:
+            return False
+        for found in under:
+            entry = files[found]
+            if not isinstance(entry, dict) or entry.get("rules") != "no":
+                return False
+        return True
+    entry = files.get(extra)
+    return isinstance(entry, dict) and entry.get("rules") == "no"
+
+
+def _extend_claim(claim, aim, checks, new, files, nameset):
+    """The claim plus the areas of the paths the aim or checks name.
+
+    A named path that is a file of the map and sits outside the claim
+    adds the map area that holds it, or the file itself when no area
+    holds it. At most EXTRA_AREAS_MAX areas are added, in named order.
+    An owner or protected area is skipped, and a path of the new list
+    is never looked up. With no addition the claim reads back as it
+    arrived: one claim stays one claim.
+    """
+    claims = list(claim) if isinstance(claim, list) else [claim]
+    seen = set(claims)
+    skip = {path for path in (new or ()) if isinstance(path, str)}
+    words = [aim if isinstance(aim, str) else ""]
+    words += [line for line in (checks or ()) if isinstance(line, str)]
+    added = 0
+    for path in _named_paths(" ".join(words)):
+        if added >= EXTRA_AREAS_MAX:
+            break
+        if path in skip or path not in files:
+            continue
+        if goaltree.inside(path, claims):
+            continue
+        area = _area_of_path(path, nameset)
+        extra = area + "/" if area else path
+        if extra in seen:
+            continue
+        try:
+            blocked = _extra_blocked(extra, files)
+        except Exception:  # noqa: BLE001  any doubt skips the extra
+            continue
+        if blocked:
+            continue
+        claims.append(extra)
+        seen.add(extra)
+        added += 1
+    if len(claims) == 1 and not isinstance(claim, list):
+        return claims[0]
+    return claims
+
+
 def _fixed_goals(goals, files, nameset):
     """(fixed, lost): the proposals with claims fixed to the map.
 
     A fixed proposal holds its title, aim, one claim or the root
-    files, and its checks. Lost counts the proposals with no claim
+    files, and its checks. A fixed claim then gains the areas of the
+    paths the aim or checks name that sit outside it: at most the
+    extra cap, never an owner or protected area, and never a path of
+    the proposal new list. When the new list is unreadable (not a list
+    of strings) the extension is skipped for that node. Lost counts
+    the proposals with no claim
     on the map, which the over capacity line then covers.
     """
     fixed, lost = [], 0
@@ -249,8 +423,21 @@ def _fixed_goals(goals, files, nameset):
                 or not isinstance(goal.get("aim"), str):
             lost += 1
             continue
+        raw_new = goal.get("new")
+        if raw_new is None:
+            new = []
+        elif not isinstance(raw_new, list) or not all(isinstance(p, str) for p in raw_new):
+            area = claim
+            fixed.append({"title": goal["title"], "aim": goal["aim"],
+                          "area": area,
+                          "checks": list(goal.get("checks") or [])})
+            continue
+        else:
+            new = list(raw_new)
+        area = _extend_claim(claim, goal["aim"], goal.get("checks"),
+                             new, files, nameset)
         fixed.append({"title": goal["title"], "aim": goal["aim"],
-                      "area": claim,
+                      "area": area,
                       "checks": list(goal.get("checks") or [])})
     return fixed, lost
 
@@ -403,8 +590,8 @@ def _fresh_state() -> dict:
             "proven": {}, "backlog": []}
 
 
-def _load_state(base) -> dict:
-    """The grow state, or a fresh one when it is missing or unreadable."""
+def load_state(base) -> dict:
+    """The grow state, or a fresh one when it is missing or unreadable (public name of `_load_state`)."""
     try:
         raw = _state_path(base).read_bytes()
     except OSError:
@@ -439,6 +626,11 @@ def _load_state(base) -> dict:
                     break
         state["backlog"] = kept
     return state
+
+
+def _load_state(base) -> dict:
+    """Private name kept for back-compat; calls `load_state`."""
+    return load_state(base)
 
 
 def _state_unreadable(base) -> bool:
@@ -496,6 +688,19 @@ def _push_backlog(old, titles) -> list:
     return kept[:BACKLOG_MAX]
 
 
+def _count_causes(causes) -> dict:
+    """{cause: count} for one pass over capacity words.
+
+    Only the four fixed words width, depth, outside and shape count;
+    anything else is ignored, so a bad caller record never breaks the
+    pass line."""
+    counts = {}
+    for cause in causes or ():
+        if cause in ("width", "depth", "outside", "shape"):
+            counts[cause] = counts.get(cause, 0) + 1
+    return counts
+
+
 def _stage_lines(found) -> list:
     """One line per stage with counts, in fixed words and stage order."""
     gaps = found.get("gaps") if isinstance(found.get("gaps"), dict) else {}
@@ -507,6 +712,18 @@ def _stage_lines(found) -> list:
     fixed = gaps.get("fixed", 0) + proven.get("fixed", 0)
     placed = len(gaps.get("added", ())) + len(proven.get("added", ()))
     over = found.get("over_capacity") or ()
+    causes = found.get("over_capacity_causes") or {}
+    over_line = "over capacity %d" % len(over)
+    if over and isinstance(causes, dict):
+        order = ("width", "depth", "outside", "shape")
+        words = [cause for cause in causes
+                 if cause in order and causes[cause]]
+        words.sort(key=lambda cause: (-causes[cause],
+                                      order.index(cause)))
+        if words:
+            over_line += " (%s)" % ", ".join(
+                "%s %d" % (cause, causes[cause]) for cause in words)
+    cut = found.get("root_cut") or 0
     skipped = proven.get("skipped", 0)
     passed = vet.get("passed", ())
     refused = vet.get("refused", {})
@@ -534,15 +751,18 @@ def _stage_lines(found) -> list:
         detail_lines.append("refused: %s (%s)" % (clean, word))
         if len(detail_lines) >= 8:
             break
-    return ["proposed %d" % proposed,
-            "fixed claims %d" % fixed,
-            "placed %d" % placed,
-            "over capacity %d" % len(over),
-            "proven skipped %d" % skipped,
-            "vet passed %d" % len(passed),
-            vet_line] + detail_lines + [
-            "voted %d" % (len(kept) + len(dropped)),
-            "kept %d" % len(kept)]
+    lines = ["proposed %d" % proposed,
+               "fixed claims %d" % fixed,
+               "placed %d" % placed,
+               over_line,
+               "proven skipped %d" % skipped,
+               "vet passed %d" % len(passed),
+               vet_line] + detail_lines + [
+               "voted %d" % (len(kept) + len(dropped)),
+               "kept %d" % len(kept)]
+    if isinstance(cut, int) and not isinstance(cut, bool) and cut > 0:
+        lines.append("root claims cut: %d root files left out." % cut)
+    return lines
 
 
 def _save_state(base, state) -> None:
@@ -592,17 +812,36 @@ def _summary_line(found: dict) -> str:
             "%d open question(s)." % (len(vetted), asked, len(opened)))
 
 
-def _excerpts_on(base) -> bool:
-    """True when the project key lets helpers carry source excerpts.
-
-    The key reads through the project file reader like the other
-    keys; it defaults to true, and any doubt reads as true, so roots
-    without the file keep today's helpers plus excerpts.
-    """
+def _excerpt_allowance(base):
+    """The project excerpt allowance: False, True, a list of agent
+    names, or None when the key is absent. Absent reads as absent, so
+    roots without a project file keep the default rule; an unreadable
+    file never reads here (see `_project_file_unreadable`)."""
     try:
         return anyproject.excerpts(base)
-    except Exception:  # noqa: BLE001  any doubt reads as on
+    except Exception:  # noqa: BLE001  any doubt reads as absent
+        return None
+
+
+def _project_file_unreadable(base) -> bool:
+    """True when umwayi.json exists but cannot be read as a mapping.
+
+    Absent stays False: the first pass of a project has no file yet.
+    A folder in place of the file, bytes that are not UTF-8 JSON, or
+    a JSON value that is not an object is True. Fail closed: the
+    excerpt step gives no excerpts on True."""
+    try:
+        path = Path(base) / "umwayi.json"
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return False
+    except OSError:
         return True
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return True
+    return not isinstance(data, dict)
 
 
 def _muse_agent(base, name):
@@ -640,19 +879,28 @@ def _root_public(base, today) -> bool:
 def _excerpt_state(base, today, guide, judges):
     """(allowed, notes) for the excerpt step of one pass.
 
-    Fail closed: only a public root plus a known non-Muse agent gets
-    excerpts. Every doubt means no excerpts for that agent, with one
-    fixed line in notes: an unreadable agents file, a name that is not
-    in the file, a root that is not public (a missing, unreadable or
-    invalid units file, or a public mark that is not exactly true),
-    or a known Muse agent even on a public root. With the project key
-    off every helper reads False and notes stays empty, so the pass
-    line says nothing and the prompts read byte for byte what they
-    read today.
+    The project key rules first: false means off for all with notes
+    staying empty, so the pass line says nothing and the prompts read
+    byte for byte what they read today; true means on for every known
+    helper, Muse included, on any root; a list means on for those
+    agents only. Doubt still fails closed whatever the key says: an
+    unreadable agents file or a name that is not in the file reads as
+    off with its fixed line. With the key absent a known helper on a
+    public root gets excerpts, Muse included; on a root that is not
+    public a Muse agent reads as off with the root line, and any
+    other known helper reads as off with the same line it always had.
     """
     names = sorted({n for n in (([guide] if isinstance(guide, str) else []) + list(judges or ()))
                     if isinstance(n, str) and n})
-    if not _excerpts_on(base):
+    try:
+        project_unreadable = _project_file_unreadable(base)
+    except Exception:  # noqa: BLE001  any doubt fails closed
+        project_unreadable = True
+    if project_unreadable:
+        return ({n: False for n in names},
+                ["excerpts off for %s: the project file could not be read" % n for n in names])
+    allow = _excerpt_allowance(base)
+    if allow is False:
         return {n: False for n in names}, []
     try:
         from umwayi import agents as _agents
@@ -671,15 +919,80 @@ def _excerpt_state(base, today, guide, judges):
         elif name not in by_name:
             allowed[name] = False
             notes.append("excerpts off for %s: the agent is not known" % name)
-        elif not public:
-            allowed[name] = False
-            notes.append("excerpts off for %s: the root is not public" % name)
+        elif allow is True:
+            allowed[name] = True
+        elif isinstance(allow, list):
+            if name in allow:
+                allowed[name] = True
+            else:
+                allowed[name] = False
+                notes.append("excerpts off for %s: the project did not allow it" % name)
+        elif public:
+            allowed[name] = True
         elif by_name[name] == "muse":
             allowed[name] = False
-            notes.append("excerpts off for %s: the agent runs on Muse" % name)
+            notes.append("excerpts off for %s: the root is not public and the project did not allow it" % name)
         else:
-            allowed[name] = True
+            allowed[name] = False
+            notes.append("excerpts off for %s: the root is not public" % name)
     return allowed, notes
+
+
+def prompt_version() -> str:
+    """Short hex hash of the prompt template texts one grow pass sends.
+
+    Each of the guide, gaps, proven and judge prompts is built once
+    with fixed fixture inputs and the four texts are hashed together,
+    so any change to a prompt template gives a new version. The replay
+    key carries it, so a changed prompt asks again instead of reading
+    as asked before. Pure: fixed inputs, no helper, nothing read.
+    """
+    empty_map: dict = {"areas": []}
+    nonce = "0" * 16
+    texts = [
+        goalthere.there_prompt([], empty_map, nonce),
+        goalgaps.gap_prompt([], "Module", [], empty_map, nonce),
+        goalproven.proven_prompt("area", "", nonce),
+        goalvote.vote_prompt("1.1", "title", "aim", "", nonce),
+    ]
+    payload = "\n".join(texts)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
+
+
+def repair_prompt(node) -> str:
+    """The one repair question for a leaf refused only for nocheck:
+    the leaf, its refused check lines and the fixed replace line."""
+    found = node if isinstance(node, dict) else {}
+    title = found.get("title")
+    aim = found.get("aim")
+    area = found.get("area")
+    checks = found.get("checks")
+    claims = ", ".join(c for c in area if isinstance(c, str)) \
+        if isinstance(area, list) else ""
+    lines = ["Repair the checks of one goal leaf. The leaf is:",
+             "Title: %s" % (" ".join(str(title).split()) or "?"),
+             "Aim: %s" % (" ".join(str(aim).split()) or "?"),
+             "Areas: %s" % (claims or "?"),
+             "Its refused checks are:"]
+    if isinstance(checks, list):
+        lines += [line for line in checks if isinstance(line, str)]
+    lines.append(REPAIR_LINE)
+    return "\n".join(lines)
+
+
+def repair_checks(reply):
+    """The check lines of a repair reply, or None when unreadable.
+
+    The same reader the gaps reply uses for its checks field, with
+    line breaks read as the joiner, so one command per line parses
+    the way a semicolon joined field does.
+    """
+    if not isinstance(reply, str):
+        return None
+    try:
+        return goalgaps._parse_checks(reply.replace("\r", ";").replace("\n", ";"))
+    except Exception:  # noqa: BLE001  any doubt reads as unreadable
+        return None
 
 
 def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
@@ -698,8 +1011,8 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
     max_proven caps the proven areas past the gaps claims, and
     proven_all asks every area with files instead. guide names the
     guide agent so the excerpt step knows whose prompt each ask builds:
-    only a public root plus a known non-Muse agent gets excerpts, every
-    doubt means the map only, and the pass line says so.
+    the project key rules, every doubt means the map only, and the
+    pass line says so.
 
     An ask that returns nothing readable counts toward max_asks but
     never toward the day bound on readable asks, so a pass of failed
@@ -722,9 +1035,21 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             or names[0] == names[1]:
         raise ValueError("refused: two different judge names are needed.")
     excerpt_ok, excerpt_notes = _excerpt_state(base, today, guide, names)
+    try:
+        _override = (not _project_file_unreadable(base)
+                     and _excerpt_allowance(base) is True
+                     and not _root_public(base, today))
+    except Exception:  # noqa: BLE001  any doubt means no override line
+        _override = False
+    _OVERRIDE_LINE = ("Main goal: excerpts are on for a root that is not public, "
+                      "because the project allowed it.")
 
     def _finish_line(line):
-        """The pass line with the excerpt notes after it, but only when at least one ask was made."""
+        """The pass line with the override line first and the excerpt notes after it."""
+        if _override and line and not line.startswith(_OVERRIDE_LINE):
+            line = _OVERRIDE_LINE + "\n" + line
+        elif _override and not line:
+            line = _OVERRIDE_LINE
         if excerpt_notes and calls["n"] > 0:
             if line:
                 return line + "\n" + "\n".join(excerpt_notes)
@@ -782,6 +1107,8 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
     except Exception as error:
         return _fail("error", "The code map could not be built: %s."
                      % type(error).__name__)
+    _full_claims, root_cut = _root_area_cut(code_map)
+    found["root_cut"] = root_cut
     try:
         text = (base / MAIN_GOAL).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
@@ -814,7 +1141,10 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
         tree = goaltree.read(base)
     except Exception:
         return _fail("error", "The tree record is out of shape.")
-    key = goalevidence.ask_key(text, tree, gathered)
+    if tree is not None:
+        tree = refresh_root_area(tree, code_map)
+    code_version = prompt_version()
+    key = goalevidence.ask_key(text, tree, gathered, code_version)
     ok, why = goalevidence.should_ask(key, state["asked_keys"], today,
                                       asked_today, max_per_day)
     if not ok:
@@ -869,9 +1199,59 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             calls["last_judge"] = name
         return _panel("judge", prompt)
 
+    repairs = {"n": 0}
+
+    def _repair(leaf_id):
+        """The tree with the leaf checks repaired, or None to drop it.
+
+        At most MAX_REPAIRS leaves per pass are tried. The ask rides
+        _panel, so it counts toward the pass bound and the day caps
+        like any ask; a bound, an unreadable reply or a vet that
+        still refuses reads as no repair and the leaf drops as today.
+        """
+        if repairs["n"] >= MAX_REPAIRS:
+            return None
+        if calls["n"] >= max_asks:
+            return None
+        if calls_today + calls["n"] >= MAX_CALLS_PER_DAY:
+            return None
+        try:
+            node = goaltree.node(tree, leaf_id)
+        except Exception:  # noqa: BLE001  any doubt drops the leaf
+            return None
+        if not isinstance(node, dict):
+            return None
+        repairs["n"] += 1
+        try:
+            reply = _panel("repair", repair_prompt(node))
+        except _Stop:
+            return None
+        found_checks = repair_checks(reply)
+        if not found_checks:
+            return None
+        try:
+            made = copy.deepcopy(tree)
+            for item in made.get("nodes", ()):
+                if isinstance(item, dict) and item.get("id") == leaf_id:
+                    item["checks"] = list(found_checks)
+                    break
+            else:
+                return None
+            goaltree.validate(made)
+        except Exception:  # noqa: BLE001  any doubt drops the leaf
+            return None
+        try:
+            again = goalvet.vet_leaf(made, leaf_id, code_map,
+                                     never=brief_never)
+        except Exception:  # noqa: BLE001  any doubt drops the leaf
+            return None
+        if goalvet.refusals(again):
+            return None
+        return made
+
     try:
         if tree is None:
-            claims = _root_area(code_map)
+            claims = _full_claims
             if not claims:
                 raise _Stop("error")
             tree = goaltree.new_tree(module, module,
@@ -928,7 +1308,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
         goals, opened, dropped = goalgaps.parse_gaps(reply, nonce, module,
                                                       code_map)
         fixed_gaps, lost_gaps = _fixed_goals(goals, files, nameset)
-        tree, added, over_gaps, note = goalgaps.place_grouped(
+        tree, added, over_gaps, note, causes_gaps = goalgaps.place_grouped_causes(
             tree, "1", fixed_gaps)
         found["gaps"] = {"proposals": len(goals), "fixed": len(fixed_gaps),
                          "added": list(added), "open": len(opened),
@@ -950,7 +1330,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             excerpts=lambda area: _guide_excerpts([area]))
         fams = goalproven.goal_families(prows)
         fixed_proven, lost_proven = _fixed_goals(gap_goals, files, nameset)
-        tree, added_more, over_proven, note_more = goalgaps.place_grouped(
+        tree, added_more, over_proven, note_more, causes_proven = goalgaps.place_grouped_causes(
             tree, "1", fixed_proven, families=fams)
         refused_rows = []
         for prow in prows:
@@ -967,6 +1347,8 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                            "dropped": lost_proven, "refused": refused_rows,
                            "skipped": skipped, "note": note_more}
         found["over_capacity"] = list(over_gaps) + list(over_proven)
+        found["over_capacity_causes"] = _count_causes(
+            list(causes_gaps) + list(causes_proven))
         old_back = state.get("backlog") if isinstance(state.get("backlog"),
                                                       list) else []
         state["backlog"] = _push_backlog(old_back, found["over_capacity"])
@@ -1013,6 +1395,12 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
         passed, refused, titles = [], {}, dict(owner_only)
         for leaf_id in sorted(findings):
             bad = goalvet.refusals(findings[leaf_id])
+            if bad and all(word == "nocheck" for word, _detail in bad):
+                made = _repair(leaf_id)
+                if made is not None:
+                    tree = made
+                    passed.append(leaf_id)
+                    continue
             if not bad:
                 passed.append(leaf_id)
                 continue
@@ -1096,7 +1484,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
         goaltree.write(base, tree)
         voted = len(found["vote"].get("kept", ())) + len(found["vote"].get("dropped", {}))
         if voted > 0:
-            _remember(state, goalevidence.ask_key(text, tree, gathered),
+            _remember(state, goalevidence.ask_key(text, tree, gathered, code_version),
                       today, asked_today + calls["day"],
                       {prow["area"]: prow for prow in prows
                        if isinstance(prow, dict) and "area" in prow

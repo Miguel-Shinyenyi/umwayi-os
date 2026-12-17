@@ -14,14 +14,15 @@ same way.
                                                       only when they agree (see "How a main goal is made" below);
                                                       with --tree the talk is instead about the goal tree
     python3 -m deploy.maingoal grow --guide NAME --judges A,B [--max-asks N] [--proven-all] [--dry-run]
+                                                      [--save-asks DIR] [--fresh]
                                                       one real grow pass from the main goal to a vetted tree with
                                                       a named guide and two named judges (see `grow` below); the root
                                                       is the current folder
-    python3 -m deploy.maingoal grow --auto [--guides A,B] [--panel A,B,C] [--projects FILE]
+    python3 -m deploy.maingoal grow --auto [--guides A,B] [--panel A,B,C] [--projects FILE] [--save-asks DIR]
                                                       one grow pass when one is due, with the settings of the root
                                                       itself (flags, environment, the projects file, agents.yaml);
                                                       the printed line names the source
-    python3 -m deploy.maingoal keep [--every SECONDS] [--rounds N]
+    python3 -m deploy.maingoal keep [--every SECONDS] [--rounds N] [--save-asks DIR]
                                                       the grow runner: a due pass every SECONDS until the stop file
                                                       is set; it runs on its own, apart from the driver's loop
     python3 -m deploy.maingoal stop|go                 set or remove the grow runner's stop file
@@ -392,12 +393,224 @@ def grow(root, guide, judges, when: str, max_asks=32, run=None, out=print, prove
     def _run(agent, prompt):
         return helper(base, agent, prompt)
 
-    with fsutil.file_lock(goaltree.lock_path(Path(root))):
-        found = treegrow.run_pass(Path(root), guide, list(judges), max_asks=max_asks, run=_run, now=when,
-                                  proven_all=proven_all)
+    try:
+        with fsutil.file_lock(goaltree.lock_path(Path(root))):
+            found = treegrow.run_pass(Path(root), guide, list(judges), max_asks=max_asks, run=_run, now=when,
+                                      proven_all=proven_all)
+    except fsutil.TreeLocked:
+        out(fsutil.LOCK_BUSY_TEXT)
+        return {"line": fsutil.LOCK_BUSY_TEXT, "stopped": "locked"}
     for line in str(found.get("line", "")).splitlines() or [""]:
         out(line)
     return found
+
+
+class _SaveRefused(Exception):
+    """A per-round --save-asks folder that cannot be used. Carries the fixed refusal line."""
+
+
+def _resolve_save_dir(root, dirname: str) -> Path:
+    """The save folder as an absolute path. Relative names resolve against the root (the
+    command runs with the root as the folder), the same resolution the dir check uses."""
+    cand = Path(dirname)
+    if cand.is_absolute():
+        return cand
+    return Path(root).resolve() / dirname
+
+
+def _check_save_asks(root, today, save_arg, out) -> Path | None:
+    """The validated absolute save folder, or None after printing the refusal line."""
+    from umwayi import growtools as _gt
+    allowed, line = _gt.save_asks_allowed(root, today)
+    if not allowed:
+        out(line)
+        return None
+    dest = _resolve_save_dir(root, save_arg)
+    error = _gt.check_save_dir(root, str(dest))
+    if error is not None:
+        out(error)
+        return None
+    return dest
+
+
+def _print_behind(root, out) -> bool:
+    """Print the fixed behind line when the root is behind its local origin/main ref.
+    True means behind was printed. Manual use only: the caller still runs."""
+    from umwayi import growtools as _gt
+    count = _gt.behind_count(root)
+    if count is None:
+        return False
+    out(_gt.behind_line(count))
+    return True
+
+
+def _do_fresh(root, today, out) -> int:
+    """The `grow --fresh` step: back the tree and grow state up and reset them.
+    Prints where the backup is. 0 done, 2 refused."""
+    from umwayi import growtools as _gt
+    where, error = _gt.fresh_backup_and_reset(root, today)
+    if error is not None:
+        out(error)
+        return 2
+    out(f"Main goal: --fresh backed up the tree and grow state to {where}.")
+    return 0
+
+
+def _grow_recorded(root, guide, judges, when: str, max_asks=32, run=None, out=print,
+                    proven_all=False, sink=None) -> dict:
+    """One real grow pass like grow(), but every helper ask is saved through sink.
+    The sink is finalized even when the names or bounds are refused."""
+    from deploy import shadow
+    from umwayi import agents, fsutil, goaltree, growtools
+    from umwayi import treegrow
+    found_agents = agents.load(Path(root))
+    agents.find(found_agents, guide)
+    for name in judges:
+        agents.find(found_agents, name)
+    helper = run or shadow._agent_run
+    base = str(root)
+
+    def _run(agent, prompt):
+        return helper(base, agent, prompt)
+
+    if sink is None:
+        sink = growtools.SaveAsks(_resolve_save_dir(root, "grow-asks"), when)
+    try:
+        with fsutil.file_lock(goaltree.lock_path(Path(root))):
+            found = growtools.run_pass_recorded(Path(root), guide, list(judges), max_asks=max_asks,
+                                                 run=_run, now=when, proven_all=proven_all,
+                                                 sink=sink, when=when)
+    except fsutil.TreeLocked:
+        out(fsutil.LOCK_BUSY_TEXT)
+        return {"line": fsutil.LOCK_BUSY_TEXT, "stopped": "locked"}
+    finally:
+        try:
+            sink.finalize()
+        except Exception:  # noqa: BLE001 the printed summary still returns
+            pass
+    for line in str(found.get("line", "")).splitlines() or [""]:
+        out(line)
+    return found
+
+
+def _grow_due_recorded(base, when=None, run=None, out=print, guides=None, panel=None,
+                        projects=None, save_dir=None) -> dict:
+    """Like grow_due(), but every helper ask of the pass is saved in save_dir.
+    A root behind its local origin/main ref runs nothing (word `behind`)."""
+    import datetime
+    from umwayi import goalgrow, goaltree, growtools, treegrow
+    from umwayi.errors import ConfigError, UsageError
+    root = Path(base)
+    today = when or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+
+    def _say(word, text):
+        line = f"{text} Nothing was started."
+        out(line)
+        return {"ran": False, "word": word, "line": line, "found": None, "source": ""}
+
+    dest = _resolve_save_dir(root, save_dir)
+    allowed, refused = growtools.save_asks_allowed(root, today)
+    if not allowed:
+        line = refused
+        out(line)
+        return {"ran": False, "word": "refused", "line": line, "found": None, "source": ""}
+    dir_error = growtools.check_save_dir(root, str(dest))
+    if dir_error is not None:
+        out(dir_error)
+        return {"ran": False, "word": "refused", "line": dir_error, "found": None, "source": ""}
+    sink = growtools.SaveAsks(dest, today)
+    sink.finalize()  # the folder and an empty index exist even when no pass runs below
+    count = growtools.behind_count(root)
+    if count is not None:
+        line = growtools.behind_line(count)
+        out(line)
+        return {"ran": False, "word": "behind", "line": line, "found": None, "source": ""}
+    try:
+        current_module(read(root))
+    except MainGoalError as e:
+        line = f"No: {e}. Nothing was started."
+        out(line)
+        return {"ran": False, "word": "refused", "line": line, "found": None, "source": ""}
+    try:
+        tree = goaltree.read(root)
+    except Exception:  # noqa: BLE001 closed: a tree out of shape is no tree to grow
+        tree = None
+    if tree is None:
+        return _say("no_tree", "Main goal: no goal tree yet.")
+    try:
+        nodes = tree.get("nodes", [])
+        open_leaves = [] if len(nodes) <= 1 else [n for n in goaltree.leaves(tree) if n.get("state") != "done"]
+    except Exception:  # noqa: BLE001 closed: a tree that cannot be listed is no tree to grow
+        return _say("no_tree", "Main goal: the goal tree could not be read.")
+    if open_leaves:
+        return _say("open_leaves", "Main goal: the goal tree still has open leaves.")
+    try:
+        unreadable = goalgrow._state_unreadable(root)
+    except Exception:  # noqa: BLE001 closed: any doubt means the cap cannot be trusted
+        unreadable = True
+    if unreadable:
+        line = "Main goal: grow --auto refused: the grow state could not be read. Nothing was started."
+        out(line)
+        return {"ran": False, "word": "unreadable", "line": line, "found": None}
+    try:
+        state = goalgrow.load_state(root)
+    except Exception:  # noqa: BLE001 closed: the state was just checked readable; any remnant reads as fresh
+        state = {"day": "", "asked_today": 0, "calls_today": 0}
+    if state.get("day") == today and state.get("asked_today", 0) >= goalgrow.DEFAULT_MAX_PER_DAY:
+        return _say("bound", "Main goal: the grow day bound is used.")
+    if state.get("day") == today and state.get("calls_today", 0) >= goalgrow.MAX_CALLS_PER_DAY:
+        made = state.get("calls_today", 0)
+        line = "Main goal: grow --auto asked %d of %d helper calls today." % (made, goalgrow.MAX_CALLS_PER_DAY)
+        out(line)
+        return {"ran": False, "word": "calls", "line": line, "found": None}
+    guide_list, panel_names, source = _resolve_auto(root, guides, panel, projects)
+    guide = next((g for g in guide_list if isinstance(g, str) and g), None)
+    judges = None
+    if guide is not None and panel_names:
+        from deploy import shadow
+        seed = hashlib.sha256(f"{today}|grow".encode("utf-8")).hexdigest()[:32]
+        try:
+            judges = list(shadow.judges_for(guide, panel_names, seed, "grow", root=str(root)).judges)
+        except Exception:  # noqa: BLE001 closed: no seatable pair means no triple
+            judges = None
+    if guide is None or not judges or not treegrow.distinct(guide, judges):
+        return _say("no_triple", "Main goal: no guide and two judges can be taken from the project's panel.")
+    collected = []
+    try:
+        found = _grow_recorded(root, guide, judges, today, run=run, out=collected.append, sink=sink)
+    except (UsageError, ConfigError) as e:
+        line = f"umwayi: error: {e}"
+        out(line)
+        return {"ran": True, "word": "error", "line": line, "found": None, "source": source}
+    except ValueError as e:
+        line = f"{e}"
+        out(line)
+        return {"ran": True, "word": "refused", "line": line, "found": None, "source": source}
+    for line in collected:
+        out(line)
+    summary = " ".join(str(found.get("line") or "").split())
+    stopped = found.get("stopped") or ""
+    if stopped == "locked":
+        from umwayi import fsutil as _fsutil
+        out(_fsutil.LOCK_BUSY_TEXT)
+        return {"ran": True, "word": stopped, "line": _fsutil.LOCK_BUSY_TEXT, "found": found, "source": source}
+    if stopped in ("", "same"):
+        line = (f"Main goal: a grow pass ran (guide {guide}, judges {judges[0]},{judges[1]}) from {source}: "
+                f"{summary or 'the tree grew.'}")
+        out(line)
+        return {"ran": True, "word": "", "line": line, "found": found, "source": source}
+    if stopped == "calls":
+        try:
+            after = goalgrow.load_state(root)
+            made = after.get("calls_today", 0) if after.get("day") == today else 0
+        except Exception:  # noqa: BLE001 closed: an unreadable state still names the cap
+            made = goalgrow.MAX_CALLS_PER_DAY
+        line = "Main goal: grow --auto asked %d of %d helper calls today." % (made, goalgrow.MAX_CALLS_PER_DAY)
+        out(line)
+        return {"ran": True, "word": stopped, "line": line, "found": found}
+    line = f"Main goal: the grow pass stopped ({stopped}) from {source}."
+    out(line)
+    return {"ran": True, "word": stopped, "line": line, "found": found, "source": source}
 
 
 def _main_grow(args, out=print, today=None, run=None) -> int:
@@ -406,25 +619,29 @@ def _main_grow(args, out=print, today=None, run=None) -> int:
     Fixed flags, 64 with the usage line when they are not in shape. With --dry-run, prints the same dry run
     text the core prints and starts nobody. Else the named agents must exist in the root's agents.yaml (64
     with the agents error when not), and a bad name set is refused with the fixed line (2, nothing asked and
-    nothing written). The root is the current folder."""
+    nothing written). --save-asks saves every helper ask of the pass. --fresh backs the tree and grow state
+    up and resets them before the pass; manual use only. The root is the current folder."""
     from umwayi.errors import ConfigError, UsageError
     usage = ("usage: python3 -m deploy.maingoal grow (--guide NAME --judges A,B [--max-asks N] "
-             "[--proven-all] [--dry-run] | --auto [--guides A,B] [--panel A,B,C] [--projects FILE])")
+             "[--proven-all] [--dry-run] [--save-asks DIR] [--fresh] | --auto [--guides A,B] [--panel A,B,C] "
+             "[--projects FILE] [--save-asks DIR])")
     guide, judges_arg, max_asks, dry, proven_all, auto = None, None, 32, False, False, False
-    guides_arg, panel_arg, projects_arg = None, None, None
+    guides_arg, panel_arg, projects_arg, save_arg, fresh = None, None, None, None, False
     seen = set()
     i = 0
     while i < len(args):
         flag = args[i]
-        if flag in ("--guides", "--panel", "--projects") and flag not in seen and i + 1 < len(args):
+        if flag in ("--guides", "--panel", "--projects", "--save-asks") and flag not in seen and i + 1 < len(args):
             seen.add(flag)
             value = args[i + 1]
             if flag == "--guides":
                 guides_arg = value
             elif flag == "--panel":
                 panel_arg = value
-            else:
+            elif flag == "--projects":
                 projects_arg = value
+            else:
+                save_arg = value
             i += 2
         elif flag in ("--guide", "--judges", "--max-asks") and flag not in seen and i + 1 < len(args):
             seen.add(flag)
@@ -440,29 +657,34 @@ def _main_grow(args, out=print, today=None, run=None) -> int:
                     out(usage)
                     return 64
             i += 2
-        elif flag in ("--dry-run", "--proven-all", "--auto") and flag not in seen:
+        elif flag in ("--dry-run", "--proven-all", "--auto", "--fresh") and flag not in seen:
             seen.add(flag)
             if flag == "--dry-run":
                 dry = True
             elif flag == "--proven-all":
                 proven_all = True
-            else:
+            elif flag == "--auto":
                 auto = True
+            else:
+                fresh = True
             i += 1
         else:
             out(usage)
             return 64
     root = Path.cwd()
     if auto:
-        if guide is not None or judges_arg is not None or max_asks != 32 or dry or proven_all:
+        if guide is not None or judges_arg is not None or max_asks != 32 or dry or proven_all or fresh:
             out(usage)
             return 64
         return _main_auto(out=out, today=today, run=run, guides=guides_arg, panel=panel_arg,
-                          projects=projects_arg)
+                          projects=projects_arg, save_asks=save_arg)
     if guides_arg is not None or panel_arg is not None or projects_arg is not None:
         out(usage)
         return 64
     if dry:
+        if save_arg is not None or fresh:
+            out(usage)
+            return 64
         from umwayi import goalgrow
         for line in goalgrow.dry_run(root):
             out(line)
@@ -475,9 +697,30 @@ def _main_grow(args, out=print, today=None, run=None) -> int:
     if today is None:
         import datetime
         today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    if fresh:
+        if _do_fresh(root, today, out) != 0:
+            return 2
+    _print_behind(root, out)
+    if save_arg is None:
+        try:
+            found = grow(root, guide, judges, today, max_asks=max_asks, run=run, out=out,
+                         proven_all=proven_all)
+        except (UsageError, ConfigError) as e:
+            out(f"umwayi: error: {e}")
+            return 64
+        except ValueError as e:
+            out(f"{e}")
+            return 2
+        if found.get("stopped") not in ("", "same"):
+            return 2
+        return 0
+    dest = _check_save_asks(root, today, save_arg, out)
+    if dest is None:
+        return 2
+    from umwayi import growtools as _gtsave
     try:
-        found = grow(root, guide, judges, today, max_asks=max_asks, run=run, out=out,
-                     proven_all=proven_all)
+        found = _grow_recorded(root, guide, judges, today, max_asks=max_asks, run=run, out=out,
+                               proven_all=proven_all, sink=_gtsave.SaveAsks(dest, today))
     except (UsageError, ConfigError) as e:
         out(f"umwayi: error: {e}")
         return 64
@@ -585,7 +828,7 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, proj
         out(line)
         return {"ran": False, "word": "unreadable", "line": line, "found": None}
     try:
-        state = goalgrow._load_state(base)
+        state = goalgrow.load_state(base)
     except Exception:  # noqa: BLE001 closed: the state was just checked readable; any remnant reads as fresh
         state = {"day": "", "asked_today": 0, "calls_today": 0}
     if state.get("day") == today and state.get("asked_today", 0) >= goalgrow.DEFAULT_MAX_PER_DAY:
@@ -620,6 +863,10 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, proj
         return {"ran": True, "word": "refused", "line": line, "found": None, "source": source}
     summary = " ".join(str(found.get("line") or "").split())
     stopped = found.get("stopped") or ""
+    if stopped == "locked":
+        from umwayi import fsutil as _fsutil
+        out(_fsutil.LOCK_BUSY_TEXT)
+        return {"ran": True, "word": stopped, "line": _fsutil.LOCK_BUSY_TEXT, "found": found, "source": source}
     if stopped in ("", "same"):
         line = (f"Main goal: a grow pass ran (guide {guide}, judges {judges[0]},{judges[1]}) from {source}: "
                 f"{summary or 'the tree grew.'}")
@@ -627,7 +874,7 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, proj
         return {"ran": True, "word": "", "line": line, "found": found, "source": source}
     if stopped == "calls":
         try:
-            after = goalgrow._load_state(base)
+            after = goalgrow.load_state(base)
             made = after.get("calls_today", 0) if after.get("day") == today else 0
         except Exception:  # noqa: BLE001 closed: an unreadable state still names the cap
             made = goalgrow.MAX_CALLS_PER_DAY
@@ -639,15 +886,27 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, proj
     return {"ran": True, "word": stopped, "line": line, "found": found, "source": source}
 
 
-def _main_auto(out=print, today=None, run=None, guides=None, panel=None, projects=None) -> int:
+def _main_auto(out=print, today=None, run=None, guides=None, panel=None, projects=None,
+               save_asks=None) -> int:
     """The `grow --auto` command: `grow_due` decides and prints one line; the exit mirrors a named pass (2 when the
     pass was refused or stopped, 64 on an unusable value, else 0, including when nothing was due). The root is the
-    current folder. `guides`, `panel` and `projects` carry the `--guides`, `--panel` and `--projects` flags."""
+    current folder. `guides`, `panel` and `projects` carry the `--guides`, `--panel` and `--projects` flags.
+    With `save_asks` the pass is recorded and a root behind origin/main runs nothing (word `behind`)."""
     import datetime
     root = Path.cwd()
     if today is None:
         today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
-    result = grow_due(root, when=today, run=run, out=out, guides=guides, panel=panel, projects=projects)
+    if save_asks is not None:
+        result = _grow_due_recorded(root, when=today, run=run, out=out, guides=guides, panel=panel,
+                                    projects=projects, save_dir=save_asks)
+    else:
+        from umwayi import growtools as _gtb
+        count = _gtb.behind_count(root)
+        if count is not None:
+            line = _gtb.behind_line(count)
+            out(line)
+            return 0
+        result = grow_due(root, when=today, run=run, out=out, guides=guides, panel=panel, projects=projects)
     if not result["ran"]:
         return 2 if result["word"] == "refused" else 0
     if result["found"] is None:
@@ -691,21 +950,65 @@ def _project_file_guides(root, path=None) -> tuple:
 
 def _agents_fallback(root) -> tuple:
     """(guides, panel) from the root's own agents.yaml, read with the agents module, names only: the panel is
-    every agent name in file order, the guides hold the first agent whose platform is claude-code, else the
-    first agent. ((), ()) when the file cannot be read. Never raises."""
+    at most six agents in file order with at least two platforms (the first agent of each platform in file
+    order, then fill in file order to six), of the panel helpers only, so the panel rules accept it. The
+    guides hold the first claude-code agent of the panel, else the first agent of the panel. ((), ()) when
+    the file cannot be read or no such panel can be seated. Never raises."""
     try:
         from umwayi import agents
+        from umwayi import panel as _panel
         found = agents.load(Path(root))
     except Exception:  # noqa: BLE001 closed: no readable agents file means no fallback
         return (), ()
     try:
-        names = [a.name for a in found if isinstance(getattr(a, "name", None), str) and a.name]
-        if not names:
-            return (), ()
+        ordered = []
+        seen = set()
         for a in found:
-            if getattr(a, "platform", None) == "claude-code" and a.name in names:
-                return (a.name,), tuple(names)
-        return (names[0],), tuple(names)
+            name = getattr(a, "name", None)
+            plat = getattr(a, "platform", None)
+            if not isinstance(name, str) or not name or name in seen:
+                continue
+            if plat not in _panel.PANEL_PLATFORMS:
+                continue
+            try:
+                if _panel._NAME.fullmatch(name) is None:
+                    continue
+            except Exception:  # noqa: BLE001 closed: a name that cannot be checked is not seated
+                continue
+            ordered.append(a)
+            seen.add(name)
+        if not ordered:
+            return (), ()
+        plats_in_order = []
+        for a in ordered:
+            if a.platform not in plats_in_order:
+                plats_in_order.append(a.platform)
+        by_first = {}
+        for a in ordered:
+            if a.platform not in by_first:
+                by_first[a.platform] = a
+        picked = []
+        picked_names = set()
+        for plat in plats_in_order:
+            a = by_first[plat]
+            picked.append(a)
+            picked_names.add(a.name)
+        for a in ordered:
+            if len(picked) >= _panel.MAX_PANEL:
+                break
+            if a.name in picked_names:
+                continue
+            picked.append(a)
+            picked_names.add(a.name)
+        if len({a.platform for a in picked}) < 2:
+            return (), ()
+        if not (_panel.MIN_PANEL <= len(picked) <= _panel.MAX_PANEL):
+            return (), ()
+        names = tuple(a.name for a in picked)
+        for a in picked:
+            if a.platform == "claude-code":
+                return (a.name,), names
+        return (picked[0].name,), names
     except Exception:  # noqa: BLE001 closed: an odd record means no fallback
         return (), ()
 
@@ -788,6 +1091,33 @@ def _resolve_auto(root, guides, panel, projects) -> tuple:
                 _fell_guides, fell_panel = _agents_fallback(base)
                 if fell_panel:
                     panel_list, panel_level = list(fell_panel), 3
+        try:
+            from umwayi import agents as _agents
+            from umwayi import units as _units
+            import datetime as _dt
+            _today = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d")
+            try:
+                _public = _units.load(base, _today).public is True
+            except Exception:  # noqa: BLE001 closed: any doubt reads as not public
+                _public = False
+            if not _public and guide_list:
+                try:
+                    _found = _agents.load(base)
+                    _by_name = {a.name: a.platform for a in _found}
+                    guide_list = [g for g in guide_list
+                                  if not (isinstance(g, str) and _by_name.get(g) == "muse")]
+                except Exception:  # noqa: BLE001 closed: an unreadable agents file proves no guide absent
+                    try:
+                        _agents_present = os.path.lexists(
+                            os.fspath(_agents.agents_path(base, None)))
+                    except Exception:  # noqa: BLE001 closed: any doubt drops
+                        _agents_present = True
+                    if _agents_present:
+                        guide_list = []
+                    # absent keeps the old default: seat by name alone, like an
+                    # absent project file keeps the excerpt default (G-0302)
+        except Exception:  # noqa: BLE001 closed: a seating check that cannot run seats nothing new
+            pass
         if not guide_list or not panel_list:
             return guide_list, panel_list, ""
         return guide_list, panel_list, ("flags", "env", "projects", "agents")[max(guide_level, panel_level)]
@@ -866,17 +1196,21 @@ def _drop_grow_lock(path) -> None:
         pass
 
 
-def keep(root, every=GROW_EVERY_S, rounds=None, out=print, sleep=None, due=None) -> int:
+def keep(root, every=GROW_EVERY_S, rounds=None, out=print, sleep=None, due=None,
+         run=None, save_asks=None) -> int:
     """The grow runner: each round calls `grow_due` once and prints its one line, then sleeps `every` seconds,
     until the stop file `.umwayi/grow-stop` is set or `rounds` rounds ran. No idle gate: grow reads files and
     asks helpers; it never touches the loop's worktrees.
 
     `root` is the project root; `every` is between 60 and 86400 (a ValueError names the bounds); `rounds`
     bounds the run for a test. `sleep` and `due` are seams for a test: `due` is called with no arguments
-    each round and defaults to `grow_due` on the root. The stop file is checked before each round and every
-    second of the sleep. One runner at a time holds `.umwayi/grow-runner.lock`: a second runner refuses with
-    one fixed line and exit 0, a stale lock is taken over. A round that raises is printed and the loop goes
-    on; 20 failed rounds in a row end the runner with a fixed line. Returns the exit code."""
+    each round and defaults to `grow_due` on the root (`run` carries the helper path to that default).
+    With `save_asks` each round is recorded in `save_asks/round-N`; a root behind its local origin/main
+    ref runs no pass that round. `save_asks` refuses on a private root like the grow command. The stop file
+    is checked before each round and every second of the sleep. One runner at a time holds
+    `.umwayi/grow-runner.lock`: a second runner refuses with one fixed line and exit 0, a stale lock is
+    taken over. A round that raises is printed and the loop goes on; 20 failed rounds in a row end the
+    runner with a fixed line. Returns the exit code."""
     import time
     base = Path(root)
     nap = time.sleep if sleep is None else sleep
@@ -885,6 +1219,23 @@ def keep(root, every=GROW_EVERY_S, rounds=None, out=print, sleep=None, due=None)
         raise ValueError(f"--every is a whole number from {MIN_GROW_EVERY_S} to {MAX_GROW_EVERY_S}")
     if rounds is not None and (not isinstance(rounds, int) or isinstance(rounds, bool) or rounds < 1):
         raise ValueError("--rounds is a whole number of at least 1")
+    if save_asks is not None:
+        import datetime as _dtk
+        from umwayi import growtools as _gtk
+        _todayk = _dtk.datetime.now(_dtk.timezone.utc).strftime("%Y-%m-%d")
+        _k_ok, _k_line = _gtk.save_asks_allowed(base, _todayk)
+        if not _k_ok:
+            out(_k_line)
+            return 2
+        _k_err = _gtk.check_save_dir(base, str(_resolve_save_dir(base, save_asks)))
+        if _k_err is not None:
+            out(_k_err)
+            return 2
+        try:
+            _resolve_save_dir(base, save_asks).mkdir(parents=True, exist_ok=True)
+        except OSError:
+            out("Main goal: --save-asks is refused: DIR could not be made.")
+            return 2
     stop_path = base / ".umwayi" / GROW_STOP_NAME
     lock_path = base / ".umwayi" / GROW_LOCK_NAME
     taken = _take_grow_lock(lock_path)
@@ -896,7 +1247,7 @@ def keep(root, every=GROW_EVERY_S, rounds=None, out=print, sleep=None, due=None)
         return 2
     if taken == "stale":
         out("Main goal: the grow runner takes over a stale lock.")
-    run_due = due if due is not None else (lambda: grow_due(base, out=out))
+    run_due = due if due is not None else (lambda: grow_due(base, run=run, out=out))
     fails, made = 0, 0
     try:
         while True:
@@ -905,14 +1256,69 @@ def keep(root, every=GROW_EVERY_S, rounds=None, out=print, sleep=None, due=None)
                 return 0
             made += 1
             try:
-                run_due()
+                from umwayi import goalgrow as _gg
+                import datetime as _dt
+                _today = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d")
+                try:
+                    _st = _gg.load_state(base)
+                except Exception:  # noqa: BLE001 closed: an unreadable state reads as fresh
+                    _st = {}
+                if isinstance(_st, dict) and _st.get("day") == _today:
+                    _calls, _asks = _st.get("calls_today", 0), _st.get("asked_today", 0)
+                else:
+                    _calls, _asks = 0, 0
+                try:
+                    _calls = int(_calls)
+                except Exception:  # noqa: BLE001 closed: a bad count reads as zero
+                    _calls = 0
+                try:
+                    _asks = int(_asks)
+                except Exception:  # noqa: BLE001 closed: a bad count reads as zero
+                    _asks = 0
+                out(f"Main goal: grow runner round {made}: calls used {_calls} of "
+                    f"{_gg.MAX_CALLS_PER_DAY}, asks used {_asks} of {_gg.DEFAULT_MAX_PER_DAY}.")
+            except Exception:  # noqa: BLE001 the round line never stops the runner
+                pass
+            try:
+                _behind_round = None
+                try:
+                    from umwayi import growtools as _gtr
+                    _behind_round = _gtr.behind_count(base)
+                except Exception:  # noqa: BLE001 a check that cannot run still runs the pass
+                    _behind_round = None
+                if _behind_round is not None:
+                    out(_gtr.behind_line(_behind_round))
+                    if save_asks is not None and due is None:
+                        try:
+                            import datetime as _dtr
+                            _rdir = _resolve_save_dir(base, save_asks) / ("round-%d" % made)
+                            _rsink = _gtr.SaveAsks(_rdir, _dtr.datetime.now(
+                                _dtr.timezone.utc).strftime("%Y-%m-%d"))
+                            _rsink.finalize()  # the round still leaves its subfolder with no asks
+                        except Exception:  # noqa: BLE001 a skipped round never ends the runner
+                            pass
+                elif save_asks is not None and due is None:
+                    from umwayi import growtools as _gts
+                    _round_dir = _resolve_save_dir(base, save_asks) / ("round-%d" % made)
+                    _round_err = _gts.check_save_dir(base, str(_round_dir))
+                    if _round_err is not None:
+                        raise _SaveRefused(_round_err)
+                    _grow_due_recorded(base, when=None, run=run, out=out, save_dir=str(_round_dir))
+                else:
+                    run_due()
                 fails = 0
+            except _SaveRefused as refused:
+                fails += 1
+                out(str(refused))
+                if fails >= MAX_ROUND_FAILS:
+                    out(f"{GROW_FAILS_LINE} Last error: {str(refused)[:200]}")
+                    return 0
             except Exception as error:  # noqa: BLE001 a failing round never ends the runner
                 fails += 1
                 detail = " ".join(str(error).split())[:200] or type(error).__name__
                 out(f"Main goal: a grow round failed ({detail}). The runner goes on.")
                 if fails >= MAX_ROUND_FAILS:
-                    out(GROW_FAILS_LINE)
+                    out(f"{GROW_FAILS_LINE} Last error: {detail}")
                     return 0
             if rounds is not None and made >= rounds:
                 out(f"Main goal: the grow runner ends after {made} round(s).")
@@ -930,14 +1336,18 @@ def keep(root, every=GROW_EVERY_S, rounds=None, out=print, sleep=None, due=None)
 
 def _main_keep(args, out=print) -> int:
     """The `keep` command: the grow runner in the root (the current folder). A bad number is the usage error
-    in the style of deploy.driver (64)."""
-    every, rounds = GROW_EVERY_S, None
+    in the style of deploy.driver (64). `--fresh` is never accepted here: the runner never resets the tree."""
+    every, rounds, save_arg = GROW_EVERY_S, None, None
     seen = set()
     i = 0
     while i < len(args):
         flag = args[i]
-        if flag in ("--every", "--rounds") and flag not in seen and i + 1 < len(args):
+        if flag in ("--every", "--rounds", "--save-asks") and flag not in seen and i + 1 < len(args):
             seen.add(flag)
+            if flag == "--save-asks":
+                save_arg = args[i + 1]
+                i += 2
+                continue
             try:
                 value = int(args[i + 1], 10)
             except ValueError:
@@ -954,9 +1364,9 @@ def _main_keep(args, out=print) -> int:
                 rounds = value
             i += 2
         else:
-            out("usage: python3 -m deploy.maingoal keep [--every SECONDS] [--rounds N]")
+            out("usage: python3 -m deploy.maingoal keep [--every SECONDS] [--rounds N] [--save-asks DIR]")
             return 64
-    return keep(Path.cwd(), every=every, rounds=rounds, out=out)
+    return keep(Path.cwd(), every=every, rounds=rounds, out=out, save_asks=save_arg)
 
 
 def _main_stop(word, out=print) -> int:
@@ -1229,9 +1639,10 @@ def main(argv=None, out=print, today=None, **kw) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     usage = ("usage: python3 -m deploy.maingoal ROOT [--ask GUIDE | --talk DRAFT --panel A,B,C [--tree]]\n"
              "       python3 -m deploy.maingoal grow --guide NAME --judges A,B [--max-asks N] [--proven-all] "
-             "[--dry-run]\n"
-             "       python3 -m deploy.maingoal grow --auto [--guides A,B] [--panel A,B,C] [--projects FILE]\n"
-             "       python3 -m deploy.maingoal keep [--every SECONDS] [--rounds N]\n"
+             "[--dry-run] [--save-asks DIR] [--fresh]\n"
+             "       python3 -m deploy.maingoal grow --auto [--guides A,B] [--panel A,B,C] [--projects FILE] "
+             "[--save-asks DIR]\n"
+             "       python3 -m deploy.maingoal keep [--every SECONDS] [--rounds N] [--save-asks DIR]\n"
              "       python3 -m deploy.maingoal stop|go")
     if argv[:1] == ["grow"]:
         return _main_grow(argv[1:], out=out, today=today, run=kw.get("run"))

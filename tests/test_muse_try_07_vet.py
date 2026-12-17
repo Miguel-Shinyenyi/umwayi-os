@@ -500,16 +500,43 @@ class Step11LargeMapTests(unittest.TestCase):
         self.assertLess(elapsed, 10)
 
 
+def new_file_debug(root, code_map, findings, claims):
+    """What the next Loop-7 failure needs: the findings, the code map marks of the leaf's area, the rules text."""
+    entries = {}
+    areas = code_map.get("areas") if isinstance(code_map, dict) else None
+    for area in areas if isinstance(areas, list) else []:
+        if not isinstance(area, dict):
+            continue
+        for entry in area.get("files") if isinstance(area.get("files"), list) else []:
+            if isinstance(entry, dict) and isinstance(entry.get("path"), str):
+                entries[entry["path"]] = entry.get("rules")
+    marks = []
+    for claim in claims:
+        if isinstance(claim, str) and claim.endswith("/"):
+            for path in sorted(p for p in entries if p.startswith(claim)):
+                marks.append((path, entries[path]))
+        elif claim in entries:
+            marks.append((claim, entries[claim]))
+        else:
+            marks.append((claim, "not in the map"))
+    try:
+        rules_text = (Path(root) / "rules.yaml").read_text(encoding="utf-8")
+    except OSError:
+        rules_text = "<the rules file could not be read>"
+    return f"findings={findings!r} marks={marks!r} rules file:\n{rules_text}"
+
+
 class Step11NewFileOwnerTests(unittest.TestCase):
     def test_a_new_file_in_an_owner_only_folder_is_owner(self):
         tmp, root = planted_root(extra=[("secluded/hard.md", "hard\n")],
                                  rules=MIXED_RULES)
+        claims = ["src/cart.ts", "secluded/future.md"]
         try:
             code_map = codemap.build(root)
-            tree = make_tree(["src/cart.ts", "secluded/future.md"],
-                             new=["secluded/future.md"])
+            tree = make_tree(claims, new=["secluded/future.md"])
             findings = goalvet.vet_leaf(tree, "1.1", code_map, which=FOUND)
-            self.assertEqual(words_of(findings), ["owner"])
+            self.assertEqual(words_of(findings), ["owner"],
+                             new_file_debug(root, code_map, findings, claims))
             self.assertEqual(findings[0][1], ("secluded/future.md",))
         finally:
             tmp.cleanup()
@@ -517,13 +544,14 @@ class Step11NewFileOwnerTests(unittest.TestCase):
     def test_a_new_file_in_an_owner_only_folder_listed_in_own_is_not(self):
         tmp, root = planted_root(extra=[("secluded/hard.md", "hard\n")],
                                  rules=MIXED_RULES)
+        claims = ["src/cart.ts", "secluded/future.md"]
         try:
             code_map = codemap.build(root)
-            tree = make_tree(["src/cart.ts", "secluded/future.md"],
-                             new=["secluded/future.md"])
+            tree = make_tree(claims, new=["secluded/future.md"])
             findings = goalvet.vet_leaf(tree, "1.1", code_map, which=FOUND,
                                         own=["secluded/future.md"])
-            self.assertEqual(findings, [])
+            self.assertEqual(findings, [],
+                             new_file_debug(root, code_map, findings, claims))
         finally:
             tmp.cleanup()
 
@@ -531,12 +559,13 @@ class Step11NewFileOwnerTests(unittest.TestCase):
         tmp, root = planted_root(extra=[("locked/notes.md", "locked\n"),
                                         ("locked/open.md", "open\n")],
                                  rules=MIXED_RULES)
+        claims = ["src/cart.ts", "locked/future.md"]
         try:
             code_map = codemap.build(root)
-            tree = make_tree(["src/cart.ts", "locked/future.md"],
-                             new=["locked/future.md"])
+            tree = make_tree(claims, new=["locked/future.md"])
             findings = goalvet.vet_leaf(tree, "1.1", code_map, which=FOUND)
-            self.assertEqual(findings, [])
+            self.assertEqual(findings, [],
+                             new_file_debug(root, code_map, findings, claims))
         finally:
             tmp.cleanup()
 

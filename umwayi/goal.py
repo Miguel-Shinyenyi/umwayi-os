@@ -1084,14 +1084,19 @@ def answer(ctx, goal, task, word):
         raise
 
 
-def _grant_allowance(ctx, goal, task):
+def _grant_allowance(ctx, goal, task, prev_reason=None):
     """Muse try 7, budget: the one allowance of a task answered yes with its budget spent.
 
     When spent is at or over the task budget and the task never got one, the task budget becomes spent plus the
-    original budget, so the rerun has the full original budget again. The packet sha is renewed with it, so the next
-    start does not see a changed packet. The grant is capped by what the goal budget has left. Returns the extra
-    printed lines (none or one). Runs inside the answer lock, after the requeue; its own errors stay unwrapped,
-    because the answer already changed the state."""
+    original budget, so the rerun has the full original budget again. The packet sha is renewed with it on purpose,
+    so the next start does not see a changed packet. The grant is capped by what the goal budget has left. No grant
+    when the task waited as pr_closed (its pull request was closed) or the goal is stopped by the owner; fix_cap and
+    budget stops grant as before. Returns the extra printed lines. The grant line names the goal, the task, the UU
+    added and the goal budget left, and the same entry is kept in the goal record, since the logbook words are a
+    closed list. Runs inside the answer lock, after the requeue; its own errors stay unwrapped, because the answer
+    already changed the state."""
+    if prev_reason == "pr_closed":
+        return []
     t = gs.read_task(ctx.root, goal, task)
     budget = t["packet"].get("budget_uu")
     spent = int(t.get("spent_uu") or 0)
@@ -1103,6 +1108,8 @@ def _grant_allowance(ctx, goal, task):
         day = t.get(gs.ALLOWANCE_AT_KEY, "")
         return [f"The task already got its one allowance on {day}. Raise its budget in the goal instead."]
     g = gs.read_goal(ctx.root, goal)
+    if g.get("stopped") == "owner":
+        return []
     goal_budget = g.get("goal_budget_uu")
     left = (goal_budget - _spent(ctx, goal)) if (isinstance(goal_budget, int) and not isinstance(goal_budget, bool)) else 0
     if left <= 0:
@@ -1112,9 +1119,20 @@ def _grant_allowance(ctx, goal, task):
     sha = gp.packet_from_dict(packet).sha256()
     gs.write_task(ctx.root, goal, task, dict(t, packet=packet, sha256=sha,
                                             **{gs.ALLOWANCE_UU_KEY: added, gs.ALLOWANCE_AT_KEY: ctx.when}))
+    write_failed = False
+    try:
+        gg = gs.read_goal(ctx.root, goal)
+        prev_list = list(gg.get(gs.ALLOWANCES_KEY, []) or [])
+        prev_list.append({"task": task, "uu": added, "left": left, "day": ctx.when})
+        gs.write_goal(ctx.root, goal, dict(gg, **{gs.ALLOWANCES_KEY: prev_list}))
+    except Exception:  # noqa: BLE001 the task grant stands; a goal record that cannot be written does not undo it
+        write_failed = True
+    grant_line = f"Allowance: goal {goal} task {task}: {added} UU added, goal budget left {left} UU."
+    if write_failed:
+        return [grant_line, "Allowance: the goal record could not be written, so the grant is not recorded there."]
     if added < budget:
-        return [f"The goal budget has only {left} UU left, so the allowance is {left} UU."]
-    return []
+        return [f"The goal budget has only {left} UU left, so the allowance is {left} UU.", grant_line]
+    return [grant_line]
 
 
 def _answer(ctx, goal, task, word):
@@ -1130,12 +1148,18 @@ def _answer(ctx, goal, task, word):
         _tamper_check(ctx)
         gs.repair(ctx.root, when=ctx.when, now=ctx.now)
         try:
+            _t0 = gs.read_task(ctx.root, goal, task)
+            _r0 = _t0.get("reason") if isinstance(_t0, dict) and _t0.get("state") == "needs owner" else None
+            prev_reason = _r0 if isinstance(_r0, str) else None
+        except Exception:  # noqa: BLE001 closed: an unreadable task grants by the spent rule alone
+            prev_reason = None
+        try:
             gs.answer_approval(ctx.root, goal, task, word, when=ctx.when, now=ctx.now)
         except gs.RecordFailed:
             raise
         except gs.GoalError as e:
             raise Refused(f"{str(e).rstrip('.')}. Nothing changed.") from None
-        allowance_note = _grant_allowance(ctx, goal, task) if word == "yes" else []
+        allowance_note = _grant_allowance(ctx, goal, task, prev_reason) if word == "yes" else []
     finally:
         lock.__exit__(None, None, None)
     if word == "yes":

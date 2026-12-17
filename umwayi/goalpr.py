@@ -40,6 +40,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from functools import partial
 
 from umwayi import anyproject, fsutil, goalfix as gf, goallog, goalpacket as gp, goalpublish, goalpush
 from umwayi import goalstate as gs, kill, logbook
@@ -48,6 +49,14 @@ from umwayi.errors import UmwayiError
 SOURCE = goalpush.SOURCE
 OPENED = "opened"
 GH_TIMEOUT = 60
+NO_HOST = "This project has no code host set up: open the pull request yourself."
+
+
+def _host_refuses(root) -> str | None:
+    """The refusal line when the project at root names no code host (`host: none`), else None. With no host set up
+    no pull request call runs: the owner merges each branch by hand. A present but unreadable file, or a value
+    outside its shape, raises ValueError with the fixed line."""
+    return NO_HOST if anyproject.host(root) == "none" else None
 HEADER = ('<img src="https://raw.githubusercontent.com/Miguel-Shinyenyi/umwayi-os/main/ui/assets/amwayi-logo-512.png" '
           'alt="umwayi-os logo" width="20" height="20"> Made with umwayi-os')
 _GOAL = re.compile(r"G-[0-9]{4,6}")
@@ -196,7 +205,7 @@ def task_run_names(root, goal: str, task: str, g, t):
 
 
 def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int, story=None, video=False,
-            builder=None, tester=None, project="umwayi-os", header=None) -> tuple:
+            builder=None, tester=None, project="umwayi-os", header=None, branch=None) -> tuple:
     """(title, body) of the draft pull request of one task. Pure. `t` is the task file, `g` the goal file, `verdicts` the tester's
     (number, word) pairs and `files` the number of files changed. Fixed words, ids, counts and the packet's own sentences;
     and, the owner, 2026-12-12, the builder's own story of the change when it wrote a usable one (`story`, the free
@@ -206,7 +215,8 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
     given (the stamped builder of the newest passed fix try, read by `task_run_names`).
     `project` is the name the project's own files give (umwayi/anyproject.py): where the fixed sentences say
     umwayi-os, another project's name takes its place, and `header` replaces the logo line. Both default to today's
-    values for this repository, so the default text stays byte for byte."""
+    values for this repository, so the default text stays byte for byte. `branch` is the task branch the record names;
+    with none, it is today's `umwayi/` name."""
     p = t["packet"]
     sentence = _clean(p.get("goal", ""), 200)
     checks = [_clean(c, 300) for c in p.get("checks", ())]
@@ -262,7 +272,7 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
             say(project, f"By an umwayi-os goal: {goal} {task}, builder {builder}, tester {tester}, guide {guide}. No person edited the code of this "
             "branch. The derived files a goal cannot make (generated maps, the pull request number) may still need a person."), "",
             "## Record", "",
-            f"- Branch `{gp.branch_name(goal, task)}`, reviewed tip `{tip}`, {files} files changed.",
+            f"- Branch `{branch if branch is not None else gp.branch_name(goal, task)}`, reviewed tip `{tip}`, {files} files changed.",
             f"- Spent: {spent} of {budget} UU on this task.",
             f"- The tester's verdicts: {passed} of {len(checks)} pass.",
             *[f"- Check {i}: {c}" for i, c in enumerate(checks, 1)],
@@ -271,15 +281,27 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
     return title, "\n".join(body) + "\n"
 
 
-def create_argv(gh: str, repo: str, branch: str, title: str, body_file: str) -> list:
-    """The argument list of the draft pull request. Pure. A shape outside its pattern is a ValueError."""
+def _branch_re(prefix="umwayi/"):
+    """The task branch pattern for a prefix. Pure."""
+    return re.compile(re.escape(prefix) + r"g-[0-9]{4,6}-t-[0-9]{2}")
+
+
+def create_argv(gh: str, repo: str, branch: str, title: str, body_file: str, base="main",
+                prefix="umwayi/") -> list:
+    """The argument list of the draft pull request. Pure. A shape outside its pattern is a ValueError. With a base,
+    the pull request opens against the project's own line instead of `main`; with a prefix, the branch is checked
+    against that prefix instead of `umwayi/`."""
     if not (isinstance(gh, str) and gh.startswith("/")):
         raise ValueError("bad gh")
     if not (isinstance(repo, str) and _REPO.fullmatch(repo)):
         raise ValueError("bad repo")
-    if branch == "main" or not branch.startswith("umwayi/g-"):
+    if not anyproject.valid_default_branch(base):
+        raise ValueError("bad base")
+    if not anyproject.valid_branch_prefix(prefix):
+        raise ValueError("bad prefix")
+    if branch == base or not branch.startswith(prefix + "g-"):
         raise ValueError("bad branch")
-    return [gh, "pr", "create", "--draft", "--repo", repo, "--base", "main", "--head", branch, "--title", title,
+    return [gh, "pr", "create", "--draft", "--repo", repo, "--base", base, "--head", branch, "--title", title,
             "--body-file", body_file]
 
 
@@ -302,10 +324,13 @@ def list_argv(gh: str, repo: str) -> list:
     return [gh, "pr", "list", "--repo", repo, "--state", "open", "--json", "number,headRefName", "--limit", "20"]
 
 
-def open_numbers(repo: str):
+def open_numbers(repo: str, prefix="umwayi/", host="github"):
     """The numbers of the open pull requests that hold umwayi-os's slot, sorted, or None when it cannot be told (no gh, an error, an
     answer that is not a list of numbers). One pull request of umwayi-os at a time, and one from outside beside it (owner, 2026-12-11):
-    a pull request whose head branch does not start with `umwayi/` is outside and does not count. One with no readable head counts."""
+    a pull request whose head branch does not start with the prefix is outside and does not count. One with no readable head counts.
+    With `host: none` no call runs and the answer is None, as when GitHub cannot be reached."""
+    if host == "none":
+        return None
     kept = _MEMO.get(repo) if _MEMO is not None else None
     if kept is not None:
         return list(kept)
@@ -319,18 +344,21 @@ def open_numbers(repo: str):
         return None
     if not isinstance(data, list) or not all(isinstance(d, dict) and isinstance(d.get("number"), int) for d in data):
         return None
-    found = sorted(d["number"] for d in data if not _outside(d.get("headRefName")))
+    found = sorted(d["number"] for d in data if not _outside(d.get("headRefName"), prefix))
     if _MEMO is not None:
         _MEMO[repo] = tuple(found)
     return found
 
 
-def open_split(repo: str):
+def open_split(repo: str, prefix="umwayi/", host="github"):
     """One fresh answer of GitHub, never from the memo, as two sorted lists: (the numbers `open_numbers` gives, the
     numbers of the open pull requests from outside), or None when it cannot be told. It decides whether a pull request
     may be opened. The owner, 2026-12-14: one pull request at a time, the outside builder's and umwayi's together. The
     repair steps (CI, conflict, ready) still look only at umwayi's own (`open_numbers`): an outside one is not theirs
-    to repair."""
+    to repair. With a prefix, that prefix tells ours from outside instead of `umwayi/`. With `host: none` no call
+    runs and the answer is None."""
+    if host == "none":
+        return None
     gh = shutil.which("gh")
     if not gh or not os.path.isabs(gh):
         return None
@@ -342,8 +370,8 @@ def open_split(repo: str):
     if not isinstance(data, list) or not all(isinstance(d, dict) and isinstance(d.get("number"), int)
                                              and not isinstance(d.get("number"), bool) for d in data):
         return None
-    return (sorted(d["number"] for d in data if not _outside(d.get("headRefName"))),
-            sorted(d["number"] for d in data if _outside(d.get("headRefName"))))
+    return (sorted(d["number"] for d in data if not _outside(d.get("headRefName"), prefix)),
+            sorted(d["number"] for d in data if _outside(d.get("headRefName"), prefix)))
 
 
 # Q-0376: one pass of the goal loop asked GitHub for the same list four or five times, in the steps that only read
@@ -379,8 +407,12 @@ def open_limit(root) -> int:
     return n if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 4 else 1
 
 
-def open_heads(repo: str):
-    """As `open_numbers`, with the head branch of each: a sorted list of (number, head or None), or None."""
+def open_heads(repo: str, prefix="umwayi/", host="github"):
+    """As `open_numbers`, with the head branch of each: a sorted list of (number, head or None), or None. With a
+    prefix, that prefix tells ours from outside instead of `umwayi/`. With `host: none` no call runs and the
+    answer is None."""
+    if host == "none":
+        return None
     gh = shutil.which("gh")
     if not gh or not os.path.isabs(gh):
         return None
@@ -392,20 +424,24 @@ def open_heads(repo: str):
     if not isinstance(data, list) or not all(isinstance(d, dict) and isinstance(d.get("number"), int) for d in data):
         return None
     return sorted((d["number"], d.get("headRefName") if isinstance(d.get("headRefName"), str) else None)
-                  for d in data if not _outside(d.get("headRefName")))
+                  for d in data if not _outside(d.get("headRefName"), prefix))
 
 
-def goal_of_head(head):
-    """`G-0179` for the head branch `umwayi/g-0179-t-02` or `umwayi/g-0179`, else None."""
-    m = _GOAL_HEAD.fullmatch(head) if isinstance(head, str) else None
+def goal_of_head(head, prefix="umwayi/"):
+    """`G-0179` for the head branch `umwayi/g-0179-t-02` or `umwayi/g-0179`, else None. With a prefix, that prefix
+    is read instead of `umwayi/`."""
+    rx = re.compile(re.escape(prefix) + r"(g-[0-9]{4})(?:-t-[0-9]{2})?")
+    m = rx.fullmatch(head) if isinstance(head, str) else None
     return m.group(1).upper() if m else None
 
 
-def task_of_head(head):
+def task_of_head(head, prefix="umwayi/"):
     """`T-02` for the head branch `umwayi/g-0179-t-02`, None for the goal
     branch `umwayi/g-0179` (the goal's pull request has no single task), else
-    None. Reads only; the widths match `goal_of_head`."""
-    m = re.fullmatch(r"umwayi/g-[0-9]{4}-t-([0-9]{2})", head) if isinstance(head, str) else None
+    None. Reads only; the widths match `goal_of_head`. With a prefix, that
+    prefix is read instead of `umwayi/`."""
+    rx = re.compile(re.escape(prefix) + r"g-[0-9]{4}-t-([0-9]{2})")
+    m = rx.fullmatch(head) if isinstance(head, str) else None
     return ("T-" + m.group(1)) if m else None
 
 
@@ -420,19 +456,26 @@ def slot(root, repo: str, goal: str, own=(), busy=None, outside=()):
     if busy is None:
         memo_end()  # Q-0376: the answer that lets a pull request be opened is never one read earlier in the pass
     limit = open_limit(root)
+    prefix = anyproject.branch_prefix(root)
+    host = anyproject.host(root)
+    if (prefix, host) == (anyproject.DEFAULT_BRANCH_PREFIX, "github"):
+        ours, theirs = open_numbers, open_heads  # today's call shape, which the tests replace
+    else:
+        ours = partial(open_numbers, prefix=prefix, host=host)
+        theirs = partial(open_heads, prefix=prefix, host=host)
     if limit <= 1:  # `busy`: the list the caller has read already, so GitHub is not asked twice
-        busy = open_numbers(repo) if busy is None else busy
+        busy = ours(repo) if busy is None else busy
         if busy is None:
             return None, None, None
         others = [n for n in busy if n not in own]
         if others:
             return False, others[0], "limit"
         return (False, outside[0], "outside") if outside else (True, None, None)
-    heads = open_heads(repo)
+    heads = theirs(repo)
     if heads is None:
         return None, None, None
     others = [(n, h) for n, h in heads if n not in own]
-    same = [n for n, h in others if goal_of_head(h) in (goal, None)]
+    same = [n for n, h in others if goal_of_head(h, prefix) in (goal, None)]
     if same:
         return False, same[0], "goal"
     if len(others) >= limit:
@@ -448,8 +491,9 @@ def slot_words(root) -> str:
         f"umwayi-os keeps at most {n} pull requests open, one for a goal"
 
 
-def _outside(head) -> bool:
-    return isinstance(head, str) and bool(head) and not head.startswith("umwayi/")
+def _outside(head, prefix="umwayi/") -> bool:
+    """True when `head` is not one of our own branches: it does not start with the prefix. Pure."""
+    return isinstance(head, str) and bool(head) and not head.startswith(prefix)
 
 
 def own_number(root, goal: str, task: str):
@@ -481,8 +525,11 @@ def view_argv(gh: str, repo: str, number: int) -> list:
     return [gh, "pr", "view", str(number), "--repo", repo, "--json", "state"]
 
 
-def pr_state(repo: str, number: int):
-    """`OPEN`, `CLOSED` or `MERGED` for one pull request, or None when it cannot be told."""
+def pr_state(repo: str, number: int, host="github"):
+    """`OPEN`, `CLOSED` or `MERGED` for one pull request, or None when it cannot be told. With `host: none` no
+    call runs."""
+    if host == "none":
+        return None
     gh = shutil.which("gh")
     if not gh or not os.path.isabs(gh):
         return None
@@ -500,10 +547,13 @@ def mergeable_argv(gh: str, repo: str, number: int) -> list:
     return [*view_argv(gh, repo, number)[:-1], "state,headRefName,headRefOid,mergeable"]
 
 
-def merge_answer(repo: str, number: int, branch: str) -> tuple:
+def merge_answer(repo: str, number: int, branch: str, host="github") -> tuple:
     """(word, head) of what GitHub says about merging one pull request. The word is `conflicting`, `mergeable`, `unknown`
     (GitHub has not worked it out yet), `elsewhere` (not open, or its head is not `branch`) or `unreadable`. The head is None
-    for `elsewhere` and `unreadable`. Only `conflicting` lets the goal loop touch the pull request. Reads only."""
+    for `elsewhere` and `unreadable`. Only `conflicting` lets the goal loop touch the pull request. Reads only. With
+    `host: none` no call runs and the answer is `unreadable`."""
+    if host == "none":
+        return "unreadable", None
     gh = shutil.which("gh")
     if not gh or not os.path.isabs(gh):
         return "unreadable", None
@@ -530,14 +580,19 @@ def reopen_argv(gh: str, repo: str, number: int) -> list:
 
 def reopen(root, goal: str, task: str, repo: str, number: int, *, when: str) -> str:
     """Reopen the closed pull request of a task whose fixed branch was just pushed. It opens no new pull request. Returns one word:
-    `reopened`; nothing ran: `kill`, `name`, `state`, `local`, `no`, `ask`, `unlogged`, `gh`; it ran: `failed`, `unrecorded`."""
+    `reopened`; nothing ran: `kill`, `name`, `state`, `local`, `no`, `ask`, `unlogged`, `gh`; it ran: `failed`, `unrecorded`.
+    With `host: none` nothing runs and the fixed line says the owner opens the pull request by hand."""
     switch = kill.state(root)
     if kill.stopped(switch):
         return "kill"
     if not (isinstance(goal, str) and _GOAL.fullmatch(goal) and isinstance(task, str) and _TASK.fullmatch(task)
             and isinstance(repo, str) and _REPO.fullmatch(repo) and isinstance(number, int) and number > 0):
         return "name"
-    branch = gp.branch_name(goal, task)
+    refused = _host_refuses(root)
+    if refused is not None:
+        return refused
+    from umwayi import goalgit as gg
+    branch = gg.task_branch(goal, task, anyproject.branch_prefix(root))
     try:
         act = goalpublish.action(goal, task, repo, branch)
         view = gs.view(root).get(goal)
@@ -592,9 +647,11 @@ def _finished(check) -> bool:
     return check.get("__typename") == "StatusContext" and check.get("state") in ("SUCCESS", "FAILURE", "ERROR")
 
 
-def idle_draft(repo: str, number: int, branch: str) -> bool:
+def idle_draft(repo: str, number: int, branch: str, host="github") -> bool:
     """True only when GitHub says the pull request is an open draft on `branch` with no check queued or running. No answer or
-    an answer of another shape is False."""
+    an answer of another shape is False. With `host: none` no call runs and the answer is False."""
+    if host == "none":
+        return False
     gh = shutil.which("gh")
     if not gh or not os.path.isabs(gh):
         return False
@@ -627,13 +684,18 @@ def ready_tried(root, goal: str, task: str, number: int) -> bool:
 def mark_ready(root, goal: str, task: str, repo: str, number: int, *, when: str) -> str:
     """Mark the draft pull request of a task in review ready, once. It never merges. Returns one word: `marked`; nothing ran:
     `kill`, `name`, `state`, `local`, `tried`, `waits` (not an open draft with finished checks, or no readable answer), `no`,
-    `ask`, `unlogged`, `gh`; it ran: `failed`, `unrecorded`. A busy goal lock raises `GoalLockBusy` and nothing ran."""
+    `ask`, `unlogged`, `gh`; it ran: `failed`, `unrecorded`. A busy goal lock raises `GoalLockBusy` and nothing ran.
+    With `host: none` nothing runs and the fixed line says the owner opens the pull request by hand."""
     if kill.stopped(kill.state(root)):
         return "kill"
     if not (isinstance(goal, str) and _GOAL.fullmatch(goal) and isinstance(task, str) and _TASK.fullmatch(task)
             and isinstance(repo, str) and _REPO.fullmatch(repo) and type(number) is int and number > 0):
         return "name"
-    branch = gp.branch_name(goal, task)
+    refused = _host_refuses(root)
+    if refused is not None:
+        return refused
+    from umwayi import goalgit as gg
+    branch = gg.task_branch(goal, task, anyproject.branch_prefix(root))
     try:
         act = goalpublish.action(goal, task, repo, branch)
         view = gs.view(root).get(goal)
@@ -676,23 +738,26 @@ def mark_ready(root, goal: str, task: str, repo: str, number: int, *, when: str)
     return "marked" if done else "failed"
 
 
-def merged_argv(gh: str, repo: str, branch: str) -> list:
+def merged_argv(gh: str, repo: str, branch: str, prefix="umwayi/") -> list:
     """The argument list that asks GitHub for the merged pull requests whose head is one task branch. Pure. Reads only: it is
-    `gh pr list --state merged --head BRANCH` and nothing else."""
+    `gh pr list --state merged --head BRANCH` and nothing else. With a prefix, the branch is checked against that
+    prefix instead of `umwayi/`."""
     if not (isinstance(gh, str) and gh.startswith("/")):
         raise ValueError("bad gh")
     if not (isinstance(repo, str) and _REPO.fullmatch(repo)):
         raise ValueError("bad repo")
-    if not (isinstance(branch, str) and _BRANCH.fullmatch(branch)):
+    if not (isinstance(branch, str) and _branch_re(prefix).fullmatch(branch)):
         raise ValueError("bad branch")
     return [gh, "pr", "list", "--repo", repo, "--state", "merged", "--head", branch, "--json", "number,headRefName,mergeCommit",
             "--limit", "5"]
 
 
-def merged_prs(repo: str, branch: str):
+def merged_prs(repo: str, branch: str, host="github"):
     """The merged pull requests of one task branch as a sorted list of (number, merge commit), or None when it cannot be told (no gh,
     an error, an answer of another shape). The merge commit is None when GitHub gives none of 40 or 64 hex characters. A pull request
-    whose head is another branch is an answer of another shape, so it is None too."""
+    whose head is another branch is an answer of another shape, so it is None too. With `host: none` no call runs."""
+    if host == "none":
+        return None
     gh = shutil.which("gh")
     if not gh or not os.path.isabs(gh):
         return None
@@ -714,26 +779,26 @@ def merged_prs(repo: str, branch: str):
     return sorted(found)
 
 
-def branch_open_argv(gh: str, repo: str, branch: str) -> list:
+def branch_open_argv(gh: str, repo: str, branch: str, prefix="umwayi/") -> list:
     """The argument list that asks GitHub for the open pull requests whose head is one task branch. Pure. Reads only."""
-    merged_argv(gh, repo, branch)  # the same shape checks
+    merged_argv(gh, repo, branch, prefix)  # the same shape checks
     return [gh, "pr", "list", "--repo", repo, "--state", "open", "--head", branch, "--json", "number,headRefName,isCrossRepository",
             "--limit", "5"]
 
 
-def branch_open_numbers(repo: str, branch: str):
+def branch_open_numbers(repo: str, branch: str, host="github"):
     """The numbers of the open pull requests of one task branch, sorted, or None when it cannot be told (no gh, an error, an answer of
     another shape). A pull request from a fork is left out. `gh pr create` can open one and still not report it, so a failed open is
-    checked here before it is reported."""
-    data = _branch_open(repo, branch)
+    checked here before it is reported. With `host: none` no call runs."""
+    data = _branch_open(repo, branch, host)
     return None if data is None else sorted(d["number"] for d in data if not d.get("isCrossRepository"))
 
 
-def adoptable_number(repo: str, branch: str):
+def adoptable_number(repo: str, branch: str, host="github"):
     """The number of the one open pull request of a task branch that is not from a fork, or None: none, more than one, or an
     answer that cannot be read. Stricter than `branch_open_numbers`, because the number is written down: each pull request
-    must say whether it is from a fork."""
-    data = _branch_open(repo, branch)
+    must say whether it is from a fork. With `host: none` no call runs."""
+    data = _branch_open(repo, branch, host)
     if data is None or not all(type(d.get("isCrossRepository")) is bool and d["number"] < 10_000_000 for d in data):
         return None
     own = [d["number"] for d in data if not d["isCrossRepository"]]
@@ -748,8 +813,11 @@ def record_found(root, goal: str, task: str, number: int, *, when: str) -> bool:
                 "umwayi found this pull request open on the task branch. It opened, pushed, merged and marked ready nothing.")
 
 
-def _branch_open(repo: str, branch: str):
-    """GitHub's list of the open pull requests of one task branch, each with a number and that head, or None."""
+def _branch_open(repo: str, branch: str, host="github"):
+    """GitHub's list of the open pull requests of one task branch, each with a number and that head, or None.
+    With `host: none` no call runs."""
+    if host == "none":
+        return None
     gh = shutil.which("gh")
     if not gh or not os.path.isabs(gh):
         return None
@@ -783,11 +851,13 @@ def _log(root, when, goal, task, what, counts, not_done) -> bool:
 
 
 def _origin_on_github(root, repo: str) -> bool:
-    """True only if `origin` has one push URL and it is this repo on GitHub. A bare repo on this computer (as in the tests) is False,
-    so no test and no local remote ever reaches GitHub."""
+    """True only if the remote has one push URL and it is this repo on GitHub. A bare repo on this computer (as in the tests) is False,
+    so no test and no local remote ever reaches GitHub. The remote is the project's own, or `origin`."""
     from umwayi import goalgit as gg
     try:
-        code, out = goalpush._git([*goalpush._PREFIX, gg.real_root(root), *goalpush._URLS])
+        remote = anyproject.remote(root)
+        code, out = goalpush._git([*goalpush._PREFIX, gg.real_root(root), "remote", "get-url", "--push", "--all",
+                                   remote])
         lines = out.decode("utf-8").split("\n") if code == 0 else []
     except (gg.GitError, UnicodeDecodeError, UmwayiError):
         return False
@@ -800,14 +870,20 @@ def open_draft(root, goal: str, task: str, repo: str, *, when: str, verdicts=(),
     """Open the draft pull request of one pushed task branch. Returns (word, number). Only `opened` has a number.
 
     Nothing was opened: `kill`, `name`, `state`, `local` (origin is not GitHub), `no`, `ask`, `unlogged`, `gh` (no gh on the PATH).
-    It ran: `failed`, `unrecorded`."""
+    It ran: `failed`, `unrecorded`. With `host: none` nothing runs and the fixed line says the owner opens the pull
+    request by hand."""
     switch = kill.state(root)
     if kill.stopped(switch):
         return "kill", None
     if not (isinstance(goal, str) and _GOAL.fullmatch(goal) and isinstance(task, str) and _TASK.fullmatch(task)
             and isinstance(repo, str) and _REPO.fullmatch(repo)):
         return "name", None
-    branch = gp.branch_name(goal, task)
+    refused = _host_refuses(root)
+    if refused is not None:
+        return refused, None
+    from umwayi import goalgit as gg
+    prefix = anyproject.branch_prefix(root)
+    branch = gg.task_branch(goal, task, prefix)
     try:
         act = goalpublish.action(goal, task, repo, branch)
         view = gs.view(root).get(goal)
@@ -830,7 +906,7 @@ def open_draft(root, goal: str, task: str, repo: str, *, when: str, verdicts=(),
         title, body = pr_text(goal, task, gs.read_task(root, goal, task), gs.read_goal(root, goal), tuple(verdicts), int(files),
                               story=builder_story(root, goal, task), video=video_word(root, when) == "within_cap",
                               builder=made[0], tester=made[1],
-                              project=mark["name"], header=mark["header"])
+                              project=mark["name"], header=mark["header"], branch=branch)
     except (UmwayiError, KeyError, TypeError, ValueError):
         return "state", None
     if not _log(root, when, goal, task, "draft pull request attempt starts", "Pull requests to open: 1.", "None was opened yet."):
@@ -843,7 +919,7 @@ def open_draft(root, goal: str, task: str, repo: str, *, when: str, verdicts=(),
         try:
             if not kill.stopped(kill.state(root)):
                 ran = 1
-                code, out = _gh(create_argv(gh, repo, branch, title, path))
+                code, out = _gh(create_argv(gh, repo, branch, title, path, anyproject.default_branch(root), prefix))
                 number = _number(out, repo) if code == 0 else None
         finally:
             recorded = _log(root, when, goal, task, "draft pull request attempt ended",

@@ -340,7 +340,8 @@ class RunnerTests(PlantedGrowCase):
                              sleep=self.noop, due=due)
         self.assertEqual(code, 0)
         self.assertEqual(len(calls), 20)
-        self.assertEqual(self.out[-1], maingoal.GROW_FAILS_LINE)
+        self.assertTrue(self.out[-1].startswith(maingoal.GROW_FAILS_LINE + " Last error: "))
+        self.assertIn("boom", self.out[-1])
 
     def test_keep_refuses_a_bad_number_like_the_driver(self):
         self.assertEqual(self.main_here(["keep", "--every", "59"]), 64)

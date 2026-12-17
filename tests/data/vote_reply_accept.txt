@@ -1,0 +1,1 @@
+UMWAYI-VERDICT 3d12149da9cc71d3 {"verdict": "accept", "codes": ["ok"], "line": "Aim fits shadow.py in slice with tests."}

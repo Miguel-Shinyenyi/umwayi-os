@@ -145,6 +145,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_plan_refused_ask.py` | `umwayi.json` |
 | `tests/goal/test_planted_words.py` | `umwayi.json` |
 | `tests/goal/test_propose.py` | `umwayi.json` |
+| `tests/goal/test_q0767_shadow_hook.py` | `umwayi.json` |
 | `tests/goal/test_queue_gap.py` | `umwayi.json` |
 | `tests/goal/test_rejects_reach_builder.py` | `umwayi.json` |
 | `tests/goal/test_report.py` | `umwayi.json` |
@@ -236,8 +237,15 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_muse_try_06.py` | `autonomy.example.yaml`, `docs`, `umwayi.json` |
 | `tests/test_muse_try_07.py` | `*` |
 | `tests/test_muse_try_07_agentmodel.py` | `adapters` |
+| `tests/test_muse_try_07_agentopts.py` | `adapters` |
+| `tests/test_muse_try_07_anyhost_git.py` | `umwayi.json` |
+| `tests/test_muse_try_07_anyhost_planted.py` | `umwayi.json` |
+| `tests/test_muse_try_07_anyhost_push.py` | `umwayi.json` |
+| `tests/test_muse_try_07_anyhost_worktree.py` | `umwayi.json` |
 | `tests/test_muse_try_07_decouple.py` | `umwayi.json` |
 | `tests/test_muse_try_07_g299.py` | `umwayi.json` |
+| `tests/test_muse_try_07_g301.py` | `umwayi.json` |
+| `tests/test_muse_try_07_g302.py` | `docs-parts`, `umwayi.json` |
 | `tests/test_muse_try_07_wire.py` | `umwayi.json` |
 | `tests/test_muse_try_08_routes.py` | `docs` |
 | `tests/test_no_root_reports.py` | `*` |

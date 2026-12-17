@@ -279,7 +279,8 @@ class Item1GroupingTests(unittest.TestCase):
             self.assertEqual(
                 found["line"].splitlines(),
                 ["proposed 15", "fixed claims 15", "placed 7",
-                 "over capacity 8", "proven skipped 0", "vet passed 7",
+                 "over capacity 8 (width 8)", "proven skipped 0",
+                 "vet passed 7",
                  "vet refused 0", "voted 7", "kept 7",
                  "excerpts off for first: the agents file could not be read",
                  "excerpts off for second: the agents file could not be read"])
@@ -407,7 +408,7 @@ class Item4ProvenChoiceTests(unittest.TestCase):
             found = goalgrow.grow(root, fake, TODAY, max_proven=1)
             self.assertEqual(found["stopped"], "")
             self.assertEqual(found["proven"]["asked"], 3)
-            self.assertEqual(found["asks"], 5)
+            self.assertEqual(found["asks"], 7)
             self.assertEqual(found["proven"]["skipped"], 5)
             self.assertIn("proven skipped 5", found["line"].splitlines())
         finally:
@@ -424,7 +425,7 @@ class Item4ProvenChoiceTests(unittest.TestCase):
             found = goalgrow.grow(root, fake, TODAY, proven_all=True)
             self.assertEqual(found["stopped"], "")
             self.assertEqual(found["proven"]["asked"], 8)
-            self.assertEqual(found["asks"], 10)
+            self.assertEqual(found["asks"], 12)
             self.assertEqual(found["proven"]["skipped"], 0)
         finally:
             tmp.cleanup()

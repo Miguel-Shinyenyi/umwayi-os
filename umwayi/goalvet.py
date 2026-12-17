@@ -412,14 +412,12 @@ def _aim_words(aim):
     return out
 
 
-def _names_created_file(token, new_exact, new_basenames, aim_set):
+def _names_created_file(token, new_exact, new_basenames):
     if token in new_exact or token in new_basenames:
-        return True
-    if token in aim_set:
         return True
     if "/" in token:
         base = token.rsplit("/", 1)[-1]
-        if base and (base in new_basenames or base in aim_set):
+        if base and base in new_basenames:
             return True
     return False
 
@@ -570,14 +568,6 @@ def vet_leaf(tree, node_id, code_map, *, open_claims=(), recent_claims=(),
         except Exception:
             creates = False
         try:
-            aim_text = node.get("aim") if isinstance(node.get("aim"), str) else ""
-        except Exception:
-            aim_text = ""
-        try:
-            aim_set = _aim_words(aim_text) if creates else set()
-        except Exception:
-            aim_set = set()
-        try:
             new_exact = set(p for p in new if isinstance(p, str) and p) if creates else set()
             new_basenames = set(p.rsplit("/", 1)[-1] for p in new_exact if p.rsplit("/", 1)[-1])
         except Exception:
@@ -608,7 +598,7 @@ def vet_leaf(tree, node_id, code_map, *, open_claims=(), recent_claims=(),
                                 continue
                             if token in files:
                                 continue
-                            if _names_created_file(token, new_exact, new_basenames, aim_set):
+                            if _names_created_file(token, new_exact, new_basenames):
                                 continue
                             missing = True
                             break

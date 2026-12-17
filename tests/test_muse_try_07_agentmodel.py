@@ -224,11 +224,15 @@ class BuildArgvTests(unittest.TestCase):
         with self.assertRaises(UsageError) as cm:
             self.run_argv(muse_agent(), model="cli-m")
         self.assertEqual(str(cm.exception),
-                         "agent: Muse takes no login, model or effort option here. Nothing was started.")
+                         "agent: Muse takes no login or model option here. Nothing was started.")
         with self.assertRaises(UsageError):
             self.run_argv(muse_agent(model=MUSE_MODEL), model="cli-m")
-        with self.assertRaises(UsageError):
-            self.run_argv(muse_agent(), effort="high")
+
+    def test_an_explicit_effort_for_a_muse_run_is_passed_as_reasoning_effort(self):
+        argv = self.run_argv(muse_agent(), effort="high")
+        self.assertEqual(argv[-3:], ["--reasoning-effort", "high", "Hi"])
+        argv = self.run_argv(muse_agent(effort="low"), effort="max")
+        self.assertEqual(argv[-3:], ["--reasoning-effort", "max", "Hi"])
 
     def test_a_bad_file_model_for_muse_is_a_usage_error_not_a_list(self):
         with self.assertRaises(UsageError):
@@ -447,7 +451,7 @@ class ModelGoneTests(ModelGoneCase):
         r = self.umwayi("run", "m", "--prompt", "hi", "--model", "cli-m",
                         extra={"FAKE_MUSE_LOG": str(self.log)})
         self.assertEqual(r.returncode, 64, r.stdout + r.stderr)
-        self.assertIn("Muse takes no login, model or effort option here", r.stdout + r.stderr)
+        self.assertIn("Muse takes no login or model option here", r.stdout + r.stderr)
         self.assertEqual(self.calls(), [])
 
 

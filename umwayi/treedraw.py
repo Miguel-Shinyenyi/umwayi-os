@@ -97,45 +97,48 @@ def run(root, limit=MAX_DEFAULT, dry_run=False, now=None) -> dict:
     lose each other's change.
     """
     base = Path(root)
-    with fsutil.file_lock(goaltree.lock_path(base)):
-        tree = goaltree.read(base)
-        if tree is None:
-            return {"added": [], "rows": [], "held": {}, "module": None}
-        rows, held, module = draw_rows(base, limit)
-        if dry_run:
-            return {"added": [], "rows": rows, "held": held,
-                    "module": module}
-        day = now or _date.today().isoformat()
-        added = []
-        for row in rows:
-            line = goaldraw.queue_line(row)
+    try:
+        with fsutil.file_lock(goaltree.lock_path(base)):
+            tree = goaltree.read(base)
+            if tree is None:
+                return {"added": [], "rows": [], "held": {}, "module": None}
+            rows, held, module = draw_rows(base, limit)
+            if dry_run:
+                return {"added": [], "rows": rows, "held": held,
+                        "module": module}
+            day = now or _date.today().isoformat()
+            added = []
+            for row in rows:
+                line = goaldraw.queue_line(row)
+                try:
+                    made, is_new = taskqueue.add_once(
+                        base, "task", row["title"], line, day)
+                except Exception:
+                    continue
+                added.append(made.id)
             try:
-                made, is_new = taskqueue.add_once(
-                    base, "task", row["title"], line, day)
+                live = goaltree.read(base)
             except Exception:
-                continue
-            added.append(made.id)
-        try:
-            live = goaltree.read(base)
-        except Exception:
-            live = tree
-        if live is None:
+                live = tree
+            if live is None:
+                return {"added": added, "rows": rows, "held": held,
+                        "module": module}
+            changed = False
+            for row in rows:
+                node = goaltree.node(live, row["id"])
+                if node is None or node.get("state") != "vetted":
+                    continue
+                try:
+                    live = goaltree.set_state(live, row["id"], "queued")
+                except Exception:
+                    continue
+                changed = True
+            if changed:
+                goaltree.write(base, live)
             return {"added": added, "rows": rows, "held": held,
                     "module": module}
-        changed = False
-        for row in rows:
-            node = goaltree.node(live, row["id"])
-            if node is None or node.get("state") != "vetted":
-                continue
-            try:
-                live = goaltree.set_state(live, row["id"], "queued")
-            except Exception:
-                continue
-            changed = True
-        if changed:
-            goaltree.write(base, live)
-        return {"added": added, "rows": rows, "held": held,
-                "module": module}
+    except fsutil.TreeLocked:
+        return {"added": [], "rows": [], "held": {}, "module": None, "locked": True}
 
 
 def dry_lines(root, limit=MAX_DEFAULT) -> list:
