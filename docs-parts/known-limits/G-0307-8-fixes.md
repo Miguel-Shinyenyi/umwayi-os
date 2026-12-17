@@ -1,6 +1,6 @@
 section: Accounts and routes
 title: What the G-0307, G-0308 and G-0301 fixes do not cover
-number: 526
+number: 527
 
 - The audit log keeps rotated files on disk without end, and a read looks back through the newest eight only. Lines older than that are still on disk and are not returned by `read_audit` or `audit_for`. The rotation count is now the larger of the stored count and the highest rotated file on disk, and a rotation never lands on a file that exists.
 - The sign in limiter fails open per source: a record that cannot be read or has a bad shape is dropped, one fixed line goes to stderr, and counting starts again. A corrupt file therefore lets attempts through until the next write. Callers with no known source share one bucket of 100 attempts in ten minutes, ten times a known source, so one anonymous caller cannot lock out the rest by itself and can still lock out other anonymous callers.
