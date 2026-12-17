@@ -1272,6 +1272,10 @@
    "seconds": 19.5,
    "shard": 3
   },
+  "tests/test_muse_try_07_allow.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/test_muse_try_07_anyproject.py": {
    "seconds": 19.5,
    "shard": 5
@@ -1316,6 +1320,10 @@
    "seconds": 19.5,
    "shard": 4
   },
+  "tests/test_muse_try_07_g301.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/test_muse_try_07_gaps.py": {
    "seconds": 19.5,
    "shard": 3
@@ -1335,6 +1343,10 @@
   "tests/test_muse_try_07_integrity.py": {
    "seconds": 19.5,
    "shard": 6
+  },
+  "tests/test_muse_try_07_judgeprompt.py": {
+   "seconds": 19.5,
+   "shard": 3
   },
   "tests/test_muse_try_07_lessons.py": {
    "seconds": 19.5,

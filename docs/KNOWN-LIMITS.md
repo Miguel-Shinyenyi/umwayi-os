@@ -4127,6 +4127,31 @@ The created file check (Q-0684, 2026-12-17) counts a check as runnable when its 
 - File-like means a slash (relative only) or a basename with a lettered stem and a short alphanumeric extension. Flags, absolute paths, ./... and module dots like py.test_cart are not file-like and never refuse.
 - The prose check runs first. A line that reads as prose stays refused even when it names a created file.
 
+### 499. What the G-0301 fallback cap, allowance record, lock wait and vet strictness do not cover
+
+G-0301 (2026-12-17), the guide points on pull request 478 and one real fault. The agents.yaml fallback seats at most six agents: the first agent of each panel helper in file order, then fill in file order to six, of the panel helpers Claude Code, Muse Code and OpenCode only, so `shadow.judges_for` accepts the panel. It can choose any six of the file that meet those rules, never a seventh, never a helper outside the three, never a duplicate or a bad name. A Muse agent is never seated as the guide on a root that is not public: the auto resolver drops a known Muse guide when the units `public` mark is not exactly true, fail closed like the excerpt rule, so no triple seats and nothing starts.
+
+- The allowance grant line names the goal, the task, the UU added and the goal budget left, in the printed output and in the goal record (`allowances`, oldest first). The logbook carries no allowance entry, because the logbook words are a closed list in the strict entry tables: adding a new shape would change them. The file repair keeps the grant list, since it only syncs state, reason, sequence and branch fields.
+- The packet check is renewed on purpose when the allowance raises budget_uu: the packet sha is recomputed with the new budget, so the next start does not stop for a changed packet.
+- The tree lock waits 120 seconds (LOCK_WAIT_S), then raises one fixed line. Grow, tree sync and tree draw print that line and skip the step, never hang, never raise out of the loop.
+- The grow runner prints each round `Main goal: grow runner round N: calls used U of 60, asks used A of 6.` After 20 failed rounds it ends with the fixed line plus `Last error: <first 200 chars>`.
+- A vet check passes only when its file word equals a path the leaf lists in `new` or the basename of such a path. A word only in the aim is refused; the aim route is removed.
+- The vote slice extra areas never include an owner only area (every file `rules: no`) and never a protected area (`goalpacket.is_protected`), on both the file token route and the root folder route.
+
+### 500. What the excerpt allowance pass still does not cover
+
+The allow pass (2026-12-17) lets the project key rule excerpts (false is off for all, true is on for all helpers on any root, a list is on for those only, absent is on for a known helper on a public root), keys the replay on the prompt templates, extends fixed claims with areas the aim or checks name, and repairs leaves refused only for nocheck with one guide ask each. It still leaves edges. A list entry matches a known agent name exactly, with no case folding, and an entry that names nobody never matches. The replay version hashes the guide, gaps, proven and judge prompt texts only, so a split prompt change asks nothing again. The claim step reads only tokens with a slash in them that are files of the map, so a bare file name never extends a claim, and at most four areas are added per leaf, in named order. A repair runs only for a leaf refused solely for nocheck, at most three per pass, and the reply parses whole, so the guide preamble lands in the leaf checks as sentences beside the new command.
+
+### 501. What the judge future aim note and the created files block still do not cover
+
+The judge future note (Out-17, 2026-12-17) tells both judges that the aim describes a change not made yet. Judge the aim against what the slice shows today, not whether the change already exists. A file, test or helper that the aim or the new list names is created by the goal and need not be in the slice. Reject for a missing test only when the aim asks for no test, or names a test file the slice shows already exists and contradicts. Never give tests_missing and wrong_behaviour for something the goal itself adds or fixes. The node new list is carried as the files the goal creates block when it is not empty. Without new files the prompt is the old text plus the fixed lines only. The verdict line and the nonce handling are unchanged.
+
+- The note covers only the vote prompt. The there, gaps and proven prompts are unchanged.
+- The block lists only the node new list. A path named only in the aim text and not in new is excused by the aim words alone, with no block line.
+- A missing test refusal still needs judge care. When the aim asks for a test and names no file, the judge decides from the slice alone.
+- A contradiction still rejects. Ask17, where the aim contradicts what the slice file says it does, stays a reason to reject.
+- Number 499 is held for the parallel g301 build on another branch, so this branch alone shows a gap at 499 until both merge.
+
 ## Helper tools and the repository
 
 ### 493. Options of the helper tools and of GitHub that umwayi-os does not use yet

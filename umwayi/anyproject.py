@@ -31,8 +31,12 @@ values like the brand does:
 * `commit_author`: who the supervisor's commits say wrote them, as
   `{"name": ..., "email": ...}`. The default is today's pair.
 * `excerpts`: whether the goal helpers may read the first lines of
-  the project source files into their prompts. True by default; false
-  means off, and the prompts read byte for byte what they read today.
+  the project source files into their prompts. False means off for
+  all, and the prompts read byte for byte what they read today; true
+  means on for all helpers, Muse included, on any root; a list of
+  agent names means on for those only. Absent, a missing file or a
+  value outside its shape reads as absent: on for every known helper
+  on a root the owner marked public, off otherwise.
 """
 
 from __future__ import annotations
@@ -284,15 +288,22 @@ def commit_author(root) -> tuple:
     return (name, email)
 
 
-def excerpts(root) -> bool:
-    """True when the goal helpers may carry source file excerpts in
-    their prompts for the project at root. The default is true; false
-    means off, and the prompts read byte for byte what they read
-    today. A missing file, a missing key or a value outside its shape
-    reads as true. Never raises."""
+def excerpts(root):
+    """The excerpt allowance of the project at root: False, True, a
+    list of agent names, or None when the key is absent.
+
+    False means off for all helpers; True means on for all helpers,
+    Muse included, on any root, public or not; a list means on for
+    those agents only. A missing file, a missing key or a value
+    outside its shape reads as None, which keeps the default: on for
+    every known helper on a root the owner marked public, off
+    otherwise. Never raises."""
     raw = _config(root).get("excerpts")
     if raw is None:
-        return True
+        return None
     if isinstance(raw, bool):
         return raw
-    return True
+    if isinstance(raw, list) and all(isinstance(name, str) and name
+                                    for name in raw):
+        return list(raw)
+    return None

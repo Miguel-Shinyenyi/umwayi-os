@@ -22,6 +22,9 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-17 | 480 | Muse try 7 judgeprompt, the judge reads the aim as a change not made yet | python3 -m unittest tests.test_muse_try_07_judgeprompt tests.test_muse_try_07_vote tests.test_muse_try_07_excerpt |
+| 2026-12-17 | 480 | Muse Code try 7, allow pass: excerpts follow the project key, the replay key carries the prompt version, claims gain named areas, nocheck leaves get one repair ask | python3 -m unittest tests.test_muse_try_07_allow tests.test_muse_try_07_excerpt |
+| 2026-12-17 | 480 | G-0301, the guide points on pull request 478: fallback caps at six, allowance records the grant, lock waits 120 seconds, Muse never guides a private root, vet drops the aim route | tests.test_muse_try_07_g301 tests.test_muse_try_07_growrunner tests.test_muse_try_07_root tests.goal.test_answer_allowance |
 | 2026-12-17 | 479 | Goalrun now runs the shadow guard on the builder's diff and fails a flagged task before the tester starts. | python3 -B -m unittest tests.goal.test_q0767_shadow_hook |
 | 2026-12-17 | 478 | Muse try 7 rootclaims, a root leaf shows the areas its aim names and a check may name a file it creates | python3 -m unittest tests.test_muse_try_07_root tests.test_muse_try_07_vote tests.test_muse_try_07_vet tests.test_muse_try_07_vetstrict |
 | 2026-12-17 | 478 | Grow --auto runs on its own in a standalone runner, apart from the driver's loop (muse try 7, growrunner) | python3 -m unittest tests.test_muse_try_07_growrunner tests.test_muse_try_07_wire |

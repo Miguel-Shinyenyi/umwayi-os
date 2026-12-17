@@ -291,7 +291,7 @@ class RootVetTests(unittest.TestCase):
         finally:
             tmp.cleanup()
 
-    def test_sh_check_passes_when_only_the_aim_names_it(self):
+    def test_sh_check_is_refused_when_only_the_aim_names_it(self):
         tmp, root = planted_root()
         try:
             code_map = codemap.build(root)
@@ -303,8 +303,9 @@ class RootVetTests(unittest.TestCase):
                                       ["README.md", "other.sh"],
                                       new=["other.sh"],
                                       checks=["sh check.sh"])
-            # other.sh makes the leaf a creator; check.sh is excused via the aim
-            self.assertEqual(goalvet.vet_leaf(made, "1.1", code_map, which=FOUND), [])
+            # other.sh makes the leaf a creator; check.sh only in the aim is refused (no aim route)
+            findings = goalvet.vet_leaf(made, "1.1", code_map, which=FOUND)
+            self.assertEqual(words_of(findings), ["nocheck"])
         finally:
             tmp.cleanup()
 

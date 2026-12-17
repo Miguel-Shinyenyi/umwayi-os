@@ -16,6 +16,14 @@ except ImportError:  # a platform without fcntl: file_lock yields at once and lo
     fcntl = None
 
 
+LOCK_WAIT_S = 120
+LOCK_BUSY_TEXT = "The goal tree is locked by another process. Nothing was changed."
+
+
+class TreeLocked(OSError):
+    """The tree lock could not be taken within the wait: another process holds it."""
+
+
 def _umask() -> int:
     mask = os.umask(0)
     os.umask(mask)
@@ -103,22 +111,40 @@ def fsync_dir(path: Path) -> None:
 
 
 @contextlib.contextmanager
-def file_lock(path):
+def file_lock(path, wait_s=LOCK_WAIT_S):
     """An advisory exclusive lock on `path`, as a context manager (muse try 7, growrunner).
 
     The lock is held on an open descriptor of `path`, which is created when missing, so two
-    processes or two threads cannot hold it at once; the second waits until the first leaves the
-    block. It is advisory: only holders of this same lock wait for each other, and a reader that
+    processes or two threads cannot hold it at once; the second waits up to `wait_s` seconds
+    (LOCK_WAIT_S, 120) until the first leaves the block, then raises TreeLocked with one fixed
+    line. It is advisory: only holders of this same lock wait for each other, and a reader that
     takes no lock reads straight through. On a platform without fcntl it yields at once and locks
     nothing. The lock file is left behind for the next holder."""
     if fcntl is None:
         yield
         return
+    import time as _time
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(target), os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            wait = float(wait_s)
+        except (TypeError, ValueError):
+            wait = float(LOCK_WAIT_S)
+        if wait < 0:
+            wait = 0
+        deadline = _time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as e:
+                if e.errno not in (errno.EWOULDBLOCK, errno.EAGAIN, getattr(errno, "EACCES", errno.EAGAIN)):
+                    raise
+                if _time.monotonic() >= deadline:
+                    raise TreeLocked(LOCK_BUSY_TEXT) from None
+                _time.sleep(0.05)
         try:
             yield
         finally:

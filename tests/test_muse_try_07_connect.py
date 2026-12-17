@@ -288,9 +288,12 @@ class GrowThroughDeployTests(unittest.TestCase):
                                      "placed 3", "over capacity 0",
                                      "proven skipped 0", "vet passed 3",
                                      "vet refused 0", "voted 3", "kept 3",
-                                     "excerpts off for guide-a: the root is not public",
-                                     "excerpts off for judge-a: the root is not public",
-                                     "excerpts off for judge-b: the root is not public"])
+                                     "excerpts off for guide-a: the root is not public "
+                                     "and the project did not allow it",
+                                     "excerpts off for judge-a: the root is not public "
+                                     "and the project did not allow it",
+                                     "excerpts off for judge-b: the root is not public "
+                                     "and the project did not allow it"])
             tree = goaltree.read(root)
             self.assertIsNone(goaltree.validate(tree))
             states = {node["id"]: node["state"] for node in tree["nodes"]}
