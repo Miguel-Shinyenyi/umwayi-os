@@ -32,7 +32,7 @@ Nothing of that is ever in the repository, a record, or a test.
 
 ## Current state
 
-The module has eleven parts. Parts 1 to 5 are built. Parts 6 to 11 are specified here and not built.
+The module has eleven parts. Parts 1 to 6 are built. Parts 7 to 11 are specified here and not built.
 The order is 1, then 2, then 3, then 4, then 5 and 6, then 7, then 8 and 9, then 10, then 11.
 
 ### Part 1: accounts core (built)
@@ -166,10 +166,12 @@ Checks for part 5:
 Pure code: the board builder, the map builder.
 Owner steps: none for part 5.
 
-### Part 6: stories, videos and the project bible (specified, not built)
+### Part 6: stories, videos and the project bible (built)
 
-Part 6 keeps the builder's story per task and the video record when that option was on, and builds a deterministic project bible from the stories: why the project exists and the real world problems it solves.
-Same stories give the same bible.
+Part 6 is pure code in `umwayi/accountstory.py`, tested in `tests/test_muse_try_08_story.py`. It has no network and no clock.
+`story` returns one task's goal, task, title, text (at most 8 KiB, cut with a fixed marker) and video flag.
+`stories` lists the tasks that hold a story, newest first, each with the same fields minus the text plus a first line (at most 160 chars), at most `limit` (default 100).
+`bible` returns the deterministic project bible text with four sections and no timestamps inside.
 Order: after part 4, with part 5, before the pages.
 
 Checks for part 6:
@@ -310,6 +312,11 @@ Owner steps: none beyond part 10.
 - Skip and count, never crash and never invent (part 5). An unreadable goal, task, story part, clip or queue row is skipped and counted under `unreadable`. A corrupt tree fails closed because the map cannot be drawn from it, while a missing tree gives the modules only. A link anywhere a task file lives is never followed; the task counts as unreadable.
 - Story, video and number read from the records the builders already write (part 5). The story flag parses the status part, the number is its `pr` header, and the video flag checks `videos/pr-<number>.mp4`. Part 6 writes those records; part 5 only reads them.
 - Caps for part 5: 500 tasks newest first (open queue rows by row number, then goal tasks by goal and task), 400 nodes. An admin board or map view appends one audit entry per backing read, all with what `get_project`.
+- No second store for stories (part 6). The story is the free text of the builder's status part the repo already writes, read with `goaldocs.read_status_part`, and the video flag checks the clip path part 5 reads. The title rule is the part 5 rule, repeated beside it so the story module stays free of private imports.
+- A missing story is None, not a refusal (part 6). Only a corrupt or oversize record fails closed, because a task without a story yet is the normal case. The single read fails closed while the list skips unreadable entries, like the part 5 board.
+- The bible is built from sorted entries, not from read order (part 6). Both the walk and the section writers sort by goal and task, so a shuffled planting gives the same bytes. The fixed cue list and the 12 line cap keep `Problems solved` deterministic.
+- Part 6 takes no clock. The part 3 reads it needs (`get_project`, `current_goal`) run with when None, like the part 4 admin poll read and the part 5 work helper, so an admin bible view is audited and visible to that user.
+- Caps for part 6: story text 8 KiB with a fixed cut marker, part file 64 KiB, first line 160 chars, list limit 100, problems 12 lines.
 
 ## Open questions
 

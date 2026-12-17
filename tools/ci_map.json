@@ -386,6 +386,7 @@
   "tests/test_muse_try_08_board.py": [],
   "tests/test_muse_try_08_chat.py": [],
   "tests/test_muse_try_08_projects.py": [],
+  "tests/test_muse_try_08_story.py": [],
   "tests/test_no_root_reports.py": ["*"],
   "tests/test_one_pull_request_at_a_time.py": [],
   "tests/test_open_mode_full_cap.py": ["umwayi.json"],
