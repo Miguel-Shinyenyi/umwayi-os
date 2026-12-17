@@ -1,0 +1,6 @@
+date: 2026-12-17
+pr: 488
+what: Muse try 8, part 5 of users and user accounts: task board and mind map
+tests: tests/test_muse_try_08_board.py
+
+Built part 5 only: `umwayi/accountboard.py` reads a user project's work folder as a task board and a mind map, because the owner wants the created tasks visible by shadow mode step with a tree view of the project. A new `project_root` helper in `umwayi/accountprojects.py` derives the folder from the store root and the validated ids, creates it on demand, and keeps the part 3 isolation with an audited admin read. The board reuses the existing state words with queue rows not yet goals at step 0, skips corrupt records with an unreadable count, flags the builder story and video from the records part 6 will own, and caps at 500 tasks newest first; the map nests up to 400 tree nodes under the matching modules with checks counts and leaf attachments. Checked with 24 tests on planted temp roots covering step counts on a mixed project, story and video flags, every unreadable case, the file unchanged read proof, the map with and without and with a corrupt tree, isolation both ways with the audited admin read, path tricks, the 500 cap, and the module boundary, plus a demo run printing both JSON models. Not done: parts 6 to 11, the Modal app, and the pages. Stories and videos are only read here; part 6 writes them.
