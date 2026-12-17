@@ -354,6 +354,76 @@ def _is_known_command(line, test_command, known_tools):
     return False
 
 
+def _clean_check_token(raw):
+    if not isinstance(raw, str):
+        return ""
+    token = raw.strip("`'\"()[],;:!?")
+    while token.endswith(".") and len(token) > 1:
+        token = token[:-1]
+        if token.endswith("/"):
+            token = token[:-1]
+            break
+    token = token.strip("`'\"()[],;:!?")
+    while token.startswith("./"):
+        token = token[2:]
+    return token
+
+
+def _is_file_like(token):
+    if not token or not isinstance(token, str):
+        return False
+    if token.startswith("-") or token.startswith("/"):
+        return False
+    if token in ("./...", "...", ".", ".."):
+        return False
+    if len(token) > 200:
+        return False
+    if "/" in token:
+        return True
+    if "." not in token or token.startswith("."):
+        return False
+    parts = token.rsplit(".", 1)
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        return False
+    if not parts[1].isalnum() or len(parts[1]) > 5:
+        return False
+    for ch in parts[0]:
+        if "a" <= ch <= "z" or "A" <= ch <= "Z":
+            return True
+    return False
+
+
+def _leaf_creates(node):
+    try:
+        new = node.get("new")
+    except Exception:
+        return False
+    return isinstance(new, list) and any(isinstance(p, str) and p for p in new)
+
+
+def _aim_words(aim):
+    if not isinstance(aim, str) or not aim:
+        return set()
+    out = set()
+    for word in aim.split():
+        clean = _clean_check_token(word)
+        if clean:
+            out.add(clean)
+    return out
+
+
+def _names_created_file(token, new_exact, new_basenames, aim_set):
+    if token in new_exact or token in new_basenames:
+        return True
+    if token in aim_set:
+        return True
+    if "/" in token:
+        base = token.rsplit("/", 1)[-1]
+        if base and (base in new_basenames or base in aim_set):
+            return True
+    return False
+
+
 def _check_fate(line, files, finder, test_command, known_tools):
     """(runnable, prose_with_program) for one check line. Pure."""
     words = line.split() if isinstance(line, str) else []
@@ -495,6 +565,24 @@ def vet_leaf(tree, node_id, code_map, *, open_claims=(), recent_claims=(),
             known_tools = _tools_list(tools)
         except Exception:
             known_tools = []
+        try:
+            creates = _leaf_creates(node)
+        except Exception:
+            creates = False
+        try:
+            aim_text = node.get("aim") if isinstance(node.get("aim"), str) else ""
+        except Exception:
+            aim_text = ""
+        try:
+            aim_set = _aim_words(aim_text) if creates else set()
+        except Exception:
+            aim_set = set()
+        try:
+            new_exact = set(p for p in new if isinstance(p, str) and p) if creates else set()
+            new_basenames = set(p.rsplit("/", 1)[-1] for p in new_exact if p.rsplit("/", 1)[-1])
+        except Exception:
+            new_exact = set()
+            new_basenames = set()
         runnable = 0
         sentences = 0
         prose_program = 0
@@ -504,6 +592,31 @@ def vet_leaf(tree, node_id, code_map, *, open_claims=(), recent_claims=(),
                     line, files, finder, effective_test, known_tools)
             except Exception:
                 is_run, is_prose = (False, False)
+            if is_run and creates:
+                try:
+                    words = line.split() if isinstance(line, str) else []
+                    first = words[0] if words else None
+                    try:
+                        is_program = finder(first) is not None if first else False
+                    except Exception:
+                        is_program = False
+                    if is_program and len(words) > 1:
+                        missing = False
+                        for raw_word in words[1:]:
+                            token = _clean_check_token(raw_word)
+                            if not token or not _is_file_like(token):
+                                continue
+                            if token in files:
+                                continue
+                            if _names_created_file(token, new_exact, new_basenames, aim_set):
+                                continue
+                            missing = True
+                            break
+                        if missing:
+                            is_run = False
+                            is_prose = False
+                except Exception:
+                    pass
             if is_run:
                 runnable += 1
             else:
