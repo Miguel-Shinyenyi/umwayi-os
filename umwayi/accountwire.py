@@ -34,6 +34,7 @@ __all__ = [
     "WHOAMI_TIMEOUT_S",
     "fetch_google_keys",
     "make_panel_reply",
+    "pick_agent",
     "panel_reply_from_env",
     "panel_reply",
     "prove",
@@ -217,14 +218,34 @@ def parse_panel_answer(raw, nonce) -> dict:
     return {"text": text, "goal": goal}
 
 
-def make_panel_reply(ask):
-    """A panel_reply(context) function that sends one chat turn to ask(prompt) -> text.
+ALL_BLOCKED_LINE = "The panel cannot answer here: every helper is blocked for this project."
 
-    ask is the helper path (the same one the grow pass uses). A helper that fails or answers nothing raises, and
-    accountchat.send then stores its fixed "could not answer" line and changes nothing."""
+
+def pick_agent(agents, blocked):
+    """The first named helper the project does not block, or None. blocked None means every helper is blocked."""
+    if blocked is None:
+        return None
+    for name in agents:
+        if name not in blocked:
+            return name
+    return None
+
+
+def make_panel_reply(ask, agents):
+    """A panel_reply(context) function that sends one chat turn to ask(agent, prompt) -> text.
+
+    agents is the owner's ordered list of helpers. The project's block list (context["blocked_agents"]) removes
+    some of them; when none is left, no helper runs and the fixed line is the answer. ask is the helper path (the
+    same one the grow pass uses). A helper that fails or answers nothing raises, and accountchat.send then stores
+    its fixed "could not answer" line and changes nothing."""
+    names = tuple(agents)
+
     def _reply(context) -> dict:
+        agent = pick_agent(names, context.get("blocked_agents"))
+        if agent is None:
+            return {"text": ALL_BLOCKED_LINE, "goal": None}
         nonce = secrets.token_hex(8)
-        return parse_panel_answer(ask(panel_prompt(context, nonce)), nonce)
+        return parse_panel_answer(ask(agent, panel_prompt(context, nonce)), nonce)
     return _reply
 
 
@@ -236,14 +257,15 @@ def panel_reply(context) -> dict:
 
 
 def panel_reply_from_env(environ=None):
-    """The panel function: the helper path when UMWAYI_PANEL_AGENT names an agent, else the fixed stub line.
+    """The panel function: the helper path when UMWAYI_PANEL_AGENT names helpers, else the fixed stub line.
 
-    The helper runs from the root named by UMWAYI_PANEL_ROOT (default the current folder). The user's chat text goes
-    to that helper, so the agent is the owner's choice and is never set by default."""
+    UMWAYI_PANEL_AGENT is one name or a comma separated list in order of choice. The helper runs from the root named
+    by UMWAYI_PANEL_ROOT (default the current folder). The user's chat text goes to the first named helper the
+    project does not block, so each user decides which helpers may see a project."""
     env = os.environ if environ is None else environ
-    agent = str(env.get(PANEL_AGENT_ENV, "")).strip()
-    if not agent:
+    names = [n.strip() for n in str(env.get(PANEL_AGENT_ENV, "")).split(",") if n.strip()]
+    if not names:
         return panel_reply
     from deploy import shadow
     root = env.get("UMWAYI_PANEL_ROOT", ".")
-    return make_panel_reply(lambda prompt: shadow._agent_run(root, agent, prompt))
+    return make_panel_reply(lambda agent, prompt: shadow._agent_run(root, agent, prompt), names)

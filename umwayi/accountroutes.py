@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import re
 
+from umwayi import accountagents
 from umwayi import accountauth
 from umwayi import accountboard
 from umwayi import accountchat
@@ -67,6 +68,8 @@ ROUTES = (
     ("PUT", "/api/projects/{pid}/goal"),
     ("GET", "/api/projects/{pid}/goal/history"),
     ("GET", "/api/projects/{pid}/goal/{n}"),
+    ("GET", "/api/projects/{pid}/agents"),
+    ("PUT", "/api/projects/{pid}/agents"),
     ("GET", "/api/projects/{pid}/chat"),
     ("POST", "/api/projects/{pid}/chat"),
     ("GET", "/api/projects/{pid}/board"),
@@ -350,6 +353,16 @@ def _run(ctx, method, text, args, headers, body_bytes, now, parts) -> tuple:
         return _json(
             200, {"version": accountprojects.save_goal(ctx.store, actor, pid, goal_text, now)}
         )
+    found = _match("/api/projects/{pid}/agents", parts)
+    if found is not None and method == "GET":
+        pid = _check_pid(found["pid"])
+        return _json(200, accountagents.get_blocked(ctx.store, actor, pid, now))
+    if found is not None and method == "PUT":
+        pid = _check_pid(found["pid"])
+        (blocked,) = _need(_body_of(body_bytes), "blocked")
+        if not isinstance(blocked, list):
+            raise _BadInput
+        return _json(200, accountagents.set_blocked(ctx.store, actor, pid, blocked, now))
     found = _match("/api/projects/{pid}/goal/history", parts)
     if found is not None:
         pid = _check_pid(found["pid"])

@@ -43,6 +43,7 @@ import os
 import re
 
 from umwayi import accounts
+from umwayi import accountagents
 from umwayi import accountprojects as projects
 from umwayi import fsutil
 
@@ -321,7 +322,7 @@ def send(store: accounts.Store, session_user, pid, text, now, panel_reply) -> di
     """Send one user message and store the panel reply. Returns what was stored.
 
     The user message is stored first, then `panel_reply` runs with a context
-    of {"project", "outline", "goal", "recent"}: the project name, the part 3
+    of {"project", "outline", "goal", "recent", "blocked_agents"}: the project name, the part 3
     outline, the current main goal text (or None), and the last 10 messages
     with the new one last. Only the owner sends: an admin send to another
     user's project is refused, like part 3 writes.
@@ -369,6 +370,7 @@ def send(store: accounts.Store, session_user, pid, text, now, panel_reply) -> di
         "outline": outline,
         "goal": record["goal"],
         "recent": fresh[-10:],
+        "blocked_agents": accountagents.blocked_for(store, me["id"], pid),
     }
     try:
         reply = panel_reply(context)

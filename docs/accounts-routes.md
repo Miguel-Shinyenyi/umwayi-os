@@ -32,6 +32,8 @@ Every function takes `store, session_user, admin_emails, now` first. `admin_emai
 | GET /api/projects/{pid} | get_project | | {"project": ...} |
 | GET /api/projects/{pid}/outline | project_outline | | {"outline": ...} |
 | PUT /api/projects/{pid}/modules | set_modules | {"modules": [...]} | {"project": ...} |
+| GET /api/projects/{pid}/agents | get_blocked | | {"blocked": [...], "all_blocked": bool} |
+| PUT /api/projects/{pid}/agents | set_blocked | {"blocked": [names]} | {"blocked": [...], "all_blocked": false} |
 | GET /api/projects/{pid}/goal | current_goal | | {"goal": ...} |
 | PUT /api/projects/{pid}/goal | save_goal | {"text"} | {"version": n} |
 | GET /api/projects/{pid}/goal/history | goal_history | | {"versions": [...]} |

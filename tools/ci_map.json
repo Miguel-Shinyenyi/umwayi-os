@@ -405,7 +405,7 @@
   "tests/test_muse_try_08_board.py": [],
   "tests/test_muse_try_08_chat.py": [],
   "tests/test_muse_try_08_pages.py": ["docs"],
-  "tests/test_muse_try_08_panel.py": [],
+  "tests/test_muse_try_08_panel.py": ["docs"],
   "tests/test_muse_try_08_projects.py": [],
   "tests/test_muse_try_08_reports.py": [],
   "tests/test_muse_try_08_routes.py": ["docs"],
