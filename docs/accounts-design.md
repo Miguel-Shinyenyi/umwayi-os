@@ -266,10 +266,11 @@ Checks for part 10:
 Pure code: the routes against fakes, in `umwayi/accountroutes.py`, tested in `tests/test_muse_try_08_routes.py`. The Modal wiring lives only in `deploy/modal_web.py`.
 Owner steps: create the Modal app, attach the Volume, set the Secrets (client id, session key), deploy.
 
-### Part 11: the pages (specified, not built)
+### Part 11: the pages (built)
 
 Part 11 adds the pages: open an account, sign in, start a project, chat, board, map, stories, bible, link a tool, report an issue, and the admin lists.
 The pages call parts 1 to 9 through the part 10 routes. They hold no account logic of their own.
+Built in `accounts-ui/` (`index.html`, `projects.html`, `project.html`, `tools.html`, `report.html`, `admin.html`, `app.js`, `style.css`), tested with Node's `node --test` in `accounts-ui/tests/` and guarded by `tests/test_muse_try_08_pages.py`.
 Order: last, after parts 1 to 10.
 
 Checks for part 11:
@@ -279,7 +280,7 @@ Checks for part 11:
 - The pages hold no secret and no token. A guard test fails if one appears.
 
 Pure code: the pages against fakes.
-Owner steps: none beyond part 10.
+Owner steps: none beyond part 10. The part 10 run maps these files into `ctx.static`, including the logo file the headers name.
 
 ## Decisions log
 
@@ -360,6 +361,10 @@ Owner steps: none beyond part 10.
 - The token env name is a fixed prefix plus the validated ref (part 10). `prove` reads `UMWAYI_TOOL_` plus the uppercased `secret_ref` with `-` and `.` turned to `_`, only after the ref passes the part 7 shape. Unknown tools, missing tokens, non https endpoints, and any failure answer `{"ok": False, "account": None}` without raising and without logging the token.
 - The queue writer is one fixed list argv (part 10). `queue_add` runs the queue's own add command with kind task, a 20 second timeout, and no shell, and returns the first `Q-` number the command prints. A failure raises and the part 8 handoff turns it into its own fixed line.
 - The panel reply is a stub (part 10). `accountwire.panel_reply` returns `The panel is not connected yet.` with no goal change, keeping the part 4 send shape. Wiring it to the goal talk code is not part of this build.
+- One escaper and one fetch caller (part 11). Every render function returns a string with each value through `esc()`, and `api()` is the only caller of `fetch`, so the guard test checks one function and one call site instead of every page.
+- Pages read routes, never data (part 11). A page only shows what the routes return, so isolation stays in parts 1 to 9 and the page cannot leak another user's data by itself.
+- Polling stops when hidden (part 11). The chat polls every 5 seconds while visible and clears its timer on hide, so background tabs make no calls.
+- Sign in posts the id token once (part 11). The Google script URL is a constant, the client id comes from a meta tag the server fills, and the repo holds `CLIENT_ID_HERE`, so no secret or token shape ever sits in the pages.
 
 ## Open questions
 

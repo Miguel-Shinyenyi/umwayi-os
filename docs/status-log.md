@@ -33,6 +33,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-17 | see the pull request | Muse try 8, part 10 of users and user accounts: the Modal web app | tests/test_muse_try_08_routes.py |
 | 2026-12-17 | see the pull request | Muse try 8, part 8 of users and user accounts: issue reports and the admin handoff | tests/test_muse_try_08_reports.py |
 | 2026-12-17 | see the pull request | Muse try 8, part 3 of users and user accounts: projects and modules with versioned main goals | tests/test_muse_try_08_projects.py |
+| 2026-12-17 | see the pull request | Muse try 8, part 11 of users and user accounts: the pages | tests/test_muse_try_08_pages.py |
 | 2026-12-17 | see the pull request | Muse try 8, part 4 of users and user accounts: project chat with the panel | tests/test_muse_try_08_chat.py |
 | 2026-12-17 | see the pull request | Muse try 8, part 5 of users and user accounts: task board and mind map | tests/test_muse_try_08_board.py |
 | 2026-12-17 | see the pull request | Muse try 8, part 2 of users and user accounts: design corrected to Modal plus sign in and sign up | tests/test_muse_try_08_auth.py |
