@@ -3689,7 +3689,7 @@ touch nothing on GitHub then.
 - Plans are approved by a person at a terminal, so an unattended project stops at each new plan and sends a message.
 - Notifications need the ntfy service. A message that cannot be sent is tried again at the next slice, not sooner.
 
-### 526. The deploy pipeline and the helper sign-in in a container (G-0304 PR 4)
+### 527. The deploy pipeline and the helper sign-in in a container (G-0304 PR 4)
 
 A merge to main deploys to Modal only after the tests of that merge pass, through `.github/workflows/deploy.yml`. Nothing in it ran for real: no image was built, no `modal deploy` was run, and the workflow has never run on GitHub. It deploys nothing until the owner sets the GitHub secrets `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`, and the accounts web app only when the variable `DEPLOY_ACCOUNTS` is `true`.
 
