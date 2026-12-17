@@ -1,6 +1,6 @@
 section: Users and user accounts
 title: Project chat with the panel, history, the injected reply, and goal updates
-number: 502
+number: 513
 
 Part 4 of the users and user accounts module is pure code in `umwayi/accountchat.py`, behind the design in [the accounts design](accounts-design.md). It hangs a conversation off each part 3 project: `chat.jsonl` holds one message per line with a gapless n, a role of user, panel or system, the text, the stamp, and the goal version on a panel message that saved a new main goal. There is no board, no story, no linked tool, no report, no web app, and no page yet. Those are parts 5 to 11 of the design.
 

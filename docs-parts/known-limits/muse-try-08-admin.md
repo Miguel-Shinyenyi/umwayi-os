@@ -1,6 +1,6 @@
 section: Users and user accounts
 title: The admin view
-number: 507
+number: 518
 
 Part 9 of the users and user accounts module is pure code in `umwayi/accountadmin.py`, behind the design in [the accounts design](accounts-design.md) and the route contract in [the accounts routes](accounts-routes.md). The admin lists every user, every project, and every report. The view is read only: the three list calls write nothing but audit entries. A non admin is refused with the part 1 fixed line before anything is read. No email field appears in any result. A corrupt file fails closed with the part 1 fixed line for the whole call. `hand_off` is the part 8 function re-exported unchanged. Tests use example.test addresses. No page and no web app yet. Those are parts 10 and 11 of the design.
 

@@ -1,6 +1,6 @@
 section: Users and user accounts
 title: Accounts pages are plain HTML and JS with one escaper and one fetch caller
-number: 507
+number: 520
 
 Part 11 of the users and user accounts module is the folder `accounts-ui/`: plain HTML and JS with no build step, no outside library, and no framework. Six pages call parts 1 to 9 through the part 10 routes and hold no account logic of their own. All render output passes through one `esc()` function, and `api()` is the only caller of `fetch`. A page that gets 401 goes to `index.html`, and admin pages show a fixed refusal text on 403.
 

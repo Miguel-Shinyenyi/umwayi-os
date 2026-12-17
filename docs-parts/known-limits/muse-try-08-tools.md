@@ -1,6 +1,6 @@
 section: Users and user accounts
 title: Linked tools
-number: 505
+number: 516
 
 Part 7 of the users and user accounts module is pure code in `umwayi/accounttools.py`, behind the design in [the accounts design](accounts-design.md). One connection record per user and tool lives in `tools.json` under the user's folder, reached through the new `FileStore.tools_path` store method. The record holds the tool name, the account label, a state of unverified or verified, a `secret_ref` into the host's secret store, the account name the tool answered, and stamps. No record ever holds a token. Verification is an injected proof call: the part 10 prover will use the WHOAMI table in this module to call each tool's own whoami endpoint with the user's own token. Tests pass fakes. No page and no web app yet. Those are parts 10 and 11 of the design.
 

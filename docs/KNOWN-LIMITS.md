@@ -4127,6 +4127,39 @@ The created file check (Q-0684, 2026-12-17) counts a check as runnable when its 
 - File-like means a slash (relative only) or a basename with a lettered stem and a short alphanumeric extension. Flags, absolute paths, ./... and module dots like py.test_cart are not file-like and never refuse.
 - The prose check runs first. A line that reads as prose stays refused even when it names a created file.
 
+### 499. What the G-0301 fallback cap, allowance record, lock wait and vet strictness do not cover
+
+G-0301 (2026-12-17), the guide points on pull request 478 and one real fault. The agents.yaml fallback seats at most six agents: the first agent of each panel helper in file order, then fill in file order to six, of the panel helpers Claude Code, Muse Code and OpenCode only, so `shadow.judges_for` accepts the panel. It can choose any six of the file that meet those rules, never a seventh, never a helper outside the three, never a duplicate or a bad name. A Muse agent is never seated as the guide on a root that is not public: the auto resolver drops a known Muse guide when the units `public` mark is not exactly true, fail closed like the excerpt rule, so no triple seats and nothing starts.
+
+- The allowance grant line names the goal, the task, the UU added and the goal budget left, in the printed output and in the goal record (`allowances`, oldest first). The logbook carries no allowance entry, because the logbook words are a closed list in the strict entry tables: adding a new shape would change them. The file repair keeps the grant list, since it only syncs state, reason, sequence and branch fields.
+- The packet check is renewed on purpose when the allowance raises budget_uu: the packet sha is recomputed with the new budget, so the next start does not stop for a changed packet.
+- The tree lock waits 120 seconds (LOCK_WAIT_S), then raises one fixed line. Grow, tree sync and tree draw print that line and skip the step, never hang, never raise out of the loop.
+- The grow runner prints each round `Main goal: grow runner round N: calls used U of 60, asks used A of 6.` After 20 failed rounds it ends with the fixed line plus `Last error: <first 200 chars>`.
+- A vet check passes only when its file word equals a path the leaf lists in `new` or the basename of such a path. A word only in the aim is refused; the aim route is removed.
+- The vote slice extra areas never include an owner only area (every file `rules: no`) and never a protected area (`goalpacket.is_protected`), on both the file token route and the root folder route.
+
+### 500. What the excerpt allowance pass still does not cover
+
+The allow pass (2026-12-17) lets the project key rule excerpts (false is off for all, true is on for all helpers on any root, a list is on for those only, absent is on for a known helper on a public root), keys the replay on the prompt templates, extends fixed claims with areas the aim or checks name outside the leaf new list (a path in new is never looked up), and repairs leaves refused only for nocheck with one guide ask each. It still leaves edges. A list entry matches a known agent name exactly, with no case folding, and an entry that names nobody never matches. The replay version hashes the guide, gaps, proven and judge prompt texts only, so a split prompt change asks nothing again. The claim step reads only tokens with a slash in them that are files of the map, so a bare file name never extends a claim, and at most four areas are added per leaf, in named order, and a path in the leaf new list never extends a claim either. A repair runs only for a leaf refused solely for nocheck, at most three per pass, and the reply parses whole, so the guide preamble lands in the leaf checks as sentences beside the new command.
+
+### 501. What the judge future aim note and the created files block still do not cover
+
+The judge future note (Out-17, 2026-12-17) tells both judges that the aim describes a change not made yet. Judge the aim against what the slice shows today, not whether the change already exists. A file, test or helper that the aim or the new list names is created by the goal and need not be in the slice. Reject for a missing test only when the aim asks for no test, or names a test file the slice shows already exists and contradicts. Never give tests_missing and wrong_behaviour for something the goal itself adds or fixes. The node new list is carried as the files the goal creates block when it is not empty. Without new files the prompt is the old text plus the fixed lines only. The verdict line and the nonce handling are unchanged.
+
+- The note covers only the vote prompt. The there, gaps and proven prompts are unchanged.
+- The block lists only the node new list. A path named only in the aim text and not in new is excused by the aim words alone, with no block line.
+- A missing test refusal still needs judge care. When the aim asks for a test and names no file, the judge decides from the slice alone.
+- A contradiction still rejects. Ask17, where the aim contradicts what the slice file says it does, stays a reason to reject.
+- Number 499 is held for the parallel g301 build on another branch, so this branch alone shows a gap at 499 until both merge.
+
+### 502. What the G-0302 fail closed pass still does not cover
+
+G-0302 (2026-12-17), the guide points on pull request 480 (G-0302). An unreadable project file means no excerpts for anyone, with the note naming the agent and the unreadable file; a missing file keeps the old default. An unreadable agents file drops every guide name on a root that is not public, and keeps them on a public root. `excerpts: true overrides the public rule.` A grow pass with that setting on a root that is not public prints the fixed line first. A goal record that cannot take the grant still leaves the grant standing, with the fixed line saying so. An unreadable new list skips the claim extension for that node.
+
+- The tree lock is still caught only where the pass can skip the step: grow, tree sync and tree draw print the fixed line. The goal run, plan and repair lanes take their own lock and raise their own busy word instead; they never see this lock.
+- The claim extension still reads only tokens with a slash that are files of the map, at most four areas per leaf, never an owner or protected area, and never a path of the leaf new list.
+- The vet aim route stays removed: a word only in the aim is refused, and a leaf without a readable new list keeps its extension skipped rather than extended.
+
 ## Helper tools and the repository
 
 ### 493. Options of the helper tools and of GitHub that umwayi-os does not use yet
@@ -4147,9 +4180,126 @@ Read on 2026-12-16 from `muse exec --help`, `claude --help`, `gh pr merge --help
 - units.yaml (version, public, providers, limits, video) and autonomy.yaml (ten keys) hold the owner's settings and were read only for their key lists; their ranges and what each key is for were not checked against use.
 - Not read: OpenCode beyond its ACP launch, `git` features beyond worktree, diff, log, merge, push, fetch, apply and notes, and the optional keys of rules.yaml and guidance.yaml.
 
+## Grow pass tools
+
+### 503. What the grow save, fresh and behind tools do not cover
+
+- `--save-asks DIR` keeps every helper prompt byte for byte with its reply, plus `asks.json` with N, role, agent, when and char counts. It refuses on a private root without the `excerpts: true` project key, a DIR that is not empty or inside `.git`, and a DIR under the root that git does not ignore. At most 200 asks are kept and one file holds at most 200 KiB, so a very long pass is cut and the counts still name the full reply.
+- `--fresh` copies the grow state and tree files to `.umwayi/backup/<UTC stamp>-...` (at most 10 stamps) and then clears the asked keys, the asked-today counter and all but the root node. It never clears `calls_today` and refuses when any node is queued or running. Manual use only: `keep` and `--auto` reject `--fresh`.
+- A root behind its local `origin/main` prints one fixed line naming the count. `grow --auto` and each `keep` round then run nothing; manual `grow` prints the line and still runs. A root that is not a git checkout, has no `origin/main` ref, or whose git call fails reads as not behind and still runs.
+- The save folder and the backup folder are runtime records, never tracked files: the save folder must sit where git ignores it, and the backup folder inherits the ignore mark of `.umwayi`.
+
+## Goal loop and grow pass
+
+### 504. The grow root kept 40 mixed claims and dropped whole top folders
+
+- The tree root claim list held at most 40 entries, sorted with root
+  files mixed in, so a repository with many root files lost top folder
+  claims such as tests/, tools/, umwayi/ and ui/.
+- Every leaf that claimed a dropped folder counted as outside its
+  parent and went over capacity, and the pass line showed only the
+  bare count, so the reason stayed invisible.
+- The tree cap is now 200 claims, the root builder keeps every top
+  folder claim first and cuts root files only, and a pass that starts
+  on an older cut list refreshes the root area before placing.
+- The pass line now says why leaves went over capacity, with counts
+  for width, depth, outside and shape, and it names the root files
+  left out when the cap still bites.
+
+## Muse agent options (try 7, Opt-2 to Opt-4), found while building them
+
+### 505. what the new agent keys do not do yet
+
+These are facts of the code of this change. No real Muse or Claude Code ran with it; the flag names and value words were read from `muse exec --help` and `claude --help` only.
+
+- `compaction: off` carries no flag. The installed `muse` binary lists no flag that switches compaction off, so `off` is accepted and builds the same list as `auto`. Only a strategy word adds `--context-compaction-strategy`.
+- The Muse `--session-id` is `umwayi-` plus 32 hex digits of the task id, not a UUID as the help text says. Whether a real `muse exec` accepts it is not checked (M3 owns the real check).
+- `fallback_models` is Muse only. Claude Code runs are never scanned for a gone model: no equivalent of the `model_gone` text was found in the tests or the adapter, and umwayi never reads a Claude Code run's stderr. The key is refused for every other platform.
+- `session: false` on Muse carries `--no-session-log`. The task named the false mapping only for Claude Code (`--no-session-persistence`); the Muse mapping is the parallel flag from its own help.
+- `session: true` carries an id only when the caller passes a task id to the argv builder. No command line flag carries one yet, so `agent run` with `session: true` still builds no `--session-id`; the goal supervisor wiring is later work.
+- The plan's effort column for a Muse task is unchanged. `agent run --effort` and the agent file `effort` now reach a Muse run, but goalrun.py and goal.py are untouched, so a goal task still cannot name an effort for Muse.
+
+## Agent options
+
+### 506. What the try-7 agent option keys (Opt-1, Opt-5 to Opt-8) do not cover yet
+
+Step 12 (2026-12-17): an agent entry may carry nine optional keys, each refused
+on the wrong platform and absent by default (absent leaves the argv byte for
+byte as before). `schema` lets one ask carry a JSON schema (Muse
+`--output-schema` with a temp file, Claude Code `--json-schema` with
+`--output-format json`); the vote, gaps and proposal schemas live as data in
+`umwayi/agentflags.py` with a parser that equals the pipe parser on the saved
+real replies, but no grow, vote or plan caller is switched to schemas.
+`max_budget_usd` (0.01 to 100) passes `--max-budget-usd` on Claude Code; Muse
+has no such flag, so the UU count after the run stays the cap there.
+`system_text` (a project file, at most 8 KiB, read at launch) and
+`exclude_dynamic` pass `--append-system-prompt` and
+`--exclude-dynamic-system-prompt-sections`; Muse lists no equivalent, so both
+are refused there. `images` (1 to 4 .png or .jpg, each at most 5 MiB) passes
+repeatable `--image` on Muse only; `add_dirs` (1 to 4 existing folders, never
+the home folder or /) passes `--add-dir` on Claude Code only. `allowed_tools`
+and `disallowed_tools` (1 to 30 names) pass `--allowedTools` and
+`--disallowedTools`; never looser (no bare `*`, no bare `Bash`, no overlap).
+`permission_profile` passes `--permission-profile` on Muse only; the help names
+no fixed profile words, so any plain id word is accepted. The other branch
+(muse/try-07-agentopts) changes the same launcher lines for fallback models,
+compaction, max tool output bytes, session and effort; the merge is resolved by
+hand after.
+
+- The Muse schema temp file is written at argv build time and not removed
+  after the run; a later step should pass it through the run folder or remove
+  it when the run ends.
+- A Claude Code ACP chat ignores the new run flags the way it ignores the file
+  model today; the keys are validated but change nothing on that transport.
+- `parse_structured` on JSON of the wrong shape is a ValueError; only a
+  non-JSON answer falls back to the pipe parser.
+
+## The periodic scan uncalled check (muse try 7, rule u)
+
+### 507. the uncalled check only sees merge-added public functions in three folders, and one same-file mention counts as used
+
+These are facts of the code of this change (`umwayi/scan.py`, rule u). Nothing else was changed.
+
+- Only functions and classes added by a merge commit are ever candidates. The scan reads `git log --merges --first-parent` since the last scan date, or the last 30 days for the first scan, and `git diff` of each merge's first parent range. A function added by a direct push to main, by an unmerged branch, or by an edit that is not a merge is never a finding.
+- Only public module level `def` and `class` lines in `umwayi/`, `deploy/` and `tools/` count. Methods, nested functions, private and dunder names, `main`, and anything in a file named like `*_cli.py` are skipped before any counting starts.
+- A name counts as used when any line outside its own definition line names it as a whole word, including a mention in a comment or docstring of the same file, an export through `__all__`, or a string inside `getattr`. Only test files (`tests/`, `test_*.py`) are excluded from the search, so a helper called only from tests still reports as uncalled, and a helper whose only mention is in prose docs also reports, because docs are not searched.
+- A project whose code is not a git checkout gets no uncalled findings at all. Any git failure prints one fixed line (`scan: uncalled skipped, git could not be read`) and the rule gives nothing, so a finding is never invented from an unreadable history.
+- Verified on this repository's own history: the guard functions pull request 477 added to `umwayi/goalci.py` would have flagged only their uncalled entry point at merge time, because the helpers already called each other in the same file; with the wiring of pull request 479 in the tree, none of them reports today.
+
+## Muse try 7, step Opt-9: any host
+
+### 508. Outside four git helpers the goal loop still names main, origin and gh
+
+Found while building Opt-9 items 1 to 4. Only `umwayi/goalgit.py`, `umwayi/goalworktree.py`, `umwayi/goalpush.py` and
+`umwayi/goalpr.py` build the project's own branch, remote, prefix and host names from `umwayi.json`. Every other file
+in the map in `docs/any-host-map.md` still names this repository's setup.
+
+- The branch a task file records still comes from the supervisor and the run, which still write `umwayi/` names.
+- The goal branch cut and the goal worktree in `umwayi/goalcombine.py`, and the CI, conflict and loop steps that read
+GitHub, still assume `origin/main` and the `umwayi/` prefix.
+- The tools under `tools/` and the drivers under `deploy/` still pass `origin/main` and call `gh` directly.
+- The kept branch prefix stays `umwayi/kept/`, the push refusal words stay `origin`, and the stale sentence still says
+main, so a planted project sees today's words in those corners.
+- A planted remote that GitHub does not serve still refuses at the rules and the URL checks, which is today's
+behaviour for a non-GitHub origin.
+
+## Config audit (try 07)
+
+### 509. Short generic config keys match broadly, so their used verdict is weak
+
+The Opt-12 audit counts a key as used when its string appears as a dict key
+or attribute read anywhere under umwayi, deploy or tools. For distinctive
+keys such as `credits_uu` or `jobs_file` that is a real proof of use. For
+short generic keys such as `name`, `at`, `run`, `day` or `type` the same
+match fires on unrelated code, so `used` only means no reader was proven
+absent. The ratchet test still fails when any key loses every match, which
+is the case that matters: a key nobody reads at all. A stricter match (the
+config's own validator module first) would strengthen the verdict for the
+generic keys.
+
 ## Users and user accounts
 
-### 499. Accounts core is file backed, 10 projects per user, admin reads are audited
+### 510. Accounts core is file backed, 10 projects per user, admin reads are audited
 
 Part 1 of the users and user accounts module is pure code in `umwayi/accounts.py`, behind the design in [the accounts design](accounts-design.md). One JSON file per user lives under `<root>/accounts/<id>/user.json`, projects under `<root>/accounts/<id>/projects.json`, and the audit log under `<root>/accounts/audit.jsonl`. There is no sign in, no linked tool, no report, and no page yet. Those are parts 2 to 6 of the design.
 
@@ -4158,7 +4308,7 @@ Part 1 of the users and user accounts module is pure code in `umwayi/accounts.py
 - Every other refusal uses one fixed line with no detail: `The account request was refused.` It covers a bad id, another user's id, a path trick, a corrupt file, and a file over 64 KiB. Reads over 64 KiB include the audit log, so `audit_for` refuses once the log passes that size until a later part pages it.
 - Every admin read of a user's data appends an audit entry, and the named user reads those lines through `audit_for`. Own reads log nothing.
 
-### 500. Sign in verifies Google tokens, sessions are HMAC, the host holds keys
+### 511. Sign in verifies Google tokens, sessions are HMAC, the host holds keys
 
 Part 2 of the users and user accounts module is pure code in `umwayi/accountauth.py`, behind the design in [the accounts design](accounts-design.md). It verifies a Google id token against caller given keys, mints and reads HMAC session tokens, and signs in through the part 1 store with sign up on first sight. There is no project, no chat, no board, no story, no linked tool, no report, no web app, and no page yet. Those are parts 3 to 11 of the design.
 
@@ -4168,7 +4318,7 @@ Part 2 of the users and user accounts module is pure code in `umwayi/accountauth
 - A session token is `v1.<payload>.<mac>` over HMAC SHA-256 with a constant time compare. The default life is 86400 s. The reader returns the user id or refuses.
 - The first sign in creates the user. The second returns the same user. Two threads racing one email create one user. Admin is only for a listed email, and later sign ins never change the role.
 
-### 501. Projects hold versioned main goals, modules, and a page ready outline
+### 512. Projects hold versioned main goals, modules, and a page ready outline
 
 Part 3 of the users and user accounts module is pure code in `umwayi/accountprojects.py`, behind the design in [the accounts design](accounts-design.md). It grows the part 1 project list into real projects: `project.json` holds id, owner, name, created and modules, and `goal-versions.jsonl` holds one version per line. There is no chat, no board, no story, no linked tool, no report, no web app, and no page yet. Those are parts 4 to 11 of the design.
 
@@ -4180,7 +4330,7 @@ Part 3 of the users and user accounts module is pure code in `umwayi/accountproj
 - An admin read of another user's project is audited with what `get_project` and visible to that user. Writes stay owner only: an admin write to another user's project is refused.
 - A project file over 256 KiB and a versions file over 8 MiB are refused fail closed.
 
-### 502. Project chat with the panel, history, the injected reply, and goal updates
+### 513. Project chat with the panel, history, the injected reply, and goal updates
 
 Part 4 of the users and user accounts module is pure code in `umwayi/accountchat.py`, behind the design in [the accounts design](accounts-design.md). It hangs a conversation off each part 3 project: `chat.jsonl` holds one message per line with a gapless n, a role of user, panel or system, the text, the stamp, and the goal version on a panel message that saved a new main goal. There is no board, no story, no linked tool, no report, no web app, and no page yet. Those are parts 5 to 11 of the design.
 
@@ -4192,7 +4342,7 @@ Part 4 of the users and user accounts module is pure code in `umwayi/accountchat
 - Each message appends as one full line with one write plus fsync under the part 1 file lock, like the part 3 versions file. Readers recheck the gapless numbering, so a half line fails closed.
 - An admin read of another user's chat is audited with what `get_project` and visible to that user. Writes stay owner only. `history` takes no clock, so the audit stamp for an admin poll read is None.
 
-### 503. Task board and mind map as read models, and the project work folder
+### 514. Task board and mind map as read models, and the project work folder
 
 Part 5 of the users and user accounts module is pure code in `umwayi/accountboard.py`, behind the design in [the accounts design](accounts-design.md). Each user project runs as a umwayi project in its own work folder, and the board and the map are read only views over it. There is no story or bible writer, no linked tool, no report, no web app, and no page yet. Those are parts 6 to 11 of the design.
 
@@ -4202,7 +4352,7 @@ Part 5 of the users and user accounts module is pure code in `umwayi/accountboar
 - Missing or corrupt records are skipped and counted under `unreadable`, never crashed on and never invented. A corrupt tree fails closed; a missing tree gives the modules only. A link inside the work folder is never followed; the task that needs it counts as unreadable. A corrupt spend counts the task as unreadable too.
 - The mind map returns the part 3 outline with, under each module the tree names, the nested nodes of `.umwayi/goal-tree.json` (at most 400), each node's checks count, and the goal tasks and open rows attached to a leaf by the `[node ID]` tail tag.
 
-### 504. Stories, videos and the project bible
+### 515. Stories, videos and the project bible
 
 Part 6 of the users and user accounts module is pure code in `umwayi/accountstory.py`, behind the design in [the accounts design](accounts-design.md). Each task keeps the builder's story where the repo already keeps it, and the project bible is built from the stories alone with fixed code: no model call, no network, no clock. There is no linked tool, no report, no web app, and no page yet. Those are parts 7 to 11 of the design.
 
@@ -4212,7 +4362,7 @@ Part 6 of the users and user accounts module is pure code in `umwayi/accountstor
 - `bible` returns the deterministic project bible text: why the project exists (the first sentence of the main goal text from part 3 `current_goal`), what was built (one line per merged task story: title and its first sentence, in task order), problems solved (the story sentences that start with a cue word from a fixed list, at most 12 lines, in order), and still open (tasks not merged, titles only). Sorting by goal and task before writing keeps the same stories on the same bytes, and no timestamps sit inside.
 - Isolation follows part 1 through `accountprojects.project_root`: a user reads only their own projects, an admin read is audited and visible to that user, and another user's pid, a path trick, or a symlink out of the work folder is refused with the part 1 fixed lines.
 
-### 505. Linked tools
+### 516. Linked tools
 
 Part 7 of the users and user accounts module is pure code in `umwayi/accounttools.py`, behind the design in [the accounts design](accounts-design.md). One connection record per user and tool lives in `tools.json` under the user's folder, reached through the new `FileStore.tools_path` store method. The record holds the tool name, the account label, a state of unverified or verified, a `secret_ref` into the host's secret store, the account name the tool answered, and stamps. No record ever holds a token. Verification is an injected proof call: the part 10 prover will use the WHOAMI table in this module to call each tool's own whoami endpoint with the user's own token. Tests pass fakes. No page and no web app yet. Those are parts 10 and 11 of the design.
 
@@ -4222,7 +4372,7 @@ Part 7 of the users and user accounts module is pure code in `umwayi/accounttool
 - Writes are the owner's only. An admin list of another user's tools is audited (what `get_user`) and visible to that user through `audit_for`.
 - Isolation follows part 1: bad ids, other users' ids, path tricks, and corrupt or oversize files are refused with the fixed line. Token shaped text in a label, a ref, or an answered account is refused with the part 4 secret line through the part 4 check itself, and stored bytes never hold a token shape.
 
-### 506. Issue reports and the admin handoff
+### 517. Issue reports and the admin handoff
 
 Part 8 of the users and user accounts module is pure code in `umwayi/accountreports.py`, behind the design in [the accounts design](accounts-design.md). One report record per user issue lives in `reports.json` under the user's folder, reached through the new `FileStore.reports_path` store method. The record holds n, the kind, the redacted text, an owned pid or None, the state, the queue id or None, and when. The text is redacted before anything is stored, so no token, key, email, long run, path, or control character ever lands in a record. The admin handoff calls the injected `queue_add(title)` once with a title built from the redacted text only; the real wiring in part 10 will point that at the queue's own add command with kind task. Tests pass fakes. No page and no web app yet. Those are parts 10 and 11 of the design.
 
@@ -4232,7 +4382,7 @@ Part 8 of the users and user accounts module is pure code in `umwayi/accountrepo
 - The handoff title is `User report (<kind>): <text cut to fit>`, at most 200 chars with pipes flattened to spaces. Only a `new` report passes, so a queued report is never queued twice. A raising writer or a bad return leaves the report `new` with `The report could not be handed off. It is still new.`
 - Isolation follows part 1: bad ids, other users' ids, path tricks, and corrupt or oversize files are refused with the fixed line. No module of the accounts set writes a queue file: the guard test strips docstrings and fails on `queue.md`, `taskqueue.add`, or `queue add` in code, plus on any queue file written during a handoff.
 
-### 507. The admin view
+### 518. The admin view
 
 Part 9 of the users and user accounts module is pure code in `umwayi/accountadmin.py`, behind the design in [the accounts design](accounts-design.md) and the route contract in [the accounts routes](accounts-routes.md). The admin lists every user, every project, and every report. The view is read only: the three list calls write nothing but audit entries. A non admin is refused with the part 1 fixed line before anything is read. No email field appears in any result. A corrupt file fails closed with the part 1 fixed line for the whole call. `hand_off` is the part 8 function re-exported unchanged. Tests use example.test addresses. No page and no web app yet. Those are parts 10 and 11 of the design.
 
@@ -4240,3 +4390,25 @@ Part 9 of the users and user accounts module is pure code in `umwayi/accountadmi
 - `all_projects` returns one entry per project with uid, pid, name, and the part 3 derived state, in user id order with list order per user. Each project file is read directly, never through an audited read, and one `get_projects` audit entry per user is appended after that user's projects read cleanly, so a refused call logs nothing for users it never reached.
 - The state rule stays in part 3: the shape is checked fail closed and `accountprojects._state_of` derives it, the way part 8 reuses the part 4 secret patterns. No accounts.py change was needed: the store already serves `list`, `get_projects`, `project_dir`, and `append_audit`.
 - `all_reports` passes through to the part 8 `admin_reports` with its state filter; `now` is accepted for a uniform signature and unused, since part 8 audits with when None. A guard test snapshots every file under the temp root except the audit log and fails if any other file changes.
+
+### 519. The Modal web app
+
+Part 10 of the users and user accounts module is the deployed app on Modal, behind the design in [the accounts design](accounts-design.md). The routes are pure code in `umwayi/accountroutes.py`: `dispatch` serves every row of [the route contract](accounts-routes.md) and holds no account logic of its own. Each route calls its part 1 to 9 function and maps the fixed line to a status. The real wiring is pure of modal in `umwayi/accountwire.py`: the whoami `prove`, the `queue_add` child process, the Google keys fetch, and the panel stub. The deploy file is `deploy/modal_web.py`, in the style of `deploy/modal_projects.py`. Tests pass fakes. No page yet. That is part 11 of the design.
+
+- An `AuthRefused` is 401; an `AccountsError` with a content line (the part 4 secret line, the empty report line, the failed proof line, the failed handoff line) is 400; every other `AccountsError` is 403, because parts 1 to 9 reuse one fixed line for a bad id, another user's data, a path trick, a corrupt file, a full chat, a full project list, and a passed rate window alike. A not-your-project line is therefore 403, not 404. Route level faults (bad JSON, a missing field, a bad path or query value) are 400 with the part 1 line through a separate internal fault.
+- No status 429 in this part: parts 4 and 8 refuse a passed rate window with the same fixed line as every other refusal, so the routes cannot tell rate from forbidden and map both to 403 until a part gives rate its own line.
+- The session cookie is HttpOnly, SameSite Strict, Secure on set; the routes read the session only from the Cookie header. Sign in verifies the Google id token, finds or creates the user, makes the session, and sets the cookie. A body past 64 KiB is 413. Every path parameter is checked at the route.
+- Part 9 arrives through `ctx.admin`: the routes call the four contract function names on the attribute and import the real module lazily only on admin routes, because part 9 was built in parallel. Tests inject a fake with the same names.
+- The token env name is a fixed prefix plus the validated ref: `prove` reads `UMWAYI_TOOL_` plus the uppercased `secret_ref` with `-` and `.` turned to `_`, and answers `{"ok": False, "account": None}` on any failure without raising. `queue_add` runs one fixed list argv with a 20 second timeout and returns the first `Q-` number printed.
+
+Owner steps: create the Modal app, attach the Volume that holds the store root with the owner's `admins.txt` (one lowercase email per line), set the `umwayi-accounts` Secrets (the Google client id and the session key), deploy with `modal deploy deploy/modal_web.py`. Wiring the panel stub to the goal talk code and updating the repository deploy guard (which still names the two older Modal files) to three files are open.
+
+### 520. Accounts pages are plain HTML and JS with one escaper and one fetch caller
+
+Part 11 of the users and user accounts module is the folder `accounts-ui/`: plain HTML and JS with no build step, no outside library, and no framework. Six pages call parts 1 to 9 through the part 10 routes and hold no account logic of their own. All render output passes through one `esc()` function, and `api()` is the only caller of `fetch`. A page that gets 401 goes to `index.html`, and admin pages show a fixed refusal text on 403.
+
+- The pages never see another user's data because they only show what the routes return, and every value they put in HTML is escaped by the one `esc()` function.
+- The Google sign-in script URL is a constant. The client id comes from a `<meta name="client-id">` tag the server fills, and the repository file holds the word `CLIENT_ID_HERE`.
+- The chat page polls `GET chat?after=N` every 5 seconds while visible and stops when hidden, so polling never runs in a background tab.
+- No page holds a secret or a token. A guard test fails on a secret shape, on an `innerHTML` assignment that does not pass `esc(` or a render function, on an inline `on...` handler, on an inline script block, and on `eval`.
+- Every path passed to `api(` exists in the route table of `docs/accounts-routes.md`, checked by parsing the markdown table with `{x}` as wildcards.
