@@ -109,6 +109,7 @@
   "tests/budget/test_telemetry.py": ["adapters"],
   "tests/budget/test_units.py": ["adapters"],
   "tests/budget/test_video_gate.py": [],
+  "tests/goal/test_answer_allowance.py": ["umwayi.json"],
   "tests/goal/test_answer_rerun.py": ["umwayi.json"],
   "tests/goal/test_answered_kept_branch.py": ["umwayi.json"],
   "tests/goal/test_approvals.py": ["umwayi.json"],
