@@ -35,6 +35,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-17 | see the pull request | Muse try 8, part 4 of users and user accounts: project chat with the panel | tests/test_muse_try_08_chat.py |
 | 2026-12-17 | see the pull request | Muse try 8, part 5 of users and user accounts: task board and mind map | tests/test_muse_try_08_board.py |
 | 2026-12-17 | see the pull request | Muse try 8, part 2 of users and user accounts: design corrected to Modal plus sign in and sign up | tests/test_muse_try_08_auth.py |
+| 2026-12-17 | see the pull request | Muse try 8, part 9 of users and user accounts: the admin view | tests/test_muse_try_08_admin.py |
 | 2026-12-17 | see the pull request | Muse try 8, part 1 of users and user accounts: design doc plus accounts core | tests/test_muse_try_08_accounts.py |
 | 2026-12-16 | 476 | Muse try 7 vetstrict, a check is runnable only when it parses as a command | python3 -m unittest tests.test_muse_try_07_vetstrict tests.test_muse_try_07_vet tests.test_muse_try_07_proven tests.test_muse_try_07_gaps |
 | 2026-12-16 | 476 | Fail closed excerpts, cap helper calls, log stale requeues and dead helpers, refuse root reports (muse try 7, G-0299) | python3 -m unittest tests.test_muse_try_07_excerpt tests.test_muse_try_07_g299 tests.test_no_root_reports |

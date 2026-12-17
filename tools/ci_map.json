@@ -382,6 +382,7 @@
   "tests/test_muse_try_07_vote.py": [],
   "tests/test_muse_try_07_wire.py": ["umwayi.json"],
   "tests/test_muse_try_08_accounts.py": [],
+  "tests/test_muse_try_08_admin.py": [],
   "tests/test_muse_try_08_auth.py": [],
   "tests/test_muse_try_08_board.py": [],
   "tests/test_muse_try_08_chat.py": [],

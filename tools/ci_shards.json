@@ -1404,6 +1404,10 @@
    "seconds": 19.5,
    "shard": 3
   },
+  "tests/test_muse_try_08_admin.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
   "tests/test_muse_try_08_auth.py": {
    "seconds": 19.5,
    "shard": 5

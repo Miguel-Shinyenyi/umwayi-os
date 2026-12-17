@@ -32,7 +32,7 @@ Nothing of that is ever in the repository, a record, or a test.
 
 ## Current state
 
-The module has eleven parts. Parts 1 to 8 are built. Parts 9 to 11 are specified here and not built.
+The module has eleven parts. Parts 1 to 9 are built. Parts 10 and 11 are specified here and not built.
 The order is 1, then 2, then 3, then 4, then 5 and 6, then 7, then 8 and 9, then 10, then 11.
 
 ### Part 1: accounts core (built)
@@ -226,13 +226,18 @@ Checks for part 8:
 Pure code: the record, the redaction, the handoff to the queue command.
 Owner steps: none, unless the queue lives on the host (see the open questions).
 
-### Part 9: admin view (specified, not built)
+### Part 9: admin view (built)
 
 Part 9 lists all users, projects, and reports for the admin.
 It is read only. It changes nothing.
 Every admin read of a user's data is written to the audit log from part 1.
 The user can see the lines that name them.
 Order: after part 7, with part 8, before the web app.
+Built in `umwayi/accountadmin.py`, tested in `tests/test_muse_try_08_admin.py`.
+`all_users` comes from the part 1 `list_users` call with the email dropped and a project count added.
+`all_projects` reads each project file directly for the part 3 derived state and appends one `get_projects` audit entry per user.
+`all_reports` passes through to the part 8 `admin_reports`, with `now` accepted for a uniform signature and unused.
+`hand_off` is the part 8 function re-exported unchanged.
 
 Checks for part 9:
 
@@ -338,6 +343,11 @@ Owner steps: none beyond part 10.
 - The queue title comes from the redacted text only (part 8). `hand_off` builds `User report (<kind>): <text cut to fit>`, at most 200 chars with pipes flattened to spaces, calls the injected `queue_add` once, and stores the returned id while flipping the state to `queued`. Only a `new` report passes, so a queued report is never queued twice. A raise or a bad id shape leaves the report `new` with its own fixed line.
 - The guard names writers, not readers (part 8). The board and the story read queue rows through `taskqueue.list_rows`, so the guard test strips docstrings and fails only on `queue.md`, `taskqueue.add`, and `queue add` in code plus on any queue file written during a handoff.
 - Caps for part 8: report text 500 chars, 200 reports per user, reports file 256 KiB, 10 reports per rolling hour, rate file 64 KiB, title 200 chars. A closed state validates but nothing in this part sets it; part 9 or 10 will own that step.
+- The admin definition stays uniform in part 9: stored role admin plus the email in the passed admin list, the part 8 rule. `all_users` checks it before delegating to the part 1 `list_users`, so a stale stored role alone never passes once the owner drops the address.
+- One audit entry per user per call (part 9). `all_users` inherits its entries from `list_users`. `all_projects` reads each project file directly instead of an audited read and appends one `get_projects` entry per user after that user's projects read cleanly, so a refused call logs nothing for users it never reached. A corrupt file fails closed for the whole call, because the contract returns plain lists with no `skipped` key.
+- The state rule stays in part 3 (part 9). The admin module checks the project shape fail closed and calls `accountprojects._state_of` to derive it, the way part 8 reuses the part 4 secret patterns instead of copying them.
+- No accounts.py change for part 9. The store already serves `list`, `get_projects`, `project_dir`, and `append_audit`, so the smallest extension is none at all.
+- Caps for part 9: none of its own. It inherits the part 1 file cap, the part 3 project file cap, and the part 8 report caps. `all_reports` keeps the part 8 state filter.
 
 ## Open questions
 
