@@ -313,6 +313,14 @@ def record_path(root) -> Path:
     return Path(root) / OUT_DIR / OUT_NAME
 
 
+LOCK_NAME = "goal-tree.lock"
+
+
+def lock_path(root) -> Path:
+    """Where the advisory lock of the tree file lives (see fsutil.file_lock)."""
+    return Path(root) / OUT_DIR / LOCK_NAME
+
+
 def read(root):
     """The validated record, or None when the file is not there. A link at
     the file's place, or a file that is not regular or not well formed, is
