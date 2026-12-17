@@ -207,5 +207,95 @@ class SigninLimitTests(unittest.TestCase):
         self.assertLessEqual(len(record), accountauth.SIGNIN_SOURCES_MAX)
 
 
+class DataRuleTests(unittest.TestCase):
+    """HARD RULE: a helper on a train_on_data or free credit route never gets a user's text."""
+
+    def planted_root(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory(prefix="umwayi-rule-")
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name) / "root"
+        root.mkdir()
+        folders = []
+        for n in range(4):
+            f = Path(tmp.name) / ("work%d" % n)
+            f.mkdir()
+            folders.append(f)
+        (root / "agents.yaml").write_text(
+            "agents:\n"
+            "  - name: u-claude\n    platform: claude-code\n    command: claude\n    workdir: %s\n"
+            "  - name: u-muse\n    platform: muse\n    command: muse\n    workdir: %s\n"
+            "  - name: u-free\n    platform: opencode\n    command: opencode\n    provider: opencode\n"
+            "    model: opencode/some-model\n    workdir: %s\n"
+            "  - name: u-local\n    platform: opencode\n    command: opencode\n    provider: ollama\n"
+            "    model: ollama/some-model\n    workdir: %s\n" % tuple(map(str, folders)), encoding="utf-8")
+        (root / "units.yaml").write_text(
+            "version: 1\npublic: true\nproviders:\n  muse:\n    cost_kind: free_credits\n    limit:\n      credits_uu: 10000\n"
+            "    acceptance:\n      accepted_free: true\n      date: 2026-11-24\n      amount_uu: 10000\n      source: owner\n",
+            encoding="utf-8")
+        return str(root)
+
+    def test_the_rule_reads_main_data_and_marks_the_free_routes(self):
+        from deploy import accountwire as wire
+        root = self.planted_root()
+        self.assertTrue(wire.reads_user_text(root, "u-claude"))
+        self.assertTrue(wire.reads_user_text(root, "u-local"))
+        self.assertFalse(wire.reads_user_text(root, "u-muse"))  # units.yaml: cost_kind free_credits
+        self.assertFalse(wire.reads_user_text(root, "u-free"))  # the signed out free tier of opencode
+        self.assertFalse(wire.reads_user_text(root, "u-nobody"))  # unknown: fails closed
+        self.assertFalse(wire.reads_user_text(root + "-missing", "u-claude"))  # no file: fails closed
+
+    def test_the_public_mark_does_not_lift_the_rule(self):
+        from deploy import accountwire as wire
+        root = self.planted_root()
+        self.assertIn("public: true", Path(root, "units.yaml").read_text())
+        self.assertFalse(wire.reads_user_text(root, "u-muse"))
+
+    def test_a_muse_first_choice_never_sees_the_text_and_the_next_helper_does(self):
+        from deploy import accountwire as wire
+        root = self.planted_root()
+        seen = []
+
+        def ask(agent, prompt):
+            seen.append((agent, "SECRET-CHAT-TEXT" in prompt))
+            nonce = prompt.split("%s " % wire.GOAL_TAG, 1)[1].split()[0].rstrip(".")
+            return "Fine."
+        reply = wire.make_panel_reply(ask, ["u-muse", "u-free", "u-claude"], lambda n: wire.reads_user_text(root, n))
+        out = reply({"project": "P", "goal": None, "outline": {}, "recent": [{"role": "user", "text": "SECRET-CHAT-TEXT"}],
+                     "blocked_agents": []})
+        self.assertEqual(out["text"], "Fine.")
+        self.assertEqual(seen, [("u-claude", True)])  # no call, however brief, went to the two free routes
+
+    def test_only_free_helpers_named_means_no_call_and_a_fixed_line(self):
+        from deploy import accountwire as wire
+        root = self.planted_root()
+        calls = []
+        reply = wire.make_panel_reply(lambda a, p: calls.append(a) or "x", ["u-muse", "u-free"],
+                                      lambda n: wire.reads_user_text(root, n))
+        out = reply({"project": "P", "goal": None, "outline": {}, "recent": [], "blocked_agents": []})
+        self.assertEqual(out, {"text": wire.NO_SAFE_HELPER_LINE, "goal": None})
+        self.assertEqual(calls, [])
+
+    def test_without_the_rule_passed_no_helper_runs(self):
+        from deploy import accountwire as wire
+        calls = []
+        reply = wire.make_panel_reply(lambda a, p: calls.append(a) or "x", ["u-claude"])
+        self.assertEqual(reply({"project": "P", "recent": []})["text"], wire.NO_SAFE_HELPER_LINE)
+        self.assertEqual(calls, [])
+
+    def test_the_env_path_applies_the_rule_with_the_real_root(self):
+        from deploy import accountwire as wire, shadow
+        root = self.planted_root()
+        with mock.patch.object(shadow, "_agent_run", return_value="Hello.") as run:
+            fn = wire.panel_reply_from_env({wire.PANEL_AGENT_ENV: "u-muse,u-claude", "UMWAYI_PANEL_ROOT": root})
+            out = fn({"project": "P", "goal": None, "outline": {}, "recent": [], "blocked_agents": []})
+        self.assertEqual(out["text"], "Hello.")
+        self.assertEqual(run.call_args[0][1], "u-claude")
+
+    def test_the_stub_stays_the_default(self):
+        from deploy import accountwire as wire
+        self.assertIs(wire.panel_reply_from_env({}), wire.panel_reply)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,7 +16,7 @@ def reply_with(raw_of, agents=("helper-a",), seen=None):
             seen.append(agent)
         nonce = prompt.split("%s " % wire.GOAL_TAG, 1)[1].split()[0].rstrip(".")
         return raw_of(prompt, nonce)
-    return wire.make_panel_reply(ask, agents)
+    return wire.make_panel_reply(ask, agents, lambda name: True)
 
 
 class ParseTests(unittest.TestCase):
@@ -70,7 +70,7 @@ class SendTests(Base):
 
         def boom(_agent, _prompt):
             raise RuntimeError("helper down")
-        returned = chat.send(store, user_a, project["id"], "Hi", NOW, wire.make_panel_reply(boom, ["a"]))
+        returned = chat.send(store, user_a, project["id"], "Hi", NOW, wire.make_panel_reply(boom, ["a"], lambda name: True))
         self.assertEqual(returned["role"], "system")
         self.assertEqual(projects.current_goal(store, user_a, project["id"], NOW)["text"], "Grow apples.")
 
@@ -90,7 +90,8 @@ class EnvTests(unittest.TestCase):
 
     def test_an_agent_name_wires_the_helper_path(self):
         from deploy import shadow
-        with mock.patch.object(shadow, "_agent_run", return_value="Hello.") as run:
+        with mock.patch.object(shadow, "_agent_run", return_value="Hello.") as run, \
+                mock.patch.object(wire, "reads_user_text", return_value=True):  # the data rule has its own tests (G-0306)
             fn = wire.panel_reply_from_env({wire.PANEL_AGENT_ENV: "u-guide, u-tester"})
             self.assertEqual(fn({"project": "P", "goal": None, "outline": {}, "recent": [], "blocked_agents": []})["text"], "Hello.")
             self.assertEqual(run.call_args[0][1], "u-guide")

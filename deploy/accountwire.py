@@ -21,7 +21,9 @@ import os
 import re
 import secrets
 import subprocess
+import time
 import urllib.request
+from pathlib import Path
 
 from umwayi import accountchat
 from umwayi import accounttools
@@ -33,7 +35,9 @@ __all__ = [
     "SECRET_ENV_PREFIX",
     "WHOAMI_TIMEOUT_S",
     "fetch_google_keys",
+    "NO_SAFE_HELPER_LINE",
     "make_panel_reply",
+    "reads_user_text",
     "pick_agent",
     "panel_reply_from_env",
     "panel_reply",
@@ -237,17 +241,46 @@ def pick_agent(agents, blocked):
     return None
 
 
-def make_panel_reply(ask, agents):
+NO_SAFE_HELPER_LINE = "The panel cannot answer here: no helper is allowed to see a user's text."
+
+
+def reads_user_text(root, name, today=None) -> bool:
+    """True when the helper may be sent a user's chat or project text. HARD RULE (G-0306 point 3): a helper over a
+    route on which the provider may train on or use what it is sent never receives it, because a user's text is not
+    public repo work. The facts come from main's own data, nothing is invented:
+      - an opencode agent on a route in `agents.FREE_OPENCODE_ROUTES` (the signed out free tier) is out;
+      - an agent whose platform is a provider in units.yaml with `cost_kind: free_credits` is out (Muse today);
+      - a helper the agents file does not list, or a file that does not load, is out (it fails closed).
+    The `public: true` mark of the root does not lift this: it says the repo holds nothing private, not the user's text."""
+    try:
+        from umwayi import agents, units
+        found = agents.find(agents.load(root), name)
+        if found.platform == "opencode" and agents.opencode_route_is_free(found.provider):
+            return False
+        loaded = units.load(Path(root), today or time.strftime("%Y-%m-%d", time.gmtime()))
+        provider = loaded.providers.get(found.platform)
+        if provider is not None and provider.cost_kind == "free_credits":
+            return False
+        return True
+    except Exception:  # an unreadable file, an unknown name: no helper sees the text
+        return False
+
+
+def make_panel_reply(ask, agents, may_read=None):
     """A panel_reply(context) function that sends one chat turn to ask(agent, prompt) -> text.
 
-    agents is the owner's ordered list of helpers. The project's block list (context["blocked_agents"]) removes
-    some of them; when none is left, no helper runs and the fixed line is the answer. ask is the helper path (the
-    same one the grow pass uses). A helper that fails or answers nothing raises, and accountchat.send then stores
-    its fixed "could not answer" line and changes nothing."""
+    agents is the owner's ordered list of helpers. Two things remove helpers from it: the project's block list
+    (context["blocked_agents"]) and the data rule (may_read(name) must be true; the default is not set, which keeps
+    every named helper out, so a caller has to pass the rule on purpose). When none is left, no helper runs and a
+    fixed line is the answer. A helper that fails or answers nothing raises, and accountchat.send then stores its
+    fixed "could not answer" line and changes nothing."""
     names = tuple(agents)
 
     def _reply(context) -> dict:
-        agent = pick_agent(names, context.get("blocked_agents"))
+        allowed = tuple(n for n in names if may_read is not None and may_read(n) is True)
+        if not allowed:
+            return {"text": NO_SAFE_HELPER_LINE, "goal": None}
+        agent = pick_agent(allowed, context.get("blocked_agents"))
         if agent is None:
             return {"text": ALL_BLOCKED_LINE, "goal": None}
         nonce = secrets.token_hex(8)
@@ -274,4 +307,5 @@ def panel_reply_from_env(environ=None):
         return panel_reply
     from deploy import shadow
     root = env.get("UMWAYI_PANEL_ROOT", ".")
-    return make_panel_reply(lambda agent, prompt: shadow._agent_run(root, agent, prompt), names)
+    return make_panel_reply(lambda agent, prompt: shadow._agent_run(root, agent, prompt), names,
+                            lambda name: reads_user_text(root, name))
