@@ -334,7 +334,6 @@ def write_schema_temp(schema: dict, root=None) -> str:
         try:
             folder = Path(root) / ".umwayi" / "tmp"
             folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-            os.chmod(str(folder), 0o700)
         except OSError:
             folder = None
     fd, path = tempfile.mkstemp(prefix="umwayi-schema-", suffix=".json", dir=str(folder) if folder else None)

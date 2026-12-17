@@ -433,13 +433,21 @@ def _check_save_asks(root, today, save_arg, out) -> Path | None:
     return dest
 
 
-def _print_behind(root, out) -> bool:
+def _say_unknown(root, out) -> None:
+    """Print the fixed unknown line when the root cannot say whether it is behind origin/main. The manual grow
+    prints it after the pass, so a usage refusal stays a one line answer."""
+    from umwayi import growtools as _gt
+    if _gt.behind_count(root) is None and not _gt.behind_known(root):
+        out(_gt.BEHIND_UNKNOWN_LINE)
+
+
+def _print_behind(root, out, say_unknown=True) -> bool:
     """Print the fixed behind line when the root is behind its local origin/main ref.
     True means behind was printed. Manual use only: the caller still runs."""
     from umwayi import growtools as _gt
     count = _gt.behind_count(root)
     if count is None:
-        if not _gt.behind_known(root):
+        if say_unknown and not _gt.behind_known(root):
             out(_gt.BEHIND_UNKNOWN_LINE)
         return False
     out(_gt.behind_line(count))
@@ -700,7 +708,7 @@ def _main_grow(args, out=print, today=None, run=None) -> int:
     if fresh:
         if _do_fresh(root, today, out) != 0:
             return 2
-    _print_behind(root, out)
+    _print_behind(root, out, say_unknown=False)
     if save_arg is None:
         try:
             found = grow(root, guide, judges, today, max_asks=max_asks, run=run, out=out,
@@ -711,6 +719,7 @@ def _main_grow(args, out=print, today=None, run=None) -> int:
         except ValueError as e:
             out(f"{e}")
             return 2
+        _say_unknown(root, out)
         if found.get("stopped") not in ("", "same"):
             return 2
         return 0
@@ -727,6 +736,7 @@ def _main_grow(args, out=print, today=None, run=None) -> int:
     except ValueError as e:
         out(f"{e}")
         return 2
+    _say_unknown(root, out)
     if found.get("stopped") not in ("", "same"):
         return 2
     return 0

@@ -137,17 +137,19 @@ def finalize_report(sink, out=print) -> None:
 
 def _write_private(path: Path, data: bytes) -> None:
     """Write a file with mode 600: saved asks can hold project code and, on a bad day, a pasted secret."""
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        path.unlink()  # a file we made before may be wider than 600: make it new, so the mode below is the mode
+    except FileNotFoundError:
+        pass
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # a umask only removes bits
     try:
         os.write(fd, data)
     finally:
         os.close(fd)
-    os.chmod(str(path), 0o600)
 
 
 def _make_private_folder(folder: Path) -> None:
-    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(str(folder), 0o700)
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)  # a new folder is 700; an existing one is left as it is
 
 
 class SaveAsks:
