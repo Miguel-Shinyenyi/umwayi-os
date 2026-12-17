@@ -512,6 +512,7 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None) -> d
     can be taken from the project's panel: three different names the project's rules allow, seated by the panel rules
     (`shadow.judges_for`). The current module is read first: a refused module never starts. Otherwise one line says
     why and nothing runs. The helper call cap refuses with the fixed word `calls` and a line that states the numbers.
+    An unreadable grow state file refuses with the word `unreadable`: the cap cannot be trusted, so no pass runs.
 
     Returns {"ran": whether a pass ran, "word": the fixed reason when none ran ("" when one ran),
     "line": the printed line, "found": the grow summary or None}."""
@@ -546,8 +547,16 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None) -> d
     if open_leaves:
         return _say("open_leaves", "Main goal: the goal tree still has open leaves.")
     try:
+        unreadable = goalgrow._state_unreadable(base)
+    except Exception:  # noqa: BLE001 closed: any doubt means the cap cannot be trusted
+        unreadable = True
+    if unreadable:
+        line = "Main goal: grow --auto refused: the grow state could not be read. Nothing was started."
+        out(line)
+        return {"ran": False, "word": "unreadable", "line": line, "found": None}
+    try:
         state = goalgrow._load_state(base)
-    except Exception:  # noqa: BLE001 closed: an unreadable grow state never blocks a pass
+    except Exception:  # noqa: BLE001 closed: the state was just checked readable; any remnant reads as fresh
         state = {"day": "", "asked_today": 0, "calls_today": 0}
     if state.get("day") == today and state.get("asked_today", 0) >= goalgrow.DEFAULT_MAX_PER_DAY:
         return _say("bound", "Main goal: the grow day bound is used.")

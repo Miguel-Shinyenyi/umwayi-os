@@ -441,6 +441,46 @@ def _load_state(base) -> dict:
     return state
 
 
+def _state_unreadable(base) -> bool:
+    """True when the grow state file exists but cannot be read as state.
+
+    Missing means fresh (False): the first pass of a project has no
+    file yet. Anything else that is not a readable state mapping is
+    True: a folder in place of the file, bytes that are not UTF-8 JSON,
+    a JSON value that is not an object, or a known key with the wrong
+    type. `grow --auto` refuses on True, since the cap cannot be
+    trusted; the manual pass keeps `_load_state`, which reads all of
+    this as fresh.
+    """
+    try:
+        raw = _state_path(base).read_bytes()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return True
+    if not isinstance(data, dict):
+        return True
+    if "asked_keys" in data and not isinstance(data["asked_keys"], list):
+        return True
+    if "day" in data and not isinstance(data["day"], str):
+        return True
+    for key in ("asked_today", "calls_today"):
+        if key in data:
+            value = data[key]
+            if not isinstance(value, int) or isinstance(value, bool) \
+                    or value < 0:
+                return True
+    if "proven" in data and not isinstance(data["proven"], dict):
+        return True
+    if "backlog" in data and not isinstance(data["backlog"], list):
+        return True
+    return False
+
+
 def _push_backlog(old, titles) -> list:
     """The kept over capacity titles: old then new, deduped, bounded.
 
@@ -665,7 +705,8 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
     never toward the day bound on readable asks, so a pass of failed
     asks leaves that bound open. Every helper call counts toward the
     hard daily cap on calls, readable or not, and the pass stops with
-    `calls` when the day reaches it. No proposal vanishes silently:
+    `calls` when the day reaches it. The count is saved before each
+    call, so a crash keeps what was spent. No proposal vanishes silently:
     what the tree cannot hold is reported as over capacity and kept
     in the grow state file.
 
@@ -683,8 +724,8 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
     excerpt_ok, excerpt_notes = _excerpt_state(base, today, guide, names)
 
     def _finish_line(line):
-        """The pass line with the excerpt notes after it."""
-        if excerpt_notes:
+        """The pass line with the excerpt notes after it, but only when at least one ask was made."""
+        if excerpt_notes and calls["n"] > 0:
             if line:
                 return line + "\n" + "\n".join(excerpt_notes)
             return "\n".join(excerpt_notes)
@@ -728,6 +769,8 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                    "proven": {}, "split": {}, "vet": {}, "vote": {},
                    "integrity": {}, "vetted": [], "order": [],
                    "open_questions": [], "over_capacity": [], "line": ""}
+    calls = {"n": 0, "day": 0, "empty_role": "", "empty_run": 0,
+             "last_judge": ""}
 
     def _fail(word, line):
         found["stopped"] = word
@@ -781,9 +824,6 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                                      "The day is at its bound on asks.")
         return found
 
-    calls = {"n": 0, "day": 0, "empty_role": "", "empty_run": 0,
-             "last_judge": ""}
-
     def _day_ask():
         """One ask toward the day: only a readable reply counts."""
         calls["day"] += 1
@@ -794,6 +834,13 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
         if calls_today + calls["n"] >= MAX_CALLS_PER_DAY:
             raise _Stop("calls")
         calls["n"] += 1
+        state["day"] = today
+        state["asked_today"] = asked_today + calls["day"]
+        state["calls_today"] = calls_today + calls["n"]
+        try:
+            _save_state(base, state)
+        except Exception:  # noqa: BLE001 the pass still ends with a save; this one only hardens a crash
+            pass
         try:
             reply = ask(role, prompt)
         except _Stop:

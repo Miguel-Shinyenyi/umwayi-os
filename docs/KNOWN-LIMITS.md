@@ -3848,6 +3848,8 @@ Only the first capture is kept. If the first match is a false one (a failure tha
 
 A Muse or Claude Code agent may name its model in agents.yaml (2026-12-16): a Muse model is one token of 1 to 80 letters, digits, dot, dash or underscore, never starting with a dash and with no slash, and a Claude Code model is the same shape `agent run --model` already accepts. A Muse run passes it as `--model` before the prompt; an explicit `--model` of `agent run` stays refused for Muse, while for Claude Code the explicit option wins over the file. A Muse run that fails with the words `does not exist or you lack access` is reported with one fixed line starting `refused: model_gone`, naming the file model, else the name Muse gave, else its default. What stays open: the read scans the run standard output only, keeps the first 1 MiB and only fires on a nonzero exit; the exit stays 2 with the word `model_gone`, and the lane stop on that word waits for the owner control files; `goal approve` still records the fixed word `muse` for a Muse builder. Kiro, OpenCode and the goal supervisor need no change: the supervisor already gives a Muse run no `--model`.
 
+A grandchild that keeps the pipe open makes the scan run on partial output: model_gone can be missed when a grandchild holds the pipe. Every stdout byte reaches the terminal in order, but the order between stdout and stderr is not kept, because stderr stays inherited.
+
 ## Projects that run by themselves
 
 ### 428. Stale goals are ordered by their id as text
@@ -4082,6 +4084,17 @@ The backtick split (2026-12-16) runs before the vet in the gaps and proven parse
 - Only a leading span splits. A line with no leading backtick is unchanged. An unmatched backtick, an empty span, a span with a newline, or more than 300 characters stays as is and is refused.
 - The gaps answer joins checks with a semicolon, so a backticked command holding a semicolon still splits at that mark. The grep example passes through proven and the vet only.
 - A check longer than 300 characters cannot land in the tree, so a 400 character span is refused by the length cap in gaps and by empty checks in proven, not by the vet alone.
+
+The owner said yes to the stricter rule on 2026-12-16: 'yes build the stricter vet rule as a separate Muse task'.
+
+### 495. What the unreadable grow state refusal and the smaller G-0300 fixes do not cover
+
+G-0300 (2026-12-17), the guide points on pull request 476. `grow --auto` fails the cap closed: an unreadable or corrupt grow state file refuses with one fixed line and the word `unreadable`, and no helper starts. The manual `grow` command keeps today conduct: it reads the same file as fresh state and runs. The day of the cap is UTC (`datetime.timezone.utc` in `grow_due`). The call counter is saved before each helper call with an atomic write, so a crash keeps what was spent.
+
+- The unreadable check runs after the module, tree and open leaf checks, so a missing tree still reports `no_tree` rather than `unreadable`.
+- The pre call save is best effort: when the state folder cannot be written the pass still runs, and only a crash in that state loses the count.
+- The Muse model fallback of the allow list is now muse only: a `--model` value that fails the common shape is tried against the longer Muse shape only when the agent platform is muse, and callers that pass no platform get no fallback.
+- The excerpt notes print only when at least one ask was made, so a pass that stops before the first ask prints its line alone.
 
 ## Helper tools and the repository
 

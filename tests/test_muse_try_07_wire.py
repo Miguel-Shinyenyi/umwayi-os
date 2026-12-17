@@ -317,6 +317,65 @@ class GrowDueTests(GrowRoot, unittest.TestCase):
         self.assertIn("g-guide", self.ran)
 
 
+class GrowDueUnreadableTests(GrowRoot, unittest.TestCase):
+    """G-0300: an unreadable grow state file fails the auto cap closed; the manual pass keeps fresh state."""
+
+    def due(self, **kw):
+        from deploy import maingoal
+        kw.setdefault("out", self.out.append)
+        kw.setdefault("when", TODAY)
+        return maingoal.grow_due(self.root, **kw)
+
+    def test_each_unreadable_state_refuses_auto_and_starts_no_helper(self):
+        from deploy import maingoal
+        for case in ("invalid json", "a directory", "wrong types"):
+            with self.subTest(case=case):
+                tmp = tempfile.TemporaryDirectory()
+                self.addCleanup(tmp.cleanup)
+                root = Path(tmp.name) / "planted"
+                make_planted_project(root)
+                (root / "main-goal.md").write_text(MAIN_GOAL, encoding="utf-8")
+                goaltree.write(root, goaltree.new_tree(MODULE, "Shop work", "The aims.", ["src/"], TODAY))
+                state_dir = root / ".umwayi"
+                state_dir.mkdir(exist_ok=True)
+                if case == "invalid json":
+                    (state_dir / "goal-grow.json").write_text("{not json", encoding="utf-8")
+                elif case == "a directory":
+                    (state_dir / "goal-grow.json").mkdir()
+                else:
+                    (state_dir / "goal-grow.json").write_text(
+                        json.dumps({"day": TODAY, "asked_today": "six", "calls_today": 0}), encoding="utf-8")
+                out, ran = [], []
+
+                def run(root, agent, prompt):
+                    ran.append(agent)
+                    raise AssertionError("no helper starts on an unreadable state")
+
+                result = maingoal.grow_due(root, when=TODAY, run=run, out=out.append)
+                self.assertEqual((result["ran"], result["word"]), (False, "unreadable"))
+                self.assertEqual(out, ["Main goal: grow --auto refused: the grow state could not be read. "
+                                       "Nothing was started."])
+                self.assertEqual(ran, [])
+
+    def test_manual_grow_runs_with_an_unreadable_state(self):
+        from deploy import maingoal
+        (self.root / "agents.yaml").write_text(AGENTS.format(work=str(self.work)), encoding="utf-8")
+        state_dir = self.root / ".umwayi"
+        state_dir.mkdir(exist_ok=True)
+        (state_dir / "goal-grow.json").write_text("{not json", encoding="utf-8")
+        here = os.getcwd()
+        os.chdir(self.root)
+        try:
+            code = maingoal.main(["grow", "--guide", "g-guide", "--judges", "j-one,j-two"],
+                                 out=self.out.append, today=TODAY, run=self.fake_run("g-guide"))
+        finally:
+            os.chdir(here)
+        self.assertEqual(code, 0, self.out)
+        self.assertEqual(self.ran, ["g-guide"])
+        self.assertTrue(any("are met with proof" in line for line in self.out), self.out)
+        self.assertFalse(any("could not be read" in line for line in self.out), self.out)
+
+
 class GrowAutoCommandTests(GrowRoot, unittest.TestCase):
     """The `grow --auto` command: the flag decides through `grow_due` with the project's own discovery."""
 
