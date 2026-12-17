@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="client-id" content="CLIENT_ID_HERE">
+<title>Tools - umwayi-os accounts</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-page="tools">
+<header class="bar">
+<p class="mark">umwayi-os</p>
+<nav aria-label="Account"><a href="projects.html">Projects</a><a href="tools.html">Tools</a><a href="report.html">Report</a></nav>
+</header>
+<main>
+<h1>Linked tools</h1>
+<p id="tools-error" class="error" role="alert"></p>
+<section aria-label="Your tools">
+<h2>Your tools</h2>
+<div id="tools-list"></div>
+</section>
+<section aria-label="Link a tool">
+<h2>Link a tool</h2>
+<form id="link-tool">
+<label for="tool-name">Tool</label>
+<select id="tool-name" name="tool">
+<option value="google">google</option>
+<option value="github">github</option>
+<option value="vercel">vercel</option>
+<option value="neon">neon</option>
+<option value="other">other</option>
+</select>
+<label for="tool-label">Label</label>
+<input id="tool-label" name="label" type="text" required>
+<label for="tool-secret">Secret name on the host</label>
+<input id="tool-secret" name="secret_ref" type="text" required>
+<label for="tool-other">Other tool name, only for other</label>
+<input id="tool-other" name="name" type="text">
+<button type="submit">Link</button>
+</form>
+</section>
+<section aria-label="Verify a tool">
+<h2>Verify a tool</h2>
+<form id="verify-tool">
+<label for="verify-name">Tool</label>
+<select id="verify-name" name="tool">
+<option value="google">google</option>
+<option value="github">github</option>
+<option value="vercel">vercel</option>
+<option value="neon">neon</option>
+<option value="other">other</option>
+</select>
+<label for="verify-label">Label</label>
+<input id="verify-label" name="label" type="text" required>
+<button type="submit">Verify</button>
+</form>
+</section>
+<section aria-label="Unlink a tool">
+<h2>Unlink a tool</h2>
+<form id="unlink-tool">
+<label for="unlink-name">Tool</label>
+<select id="unlink-name" name="tool">
+<option value="google">google</option>
+<option value="github">github</option>
+<option value="vercel">vercel</option>
+<option value="neon">neon</option>
+<option value="other">other</option>
+</select>
+<label for="unlink-label">Label</label>
+<input id="unlink-label" name="label" type="text" required>
+<button type="submit">Unlink</button>
+</form>
+</section>
+</main>
+<script src="/static/app.js" defer></script>
+</body>
+</html>

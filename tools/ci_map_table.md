@@ -157,6 +157,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_run_lock_scope.py` | `umwayi.json` |
 | `tests/goal/test_run_refill.py` | `umwayi.json` |
 | `tests/goal/test_scope_overlay.py` | `umwayi.json` |
+| `tests/goal/test_signal_fix.py` | `umwayi.json` |
 | `tests/goal/test_stacked_tasks.py` | `umwayi.json` |
 | `tests/goal/test_stale_resume.py` | `umwayi.json` |
 | `tests/goal/test_status.py` | `umwayi.json` |
@@ -204,6 +205,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_fewer_asks.py` | `umwayi.json` |
 | `tests/test_frontier_practices.py` | `.kiro`, `docs`, `guidance.yaml` |
 | `tests/test_g0305_fixes.py` | `tools` |
+| `tests/test_g0306_fixes.py` | `docs` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |
@@ -248,6 +250,9 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_muse_try_07_g301.py` | `umwayi.json` |
 | `tests/test_muse_try_07_g302.py` | `docs-parts`, `umwayi.json` |
 | `tests/test_muse_try_07_wire.py` | `umwayi.json` |
+| `tests/test_muse_try_08_pages.py` | `docs` |
+| `tests/test_muse_try_08_panel.py` | `docs` |
+| `tests/test_muse_try_08_routes.py` | `docs` |
 | `tests/test_no_root_reports.py` | `*` |
 | `tests/test_open_mode_full_cap.py` | `umwayi.json` |
 | `tests/test_owner_stop.py` | `adapters`, `rules.yaml` |

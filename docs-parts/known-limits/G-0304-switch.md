@@ -1,6 +1,6 @@
 section: Agent routes
 title: What the helper seats and the swap do not cover
-number: 512
+number: 526
 
 - `umwayi/routeswitch.py` is pure data and file code. Nothing calls it yet: the goal supervisor and the driver do not seat helpers through it, so no run is swapped today. Wiring it in is a later pull request and an owner stop.
 - Three helpers sit at once: Claude Code in seat 0 and two rotating seats. Claude Code is never swapped out, even when its own limit is reached; then the run simply fails as it does today.

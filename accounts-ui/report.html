@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="client-id" content="CLIENT_ID_HERE">
+<title>Report - umwayi-os accounts</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-page="report">
+<header class="bar">
+<p class="mark">umwayi-os</p>
+<nav aria-label="Account"><a href="projects.html">Projects</a><a href="tools.html">Tools</a><a href="report.html">Report</a></nav>
+</header>
+<main>
+<h1>Report an issue</h1>
+<p id="report-error" class="error" role="alert"></p>
+<form id="new-report">
+<label for="report-kind">Kind</label>
+<select id="report-kind" name="kind">
+<option value="error">error</option>
+<option value="gap">gap</option>
+<option value="idea">idea</option>
+</select>
+<label for="report-text">What happened</label>
+<textarea id="report-text" name="text" required></textarea>
+<label for="report-project">Project, optional</label>
+<input id="report-project" name="project" type="text">
+<button type="submit">Report</button>
+</form>
+<p id="report-done" class="muted"></p>
+<section aria-label="Your reports">
+<h2>Your reports</h2>
+<div id="report-list"></div>
+</section>
+</main>
+<script src="/static/app.js" defer></script>
+</body>
+</html>
