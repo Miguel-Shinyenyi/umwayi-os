@@ -99,7 +99,7 @@ import sys
 import threading
 import time
 
-from umwayi import budget, fsutil, goal as gl, goalci, goalcombine, goalconflict, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, treedraw, treesync
+from umwayi import budget, fsutil, goal as gl, goalci, goalcombine, goalconflict, goaldraw, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, treedraw, treesync
 from umwayi import goalbranch, goalsync, guidance, kill, rules, taskqueue, trouble, units
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
@@ -2198,9 +2198,10 @@ def _tree_sync(ctx, st):
 
 
 def _tree_draw(ctx, st, tree):
-    """Auto-6, step B: when fewer open plannable rows of the current module than the plan lane keeps ready, queue the
-    missing number (at most three) of vetted leaves the tree holds and the queue lacks. Nothing runs and nothing is
-    said when nothing is missing or no vetted leaf waits. Never an error that stops the pass."""
+    """Auto-6, step B: when fewer open treed rows of the current module than the plan lane keeps ready, queue the
+    missing number (at most three) of vetted leaves the tree holds and the queue lacks. Only open rows that carry
+    a tree node tail count, so older untreed rows of the module no longer block drawing vetted leaves. Nothing runs
+    and nothing is said when nothing is missing or no vetted leaf waits. Never an error that stops the pass."""
     try:
         module = treedraw.current_module(ctx.root, tree)
     except Exception:  # noqa: BLE001 a module that cannot be read draws nothing
@@ -2211,11 +2212,15 @@ def _tree_draw(ctx, st, tree):
     except Exception:  # noqa: BLE001 a queue that cannot be read draws nothing
         st.note(ctx, "Loop: tree draw waits: the queue could not be read.")
         return
+    def _carries_tail(r):
+        return (goaldraw.node_of(getattr(r, "title", None)) is not None
+                or goaldraw.node_of(getattr(r, "recommendation", None)) is not None)
     if module:
         have = sum(1 for r in open_rows
-                   if not taskqueue.asks_the_owner(r.title) and gl._row_of_module(r, module))
+                   if not taskqueue.asks_the_owner(r.title) and gl._row_of_module(r, module) and _carries_tail(r))
     else:
-        have = sum(1 for r in open_rows if not taskqueue.asks_the_owner(r.title))
+        have = sum(1 for r in open_rows
+                   if not taskqueue.asks_the_owner(r.title) and _carries_tail(r))
     missing = _max_ready_plans() - have
     if missing <= 0:
         return

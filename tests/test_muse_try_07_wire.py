@@ -198,20 +198,20 @@ class DrawTests(TreeCase):
         (self.root / "main-goal.md").write_text(MAIN_GOAL, encoding="utf-8")
         taskqueue.add_once(self.root, "task", "Shop: mend the till", "Count the goods at the till.", self.when)
 
-    def test_one_plannable_row_draws_up_to_the_ready_count(self):
+    def test_one_untreed_row_does_not_block_the_draw(self):
         self.plan_pass()
-        self.assertIn("Loop: tree draw: 2 row(s) queued.", self.text())
+        self.assertIn("Loop: tree draw: 3 row(s) queued.", self.text())
         titles = [r.title for r in taskqueue.open_tasks(self.root)]
-        self.assertEqual(len(titles), 3)
+        self.assertEqual(len(titles), 4)
         tails = set()
         for r in taskqueue.open_tasks(self.root):
             node = goaldraw.node_of(r.recommendation) or goaldraw.node_of(r.title)
             if node is not None:
                 tails.add(node)
-        self.assertEqual(tails, {"1.1", "1.2"})
+        self.assertEqual(tails, {"1.1", "1.2", "1.3"})
         self.assertEqual(goaltree.node(self.tree(), "1.1")["state"], "queued")
         self.assertEqual(goaltree.node(self.tree(), "1.2")["state"], "queued")
-        self.assertEqual(goaltree.node(self.tree(), "1.3")["state"], "vetted")
+        self.assertEqual(goaltree.node(self.tree(), "1.3")["state"], "queued")
 
     def test_no_vetted_leaf_draws_nothing(self):
         for leaf in ("1.1", "1.2", "1.3"):
@@ -219,6 +219,64 @@ class DrawTests(TreeCase):
             goaltree.write(self.root, tree)
         self.plan_pass()
         self.assertNotIn("Loop: tree draw:", self.text())
+
+
+class TreeDrawTailCountTests(TreeCase):
+    LEAVES = 1
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "main-goal.md").write_text(MAIN_GOAL, encoding="utf-8")
+
+    def tails(self):
+        found = set()
+        for r in taskqueue.open_tasks(self.root):
+            node = goaldraw.node_of(r.recommendation) or goaldraw.node_of(r.title)
+            if node is not None:
+                found.add(node)
+        return found
+
+    def test_three_untreed_module_rows_do_not_block_a_vetted_leaf(self):
+        for title in ("Shop: mend the till", "Shop: polish the shelves", "Shop: count the coins"):
+            taskqueue.add_once(self.root, "task", title, "Count the goods at the till.", self.when)
+        self.plan_pass()
+        self.assertIn("Loop: tree draw: 1 row(s) queued.", self.text())
+        self.assertEqual(self.tails(), {"1.1"})
+        self.assertEqual(goaltree.node(self.tree(), "1.1")["state"], "queued")
+
+    def test_three_treed_module_rows_block_a_further_leaf(self):
+        for tail in ("2.1", "2.2", "2.3"):
+            taskqueue.add_once(self.root, "task", "Shop: old work %s" % tail,
+                                "Old shop work. [node %s]" % tail, self.when)
+        self.plan_pass()
+        self.assertNotIn("Loop: tree draw:", self.text())
+        self.assertEqual(self.tails(), {"2.1", "2.2", "2.3"})
+        self.assertEqual(goaltree.node(self.tree(), "1.1")["state"], "vetted")
+
+    def test_ask_owner_and_off_module_rows_are_still_not_counted(self):
+        taskqueue.add_once(self.root, "task", "Goal G-0007 task T-01 ended with a known limit",
+                            "Shop work to decide. [node 2.1]", self.when)
+        taskqueue.add_once(self.root, "task", "Cart: fix the wheel",
+                            "Cart work for another module. [node 2.2]", self.when)
+        taskqueue.add_once(self.root, "task", "Goal G-0007 task T-02 failed and waits for another try",
+                            "Shop work to fix. [node 2.3]", self.when)
+        self.plan_pass()
+        self.assertIn("Loop: tree draw: 1 row(s) queued.", self.text())
+        self.assertIn("1.1", self.tails())
+        self.assertEqual(goaltree.node(self.tree(), "1.1")["state"], "queued")
+
+    def test_the_draw_queues_at_most_three_rows_in_one_pass(self):
+        tree = goaltree.new_tree(MODULE, "Shop work", "The aims of the shop module.", ["src/"], TODAY)
+        for n in range(5):
+            tree = goaltree.add_child(tree, "1", "Front work %d" % (n + 1), "An aim of the shop.", ["src/"])
+        for n in range(5):
+            tree = goaltree.set_state(tree, "1.%d" % (n + 1), "vetted")
+        goaltree.write(self.root, tree)
+        self.plan_pass()
+        self.assertIn("Loop: tree draw: 3 row(s) queued.", self.text())
+        self.assertEqual(self.tails(), {"1.1", "1.2", "1.3"})
+        self.assertEqual(goaltree.node(self.tree(), "1.4")["state"], "vetted")
+        self.assertEqual(goaltree.node(self.tree(), "1.5")["state"], "vetted")
 
 
 class GrowRoot:
