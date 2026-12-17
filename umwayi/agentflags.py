@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import atexit
 import tempfile
 from pathlib import Path
 
@@ -320,7 +321,15 @@ def write_schema_temp(schema: dict) -> str:
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(schema, f, separators=(",", ":"), sort_keys=True)
         f.write("\n")
+    atexit.register(_remove_quietly, path)  # the caller keeps no handle: the file goes when the process ends
     return path
+
+
+def _remove_quietly(path: str) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
 
 
 def claude_schema_argv(agent, schema) -> list:

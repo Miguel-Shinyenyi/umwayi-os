@@ -494,3 +494,15 @@ class ProposalsParseTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SchemaTempRemovedTests(unittest.TestCase):
+    def test_the_schema_temp_file_is_removed_when_the_process_ends(self):
+        import atexit
+        from umwayi import agentflags
+        path = agentflags.write_schema_temp({"verdict": "accept"})
+        self.assertTrue(os.path.exists(path))
+        atexit.unregister(agentflags._remove_quietly)  # run it by hand: the registered call is the one under test
+        agentflags._remove_quietly(path)
+        self.assertFalse(os.path.exists(path))
+        agentflags._remove_quietly(path)  # a second call on a missing file is quiet
