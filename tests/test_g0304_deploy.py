@@ -53,15 +53,16 @@ class SecretTests(unittest.TestCase):
 
     def test_the_helper_versions_are_exact_and_none_is_latest(self):
         self.assertRegex(constant("HELPER_VERSION"), r"^\d+\.\d+\.\d+$")
-        for package, version in constant("EXTRA_HELPERS"):
-            self.assertRegex(version, r"^\d+\.\d+\.\d+$", package)
+        for package, version in constant("EXTRA_HELPERS") + constant("EXTRA_PIP"):
+            self.assertRegex(version, r"^\d+\.\d+\.\d+(-[0-9a-z]+)?$", package)
         self.assertNotIn("@latest", MODAL)
         self.assertIn("{_package}@{_version}", MODAL)
 
-    def test_the_extra_helpers_are_codex_and_gemini_and_the_doc_names_what_is_left_out(self):
+    def test_the_extra_helpers_are_the_confirmed_ones_and_the_doc_names_what_is_left_out(self):
         packages = [p for p, _v in constant("EXTRA_HELPERS")]
-        self.assertEqual(packages, ["@openai/codex", "@google/gemini-cli"])
+        self.assertEqual(packages, ["@openai/codex", "@github/copilot", "@moonshot-ai/kimi-code", "@sourcegraph/amp"])
         self.assertIn("Muse Code", DOC)
+        self.assertIn("Hermes Agent", DOC)
         self.assertIn("checksum", DOC)
 
 
@@ -115,11 +116,11 @@ class SignInCheckTests(unittest.TestCase):
 
     def test_a_cli_with_no_status_command_is_unchecked_never_signed_in(self):
         fake_cli(self.dir, "opencode", 0)
-        fake_cli(self.dir, "gemini", 0)
+        fake_cli(self.dir, "kimi", 0)
         r = self.report({"OPENCODE_API_KEY": "x", "GEMINI_API_KEY": "x"})
         text = "\n".join(r["lines"])
         self.assertIn("helper opencode: installed, sign_in_unchecked", text)
-        self.assertIn("helper gemini: installed, sign_in_unchecked", text)
+        self.assertIn("helper kimi: installed, sign_in_unchecked", text)
         self.assertEqual(r["signed"], 0)
         self.assertEqual(container.helper_problem({}, self.which, self.p, self.run_as_self), container.NO_SIGN_IN)
         self.assertFalse((self.dir / "calls.txt").exists())  # nothing was run for them
@@ -228,7 +229,7 @@ class DocTests(unittest.TestCase):
             self.assertIn(name, DOC, name)
 
     def test_the_doc_lists_each_helper_and_the_owner_decisions_and_holds_no_real_value(self):
-        for name in ("Claude Code", "Codex", "Muse Code", "OpenCode", "Gemini CLI", "Kiro CLI", "Owner decisions", "Rollback"):
+        for name in ("Claude Code", "Codex", "Muse Code", "OpenCode", "Kimi Code", "Antigravity", "Owner decisions", "Rollback"):
             self.assertIn(name, DOC, name)
         self.assertNotIn("umwayi-helper` sets", DOC)
         self.assertIsNone(re.search(r"(ghp_|github_pat_|sk-ant-|sk-[A-Za-z0-9]{20}|ak-[A-Za-z0-9]{16})", DOC + WORKFLOW))

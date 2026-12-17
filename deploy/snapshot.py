@@ -26,16 +26,20 @@ KEEP = 3
 # sign-ins live on their own private Volume (`deploy/logins.py`). Every folder of a CLI is left out whole, because the
 # names of the files inside differ by version; the cost is that a CLI's own history in these folders is not kept
 # between slices. Where each folder comes from: Muse Code from its own launcher script (`~/.config/muse/auth.json`), Codex
-# from its docs (`~/.codex/auth.json`), Gemini CLI and OpenCode (v2 keeps a database in its data folder) and Kiro CLI
-# (`~/.local/share/kiro-cli/data.sqlite3`) from public docs and third party pages, Claude Code from its docs. None of
+# from its docs (`~/.codex/auth.json`), OpenCode (v2 keeps a database in its data folder) from public docs and third party pages, Claude Code from its docs, and
+# Copilot, Kimi, Amp, Droid and Vibe from the folder names that exist on the owner's Mac (names only, no file opened). None of
 # these was read from a CLI on a container; the paths are unverified there.
 LOGIN_PATHS = {
     "claude": (".claude", ".claude.json"),
     "codex": (".codex",),
     "muse": (".config/muse",),
     "opencode": (".config/opencode", ".local/share/opencode"),
-    "gemini": (".gemini",),
-    "kiro": (".local/share/kiro-cli",),
+    "copilot": (".copilot", ".config/github-copilot"),
+    "kimi": (".kimi-code",),
+    "amp": (".config/amp", ".local/share/amp"),
+    "droid": (".factory",),
+    "vibe": (".vibe",),
+    "agy": (),  # the folder was not found on the owner's Mac by name; the first sign in must show where it lands
 }
 LOGIN_EXCLUDES = tuple(path for paths in LOGIN_PATHS.values() for path in paths)
 LEASE = "LEASE"

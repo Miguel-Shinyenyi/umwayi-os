@@ -50,27 +50,28 @@ SECRET_NAMES = ("umwayi-github", "umwayi-ntfy", "umwayi-blocklist", "umwayi-cli-
 # `helper_missing` and starts nothing. The owner sets the version (three numbers, no range, never `latest`).
 HELPER_PACKAGE = "@anthropic-ai/claude-code"
 HELPER_VERSION = "2.1.346"  # G-0263: what `claude --version` said on the owner's Mac on 2026-12-12, where the gate was tested
-# G-0304 PR 4: more helper CLIs, each at one exact version that also exists on the npm registry (checked 2026-12-17).
-# Node, Kiro CLI and OpenCode are the exact release files of `deploy/imagecmds.py` (Gemini CLI needs Node 20 or later and
-# apt has 18), each checked by sha256 before anything runs. Every line that installs a program is one of these two kinds,
-# an exact npm version or a checked download (`tests/test_g0304_logins.py` reads them). Left out, named in
-# docs/modal-deploy.md: Muse Code, whose own launcher downloads it after a sign in and follows a moving channel, so it
-# cannot be pinned with a checksum.
-EXTRA_HELPERS = (("@openai/codex", "0.178.0"), ("@google/gemini-cli", "0.74.0"))
+# G-0304 PR 4: more helper CLIs, each at one exact version (checked 2026-12-17). `EXTRA_NPM` are exact npm versions,
+# `EXTRA_PIP` an exact PyPI version, and Node, OpenCode, Droid and Antigravity are the checksum verified release files of
+# `deploy/imagecmds.py`. Muse Code is the one named unpinned installer (the owner's decision of 2026-12-17, also in
+# `imagecmds.py`). Every line that installs a program is one of those kinds (`tests/test_g0304_logins.py` reads them).
+# Left out, named in docs-parts/known-limits/G-0304-deploy.md: Hermes Agent. Not used at all: Kiro CLI and Gemini CLI.
+EXTRA_HELPERS = (("@openai/codex", "0.178.0"), ("@github/copilot", "1.0.128"), ("@moonshot-ai/kimi-code", "2.10.1"),
+                 ("@sourcegraph/amp", "0.0.1797508834-gd564a8"))
+EXTRA_PIP = (("mistral-vibe", "3.2.4"),)
 REPO = pathlib.Path(__file__).resolve().parent.parent
 PROJECTS = pj.load()
 
 _base = modal.Image.debian_slim(python_version="3.12").apt_install("git", "gh", "util-linux", "passwd", "curl",
-                                                                   "ca-certificates", "xz-utils", "unzip")
+                                                                   "ca-certificates", "xz-utils")
 for _command in imagecmds.NODE_COMMANDS:
     _base = _base.run_commands(_command)
 if HELPER_VERSION:
     _base = _base.run_commands(f"npm install --global {HELPER_PACKAGE}@{HELPER_VERSION}")
 for _package, _version in EXTRA_HELPERS:
     _base = _base.run_commands(f"npm install --global {_package}@{_version}")
-for _command in imagecmds.KIRO_COMMANDS:
-    _base = _base.run_commands(_command)
-for _command in imagecmds.OPENCODE_COMMANDS:
+for _package, _version in EXTRA_PIP:
+    _base = _base.run_commands(f"pip install {_package}=={_version}")
+for _command in (imagecmds.OPENCODE_COMMANDS + imagecmds.DROID_COMMANDS + imagecmds.AGY_COMMANDS + imagecmds.MUSE_COMMANDS):
     _base = _base.run_commands(_command)
 image = _base.add_local_dir(REPO, remote_path=TOOL,
                             ignore=[".git", "**/.git", "**/node_modules", "**/__pycache__", ".umwayi", "memory/private"])

@@ -49,7 +49,7 @@ class Base(unittest.TestCase):
 
 class SnapshotTests(Base):
     def test_the_list_names_each_cli_and_holds_names_only(self):
-        self.assertEqual(sorted(snapshot.LOGIN_PATHS), ["claude", "codex", "gemini", "kiro", "muse", "opencode"])
+        self.assertEqual(sorted(snapshot.LOGIN_PATHS), ["agy", "amp", "claude", "codex", "copilot", "droid", "kimi", "muse", "opencode", "vibe"])
         for path in snapshot.LOGIN_EXCLUDES:
             self.assertTrue(logins.safe_rel(path), path)
 
@@ -110,7 +110,7 @@ class InstallTests(Base):
         owned = []
         report = logins.install(self.mount, self.home, (4242, 4343), lambda path, uid, gid: owned.append((path, uid, gid)))
         self.assertEqual(sorted(report["present"]), ["claude", "codex"])
-        self.assertEqual(sorted(report["absent"]), ["gemini", "kiro", "muse", "opencode"])
+        self.assertEqual(sorted(report["absent"]), ["agy", "amp", "copilot", "droid", "kimi", "muse", "opencode", "vibe"])
         self.assertEqual(report["refused"], [])
         self.assertFalse((self.home / "not-a-login").exists())
         self.assertFalse((self.home / "root").exists())
@@ -132,30 +132,30 @@ class InstallTests(Base):
         outside = put(self.base, "outside/secret", PLANT)
         put(self.mount, ".codex/auth.json")
         os.symlink(outside, self.mount / ".codex" / "link")
-        os.symlink(outside.parent, self.mount / ".gemini")
+        os.symlink(outside.parent, self.mount / ".kimi-code")
         report = logins.install(self.mount, self.home, None, lambda *a: None)
-        self.assertEqual(sorted(report["refused"]), ["codex", "gemini"])
+        self.assertEqual(sorted(report["refused"]), ["codex", "kimi"])
         self.assertFalse((self.home / ".codex").exists(), "a refused folder is copied whole or not at all")
-        self.assertFalse((self.home / ".gemini").exists())
-        self.assertFalse(logins.present(self.mount)["gemini"], "a symlink does not count as present")
+        self.assertFalse((self.home / ".kimi-code").exists())
+        self.assertFalse(logins.present(self.mount)["kimi"], "a symlink does not count as present")
 
     def test_an_oversize_file_and_too_many_files_are_refused(self):
         put(self.mount, ".codex/big", b"x" * (logins.MAX_FILE + 1))
         for i in range(logins.MAX_FILES + 1):
-            put(self.mount, f".gemini/f{i}", b"x")
+            put(self.mount, f".kimi-code/f{i}", b"x")
         put(self.mount, ".config/muse/ok", b"fine")
         report = logins.install(self.mount, self.home, None, lambda *a: None)
-        self.assertEqual(sorted(report["refused"]), ["codex", "gemini"])
+        self.assertEqual(sorted(report["refused"]), ["codex", "kimi"])
         self.assertEqual(report["present"], ["muse"])
         self.assertFalse((self.home / ".codex").exists())
-        self.assertFalse((self.home / ".gemini").exists())
+        self.assertFalse((self.home / ".kimi-code").exists())
 
     def test_exactly_the_caps_are_allowed(self):
         put(self.mount, ".codex/edge", b"x" * logins.MAX_FILE)
         for i in range(logins.MAX_FILES):
-            put(self.mount, f".gemini/f{i}", b"x")
+            put(self.mount, f".kimi-code/f{i}", b"x")
         report = logins.install(self.mount, self.home, None, lambda *a: None)
-        self.assertEqual(sorted(report["present"]), ["codex", "gemini"])
+        self.assertEqual(sorted(report["present"]), ["codex", "kimi"])
 
     def test_install_clears_a_login_copy_that_was_already_in_the_home(self):
         put(self.home, ".codex/old", PLANT)
@@ -207,7 +207,7 @@ class InstallTests(Base):
         put(self.home, ".codex/a")
         put(self.home, ".claude.json")
         put(self.home, "root/work.txt", b"w")
-        os.symlink(outside.parent, self.home / ".gemini")
+        os.symlink(outside.parent, self.home / ".kimi-code")
         self.assertEqual(logins.remove(self.home), 3)
         self.assertEqual(sorted(p.name for p in self.home.iterdir()), ["root"])
         self.assertEqual(outside.read_bytes(), b"keep", "the target of a symlink is never touched")
@@ -230,7 +230,7 @@ class CollectAndWriteBackTests(Base):
         put(self.mount, ".codex/auth.json", b"old")
         put(self.mount, "elsewhere/file", b"old")
         outside = put(self.base, "outside/file", b"old")
-        os.symlink(outside.parent, self.mount / ".gemini")
+        os.symlink(outside.parent, self.mount / ".kimi-code")
         os.symlink(outside, self.mount / ".codex" / "link")
         payload = {
             "../outside/file": b"x",
@@ -239,7 +239,7 @@ class CollectAndWriteBackTests(Base):
             "/etc/passwd": b"x",
             "elsewhere/file": b"x",  # not a login path
             ".codex/not-there-yet": b"x",  # a new file: only a file that exists is refreshed
-            ".gemini/file": b"x",  # a symlink on the way
+            ".kimi-code/file": b"x",  # a symlink on the way
             ".codex/link": b"x",  # the file itself is a symlink
             ".codex/auth.json": "text, not bytes",
         }
@@ -327,7 +327,7 @@ class SliceTests(Base):
         self.assertNotIn("old-token", text)
         self.assertNotIn("auth.json", text)
         self.assertIn("codex present", text)
-        self.assertIn("gemini absent", text)
+        self.assertIn("kimi absent", text)
 
     def test_without_a_saver_the_refresh_is_written_into_the_mount(self):
         self.driver_step = lambda: (self.home / ".codex" / "auth.json").write_bytes(b"fresh")
@@ -397,7 +397,7 @@ class SliceTests(Base):
 
     def test_a_slice_for_user_b_never_reads_user_as_folder(self):
         put(self.mount / self.other, ".codex/auth.json", b"A-admin-token")
-        put(self.mount / self.other, ".gemini/oauth", b"A-gemini-token")
+        put(self.mount / self.other, ".kimi-code/oauth", b"A-kimi-token")
         self.p.owner = "aaaaaaaaaaaaaaaa"
         put(self.mount / self.p.owner, ".config/muse/auth", b"B-muse-token")
         touched = []
@@ -413,7 +413,7 @@ class SliceTests(Base):
         self.assertEqual((self.mount / self.other / ".codex" / "auth.json").read_bytes(), b"A-admin-token")
         text = "\n".join(self.out)
         self.assertNotIn("A-admin-token", text)
-        self.assertNotIn("A-gemini-token", text)
+        self.assertNotIn("A-kimi-token", text)
 
     def test_a_refresh_by_user_b_is_kept_in_bs_folder_and_never_in_as(self):
         put(self.mount / self.other, ".codex/auth.json", b"A-token")
@@ -489,10 +489,14 @@ class ModalSourceTests(unittest.TestCase):
 EVERY_CLI = {
     "claude": ("claude", "npm:@anthropic-ai/claude-code", ("auth", "status")),
     "codex": ("codex", "npm:@openai/codex", ("login", "status")),
-    "gemini": ("gemini", "npm:@google/gemini-cli", None),
-    "opencode": ("opencode", "download:opencode", None),
-    "kiro-cli": ("kiro", "download:kirocli", ("whoami",)),
-    "muse": ("muse", None, ("usage",)),  # not in the image: see the limits part
+    "opencode": ("opencode", "download:opencode-linux", None),
+    "muse": ("muse", "muse-exception", ("usage",)),  # the one unpinned installer, named in the limits part
+    "copilot": ("copilot", "npm:@github/copilot", None),
+    "kimi": ("kimi", "npm:@moonshot-ai/kimi-code", None),
+    "amp": ("amp", "npm:@sourcegraph/amp", None),
+    "droid": ("droid", "download:downloads.factory.ai", None),
+    "vibe": ("vibe", "pip:mistral-vibe", None),
+    "agy": ("agy", "download:antigravity-public", None),  # its login folder is not known: the whitelist entry is empty
 }
 
 
@@ -534,21 +538,27 @@ class EveryCliTests(Base):
 
     def test_each_cli_has_a_login_folder_in_the_whitelist_and_a_repair_line(self):
         for name, (key, _how, _status) in EVERY_CLI.items():
-            self.assertTrue(snapshot.LOGIN_PATHS.get(key), name)
+            self.assertIn(key, snapshot.LOGIN_PATHS, name)
+            if name != "agy":
+                self.assertTrue(snapshot.LOGIN_PATHS[key], name)
             for path in snapshot.LOGIN_PATHS[key]:
                 self.assertTrue(logins.safe_rel(path), path)
             self.assertIn(name, container.SIGNIN_REPAIR, name)
 
-    def test_each_cli_is_installed_by_an_exact_npm_version_or_a_checked_download_or_left_out_with_a_reason(self):
-        lines = [f"npm:{constant('HELPER_PACKAGE')}"] + [f"npm:{p}" for p, _v in constant("EXTRA_HELPERS")]
-        downloads = " ".join(list(imagecmds.OPENCODE_COMMANDS) + list(imagecmds.KIRO_COMMANDS))
+    def test_each_cli_is_installed_by_an_exact_version_or_a_checked_download_or_the_muse_exception(self):
+        npm = [f"npm:{constant('HELPER_PACKAGE')}"] + [f"npm:{p}" for p, _v in constant("EXTRA_HELPERS")]
+        pip = [f"pip:{p}" for p, _v in constant("EXTRA_PIP")]
+        downloads = " ".join(imagecmds.OPENCODE_COMMANDS + imagecmds.DROID_COMMANDS + imagecmds.AGY_COMMANDS)
         for name, (_key, how, _status) in EVERY_CLI.items():
-            if how is None:
+            if how == "muse-exception":
                 self.assertEqual(name, "muse")
+                self.assertIn(MUSE_EXCEPTION_URL, " ".join(imagecmds.MUSE_COMMANDS))
             elif how.startswith("npm:"):
-                self.assertIn(how, lines, name)
+                self.assertIn(how, npm, name)
+            elif how.startswith("pip:"):
+                self.assertIn(how, pip, name)
             else:
-                self.assertIn(how.split(":", 1)[1], downloads, name)
+                self.assertIn(how.split(":", 1)[1].split("-linux")[0], downloads, name)
 
     def test_a_cli_that_is_not_installed_is_not_reported_and_one_that_is_installed_is_found(self):
         for name in EVERY_CLI:
@@ -592,17 +602,21 @@ class EveryCliTests(Base):
                             version_of=lambda path: "1.2.3", now=lambda: 1000)
         self.assertNotIn(PLANT_TEXT, "\n".join(out))
 
-    def test_only_claude_gets_the_token_variable_and_the_kiro_check_uses_whoami_alone(self):
-        fake_program(self.bin, "kiro-cli", 0)
+    def test_only_claude_gets_the_token_variable_and_the_codex_check_uses_its_status_command_alone(self):
+        fake_program(self.bin, "codex", 0)
         self.report({"CLAUDE_CODE_OAUTH_TOKEN": "tok"})
         argv, kw = self.seen[-1]
-        self.assertEqual(argv[-2:], [str(self.bin / "kiro-cli"), "whoami"])
+        self.assertEqual(argv[-3:], [str(self.bin / "codex"), "login", "status"])
         self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", kw["env"])
 
 
-NPM_LINE = re.compile(r"npm install --global (@?[a-z0-9][a-z0-9._/-]*)@(\d+\.\d+\.\d+)")
-DOWNLOAD = re.compile(r"curl -fsSLo (/tmp/[A-Za-z0-9._-]+) (https://[^ ]+) && echo \"([0-9a-f]{64})  (/tmp/[A-Za-z0-9._-]+)\" "
-                      r"\| sha256sum -c - && (.+) && rm -f (/tmp/[A-Za-z0-9._-]+)")
+NPM_LINE = re.compile(r"npm install --global (@?[a-z0-9][a-z0-9._/-]*)@(\d+\.\d+\.\d+(?:-[0-9a-z]+)?)")
+PIP_LINE = re.compile(r"pip install ([a-z0-9][a-z0-9._-]*)==(\d+\.\d+\.\d+)")
+# The one unpinned installer, by the owner's decision of 2026-12-17: Muse Code's launcher follows a moving channel and
+# publishes no checksum we can pin. Spelled out here by its URL, so no other URL can ride on the exception.
+MUSE_EXCEPTION_URL = "https://dev.meta.ai/install.sh"
+DOWNLOAD = re.compile(r"curl -fsSLo (/tmp/[A-Za-z0-9._-]+) (https://[^ ]+) && echo \"([0-9a-f]{64}|[0-9a-f]{128})  (/tmp/[A-Za-z0-9._-]+)\" "
+                      r"\| sha(?:256|512)sum -c - && (.+) && rm -f (/tmp/[A-Za-z0-9._-]+)")
 
 
 def bad_install(command):
@@ -610,8 +624,10 @@ def bad_install(command):
     else the reason it is not."""
     if "latest" in command or re.search(r"\|\s*(ba|z)?sh\b", command) or "wget" in command:
         return "latest, a pipe into a shell, or wget"
-    if NPM_LINE.fullmatch(command):
+    if NPM_LINE.fullmatch(command) or PIP_LINE.fullmatch(command):
         return None
+    if MUSE_EXCEPTION_URL in command:
+        return muse_problem(command)
     m = DOWNLOAD.fullmatch(command)
     if m is None:
         return "neither an exact npm install nor a checked download"
@@ -620,6 +636,21 @@ def bad_install(command):
         return "the checked file is not the downloaded file"
     if "curl" in after or "sh -c" in after:
         return "the step after the check downloads or shells out again"
+    return None
+
+
+def muse_problem(command):
+    """The exception covers one line, Muse's: its URL is downloaded to a file (never piped), run from that file, and the
+    line records the script's sha256 and the installed version in the build info file. Nothing else rides on it."""
+    urls = re.findall(r"https?://[^\s\"']+", command)
+    if urls != [MUSE_EXCEPTION_URL]:
+        return "the Muse exception names more than its one URL"
+    if "curl -fsSLo /tmp/muse-install.sh " + MUSE_EXCEPTION_URL not in command or "bash /tmp/muse-install.sh" not in command:
+        return "the Muse installer is not downloaded to a file and run from it"
+    if "sha256sum /tmp/muse-install.sh >" not in command or "--version" not in command or "build-info.txt" not in command:
+        return "the Muse line does not record the script's sha256 and the version"
+    if "npm " in command or "pip " in command or "curl" in command.replace("curl -fsSLo /tmp/muse-install.sh", ""):
+        return "the Muse exception carries another download"
     return None
 
 
@@ -660,37 +691,78 @@ class InstallLineTests(unittest.TestCase):
         calls = run_command_calls(MODAL)
         self.assertGreaterEqual(len(calls), 4)
         allowed = {"_command", "f'npm install --global {HELPER_PACKAGE}@{HELPER_VERSION}'",
-                   "f'npm install --global {_package}@{_version}'"}
+                   "f'npm install --global {_package}@{_version}'", "f'pip install {_package}=={_version}'"}
         self.assertEqual([c for c in calls if c not in allowed], [])
         loops = re.findall(r"for _command in imagecmds\.([A-Z_]+):\n\s+_base = _base\.run_commands\(_command\)", MODAL)
-        self.assertEqual(loops, ["NODE_COMMANDS", "KIRO_COMMANDS", "OPENCODE_COMMANDS"])
+        self.assertEqual(loops, ["NODE_COMMANDS"])
+        self.assertIn("imagecmds.OPENCODE_COMMANDS + imagecmds.DROID_COMMANDS + imagecmds.AGY_COMMANDS + imagecmds.MUSE_COMMANDS", MODAL)
         self.assertNotIn("apt_install(\"nodejs\"", MODAL)
 
     def test_the_lines_the_image_really_runs_pass_the_checker(self):
         lines = [f"npm install --global {constant('HELPER_PACKAGE')}@{constant('HELPER_VERSION')}"]
         lines += [f"npm install --global {pkg}@{version}" for pkg, version in constant("EXTRA_HELPERS")]
-        lines += list(imagecmds.NODE_COMMANDS) + list(imagecmds.KIRO_COMMANDS) + list(imagecmds.OPENCODE_COMMANDS)
-        self.assertEqual(len(lines), 6)
+        lines += [f"pip install {pkg}=={version}" for pkg, version in constant("EXTRA_PIP")]
+        lines += list(imagecmds.NODE_COMMANDS) + list(imagecmds.OPENCODE_COMMANDS) + list(imagecmds.DROID_COMMANDS)
+        lines += list(imagecmds.AGY_COMMANDS) + list(imagecmds.MUSE_COMMANDS)
+        self.assertEqual(len(lines), 11)
         for line in lines:
             self.assertIsNone(bad_install(line), line)
-        self.assertEqual(sorted(p for p, _v in constant("EXTRA_HELPERS")), ["@google/gemini-cli", "@openai/codex"])
+        self.assertEqual(sorted(p for p, _v in constant("EXTRA_HELPERS")),
+                         ["@github/copilot", "@moonshot-ai/kimi-code", "@openai/codex", "@sourcegraph/amp"])
+        self.assertEqual(constant("EXTRA_PIP"), (("mistral-vibe", "3.2.4"),))
+
+    def test_the_muse_exception_is_exactly_one_named_line_and_nothing_else_may_use_it(self):
+        self.assertEqual(len(imagecmds.MUSE_COMMANDS), 1)
+        self.assertEqual(imagecmds.MUSE_INSTALLER_URL, MUSE_EXCEPTION_URL)
+        urls = [u for line in imagecmds.OPENCODE_COMMANDS + imagecmds.DROID_COMMANDS + imagecmds.AGY_COMMANDS
+                + imagecmds.NODE_COMMANDS for u in re.findall(r"https?://\S+", line)]
+        self.assertNotIn(MUSE_EXCEPTION_URL, urls)
+        piped = "curl -fsSL " + MUSE_EXCEPTION_URL + " | bash"
+        self.assertIsNotNone(bad_install(piped), "a pipe into a shell stays refused, even for the named URL")
+        self.assertIsNotNone(bad_install(piped.replace("| bash", "| sh")))
+        riders = (imagecmds.MUSE_COMMANDS[0] + " && curl -fsSLo /tmp/x https://example.test/x",
+                  imagecmds.MUSE_COMMANDS[0] + " && npm install --global pkg@1.2.3",
+                  imagecmds.MUSE_COMMANDS[0].replace("sha256sum /tmp/muse-install.sh >", "echo >"),
+                  imagecmds.MUSE_COMMANDS[0].replace("bash /tmp/muse-install.sh", "true"))
+        for line in riders:
+            self.assertIsNotNone(bad_install(line), line)
+        self.assertIn("/opt/umwayi-os/build-info.txt", imagecmds.MUSE_COMMANDS[0])
+        self.assertIsNotNone(bad_install("curl -fsSLo /tmp/y https://example.test/other.sh && bash /tmp/y"),
+                             "any other unpinned installer is refused")
 
     def test_the_versions_and_checksums_in_the_download_lines_belong_together(self):
-        for sha in (imagecmds.NODE_SHA256, imagecmds.OPENCODE_SHA256, imagecmds.KIRO_SHA256):
+        for sha in (imagecmds.NODE_SHA256, imagecmds.OPENCODE_SHA256, imagecmds.DROID_SHA256):
             self.assertRegex(sha, r"^[0-9a-f]{64}$")
+        self.assertRegex(imagecmds.AGY_SHA512, r"^[0-9a-f]{128}$")
         self.assertIn(f"v{imagecmds.NODE_VERSION}/", imagecmds.NODE_URL)
         self.assertIn(imagecmds.NODE_VERSION, imagecmds.NODE_FILE)
         self.assertIn(f"v{imagecmds.OPENCODE_VERSION}/", imagecmds.OPENCODE_URL)
-        self.assertGreaterEqual(int(imagecmds.NODE_VERSION.split(".")[0]), 20, "Gemini CLI needs Node 20 or later")
-        self.assertIn(f"/stable/{imagecmds.KIRO_VERSION}/", imagecmds.KIRO_URL)
-        self.assertIn(imagecmds.KIRO_SHA256, imagecmds.KIRO_COMMANDS[0])
+        self.assertIn(f"/releases/{imagecmds.DROID_VERSION}/", imagecmds.DROID_URL)
+        self.assertIn(f"/{imagecmds.AGY_VERSION}-", imagecmds.AGY_URL)
+        self.assertGreaterEqual(tuple(int(x) for x in imagecmds.NODE_VERSION.split(".")), (24, 15, 0),
+                                "Kimi Code needs Node 24.15 or later")
         self.assertIn(imagecmds.NODE_SHA256, imagecmds.NODE_COMMANDS[0])
         self.assertIn(imagecmds.OPENCODE_SHA256, imagecmds.OPENCODE_COMMANDS[0])
+        self.assertIn(imagecmds.DROID_SHA256 + "  /tmp/droid", imagecmds.DROID_COMMANDS[0])
+        self.assertIn("sha512sum -c -", imagecmds.AGY_COMMANDS[0])
 
-    def test_muse_code_is_left_out_and_the_doc_says_why(self):
-        self.assertNotIn("muse", " ".join(run_command_calls(MODAL)).lower())
+    def test_hermes_kiro_and_gemini_are_not_in_the_image_and_the_docs_say_why(self):
+        image = [f"{p}@{v}" for p, v in constant("EXTRA_HELPERS")] + [f"{p}=={v}" for p, v in constant("EXTRA_PIP")]
+        image += list(imagecmds.NODE_COMMANDS + imagecmds.OPENCODE_COMMANDS + imagecmds.DROID_COMMANDS
+                      + imagecmds.AGY_COMMANDS + imagecmds.MUSE_COMMANDS)
+        lower = " ".join(image).lower()
+        for word in ("hermes", "kiro", "gemini"):
+            self.assertNotIn(word, lower, word)
+        for name in ("kiro-cli", "gemini", "hermes"):
+            self.assertNotIn(name, container.HELPER_COMMANDS)
+        self.assertIn("Hermes Agent", DOC)
+        self.assertIn("Kiro CLI", DOC)
+        self.assertIn("Gemini CLI", DOC)
+
+    def test_muse_code_is_the_named_exception_and_the_doc_says_why(self):
         self.assertIn("moving channel", DOC)
-        self.assertIn("Muse Code", DOC)
+        self.assertIn("unpinned by the owner's decision 2026-12-17", DOC)
+        self.assertIn(MUSE_EXCEPTION_URL, DOC)
 
 
 class PushGuardTests(unittest.TestCase):

@@ -30,12 +30,12 @@ LABEL = "cooperative"
 # any name `muse.is_key_variable` calls a key variable, so a later addition cannot leak one.
 PASSED_ON = ("GH_TOKEN", "NTFY_TOPIC", "NTFY_SERVER", "UMWAYI_BLOCKLIST", "CLAUDE_CODE_OAUTH_TOKEN")
 HELPER_VARS = ("CLAUDE_CODE_OAUTH_TOKEN",)  # the one sign-in variable a CLI takes for a subscription, by name
-HELPER_COMMANDS = ("claude", "muse", "opencode", "kiro-cli", "codex", "gemini")
+HELPER_COMMANDS = ("claude", "muse", "opencode", "codex", "copilot", "kimi", "amp", "droid", "vibe", "agy")
 # A helper's own read only status command, a fixed argument list from the help of the installed CLI. It exits 0 when
 # signed in. Its output is thrown away: only the exit code is read. A helper not named here has no status command
-# (opencode: `auth list` exits 0 with no account; gemini: none) and is reported as
+# (opencode: `auth list` exits 0 with no account; the route CLIs: none was read) and is reported as
 # `sign_in_unchecked`, never as signed in.
-STATUS_COMMANDS = {"claude": ("auth", "status"), "codex": ("login", "status"), "muse": ("usage",), "kiro-cli": ("whoami",)}
+STATUS_COMMANDS = {"claude": ("auth", "status"), "codex": ("login", "status"), "muse": ("usage",)}
 PANEL_HELPERS = ("claude", "muse", "opencode")  # the panel needs one helper each of these three
 STATUS_S = 60  # a status command starts no model turn and must answer within this
 UNCHECKED = "sign_in_unchecked"
@@ -86,9 +86,9 @@ SIGNIN_REPAIR = {
               "umwayi-cli-signin (docs/modal-deploy.md)",
     "muse": "the owner signs in once with `muse login` in the login container (docs/modal-deploy.md)",
     "codex": "the owner signs in once with `codex login --device-auth` in the login container (docs/modal-deploy.md)",
-    "kiro-cli": "the owner signs in once with `kiro-cli login --use-device-flow` in the login container (docs/modal-deploy.md)",
     "opencode": "the owner signs in once with `opencode auth login` in the login container (docs/modal-deploy.md)",
-    "gemini": "the owner signs in once by running `gemini` in the login container (docs/modal-deploy.md)",
+    **{name: f"the owner signs in once with `{name}` in the login container (docs/modal-deploy.md)"
+       for name in ("copilot", "kimi", "amp", "droid", "vibe", "agy")},
 }
 
 
