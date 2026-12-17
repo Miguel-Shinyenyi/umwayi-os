@@ -1,0 +1,10 @@
+section: Users and user accounts
+title: The admin view
+number: 519
+
+Part 9 of the users and user accounts module is pure code in `umwayi/accountadmin.py`, behind the design in [the accounts design](accounts-design.md) and the route contract in [the accounts routes](accounts-routes.md). The admin lists every user, every project, and every report. The view is read only: the three list calls write nothing but audit entries. A non admin is refused with the part 1 fixed line before anything is read. No email field appears in any result. A corrupt file fails closed with the part 1 fixed line for the whole call. `hand_off` is the part 8 function re-exported unchanged. Tests use example.test addresses. No page and no web app yet. Those are parts 10 and 11 of the design.
+
+- `all_users` checks the uniform admin rule (stored role admin plus the email in the passed admin list), then comes from the part 1 `list_users` call, so one `list_users` audit entry per listed user is inherited and visible through `audit_for`. Each entry holds id, display name, role, created, and the project count; the email is dropped.
+- `all_projects` returns one entry per project with uid, pid, name, and the part 3 derived state, in user id order with list order per user. Each project file is read directly, never through an audited read, and one `get_projects` audit entry per user is appended after that user's projects read cleanly, so a refused call logs nothing for users it never reached.
+- The state rule stays in part 3: the shape is checked fail closed and `accountprojects._state_of` derives it, the way part 8 reuses the part 4 secret patterns. No accounts.py change was needed: the store already serves `list`, `get_projects`, `project_dir`, and `append_audit`.
+- `all_reports` passes through to the part 8 `admin_reports` with its state filter; `now` is accepted for a uniform signature and unused, since part 8 audits with when None. A guard test snapshots every file under the temp root except the audit log and fails if any other file changes.

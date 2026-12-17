@@ -483,7 +483,7 @@ def build_parser() -> argparse.ArgumentParser:
                                       "run's logbook entries name it")
     agr.add_argument("--model", help="the model word to hand to the agent (Claude Code or Kiro)")
     agr.add_argument("--effort", help="the effort level to hand to the agent: low, medium, high, xhigh or max "
-                                      "(Claude Code or Kiro)")
+                                      "(Claude Code or Kiro); for Muse the words of its --reasoning-effort")
     agch = agsub.add_parser("chat", help="a chat with an agent on your terminal (transport cli); 0, 2, 3 or 64")
     agch.add_argument("name", help="the agent name from agents.yaml")
     aglog = agsub.add_parser("login", help="sign in on your terminal (Claude Code ACP: claude.ai; Kiro: kiro-cli "

@@ -22,7 +22,25 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-17 | 490 | Accounts app fixes, part 3: tests for the wiring and the web entry, and the owner decisions | tests/test_g0306_wire.py |
+| 2026-12-17 | 490 | Accounts app fixes, part 2: free route helpers never see a user's text | tests/test_g0306_fixes.py, tests/test_muse_try_08_panel.py |
+| 2026-12-17 | 490 | Accounts app fixes, part 1: the pages reach their files, the cross site rule, 429 and the sign in limit, audit rotation | tests/test_g0306_fixes.py |
+| 2026-12-17 | 489 | Add a regression test for a signalled build followed by a fix try | python3 -m unittest tests.goal.test_signal_fix |
+| 2026-12-17 | 488 | Muse try 8, part 7 of users and user accounts: linked tools | tests/test_muse_try_08_tools.py |
+| 2026-12-17 | 488 | Muse try 8, part 6 of users and user accounts: stories, videos and the bible | tests/test_muse_try_08_story.py |
+| 2026-12-17 | 488 | Muse try 8, part 10 of users and user accounts: the Modal web app | tests/test_muse_try_08_routes.py |
+| 2026-12-17 | 488 | Muse try 8, part 8 of users and user accounts: issue reports and the admin handoff | tests/test_muse_try_08_reports.py |
+| 2026-12-17 | 488 | Muse try 8, part 3 of users and user accounts: projects and modules with versioned main goals | tests/test_muse_try_08_projects.py |
+| 2026-12-17 | 488 | Muse try 8, part 11 of users and user accounts: the pages | tests/test_muse_try_08_pages.py |
+| 2026-12-17 | 488 | Muse try 8, part 4 of users and user accounts: project chat with the panel | tests/test_muse_try_08_chat.py |
+| 2026-12-17 | 488 | Muse try 8, part 5 of users and user accounts: task board and mind map | tests/test_muse_try_08_board.py |
+| 2026-12-17 | 488 | Muse try 8, part 2 of users and user accounts: design corrected to Modal plus sign in and sign up | tests/test_muse_try_08_auth.py |
+| 2026-12-17 | 488 | Muse try 8, part 9 of users and user accounts: the admin view | tests/test_muse_try_08_admin.py |
+| 2026-12-17 | 488 | Muse try 8, part 1 of users and user accounts: design doc plus accounts core | tests/test_muse_try_08_accounts.py |
+| 2026-12-17 | 487 | The CI shards are balanced again from measured times | python3 -m unittest tests.test_ci_shards |
 | 2026-12-17 | 487 | G-0304 part 1, the free CLI route table and the probe command | python3 -m unittest tests.test_g0304_routes |
+| 2026-12-17 | 486 | The guide's G-0305 points on pull request 484, fixed by Claude Code | python3 -m unittest tests.test_g0305_fixes |
+| 2026-12-17 | 485 | A signal that cuts a builder now commits its finished work on the task branch, so the next fix try starts from that commit | python3 -B -m unittest tests.goal.test_goalrun (222 tests, OK) |
 | 2026-12-17 | 484 | Muse try 7, agent options Opt-2, Opt-3 and Opt-4. A Muse agent may name `fallback_models` (1 to 4 model words, each checked like `model`): a run that ends with the `model_gone` refusal is started once more with the next name as `model`, up to the list length, with one fixed line `Agent NAME: model OLD is gone, trying NEW.` per retry; when the list is used up the original refusal stands, and no retry counts as a fix try. Long runs for Muse agents: `compaction` (`auto`, `off` or a strategy word from `muse exec --help`, passed as `--context-compaction-strategy`), `max_tool_output_bytes` (1024 to 10485760, passed as `--max-tool-output-bytes`) and `session` (`true` carries `--session-id` with a stable id built from the goal task id, `false` carries `--no-session-log`). A Claude Code agent may name `session` (`true` carries `--session-id`, `false` carries `--no-session-persistence`) and `effort` as the default when a run names none. `effort` on Muse (passed as `--reasoning-effort`) and Claude takes the value words of the helper's own help, and `agent run --effort` is now also accepted for Muse. Absent keys build byte for byte the argv of before. For Claude Code no equivalent of the model_gone text was found in the tests or the adapter, so `fallback_models` is Muse only. The goal task id reaches the argv builder only; no command line flag carries it yet. | `tests/test_muse_try_07_agentopts.py` (51 tests); `tests/test_muse_try_07_agentmodel.py` (two tests updated for the now accepted Muse effort); fakes only, no real helper. |
 | 2026-12-17 | 484 | Muse try 7 scan loop: the periodic scan gains an uncalled-function check for merge-added public functions, and the Loop-7 vet flake is chased | python3 -m unittest tests.test_scan_uncalled tests.test_muse_try_07_vet, and the Scan classes of tests.test_muse_try_06 |
 | 2026-12-17 | 484 | Grow tools for the real passes (muse try 7, growtools) | python3 -m unittest tests.test_muse_try_07_growtools |

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="client-id" content="CLIENT_ID_HERE">
+<title>Project - umwayi-os accounts</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-page="project">
+<header class="bar">
+<p class="mark">umwayi-os</p>
+<nav aria-label="Account"><a href="projects.html">Projects</a><a href="tools.html">Tools</a><a href="report.html">Report</a></nav>
+</header>
+<main>
+<h1>Project</h1>
+<p id="project-error" class="error" role="alert"></p>
+<div id="project-head"></div>
+<p><button type="button" id="goal-save">Save</button> <span id="goal-saved" class="muted"></span></p>
+<nav class="tabs" aria-label="Project views">
+<button type="button" data-tab="chat">Chat</button>
+<button type="button" data-tab="board">Board</button>
+<button type="button" data-tab="map">Map</button>
+<button type="button" data-tab="stories">Stories</button>
+<button type="button" data-tab="bible">Bible</button>
+</nav>
+<section data-panel="chat" aria-label="Goal and chat">
+<h2>Goal and chat</h2>
+<div id="chat-list" data-after="0"></div>
+<form id="chat-send">
+<label for="chat-text">Talk with the panel</label>
+<textarea id="chat-text" name="text" required></textarea>
+<button type="submit">Send</button>
+</form>
+</section>
+<section data-panel="board" aria-label="Task board" hidden>
+<h2>Task board</h2>
+<div id="board-box"></div>
+</section>
+<section data-panel="map" aria-label="Mind map" hidden>
+<h2>Mind map</h2>
+<div id="map-box"></div>
+</section>
+<section data-panel="stories" aria-label="Stories" hidden>
+<h2>Stories</h2>
+<div id="stories-box"></div>
+</section>
+<section data-panel="bible" aria-label="Project bible" hidden>
+<h2>Project bible</h2>
+<div id="bible-box"></div>
+</section>
+</main>
+<script src="/static/app.js" defer></script>
+</body>
+</html>
