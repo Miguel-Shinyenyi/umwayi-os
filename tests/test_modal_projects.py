@@ -32,7 +32,7 @@ def code_only(text):
 
 class ModalProjectsTests(unittest.TestCase):
     def test_secrets_are_named_and_never_read(self):
-        self.assertEqual(constant("SECRET_NAMES"), ("umwayi-github", "umwayi-ntfy", "umwayi-blocklist", "umwayi-helper"))
+        self.assertEqual(constant("SECRET_NAMES"), ("umwayi-github", "umwayi-ntfy", "umwayi-blocklist", "umwayi-cli-signin"))  # G-0304 PR 4: no helper Secret, no API key
         code = code_only(TEXT)
         self.assertEqual(code.count("Secret.from_name("), 1)
         for word in ("os.environ", "getenv", "Secret.from_dict", "from_dotenv", "print(os", "shell=True"):

@@ -1,0 +1,304 @@
+"""The sign ins of the helper CLIs, kept on their own private Volume and never in a project's snapshot (G-0304 PR 4).
+
+The Volume `umwayi-cli-logins` keeps one folder per user, named by the user's id (16 hex characters, the id of
+`umwayi/accounts.py`), and inside it a mirror of the home: `/logins/<id>/.codex/...` is what `~/.codex/...` should hold.
+The admin's subscriptions are the admin's alone: a slice copies only the folder of the user who owns its project, and a
+project whose owner has no folder gets nothing, never the admin's. Each user signs each CLI in by hand, in a container
+that has the Volume (docs/modal-deploy.md). A slice then does this:
+
+    install     copy only the folders named in `snapshot.LOGIN_PATHS` from the Volume into the project user's home
+                (folders mode 0700, files mode 0600, owned by that user), before the sign in check;
+    collect     when the slice ends, read the files that a CLI refreshed (a file that already exists on the Volume
+                and now differs), up to 1 MiB each and 64 files per folder;
+    write_back  keep them on the Volume, one file at a time under a temporary name, then a rename;
+    remove      delete every copy from the home, before the snapshot is written and again on any way out.
+
+A symlink is never followed and never written. A path with `..`, an absolute path or a name outside the list is
+refused. Nothing here prints, logs or returns what a file holds, and no file name is returned: a report says only which
+CLI folders were present, absent or refused. This is cooperative: the helper runs as the project's user and can read its
+own copy while the slice runs (docs/modal-deploy.md says so). Standard library only; no `modal` here.
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import stat
+
+from deploy import snapshot
+
+USER_ID = re.compile(r"[0-9a-f]{16}")  # the id format of umwayi/accounts.py (_ID_RE); a test keeps the two equal
+MAX_FILE = 1 << 20  # bytes in one file
+MAX_FILES = 64  # files in one login folder
+REFUSED = "login_refused"  # the one fixed word of every refusal here
+
+
+class LoginRefused(Exception):
+    """A path, a symlink or a size that may not be copied. The message is a fixed word, never a name or a value."""
+
+
+def owner_base(mount, owner) -> str | None:
+    """The folder of one user on the Volume: `mount/<owner>`, or None when `owner` is not a user id of exactly 16 hex
+    characters (so no `..`, no slash, no other name), when `mount` is not a folder, or when the user's folder is a
+    symlink. A folder that does not exist yet is still returned: it holds nothing, so the user has no sign in."""
+    if not (isinstance(owner, str) and USER_ID.fullmatch(owner) and isinstance(mount, (str, os.PathLike))):
+        return None
+    base = os.path.join(os.fspath(mount), owner)
+    st = _lstat(base)
+    if st is not None and not stat.S_ISDIR(st.st_mode):
+        return None
+    return base
+
+
+def safe_rel(rel) -> bool:
+    """True for a relative path that stays inside its folder: no `..`, not absolute, no empty part, no NUL, no backslash."""
+    if not isinstance(rel, str) or not rel or rel.startswith("/") or "\x00" in rel or "\\" in rel:
+        return False
+    parts = rel.split("/")
+    return all(part not in ("", ".", "..") for part in parts)
+
+
+def _top_of(rel: str) -> str | None:
+    """The login path (one of `snapshot.LOGIN_EXCLUDES`) that `rel` is or lies under, else None."""
+    for path in snapshot.LOGIN_EXCLUDES:
+        if rel == path or rel.startswith(path + "/"):
+            return path
+    return None
+
+
+def _lstat(path):
+    try:
+        return os.lstat(path)
+    except OSError:
+        return None
+
+
+def _no_link_on_the_way(base: str, rel: str) -> bool:
+    """True when no component of `base/rel` that exists is a symlink."""
+    current = base
+    for part in rel.split("/"):
+        current = os.path.join(current, part)
+        st = _lstat(current)
+        if st is None:
+            return True
+        if stat.S_ISLNK(st.st_mode):
+            return False
+    return True
+
+
+def present(mount) -> dict:
+    """For each CLI, whether any of its login paths is in `mount` (a user's folder, or None for no folder). A symlink does
+    not count. Names of CLIs only."""
+    out = {}
+    for cli, paths in snapshot.LOGIN_PATHS.items():
+        out[cli] = mount is not None and any((st := _lstat(os.path.join(mount, path))) is not None and not stat.S_ISLNK(st.st_mode)
+                       for path in paths)
+    return out
+
+
+def _files_of(base: str, path: str) -> list:
+    """The relative paths of the regular files under `base/path` (the path itself when it is a file). Raises
+    LoginRefused for a symlink anywhere, a file over MAX_FILE, a kind that is not file or folder, or more than MAX_FILES."""
+    top = os.path.join(base, path)
+    st = _lstat(top)
+    if st is None:
+        return []
+    if stat.S_ISLNK(st.st_mode):
+        raise LoginRefused(REFUSED)
+    if stat.S_ISREG(st.st_mode):
+        if st.st_size > MAX_FILE:
+            raise LoginRefused(REFUSED)
+        return [path]
+    if not stat.S_ISDIR(st.st_mode):
+        raise LoginRefused(REFUSED)
+    found = []
+    for folder, dirs, files in os.walk(top, followlinks=False):
+        for name in list(dirs) + list(files):
+            full = os.path.join(folder, name)
+            info = _lstat(full)
+            if info is None or stat.S_ISLNK(info.st_mode):
+                raise LoginRefused(REFUSED)
+            if stat.S_ISDIR(info.st_mode):
+                continue
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE:
+                raise LoginRefused(REFUSED)
+            rel = os.path.relpath(full, base).replace(os.sep, "/")
+            if not safe_rel(rel):
+                raise LoginRefused(REFUSED)
+            found.append(rel)
+            if len(found) > MAX_FILES:
+                raise LoginRefused(REFUSED)
+    return found
+
+
+def _read(path: str) -> bytes:
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise LoginRefused(REFUSED)
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            return f.read(MAX_FILE + 1)
+    finally:
+        os.close(fd)
+
+
+def _own(path: str, owner, chown) -> None:
+    if owner is not None:
+        chown(path, owner[0], owner[1])
+
+
+def _make_dirs(home: str, rel_dir: str, owner, chown) -> None:
+    """Make `home/rel_dir` and any parent that is missing, each mode 0700 and owned by the project user."""
+    current = home
+    for part in [p for p in rel_dir.split("/") if p]:
+        current = os.path.join(current, part)
+        if not os.path.isdir(current):
+            os.mkdir(current, 0o700)
+            os.chmod(current, 0o700)
+            _own(current, owner, chown)
+
+
+def _put(home: str, rel: str, data: bytes, owner, chown) -> None:
+    dest = os.path.join(home, rel)
+    _make_dirs(home, os.path.dirname(rel), owner, chown)
+    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        os.write(fd, data)
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
+    _own(dest, owner, chown)
+
+
+def remove(home) -> int:
+    """Delete every login path from `home`. A symlink is unlinked, never followed. Returns how many paths were removed."""
+    removed = 0
+    for path in snapshot.LOGIN_EXCLUDES:
+        target = os.path.join(str(home), path)
+        st = _lstat(target)
+        if st is None:
+            continue
+        try:
+            if stat.S_ISDIR(st.st_mode):
+                shutil.rmtree(target, ignore_errors=True)
+            else:
+                os.unlink(target)
+            removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+def install(mount, home, owner=None, chown=os.chown) -> dict:
+    """Copy the login folders of one user's folder `mount` (see `owner_base`) into `home`. `owner` is (uid, gid) of the
+    project user. A CLI whose
+    folder holds a symlink, an oversize file or too many files is refused whole: none of its files are copied. Returns
+    `{"present": [...], "absent": [...], "refused": [...]}` of CLI names."""
+    home = str(home)
+    remove(home)  # nothing from an earlier unpack stays, whatever put it there
+    report = {"present": [], "absent": [], "refused": []}
+    if mount is None:  # no folder for this project's owner: nothing is copied, from anyone
+        report["absent"] = list(snapshot.LOGIN_PATHS)
+        return report
+    mount = str(mount)
+    for cli, paths in snapshot.LOGIN_PATHS.items():
+        try:
+            planned = [(rel, os.path.join(mount, rel)) for path in paths for rel in _files_of(mount, path)]
+        except LoginRefused:
+            report["refused"].append(cli)
+            continue
+        if not planned:
+            report["absent"].append(cli)
+            continue
+        try:
+            payload = [(rel, _read(src)) for rel, src in planned]
+            if any(len(data) > MAX_FILE for _, data in payload):
+                raise LoginRefused(REFUSED)
+            for rel, data in payload:
+                _put(home, rel, data, owner, chown)
+        except (LoginRefused, OSError):
+            for path in paths:
+                target = os.path.join(home, path)
+                if os.path.isdir(target) and not os.path.islink(target):
+                    shutil.rmtree(target, ignore_errors=True)
+                elif _lstat(target) is not None:
+                    try:
+                        os.unlink(target)
+                    except OSError:
+                        pass
+            report["refused"].append(cli)
+            continue
+        report["present"].append(cli)
+    return report
+
+
+def collect(mount, home) -> dict:
+    """The files a CLI refreshed during the slice: a regular file under a login path of `home` that also exists as a
+    regular file on the Volume and whose bytes now differ. `{relative path: bytes}`. A new file is not collected: a new
+    sign in is the user's step, done by hand. A symlink, an oversize file or a path that is not safe is skipped."""
+    mount, home = str(mount), str(home)
+    changed = {}
+    for path in snapshot.LOGIN_EXCLUDES:
+        try:
+            rels = _files_of(home, path)
+        except LoginRefused:
+            continue
+        for rel in rels:
+            if not safe_rel(rel) or _top_of(rel) is None:
+                continue
+            old = os.path.join(mount, rel)
+            old_st = _lstat(old)
+            if old_st is None or not stat.S_ISREG(old_st.st_mode) or not _no_link_on_the_way(mount, rel):
+                continue
+            try:
+                new_data, old_data = _read(os.path.join(home, rel)), _read(old)
+            except (OSError, LoginRefused):
+                continue
+            if len(new_data) <= MAX_FILE and new_data != old_data:
+                changed[rel] = new_data
+    return changed
+
+
+def write_back(mount, payload) -> tuple:
+    """Keep refreshed files on the Volume: `(written, refused)`, counts only. A file is written only when its path is
+    safe, lies under a login path, already exists on the Volume as a regular file, has no symlink on the way, is at most
+    MAX_FILE bytes, and its folder gets at most MAX_FILES in one call. It is written under a temporary name in the same
+    folder and renamed over the old one."""
+    mount = str(mount)
+    written = refused = 0
+    per_top = {}
+    items = payload.items() if isinstance(payload, dict) else ()
+    for rel, data in items:
+        top = _top_of(rel) if safe_rel(rel) else None
+        ok = (top is not None and isinstance(data, (bytes, bytearray)) and len(data) <= MAX_FILE
+              and per_top.get(top, 0) < MAX_FILES and _no_link_on_the_way(mount, rel))
+        dest = os.path.join(mount, rel) if ok else None
+        st = _lstat(dest) if dest else None
+        if not ok or st is None or not stat.S_ISREG(st.st_mode):
+            refused += 1
+            continue
+        tmp = os.path.join(os.path.dirname(dest), "." + os.path.basename(dest) + ".tmp")
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            try:
+                os.write(fd, bytes(data))
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.replace(tmp, dest)
+        except OSError:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            refused += 1
+            continue
+        per_top[top] = per_top.get(top, 0) + 1
+        written += 1
+    return written, refused
+
+
+def line(project_id, report) -> str:
+    """One line for the slice's output: CLI names only."""
+    parts = [f"{cli} {state}" for state in ("present", "absent", "refused") for cli in report.get(state, ())]
+    return f"project {project_id}: sign ins on the private Volume: {', '.join(parts) or 'none'}."
