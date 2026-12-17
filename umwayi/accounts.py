@@ -67,7 +67,7 @@ REFUSED = "The account request was refused."
 TOO_MANY_PROJECTS = "A user has up to 10 projects for now."
 
 _ID_RE = re.compile(r"[0-9a-f]{16}")
-_AUDIT_WHAT = ("get_user", "list_users", "get_projects")
+_AUDIT_WHAT = ("get_user", "list_users", "get_projects", "get_project")
 _NAME_LIMIT = 80
 
 
@@ -200,6 +200,15 @@ class Store(abc.ABC):
         block around them never nests.
         """
 
+    def project_dir(self, uid, pid):
+        """The folder for one project (part 3). Only FileStore serves files.
+
+        Other backends override this when they serve projects. The default
+        raises, so a backend without projects fails loudly instead of
+        silently writing nowhere.
+        """
+        raise NotImplementedError("this store serves no project files")
+
 
 _LOCKS: dict = {}
 _LOCKS_GUARD = threading.Lock()
@@ -232,6 +241,17 @@ class FileStore(Store):
         with _thread_lock(str(self._root)):
             with fsutil.file_lock(self._accounts / ".lock"):
                 yield
+
+    def project_dir(self, uid, pid):
+        """The folder `<root>/accounts/<uid>/projects/<pid>/` (part 3).
+
+        Both ids pass the same check as user ids, so a path trick never
+        reaches the path. The folder is returned, not created: readers must
+        not create, and writers make parents themselves.
+        """
+        _check_id(uid)
+        _check_id(pid)
+        return self._accounts / uid / "projects" / pid
 
     def _read_json(self, path: Path):
         try:

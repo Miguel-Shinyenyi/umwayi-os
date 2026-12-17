@@ -32,7 +32,7 @@ Nothing of that is ever in the repository, a record, or a test.
 
 ## Current state
 
-The module has eleven parts. Parts 1 and 2 are built. Parts 3 to 11 are specified here and not built.
+The module has eleven parts. Parts 1 to 3 are built. Parts 4 to 11 are specified here and not built.
 The order is 1, then 2, then 3, then 4, then 5 and 6, then 7, then 8 and 9, then 10, then 11.
 
 ### Part 1: accounts core (built)
@@ -99,10 +99,17 @@ Checks for part 2:
 Pure code: the token verifier, the sessions, the sign in.
 Owner steps: create the Google client id, keep it out of the repo, set the client id and the session key in Modal Secrets. The host fetches Google's keys.
 
-### Part 3: projects and modules (specified, not built)
+### Part 3: projects and modules (built)
 
-Part 3 grows the part 1 project list into real projects. A project has one main goal, split into modules built independently. Each module has its own main goal.
-The main goal file is stored as versions, so its growth can be shown.
+Part 3 is pure code in `umwayi/accountprojects.py`, tested in `tests/test_muse_try_08_projects.py`. It has no network and no clock except a passed `now`.
+It grows the part 1 project list into real projects under `<root>/accounts/<uid>/projects/<pid>/`: `project.json` holds id, owner, name, created and modules, and `goal-versions.jsonl` holds one version per line (n, sha256, size, when, by, text).
+`create_project` adds through the part 1 call, so the 11th project is refused with the part 1 fixed line.
+`save_goal` appends a version only when the text differs from the current one, refuses text over 256 KiB, and returns the version number.
+`goal_history` returns the versions without text plus added and removed line counts, so a page can show how the main goal grows.
+`set_modules` stores at most 12 modules with unique slug ids. Module goals are not versioned.
+The project state is derived from its modules: no modules is draft, all done is done, all draft is draft, anything between is building.
+`project_outline` returns the plain tree a page draws as a mind map.
+Reads follow the part 1 isolation rules: an admin read of another user's project is audited with what `get_project` and visible to that user, and writes stay owner only.
 A continued conversation updates the main goal (part 4), which updates the tasks.
 Order: after part 2, before part 4, because the chat hangs off a project.
 
@@ -113,7 +120,7 @@ Checks for part 3:
 - Another user's project is refused with one fixed line. A corrupt version file fails closed.
 - The email never goes in a path. Versions stay under the project dir.
 
-Pure code: the project record, the module records, the versioned main goal.
+Pure code: the project record, the module records, the versioned main goal, the outline.
 Owner steps: none for part 3.
 
 ### Part 4: chat (specified, not built)
@@ -267,6 +274,13 @@ Owner steps: none beyond part 10.
 - The guard names key blocks, not every BEGIN line. The repo already frames data and signatures with BEGIN markers, so the guard lists client id, secret, and key block shapes, and the auth module itself holds no BEGIN line at all.
 - The panel reply is an injected function (part 4), so the fake and the real panel are the same call.
 - The main goal is stored as versions (part 3), so its growth can be shown.
+- The part 1 project list stays the source of truth (part 3). Creation goes through `accounts.add_project`, so the limit and its fixed line live in one place.
+- A project is addressable only through its list entry (part 3). The pid must sit in the owning user's list before any path is touched, so path tricks match nothing and no id check is duplicated.
+- The project state is derived, not stored (part 3). `project.json` holds no state. The state follows from the module states.
+- A goal version is appended only on change, keyed by sha256 (part 3). The sha, the size and the gapless numbering are rechecked on every read, so a planted line fails closed.
+- Admin project reads audit with what `get_project` (part 3). Writes stay owner only, like part 1 self only writes.
+- Project files sit behind one new store method (part 3). `FileStore.project_dir` validates both ids and returns the folder. All part 3 caps and shapes stay in the new module.
+- Caps for part 3: goal text 256 KiB, module goal 8 KiB, 12 modules, project file 256 KiB, versions file 8 MiB. Anything past a cap is refused with the fixed line.
 - modal is imported only in `deploy/modal_web.py` (part 10), so every other part stays pure and testable with fakes.
 
 ## Open questions
