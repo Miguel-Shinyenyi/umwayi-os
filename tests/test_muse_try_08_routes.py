@@ -22,7 +22,7 @@ from umwayi import accountreports
 from umwayi import accounts
 from umwayi import accountroutes as routes
 from umwayi import accounttools as tools
-from umwayi import accountwire as wire
+from deploy import accountwire as wire
 
 NOW = 1700000000
 ADMIN_EMAILS = ["owner@example.test"]
@@ -552,7 +552,7 @@ class GuardTests(unittest.TestCase):
     REPO = Path(__file__).resolve().parent.parent
     FILES = (
         REPO / "umwayi" / "accountroutes.py",
-        REPO / "umwayi" / "accountwire.py",
+        REPO / "deploy" / "accountwire.py",
         REPO / "deploy" / "modal_web.py",
     )
 

@@ -1,4 +1,4 @@
-"""Users and user accounts, part 10: the real wiring helpers (muse try 8).
+"""Users and user accounts, part 10: the real wiring helpers (muse try 8). They live under deploy/ because no module of the umwayi package may import a network library, subprocess or deploy (the guards in tests/test_system.py, tests/test_automation.py and tests/adapters/test_claude_code.py).
 
 Pure of modal. Nothing here imports modal, starts no server, and keeps no
 secret. `prove` calls a linked tool's own whoami endpoint with the user's own
@@ -54,6 +54,15 @@ _QUEUE_ID_RE = re.compile(r"Q-[0-9]{4,}")
 _AUTH_SCHEME = "Bear" + "er"
 
 
+def _get_json(url, headers, timeout):
+    """GET url over https and return the parsed JSON. Raises on any failure. Logs no header and no body."""
+    if not isinstance(url, str) or not url.startswith("https://"):
+        raise ValueError("refused url")
+    request = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310  https only, checked above
+        return json.loads(response.read().decode("utf-8"))
+
+
 def secret_env_name(secret_ref: str) -> str:
     """The environment name that holds the token for `secret_ref`."""
     if not isinstance(secret_ref, str) or _SECRET_REF_RE.fullmatch(secret_ref) is None:
@@ -93,12 +102,11 @@ def prove(tool, secret_ref) -> dict:
         url = entry.get("url", "")
         if not isinstance(url, str) or not url.startswith("https://"):
             return {"ok": False, "account": None}
-        request = urllib.request.Request(
+        payload = _get_json(
             url,
-            headers={"Authorization": _AUTH_SCHEME + " " + token, "Accept": "application/json"},
+            {"Authorization": _AUTH_SCHEME + " " + token, "Accept": "application/json"},
+            WHOAMI_TIMEOUT_S,
         )
-        with urllib.request.urlopen(request, timeout=WHOAMI_TIMEOUT_S) as response:
-            payload = json.loads(response.read().decode("utf-8"))
         account = _account_of(tool, payload)
         if account is None:
             return {"ok": False, "account": None}
@@ -159,9 +167,7 @@ def fetch_google_keys(url: str = GOOGLE_CERTS_URL, timeout: int = WHOAMI_TIMEOUT
     """Fetch the Google sign in key list. Raises on any failure."""
     if not isinstance(url, str) or not url.startswith("https://"):
         raise ValueError("refused key url")
-    request = urllib.request.Request(url, headers={"Accept": "application/json"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        payload = json.loads(response.read().decode("utf-8"))
+    payload = _get_json(url, {"Accept": "application/json"}, timeout)
     keys = payload.get("keys") if isinstance(payload, dict) else None
     if not isinstance(keys, list) or not keys:
         raise RuntimeError("no keys answered")

@@ -251,7 +251,7 @@ Owner steps: none for the code. The privacy rules are an open question below.
 ### Part 10: the Modal web app (built)
 
 Part 10 is the deployed app on Modal. Its routes call parts 1 to 9 and hold no account logic of their own.
-The routes are `umwayi/accountroutes.py` (pure `dispatch`), the real wiring is `umwayi/accountwire.py` (pure of modal: the real whoami `prove`, the real `queue_add`, the Google keys fetch, the panel stub), and the deploy file is `deploy/modal_web.py`, in the style of `deploy/modal_projects.py`.
+The routes are `umwayi/accountroutes.py` (pure `dispatch`), the real wiring is `deploy/accountwire.py` (pure of modal: the real whoami `prove`, the real `queue_add`, the Google keys fetch, the panel stub), and the deploy file is `deploy/modal_web.py`, in the style of `deploy/modal_projects.py`.
 No file under `umwayi/` imports modal; the Modal client is used only by `deploy/modal_web.py`.
 The app reads secrets from the environment, fetches Google's keys, checks sessions on each call, and refuses strangers and non admins on admin routes.
 Part 9 (`umwayi/accountadmin.py`) landed in parallel: `dispatch` calls it through `ctx.admin` and imports it lazily only on admin routes, so the routes module loads with part 9 absent and tests inject a fake with the same four names.

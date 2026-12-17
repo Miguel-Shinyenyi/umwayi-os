@@ -89,7 +89,7 @@ def _google_keys():
     import sys
 
     sys.path.insert(0, TOOL)
-    from umwayi import accountwire
+    from deploy import accountwire
 
     now = time.time()
     if _KEYS["keys"] and now - _KEYS["at"] < KEYS_TTL_S:
@@ -109,7 +109,7 @@ def build_ctx(root=None):
 
     sys.path.insert(0, TOOL)
     from umwayi import accounts
-    from umwayi import accountwire
+    from deploy import accountwire
 
     store_root = root if root is not None else STORE_MOUNT
     ctx = _Ctx()

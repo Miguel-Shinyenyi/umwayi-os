@@ -6,7 +6,7 @@ from unittest import mock
 
 from tests.test_muse_try_08_chat import NOW, Base, chat, projects
 from umwayi import accountagents as agents
-from umwayi import accountwire as wire
+from deploy import accountwire as wire
 
 
 def reply_with(raw_of, agents=("helper-a",), seen=None):
