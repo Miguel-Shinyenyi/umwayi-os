@@ -12,6 +12,7 @@ Layout under the root given to FileStore.open::
 
     <root>/accounts/<id>/user.json      one JSON file per user
     <root>/accounts/<id>/projects.json  the user's project list
+    <root>/accounts/<id>/tools.json     the user's linked tools (part 7)
     <root>/accounts/audit.jsonl         one JSON object per line
 
 All writes use fsutil.atomic_write (or a locked append for the audit log) and
@@ -209,6 +210,15 @@ class Store(abc.ABC):
         """
         raise NotImplementedError("this store serves no project files")
 
+    def tools_path(self, uid):
+        """The file for one user's linked tools (part 7).
+
+        Only FileStore serves files. Other backends override this when they
+        serve tools. The default raises, so a backend without tools fails
+        loudly instead of silently writing nowhere.
+        """
+        raise NotImplementedError("this store serves no tool files")
+
 
 _LOCKS: dict = {}
 _LOCKS_GUARD = threading.Lock()
@@ -252,6 +262,16 @@ class FileStore(Store):
         _check_id(uid)
         _check_id(pid)
         return self._accounts / uid / "projects" / pid
+
+    def tools_path(self, uid):
+        """The file `<root>/accounts/<uid>/tools.json` (part 7).
+
+        The id passes the same check as user ids, so a path trick never
+        reaches the path. The file is returned, not created: readers must
+        not create, and writers make parents themselves.
+        """
+        _check_id(uid)
+        return self._accounts / uid / "tools.json"
 
     def _read_json(self, path: Path):
         try:

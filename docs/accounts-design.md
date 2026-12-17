@@ -32,7 +32,7 @@ Nothing of that is ever in the repository, a record, or a test.
 
 ## Current state
 
-The module has eleven parts. Parts 1 to 6 are built. Parts 7 to 11 are specified here and not built.
+The module has eleven parts. Parts 1 to 7 are built. Parts 8 to 11 are specified here and not built.
 The order is 1, then 2, then 3, then 4, then 5 and 6, then 7, then 8 and 9, then 10, then 11.
 
 ### Part 1: accounts core (built)
@@ -183,10 +183,11 @@ Checks for part 6:
 Pure code: the story record, the video record, the bible builder.
 Owner steps: none for the code. The video bytes live with the host store.
 
-### Part 7: linked tools (specified, not built)
+### Part 7: linked tools (built)
 
-Part 7 holds one connection record per user and tool: google, github, vercel, neon, and other.
-Each record holds the tool name, the account label, and a state of unverified or verified.
+Part 7 is pure code in `umwayi/accounttools.py`, tested in `tests/test_muse_try_08_tools.py`. It has no network and no clock except a passed `now`.
+It holds one connection record per user and tool: google, github, vercel, neon, and other.
+Each record holds the tool name, the account label, a state of unverified or verified, a `secret_ref`, the account name the tool answered, and stamps.
 A tool account may differ from the sign in account.
 Verification is a proof call with the user's own token to the tool's own whoami endpoint.
 The token itself is never in a file of the repo or in a record.
@@ -317,6 +318,12 @@ Owner steps: none beyond part 10.
 - The bible is built from sorted entries, not from read order (part 6). Both the walk and the section writers sort by goal and task, so a shuffled planting gives the same bytes. The fixed cue list and the 12 line cap keep `Problems solved` deterministic.
 - Part 6 takes no clock. The part 3 reads it needs (`get_project`, `current_goal`) run with when None, like the part 4 admin poll read and the part 5 work helper, so an admin bible view is audited and visible to that user.
 - Caps for part 6: story text 8 KiB with a fixed cut marker, part file 64 KiB, first line 160 chars, list limit 100, problems 12 lines.
+- One tools file per user behind a new store method (part 7). `FileStore.tools_path` validates the id like `project_dir` and returns `<root>/accounts/<uid>/tools.json`. Writes are atomic under the store lock and the file keeps the 64 KiB cap, so the part 1 limits live in one place.
+- The secret guard is reused, not copied (part 7). `link` and `verify` call the part 4 `accountchat._check_secret` itself, so no literal secret shape sits in the new module or its test, and a token shaped label, ref, or answered account is refused with the part 4 secret line.
+- A failed proof raises one fixed line (part 7). A bad proof, a raising prover, or a bad shape raises `The tool could not be verified.` An unverified record is then unchanged; a verified record whose proof later fails is set back to unverified with its account and stamp cleared.
+- The tools audit reuses what `get_user` (part 7). The part 1 audit set stays closed, like the chat reusing `get_project`. Only an admin list of another user's tools is audited; writes stay owner only, so even an admin cannot unlink or verify another user's record.
+- The WHOAMI table is pure data (part 7). Each known tool names its whoami URL, the response field that names the account, and the Bearer header style. `other` maps to none, so its proof is always refused. The vercel and neon fields are the most defensible guess, not a checked fact.
+- Caps for part 7: 16 records per user, 3 per tool, label 80 chars, `other` name 40 chars, answered account 80 chars, `secret_ref` `[a-z0-9._-]{1,64}`. A duplicate (tool, label) is refused. Five tools times 3 caps the reachable total at 15; the 16 cap guards future tools.
 
 ## Open questions
 

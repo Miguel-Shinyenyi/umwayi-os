@@ -28,6 +28,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-17 | 478 | G-0300, the guide points on pull request 476: unreadable grow state fails the auto cap closed, the counter saves before each call, the Muse fallback is muse only, notes print after an ask | tests.test_muse_try_07_wire tests.test_muse_try_07_g299 tests.test_muse_try_07_agentmodel tests.test_muse_try_07_vetstrict tests.test_muse_try_07_excerpt tests.test_muse_try_07_brief |
 | 2026-12-17 | 477 | goalci gains a shadow guard that fails diffs dropping a test name or cutting most test lines | python3 -B -m unittest tests.goal.test_q0767_shadow_guard, 15 tests, OK |
 | 2026-12-17 | 476 | Muse try 7 options, a known-limits part listing the options of the helper tools and of GitHub that umwayi-os does not use yet | python3 -m unittest tests.test_limits_numbers tests.test_limit_number_clash tests.test_generated_files tests.test_docs |
+| 2026-12-17 | see the pull request | Muse try 8, part 7 of users and user accounts: linked tools | tests/test_muse_try_08_tools.py |
 | 2026-12-17 | see the pull request | Muse try 8, part 6 of users and user accounts: stories, videos and the bible | tests/test_muse_try_08_story.py |
 | 2026-12-17 | see the pull request | Muse try 8, part 3 of users and user accounts: projects and modules with versioned main goals | tests/test_muse_try_08_projects.py |
 | 2026-12-17 | see the pull request | Muse try 8, part 4 of users and user accounts: project chat with the panel | tests/test_muse_try_08_chat.py |
