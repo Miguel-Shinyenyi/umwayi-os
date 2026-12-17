@@ -1040,6 +1040,14 @@
    "seconds": 9.6,
    "shard": 3
   },
+  "tests/test_g0306_fixes.py": {
+   "seconds": 9.6,
+   "shard": 2
+  },
+  "tests/test_g0306_wire.py": {
+   "seconds": 9.6,
+   "shard": 5
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 3
