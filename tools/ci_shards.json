@@ -1324,6 +1324,10 @@
    "seconds": 19.5,
    "shard": 3
   },
+  "tests/test_muse_try_07_g302.py": {
+   "seconds": 19.5,
+   "shard": 5
+  },
   "tests/test_muse_try_07_gaps.py": {
    "seconds": 19.5,
    "shard": 3

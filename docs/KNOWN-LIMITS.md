@@ -4140,7 +4140,7 @@ G-0301 (2026-12-17), the guide points on pull request 478 and one real fault. Th
 
 ### 500. What the excerpt allowance pass still does not cover
 
-The allow pass (2026-12-17) lets the project key rule excerpts (false is off for all, true is on for all helpers on any root, a list is on for those only, absent is on for a known helper on a public root), keys the replay on the prompt templates, extends fixed claims with areas the aim or checks name, and repairs leaves refused only for nocheck with one guide ask each. It still leaves edges. A list entry matches a known agent name exactly, with no case folding, and an entry that names nobody never matches. The replay version hashes the guide, gaps, proven and judge prompt texts only, so a split prompt change asks nothing again. The claim step reads only tokens with a slash in them that are files of the map, so a bare file name never extends a claim, and at most four areas are added per leaf, in named order. A repair runs only for a leaf refused solely for nocheck, at most three per pass, and the reply parses whole, so the guide preamble lands in the leaf checks as sentences beside the new command.
+The allow pass (2026-12-17) lets the project key rule excerpts (false is off for all, true is on for all helpers on any root, a list is on for those only, absent is on for a known helper on a public root), keys the replay on the prompt templates, extends fixed claims with areas the aim or checks name outside the leaf new list (a path in new is never looked up), and repairs leaves refused only for nocheck with one guide ask each. It still leaves edges. A list entry matches a known agent name exactly, with no case folding, and an entry that names nobody never matches. The replay version hashes the guide, gaps, proven and judge prompt texts only, so a split prompt change asks nothing again. The claim step reads only tokens with a slash in them that are files of the map, so a bare file name never extends a claim, and at most four areas are added per leaf, in named order, and a path in the leaf new list never extends a claim either. A repair runs only for a leaf refused solely for nocheck, at most three per pass, and the reply parses whole, so the guide preamble lands in the leaf checks as sentences beside the new command.
 
 ### 501. What the judge future aim note and the created files block still do not cover
 
@@ -4151,6 +4151,14 @@ The judge future note (Out-17, 2026-12-17) tells both judges that the aim descri
 - A missing test refusal still needs judge care. When the aim asks for a test and names no file, the judge decides from the slice alone.
 - A contradiction still rejects. Ask17, where the aim contradicts what the slice file says it does, stays a reason to reject.
 - Number 499 is held for the parallel g301 build on another branch, so this branch alone shows a gap at 499 until both merge.
+
+### 502. What the G-0302 fail closed pass still does not cover
+
+G-0302 (2026-12-17), the guide points on pull request 480 (G-0302). An unreadable project file means no excerpts for anyone, with the note naming the agent and the unreadable file; a missing file keeps the old default. An unreadable agents file drops every guide name on a root that is not public, and keeps them on a public root. `excerpts: true overrides the public rule.` A grow pass with that setting on a root that is not public prints the fixed line first. A goal record that cannot take the grant still leaves the grant standing, with the fixed line saying so. An unreadable new list skips the claim extension for that node.
+
+- The tree lock is still caught only where the pass can skip the step: grow, tree sync and tree draw print the fixed line. The goal run, plan and repair lanes take their own lock and raise their own busy word instead; they never see this lock.
+- The claim extension still reads only tokens with a slash that are files of the map, at most four areas per leaf, never an owner or protected area, and never a path of the leaf new list.
+- The vet aim route stays removed: a word only in the aim is refused, and a leaf without a readable new list keeps its extension skipped rather than extended.
 
 ## Helper tools and the repository
 
