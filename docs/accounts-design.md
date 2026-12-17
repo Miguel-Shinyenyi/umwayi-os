@@ -365,6 +365,7 @@ Owner steps: none beyond part 10. The part 10 run maps these files into `ctx.sta
 - Pages read routes, never data (part 11). A page only shows what the routes return, so isolation stays in parts 1 to 9 and the page cannot leak another user's data by itself.
 - Polling stops when hidden (part 11). The chat polls every 5 seconds while visible and clears its timer on hide, so background tabs make no calls.
 - Sign in posts the id token once (part 11). The Google script URL is a constant, the client id comes from a meta tag the server fills, and the repo holds `CLIENT_ID_HERE`, so no secret or token shape ever sits in the pages.
+- The self project is the admin's live view of umwayi-os (Q-0806, owner decision 2026-12-17): interactive, live and with private items. It reuses the board and mind map read models over a plain work folder (`accountboard.board_of_root`, `mindmap_of_root`), keeps its chat in the admin's own account folder under a reserved id that is in no project list, and has no route for any owner command. Live on Modal means a thread in the slice publishes one state file every 10 seconds (about 10 seconds old at most); locally the page reads the folder directly. The admin's task requests reach the container through an inbox file the publisher runs, so the web app never runs the queue command itself.
 
 ## Open questions
 

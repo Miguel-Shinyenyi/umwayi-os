@@ -1660,6 +1660,10 @@
    "seconds": 0.0,
    "shard": 3
   },
+  "tests/test_q0806_self_view.py": {
+   "seconds": 9.3,
+   "shard": 6
+  },
   "tests/test_queue.py": {
    "seconds": 6.0,
    "shard": 4

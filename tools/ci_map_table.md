@@ -272,6 +272,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_q0232_slice_cleanup.py` | `umwayi.json` |
 | `tests/test_q0232_stop_cleanup.py` | `umwayi.json` |
 | `tests/test_q0272_veto_head.py` | `umwayi.json` |
+| `tests/test_q0806_self_view.py` | `docs` |
 | `tests/test_quick_before_publish.py` | `umwayi.json` |
 | `tests/test_quickstart.py` | `README.md`, `docs`, `rules.yaml` |
 | `tests/test_reopen.py` | `adapters`, `rules.yaml` |

@@ -446,6 +446,7 @@
   "tests/test_q0272_veto_head.py": ["umwayi.json"],
   "tests/test_q0277_missing_required.py": [],
   "tests/test_q0277_status_state.py": [],
+  "tests/test_q0806_self_view.py": ["docs"],
   "tests/test_queue.py": [],
   "tests/test_queue_first.py": [],
   "tests/test_queue_intent.py": [],
