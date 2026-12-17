@@ -2996,9 +2996,10 @@ class Q0595SliceLinesTests(Q0595Case):
 
 
 class Q0595SnapshotTests(unittest.TestCase):
-    """Point 3: the snapshot keeps the owner's stored sign-in place, with its modes."""
+    """Point 3, changed by G-0304 PR 4 (the owner 2026-12-17): the snapshot no longer keeps the owner's stored sign-in. It
+    lives on the private Volume `umwayi-cli-logins` and is copied in for a slice only (tests/test_g0304_logins.py)."""
 
-    def test_save_and_restore_keep_the_sign_in_file_and_its_mode(self):
+    def test_save_and_restore_leave_the_sign_in_file_out_and_keep_the_rest(self):
         import shutil
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -3008,12 +3009,14 @@ class Q0595SnapshotTests(unittest.TestCase):
         place.parent.mkdir(parents=True)
         place.write_text('{"providers": {"meta": {"mechanism": "oauth"}}}\n', encoding="utf-8")
         os.chmod(place, 0o600)
+        (home / "root").mkdir()
+        (home / "root" / "work.txt").write_text("work\n", encoding="utf-8")
         n = slice_snapshot.save(home, store)
         self.assertEqual(n, 1)
         shutil.rmtree(home)  # a new container: the disk is gone
         self.assertEqual(slice_snapshot.restore(store, home), 1)
-        self.assertTrue(place.is_file())
-        self.assertEqual(os.stat(place).st_mode & 0o777, 0o600)
+        self.assertFalse(place.exists(), "the sign-in is not in the snapshot")
+        self.assertEqual((home / "root" / "work.txt").read_text(encoding="utf-8"), "work\n")
 
 
 from umwayi import amend, goallog, logbook, panel, rules

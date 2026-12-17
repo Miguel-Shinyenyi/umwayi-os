@@ -160,7 +160,7 @@ _OWNER = re.compile(r"[0-9a-f]{16}")  # the user id format of umwayi/accounts.py
 
 def _owner(raw, where):
     """`owner`: the id of the user who owns the project, or not given. Anything else is refused."""
-    if "owner" not in raw:
+    if "owner" not in raw or raw["owner"] is None:  # a file written from the dataclass has `"owner": null`
         return None
     value = raw["owner"]
     if not (isinstance(value, str) and _OWNER.fullmatch(value)):

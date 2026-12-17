@@ -120,7 +120,7 @@ class SliceTests(Case):
         self.assertTrue(snapshot.take_lease(self.store, 1000, 500))
         r = self.slice(now=1200)
         self.assertEqual((r["exit"], r["why"]), (0, "lease_held"))
-        self.assertTrue(all(a[-1] in ("usage", "status") for a, _kw in self.calls))  # only the sign-in probe ran
+        self.assertTrue(all(a[-1] in ("usage", "status", "whoami") for a, _kw in self.calls))  # only the sign-in probe ran
         self.assertTrue((self.store / snapshot.LEASE).exists())  # the other container's lease is not taken away
         r = self.slice(now=1501)  # it ran out: taken over
         self.assertEqual((r["exit"], r["saved"]), (0, 1))
@@ -192,7 +192,7 @@ class HelperTests(Case):
         self.status_exit = 1  # G-0304 PR 4: `claude auth status` says not signed in (no API key variable is read any more)
         r = self.slice(environ={"GH_TOKEN": secret})
         self.assertEqual((r["exit"], r["why"]), (3, "no_sign_in_variable"))
-        self.assertTrue(self.calls and all(a[-1] in ("usage", "status") for a, _kw in self.calls))  # only the probe ran
+        self.assertTrue(self.calls and all(a[-1] in ("usage", "status", "whoami") for a, _kw in self.calls))  # only the probe ran
         self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", self.out[-1])  # the names, so the owner knows what to set
         self.assertNotIn(secret, "\n".join(self.out))
         self.assertFalse(self.store.exists())  # no lease, no snapshot

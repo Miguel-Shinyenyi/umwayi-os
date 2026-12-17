@@ -730,8 +730,9 @@ class ProjectOwnerTests(unittest.TestCase):
     def test_owner_is_optional_and_must_be_a_user_id(self):
         from deploy import projects as pj
         self.assertIsNone(pj._one(0, dict(self.RAW)).owner)
+        self.assertIsNone(pj._one(0, dict(self.RAW, owner=None)).owner)
         self.assertEqual(pj._one(0, dict(self.RAW, owner="0123456789abcdef")).owner, "0123456789abcdef")
-        for bad in ("", "admin", "../0123456789abcde", "0123456789ABCDEF", "0123456789abcde", 12345, None, ["x"]):
+        for bad in ("", "admin", "../0123456789abcde", "0123456789ABCDEF", "0123456789abcde", 12345, ["x"]):
             with self.assertRaises(pj.ProjectsError, msg=repr(bad)):
                 pj._one(0, dict(self.RAW, owner=bad))
 
