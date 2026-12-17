@@ -3425,7 +3425,8 @@ class _Run:
         """The tester and the guide's check. Side by side when the environment says so and they are two different
         helpers (one helper's spend is read from one window, so its two runs are never at once); else one after the
         other, as before. A fix try keeps the old order."""
-        self.shadow_check()
+        if self.shadow_check():
+            return  # flagged: neither the tester nor the guide's check starts
         if (type(self) is _Run and getattr(self.env, "review_beside", False) and self.g["tester"] != self.g["guide"]
                 and self.side_room()):
             self.review_side_by_side()
@@ -3440,11 +3441,13 @@ class _Run:
         try:
             diff = GIT.fix_diff(self.root, self.worktree, self.base)
         except gg.Refused:
-            return
+            return False
         problem = goalci.shadow_guard(diff)
-        if problem:
-            self.keep_why([f"shadow guard: {problem}"])
-            self.finish("check_failed")
+        if not problem:
+            return False
+        self.keep_why([f"shadow guard: {problem}"])
+        self.finish("check_failed")
+        return True
 
     SIDE_SHARES = {"tester": 2, "check": 4}  # side by side: the tester may spend a half of what is left, the check a quarter
 

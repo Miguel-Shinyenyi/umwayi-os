@@ -62,6 +62,19 @@ class RunTests(base.FixCase):
         self.assertEqual(out.state, "in review")
 
 
+class StopTests(unittest.TestCase):
+    def test_review_runs_neither_helper_when_the_guard_flags_the_diff(self):
+        run = gr._Run.__new__(gr._Run)
+        run.shadow_check = lambda: True
+        run.tester_run = mock.Mock()
+        run.check_run = mock.Mock()
+        run.review_side_by_side = mock.Mock()
+        run.review()
+        run.tester_run.assert_not_called()
+        run.check_run.assert_not_called()
+        run.review_side_by_side.assert_not_called()
+
+
 class NoAliasTests(unittest.TestCase):
     def test_goalrun_names_the_guard_and_defines_no_alias(self):
         source = inspect.getsource(gr)
