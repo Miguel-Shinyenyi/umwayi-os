@@ -74,6 +74,8 @@ Every start also reserves a budget first and is settled when it ends (see [Budge
 - Kiro: a headless run can only use the tools in `trust_tools`, and only when the rules also say Yes (Kiro denies untrusted tools, the hook denies the rest). `--trust-all-tools` is never used. The hook file you added is checked before every start; without it, or if it does not match exactly, the run is refused (exit 2).
 - To keep a prompt out of every process list, give it with `--prompt-file` or `-`: `--prompt TEXT` puts it in umwayi's own arguments, and Claude Code gets it as an argument anyway (KNOWN-LIMITS 35 and 44).
 
+`session: true` on an agent builds a `--session-id` only when the caller passes a task id. Today the goal supervisor does not pass one, so the key does nothing until it does.
+
 ## Decisions log
 
 Newest first. Each row names where it was decided.

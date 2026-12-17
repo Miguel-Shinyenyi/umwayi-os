@@ -118,17 +118,17 @@ def audit(root: Path) -> dict:
             continue
         for key in keys:
             hits, total = readers_for(key, files, root)
-            status = "used" if hits else "unread"
+            status = "used" if hits else "not found"
             rows.append({"config": entry["config"], "key": key, "readers": hits,
                          "hits": total, "status": status})
-            if status == "unread":
+            if status == "not found":
                 unread.append("%s:%s" % (entry["config"], key))
     for key in ANYPROJECT_KEYS:
         hits, total = readers_for(key, files, root)
-        status = "used" if hits else "unread"
+        status = "used" if hits else "not found"
         rows.append({"config": "anyproject", "key": key, "readers": hits,
                      "hits": total, "status": status})
-        if status == "unread":
+        if status == "not found":
             unread.append("anyproject:%s" % key)
     return {"rows": rows, "unread": unread, "errors": errors}
 
@@ -138,9 +138,9 @@ def table(result: dict) -> str:
     for row in result["rows"]:
         readers = ", ".join(row["readers"]) if row["readers"] else "-"
         lines.append("%s | %s | %s | %s" % (row["key"], row["config"], readers, row["status"]))
-    lines.append("unread: %d" % len(result["unread"]))
+    lines.append("keys not found in code: %d (a string match: not proof that a key is unused)" % len(result["unread"]))
     for name in result["unread"]:
-        lines.append("unread: %s" % name)
+        lines.append("not found in code: %s" % name)
     for error in result["errors"]:
         lines.append(error)
     return "\n".join(lines) + "\n"

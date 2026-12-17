@@ -1,6 +1,6 @@
 section: Free CLI routes
 title: What the route table and the probe command do not cover
-number: 510
+number: 511
 
 - The table in `umwayi/routetable.py` is a claim, not a fact. None of the eleven routes is marked verified: the non-interactive flags, the limit messages, the reset rules and the data use of each CLI were written from the guide's plan and were not checked against that CLI's own `--help`. On this machine only a GitHub Copilot shim was found, and it reported that the real CLI is not installed. A probe on a real install is the check, and a wrong flag shows up there.
 - A route is disabled until two things exist: a recorded probe in `.umwayi/probes.json` and the owner's line `accept NAME` in `.umwayi/routes-accepted.txt`. A probe never enables a route. Nothing in this change starts a route for real work: there is no switch, no `routes.json` and no hand-over of notes yet.

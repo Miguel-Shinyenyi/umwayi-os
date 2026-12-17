@@ -4189,6 +4189,15 @@ Read on 2026-12-16 from `muse exec --help`, `claude --help`, `gh pr merge --help
 - A root behind its local `origin/main` prints one fixed line naming the count. `grow --auto` and each `keep` round then run nothing; manual `grow` prints the line and still runs. A root that is not a git checkout, has no `origin/main` ref, or whose git call fails reads as not behind and still runs.
 - The save folder and the backup folder are runtime records, never tracked files: the save folder must sit where git ignores it, and the backup folder inherits the ignore mark of `.umwayi`.
 
+### 510. What the guide's G-0305 fixes do not cover
+
+- A root that cannot say whether it is behind origin/main (not a git checkout, no `origin/main` ref, or a failing git call) still runs the grow pass, because a project with no remote is a normal project. The pass prints one fixed line, so silence is never read as a clean answer. A root that is known to be behind runs nothing, as before.
+- The saved asks hold full prompts. A prompt can hold project code and, on a bad day, a pasted secret, and the saved text is not redacted. The folder is made with mode 700 and each file with mode 600, and a private root refuses `--save-asks` unless excerpts are allowed, but nothing removes a secret that was in the prompt.
+- The schema file for a Muse structured reply sits in `.umwayi/tmp` of the root (mode 600) and is removed when the process ends. A killed process leaves the file there, in the project's own ignored folder.
+- `permission_profile` is not checked against Muse's own list, because the installed Muse help names none. The first run command built with a profile prints one line on standard error that says so. A wrong name fails when Muse starts.
+- The config audit is a string match. It shows that a key name appears in code, not that the code reads it as a config key.
+- `session: true` builds a `--session-id` only when the caller passes a task id. The goal supervisor does not pass one today.
+
 ## Goal loop and grow pass
 
 ### 504. The grow root kept 40 mixed claims and dropped whole top folders
@@ -4299,7 +4308,7 @@ generic keys.
 
 ## Free CLI routes
 
-### 510. What the route table and the probe command do not cover
+### 511. What the route table and the probe command do not cover
 
 - The table in `umwayi/routetable.py` is a claim, not a fact. None of the eleven routes is marked verified: the non-interactive flags, the limit messages, the reset rules and the data use of each CLI were written from the guide's plan and were not checked against that CLI's own `--help`. On this machine only a GitHub Copilot shim was found, and it reported that the real CLI is not installed. A probe on a real install is the check, and a wrong flag shows up there.
 - A route is disabled until two things exist: a recorded probe in `.umwayi/probes.json` and the owner's line `accept NAME` in `.umwayi/routes-accepted.txt`. A probe never enables a route. Nothing in this change starts a route for real work: there is no switch, no `routes.json` and no hand-over of notes yet.
@@ -4308,3 +4317,16 @@ generic keys.
 - Route data use is `unverified` for ten routes and `local` for the laptop Ollama. A route with an `unverified` data use must not touch a private root. That refusal is built with the switch in a later change.
 - Ollama on Modal is in the table and is not probed. It waits for the Modal step, which waits for the owner's word to deploy.
 - A route name is not an agent platform. `agents.yaml` with `platform: codex` is refused with the same line as any unknown platform, which names the four real platforms. Existing tests use `codex` as their unknown platform, so no new line was added for it.
+
+## Agent routes
+
+### 512. What the helper seats and the swap do not cover
+
+- `umwayi/routeswitch.py` is pure data and file code. Nothing calls it yet: the goal supervisor and the driver do not seat helpers through it, so no run is swapped today. Wiring it in is a later pull request and an owner stop.
+- Three helpers sit at once: Claude Code in seat 0 and two rotating seats. Claude Code is never swapped out, even when its own limit is reached; then the run simply fails as it does today.
+- The pool is OpenCode, Muse, and any route that has the owner's `accept NAME` line and a recorded probe that ran. The order is fixed: OpenCode, Muse, then the routes in sorted order. Nothing weighs quality, speed or price.
+- Any non-zero exit of a rotating helper counts as a limit, as the owner ordered for an unknown message, so a helper that failed for another reason (a bad flag, a sign in lost) is also swapped out for an hour. The switch line says `known` or `unknown` in the record, not in the printed line.
+- A helper stays out for one hour after a limit (`DEFAULT_RESET_S`). The real reset rule of each CLI is unverified, so this is a guess, not a fact.
+- A routes file that cannot be read, has the wrong shape, or is over 64 KiB leaves only Claude Code, and the file is not overwritten.
+- Only the last 50 switches are kept. The user and the project admin each give one answer per switch; the answer changes nothing by itself, the caller decides what an answer means.
+- The hand-over passes the previous helper's notes file (`.umwayi/handover/<task>.md`, at most 8 KiB, refused whole when it holds a key shaped string) and the code map slice of the task's files. A key shape is found by a fixed list of shapes and can miss a new kind of key. A start-over is a fresh path name; nothing creates or deletes that folder here.
