@@ -716,6 +716,10 @@
    "seconds": 1.2,
    "shard": 5
   },
+  "tests/goal/test_signal_fix.py": {
+   "seconds": 9.6,
+   "shard": 2
+  },
   "tests/goal/test_stacked_tasks.py": {
    "seconds": 3.8,
    "shard": 3
