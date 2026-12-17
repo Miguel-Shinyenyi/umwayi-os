@@ -294,6 +294,7 @@
   "tests/test_g0304_deploy.py": [".github", "docs"],
   "tests/test_g0304_logins.py": ["docs", "docs-parts"],
   "tests/test_g0304_routes.py": [],
+  "tests/test_g0304_switch.py": [],
   "tests/test_g0305_fixes.py": ["tools"],
   "tests/test_g0306_fixes.py": ["docs"],
   "tests/test_g0306_wire.py": [],
