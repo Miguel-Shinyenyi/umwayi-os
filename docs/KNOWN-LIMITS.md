@@ -4182,9 +4182,117 @@ Read on 2026-12-16 from `muse exec --help`, `claude --help`, `gh pr merge --help
 
 ## Grow pass tools
 
-### 502. What the grow save, fresh and behind tools do not cover
+### 503. What the grow save, fresh and behind tools do not cover
 
 - `--save-asks DIR` keeps every helper prompt byte for byte with its reply, plus `asks.json` with N, role, agent, when and char counts. It refuses on a private root without the `excerpts: true` project key, a DIR that is not empty or inside `.git`, and a DIR under the root that git does not ignore. At most 200 asks are kept and one file holds at most 200 KiB, so a very long pass is cut and the counts still name the full reply.
 - `--fresh` copies the grow state and tree files to `.umwayi/backup/<UTC stamp>-...` (at most 10 stamps) and then clears the asked keys, the asked-today counter and all but the root node. It never clears `calls_today` and refuses when any node is queued or running. Manual use only: `keep` and `--auto` reject `--fresh`.
 - A root behind its local `origin/main` prints one fixed line naming the count. `grow --auto` and each `keep` round then run nothing; manual `grow` prints the line and still runs. A root that is not a git checkout, has no `origin/main` ref, or whose git call fails reads as not behind and still runs.
 - The save folder and the backup folder are runtime records, never tracked files: the save folder must sit where git ignores it, and the backup folder inherits the ignore mark of `.umwayi`.
+
+## Goal loop and grow pass
+
+### 504. The grow root kept 40 mixed claims and dropped whole top folders
+
+- The tree root claim list held at most 40 entries, sorted with root
+  files mixed in, so a repository with many root files lost top folder
+  claims such as tests/, tools/, umwayi/ and ui/.
+- Every leaf that claimed a dropped folder counted as outside its
+  parent and went over capacity, and the pass line showed only the
+  bare count, so the reason stayed invisible.
+- The tree cap is now 200 claims, the root builder keeps every top
+  folder claim first and cuts root files only, and a pass that starts
+  on an older cut list refreshes the root area before placing.
+- The pass line now says why leaves went over capacity, with counts
+  for width, depth, outside and shape, and it names the root files
+  left out when the cap still bites.
+
+## Muse agent options (try 7, Opt-2 to Opt-4), found while building them
+
+### 505. what the new agent keys do not do yet
+
+These are facts of the code of this change. No real Muse or Claude Code ran with it; the flag names and value words were read from `muse exec --help` and `claude --help` only.
+
+- `compaction: off` carries no flag. The installed `muse` binary lists no flag that switches compaction off, so `off` is accepted and builds the same list as `auto`. Only a strategy word adds `--context-compaction-strategy`.
+- The Muse `--session-id` is `umwayi-` plus 32 hex digits of the task id, not a UUID as the help text says. Whether a real `muse exec` accepts it is not checked (M3 owns the real check).
+- `fallback_models` is Muse only. Claude Code runs are never scanned for a gone model: no equivalent of the `model_gone` text was found in the tests or the adapter, and umwayi never reads a Claude Code run's stderr. The key is refused for every other platform.
+- `session: false` on Muse carries `--no-session-log`. The task named the false mapping only for Claude Code (`--no-session-persistence`); the Muse mapping is the parallel flag from its own help.
+- `session: true` carries an id only when the caller passes a task id to the argv builder. No command line flag carries one yet, so `agent run` with `session: true` still builds no `--session-id`; the goal supervisor wiring is later work.
+- The plan's effort column for a Muse task is unchanged. `agent run --effort` and the agent file `effort` now reach a Muse run, but goalrun.py and goal.py are untouched, so a goal task still cannot name an effort for Muse.
+
+## Agent options
+
+### 506. What the try-7 agent option keys (Opt-1, Opt-5 to Opt-8) do not cover yet
+
+Step 12 (2026-12-17): an agent entry may carry nine optional keys, each refused
+on the wrong platform and absent by default (absent leaves the argv byte for
+byte as before). `schema` lets one ask carry a JSON schema (Muse
+`--output-schema` with a temp file, Claude Code `--json-schema` with
+`--output-format json`); the vote, gaps and proposal schemas live as data in
+`umwayi/agentflags.py` with a parser that equals the pipe parser on the saved
+real replies, but no grow, vote or plan caller is switched to schemas.
+`max_budget_usd` (0.01 to 100) passes `--max-budget-usd` on Claude Code; Muse
+has no such flag, so the UU count after the run stays the cap there.
+`system_text` (a project file, at most 8 KiB, read at launch) and
+`exclude_dynamic` pass `--append-system-prompt` and
+`--exclude-dynamic-system-prompt-sections`; Muse lists no equivalent, so both
+are refused there. `images` (1 to 4 .png or .jpg, each at most 5 MiB) passes
+repeatable `--image` on Muse only; `add_dirs` (1 to 4 existing folders, never
+the home folder or /) passes `--add-dir` on Claude Code only. `allowed_tools`
+and `disallowed_tools` (1 to 30 names) pass `--allowedTools` and
+`--disallowedTools`; never looser (no bare `*`, no bare `Bash`, no overlap).
+`permission_profile` passes `--permission-profile` on Muse only; the help names
+no fixed profile words, so any plain id word is accepted. The other branch
+(muse/try-07-agentopts) changes the same launcher lines for fallback models,
+compaction, max tool output bytes, session and effort; the merge is resolved by
+hand after.
+
+- The Muse schema temp file is written at argv build time and not removed
+  after the run; a later step should pass it through the run folder or remove
+  it when the run ends.
+- A Claude Code ACP chat ignores the new run flags the way it ignores the file
+  model today; the keys are validated but change nothing on that transport.
+- `parse_structured` on JSON of the wrong shape is a ValueError; only a
+  non-JSON answer falls back to the pipe parser.
+
+## The periodic scan uncalled check (muse try 7, rule u)
+
+### 507. the uncalled check only sees merge-added public functions in three folders, and one same-file mention counts as used
+
+These are facts of the code of this change (`umwayi/scan.py`, rule u). Nothing else was changed.
+
+- Only functions and classes added by a merge commit are ever candidates. The scan reads `git log --merges --first-parent` since the last scan date, or the last 30 days for the first scan, and `git diff` of each merge's first parent range. A function added by a direct push to main, by an unmerged branch, or by an edit that is not a merge is never a finding.
+- Only public module level `def` and `class` lines in `umwayi/`, `deploy/` and `tools/` count. Methods, nested functions, private and dunder names, `main`, and anything in a file named like `*_cli.py` are skipped before any counting starts.
+- A name counts as used when any line outside its own definition line names it as a whole word, including a mention in a comment or docstring of the same file, an export through `__all__`, or a string inside `getattr`. Only test files (`tests/`, `test_*.py`) are excluded from the search, so a helper called only from tests still reports as uncalled, and a helper whose only mention is in prose docs also reports, because docs are not searched.
+- A project whose code is not a git checkout gets no uncalled findings at all. Any git failure prints one fixed line (`scan: uncalled skipped, git could not be read`) and the rule gives nothing, so a finding is never invented from an unreadable history.
+- Verified on this repository's own history: the guard functions pull request 477 added to `umwayi/goalci.py` would have flagged only their uncalled entry point at merge time, because the helpers already called each other in the same file; with the wiring of pull request 479 in the tree, none of them reports today.
+
+## Muse try 7, step Opt-9: any host
+
+### 508. Outside four git helpers the goal loop still names main, origin and gh
+
+Found while building Opt-9 items 1 to 4. Only `umwayi/goalgit.py`, `umwayi/goalworktree.py`, `umwayi/goalpush.py` and
+`umwayi/goalpr.py` build the project's own branch, remote, prefix and host names from `umwayi.json`. Every other file
+in the map in `docs/any-host-map.md` still names this repository's setup.
+
+- The branch a task file records still comes from the supervisor and the run, which still write `umwayi/` names.
+- The goal branch cut and the goal worktree in `umwayi/goalcombine.py`, and the CI, conflict and loop steps that read
+GitHub, still assume `origin/main` and the `umwayi/` prefix.
+- The tools under `tools/` and the drivers under `deploy/` still pass `origin/main` and call `gh` directly.
+- The kept branch prefix stays `umwayi/kept/`, the push refusal words stay `origin`, and the stale sentence still says
+main, so a planted project sees today's words in those corners.
+- A planted remote that GitHub does not serve still refuses at the rules and the URL checks, which is today's
+behaviour for a non-GitHub origin.
+
+## Config audit (try 07)
+
+### 509. Short generic config keys match broadly, so their used verdict is weak
+
+The Opt-12 audit counts a key as used when its string appears as a dict key
+or attribute read anywhere under umwayi, deploy or tools. For distinctive
+keys such as `credits_uu` or `jobs_file` that is a real proof of use. For
+short generic keys such as `name`, `at`, `run`, `day` or `type` the same
+match fires on unrelated code, so `used` only means no reader was proven
+absent. The ratchet test still fails when any key loses every match, which
+is the case that matters: a key nobody reads at all. A stricter match (the
+config's own validator module first) would strengthen the verdict for the
+generic keys.

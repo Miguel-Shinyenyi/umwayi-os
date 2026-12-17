@@ -1,6 +1,6 @@
 section: The periodic scan uncalled check (muse try 7, rule u)
 title: the uncalled check only sees merge-added public functions in three folders, and one same-file mention counts as used
-number: 502
+number: 507
 
 These are facts of the code of this change (`umwayi/scan.py`, rule u). Nothing else was changed.
 

@@ -1,6 +1,6 @@
 section: Agent options
 title: What the try-7 agent option keys (Opt-1, Opt-5 to Opt-8) do not cover yet
-number: 502
+number: 506
 
 Step 12 (2026-12-17): an agent entry may carry nine optional keys, each refused
 on the wrong platform and absent by default (absent leaves the argv byte for

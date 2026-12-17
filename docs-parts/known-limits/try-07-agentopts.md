@@ -1,6 +1,6 @@
 section: Muse agent options (try 7, Opt-2 to Opt-4), found while building them
 title: what the new agent keys do not do yet
-number: 502
+number: 505
 
 These are facts of the code of this change. No real Muse or Claude Code ran with it; the flag names and value words were read from `muse exec --help` and `claude --help` only.
 

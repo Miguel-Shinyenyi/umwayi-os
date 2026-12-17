@@ -1,6 +1,6 @@
 section: Config audit (try 07)
 title: Short generic config keys match broadly, so their used verdict is weak
-number: 502
+number: 509
 
 The Opt-12 audit counts a key as used when its string appears as a dict key
 or attribute read anywhere under umwayi, deploy or tools. For distinctive

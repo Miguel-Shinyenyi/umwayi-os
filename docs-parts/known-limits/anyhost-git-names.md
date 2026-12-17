@@ -1,6 +1,6 @@
 section: Muse try 7, step Opt-9: any host
 title: Outside four git helpers the goal loop still names main, origin and gh
-number: 502
+number: 508
 
 Found while building Opt-9 items 1 to 4. Only `umwayi/goalgit.py`, `umwayi/goalworktree.py`, `umwayi/goalpush.py` and
 `umwayi/goalpr.py` build the project's own branch, remote, prefix and host names from `umwayi.json`. Every other file

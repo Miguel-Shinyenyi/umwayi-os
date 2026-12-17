@@ -553,7 +553,7 @@ def _grow_due_recorded(base, when=None, run=None, out=print, guides=None, panel=
         out(line)
         return {"ran": False, "word": "unreadable", "line": line, "found": None}
     try:
-        state = goalgrow._load_state(root)
+        state = goalgrow.load_state(root)
     except Exception:  # noqa: BLE001 closed: the state was just checked readable; any remnant reads as fresh
         state = {"day": "", "asked_today": 0, "calls_today": 0}
     if state.get("day") == today and state.get("asked_today", 0) >= goalgrow.DEFAULT_MAX_PER_DAY:
@@ -601,7 +601,7 @@ def _grow_due_recorded(base, when=None, run=None, out=print, guides=None, panel=
         return {"ran": True, "word": "", "line": line, "found": found, "source": source}
     if stopped == "calls":
         try:
-            after = goalgrow._load_state(root)
+            after = goalgrow.load_state(root)
             made = after.get("calls_today", 0) if after.get("day") == today else 0
         except Exception:  # noqa: BLE001 closed: an unreadable state still names the cap
             made = goalgrow.MAX_CALLS_PER_DAY

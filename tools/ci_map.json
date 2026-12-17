@@ -351,6 +351,7 @@
   "tests/test_muse_try_07.py": ["*"],
   "tests/test_muse_try_07_agentmodel.py": ["adapters"],
   "tests/test_muse_try_07_agentopts.py": ["adapters"],
+  "tests/test_muse_try_07_agentopts2.py": [],
   "tests/test_muse_try_07_agree.py": [],
   "tests/test_muse_try_07_allow.py": [],
   "tests/test_muse_try_07_anyhost.py": [],
