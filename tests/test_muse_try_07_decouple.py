@@ -22,6 +22,7 @@ Standard library and umwayi only.
 from __future__ import annotations
 
 import ast
+import datetime
 import json
 import os
 import subprocess
@@ -265,7 +266,9 @@ class PlantedFlowTests(cs.CmdCase):
                 mock.patch.object(goalpr.goalpublish, "decide", return_value="yes"), \
                 mock.patch.object(goalpr.shutil, "which", return_value="/usr/bin/fake-gh"), \
                 mock.patch.object(goalpr, "_gh", side_effect=fake_gh):
-            word = goalpr.open_draft(str(self.root), goal, "T-01", "acme/shop", when=TODAY,
+            # the logbook refuses an entry that is not dated today, so this call takes the real day, not the fixed TODAY
+            real_day = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+            word = goalpr.open_draft(str(self.root), goal, "T-01", "acme/shop", when=real_day,
                                      verdicts=((1, "pass"), (2, "pass")), files=1)
         self.assertEqual(word, ("opened", 7))
         for w in HOST_WORDS:
