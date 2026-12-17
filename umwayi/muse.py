@@ -173,7 +173,7 @@ def model_gone_line(name: str) -> str:
 def exec_argv(max_steps, prompt: str, command_path: str = "muse", write: bool = False,
               model: str | None = None, effort: str | None = None, compaction: str | None = None,
               max_tool_output_bytes: int | None = None, session_id: str | None = None,
-              no_session_log: bool = False) -> list:
+              no_session_log: bool = False, extra=()) -> list:
     """The `muse exec` argument list of a run, with the prompt as the LAST argument (design note, Q-m1: as for Claude Code; a file would need a temporary
     folder). The same flags as `command`: always `--max-model-steps N` and `--contributor-mode off`, `--json`, never `--yolo` or `--disable-sandbox` or
     `--disable-approval`. `command_path` replaces the word `muse` (the caller gives the absolute path it found). A prompt that is empty, holds a NUL or
@@ -181,7 +181,8 @@ def exec_argv(max_steps, prompt: str, command_path: str = "muse", write: bool = 
     word is checked with `check_model` and passed as `--model MODEL`, an effort word with `check_effort` as `--reasoning-effort`, a strategy word with
     `check_compaction` as `--context-compaction-strategy` (`auto` and `off` carry no flag: the installed binary lists none for them), a byte count with
     `check_tool_output_bytes` as `--max-tool-output-bytes N`, a session id as `--session-id ID` and a true `no_session_log` as `--no-session-log`,
-    each before the prompt, which stays last."""
+    each before the prompt, which stays last. `extra` holds further flags (Opt-1 `--output-schema`, Opt-7 `--image`,
+    Opt-8 `--permission-profile`) before the prompt; empty by default, validated the way `command` validates extras."""
     if not isinstance(prompt, str) or not prompt.strip() or "\x00" in prompt or prompt.lstrip().startswith("-") or len(prompt) > 100_000:
         raise ValueError("the prompt must be text that does not start with '-', has no NUL and is at most 100000 characters")
     if model is not None:
@@ -197,7 +198,9 @@ def exec_argv(max_steps, prompt: str, command_path: str = "muse", write: bool = 
             raise ValueError("the session id is a plain word")
     if no_session_log is not True and no_session_log is not False:
         raise ValueError("no_session_log is True or False")
-    argv = command(max_steps, "prompt.txt", write=write)[:-2]  # drop `--prompt-file prompt.txt`: the flags, validated once, in one place
+    given = list(extra)  # command() reads its extras twice, so a list, never an iterator
+    full = command(max_steps, "prompt.txt", extra=given, write=write)
+    argv = full[:len(full) - 2 - len(given)] + given  # drop `--prompt-file prompt.txt`: the flags, validated once, in one place
     tail = []
     if model is not None:
         tail += ["--model", model]
