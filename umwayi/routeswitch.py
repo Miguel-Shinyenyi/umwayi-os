@@ -51,7 +51,7 @@ LINE_REFUSED_NOTES = "Hand over: the notes file holds a key shaped string or is 
 LINE_NO_NOTES = "Hand over: the previous helper left no notes. The incoming helper starts from the code map alone."
 LINE_UNKNOWN = "Unknown stop: seat %d, helper %s ended with code %d and no limit message, so it keeps its seat; a second one in a row swaps it"
 LINE_BUSY = "Switch: the routes file is in use by another writer, so nothing was changed; try again"
-LINE_MAP_FAILED = "Hand over: the code map could not be built, so no slice was passed and the seat is left empty."
+LINE_MAP_FAILED = "Hand over: the code map could not be built, so no slice was passed and nobody sits in the seat yet."
 
 
 def _blank() -> dict:
