@@ -6,11 +6,11 @@
 <meta name="color-scheme" content="dark light">
 <meta name="client-id" content="CLIENT_ID_HERE">
 <title>Admin - umwayi-os accounts</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="/static/style.css">
 </head>
 <body data-page="admin">
 <header class="bar">
-<p class="mark"><img class="logo" src="/static/amwayi-logo-512.png" alt="">umwayi-os</p>
+<p class="mark">umwayi-os</p>
 <nav aria-label="Account"><a href="projects.html">Projects</a><a href="tools.html">Tools</a><a href="report.html">Report</a><a href="admin.html">Admin</a></nav>
 </header>
 <main>
@@ -36,9 +36,10 @@
 <input id="handoff-uid" name="uid" type="text" required>
 <button type="submit">Hand off</button>
 </form>
+<p id="handoff-error" class="error" role="alert"></p>
 <p id="admin-done" class="muted"></p>
 </section>
 </main>
-<script src="app.js" defer></script>
+<script src="/static/app.js" defer></script>
 </body>
 </html>

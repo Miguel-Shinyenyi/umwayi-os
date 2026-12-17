@@ -4421,3 +4421,27 @@ Part 11 of the users and user accounts module is the folder `accounts-ui/`: plai
 - The chat page polls `GET chat?after=N` every 5 seconds while visible and stops when hidden, so polling never runs in a background tab.
 - No page holds a secret or a token. A guard test fails on a secret shape, on an `innerHTML` assignment that does not pass `esc(` or a render function, on an inline `on...` handler, on an inline script block, and on `eval`.
 - Every path passed to `api(` exists in the route table of `docs/accounts-routes.md`, checked by parsing the markdown table with `{x}` as wildcards.
+
+### 522. Accounts calls are checked for cross site use, rate and source
+
+The accounts routes refuse a state changing call that is not JSON (415) and a call whose Origin host differs from its Host or whose Fetch Metadata says cross site (403). A caller that sends neither header is a non browser caller and is accepted: a browser always sends one of them on a cross site request, and the cookie is `SameSite=Strict` as a second defence.
+
+- A passed rate window answers 429, not 403. Sign in attempts are limited to 10 per source in ten minutes, counted whether they succeed or not. The record keeps a hash of the source, never the address, and a record that cannot be read refuses.
+- The source comes from the last `x-forwarded-for` entry the proxy in front appended, else the connection address, set by `deploy/modal_web.py` over any client value. If the proxy in front does not append, all callers share one address and the limit is shared. Check this on the first deploy.
+- The audit log is moved aside at 48 KiB and a count is kept in `audit-count.json`. A read looks back through the newest eight rotated files and never refuses for size. Older files stay on the Volume and are not read.
+
+### 523. A helper on a free route never sees a user's text
+
+The panel path sends a user's chat, project name, goal and outline only to a helper that may see them. A helper is out when it is an OpenCode agent on a route in `agents.FREE_OPENCODE_ROUTES`, or when its platform has `cost_kind: free_credits` in `units.yaml` (Muse today), or when the agents file does not list it or does not load. The root's `public: true` mark does not lift the rule, because it says the repository holds nothing private, not that a user's text is public work.
+
+- If every named helper is out, no helper runs and the user reads one fixed line. With `UMWAYI_PANEL_AGENT` unset the stub answers, which is the default.
+- The rule reads the data that is on main. A route table of further free CLI routes (G-0304) must add its own flag to `reads_user_text` when it lands, or those routes would pass the rule.
+- A caller of `make_panel_reply` that passes no rule gets no helper at all, so the rule cannot be forgotten.
+
+### 524. Tool tokens, sign in replay and the owner decisions of the accounts app
+
+A user's own tool token reaches the process today as the environment value `UMWAYI_TOOL_<REF>`, filled from a Modal Secret the owner creates. One secret per user tool does not scale, and the owner sees every token. The scale answer is to keep each token encrypted in the user's own folder with one key in one Modal Secret, and to use the tool's OAuth consent where it has one. The owner still holds that key. Until the owner decides, the tool link works only for tokens the owner has put in a Secret.
+
+- Google sign in has no nonce. A stolen ID token can start a session only while its own `exp` has not passed (Google sets about one hour), only for the client id this app checks, and only through the sign in attempt limit. The session it starts lasts 24 hours. A nonce needs a server held single use value, which means a new route and a page change, so it is left out on purpose.
+- Owner decision, admin list: today the file `admins.txt` in the store root, read at start. Recommended: keep it.
+- Owner decision, admin view: today user id, name, role and project counts, no email, every read audited. Recommended: add no chat or goal text, and set a keep period for audit lines.

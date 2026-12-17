@@ -149,7 +149,9 @@ class ReportTests(Base):
         _root, store, _admin, user_a, _b = self.make_users()
         for index in range(10):
             reports.report(store, user_a, "gap", "gap %d" % index, None, NOW + index)
-        self.refused(reports.report, store, user_a, "gap", "one more", None, NOW + 11)
+        with self.assertRaises(accounts.AccountsError) as caught:  # the rate line, answered 429 by the routes
+            reports.report(store, user_a, "gap", "one more", None, NOW + 11)
+        self.assertEqual(str(caught.exception), accounts.RATE_LIMITED)
 
     def test_rate_window_slides(self):
         _root, store, _admin, user_a, _b = self.make_users()

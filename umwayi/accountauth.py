@@ -29,8 +29,12 @@ import math
 import re
 
 from umwayi import accounts
+from umwayi import fsutil
 
 __all__ = [
+    "SIGNIN_MAX",
+    "SIGNIN_WINDOW_S",
+    "check_signin_rate",
     "AuthRefused",
     "AUTH_REFUSED",
     "SESSION_TTL_S",
@@ -42,6 +46,9 @@ __all__ = [
 ]
 
 AUTH_REFUSED = "The sign in could not be verified."
+SIGNIN_MAX = 10  # attempts per source in the window, counted whether they succeed or not (G-0306 point 6)
+SIGNIN_WINDOW_S = 600
+SIGNIN_SOURCES_MAX = 2000  # sources kept in the record; the oldest go first
 SESSION_TTL_S = 86400
 _IAT_SKEW_S = 60
 _ID_RE = re.compile(r"[0-9a-f]{16}")
@@ -317,3 +324,37 @@ def sign_in(store, admin_emails, identity, now):
     except accounts.AccountsError:
         raise AuthRefused(AUTH_REFUSED)
     raise AuthRefused(AUTH_REFUSED)
+
+
+def check_signin_rate(store, source, now) -> None:
+    """Count one sign in attempt for this source and refuse the 11th within ten minutes with RATE_LIMITED.
+
+    The source is hashed before it is stored, so the record holds no address. A source that is not a non blank
+    string shares one bucket. A record that cannot be read refuses (fail closed). Stamps older than the window and
+    the oldest sources past SIGNIN_SOURCES_MAX are dropped on every write."""
+    tick = int(now)
+    key = hashlib.sha256(str(source if isinstance(source, str) and source.strip() else "unknown").encode("utf-8")).hexdigest()[:16]
+    path = store.counter_path("signin-rate")
+    with store.locked():
+        try:
+            data = fsutil.read_regular(path, 256 * 1024)
+            record = json.loads(data.decode("utf-8"))
+        except FileNotFoundError:
+            record = {}
+        except (OSError, ValueError):
+            raise accounts.AccountsError(accounts.RATE_LIMITED)
+        if not isinstance(record, dict) or any(
+                not isinstance(v, list) or any(isinstance(x, bool) or not isinstance(x, int) for x in v)
+                for v in record.values()):
+            raise accounts.AccountsError(accounts.RATE_LIMITED)
+        live = {k: [x for x in v if tick - SIGNIN_WINDOW_S < x <= tick] for k, v in record.items()}
+        live = {k: v for k, v in live.items() if v}
+        stamps = live.get(key, [])
+        if len(stamps) >= SIGNIN_MAX:
+            raise accounts.AccountsError(accounts.RATE_LIMITED)
+        live[key] = stamps + [tick]
+        if len(live) > SIGNIN_SOURCES_MAX:
+            keep = sorted(live, key=lambda k: live[k][-1], reverse=True)[:SIGNIN_SOURCES_MAX]
+            live = {k: live[k] for k in keep}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsutil.atomic_write(path, (json.dumps(live, sort_keys=True) + "\n").encode("utf-8"))

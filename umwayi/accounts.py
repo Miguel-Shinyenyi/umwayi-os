@@ -50,6 +50,9 @@ __all__ = [
     "Store",
     "FileStore",
     "MAX_PROJECTS",
+    "AUDIT_READ_FILES",
+    "RATE_LIMITED",
+    "AUDIT_ROTATE_BYTES",
     "MAX_FILE_BYTES",
     "REFUSED",
     "TOO_MANY_PROJECTS",
@@ -65,6 +68,9 @@ __all__ = [
 
 MAX_PROJECTS = 10
 MAX_FILE_BYTES = 64 * 1024
+RATE_LIMITED = "Too many attempts. Wait a little and try again."  # the one line of every rate refusal, answered 429 by the routes
+AUDIT_ROTATE_BYTES = 48 * 1024  # a full audit log is moved aside, never refused (G-0306 point 4)
+AUDIT_READ_FILES = 8  # rotated files a read looks back through, newest first
 REFUSED = "The account request was refused."
 TOO_MANY_PROJECTS = "A user has up to 10 projects for now."
 
@@ -211,6 +217,12 @@ class Store(abc.ABC):
         """
         raise NotImplementedError("this store serves no project files")
 
+    def counter_path(self, name):
+        """The file for one store wide counter, such as the sign in attempt record (G-0306 point 6).
+
+        Only FileStore serves files; the default raises."""
+        raise NotImplementedError("this store serves no counter files")
+
     def reports_path(self, uid):
         """The file for one user's issue reports (part 8).
 
@@ -261,6 +273,11 @@ class FileStore(Store):
         with _thread_lock(str(self._root)):
             with fsutil.file_lock(self._accounts / ".lock"):
                 yield
+
+    def counter_path(self, name):
+        if not isinstance(name, str) or re.fullmatch(r"[a-z][a-z0-9-]{0,40}", name) is None:
+            raise AccountsError(REFUSED)
+        return self._accounts / ("%s.json" % name)
 
     def project_dir(self, uid, pid):
         """The folder `<root>/accounts/<uid>/projects/<pid>/` (part 3).
@@ -364,18 +381,47 @@ class FileStore(Store):
             raise AccountsError(REFUSED)
         self._write_json(self._accounts / uid / "projects.json", projects)
 
+    def _audit_rotations(self) -> int:
+        """How often the audit log was rotated. A missing or unreadable count reads as 0."""
+        try:
+            obj = json.loads(fsutil.read_regular(self._accounts / "audit-count.json", 1024).decode("utf-8"))
+            n = obj.get("rotations") if isinstance(obj, dict) else None
+            return n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else 0
+        except (OSError, ValueError):
+            return 0
+
+    def _rotate_audit(self) -> None:
+        """Move the full audit log to audit-NNNNNN.jsonl and count the rotation. Callers hold the lock."""
+        current = self._accounts / "audit.jsonl"
+        n = self._audit_rotations() + 1
+        os.replace(str(current), str(self._accounts / ("audit-%06d.jsonl" % n)))
+        fsutil.atomic_write(self._accounts / "audit-count.json", (json.dumps({"rotations": n}) + "\n").encode("utf-8"))
+
     def append_audit(self, entry) -> None:
         if not _is_audit(entry):
             raise AccountsError(REFUSED)
         self._accounts.mkdir(parents=True, exist_ok=True)
-        with open(self._accounts / "audit.jsonl", "a", encoding="utf-8") as handle:
+        path = self._accounts / "audit.jsonl"
+        try:
+            if path.stat().st_size >= AUDIT_ROTATE_BYTES:
+                self._rotate_audit()
+        except FileNotFoundError:
+            pass
+        with open(path, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
 
-    def read_audit(self) -> list:
+    def _read_audit_file(self, path) -> list:
+        """The entries of one audit file. A file larger than the cap (one written before rotation existed) is read
+        from its tail, so a read is never refused for size; a bad line still refuses."""
         try:
-            data = fsutil.read_regular(self._accounts / "audit.jsonl", MAX_FILE_BYTES)
+            size = path.stat().st_size
+            with open(path, "rb") as handle:
+                if size > MAX_FILE_BYTES:
+                    handle.seek(size - MAX_FILE_BYTES)
+                    handle.readline()  # drop the cut first line
+                data = handle.read()
         except FileNotFoundError:
             return []
         except OSError:
@@ -396,6 +442,14 @@ class FileStore(Store):
                 raise AccountsError(REFUSED)
             entries.append(obj)
         return entries
+
+    def read_audit(self) -> list:
+        """The newest AUDIT_READ_FILES rotated files, then the current one, oldest entry first."""
+        last = self._audit_rotations()
+        entries = []
+        for n in range(max(1, last - AUDIT_READ_FILES + 1), last + 1):
+            entries += self._read_audit_file(self._accounts / ("audit-%06d.jsonl" % n))
+        return entries + self._read_audit_file(self._accounts / "audit.jsonl")
 
 
 def _actor_record(store: Store, actor) -> dict:

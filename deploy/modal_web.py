@@ -81,6 +81,18 @@ class _Ctx:
     pass
 
 
+def _source_of(scope, headers) -> str:
+    """The source of a request for the sign in limit: the last x-forwarded-for entry (the one the proxy in front
+    appended, which a client cannot write), else the connection's own address, else a shared bucket."""
+    forwarded = str(headers.get("x-forwarded-for", "")).split(",")[-1].strip()
+    if forwarded:
+        return forwarded[:64]
+    client = scope.get("client")
+    if isinstance(client, (list, tuple)) and client and isinstance(client[0], str) and client[0]:
+        return client[0][:64]
+    return "unknown"
+
+
 _KEYS = {"at": 0.0, "keys": []}
 
 
@@ -157,6 +169,7 @@ def web():
         headers = {}
         for key, value in scope.get("headers", []):
             headers[key.decode("latin-1").lower()] = value.decode("latin-1")
+        headers["x-umwayi-source"] = _source_of(scope, headers)  # always set here: a client sent value is replaced
         body = b""
         while True:
             event = await receive()

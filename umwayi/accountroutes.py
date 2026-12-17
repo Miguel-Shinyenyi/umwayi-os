@@ -116,6 +116,8 @@ def _status_of(exc) -> tuple:
         return 401, str(exc) or accountauth.AUTH_REFUSED
     if isinstance(exc, accounts.AccountsError):
         line = str(exc) or REFUSED
+        if line == accounts.RATE_LIMITED:
+            return 429, line
         if line in _CONTENT_LINES:
             return 400, line
         return 403, line
@@ -261,6 +263,36 @@ def _match(route_path, parts) -> dict | None:
     return found
 
 
+def _csrf_problem(headers):
+    """The refusing status for a state changing request that fails the cross site rules, or None.
+
+    The rule: the content type must be application/json (a plain HTML form cannot send it without a script, and a
+    script from another site is stopped by the Origin rule). When an Origin header is present its host must equal
+    the Host header; when Sec-Fetch-Site is present it must be same-origin or none. A request with neither header is
+    a non browser caller (a script or curl): it is accepted, because a cross site request from a browser always
+    carries Origin or Sec-Fetch-Site. SameSite=Strict on the cookie stays the second defence."""
+    found = _headers_of(headers)
+    kind = str(found.get("content-type", "")).split(";", 1)[0].strip().lower()
+    if kind != "application/json":
+        return 415
+    site = found.get("sec-fetch-site")
+    if site is not None and str(site).strip().lower() not in ("same-origin", "none"):
+        return 403
+    origin = found.get("origin")
+    if origin is not None:
+        host = str(found.get("host", "")).strip().lower()
+        text = str(origin).strip().lower()
+        for scheme in ("https://", "http://"):
+            if text.startswith(scheme):
+                text = text[len(scheme):]
+                break
+        else:
+            return 403
+        if not host or text.rstrip("/") != host:
+            return 403
+    return None
+
+
 def dispatch(ctx, method, path, headers, body_bytes, now) -> tuple:
     """Run one request against the parts and return (status, headers, body)."""
     if not isinstance(method, str):
@@ -286,6 +318,10 @@ def dispatch(ctx, method, path, headers, body_bytes, now) -> tuple:
         return _refused(404)
     if method not in allowed:
         return _refused(405)
+    if method in ("POST", "PUT", "DELETE") and text.startswith("/api/"):
+        problem = _csrf_problem(headers)
+        if problem is not None:
+            return _refused(problem)
     if body_bytes and len(body_bytes) > BODY_MAX:
         return _refused(413)
     try:
@@ -307,7 +343,7 @@ def _run(ctx, method, text, args, headers, body_bytes, now, parts) -> tuple:
     ):
         return _static(ctx, text)
     if method == "POST" and text == "/api/signin":
-        return _signin(ctx, body_bytes, now)
+        return _signin(ctx, body_bytes, now, headers)
     actor = _session_user(ctx, headers, now)
     if method == "POST" and text == "/api/signout":
         return _json(200, {}, {"Set-Cookie": _set_cookie(None)})
@@ -473,7 +509,10 @@ def _run(ctx, method, text, args, headers, body_bytes, now, parts) -> tuple:
     return _refused(404)
 
 
-def _signin(ctx, body_bytes, now) -> tuple:
+def _signin(ctx, body_bytes, now, headers=None) -> tuple:
+    # the attempt is counted before the token is read, so a flood of bad tokens is limited too. The source header is
+    # set by the web entry from the connection (it replaces any value a client sends); without it all share one bucket
+    accountauth.check_signin_rate(ctx.store, _headers_of(headers or {}).get("x-umwayi-source"), now)
     (id_token,) = _need(_body_of(body_bytes), "id_token")
     if not isinstance(id_token, str):
         raise _BadInput
@@ -497,8 +536,8 @@ _STATIC_TYPES = {
 def _static(ctx, text) -> tuple:
     if text == "/":
         key = "index.html"
-    elif len(text.split("/")) == 2 and text.endswith(".html"):
-        key = text.lstrip("/")
+    elif len(text.split("/")) == 3 and text.startswith("/static/"):
+        key = text[len("/static/"):]  # the static mapping is keyed by bare file name, as deploy/modal_web.py loads it
     else:
         key = text.lstrip("/")
     if not key or ".." in key.split("/") or "\\" in key or not key.strip("/"):

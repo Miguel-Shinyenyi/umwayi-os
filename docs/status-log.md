@@ -22,6 +22,9 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-17 | 490 | Accounts app fixes, part 3: tests for the wiring and the web entry, and the owner decisions | tests/test_g0306_wire.py |
+| 2026-12-17 | 490 | Accounts app fixes, part 2: free route helpers never see a user's text | tests/test_g0306_fixes.py, tests/test_muse_try_08_panel.py |
+| 2026-12-17 | 490 | Accounts app fixes, part 1: the pages reach their files, the cross site rule, 429 and the sign in limit, audit rotation | tests/test_g0306_fixes.py |
 | 2026-12-17 | 489 | Add a regression test for a signalled build followed by a fix try | python3 -m unittest tests.goal.test_signal_fix |
 | 2026-12-17 | 488 | Muse try 8, part 7 of users and user accounts: linked tools | tests/test_muse_try_08_tools.py |
 | 2026-12-17 | 488 | Muse try 8, part 6 of users and user accounts: stories, videos and the bible | tests/test_muse_try_08_story.py |
