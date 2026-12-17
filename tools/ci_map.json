@@ -353,6 +353,7 @@
   "tests/test_muse_try_07_anyproject.py": [],
   "tests/test_muse_try_07_back.py": [],
   "tests/test_muse_try_07_brief.py": [],
+  "tests/test_muse_try_07_capacity.py": [],
   "tests/test_muse_try_07_commands.py": [],
   "tests/test_muse_try_07_connect.py": [],
   "tests/test_muse_try_07_decouple.py": ["umwayi.json"],

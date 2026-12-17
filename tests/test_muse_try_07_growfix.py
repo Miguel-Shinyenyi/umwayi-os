@@ -279,7 +279,8 @@ class Item1GroupingTests(unittest.TestCase):
             self.assertEqual(
                 found["line"].splitlines(),
                 ["proposed 15", "fixed claims 15", "placed 7",
-                 "over capacity 8", "proven skipped 0", "vet passed 7",
+                 "over capacity 8 (width 8)", "proven skipped 0",
+                 "vet passed 7",
                  "vet refused 0", "voted 7", "kept 7",
                  "excerpts off for first: the agents file could not be read",
                  "excerpts off for second: the agents file could not be read"])

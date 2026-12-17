@@ -4171,3 +4171,20 @@ Read on 2026-12-16 from `muse exec --help`, `claude --help`, `gh pr merge --help
 - A project's own settings: `umwayi.json` has seven keys (project_name, pr_header, own_files, test_command, tools, commit_author, excerpts). It has no key for the default branch, the remote, the branch prefix or the code host. The code names the branch `main` in 116 places and the remote `origin` in 24, builds branch names as `umwayi/g-NNNN-t-NN`, and calls `gh` 41 times, so a project on another default branch or on GitLab or Bitbucket cannot be built yet.
 - units.yaml (version, public, providers, limits, video) and autonomy.yaml (ten keys) hold the owner's settings and were read only for their key lists; their ranges and what each key is for were not checked against use.
 - Not read: OpenCode beyond its ACP launch, `git` features beyond worktree, diff, log, merge, push, fetch, apply and notes, and the optional keys of rules.yaml and guidance.yaml.
+
+## Goal loop and grow pass
+
+### 502. The grow root kept 40 mixed claims and dropped whole top folders
+
+- The tree root claim list held at most 40 entries, sorted with root
+  files mixed in, so a repository with many root files lost top folder
+  claims such as tests/, tools/, umwayi/ and ui/.
+- Every leaf that claimed a dropped folder counted as outside its
+  parent and went over capacity, and the pass line showed only the
+  bare count, so the reason stayed invisible.
+- The tree cap is now 200 claims, the root builder keeps every top
+  folder claim first and cuts root files only, and a pass that starts
+  on an older cut list refreshes the root area before placing.
+- The pass line now says why leaves went over capacity, with counts
+  for width, depth, outside and shape, and it names the root files
+  left out when the cap still bites.
