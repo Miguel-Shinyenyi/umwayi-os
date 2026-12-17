@@ -30,6 +30,23 @@
 #                    claude-code, optional: 1 to 64 characters from letters, digits and
 #                    . _ : / -, never starting with a dash (the `agent run --model` shape);
 #                    an explicit --model wins over the file
+#   fallback_models  muse, optional: 1 to 4 model words, each checked like model; a run
+#                    that ends with the model_gone refusal is started once more with the
+#                    next name as model, up to the list length (never past it)
+#   effort           muse or claude-code, optional: the default when a run names no effort
+#                    (an explicit --effort wins). muse words: none, minimal, low, medium,
+#                    high, xhigh, max, ultra (passed as --reasoning-effort); claude-code
+#                    words: low, medium, high, xhigh, max (passed as --effort)
+#   compaction       muse, optional: auto, off or a context compaction strategy
+#                    (summary-preserved-suffix/v1, prefix-extension-summary/v1,
+#                    prefix-extension-inventory-summary/v1); a strategy is passed as
+#                    --context-compaction-strategy, auto and off carry no flag
+#   max_tool_output_bytes
+#                    muse, optional: 1024 to 10485760 (passed as --max-tool-output-bytes)
+#   session          muse or claude-code, optional, true or false: true carries
+#                    --session-id with a stable id built from the goal task (no id when
+#                    the caller passes none); false carries --no-session-log (muse) or
+#                    --no-session-persistence (claude-code)
 #   timeout_minutes  1 to 720, default 30
 #
 # Before a start, umwayi refuses an agent it cannot gate. For Claude Code it adds the
@@ -49,6 +66,9 @@ agents:
     workdir: /home/me/projects/site
     max_turns: 20
     # model: claude-sonnet-4-5
+    # effort: high (the default when a run names none; low, medium, high, xhigh or max)
+    # session: false (true carries --session-id built from the goal task; false carries
+    #          --no-session-persistence and is the only way to switch persistence off)
     timeout_minutes: 30
 
   - name: kiro-helper
@@ -71,6 +91,16 @@ agents:
     workdir: /home/me/projects/site
     max_turns: 7
     # model: muse-spark-1.3
+    # fallback_models: [muse-spark-1.4] (1 to 4 model words, tried in turn when
+    #                  the model is gone; each is checked like model)
+    # effort: high (the default when a run names none: none, minimal, low, medium,
+    #         high, xhigh, max or ultra; passed as --reasoning-effort)
+    # compaction: auto (auto, off or one of summary-preserved-suffix/v1,
+    #             prefix-extension-summary/v1, prefix-extension-inventory-summary/v1;
+    #             a strategy is passed as --context-compaction-strategy)
+    # max_tool_output_bytes: 2048 (1024 to 10485760; passed as --max-tool-output-bytes)
+    # session: false (true carries --session-id built from the goal task; false carries
+    #          --no-session-log)
 
   # OpenCode examples. Each one is a chat (transport acp is the default and the only one).
   # You choose provider and model: use a model your own `opencode models` lists. The model

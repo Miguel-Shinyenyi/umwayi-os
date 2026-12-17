@@ -13,6 +13,7 @@ Content sent to Muse on free credits may be used by Meta for product improvement
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -60,6 +61,23 @@ APPROVAL_FLAG = "--disable-approval"
 MAX_STEPS = 1000
 MODEL_MESSAGE = "model must be 1 to 80 letters, digits, '.', '-' or '_' and must not start with '-'"
 _MODEL_RE = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._-]{0,79}")
+# Try 7, Opt-4: the words of `--reasoning-effort` in `muse exec --help`
+# (none|minimal|low|medium|high|xhigh|max|ultra; `--effort` is its alias).
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+EFFORT_MESSAGE = "effort must be one of none, minimal, low, medium, high, xhigh, max or ultra"
+# Try 7, Opt-3: the words of `--context-compaction-strategy` in `muse exec --help`.
+# `auto` leaves the choice to the helper, `off` asks for no strategy flag (the
+# installed binary lists no flag that switches compaction off).
+COMPACTION_STRATEGIES = ("summary-preserved-suffix/v1", "prefix-extension-summary/v1",
+                         "prefix-extension-inventory-summary/v1")
+COMPACTION_AUTO = "auto"
+COMPACTION_OFF = "off"
+COMPACTION_MESSAGE = ("compaction must be auto, off or one of summary-preserved-suffix/v1, "
+                      "prefix-extension-summary/v1, prefix-extension-inventory-summary/v1")
+# Try 7, Opt-3: the agent file range for `--max-tool-output-bytes` (the binary allows 0 or >= 9).
+MIN_TOOL_OUTPUT_BYTES = 1024
+MAX_TOOL_OUTPUT_BYTES = 10485760
+TOOL_OUTPUT_MESSAGE = "max_tool_output_bytes must be a whole number from 1024 to 10485760"
 _GONE_RE = re.compile(r"\bmodel\s+['\"]?([A-Za-z0-9._][A-Za-z0-9._-]{0,79})['\"]?\s+does not exist or you lack access",
                        re.IGNORECASE)
 MODEL_GONE = "model_gone"
@@ -111,6 +129,31 @@ def check_model(model) -> str:
     return model
 
 
+def check_effort(effort) -> str:
+    """A Muse reasoning effort word from agents.yaml or `agent run --effort`: one of EFFORTS. Anything else is a
+    ValueError with the fixed field message, never the value."""
+    if not isinstance(effort, str) or effort not in EFFORTS:
+        raise ValueError(EFFORT_MESSAGE)
+    return effort
+
+
+def check_compaction(value) -> str:
+    """A Muse compaction word from agents.yaml: `auto`, `off` or one of COMPACTION_STRATEGIES. Anything else is a
+    ValueError with the fixed field message, never the value."""
+    if not isinstance(value, str) or value not in (COMPACTION_AUTO, COMPACTION_OFF, *COMPACTION_STRATEGIES):
+        raise ValueError(COMPACTION_MESSAGE)
+    return value
+
+
+def check_tool_output_bytes(value) -> int:
+    """A `max_tool_output_bytes` value from agents.yaml: a whole number from MIN_TOOL_OUTPUT_BYTES to
+    MAX_TOOL_OUTPUT_BYTES. Anything else is a ValueError with the fixed field message, never the value."""
+    if isinstance(value, bool) or not isinstance(value, int) \
+            or not MIN_TOOL_OUTPUT_BYTES <= value <= MAX_TOOL_OUTPUT_BYTES:
+        raise ValueError(TOOL_OUTPUT_MESSAGE)
+    return value
+
+
 def model_gone_name(output) -> str | None:
     """The model name in a `does not exist or you lack access` failure, or None. Only a strict read counts: the word
     `model`, then one valid model word in optional quotes, then the fixed phrase. Anything else, and any non-text, is None."""
@@ -128,20 +171,47 @@ def model_gone_line(name: str) -> str:
 
 
 def exec_argv(max_steps, prompt: str, command_path: str = "muse", write: bool = False,
-              model: str | None = None) -> list:
+              model: str | None = None, effort: str | None = None, compaction: str | None = None,
+              max_tool_output_bytes: int | None = None, session_id: str | None = None,
+              no_session_log: bool = False) -> list:
     """The `muse exec` argument list of a run, with the prompt as the LAST argument (design note, Q-m1: as for Claude Code; a file would need a temporary
     folder). The same flags as `command`: always `--max-model-steps N` and `--contributor-mode off`, `--json`, never `--yolo` or `--disable-sandbox` or
     `--disable-approval`. `command_path` replaces the word `muse` (the caller gives the absolute path it found). A prompt that is empty, holds a NUL or
-    starts with `-` is a ValueError: it could be read as a flag. `model` None (the default) builds byte for byte the list of before; a model word is
-    checked with `check_model` and passed as `--model MODEL` before the prompt, which stays last."""
+    starts with `-` is a ValueError: it could be read as a flag. Every option None or False (the default) builds byte for byte the list of before: a model
+    word is checked with `check_model` and passed as `--model MODEL`, an effort word with `check_effort` as `--reasoning-effort`, a strategy word with
+    `check_compaction` as `--context-compaction-strategy` (`auto` and `off` carry no flag: the installed binary lists none for them), a byte count with
+    `check_tool_output_bytes` as `--max-tool-output-bytes N`, a session id as `--session-id ID` and a true `no_session_log` as `--no-session-log`,
+    each before the prompt, which stays last."""
     if not isinstance(prompt, str) or not prompt.strip() or "\x00" in prompt or prompt.lstrip().startswith("-") or len(prompt) > 100_000:
         raise ValueError("the prompt must be text that does not start with '-', has no NUL and is at most 100000 characters")
     if model is not None:
         check_model(model)
+    if effort is not None:
+        check_effort(effort)
+    if compaction is not None:
+        check_compaction(compaction)
+    if max_tool_output_bytes is not None:
+        check_tool_output_bytes(max_tool_output_bytes)
+    if session_id is not None:
+        if not isinstance(session_id, str) or not _SAFE_ARG.match(session_id):
+            raise ValueError("the session id is a plain word")
+    if no_session_log is not True and no_session_log is not False:
+        raise ValueError("no_session_log is True or False")
     argv = command(max_steps, "prompt.txt", write=write)[:-2]  # drop `--prompt-file prompt.txt`: the flags, validated once, in one place
-    if model is None:
-        return [command_path, *argv[1:], prompt]
-    return [command_path, *argv[1:], "--model", model, prompt]
+    tail = []
+    if model is not None:
+        tail += ["--model", model]
+    if effort is not None:
+        tail += ["--reasoning-effort", effort]
+    if compaction is not None and compaction not in (COMPACTION_AUTO, COMPACTION_OFF):
+        tail += ["--context-compaction-strategy", compaction]
+    if max_tool_output_bytes is not None:
+        tail += ["--max-tool-output-bytes", str(max_tool_output_bytes)]
+    if session_id is not None:
+        tail += ["--session-id", session_id]
+    if no_session_log is True:
+        tail += ["--no-session-log"]
+    return [command_path, *argv[1:], *tail, prompt]
 
 
 def final_text(output) -> str | None:

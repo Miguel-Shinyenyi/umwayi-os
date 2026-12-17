@@ -45,6 +45,8 @@ See design.md (layer 10) and adapters/NOTES-layer10.md.
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
+import uuid
 import json
 import os
 import re
@@ -329,8 +331,10 @@ def token_pass(environ, agent, seat: bool) -> dict:
 
 
 KEYS = ("name", "platform", "command", "transport", "workdir", "kiro_agent", "trust_tools",
-        "max_turns", "timeout_minutes", "provider", "model", "env_keep", "confine", "token_env", "writes", "models")
+        "max_turns", "timeout_minutes", "provider", "model", "env_keep", "confine", "token_env", "writes", "models",
+        "fallback_models", "compaction", "max_tool_output_bytes", "session", "effort")
 MAX_MODELS = 8  # further models of an OpenCode agent
+MAX_FALLBACK_MODELS = 4  # further models of a Muse agent, tried in turn when its model is gone
 REQUIRED = ("name", "platform", "command", "workdir")
 RUN, CHAT, LOGIN = "run", "chat", "login"  # LOGIN: `umwayi agent login NAME` (10.R12.9, part 7c-2)
 CLI, ACP = "cli", "acp"
@@ -361,6 +365,14 @@ class Agent:
     token_env: str | None = None  # G-0059 build 2: the NAME of the owner's token variable (docs/seatbelt-signin-design.md); build 4: token_pass
     writes: bool = False  # platform muse only (the owner, 2026-12-12): the run may write and run commands, behind the gate (a builder)
     models: tuple = ()  # platform opencode only (the owner, 2026-12-12): further models of the same provider, used in turn when one is used up
+    # Try 7, Opt-2 to Opt-4. fallback_models: platform muse only, tried in turn when the agent's model is gone.
+    # compaction, max_tool_output_bytes, session: platform muse only (session also claude-code). effort: the default
+    # for platform muse (--reasoning-effort) and claude-code (--effort) when the task names none.
+    fallback_models: tuple = ()
+    compaction: str | None = None
+    max_tool_output_bytes: int | None = None
+    session: bool | None = None
+    effort: str | None = None
 
 
 @dataclass(frozen=True)
@@ -679,6 +691,62 @@ def check_text(text: str, root: Path) -> tuple:
             elif any(m.split("/", 1)[0] != provider for m in models):
                 problem(f"{label}: every one of models must start with the same provider as provider, followed by '/'",
                         "agents", i, "models")
+        fallbacks = item.get("fallback_models")
+        if "fallback_models" in item:
+            if pname != "muse":
+                problem(f"{label}: fallback_models is only for platform muse", "agents", i, "fallback_models")
+            elif not (isinstance(fallbacks, list) and 1 <= len(fallbacks) <= MAX_FALLBACK_MODELS
+                      and all(isinstance(m, str) for m in fallbacks)):
+                problem(f"{label}: fallback_models must be a list of 1 to {MAX_FALLBACK_MODELS} model words",
+                        "agents", i, "fallback_models")
+            else:
+                bad = False
+                for m in fallbacks:
+                    try:
+                        muse.check_model(m)
+                    except ValueError:
+                        bad = True
+                        break
+                if bad:
+                    problem(f"{label}: {muse.MODEL_MESSAGE}", "agents", i, "fallback_models")
+                elif len(set(fallbacks)) != len(fallbacks):
+                    problem(f"{label}: fallback_models names a model twice", "agents", i, "fallback_models")
+        compaction = item.get("compaction")
+        if "compaction" in item:
+            if pname != "muse":
+                problem(f"{label}: compaction is only for platform muse", "agents", i, "compaction")
+            else:
+                try:
+                    muse.check_compaction(compaction)
+                except ValueError:
+                    problem(f"{label}: {muse.COMPACTION_MESSAGE}", "agents", i, "compaction")
+        tool_bytes = item.get("max_tool_output_bytes")
+        if "max_tool_output_bytes" in item:
+            if pname != "muse":
+                problem(f"{label}: max_tool_output_bytes is only for platform muse", "agents", i, "max_tool_output_bytes")
+            else:
+                try:
+                    muse.check_tool_output_bytes(tool_bytes)
+                except ValueError:
+                    problem(f"{label}: {muse.TOOL_OUTPUT_MESSAGE}", "agents", i, "max_tool_output_bytes")
+        session = item.get("session")
+        if "session" in item:
+            if pname not in ("muse", "claude-code"):
+                problem(f"{label}: session is only for platform muse or claude-code", "agents", i, "session")
+            elif session is not True and session is not False:
+                problem(f"{label}: session must be true or false", "agents", i, "session")
+        effort = item.get("effort")
+        if "effort" in item:
+            if pname == "muse":
+                try:
+                    muse.check_effort(effort)
+                except ValueError:
+                    problem(f"{label}: {muse.EFFORT_MESSAGE}", "agents", i, "effort")
+            elif pname == "claude-code":
+                if effort not in EFFORTS:
+                    problem(f"{label}: effort must be one of " + ", ".join(EFFORTS), "agents", i, "effort")
+            else:
+                problem(f"{label}: effort is only for platform muse or claude-code", "agents", i, "effort")
         if len(problems) == before:
             parsed.append(Agent(name, pname, cmd, transport, item["workdir"], kiro_agent,
                                 tuple(tools) if isinstance(tools, list) else (), max_turns, timeout, line("agents", i),
@@ -687,7 +755,13 @@ def check_text(text: str, root: Path) -> tuple:
                                 tuple(env_keep) if isinstance(env_keep, list) else (), confine is True,
                                 token_env if isinstance(token_env, str) and pname == "claude-code" else None,
                                 writes is True and pname == "muse",
-                                tuple(models) if isinstance(models, list) and pname == "opencode" else ()))
+                                tuple(models) if isinstance(models, list) and pname == "opencode" else (),
+                                tuple(fallbacks) if isinstance(fallbacks, list) and pname == "muse" else (),
+                                compaction if isinstance(compaction, str) and pname == "muse" else None,
+                                tool_bytes if isinstance(tool_bytes, int) and not isinstance(tool_bytes, bool)
+                                and pname == "muse" else None,
+                                session if pname in ("muse", "claude-code") and session in (True, False) else None,
+                                effort if pname in ("muse", "claude-code") and isinstance(effort, str) else None))
     if problems:
         return None, sorted(problems, key=lambda p: p.line)
     return parsed, []
@@ -1124,6 +1198,37 @@ def check_effort(effort) -> str:
     return effort
 
 
+def check_muse_effort(effort) -> str:
+    """An effort word handed to a Muse agent, on the command line or in agents.yaml: one of muse.EFFORTS."""
+    try:
+        muse.check_effort(effort)
+    except ValueError:
+        raise UsageError("agent: --effort must be one of " + ", ".join(muse.EFFORTS) + ". Nothing was started.") from None
+    return effort
+
+
+def session_id_for(task_id) -> str:
+    """The stable `--session-id` of a run of one task: a UUID built from the task id's SHA-256 (the helpers want a UUID), so a
+    rerun of the same task resumes the same session. The caller passes no id when it has no task id."""
+    if not isinstance(task_id, str) or not task_id or "\x00" in task_id:
+        raise UsageError("agent: the task id is text without a NUL character. Nothing was started.")
+    return str(uuid.UUID(hashlib.sha256(task_id.encode("utf-8")).hexdigest()[:32]))
+
+
+def fallback_line(name: str, old: str, new: str) -> str:
+    """The one fixed line printed when a Muse run ends with its model gone and the next fallback model is tried."""
+    return f"Agent {name}: model {old} is gone, trying {new}."
+
+
+def checked_session(agent) -> bool | None:
+    """The agent's `session` value, or a usage error for anything but True, False or absent (a hand-built agent
+    bypasses the file check)."""
+    sess = getattr(agent, "session", None)
+    if sess is not None and sess is not True and sess is not False:
+        raise UsageError("agent: session must be true or false. Nothing was started.")
+    return sess
+
+
 def check_options(agent: Agent, cap_uu=None, model=None, effort=None) -> RunOptions:
     """The options of one `agent run` as given on the command line (text), or a usage error (64) before anything is
     read or started. The cap against limits.per_run is checked by the caller that can read units.yaml."""
@@ -1135,9 +1240,12 @@ def check_options(agent: Agent, cap_uu=None, model=None, effort=None) -> RunOpti
     if model is not None:
         check_model(model)
     if effort is not None:
-        check_effort(effort)
-        if agent.platform not in ("claude-code", "kiro"):
-            raise UsageError(f"agent: --effort is not offered for a {agent.platform} agent. Nothing was started.")
+        if agent.platform == "muse":
+            check_muse_effort(effort)
+        else:
+            check_effort(effort)
+            if agent.platform not in ("claude-code", "kiro"):
+                raise UsageError(f"agent: --effort is not offered for a {agent.platform} agent. Nothing was started.")
     return RunOptions(cap, model, effort)
 
 
@@ -1168,7 +1276,8 @@ def _assert_allowed(argv: list, skip: int | None = None, platform: str | None = 
             raise RuntimeError("agent: an argument list held a forbidden flag; nothing was started")
         if word.split("=", 1)[0] in LOGIN_FORBIDDEN:
             raise RuntimeError("agent: an argument list held a forbidden login word; nothing was started")
-        if word in ("--model", "--effort"):  # W9.6: the only new words, each followed by a checked value
+        if word in ("--model", "--effort", "--reasoning-effort", "--context-compaction-strategy",
+                       "--max-tool-output-bytes"):  # W9.6 and try 7: the only new words, each followed by a checked value
             value = argv[i + 1] if i + 1 < len(argv) and i + 1 != skip else None
             try:
                 if word == "--model":
@@ -1178,8 +1287,25 @@ def _assert_allowed(argv: list, skip: int | None = None, platform: str | None = 
                         if platform != "muse":
                             raise
                         muse.check_model(value)  # a Muse word is longer and has no slash or colon
-                else:
-                    check_effort(value)
+                elif word in ("--effort", "--reasoning-effort"):
+                    if word == "--reasoning-effort" and platform != "muse":
+                        raise RuntimeError("agent: an argument list held a model or effort that is not allowed; "
+                                           "nothing was started")
+                    try:
+                        check_effort(value)
+                    except UsageError:
+                        if platform != "muse":
+                            raise
+                        muse.check_effort(value)  # a Muse word has its own effort scale
+                elif word == "--context-compaction-strategy":
+                    if platform != "muse" or value not in muse.COMPACTION_STRATEGIES:
+                        raise RuntimeError("agent: an argument list held a compaction strategy that is not allowed; "
+                                           "nothing was started")
+                else:  # --max-tool-output-bytes: the digits of the agent file number, checked again
+                    if platform != "muse" or not isinstance(value, str) or not value.isdigit() or len(value) > 8:
+                        raise RuntimeError("agent: an argument list held a tool output byte count that is not allowed; "
+                                           "nothing was started")
+                    muse.check_tool_output_bytes(int(value))
             except (UsageError, ValueError):
                 raise RuntimeError("agent: an argument list held a model or effort that is not allowed; "
                                    "nothing was started") from None
@@ -1188,18 +1314,33 @@ def _assert_allowed(argv: list, skip: int | None = None, platform: str | None = 
 
 def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: str,
                prompt: str | None = None, src: Path | None = None, model: str | None = None,
-               effort: str | None = None, sandbox: bool = False, broker: tuple | None = None, scope: str | None = None) -> tuple:
+               effort: str | None = None, sandbox: bool = False, broker: tuple | None = None, scope: str | None = None,
+               task_id: str | None = None) -> tuple:
     """(argument list, stdin text or None). The only place an agent's command line is made.
 
-    model and effort (W9.6) are for `agent run` of Claude Code and Kiro only; None adds nothing."""
+    model and effort (W9.6) are for `agent run` of Claude Code and Kiro, and effort also of Muse; None adds nothing.
+    The agent's own `model` (Muse, Claude Code) and `effort` (Muse, Claude Code) are the default when the task names
+    none. `task_id` names the goal task of the run: with `session: true` the argv carries a stable `--session-id`
+    built from it, so a rerun of the same task can resume; no id is carried when the caller passes none."""
     if mode not in (RUN, CHAT, LOGIN):
         raise UsageError("agent: the mode must be run, chat or login")
     if agent.platform == "muse":  # M2 part 2, step 2: a run is `muse exec`, the prompt last; never a chat, a login or a flag of the owner's
-        if mode != RUN or model is not None or effort is not None:
-            raise UsageError(MUSE_NO_CHAT if mode == CHAT else "agent: Muse takes no login, model or effort option here. Nothing was started.")
+        if mode != RUN or model is not None:
+            raise UsageError(MUSE_NO_CHAT if mode == CHAT else "agent: Muse takes no login or model option here. Nothing was started.")
+        eff = effort if effort is not None else getattr(agent, "effort", None)
+        if eff is not None:
+            try:
+                muse.check_effort(eff)
+            except ValueError as e:
+                raise UsageError(f"agent: {e}. Nothing was started.") from None
+        sess = checked_session(agent)
+        sid = session_id_for(task_id) if sess is True and task_id is not None else None
         try:
             argv = muse.exec_argv(agent.max_turns, prompt if prompt is not None else "", command_path,
-                                  write=getattr(agent, "writes", False) is True, model=getattr(agent, "model", None))
+                                  write=getattr(agent, "writes", False) is True, model=getattr(agent, "model", None),
+                                  effort=eff, compaction=getattr(agent, "compaction", None),
+                                  max_tool_output_bytes=getattr(agent, "max_tool_output_bytes", None),
+                                  session_id=sid, no_session_log=sess is False)
         except muse.MuseRefused as e:
             raise UsageError(f"agent: {e}. Nothing was started.") from None
         except ValueError as e:
@@ -1214,6 +1355,14 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
         extra += ["--model", check_model(agent.model)]  # the file model; an explicit --model wins
     if effort is not None:
         extra += ["--effort", check_effort(effort)]
+    elif mode == RUN and agent.platform == "claude-code" and getattr(agent, "effort", None) is not None:
+        extra += ["--effort", check_effort(agent.effort)]  # the file effort; an explicit --effort wins
+    if mode == RUN and agent.platform == "claude-code" and checked_session(agent) is not None:
+        if agent.session is True:
+            if task_id is not None:
+                extra += ["--session-id", session_id_for(task_id)]
+        else:
+            extra += ["--no-session-persistence"]
     root = Path(root)
     if mode == LOGIN:  # the sign-in, never an agent (10.R12.9, 10.R12.13)
         if agent.platform == "claude-code" and agent.transport == ACP:
@@ -2109,8 +2258,10 @@ class _Run:
     """
 
     def __init__(self, root: Path, agent: Agent, prompt: str | None, clock, mode: str = RUN, out=None,
-                 options: RunOptions | None = None, worktree: str | None = None, scope_file: str | None = None):
+                 options: RunOptions | None = None, worktree: str | None = None, scope_file: str | None = None,
+                 task_id: str | None = None):
         self.scope_file = scope_file  # W9.16: a scope file of a goal task; the Claude Code hook passes it to `umwayi check --scope`
+        self.task_id = task_id  # try 7: the goal task of the run; with `session: true` the argv carries its stable id
         self.options = options or RunOptions()  # W9.6: all None unless `agent run` was given an option
         self.worktree = worktree  # W9.6b: the name of the worktree given by --workdir, None when the option is not used
         self.root = root
@@ -2129,6 +2280,7 @@ class _Run:
         self.opencode_config = None  # OpenCode chat: the inline config, passed in OPENCODE_CONFIG_CONTENT
         self.gate = None  # login: the gate of the checks before the sign-in (the program found, for the check after)
         self.budget = None  # budget governor: the reservation of this start (run id, micros, units, receiver)
+        self.model_gone_name = None  # try 7, Opt-2: the gone model when a Muse run ends with the model_gone refusal, else None
         self.muse_output = bytearray()  # a Muse run: the first bytes of its standard output, for the model_gone scan
         self._muse_thread = None  # a Muse run: the thread that drains its standard output to the terminal
 
@@ -2324,7 +2476,7 @@ class _Run:
         try:
             argv, stdin_text = build_argv(a, self.mode, gate.command_path, root, python_path(), prompt=self.prompt,
                                           model=self.options.model, effort=self.options.effort, sandbox=self._sandbox(),
-                                          broker=self._broker_start(), scope=self.scope_file)
+                                          broker=self._broker_start(), scope=self.scope_file, task_id=self.task_id)
         except BrokerNotStarted:  # W78 step 5: not confined, reason `broker`; never a fallback to cooperative
             why = self.log(f"Refused agent {a.name}: not confined (broker)", "the enforcement broker of the run could not be started",
                            "Nothing was started.")
@@ -3435,6 +3587,7 @@ class _Run:
         a = self.agent
         seconds = round(time.monotonic() - self.started)
         gone = self._model_gone(code)
+        self.model_gone_name = gone[0] if gone is not None else None
         if gone is not None:
             name, line = gone
             why = self.log(f"Agent {a.name} ended: model_gone (model {name}) after {seconds} s",
@@ -3544,10 +3697,11 @@ def login_agent(root, name: str, clock, given: str | None = None) -> Result:
 
 def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap_uu: str | None = None,
               model: str | None = None, effort: str | None = None, workdir: str | None = None,
-              scope_file: str | None = None) -> Result:
+              scope_file: str | None = None, task_id: str | None = None) -> Result:
     """`umwayi agent run NAME`, for Claude Code (part 3) and Kiro (part 4). The same steps for both.
 
     scope_file (W9.16) is the scope file of a goal task: a Claude Code run only; its hook then answers No to a file write outside it.
+    task_id (try 7) names the goal task of the run: with `session: true` the argv carries its stable id.
 
     cap_uu, model and effort (W9.6) are the text of the options; none given means the run is as it was before.
     workdir (W9.6b) is a worktree umwayi made; the helper then works in it in place of the workdir of agents.yaml."""
@@ -3578,8 +3732,24 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
 
     def once(a, text=None):
         run = _Run(root, a, prompt if text is None else text, clock, options=options,
-                   worktree=None if workdir is None else os.path.basename(a.workdir), scope_file=scope_file)
+                   worktree=None if workdir is None else os.path.basename(a.workdir), scope_file=scope_file,
+                   task_id=task_id)
         return run, run.go()
+
+    if agent.platform == "muse" and agent.fallback_models:
+        # Try 7, Opt-2: a run whose model is gone is done again with the next fallback model, up to the list length.
+        # The retry is one more start inside this same run, never a fix try: the caller records one fix try per
+        # `agent run` at most, whatever happened inside it.
+        lines, using = [], agent
+        while True:
+            run, result = once(using)
+            gone = run.model_gone_name
+            if gone is None or len(lines) == len(agent.fallback_models):
+                # the model held, or the list is used up and the original refusal stands
+                return Result(result.code, lines + list(result.lines))
+            nxt = agent.fallback_models[len(lines)]
+            lines.append(fallback_line(agent.name, gone, nxt))
+            using = replace(agent, model=nxt)
 
     if agent.platform != "opencode" or not agent.models:
         return once(agent)[1]
