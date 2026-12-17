@@ -102,16 +102,27 @@ def credential_args(gh) -> tuple:
     return ("-c", "credential.helper=", "-c", f"credential.helper=!{gh} auth git-credential")
 
 
-def push_argv(directory: str, tip: str, branch: str, gh=None) -> list:
+def _branch_re(prefix="umwayi/"):
+    """The task branch pattern for a prefix. Pure."""
+    return re.compile(re.escape(prefix) + r"g-[0-9]{4,6}-t-[0-9]{2}")
+
+
+def push_argv(directory: str, tip: str, branch: str, gh=None, remote="origin", prefix="umwayi/") -> list:
     """The argument list of the push. Pure. A tip or a branch outside its shape is a ValueError. With `gh`, the push names the one
-    credential helper of `credential_args`."""
+    credential helper of `credential_args`. With a remote, the push goes there instead of `origin`; with a prefix, the
+    branch is checked against that prefix instead."""
     if not (isinstance(directory, str) and directory.startswith("/")):
         raise ValueError("bad directory")
     if not (isinstance(tip, str) and _TIP.fullmatch(tip)):
         raise ValueError("bad tip")
-    if not (isinstance(branch, str) and _BRANCH.fullmatch(branch)):
+    if not (isinstance(branch, str) and _branch_re(prefix).fullmatch(branch)):
         raise ValueError("bad branch")
-    return [_PREFIX[0], *credential_args(gh), *_PREFIX[1:], directory, *_PUSH, f"{tip}:refs/heads/{branch}"]
+    if not (isinstance(remote, str) and anyproject.valid_remote(remote)):
+        raise ValueError("bad remote")
+    if not anyproject.valid_branch_prefix(prefix):
+        raise ValueError("bad prefix")
+    return [_PREFIX[0], *credential_args(gh), *_PREFIX[1:], directory, "push", "--no-follow-tags",
+            "--recurse-submodules=no", remote, f"{tip}:refs/heads/{branch}"]
 
 
 def _git(argv: list, home: bool = False) -> tuple:
@@ -262,13 +273,38 @@ def _has_quick_tool(worktree: str) -> bool:
         return False
 
 
+def _default_line() -> str:
+    """Today's remote line: the remote and base no project file names. Pure."""
+    return "%s/%s" % (anyproject.DEFAULT_REMOTE, anyproject.DEFAULT_BRANCH)
+
+
+def _default_line_ref() -> str:
+    """Today's remote tracking line, qualified for a ref: `refs/remotes/` and the default line. Pure."""
+    return "refs/remotes/" + _default_line()
+
+
+def _quick_base(worktree: str) -> str:
+    """The `--base` the CI plan tool compares the worktree against: the project's own `remote/base`, or the default
+    line on any doubt (then the tool answers nothing usable and the quick list stays empty). Reads only."""
+    try:
+        code, out = _git([*_PREFIX, worktree, "rev-parse", "--git-common-dir"])
+        if code != 0:
+            return _default_line()
+        common = out.decode("utf-8", "replace").strip().split("\n")[0]
+        here = common if os.path.isabs(common) else os.path.join(worktree, common)
+        root = os.path.dirname(os.path.realpath(here))
+        return "%s/%s" % (anyproject.remote(root), anyproject.default_branch(root))
+    except (OSError, ValueError, UnicodeError, UmwayiError):
+        return _default_line()
+
+
 def _quick_tool(worktree: str, environ: dict, out: str):
     """The one way this module starts the CI plan tool (fixed argument list, no shell): it writes the plan for the
-    branch against origin/main to the file `out`. Returns its exit code, or None. A test replaces it."""
+    branch against the project's own line to the file `out`. Returns its exit code, or None. A test replaces it."""
     import sys
     from umwayi import goalrun
     return goalrun._run_tool((sys.executable, "-B", "-m", "tools.ci_plan", "--event", "pull_request", "--base",
-                              "origin/main", "--github-output", out), worktree, environ)
+                              _quick_base(worktree), "--github-output", out), worktree, environ)
 
 
 def quick_modules(worktree: str) -> list:
@@ -506,9 +542,10 @@ def origin_repo(root):
     """`owner/name` when `origin` of the root has exactly one push URL and it is a GitHub repo, else None. Reads only. Auto publish
     (umwayi/goal.py) uses it to name the repo it asks the rules about; a bare repo on this computer, as in the tests, gives None."""
     try:
-        code, out = _git([*_PREFIX, gg.real_root(root), *_URLS])
+        remote = anyproject.remote(root)
+        code, out = _git([*_PREFIX, gg.real_root(root), "remote", "get-url", "--push", "--all", remote])
         lines = out.decode("utf-8").split("\n") if code == 0 else []
-    except (gg.GitError, UnicodeDecodeError, UmwayiError):
+    except (gg.GitError, UnicodeDecodeError, UmwayiError, ValueError):
         return None
     if len(lines) != 2 or lines[1]:
         return None
@@ -521,9 +558,14 @@ def origin_repo(root):
 
 
 def _origin_is(directory: str, repo: str) -> bool:
-    """True if `origin` has exactly one push URL (after git's own rewrites) and it names `repo`: a GitHub URL, or a bare
-    repo on this computer whose path ends in `owner/name.git`."""
-    code, out = _git([*_PREFIX, directory, *_URLS])
+    """True if the remote has exactly one push URL (after git's own rewrites) and it names `repo`: a GitHub URL, or a bare
+    repo on this computer whose path ends in `owner/name.git`. The remote is the project's own, or `origin`. False on any
+    doubt, including a project file that cannot be read."""
+    try:
+        remote = anyproject.remote(directory)
+    except ValueError:
+        return False
+    code, out = _git([*_PREFIX, directory, "remote", "get-url", "--push", "--all", remote])
     if code != 0:
         return False
     try:
@@ -576,7 +618,7 @@ def push(root, goal: str, task: str, repo: str, *, when: str) -> str:
     if not (isinstance(goal, str) and _GOAL.fullmatch(goal) and isinstance(task, str) and _TASK.fullmatch(task)
             and isinstance(repo, str) and _REPO.fullmatch(repo)):
         return "name"
-    branch = gp.branch_name(goal, task)
+    branch = gg.task_branch(goal, task, anyproject.branch_prefix(root))
     try:
         action = goalpublish.action(goal, task, repo, branch)
     except goalpublish.PublishRefused:
@@ -588,6 +630,7 @@ def push(root, goal: str, task: str, repo: str, *, when: str) -> str:
     if tip is None:
         return "state"
     directory = gg.real_root(root)
+    remote = anyproject.remote(root)
     try:
         head = gg.run_git("branch_exists", root, BRANCH=branch)
         current = head.text()
@@ -600,7 +643,8 @@ def push(root, goal: str, task: str, repo: str, *, when: str) -> str:
             return "origin"
     except gg.GitError:
         return "origin"
-    argv = push_argv(directory, current, branch, gh=_gh_path())
+    argv = push_argv(directory, current, branch, gh=_gh_path(), remote=remote,
+                     prefix=anyproject.branch_prefix(root))
     answer = goalpublish.decide(root, action, when, kill_state=switch)
     if answer != "yes":
         return answer if answer in ("no", "unlogged") else "ask"
@@ -608,7 +652,8 @@ def push(root, goal: str, task: str, repo: str, *, when: str) -> str:
     if refused is not None:
         return refused
     if pushed_tip != current:
-        argv = push_argv(directory, pushed_tip, branch, gh=_gh_path())
+        argv = push_argv(directory, pushed_tip, branch, gh=_gh_path(), remote=remote,
+                         prefix=anyproject.branch_prefix(root))
     return _push_logged(root, when, goal, task, argv)
 
 
@@ -645,23 +690,33 @@ def _push_logged(root, when: str, goal: str, task: str, argv: list) -> str:
     return PUSHED if done else "failed"
 
 
-def fetch_argv(directory: str, gh=None) -> list:
-    """The argument list that brings `origin/main` up to date, and no other ref. Pure. No plus: it only moves forward."""
+def fetch_argv(directory: str, gh=None, remote="origin", base="main") -> list:
+    """The argument list that brings `origin/main` up to date, and no other ref. Pure. No plus: it only moves forward.
+    With a remote and a base, the fetch brings the project's own line up to date instead."""
     if not (isinstance(directory, str) and directory.startswith("/")):
         raise ValueError("bad directory")
+    if not anyproject.valid_remote(remote):
+        raise ValueError("bad remote")
+    if not anyproject.valid_default_branch(base):
+        raise ValueError("bad base")
     return [_PREFIX[0], *credential_args(gh), *_PREFIX[1:], directory, "fetch", "--no-tags", "--recurse-submodules=no",
-            "origin", "refs/heads/main:refs/remotes/origin/main"]
+            remote, f"refs/heads/{base}:refs/remotes/{remote}/{base}"]
 
 
-def fetch_branch_argv(directory: str, branch: str, gh=None) -> list:
+def fetch_branch_argv(directory: str, branch: str, gh=None, remote="origin", prefix="umwayi/") -> list:
     """The argument list that brings origin's copy of one task branch up to date, and no other ref. Pure. No plus:
-    it only moves forward, so a forced push from outside is never taken by the fetch itself."""
+    it only moves forward, so a forced push from outside is never taken by the fetch itself. With a remote and a
+    prefix, the fetch goes to the project's own remote and checks the branch against its prefix."""
     if not (isinstance(directory, str) and directory.startswith("/")):
         raise ValueError("bad directory")
-    if not (isinstance(branch, str) and _BRANCH.fullmatch(branch)):
+    if not (isinstance(branch, str) and _branch_re(prefix).fullmatch(branch)):
         raise ValueError("bad branch")
+    if not anyproject.valid_remote(remote):
+        raise ValueError("bad remote")
+    if not anyproject.valid_branch_prefix(prefix):
+        raise ValueError("bad prefix")
     return [_PREFIX[0], *credential_args(gh), *_PREFIX[1:], directory, "fetch", "--no-tags", "--recurse-submodules=no",
-            "origin", f"refs/heads/{branch}:refs/remotes/origin/{branch}"]
+            remote, f"refs/heads/{branch}:refs/remotes/{remote}/{branch}"]
 
 
 def merge_open(root, goal: str, task: str, repo: str, head: str, *, when: str) -> str:
@@ -684,8 +739,9 @@ def merge_open(root, goal: str, task: str, repo: str, head: str, *, when: str) -
     if not (isinstance(goal, str) and _GOAL.fullmatch(goal) and isinstance(task, str) and _TASK.fullmatch(task)
             and isinstance(repo, str) and _REPO.fullmatch(repo) and isinstance(head, str) and _TIP.fullmatch(head)):
         return "name"
-    branch = gp.branch_name(goal, task)
+    branch = gg.task_branch(goal, task, anyproject.branch_prefix(root))
     directory = gg.real_root(root)
+    remote = anyproject.remote(root)
     try:
         action = goalpublish.action(goal, task, repo, branch)
         tip = _in_review(root, goal, task, branch)
@@ -708,7 +764,8 @@ def merge_open(root, goal: str, task: str, repo: str, head: str, *, when: str) -
     try:
         if kill.stopped(kill.state(root)):
             return "kill"
-        if _git(fetch_argv(directory, gh=_gh_path()), home=True)[0] != 0:
+        if _git(fetch_argv(directory, gh=_gh_path(), remote=remote,
+                           base=anyproject.default_branch(root)), home=True)[0] != 0:
             return "fetch"
         if not gg.branch_behind_origin(root, branch):
             return "unchanged"
@@ -739,19 +796,20 @@ def merge_open(root, goal: str, task: str, repo: str, head: str, *, when: str) -
     left = goalrun.time_left()
     if left is not None and left < gg.GIT_TIMEOUT:
         return "timeout"  # G-0114: a push may take that long, so none starts that could pass the limit
-    return _push_logged(root, when, goal, task, push_argv(directory, new, branch, gh=_gh_path()))
+    return _push_logged(root, when, goal, task, push_argv(directory, new, branch, gh=_gh_path(), remote=remote,
+                                                          prefix=anyproject.branch_prefix(root)))
 
 
-def _own_number_taken(path: str, own: str) -> bool:
+def _own_number_taken(path: str, own: str, ref=None) -> bool:
     """True when the known-limits part `own` (a path in the worktree `path`) has a number that another part also has, in
-    the worktree or on origin/main. Reads only."""
+    the worktree or on the default line. Reads only. With a ref, that line is read instead of the default line."""
     parts, _problems = goaldocs.parse_dir(path, "limits")
     number = next((p.number for p in parts if p.rel == own), None)
     if number is None:
         return False
     if any(p.number == number for p in parts if p.rel != own):
         return True
-    return _number_on_main(path, number, own)
+    return _number_on_main(path, number, own, ref or _default_line_ref())
 
 
 def limit_number_clash(root, ref: str, paths) -> bool:
@@ -770,6 +828,7 @@ def limit_number_clash(root, ref: str, paths) -> bool:
         return False
     try:
         directory = gg.real_root(root)
+        on_main = "refs/remotes/%s/%s" % (anyproject.remote(root), anyproject.default_branch(root))
         for rel in paths or ():
             if not (isinstance(rel, str) and rel.startswith(goaldocs.LIMITS_DIR + "/") and rel.endswith(".md")
                     and _PART_REL.fullmatch(rel)):
@@ -781,7 +840,7 @@ def limit_number_clash(root, ref: str, paths) -> bool:
                 number = goaldocs.read_limits_part(os.path.basename(rel), data).number
             except goaldocs.PartError:
                 continue
-            if number is not None and _number_on_main(directory, number, rel):
+            if number is not None and _number_on_main(directory, number, rel, on_main):
                 return True
     except (UmwayiError, OSError, ValueError):
         return False
@@ -794,18 +853,22 @@ def limits_parts_of(root, ref: str) -> list:
     if not (isinstance(ref, str) and _TIP.fullmatch(ref)):
         return []
     try:
+        remote = anyproject.remote(root)
+        base = anyproject.default_branch(root)
         code, out = _git([*_PREFIX, gg.real_root(root), "diff", "--name-only", "-z", "--diff-filter=A", "--no-renames",
-                          "refs/remotes/origin/main", ref, "--", goaldocs.LIMITS_DIR])
-    except (UmwayiError, OSError):
+                          f"refs/remotes/{remote}/{base}", ref, "--", goaldocs.LIMITS_DIR])
+    except (UmwayiError, OSError, ValueError):
         return []
     if code != 0:
         return []
     return [rel for rel in out.decode("utf-8", "replace").split("\0") if _PART_REL.fullmatch(rel)]
 
 
-def _number_on_main(path: str, number: int, own: str) -> bool:
-    """True when a known-limits part on origin/main other than `own` has `number` in its header. Reads only."""
-    code, out = _git([*_PREFIX, path, "grep", "-l", "-z", "-e", f"^number: {number}$", "refs/remotes/origin/main", "--",
+def _number_on_main(path: str, number: int, own: str, ref=None) -> bool:
+    """True when a known-limits part on the default line other than `own` has `number` in its header. Reads only.
+    With a ref, that line is read instead of the default line."""
+    ref = ref or _default_line_ref()
+    code, out = _git([*_PREFIX, path, "grep", "-l", "-z", "-e", f"^number: {number}$", ref, "--",
                       goaldocs.LIMITS_DIR])
     if code != 0:
         return False
@@ -853,7 +916,8 @@ def _merge_renumbered(root, when: str, goal: str, task: str, branch: str, path: 
     own = f"{goaldocs.LIMITS_DIR}/{goal}-{task}.md"
     failed = ("merge_failed", TOOL_FAILED)
     try:
-        if gg.dirty(root, goal, task, tip=head) is not None or not _own_number_taken(path, own):
+        ref = "refs/remotes/%s/%s" % (anyproject.remote(root), anyproject.default_branch(root))
+        if gg.dirty(root, goal, task, tip=head) is not None or not _own_number_taken(path, own, ref):
             return failed
     except (gg.GitError, gg.Refused, gg.PathRefused):
         return failed
@@ -886,8 +950,9 @@ def push_resolved(root, goal: str, task: str, repo: str, head: str, new: str, *,
     switch = kill.state(root)
     if kill.stopped(switch):
         return "kill"
-    branch = gp.branch_name(goal, task)
+    branch = gg.task_branch(goal, task, anyproject.branch_prefix(root))
     directory = gg.real_root(root)
+    remote = anyproject.remote(root)
     try:
         action = goalpublish.action(goal, task, repo, branch)
         if gs.read_goal(root, goal)["stopped"]:
@@ -914,7 +979,8 @@ def push_resolved(root, goal: str, task: str, repo: str, head: str, new: str, *,
     left = goalrun.time_left()
     if left is not None and left < gg.GIT_TIMEOUT:
         return "timeout"
-    return _push_logged(root, when, goal, task, push_argv(directory, new, branch, gh=_gh_path()))
+    return _push_logged(root, when, goal, task, push_argv(directory, new, branch, gh=_gh_path(), remote=remote,
+                                                          prefix=anyproject.branch_prefix(root)))
 
 
 def _check_merge(root, when: str, goal: str, task: str, path: str, new: str):
@@ -954,7 +1020,7 @@ def restore_fix_number(root, goal: str, task: str, number: int) -> bool:
     try:
         if not (isinstance(number, int) and not isinstance(number, bool) and 0 < number < 10_000_000):
             return False
-        branch = gp.branch_name(goal, task)
+        branch = gg.task_branch(goal, task, anyproject.branch_prefix(root))
         path = gg.worktree_path(gg.real_root(root), goal, task)
     except (UmwayiError, ValueError, TypeError):
         return False
@@ -1017,7 +1083,7 @@ def number_pr(root, goal: str, task: str, repo: str, number: int, *, when: str) 
             and isinstance(repo, str) and _REPO.fullmatch(repo) and isinstance(number, int) and not isinstance(number, bool)
             and 0 < number < 10_000_000):
         return "name"
-    branch = gp.branch_name(goal, task)
+    branch = gg.task_branch(goal, task, anyproject.branch_prefix(root))
     if _own_empty(root, goal, task):
         return "nothing"  # a project with no own files: the number step does nothing and says so
     try:
