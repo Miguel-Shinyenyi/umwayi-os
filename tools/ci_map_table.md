@@ -239,6 +239,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_muse_try_07_decouple.py` | `umwayi.json` |
 | `tests/test_muse_try_07_g299.py` | `umwayi.json` |
 | `tests/test_muse_try_07_wire.py` | `umwayi.json` |
+| `tests/test_muse_try_08_pages.py` | `docs` |
 | `tests/test_no_root_reports.py` | `*` |
 | `tests/test_open_mode_full_cap.py` | `umwayi.json` |
 | `tests/test_owner_stop.py` | `adapters`, `rules.yaml` |

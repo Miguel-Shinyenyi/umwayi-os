@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="client-id" content="CLIENT_ID_HERE">
+<title>Projects - umwayi-os accounts</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-page="projects">
+<header class="bar">
+<p class="mark"><img class="logo" src="/static/amwayi-logo-512.png" alt="">umwayi-os</p>
+<nav aria-label="Account"><a href="projects.html">Projects</a><a href="tools.html">Tools</a><a href="report.html">Report</a><a href="admin.html">Admin</a></nav>
+</header>
+<main>
+<h1>Projects</h1>
+<p id="projects-error" class="error" role="alert"></p>
+<section aria-label="Your projects">
+<h2>Your projects</h2>
+<div id="project-list"></div>
+</section>
+<section aria-label="Start a project">
+<h2>Start a project</h2>
+<form id="new-project">
+<label for="project-name">Project name</label>
+<input id="project-name" name="name" type="text" required>
+<label for="project-modules">Modules, one per line</label>
+<textarea id="project-modules" name="modules"></textarea>
+<button type="submit">Start</button>
+</form>
+</section>
+</main>
+<script src="app.js" defer></script>
+</body>
+</html>

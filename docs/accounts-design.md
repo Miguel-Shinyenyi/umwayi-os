@@ -259,10 +259,11 @@ Checks for part 10:
 Pure code: the routes against fakes. The Modal wiring lives only in `deploy/modal_web.py`.
 Owner steps: create the Modal app, attach the Volume, set the Secrets (client id, session key), deploy.
 
-### Part 11: the pages (specified, not built)
+### Part 11: the pages (built)
 
 Part 11 adds the pages: open an account, sign in, start a project, chat, board, map, stories, bible, link a tool, report an issue, and the admin lists.
 The pages call parts 1 to 9 through the part 10 routes. They hold no account logic of their own.
+Built in `accounts-ui/` (`index.html`, `projects.html`, `project.html`, `tools.html`, `report.html`, `admin.html`, `app.js`, `style.css`), tested with Node's `node --test` in `accounts-ui/tests/` and guarded by `tests/test_muse_try_08_pages.py`.
 Order: last, after parts 1 to 10.
 
 Checks for part 11:
@@ -272,7 +273,7 @@ Checks for part 11:
 - The pages hold no secret and no token. A guard test fails if one appears.
 
 Pure code: the pages against fakes.
-Owner steps: none beyond part 10.
+Owner steps: none beyond part 10. The part 10 run maps these files into `ctx.static`, including the logo file the headers name.
 
 ## Decisions log
 
@@ -338,6 +339,10 @@ Owner steps: none beyond part 10.
 - The queue title comes from the redacted text only (part 8). `hand_off` builds `User report (<kind>): <text cut to fit>`, at most 200 chars with pipes flattened to spaces, calls the injected `queue_add` once, and stores the returned id while flipping the state to `queued`. Only a `new` report passes, so a queued report is never queued twice. A raise or a bad id shape leaves the report `new` with its own fixed line.
 - The guard names writers, not readers (part 8). The board and the story read queue rows through `taskqueue.list_rows`, so the guard test strips docstrings and fails only on `queue.md`, `taskqueue.add`, and `queue add` in code plus on any queue file written during a handoff.
 - Caps for part 8: report text 500 chars, 200 reports per user, reports file 256 KiB, 10 reports per rolling hour, rate file 64 KiB, title 200 chars. A closed state validates but nothing in this part sets it; part 9 or 10 will own that step.
+- One escaper and one fetch caller (part 11). Every render function returns a string with each value through `esc()`, and `api()` is the only caller of `fetch`, so the guard test checks one function and one call site instead of every page.
+- Pages read routes, never data (part 11). A page only shows what the routes return, so isolation stays in parts 1 to 9 and the page cannot leak another user's data by itself.
+- Polling stops when hidden (part 11). The chat polls every 5 seconds while visible and clears its timer on hide, so background tabs make no calls.
+- Sign in posts the id token once (part 11). The Google script URL is a constant, the client id comes from a meta tag the server fills, and the repo holds `CLIENT_ID_HERE`, so no secret or token shape ever sits in the pages.
 
 ## Open questions
 
