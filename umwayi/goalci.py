@@ -954,3 +954,184 @@ def _second_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, 
             return True
     say(f"CI: the fix try of goal {goal} task {task} ended as {o.state or 'unknown'} ({o.word or 'unknown'}).")
     return True
+
+
+# ----------------------------------------------------------------------------------------------- shadow guard
+
+
+_SHADOW_FUNC = re.compile(r"^\s*(?:async\s+def|def)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+_SHADOW_CLASS = re.compile(r"^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)\s*[\(:]")
+_SHADOW_DIFF_MIN_REMOVED = 5
+
+
+def shadow_test_names(text):
+    """The test names defined in Python text, in order, each once.
+
+    A test name is a function or method whose name starts with `test`, or a class whose name starts with `Test`.
+    The match is by line, the same way the fix scope check reads removed defs. Anything that is not text reads as
+    no names.
+    """
+    if not isinstance(text, str):
+        return ()
+    out, seen = [], set()
+    for line in text.split("\n"):
+        m = _SHADOW_FUNC.match(line)
+        name = None
+        if m:
+            if m.group(1).startswith("test"):
+                name = m.group(1)
+        else:
+            c = _SHADOW_CLASS.match(line)
+            if c and c.group(1).startswith("Test"):
+                name = c.group(1)
+        if name is not None and name not in seen:
+            seen.add(name)
+            out.append(name)
+    return tuple(out)
+
+
+def shadow_is_test_path(path):
+    """True when a relative path looks like a Python test file.
+
+    A path under a `tests` or `test` folder with a `.py` name counts, as does a `.py` name that starts with
+    `test_`, ends with `_test.py`, or is exactly `test.py`. Anything else reads as not a test file.
+    """
+    if not isinstance(path, str) or not path or path.startswith("/") or "\0" in path:
+        return False
+    parts = path.split("/")
+    base = parts[-1]
+    if not base.endswith(".py"):
+        return False
+    if any(seg in ("tests", "test") for seg in parts[:-1]):
+        return True
+    return base.startswith("test_") or base == "test.py" or base.endswith("_test.py")
+
+
+def shadow_guard_file(old_text, new_text):
+    """None when a new test file keeps every test name and most lines, else a reason.
+
+    `old_text` is the old content and `new_text` the new content; None reads as empty (a deleted file). The guard
+    fails first when any test name of the old text is missing from the new text, then when the new text keeps less
+    than half the lines of the old text. Anything that is not text reads as pass, so only clear evidence fails.
+    """
+    old = "" if old_text is None else old_text
+    new = "" if new_text is None else new_text
+    if not isinstance(old, str) or not isinstance(new, str):
+        return None
+    want = shadow_test_names(old)
+    have = set(shadow_test_names(new))
+    for name in want:
+        if name not in have:
+            return f"dropped test {name}"
+    old_count = len(old.splitlines())
+    new_count = len(new.splitlines())
+    if old_count and new_count * 2 < old_count:
+        return "deleted most lines of test file"
+    return None
+
+
+def shadow_guard_diff(diff_text):
+    """None when a unified diff keeps every test name and deletes no test file in bulk, else a reason.
+
+    Only test paths count; a diff without file headers reads as one test file. A removed test def whose name never
+    appears among the added defs fails. A test file with at least 5 removed lines and less than half as many added
+    lines fails as bulk deletion, since the diff alone carries no total. Anything unreadable reads as pass.
+    """
+    if not isinstance(diff_text, str) or not diff_text:
+        return None
+    files, order = {}, []
+    path, old_path, has_header = None, None, False
+
+    def ensure(p):
+        if p not in files:
+            files[p] = {"added": [], "removed": [], "ac": 0, "rc": 0}
+            order.append(p)
+        return files[p]
+
+    for line in diff_text.split("\n"):
+        if line.startswith("diff --git "):
+            path, old_path, has_header = None, None, True
+            continue
+        if line.startswith("--- "):
+            has_header = True
+            rest = line[4:].strip()
+            if rest == "/dev/null":
+                old_path = None
+            elif rest.startswith("a/"):
+                old_path = rest[2:]
+            else:
+                old_path = rest
+            if old_path is not None and (not old_path or old_path.startswith('"')):
+                old_path = ""
+            continue
+        if line.startswith("+++ "):
+            has_header = True
+            rest = line[4:].strip()
+            if rest == "/dev/null":
+                path = old_path
+            elif rest.startswith("b/"):
+                path = rest[2:]
+            else:
+                path = rest
+            if path is not None and (not path or path.startswith('"')):
+                path = ""
+            if path is not None:
+                ensure(path)
+            continue
+        if line.startswith("+") and not line.startswith("+++ "):
+            if path is None and has_header:
+                continue
+            e = ensure(path)
+            e["ac"] += 1
+            e["added"].append(line[1:])
+        elif line.startswith("-") and not line.startswith("--- "):
+            if path is None and has_header:
+                continue
+            e = ensure(path)
+            e["rc"] += 1
+            e["removed"].append(line[1:])
+    for p in order:
+        if p is None:
+            if has_header:
+                continue
+            label = ""
+        elif not p:
+            continue
+        else:
+            if not shadow_is_test_path(p):
+                continue
+            label = f"{p}: "
+        e = files[p]
+        removed_names = shadow_test_names("\n".join(e["removed"]))
+        added_names = set(shadow_test_names("\n".join(e["added"])))
+        for name in removed_names:
+            if name not in added_names:
+                return f"{label}dropped test {name}"
+        if e["rc"] >= _SHADOW_DIFF_MIN_REMOVED and e["ac"] * 2 < e["rc"]:
+            return f"{label}deleted most lines of test file"
+    return None
+
+
+def shadow_guard(old, new=None):
+    """None when a change keeps every test name and most test lines, else a reason.
+
+    Two shapes: `shadow_guard(old_text, new_text)` for one test file, and `shadow_guard(old_files, new_files)` for
+    maps of path to text. With one argument the text reads as a unified diff. Use "" for a deleted file, not None:
+    None as the second argument means the first argument is a diff. Only test paths count in maps and diffs; a bare
+    pair of texts reads as one test file.
+    """
+    if new is None:
+        if isinstance(old, str):
+            return shadow_guard_diff(old)
+        return None
+    if isinstance(old, str) and isinstance(new, str):
+        return shadow_guard_file(old, new)
+    if isinstance(old, dict) and isinstance(new, dict):
+        for p in sorted(old):
+            if not shadow_is_test_path(p):
+                continue
+            prob = shadow_guard_file(old.get(p), new.get(p))
+            if prob:
+                return f"{p}: {prob}"
+        return None
+    return None

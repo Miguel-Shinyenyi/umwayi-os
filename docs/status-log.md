@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-17 | 477 | goalci gains a shadow guard that fails diffs dropping a test name or cutting most test lines | python3 -B -m unittest tests.goal.test_q0767_shadow_guard, 15 tests, OK |
 | 2026-12-17 | 476 | Muse try 7 options, a known-limits part listing the options of the helper tools and of GitHub that umwayi-os does not use yet | python3 -m unittest tests.test_limits_numbers tests.test_limit_number_clash tests.test_generated_files tests.test_docs |
 | 2026-12-17 | see the pull request | Muse try 7 rootclaims, a root leaf shows the areas its aim names and a check may name a file it creates | python3 -m unittest tests.test_muse_try_07_root tests.test_muse_try_07_vote tests.test_muse_try_07_vet tests.test_muse_try_07_vetstrict |
 | 2026-12-17 | see the pull request | Grow --auto runs on its own in a standalone runner, apart from the driver's loop (muse try 7, growrunner) | python3 -m unittest tests.test_muse_try_07_growrunner tests.test_muse_try_07_wire |
