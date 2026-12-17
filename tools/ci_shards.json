@@ -1400,6 +1400,10 @@
    "seconds": 19.5,
    "shard": 6
   },
+  "tests/test_muse_try_08_accounts.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/test_no_root_reports.py": {
    "seconds": 19.5,
    "shard": 6

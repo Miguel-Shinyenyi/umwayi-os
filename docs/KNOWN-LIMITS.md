@@ -4146,3 +4146,14 @@ Read on 2026-12-16 from `muse exec --help`, `claude --help`, `gh pr merge --help
 - A project's own settings: `umwayi.json` has seven keys (project_name, pr_header, own_files, test_command, tools, commit_author, excerpts). It has no key for the default branch, the remote, the branch prefix or the code host. The code names the branch `main` in 116 places and the remote `origin` in 24, builds branch names as `umwayi/g-NNNN-t-NN`, and calls `gh` 41 times, so a project on another default branch or on GitLab or Bitbucket cannot be built yet.
 - units.yaml (version, public, providers, limits, video) and autonomy.yaml (ten keys) hold the owner's settings and were read only for their key lists; their ranges and what each key is for were not checked against use.
 - Not read: OpenCode beyond its ACP launch, `git` features beyond worktree, diff, log, merge, push, fetch, apply and notes, and the optional keys of rules.yaml and guidance.yaml.
+
+## Users and user accounts
+
+### 499. Accounts core is file backed, 10 projects per user, admin reads are audited
+
+Part 1 of the users and user accounts module is pure code in `umwayi/accounts.py`, behind the design in [the accounts design](accounts-design.md). One JSON file per user lives under `<root>/accounts/<id>/user.json`, projects under `<root>/accounts/<id>/projects.json`, and the audit log under `<root>/accounts/audit.jsonl`. There is no sign in, no linked tool, no report, and no page yet. Those are parts 2 to 6 of the design.
+
+- A user has up to 10 projects for now. The 11th is refused with one fixed line: `A user has up to 10 projects for now.`
+- Admin is only for an email in the admin list the caller passes in. It is never self declared and never changed through the API.
+- Every other refusal uses one fixed line with no detail: `The account request was refused.` It covers a bad id, another user's id, a path trick, a corrupt file, and a file over 64 KiB. Reads over 64 KiB include the audit log, so `audit_for` refuses once the log passes that size until a later part pages it.
+- Every admin read of a user's data appends an audit entry, and the named user reads those lines through `audit_for`. Own reads log nothing.
