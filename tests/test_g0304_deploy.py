@@ -232,7 +232,7 @@ class DocTests(unittest.TestCase):
             self.assertIn(name, DOC, name)
         self.assertNotIn("umwayi-helper` sets", DOC)
         self.assertIsNone(re.search(r"(ghp_|github_pat_|sk-ant-|sk-[A-Za-z0-9]{20}|ak-[A-Za-z0-9]{16})", DOC + WORKFLOW))
-        self.assertNotIn("—", DOC + WORKFLOW + CONTAINER + MODAL)  # no em dash
+        self.assertNotIn(chr(0x2014), DOC + WORKFLOW + CONTAINER + MODAL)  # no em dash
 
 
 if __name__ == "__main__":
