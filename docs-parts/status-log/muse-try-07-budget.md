@@ -1,5 +1,5 @@
 date: 2026-12-17
-pr: none
+pr: 478
 what: Muse try 7, budget: one allowance for a valid goal to rerun after spending its task budget
 tests: tests/goal/test_answer_allowance.py
 

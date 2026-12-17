@@ -1,5 +1,5 @@
 date: 2026-12-17
-pr: none
+pr: 478
 what: Grow --auto runs on its own in a standalone runner, apart from the driver's loop (muse try 7, growrunner)
 tests: python3 -m unittest tests.test_muse_try_07_growrunner tests.test_muse_try_07_wire
 

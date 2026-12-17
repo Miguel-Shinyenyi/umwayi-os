@@ -1,5 +1,5 @@
 date: 2026-12-17
-pr: none
+pr: 478
 what: Muse try 7 rootclaims, a root leaf shows the areas its aim names and a check may name a file it creates
 tests: python3 -m unittest tests.test_muse_try_07_root tests.test_muse_try_07_vote tests.test_muse_try_07_vet tests.test_muse_try_07_vetstrict
 
