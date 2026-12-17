@@ -1,6 +1,6 @@
 section: Grow pass fixes
 title: What the root leaf slice and the created file check still do not cover
-number: 495
+number: 496
 
 The root leaf slice (Q-0684, 2026-12-17) widens the vote slice when a leaf names file paths outside its claimed areas. Every path token in aim and checks that exists in the code map adds its area, and when a leaf claims the root only because of a new root file, folders named in checks add their area too. At most 6 extra areas, never an owner file, never a protected area, never the root itself, sorted and capped, under the same slice limit. When the leaf names nothing else, the slice is byte for byte todays. A leaf that creates check.sh at the root now shows the go, js, src and py areas beside the root README, so the judge sees the tests the aim names.
 
