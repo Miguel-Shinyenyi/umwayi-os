@@ -374,6 +374,23 @@ def _check_roles(r):
     return r
 
 
+# Muse try 7, budget: the one allowance of a task answered yes with its budget spent. Optional, so older task
+# files read. Both keys go together: the UU added to the task budget once, and the day it was granted.
+ALLOWANCE_UU_KEY = "allowance_uu"
+ALLOWANCE_AT_KEY = "allowance_at"
+_ALLOWANCE_DAY_RX = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _check_allowance_day(v):
+    if not (isinstance(v, str) and _ALLOWANCE_DAY_RX.fullmatch(v)):
+        raise GoalError("the task file has the wrong shape")
+    try:
+        datetime.strptime(v, "%Y-%m-%d")
+    except ValueError:
+        raise GoalError("the task file has the wrong shape") from None
+    return v
+
+
 def task_roles(g, t) -> dict:
     """The builder, the tester and the tester's model and effort of one task: its own (`ROLES_KEY`), else its goal's."""
     own = (t or {}).get(ROLES_KEY)
@@ -402,7 +419,7 @@ def builder_of(root, goal, task):
 
 
 def _check_task(obj, task):
-    keys = set(obj) - {BLOCKED_KEY, MEASURED_KEY, ROLES_KEY}
+    keys = set(obj) - {BLOCKED_KEY, MEASURED_KEY, ROLES_KEY, ALLOWANCE_UU_KEY, ALLOWANCE_AT_KEY}
     if keys != set(TASK_KEYS) or obj["id"] != task or obj["version"] != 1 or obj["state"] not in TASK_STATES:
         raise GoalError("the task file has the wrong shape")
     if BLOCKED_KEY in obj:
@@ -413,6 +430,13 @@ def _check_task(obj, task):
         _check_measured(obj[MEASURED_KEY])
     if ROLES_KEY in obj:
         _check_roles(obj[ROLES_KEY])
+    if (ALLOWANCE_UU_KEY in obj) != (ALLOWANCE_AT_KEY in obj):
+        raise GoalError("the task file has the wrong shape")
+    if ALLOWANCE_UU_KEY in obj:
+        if not (isinstance(obj[ALLOWANCE_UU_KEY], int) and not isinstance(obj[ALLOWANCE_UU_KEY], bool)
+                and obj[ALLOWANCE_UU_KEY] >= 1):
+            raise GoalError("the task file has the wrong shape")
+        _check_allowance_day(obj[ALLOWANCE_AT_KEY])
     try:
         gp.packet_from_dict(obj["packet"])
     except ValueError:
