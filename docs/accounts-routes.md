@@ -68,4 +68,4 @@ The route table, the error codes and the page rules above are the decisions. Eac
 
 ## Open questions
 
-The panel reply route answers with a fixed stub line until it is wired to the goal talk code. That wiring is the owner's to order.
+The panel reply answers with a fixed stub line until the owner sets `UMWAYI_PANEL_AGENT`. The user's chat text then goes to that helper, so the choice of agent is the owner's.
