@@ -1,5 +1,5 @@
 date: 2026-12-16
-pr: none
+pr: 476
 what: Muse try 7 asks first gate: the slice hides the ask mark unless the map has a rules file and names a builder
 tests: python3 -m unittest tests.test_muse_try_07_slice
 

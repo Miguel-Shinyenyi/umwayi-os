@@ -1,5 +1,5 @@
 date: 2026-12-17
-pr: none
+pr: 476
 what: Muse try 7 options, a known-limits part listing the options of the helper tools and of GitHub that umwayi-os does not use yet
 tests: python3 -m unittest tests.test_limits_numbers tests.test_limit_number_clash tests.test_generated_files tests.test_docs
 

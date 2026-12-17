@@ -1,5 +1,5 @@
 date: 2026-12-16
-pr: none
+pr: 476
 what: Muse try 7 vetstrict, a check is runnable only when it parses as a command
 tests: python3 -m unittest tests.test_muse_try_07_vetstrict tests.test_muse_try_07_vet tests.test_muse_try_07_proven tests.test_muse_try_07_gaps
 

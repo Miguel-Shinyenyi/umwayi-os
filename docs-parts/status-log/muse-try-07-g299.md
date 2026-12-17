@@ -1,5 +1,5 @@
 date: 2026-12-16
-pr: none
+pr: 476
 what: Fail closed excerpts, cap helper calls, log stale requeues and dead helpers, refuse root reports (muse try 7, G-0299)
 tests: python3 -m unittest tests.test_muse_try_07_excerpt tests.test_muse_try_07_g299 tests.test_no_root_reports
 

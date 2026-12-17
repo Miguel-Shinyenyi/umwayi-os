@@ -1,5 +1,5 @@
 date: 2026-12-16
-pr: none
+pr: 476
 what: Muse try 7 agent model field: agents.yaml model for Muse and Claude Code agents, --model passed before the prompt, model_gone line on a failed start
 tests: python3 -m unittest tests.test_muse_try_07_agentmodel tests.agents.test_muse_platform tests.agents.test_agents_opencode_file tests.budget.test_run_options
 
