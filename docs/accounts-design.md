@@ -32,7 +32,7 @@ Nothing of that is ever in the repository, a record, or a test.
 
 ## Current state
 
-The module has eleven parts. Parts 1 to 8 are built. Parts 9 to 11 are specified here and not built.
+The module has eleven parts. Parts 1 to 8 and 10 are built. Parts 9 and 11 are built in parallel runs from the same contract.
 The order is 1, then 2, then 3, then 4, then 5 and 6, then 7, then 8 and 9, then 10, then 11.
 
 ### Part 1: accounts core (built)
@@ -243,20 +243,22 @@ Checks for part 9:
 Pure code: the listings, the refusal, the audit writes.
 Owner steps: none for the code. The privacy rules are an open question below.
 
-### Part 10: the Modal web app (specified, not built)
+### Part 10: the Modal web app (built)
 
 Part 10 is the deployed app on Modal. Its routes call parts 1 to 9 and hold no account logic of their own.
-The deploy file is `deploy/modal_web.py`, in the style of `deploy/modal_projects.py`. It imports modal only there. No other file imports modal.
+The routes are `umwayi/accountroutes.py` (pure `dispatch`), the real wiring is `umwayi/accountwire.py` (pure of modal: the real whoami `prove`, the real `queue_add`, the Google keys fetch, the panel stub), and the deploy file is `deploy/modal_web.py`, in the style of `deploy/modal_projects.py`.
+No file under `umwayi/` imports modal; the Modal client is used only by `deploy/modal_web.py`.
 The app reads secrets from the environment, fetches Google's keys, checks sessions on each call, and refuses strangers and non admins on admin routes.
+Part 9 (`umwayi/accountadmin.py`) landed in parallel: `dispatch` calls it through `ctx.admin` and imports it lazily only on admin routes, so the routes module loads with part 9 absent and tests inject a fake with the same four names.
 Order: after part 9, before the pages.
 
 Checks for part 10:
 
 - Each route calls its part against fakes. No route test touches the network.
-- A call without a valid session is refused. An admin route refuses a non admin.
-- The app holds no secret and no token. A guard test fails if one appears, and fails if any file but `deploy/modal_web.py` imports modal.
+- A call without a valid session is refused with 401. An admin route refuses a non admin with 403.
+- The app holds no secret and no token. A guard test fails if one appears in the three new files, and fails if any file under `umwayi/` imports modal.
 
-Pure code: the routes against fakes. The Modal wiring lives only in `deploy/modal_web.py`.
+Pure code: the routes against fakes, in `umwayi/accountroutes.py`, tested in `tests/test_muse_try_08_routes.py`. The Modal wiring lives only in `deploy/modal_web.py`.
 Owner steps: create the Modal app, attach the Volume, set the Secrets (client id, session key), deploy.
 
 ### Part 11: the pages (specified, not built)
@@ -338,6 +340,16 @@ Owner steps: none beyond part 10.
 - The queue title comes from the redacted text only (part 8). `hand_off` builds `User report (<kind>): <text cut to fit>`, at most 200 chars with pipes flattened to spaces, calls the injected `queue_add` once, and stores the returned id while flipping the state to `queued`. Only a `new` report passes, so a queued report is never queued twice. A raise or a bad id shape leaves the report `new` with its own fixed line.
 - The guard names writers, not readers (part 8). The board and the story read queue rows through `taskqueue.list_rows`, so the guard test strips docstrings and fails only on `queue.md`, `taskqueue.add`, and `queue add` in code plus on any queue file written during a handoff.
 - Caps for part 8: report text 500 chars, 200 reports per user, reports file 256 KiB, 10 reports per rolling hour, rate file 64 KiB, title 200 chars. A closed state validates but nothing in this part sets it; part 9 or 10 will own that step.
+- The routes map by the exception or the line (part 10). `AuthRefused` is 401; an `AccountsError` with a content line (the part 4 secret line, the empty report line, the failed proof line, the failed handoff line) is 400; every other `AccountsError` is 403, because parts 1 to 9 reuse one fixed line for a bad id, another user's data, a path trick, a corrupt file, a full chat, a full project list, and a passed rate window alike. A not-your-project line is therefore 403, not 404. Route level faults (bad JSON, a missing field, a bad path or query value) are 400 with the part 1 line through a separate internal fault, so they never read as forbidden.
+- No status 429 in part 10 (part 10). Parts 4 and 8 refuse a passed rate window with the same fixed line as every other refusal, so the routes cannot tell rate from forbidden and map both to 403. 429 stays unmapped until a part gives rate its own line.
+- The session cookie is HttpOnly, SameSite Strict, Secure (part 10). Sign in sets it with the path and a one day max age; sign out sets the same cookie expired. The routes read the session only from the Cookie header, never from a query or an authorization header.
+- The body cap is 64 KiB (part 10). A longer body is 413 before any JSON parsing. Every path parameter is checked at the route: 16 hex for a pid, `G-` plus 4 digits, `T-` plus 2 digits, digits for n.
+- Part 9 arrives through `ctx.admin` (part 10). The routes call the four contract function names on the attribute and import the real module lazily only on admin routes, because part 9 was built in parallel. Tests inject a fake with the same names.
+- The chat answer wraps the send result (part 10). `accountchat.send` returns the one stored panel message, while the contract answers `{"messages": [...]}`; the route wraps it in a list. The caller already holds the user message it just sent.
+- modal is imported at the top of `deploy/modal_web.py` only (part 10). No file under `umwayi/` imports it, which the new guard test asserts. The repository deploy guard still names the two older Modal files and fails on this third one, because this run may not edit guard tests; the owner updates that guard to three files. The same holds for the two `umwayi/` capability guards: the real `prove` needs `urllib` and the real `queue_add` needs `subprocess`, which only the listed older modules may import, so the owner adds `accountwire.py` to both lists.
+- The token env name is a fixed prefix plus the validated ref (part 10). `prove` reads `UMWAYI_TOOL_` plus the uppercased `secret_ref` with `-` and `.` turned to `_`, only after the ref passes the part 7 shape. Unknown tools, missing tokens, non https endpoints, and any failure answer `{"ok": False, "account": None}` without raising and without logging the token.
+- The queue writer is one fixed list argv (part 10). `queue_add` runs the queue's own add command with kind task, a 20 second timeout, and no shell, and returns the first `Q-` number the command prints. A failure raises and the part 8 handoff turns it into its own fixed line.
+- The panel reply is a stub (part 10). `accountwire.panel_reply` returns `The panel is not connected yet.` with no goal change, keeping the part 4 send shape. Wiring it to the goal talk code is not part of this build.
 
 ## Open questions
 

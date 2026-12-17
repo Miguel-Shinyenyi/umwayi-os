@@ -387,6 +387,7 @@
   "tests/test_muse_try_08_chat.py": [],
   "tests/test_muse_try_08_projects.py": [],
   "tests/test_muse_try_08_reports.py": [],
+  "tests/test_muse_try_08_routes.py": ["docs"],
   "tests/test_muse_try_08_story.py": [],
   "tests/test_muse_try_08_tools.py": [],
   "tests/test_no_root_reports.py": ["*"],
