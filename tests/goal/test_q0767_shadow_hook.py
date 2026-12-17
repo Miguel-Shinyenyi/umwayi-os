@@ -75,6 +75,20 @@ class StopTests(unittest.TestCase):
         run.review_side_by_side.assert_not_called()
 
 
+class NoWorktreeTests(unittest.TestCase):
+    def test_a_run_with_no_worktree_reads_as_a_pass(self):
+        run = gr._Run.__new__(gr._Run)
+        run.root, run.worktree, run.base = "root", None, "base"
+        with mock.patch.object(gr.GIT, "fix_diff", side_effect=ValueError("this command needs a worktree")):
+            self.assertFalse(run.shadow_check())
+
+    def test_a_refused_diff_reads_as_a_pass(self):
+        run = gr._Run.__new__(gr._Run)
+        run.root, run.worktree, run.base = "root", "wt", "base"
+        with mock.patch.object(gr.GIT, "fix_diff", side_effect=gr.gg.Refused("dirty")):
+            self.assertFalse(run.shadow_check())
+
+
 class NoAliasTests(unittest.TestCase):
     def test_goalrun_names_the_guard_and_defines_no_alias(self):
         source = inspect.getsource(gr)

@@ -3440,7 +3440,7 @@ class _Run:
         read reads as a pass, as the guard itself does."""
         try:
             diff = GIT.fix_diff(self.root, self.worktree, self.base)
-        except gg.Refused:
+        except (gg.Refused, ValueError):  # no worktree or an unreadable diff: nothing to read, so a pass
             return False
         problem = goalci.shadow_guard(diff)
         if not problem:
