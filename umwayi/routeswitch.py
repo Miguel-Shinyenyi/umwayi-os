@@ -34,7 +34,7 @@ GENERIC_LIMITS = tuple(re.compile(p) for p in (r"(?i)rate.?limit", r"(?i)quota",
                                                 r"\b429\b", r"(?i)usage limit", r"(?i)resource.?exhausted"))
 # a key shape is built from pieces, so no literal one sits in this file
 _SECRET = re.compile("|".join((r"sk-[A-Za-z0-9]{16,}", r"gh[ps]_[A-Za-z0-9]{8,}", r"github_pat_[A-Za-z0-9]{6,}",
-                               r"AKIA[A-Z0-9]{8,}", "-" * 5 + "BEGIN", r"GOCSPX-[A-Za-z0-9_-]{6,}")))
+                               r"AKIA[A-Z0-9]{8,}", "-" * 5 + "BEGIN", "GOCSPX" r"-[A-Za-z0-9_-]{6,}")))
 ROLES = ("builder", "guide", "tester")
 
 LINE_LIMIT = "Switch: seat %d, helper %s reached its limit, helper %s takes over"
