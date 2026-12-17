@@ -4305,3 +4305,119 @@ absent. The ratchet test still fails when any key loses every match, which
 is the case that matters: a key nobody reads at all. A stricter match (the
 config's own validator module first) would strengthen the verdict for the
 generic keys.
+
+## Users and user accounts
+
+### 511. Accounts core is file backed, 10 projects per user, admin reads are audited
+
+Part 1 of the users and user accounts module is pure code in `umwayi/accounts.py`, behind the design in [the accounts design](accounts-design.md). One JSON file per user lives under `<root>/accounts/<id>/user.json`, projects under `<root>/accounts/<id>/projects.json`, and the audit log under `<root>/accounts/audit.jsonl`. There is no sign in, no linked tool, no report, and no page yet. Those are parts 2 to 6 of the design.
+
+- A user has up to 10 projects for now. The 11th is refused with one fixed line: `A user has up to 10 projects for now.`
+- Admin is only for an email in the admin list the caller passes in. It is never self declared and never changed through the API.
+- Every other refusal uses one fixed line with no detail: `The account request was refused.` It covers a bad id, another user's id, a path trick, a corrupt file, and a file over 64 KiB. Reads over 64 KiB include the audit log, so `audit_for` refuses once the log passes that size until a later part pages it.
+- Every admin read of a user's data appends an audit entry, and the named user reads those lines through `audit_for`. Own reads log nothing.
+
+### 512. Sign in verifies Google tokens, sessions are HMAC, the host holds keys
+
+Part 2 of the users and user accounts module is pure code in `umwayi/accountauth.py`, behind the design in [the accounts design](accounts-design.md). It verifies a Google id token against caller given keys, mints and reads HMAC session tokens, and signs in through the part 1 store with sign up on first sight. There is no project, no chat, no board, no story, no linked tool, no report, no web app, and no page yet. Those are parts 3 to 11 of the design.
+
+- Every refusal uses one fixed line with no detail: `The sign in could not be verified.` It covers a bad signature, a wrong audience or issuer, an expired stamp, an unverified email, a wrong alg, an unknown kid, a tampered or expired session, and a bad identity.
+- The module holds no key and no secret. Google's keys come from the caller, the session key comes from the environment, and Modal Secrets hold both on the host. A guard test fails if a client id shape, a secret shape, or a key block shape appears under `umwayi/`.
+- A token verifies only for the Google issuers, the configured audience, an expiry after now, an issued stamp at most 60 s past now, and a true email_verified. The signature check is PKCS1 v1.5 SHA-256 in pure int arithmetic, or an injected check the host passes.
+- A session token is `v1.<payload>.<mac>` over HMAC SHA-256 with a constant time compare. The default life is 86400 s. The reader returns the user id or refuses.
+- The first sign in creates the user. The second returns the same user. Two threads racing one email create one user. Admin is only for a listed email, and later sign ins never change the role.
+
+### 513. Projects hold versioned main goals, modules, and a page ready outline
+
+Part 3 of the users and user accounts module is pure code in `umwayi/accountprojects.py`, behind the design in [the accounts design](accounts-design.md). It grows the part 1 project list into real projects: `project.json` holds id, owner, name, created and modules, and `goal-versions.jsonl` holds one version per line. There is no chat, no board, no story, no linked tool, no report, no web app, and no page yet. Those are parts 4 to 11 of the design.
+
+- Creation goes through the part 1 call, so the 11th project is refused with the part 1 fixed line: `A user has up to 10 projects for now.`
+- Every other refusal uses the part 1 fixed line with no detail: `The account request was refused.` It covers a bad pid, another user's project, a path trick, a corrupt file, a bad module, and an oversize goal or file.
+- `save_goal` appends a version only when the text differs from the current one, refuses text over 256 KiB, and returns the version number. The sha, the size and the gapless numbering are rechecked on every read.
+- `goal_history` returns the versions without text plus added and removed line counts, so a page can show how the main goal grows. `project_outline` returns the plain tree a page draws as a mind map.
+- Modules are at most 12 with unique slug ids, each with a name, a main goal of at most 8 KiB, and a state of draft, building or done. Module goals are not versioned. The project state is derived from its modules.
+- An admin read of another user's project is audited with what `get_project` and visible to that user. Writes stay owner only: an admin write to another user's project is refused.
+- A project file over 256 KiB and a versions file over 8 MiB are refused fail closed.
+
+### 514. Project chat with the panel, history, the injected reply, and goal updates
+
+Part 4 of the users and user accounts module is pure code in `umwayi/accountchat.py`, behind the design in [the accounts design](accounts-design.md). It hangs a conversation off each part 3 project: `chat.jsonl` holds one message per line with a gapless n, a role of user, panel or system, the text, the stamp, and the goal version on a panel message that saved a new main goal. There is no board, no story, no linked tool, no report, no web app, and no page yet. Those are parts 5 to 11 of the design.
+
+- `send` stores the user message first, then runs the injected `panel_reply` with a context of project name, part 3 outline, current main goal text, and the last 10 messages. A raising panel or a bad shape stores one system line: `The panel could not answer. Nothing was changed.` The user message stays.
+- A reply goal that differs from the current one saves through part 3 `save_goal` and the new version number stays on the panel message. An identical goal saves nothing. An oversize goal stores the panel message without a version plus a system message with the fixed refusal line, and the goal is unchanged.
+- Every other refusal uses the part 1 fixed line with no detail: `The account request was refused.` It covers a bad pid, another user's project, a path trick, a corrupt file, an empty, blank or control character text, a message over 8 KiB, and the rate limit.
+- The full chat keeps its own line: `This chat is full for now.` At most 2000 messages live per project. A secret shaped message keeps its own line and is never stored: `That looks like a secret. It was not saved. Keep secrets in the host's settings.` Shapes only; no real value is ever in a test.
+- The rate limit counts 30 user messages per rolling 60 seconds per user across projects, by the passed `now`, with stamps in `<root>/accounts/<uid>/chat-rate.json`. A corrupt rate file fails closed.
+- Each message appends as one full line with one write plus fsync under the part 1 file lock, like the part 3 versions file. Readers recheck the gapless numbering, so a half line fails closed.
+- An admin read of another user's chat is audited with what `get_project` and visible to that user. Writes stay owner only. `history` takes no clock, so the audit stamp for an admin poll read is None.
+
+### 515. Task board and mind map as read models, and the project work folder
+
+Part 5 of the users and user accounts module is pure code in `umwayi/accountboard.py`, behind the design in [the accounts design](accounts-design.md). Each user project runs as a umwayi project in its own work folder, and the board and the map are read only views over it. There is no story or bible writer, no linked tool, no report, no web app, and no page yet. Those are parts 6 to 11 of the design.
+
+- `accountprojects.project_root` returns `<root>/accounts/<uid>/projects/<pid>/work/`, derived from the store root and the validated list held ids, never from user text, created on demand. A bad pid, a path trick, or another user's pid is refused with the part 1 fixed line before any path is touched. An admin read is audited with what `get_project` and when None, and visible to that user.
+- Steps are the state words of `goalpacket.STATES` in order; no new word is invented. Tasks come from the goal records and from the open queue rows no goal was planned from, which read as `queued` at step 0. At most 500 tasks, newest first: open queue rows by row number, then goal tasks by goal and task.
+- Each task holds goal, task, title, state, step, step name, pr, spent whole UU, story, and video. The title is the mapped queue row's title, else the first line of the task packet's goal. The story flag parses the builder's status part, the number is its `pr` header, and the video flag checks `videos/pr-<number>.mp4`.
+- Missing or corrupt records are skipped and counted under `unreadable`, never crashed on and never invented. A corrupt tree fails closed; a missing tree gives the modules only. A link inside the work folder is never followed; the task that needs it counts as unreadable. A corrupt spend counts the task as unreadable too.
+- The mind map returns the part 3 outline with, under each module the tree names, the nested nodes of `.umwayi/goal-tree.json` (at most 400), each node's checks count, and the goal tasks and open rows attached to a leaf by the `[node ID]` tail tag.
+
+### 516. Stories, videos and the project bible
+
+Part 6 of the users and user accounts module is pure code in `umwayi/accountstory.py`, behind the design in [the accounts design](accounts-design.md). Each task keeps the builder's story where the repo already keeps it, and the project bible is built from the stories alone with fixed code: no model call, no network, no clock. There is no linked tool, no report, no web app, and no page yet. Those are parts 7 to 11 of the design.
+
+- `story` returns one task's goal, task, title, text and video flag. The story is the free text of the builder's status part `docs-parts/status-log/<goal>-<task>.md`, read with `goaldocs.read_status_part`; the video flag is true only when the clip `videos/pr-<number>.mp4` the part's `pr` header names exists. The text is capped at 8 KiB with a fixed cut marker.
+- A missing story returns None. A corrupt or oversize record (a part file over 64 KiB, a file that does not parse, a link at the part's or clip's place, or a task that cannot be read) fails closed with the part 1 fixed line.
+- `stories` lists the tasks that hold a story, newest first, each with the same fields minus the text plus a first line (at most 160 chars), at most `limit` (default 100). Unreadable entries are skipped, like the part 5 board, never crashed on.
+- `bible` returns the deterministic project bible text: why the project exists (the first sentence of the main goal text from part 3 `current_goal`), what was built (one line per merged task story: title and its first sentence, in task order), problems solved (the story sentences that start with a cue word from a fixed list, at most 12 lines, in order), and still open (tasks not merged, titles only). Sorting by goal and task before writing keeps the same stories on the same bytes, and no timestamps sit inside.
+- Isolation follows part 1 through `accountprojects.project_root`: a user reads only their own projects, an admin read is audited and visible to that user, and another user's pid, a path trick, or a symlink out of the work folder is refused with the part 1 fixed lines.
+
+### 517. Linked tools
+
+Part 7 of the users and user accounts module is pure code in `umwayi/accounttools.py`, behind the design in [the accounts design](accounts-design.md). One connection record per user and tool lives in `tools.json` under the user's folder, reached through the new `FileStore.tools_path` store method. The record holds the tool name, the account label, a state of unverified or verified, a `secret_ref` into the host's secret store, the account name the tool answered, and stamps. No record ever holds a token. Verification is an injected proof call: the part 10 prover will use the WHOAMI table in this module to call each tool's own whoami endpoint with the user's own token. Tests pass fakes. No page and no web app yet. Those are parts 10 and 11 of the design.
+
+- A good proof flips a record to verified and stores the answered account name (it may differ from the label: both are kept). A bad proof, a raising prover, or a bad shape raises `The tool could not be verified.` and leaves an unverified record unchanged. A verified record whose proof later fails is set back to unverified with its account and stamp cleared.
+- A tool account may differ from the sign in account. `other` takes a short tool name and its proof is always refused because it has no endpoint.
+- At most 16 records per user and 3 per tool, one record per (tool, label). Five tools times 3 caps the reachable total at 15; the 16 cap guards future tools.
+- Writes are the owner's only. An admin list of another user's tools is audited (what `get_user`) and visible to that user through `audit_for`.
+- Isolation follows part 1: bad ids, other users' ids, path tricks, and corrupt or oversize files are refused with the fixed line. Token shaped text in a label, a ref, or an answered account is refused with the part 4 secret line through the part 4 check itself, and stored bytes never hold a token shape.
+
+### 518. Issue reports and the admin handoff
+
+Part 8 of the users and user accounts module is pure code in `umwayi/accountreports.py`, behind the design in [the accounts design](accounts-design.md). One report record per user issue lives in `reports.json` under the user's folder, reached through the new `FileStore.reports_path` store method. The record holds n, the kind, the redacted text, an owned pid or None, the state, the queue id or None, and when. The text is redacted before anything is stored, so no token, key, email, long run, path, or control character ever lands in a record. The admin handoff calls the injected `queue_add(title)` once with a title built from the redacted text only; the real wiring in part 10 will point that at the queue's own add command with kind task. Tests pass fakes. No page and no web app yet. Those are parts 10 and 11 of the design.
+
+- Redaction reuses the part 4 secret patterns through substitution, then replaces emails, long runs of 24 or more chars, and `/Users/` or `/home/` paths, drops controls, collapses whitespace, and cuts at 500 chars. A text that redacts to nothing is refused with `The report had no text after redaction.` and nothing is stored.
+- At most 10 reports per rolling hour per user pass, counted in `report-rate.json` by the passed `now`, and at most 200 reports per user are kept. The stored record holds no user id and no email; the admin list attaches the user id in memory only.
+- Writes are the owner's only. A non admin is refused with the part 1 fixed line. An admin list or handoff appends one audit entry per user with a listed report (what `reports`, the one new word in the part 1 audit set), visible to that user through `audit_for`.
+- The handoff title is `User report (<kind>): <text cut to fit>`, at most 200 chars with pipes flattened to spaces. Only a `new` report passes, so a queued report is never queued twice. A raising writer or a bad return leaves the report `new` with `The report could not be handed off. It is still new.`
+- Isolation follows part 1: bad ids, other users' ids, path tricks, and corrupt or oversize files are refused with the fixed line. No module of the accounts set writes a queue file: the guard test strips docstrings and fails on `queue.md`, `taskqueue.add`, or `queue add` in code, plus on any queue file written during a handoff.
+
+### 519. The admin view
+
+Part 9 of the users and user accounts module is pure code in `umwayi/accountadmin.py`, behind the design in [the accounts design](accounts-design.md) and the route contract in [the accounts routes](accounts-routes.md). The admin lists every user, every project, and every report. The view is read only: the three list calls write nothing but audit entries. A non admin is refused with the part 1 fixed line before anything is read. No email field appears in any result. A corrupt file fails closed with the part 1 fixed line for the whole call. `hand_off` is the part 8 function re-exported unchanged. Tests use example.test addresses. No page and no web app yet. Those are parts 10 and 11 of the design.
+
+- `all_users` checks the uniform admin rule (stored role admin plus the email in the passed admin list), then comes from the part 1 `list_users` call, so one `list_users` audit entry per listed user is inherited and visible through `audit_for`. Each entry holds id, display name, role, created, and the project count; the email is dropped.
+- `all_projects` returns one entry per project with uid, pid, name, and the part 3 derived state, in user id order with list order per user. Each project file is read directly, never through an audited read, and one `get_projects` audit entry per user is appended after that user's projects read cleanly, so a refused call logs nothing for users it never reached.
+- The state rule stays in part 3: the shape is checked fail closed and `accountprojects._state_of` derives it, the way part 8 reuses the part 4 secret patterns. No accounts.py change was needed: the store already serves `list`, `get_projects`, `project_dir`, and `append_audit`.
+- `all_reports` passes through to the part 8 `admin_reports` with its state filter; `now` is accepted for a uniform signature and unused, since part 8 audits with when None. A guard test snapshots every file under the temp root except the audit log and fails if any other file changes.
+
+### 520. The Modal web app
+
+Part 10 of the users and user accounts module is the deployed app on Modal, behind the design in [the accounts design](accounts-design.md). The routes are pure code in `umwayi/accountroutes.py`: `dispatch` serves every row of [the route contract](accounts-routes.md) and holds no account logic of its own. Each route calls its part 1 to 9 function and maps the fixed line to a status. The real wiring is pure of modal in `deploy/accountwire.py`: the whoami `prove`, the `queue_add` child process, the Google keys fetch, and the panel stub. The deploy file is `deploy/modal_web.py`, in the style of `deploy/modal_projects.py`. Tests pass fakes. No page yet. That is part 11 of the design.
+
+- An `AuthRefused` is 401; an `AccountsError` with a content line (the part 4 secret line, the empty report line, the failed proof line, the failed handoff line) is 400; every other `AccountsError` is 403, because parts 1 to 9 reuse one fixed line for a bad id, another user's data, a path trick, a corrupt file, a full chat, a full project list, and a passed rate window alike. A not-your-project line is therefore 403, not 404. Route level faults (bad JSON, a missing field, a bad path or query value) are 400 with the part 1 line through a separate internal fault.
+- No status 429 in this part: parts 4 and 8 refuse a passed rate window with the same fixed line as every other refusal, so the routes cannot tell rate from forbidden and map both to 403 until a part gives rate its own line.
+- The session cookie is HttpOnly, SameSite Strict, Secure on set; the routes read the session only from the Cookie header. Sign in verifies the Google id token, finds or creates the user, makes the session, and sets the cookie. A body past 64 KiB is 413. Every path parameter is checked at the route.
+- Part 9 arrives through `ctx.admin`: the routes call the four contract function names on the attribute and import the real module lazily only on admin routes, because part 9 was built in parallel. Tests inject a fake with the same names.
+- The token env name is a fixed prefix plus the validated ref: `prove` reads `UMWAYI_TOOL_` plus the uppercased `secret_ref` with `-` and `.` turned to `_`, and answers `{"ok": False, "account": None}` on any failure without raising. `queue_add` runs one fixed list argv with a 20 second timeout and returns the first `Q-` number printed.
+
+Owner steps: create the Modal app, attach the Volume that holds the store root with the owner's `admins.txt` (one lowercase email per line), set the `umwayi-accounts` Secrets (the Google client id and the session key), deploy with `modal deploy deploy/modal_web.py`. The panel reply uses the stub until the owner sets `UMWAYI_PANEL_AGENT` to an agent name; the user's chat text, project goal and outline then go to that helper, in data blocks, and nothing in them is redacted beyond the part 4 secret check, so every helper named there may see user text unless the project blocks it. A user blocks helpers per project through `PUT /api/projects/{pid}/agents` (owner only, 32 names at most); there is no page for it yet, and a block list that cannot be read blocks every helper. A block stops the panel from choosing that helper; it does not stop an operator who runs the helper by hand on the stored files. A helper can propose a goal only through a nonce tag line, and the goal then saves through part 3 like any change. Updating the repository deploy guard (which still names the two older Modal files) to three files are open.
+
+### 521. Accounts pages are plain HTML and JS with one escaper and one fetch caller
+
+Part 11 of the users and user accounts module is the folder `accounts-ui/`: plain HTML and JS with no build step, no outside library, and no framework. Six pages call parts 1 to 9 through the part 10 routes and hold no account logic of their own. All render output passes through one `esc()` function, and `api()` is the only caller of `fetch`. A page that gets 401 goes to `index.html`, and admin pages show a fixed refusal text on 403.
+
+- The pages never see another user's data because they only show what the routes return, and every value they put in HTML is escaped by the one `esc()` function.
+- The Google sign-in script URL is a constant. The client id comes from a `<meta name="client-id">` tag the server fills, and the repository file holds the word `CLIENT_ID_HERE`.
+- The chat page polls `GET chat?after=N` every 5 seconds while visible and stops when hidden, so polling never runs in a background tab.
+- No page holds a secret or a token. A guard test fails on a secret shape, on an `innerHTML` assignment that does not pass `esc(` or a render function, on an inline `on...` handler, on an inline script block, and on `eval`.
+- Every path passed to `api(` exists in the route table of `docs/accounts-routes.md`, checked by parsing the markdown table with `{x}` as wildcards.

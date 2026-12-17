@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="client-id" content="CLIENT_ID_HERE">
+<title>Admin - umwayi-os accounts</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-page="admin">
+<header class="bar">
+<p class="mark"><img class="logo" src="/static/amwayi-logo-512.png" alt="">umwayi-os</p>
+<nav aria-label="Account"><a href="projects.html">Projects</a><a href="tools.html">Tools</a><a href="report.html">Report</a><a href="admin.html">Admin</a></nav>
+</header>
+<main>
+<h1>Admin</h1>
+<section aria-label="Users">
+<h2>Users</h2>
+<div id="admin-users"></div>
+</section>
+<section aria-label="Projects">
+<h2>Projects</h2>
+<div id="admin-projects"></div>
+</section>
+<section aria-label="Reports">
+<h2>Reports</h2>
+<div id="admin-reports"></div>
+</section>
+<section aria-label="Hand off a report">
+<h2>Hand off a report</h2>
+<form id="handoff-report">
+<label for="handoff-n">Report number</label>
+<input id="handoff-n" name="n" type="text" required>
+<label for="handoff-uid">User id</label>
+<input id="handoff-uid" name="uid" type="text" required>
+<button type="submit">Hand off</button>
+</form>
+<p id="admin-done" class="muted"></p>
+</section>
+</main>
+<script src="app.js" defer></script>
+</body>
+</html>

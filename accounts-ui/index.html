@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="client-id" content="CLIENT_ID_HERE">
+<title>Sign in - umwayi-os accounts</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-page="index">
+<header class="bar">
+<p class="mark"><img class="logo" src="/static/amwayi-logo-512.png" alt="">umwayi-os</p>
+<nav aria-label="Account"><a href="projects.html">Projects</a><a href="tools.html">Tools</a><a href="report.html">Report</a></nav>
+</header>
+<main>
+<h1>Open an account</h1>
+<p>Sign in with Google to open your account. The server fills the client id at run time.</p>
+<form id="signin-form" action="projects.html">
+<label for="id-token">ID token</label>
+<input id="id-token" name="id-token" type="text" autocomplete="off">
+<p class="muted">The Google button fills this field for you when scripts run.</p>
+<button type="submit">Sign in</button>
+</form>
+<p id="signin-error" class="error" role="alert"></p>
+</main>
+<script src="app.js" defer></script>
+</body>
+</html>
