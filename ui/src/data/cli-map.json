@@ -767,6 +767,16 @@
           "help": "sign in on your terminal (Claude Code ACP: claude.ai; Kiro: kiro-cli login), then the login check; 0, 2, 3 or 64",
           "line": "sign in on your terminal (Claude Code ACP: claude.ai; Kiro: kiro-cli login), then the login check",
           "children": []
+        },
+        {
+          "name": "probe",
+          "path": [
+            "agent",
+            "probe"
+          ],
+          "help": "try one free CLI route once with a tiny read-only prompt and record the result; 0, 3 or 64. A probe never enables a route",
+          "line": "try one free CLI route once with a tiny read-only prompt and record the result",
+          "children": []
         }
       ]
     },

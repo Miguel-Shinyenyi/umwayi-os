@@ -290,6 +290,7 @@
   "tests/test_fewer_asks.py": ["umwayi.json"],
   "tests/test_fixed_date_tests.py": [],
   "tests/test_frontier_practices.py": [".kiro", "docs", "guidance.yaml"],
+  "tests/test_g0304_routes.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

@@ -63,7 +63,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from umwayi import __version__, acp, agentflags, budget, confine, credits, kill, logbook, miniyaml, modelturn, muse, rules, runlock, seatbelt, taskqueue, telemetry, toolcheck, trouble, units, watched
+from umwayi import __version__, acp, agentflags, budget, confine, credits, kill, logbook, miniyaml, modelturn, muse, routetable, rules, runlock, seatbelt, taskqueue, telemetry, toolcheck, trouble, units, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 AGENTS_FILE = "agents.yaml"
@@ -98,6 +98,12 @@ class Platform:
     min_version: tuple
     version_flag: str
     why_version: str
+
+
+def platform_names() -> tuple:
+    """Every platform word the table knows: the four agent platforms, then the free routes (G-0304). The routes are
+    disabled entries (umwayi/routetable.py); only the four can be an agent's platform."""
+    return tuple(PLATFORMS) + tuple(routetable.names())
 
 
 PLATFORMS = {
@@ -577,7 +583,10 @@ def check_text(text: str, root: Path) -> tuple:
                 names.add(name)
         pname = item.get("platform")
         plat = PLATFORMS.get(pname) if isinstance(pname, str) else None
-        if "platform" in item and plat is None:
+        if "platform" in item and plat is None and isinstance(pname, str) and pname in routetable.names():
+            problem(f"{label}: platform {pname} is a free route, not an agent platform: it stays disabled until a "
+                    f"recorded probe and the owner's acceptance line (umwayi agent probe {pname})", "agents", i, "platform")
+        elif "platform" in item and plat is None:
             problem(f"{label}: platform must be one of: {', '.join(PLATFORMS)}", "agents", i, "platform")
         cmd = item.get("command")
         if "command" in item and plat is not None and not (isinstance(cmd, str) and cmd in plat.commands):
