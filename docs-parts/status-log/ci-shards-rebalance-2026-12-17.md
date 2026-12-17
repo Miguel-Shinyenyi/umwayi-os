@@ -1,5 +1,5 @@
 date: 2026-12-17
-pr: none
+pr: 487
 what: The CI shards are balanced again from measured times
 tests: python3 -m unittest tests.test_ci_shards
 

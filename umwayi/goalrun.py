@@ -2420,9 +2420,27 @@ class _Run:
         if fix or resumes >= gs.MAX_RESUMES:
             return
         self.discard_unused_worktree()
+        # G-0329 T-01: the builder had written its status part, so its work is finished: commit it on the task branch,
+        # and the next start finds a clean tree at a commit (`lost_point`) and runs no builder again
+        self.commit_signalled_work(lambda paths: bool(self.own) and self.own[0] in paths)
         self.move("queued", "resumed")
         self.t = gs.read_task(self.root, self.goal, self.task)
         raise _Done(Outcome(2, "queued", "resumed", "signal_received"))
+
+    def commit_signalled_work(self, allowed):
+        """G-0329 T-01: a signal cut a run whose builder left changes in the worktree. When `allowed(paths)` says the
+        changed paths hold finished work, commit them on the task branch (`commit_for_builder`, the supervisor's own
+        commit) so the tree is clean at a commit. True only when a commit was made. A tree that is not there, has no
+        builder, is clean, is not allowed, or a commit git refuses, changes nothing: the old path."""
+        if self.worktree is None or not getattr(self, "builder_started", False) or not self.branch:
+            return False
+        try:
+            paths = [p for _code, p in GIT.status(self.root, self.worktree)]
+            if not paths or not allowed(paths):
+                return False
+            return bool(GIT.commit_for_builder(self.root, self.worktree, self.branch))
+        except (UmwayiError, ValueError, OSError):
+            return False
 
     def step_kill(self):  # 1
         """`on` or `unknown` refuses before anything else is read (W9.R7.1). A running task is stopped with `kill`
@@ -4336,6 +4354,9 @@ class _FixRun(_Run):
             raise _Done(Outcome(2, self.t["state"], self.t["reason"], "signal_received"))
         state, reason = self.origin
         fact = [("cause", {"word": "signal_received"})]
+        # G-0329 T-01: commit what the builder left, so the next try starts from that commit and not at `worktree_not_clean`.
+        # Only paths a fix try may change: the next try's scope check reads from its own base, which is this commit.
+        self.commit_signalled_work(lambda paths: not any(fix_scope_word(p, self.own, self.packet.files) for p in paths))
         if state == "in review" and self.branch and self.reviewed:
             self.try_done = True
             self.discard_unused_worktree()
