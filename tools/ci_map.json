@@ -433,6 +433,7 @@
   "tests/test_scan_files.py": ["adapters", "articles", "rules.yaml", "workflows"],
   "tests/test_scan_receiver.py": ["adapters"],
   "tests/test_scan_secrets.py": ["adapters", "articles", "rules.yaml", "workflows"],
+  "tests/test_scan_uncalled.py": [],
   "tests/test_schedule.py": ["rules.yaml", "schedule.example.yaml"],
   "tests/test_scope.py": ["adapters"],
   "tests/test_seatbelt.py": [],
