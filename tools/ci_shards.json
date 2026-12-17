@@ -660,6 +660,10 @@
    "seconds": 19.5,
    "shard": 4
   },
+  "tests/goal/test_q0767_shadow_hook.py": {
+   "seconds": 19.5,
+   "shard": 3
+  },
   "tests/goal/test_queue_gap.py": {
    "seconds": 19.5,
    "shard": 3

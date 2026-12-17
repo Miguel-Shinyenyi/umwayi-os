@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-17 | 479 | Goalrun now runs the shadow guard on the builder's diff and fails a flagged task before the tester starts. | python3 -B -m unittest tests.goal.test_q0767_shadow_hook |
 | 2026-12-17 | 478 | Muse try 7 rootclaims, a root leaf shows the areas its aim names and a check may name a file it creates | python3 -m unittest tests.test_muse_try_07_root tests.test_muse_try_07_vote tests.test_muse_try_07_vet tests.test_muse_try_07_vetstrict |
 | 2026-12-17 | 478 | Grow --auto runs on its own in a standalone runner, apart from the driver's loop (muse try 7, growrunner) | python3 -m unittest tests.test_muse_try_07_growrunner tests.test_muse_try_07_wire |
 | 2026-12-17 | 478 | Muse try 7, budget: one allowance for a valid goal to rerun after spending its task budget | tests/goal/test_answer_allowance.py |

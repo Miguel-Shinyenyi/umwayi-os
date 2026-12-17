@@ -60,6 +60,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from umwayi import agents, anyproject, budget, fsutil, goalbudget, goaldocs, goalfix as gf, goalgit as gg, goallog
+from umwayi import goalci
 from umwayi import goalpacket as gp
 from umwayi import goalstate as gs, goalwatch as gw, goalwhy, goalworktree
 from umwayi import enforce, kill, logbook, panel, rules, runlock, taskqueue, units, usagepause, watched
@@ -3424,12 +3425,29 @@ class _Run:
         """The tester and the guide's check. Side by side when the environment says so and they are two different
         helpers (one helper's spend is read from one window, so its two runs are never at once); else one after the
         other, as before. A fix try keeps the old order."""
+        if self.shadow_check():
+            return  # flagged: neither the tester nor the guide's check starts
         if (type(self) is _Run and getattr(self.env, "review_beside", False) and self.g["tester"] != self.g["guide"]
                 and self.side_room()):
             self.review_side_by_side()
         else:
             self.tester_run()
             self.check_run()
+
+    def shadow_check(self):
+        """Q-0767: before the tester starts, the shadow guard reads the builder's diff. A diff that drops a test name or
+        deletes most lines of a test file fails the task (`check_failed`) and no tester is started. A diff that cannot be
+        read reads as a pass, as the guard itself does."""
+        try:
+            diff = GIT.fix_diff(self.root, self.worktree, self.base)
+        except (gg.Refused, ValueError):  # no worktree or an unreadable diff: nothing to read, so a pass
+            return False
+        problem = goalci.shadow_guard(diff)
+        if not problem:
+            return False
+        self.keep_why([f"shadow guard: {problem}"])
+        self.finish("check_failed")
+        return True
 
     SIDE_SHARES = {"tester": 2, "check": 4}  # side by side: the tester may spend a half of what is left, the check a quarter
 
