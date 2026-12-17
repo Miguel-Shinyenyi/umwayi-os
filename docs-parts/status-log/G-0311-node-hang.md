@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 494
 what: G-0311 the node job hang of run a36c5da: a browser that is slow to start is killed, a cancelled job is named in one line, a skipped deploy says so
 tests: python3 -m unittest tests.test_g0311_node_hang tests.test_ci_shards tests.test_ci_workflow tests.test_g0304_deploy; node --test ui/test/browserstart.test.mjs
 
