@@ -365,6 +365,7 @@
   "tests/test_muse_try_07_growfix.py": [],
   "tests/test_muse_try_07_growrunner.py": [],
   "tests/test_muse_try_07_integrity.py": [],
+  "tests/test_muse_try_07_judgeprompt.py": [],
   "tests/test_muse_try_07_lessons.py": [],
   "tests/test_muse_try_07_module.py": [],
   "tests/test_muse_try_07_order.py": [],
