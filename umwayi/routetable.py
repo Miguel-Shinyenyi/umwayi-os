@@ -37,11 +37,19 @@ class Route:
     data_use: str            # one of DATA_USE
     verified: bool = False   # True only when every field was checked against the CLI's own --help
     modal_step: bool = False  # True: no probe until the Modal step (PR 4)
+    # Model and effort (the owner, 2026-12-17: the best model at medium effort, free first, found by the sweep).
+    model_flag: str = ""       # the CLI's own flag for a model, or "" when none was found in its help
+    effort_flag: tuple = ()    # the CLI's own words for effort with `{effort}` in place of the level, or () for none
+    effort: str = "medium"
+    candidates: tuple = (None,)  # model ids in order, cheapest and most likely free first; None ends it: the CLI default
+    prefix_len: int = 0        # leading words of `noninteractive` that stay BEFORE the model and effort flags
+    effort_in_name: bool = False  # the model name carries its effort (agy): no effort flag is sent with such a name
 
 
-def _r(name, label, command, flags, roles, patterns, reset, data="unverified", codes=(), modal=False):
+def _r(name, label, command, flags, roles, patterns, reset, data="unverified", codes=(), modal=False,
+       model_flag="", effort_flag=(), candidates=(None,), prefix_len=0, effort_in_name=False):
     return Route(name, label, command, tuple(flags), tuple(roles), tuple(codes), tuple(patterns), reset, data,
-                 False, modal)
+                 False, modal, model_flag, tuple(effort_flag), "medium", tuple(candidates), prefix_len, effort_in_name)
 
 
 _ALL = ("builder", "reviewer", "guide", "tester")
@@ -49,18 +57,24 @@ _RATE = (r"(?i)rate.?limit", r"(?i)quota", r"(?i)too many requests", r"\b429\b")
 
 ROUTES = {
     "gemini": _r("gemini", "Gemini CLI", "gemini", ("-p",), _ALL, _RATE + (r"(?i)resource.?exhausted",),
-                 "unverified: daily window"),
+                 "unverified: daily window", model_flag="-m",
+                 candidates=("gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-2.5-pro", None)),
     "antigravity": _r("antigravity", "Antigravity CLI", "agy", ("-p",), ("reviewer", "guide", "tester"), _RATE,
-                      "unverified"),
+                      "unverified", model_flag="--model", effort_flag=("--effort", "{effort}"),
+                      candidates=("gemini-4-hydrogen-medium", "gemini-4-hydrogen-low", None), effort_in_name=True),
     "codex": _r("codex", "Codex CLI", "codex", ("exec",), _ALL, _RATE + (r"(?i)usage limit",),
-                "unverified: rolling window"),
+                "unverified: rolling window", model_flag="-m", effort_flag=("-c", "model_reasoning_effort={effort}"),
+                prefix_len=1),
     "copilot": _r("copilot", "GitHub Copilot CLI", "copilot", ("-p",), _ALL, _RATE + (r"(?i)premium request",),
-                  "unverified: monthly allowance"),
-    "vibe": _r("vibe", "Mistral Vibe", "vibe", ("-p",), _ALL, _RATE, "unverified"),
-    "kimi": _r("kimi", "Kimi Code", "kimi", ("--print", "-p"), _ALL, _RATE, "unverified"),
-    "hermes": _r("hermes", "Hermes Agent", "hermes", ("chat", "-q"), ("reviewer", "tester"), _RATE, "unverified"),
-    "amp": _r("amp", "Amp", "amp", ("-x",), ("reviewer", "tester"), _RATE + (r"(?i)out of credits",), "unverified"),
-    "droid": _r("droid", "Droid", "droid", ("exec",), _ALL, _RATE, "unverified"),
+                  "unverified: monthly allowance", model_flag="--model", effort_flag=("--reasoning-effort", "{effort}")),
+    "vibe": _r("vibe", "Mistral Vibe", "vibe", ("-p",), _ALL, _RATE, "unverified", model_flag="--model"),
+    "kimi": _r("kimi", "Kimi Code", "kimi", ("--print", "-p"), _ALL, _RATE, "unverified", model_flag="-m"),
+    "hermes": _r("hermes", "Hermes Agent", "hermes", ("chat", "-q"), ("reviewer", "tester"), _RATE, "unverified", model_flag="-m",
+                    effort_flag=("--reasoning", "{effort}"), prefix_len=1),
+    "amp": _r("amp", "Amp", "amp", ("-x",), ("reviewer", "tester"), _RATE + (r"(?i)out of credits",), "unverified", model_flag="-m",
+                effort_flag=("--effort", "{effort}"),
+                candidates=("openai/gpt-6-luna", "anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-5", None)),
+    "droid": _r("droid", "Droid", "droid", ("exec",), _ALL, _RATE, "unverified", model_flag="-m", effort_flag=("-r", "{effort}"), prefix_len=1),
     "ollama": _r("ollama", "Ollama (laptop)", "ollama", ("run", "qwen2.5-coder:7b"), ("reviewer", "tester"),
                  (r"(?i)out of memory", r"(?i)model.*not found"), "never: runs on this machine", data="local"),
     "ollama-modal": _r("ollama-modal", "Ollama on Modal", "ollama", ("run", "qwen2.5-coder:7b"), ("reviewer", "tester"),
@@ -94,9 +108,40 @@ def validate(routes=None) -> list:
                 re.compile(p)
             except re.error:
                 bad.append("%s: a limit pattern does not compile" % where)
+        if not r.candidates or r.candidates[-1] is not None or len(r.candidates) > 4:
+            bad.append("%s: candidates must end with None (the CLI default) and hold at most 4 entries" % where)
+        for c in r.candidates[:-1]:
+            if not isinstance(c, str) or not re.fullmatch(r"[A-Za-z0-9._/:-]{1,64}", c):
+                bad.append("%s: a candidate model is not a plain id" % where)
+        if r.candidates != (None,) and not r.model_flag:
+            bad.append("%s: candidates need a model flag" % where)
+        if r.effort_flag and (not all(isinstance(w, str) and w and " " not in w for w in r.effort_flag)
+                              or not any("{effort}" in w for w in r.effort_flag)):
+            bad.append("%s: effort_flag must be plain words with an {effort} place" % where)
+        if r.effort != "medium":
+            bad.append("%s: effort is medium" % where)
+        if not isinstance(r.prefix_len, int) or not 0 <= r.prefix_len <= len(r.noninteractive):
+            bad.append("%s: prefix_len is out of range" % where)
         if r.verified and r.data_use == "unverified":
             bad.append("%s: verified cannot be true while data use is unverified" % where)
     return bad
+
+
+def extra_args(route, model) -> list:
+    """The model and effort words for one candidate, in the CLI's own flags. A None model sends no model flag. Effort
+    is sent when the CLI has an effort flag, except for a model whose name carries it (agy)."""
+    words = []
+    if model is not None and route.model_flag:
+        words += [route.model_flag, model]
+    if route.effort_flag and not (route.effort_in_name and model is not None):
+        words += [w.replace("{effort}", route.effort) for w in route.effort_flag]
+    return words
+
+
+def command_argv(route, exe, model, prompt) -> list:
+    """The whole argv: program, the leading subcommand words, the model and effort words, the rest, the prompt."""
+    k = route.prefix_len
+    return [exe] + list(route.noninteractive[:k]) + extra_args(route, model) + list(route.noninteractive[k:]) + [prompt]
 
 
 def names() -> tuple:

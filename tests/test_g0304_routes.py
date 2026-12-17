@@ -198,5 +198,151 @@ class CliTests(Case):
         self.assertIn("agent probe: gemini: exit 0", out.getvalue())
 
 
+def rec_of(root, name):
+    return json.loads((Path(root) / routetable.PROBES_FILE).read_text())["probes"][name]
+
+
+class SweepTests(Case):
+    def argv_logger(self, command, body):
+        """A fake CLI that appends its argv, one run per line, to $TMPDIR/argv.txt, then runs `body`."""
+        fake(self.bin, command, 'echo "$*" >> "$TMPDIR/argv.txt"\n' + body)
+
+    def argv_lines(self):
+        return (Path(self.tmp.name) / "argv.txt").read_text().splitlines()
+
+    def test_the_table_candidates_and_flags(self):
+        r = routetable.ROUTES
+        self.assertEqual(r["gemini"].candidates, ("gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-2.5-pro", None))
+        self.assertEqual(r["antigravity"].candidates, ("gemini-4-hydrogen-medium", "gemini-4-hydrogen-low", None))
+        self.assertEqual(r["amp"].candidates, ("openai/gpt-6-luna", "anthropic/claude-haiku-5-5",
+                                               "anthropic/claude-sonnet-5-5", None))
+        for n in ("codex", "copilot", "vibe", "kimi", "hermes", "droid"):
+            self.assertEqual(r[n].candidates, (None,), n)
+        flags = {n: (r[n].model_flag, r[n].effort_flag) for n in r}
+        self.assertEqual(flags["gemini"], ("-m", ()))
+        self.assertEqual(flags["antigravity"], ("--model", ("--effort", "{effort}")))
+        self.assertEqual(flags["amp"], ("-m", ("--effort", "{effort}")))
+        self.assertEqual(flags["droid"], ("-m", ("-r", "{effort}")))
+        self.assertEqual(flags["codex"], ("-m", ("-c", "model_reasoning_effort={effort}")))
+        self.assertEqual(flags["copilot"], ("--model", ("--reasoning-effort", "{effort}")))
+        self.assertEqual(flags["vibe"], ("--model", ()))
+        self.assertEqual(flags["kimi"], ("-m", ()))
+        self.assertEqual(flags["hermes"], ("-m", ("--reasoning", "{effort}")))
+        for x in r.values():
+            self.assertEqual(x.effort, "medium")
+            self.assertIsNone(x.candidates[-1])
+
+    def test_exact_flag_order(self):
+        r = routetable.ROUTES
+        self.assertEqual(routetable.command_argv(r["gemini"], "g", "m1", "P"), ["g", "-m", "m1", "-p", "P"])
+        self.assertEqual(routetable.command_argv(r["amp"], "a", "m1", "P"),
+                         ["a", "-m", "m1", "--effort", "medium", "-x", "P"])
+        self.assertEqual(routetable.command_argv(r["codex"], "c", "m1", "P"),
+                         ["c", "exec", "-m", "m1", "-c", "model_reasoning_effort=medium", "P"])
+        self.assertEqual(routetable.command_argv(r["droid"], "d", "m1", "P"), ["d", "exec", "-m", "m1", "-r", "medium", "P"])
+        self.assertEqual(routetable.command_argv(r["hermes"], "h", None, "P"), ["h", "chat", "--reasoning", "medium", "-q", "P"])
+        self.assertEqual(routetable.command_argv(r["kimi"], "k", None, "P"), ["k", "--print", "-p", "P"])
+
+    def test_agy_name_carries_the_effort_so_no_effort_flag(self):
+        r = routetable.ROUTES["antigravity"]
+        self.assertEqual(routetable.command_argv(r, "agy", "gemini-4-hydrogen-medium", "P"),
+                         ["agy", "--model", "gemini-4-hydrogen-medium", "-p", "P"])
+        self.assertEqual(routetable.command_argv(r, "agy", None, "P"), ["agy", "--effort", "medium", "-p", "P"])
+
+    def test_first_model_not_found_second_works(self):
+        self.argv_logger("gemini", 'case "$*" in *flash-lite*) echo "model not found" >&2; exit 1;; *) echo ready;; esac')
+        out = routeprobe.sweep(self.root, "gemini", now="2026-12-17")
+        self.assertEqual(out.code, 0)
+        lines = self.argv_lines()
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[0].startswith("-m gemini-3.1-flash-lite -p "))
+        self.assertTrue(lines[1].startswith("-m gemini-3.5-flash -p "))
+        sw = rec_of(self.root, "gemini")["sweep"]
+        self.assertEqual(sw["working_model"], "gemini-3.5-flash")
+        self.assertEqual(sw["free"], "unknown")
+        self.assertEqual([a["exit_code"] for a in sw["attempts"]], [1, 0])
+        self.assertEqual(sw["attempts"][0]["model"], "gemini-3.1-flash-lite")
+        self.assertEqual(sw["attempts"][0]["effort"], "none")
+        self.assertIn("working model gemini-3.5-flash", out.lines[0])
+        self.assertFalse(routetable.enabled(self.root, "gemini"))
+
+    def test_all_four_fail(self):
+        self.argv_logger("gemini", "echo 'plan error' >&2; exit 1")
+        out = routeprobe.sweep(self.root, "gemini")
+        self.assertEqual(out.code, 0)
+        self.assertEqual(len(self.argv_lines()), 4)
+        self.assertTrue(self.argv_lines()[3].startswith("-p "))  # the last try is the CLI default: no model flag
+        sw = rec_of(self.root, "gemini")["sweep"]
+        self.assertIsNone(sw["working_model"])
+        self.assertEqual(len(sw["attempts"]), 4)
+        self.assertEqual(sw["attempts"][3]["model"], "default")
+        self.assertIn("none answered", out.lines[0])
+
+    def test_no_effort_flag_route_sends_none_and_one_default_try(self):
+        self.argv_logger("kimi", "echo ready")
+        routeprobe.sweep(self.root, "kimi")
+        self.assertEqual(self.argv_lines(), ["--print -p Reply with the single word: ready"])
+        sw = rec_of(self.root, "kimi")["sweep"]
+        self.assertEqual((sw["working_model"], sw["attempts"][0]["effort"]), ("default", "none"))
+
+    def test_agy_sweep_sends_no_effort_with_a_named_model(self):
+        self.argv_logger("agy", 'case "$*" in *medium*) exit 1;; *) echo ready;; esac')
+        routeprobe.sweep(self.root, "antigravity")
+        lines = self.argv_lines()
+        self.assertEqual(len(lines), 2)
+        for ln in lines:
+            self.assertNotIn("--effort", ln)
+        sw = rec_of(self.root, "antigravity")["sweep"]
+        self.assertEqual(sw["working_model"], "gemini-4-hydrogen-low")
+        self.assertEqual(sw["attempts"][0]["effort"], "in the model name")
+
+    def test_effort_is_medium_where_a_flag_exists(self):
+        self.argv_logger("amp", "echo ready")
+        routeprobe.sweep(self.root, "amp")
+        self.assertEqual(self.argv_lines(), ["-m openai/gpt-6-luna --effort medium -x Reply with the single word: ready"])
+        self.assertEqual(rec_of(self.root, "amp")["sweep"]["attempts"][0]["effort"], "medium")
+
+    def test_a_planted_key_never_reaches_a_line_or_a_file(self):
+        fake(self.bin, "gemini", 'echo "token $SECRET_TOKEN $OPENROUTER_API_KEY %s" >&2; exit 1' % KEY)
+        out = routeprobe.sweep(self.root, "gemini")
+        self.assertNotIn(KEY, "\n".join(out.lines))
+        for p in self.root.rglob("*"):
+            if p.is_file():
+                self.assertNotIn(KEY, p.read_text(encoding="utf-8"), str(p))
+        self.assertNotIn("token", (self.root / routetable.PROBES_FILE).read_text())
+
+    def test_a_timeout_attempt_is_recorded_and_the_next_is_tried(self):
+        self.argv_logger("gemini", 'case "$*" in *flash-lite*) sleep 5;; *) echo ready;; esac')
+        with mock.patch.object(routeprobe, "TIMEOUT_S", 0.5):
+            routeprobe.sweep(self.root, "gemini")
+        sw = rec_of(self.root, "gemini")["sweep"]
+        self.assertTrue(sw["attempts"][0]["timed_out"])
+        self.assertEqual(sw["working_model"], "gemini-3.5-flash")
+
+    def test_missing_unknown_and_modal_are_the_probe_lines(self):
+        self.assertEqual(routeprobe.sweep(self.root, "gemini").lines, [routeprobe.FIXED_MISSING % ("gemini", "gemini")])
+        self.assertEqual(routeprobe.sweep(self.root, "nosuch").code, 64)
+        self.assertEqual(routeprobe.sweep(self.root, "ollama-modal").code, 3)
+
+    def test_the_cli_sweep_flag(self):
+        import io
+        from umwayi import cli
+        fake(self.bin, "gemini", "echo ready")
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            rc = cli.main(["--root", str(self.root), "agent", "probe", "gemini", "--sweep"])
+        self.assertEqual(rc, 0)
+        self.assertIn("sweep tried 1 model(s), working model gemini-3.1-flash-lite", out.getvalue())
+
+    def test_a_bad_candidate_table_fails_closed(self):
+        bad = dict(routetable.ROUTES)
+        bad["gemini"] = replace(bad["gemini"], candidates=("a b", None))
+        self.assertTrue(routetable.validate(bad))
+        bad["gemini"] = replace(routetable.ROUTES["gemini"], candidates=("m1",))
+        self.assertTrue(routetable.validate(bad))
+        bad["gemini"] = replace(routetable.ROUTES["gemini"], model_flag="")
+        self.assertTrue(routetable.validate(bad))
+
+
 if __name__ == "__main__":
     unittest.main()
