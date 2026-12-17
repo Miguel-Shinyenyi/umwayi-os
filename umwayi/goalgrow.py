@@ -175,9 +175,16 @@ def _module_of(text):
     return None, "unknown", raw
 
 
-def _root_area(code_map) -> list:
-    """Claims that hold every mapped file: one folder claim per top
-    folder, and one file claim per file at the root."""
+def _root_area_cut(code_map, cap=None) -> tuple:
+    """(claims, dropped): the claims that hold every mapped file, with
+    the count of root files left out.
+
+    Every top folder claim comes first (sorted), then the root file
+    claims (sorted), cut at cap (the tree area cap when None). A folder
+    claim is never cut for a file: when the cap bites, the root files
+    are the ones left out, and dropped counts them."""
+    if cap is None:
+        cap = goaltree.MAX_AREA_CLAIMS
     paths = set()
     areas = code_map.get("areas") if isinstance(code_map, dict) else None
     if isinstance(areas, list):
@@ -191,17 +198,72 @@ def _root_area(code_map) -> list:
                 if isinstance(found, dict) \
                         and isinstance(found.get("path"), str):
                     paths.add(found["path"])
-    claims = set()
+    folders, files = set(), set()
     for path in paths:
         if not path or path.startswith("/") or "\\" in path:
             continue
         if "/" in path:
             head = path.split("/")[0]
             if head not in ("", ".", ".."):
-                claims.add(head + "/")
+                folders.add(head + "/")
         elif path not in (".", ".."):
-            claims.add(path)
-    return sorted(claims)[:40]
+            files.add(path)
+    folders = sorted(folders)
+    files = sorted(files)
+    if len(folders) + len(files) <= cap:
+        return folders + files, 0
+    if len(folders) >= cap:
+        return folders[:cap], len(files)
+    kept = cap - len(folders)
+    return folders + files[:kept], len(files) - kept
+
+
+def _root_area(code_map) -> list:
+    """Claims that hold every mapped file: one folder claim per top
+    folder, and one file claim per file at the root. Folders first."""
+    claims, _dropped = _root_area_cut(code_map)
+    return claims
+
+
+def refresh_root_area(tree, code_map):
+    """The tree with the root area refreshed to the full claim list.
+
+    When the root node area differs from _root_area(code_map) but every
+    claim it holds sits inside the full list (an older cut list, which
+    may name nested folders the current builder folds into top folder
+    claims), only the root node area is replaced by the full list;
+    children are untouched. When the root already matches, or holds a
+    claim the map does not have, the tree is returned unchanged. The
+    input never changes."""
+    if not isinstance(tree, dict):
+        return tree
+    nodes = tree.get("nodes")
+    if not isinstance(nodes, list) or not nodes:
+        return tree
+    full = _root_area(code_map)
+    if not full:
+        return tree
+    for item in nodes:
+        if isinstance(item, dict) and item.get("id") == "1" \
+                and item.get("parent") is None:
+            root = item
+            break
+    else:
+        return tree
+    area = root.get("area")
+    if not isinstance(area, list) or list(area) == full:
+        return tree
+    if any(not isinstance(claim, str) or not goaltree.inside(claim, full)
+           for claim in area):
+        return tree
+    made = copy.deepcopy(tree)
+    for item in made["nodes"]:
+        if isinstance(item, dict) and item.get("id") == "1" \
+                and item.get("parent") is None:
+            item["area"] = list(full)
+            break
+    goaltree.validate(made)
+    return made
 
 
 def _fix_area(area, files, names):
@@ -626,6 +688,19 @@ def _push_backlog(old, titles) -> list:
     return kept[:BACKLOG_MAX]
 
 
+def _count_causes(causes) -> dict:
+    """{cause: count} for one pass over capacity words.
+
+    Only the four fixed words width, depth, outside and shape count;
+    anything else is ignored, so a bad caller record never breaks the
+    pass line."""
+    counts = {}
+    for cause in causes or ():
+        if cause in ("width", "depth", "outside", "shape"):
+            counts[cause] = counts.get(cause, 0) + 1
+    return counts
+
+
 def _stage_lines(found) -> list:
     """One line per stage with counts, in fixed words and stage order."""
     gaps = found.get("gaps") if isinstance(found.get("gaps"), dict) else {}
@@ -637,6 +712,18 @@ def _stage_lines(found) -> list:
     fixed = gaps.get("fixed", 0) + proven.get("fixed", 0)
     placed = len(gaps.get("added", ())) + len(proven.get("added", ()))
     over = found.get("over_capacity") or ()
+    causes = found.get("over_capacity_causes") or {}
+    over_line = "over capacity %d" % len(over)
+    if over and isinstance(causes, dict):
+        order = ("width", "depth", "outside", "shape")
+        words = [cause for cause in causes
+                 if cause in order and causes[cause]]
+        words.sort(key=lambda cause: (-causes[cause],
+                                      order.index(cause)))
+        if words:
+            over_line += " (%s)" % ", ".join(
+                "%s %d" % (cause, causes[cause]) for cause in words)
+    cut = found.get("root_cut") or 0
     skipped = proven.get("skipped", 0)
     passed = vet.get("passed", ())
     refused = vet.get("refused", {})
@@ -664,15 +751,18 @@ def _stage_lines(found) -> list:
         detail_lines.append("refused: %s (%s)" % (clean, word))
         if len(detail_lines) >= 8:
             break
-    return ["proposed %d" % proposed,
-            "fixed claims %d" % fixed,
-            "placed %d" % placed,
-            "over capacity %d" % len(over),
-            "proven skipped %d" % skipped,
-            "vet passed %d" % len(passed),
-            vet_line] + detail_lines + [
-            "voted %d" % (len(kept) + len(dropped)),
-            "kept %d" % len(kept)]
+    lines = ["proposed %d" % proposed,
+               "fixed claims %d" % fixed,
+               "placed %d" % placed,
+               over_line,
+               "proven skipped %d" % skipped,
+               "vet passed %d" % len(passed),
+               vet_line] + detail_lines + [
+               "voted %d" % (len(kept) + len(dropped)),
+               "kept %d" % len(kept)]
+    if isinstance(cut, int) and not isinstance(cut, bool) and cut > 0:
+        lines.append("root claims cut: %d root files left out." % cut)
+    return lines
 
 
 def _save_state(base, state) -> None:
@@ -1017,6 +1107,8 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
     except Exception as error:
         return _fail("error", "The code map could not be built: %s."
                      % type(error).__name__)
+    _full_claims, root_cut = _root_area_cut(code_map)
+    found["root_cut"] = root_cut
     try:
         text = (base / MAIN_GOAL).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
@@ -1049,6 +1141,8 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
         tree = goaltree.read(base)
     except Exception:
         return _fail("error", "The tree record is out of shape.")
+    if tree is not None:
+        tree = refresh_root_area(tree, code_map)
     code_version = prompt_version()
     key = goalevidence.ask_key(text, tree, gathered, code_version)
     ok, why = goalevidence.should_ask(key, state["asked_keys"], today,
@@ -1157,7 +1251,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
 
     try:
         if tree is None:
-            claims = _root_area(code_map)
+            claims = _full_claims
             if not claims:
                 raise _Stop("error")
             tree = goaltree.new_tree(module, module,
@@ -1214,7 +1308,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
         goals, opened, dropped = goalgaps.parse_gaps(reply, nonce, module,
                                                       code_map)
         fixed_gaps, lost_gaps = _fixed_goals(goals, files, nameset)
-        tree, added, over_gaps, note = goalgaps.place_grouped(
+        tree, added, over_gaps, note, causes_gaps = goalgaps.place_grouped_causes(
             tree, "1", fixed_gaps)
         found["gaps"] = {"proposals": len(goals), "fixed": len(fixed_gaps),
                          "added": list(added), "open": len(opened),
@@ -1236,7 +1330,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             excerpts=lambda area: _guide_excerpts([area]))
         fams = goalproven.goal_families(prows)
         fixed_proven, lost_proven = _fixed_goals(gap_goals, files, nameset)
-        tree, added_more, over_proven, note_more = goalgaps.place_grouped(
+        tree, added_more, over_proven, note_more, causes_proven = goalgaps.place_grouped_causes(
             tree, "1", fixed_proven, families=fams)
         refused_rows = []
         for prow in prows:
@@ -1253,6 +1347,8 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                            "dropped": lost_proven, "refused": refused_rows,
                            "skipped": skipped, "note": note_more}
         found["over_capacity"] = list(over_gaps) + list(over_proven)
+        found["over_capacity_causes"] = _count_causes(
+            list(causes_gaps) + list(causes_proven))
         old_back = state.get("backlog") if isinstance(state.get("backlog"),
                                                       list) else []
         state["backlog"] = _push_backlog(old_back, found["over_capacity"])
