@@ -63,7 +63,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from umwayi import __version__, acp, agentflags, budget, confine, credits, kill, logbook, miniyaml, modelturn, muse, rules, runlock, seatbelt, taskqueue, telemetry, toolcheck, trouble, units, watched
+from umwayi import __version__, acp, agentflags, budget, confine, credits, kill, logbook, miniyaml, modelturn, muse, routetable, rules, runlock, seatbelt, taskqueue, telemetry, toolcheck, trouble, units, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 AGENTS_FILE = "agents.yaml"
@@ -98,6 +98,12 @@ class Platform:
     min_version: tuple
     version_flag: str
     why_version: str
+
+
+def platform_names() -> tuple:
+    """Every platform word the table knows: the four agent platforms, then the free routes (G-0304). The routes are
+    disabled entries (umwayi/routetable.py); only the four can be an agent's platform."""
+    return tuple(PLATFORMS) + tuple(routetable.names())
 
 
 PLATFORMS = {

@@ -1,0 +1,191 @@
+"""G-0304 PR 1: the free CLI routes, as data.
+
+One frozen entry per route. Nothing here starts a program. A route is disabled until two things exist: a
+recorded probe (`.umwayi/probes.json`, written by `umwayi agent probe NAME`) and the owner's acceptance line
+(`accept NAME` in `.umwayi/routes-accepted.txt`, typed by the owner). Anything unreadable or odd means disabled.
+
+Every fact about a CLI that was not checked against that CLI's own --help on this machine is marked
+`verified: False`. The table is a claim to test with a probe, never a fact to rely on.
+
+The four existing platforms (claude-code, kiro, opencode, muse) stay in `agents.PLATFORMS` and are not here.
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+NAME_RE = re.compile(r"[a-z][a-z0-9-]{1,31}")
+DATA_USE = ("unverified", "no_training", "may_train", "local")
+ROLES = ("builder", "reviewer", "guide", "tester")
+PROBES_FILE = Path(".umwayi") / "probes.json"
+ACCEPT_FILE = Path(".umwayi") / "routes-accepted.txt"
+MAX_FILE = 256 * 1024
+
+
+@dataclass(frozen=True)
+class Route:
+    name: str
+    label: str
+    command: str           # the one program word
+    noninteractive: tuple  # argv words before the prompt
+    roles: tuple
+    limit_exit_codes: tuple  # exit codes that mean "limit reached"
+    limit_patterns: tuple    # regexes over output; an unknown limit message counts as a limit in the switch (PR 2)
+    reset_rule: str
+    data_use: str            # one of DATA_USE
+    verified: bool = False   # True only when every field was checked against the CLI's own --help
+    modal_step: bool = False  # True: no probe until the Modal step (PR 4)
+    # Model and effort (the owner, 2026-12-17: the best model at medium effort, free first, found by the sweep).
+    model_flag: str = ""       # the CLI's own flag for a model, or "" when none was found in its help
+    effort_flag: tuple = ()    # the CLI's own words for effort with `{effort}` in place of the level, or () for none
+    effort: str = "medium"
+    candidates: tuple = (None,)  # model ids in order, cheapest and most likely free first; None ends it: the CLI default
+    prefix_len: int = 0        # leading words of `noninteractive` that stay BEFORE the model and effort flags
+    effort_in_name: bool = False  # the model name carries its effort (agy): no effort flag is sent with such a name
+
+
+def _r(name, label, command, flags, roles, patterns, reset, data="unverified", codes=(), modal=False,
+       model_flag="", effort_flag=(), candidates=(None,), prefix_len=0, effort_in_name=False):
+    return Route(name, label, command, tuple(flags), tuple(roles), tuple(codes), tuple(patterns), reset, data,
+                 False, modal, model_flag, tuple(effort_flag), "medium", tuple(candidates), prefix_len, effort_in_name)
+
+
+_ALL = ("builder", "reviewer", "guide", "tester")
+_RATE = (r"(?i)rate.?limit", r"(?i)quota", r"(?i)too many requests", r"\b429\b")
+
+ROUTES = {
+    "gemini": _r("gemini", "Gemini CLI", "gemini", ("-p",), _ALL, _RATE + (r"(?i)resource.?exhausted",),
+                 "unverified: daily window", model_flag="-m",
+                 candidates=("gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-2.5-pro", None)),
+    "antigravity": _r("antigravity", "Antigravity CLI", "agy", ("-p",), ("reviewer", "guide", "tester"), _RATE,
+                      "unverified", model_flag="--model", effort_flag=("--effort", "{effort}"),
+                      candidates=("gemini-4-hydrogen-medium", "gemini-4-hydrogen-low", None), effort_in_name=True),
+    "codex": _r("codex", "Codex CLI", "codex", ("exec",), _ALL, _RATE + (r"(?i)usage limit",),
+                "unverified: rolling window", model_flag="-m", effort_flag=("-c", "model_reasoning_effort={effort}"),
+                prefix_len=1),
+    "copilot": _r("copilot", "GitHub Copilot CLI", "copilot", ("-p",), _ALL, _RATE + (r"(?i)premium request",),
+                  "unverified: monthly allowance", model_flag="--model", effort_flag=("--reasoning-effort", "{effort}")),
+    "vibe": _r("vibe", "Mistral Vibe", "vibe", ("-p",), _ALL, _RATE, "unverified", model_flag="--model"),
+    "kimi": _r("kimi", "Kimi Code", "kimi", ("--print", "-p"), _ALL, _RATE, "unverified", model_flag="-m"),
+    "hermes": _r("hermes", "Hermes Agent", "hermes", ("chat", "-q"), ("reviewer", "tester"), _RATE, "unverified", model_flag="-m",
+                    effort_flag=("--reasoning", "{effort}"), prefix_len=1),
+    "amp": _r("amp", "Amp", "amp", ("-x",), ("reviewer", "tester"), _RATE + (r"(?i)out of credits",), "unverified", model_flag="-m",
+                effort_flag=("--effort", "{effort}"),
+                candidates=("openai/gpt-6-luna", "anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-5", None)),
+    "droid": _r("droid", "Droid", "droid", ("exec",), _ALL, _RATE, "unverified", model_flag="-m", effort_flag=("-r", "{effort}"), prefix_len=1),
+    "ollama": _r("ollama", "Ollama (laptop)", "ollama", ("run", "qwen2.5-coder:7b"), ("reviewer", "tester"),
+                 (r"(?i)out of memory", r"(?i)model.*not found"), "never: runs on this machine", data="local"),
+    "ollama-modal": _r("ollama-modal", "Ollama on Modal", "ollama", ("run", "qwen2.5-coder:7b"), ("reviewer", "tester"),
+                       _RATE, "hard cap on container hours (PR 4)", modal=True),
+}
+
+
+def validate(routes=None) -> list:
+    """Problems in a route table, fail closed. Empty list means usable."""
+    routes = ROUTES if routes is None else routes
+    bad = []
+    if not isinstance(routes, dict) or not routes:
+        return ["the route table is empty or not a mapping"]
+    for key, r in routes.items():
+        where = "route %r" % (key,)
+        if not isinstance(r, Route) or r.name != key or not NAME_RE.fullmatch(str(key)):
+            bad.append("%s: name is not valid or does not match its key" % where)
+            continue
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", r.command):
+            bad.append("%s: command must be one plain word" % where)
+        if not r.noninteractive or not all(isinstance(w, str) and w and " " not in w for w in r.noninteractive):
+            bad.append("%s: noninteractive must be plain argv words" % where)
+        if not r.roles or any(x not in ROLES for x in r.roles):
+            bad.append("%s: roles must be from %s" % (where, ", ".join(ROLES)))
+        if r.data_use not in DATA_USE:
+            bad.append("%s: data_use must be one of %s" % (where, ", ".join(DATA_USE)))
+        if not r.limit_patterns:
+            bad.append("%s: a limit signal is required" % where)
+        for p in r.limit_patterns:
+            try:
+                re.compile(p)
+            except re.error:
+                bad.append("%s: a limit pattern does not compile" % where)
+        if not r.candidates or r.candidates[-1] is not None or len(r.candidates) > 4:
+            bad.append("%s: candidates must end with None (the CLI default) and hold at most 4 entries" % where)
+        for c in r.candidates[:-1]:
+            if not isinstance(c, str) or not re.fullmatch(r"[A-Za-z0-9._/:-]{1,64}", c):
+                bad.append("%s: a candidate model is not a plain id" % where)
+        if r.candidates != (None,) and not r.model_flag:
+            bad.append("%s: candidates need a model flag" % where)
+        if r.effort_flag and (not all(isinstance(w, str) and w and " " not in w for w in r.effort_flag)
+                              or not any("{effort}" in w for w in r.effort_flag)):
+            bad.append("%s: effort_flag must be plain words with an {effort} place" % where)
+        if r.effort != "medium":
+            bad.append("%s: effort is medium" % where)
+        if not isinstance(r.prefix_len, int) or not 0 <= r.prefix_len <= len(r.noninteractive):
+            bad.append("%s: prefix_len is out of range" % where)
+        if r.verified and r.data_use == "unverified":
+            bad.append("%s: verified cannot be true while data use is unverified" % where)
+    return bad
+
+
+def extra_args(route, model) -> list:
+    """The model and effort words for one candidate, in the CLI's own flags. A None model sends no model flag. Effort
+    is sent when the CLI has an effort flag, except for a model whose name carries it (agy)."""
+    words = []
+    if model is not None and route.model_flag:
+        words += [route.model_flag, model]
+    if route.effort_flag and not (route.effort_in_name and model is not None):
+        words += [w.replace("{effort}", route.effort) for w in route.effort_flag]
+    return words
+
+
+def command_argv(route, exe, model, prompt) -> list:
+    """The whole argv: program, the leading subcommand words, the model and effort words, the rest, the prompt."""
+    k = route.prefix_len
+    return [exe] + list(route.noninteractive[:k]) + extra_args(route, model) + list(route.noninteractive[k:]) + [prompt]
+
+
+def names() -> tuple:
+    """Route names, sorted. Fails closed: an invalid table has no names."""
+    return tuple(sorted(ROUTES)) if not validate() else ()
+
+
+def get(name):
+    """The route of this name or None."""
+    return ROUTES.get(name) if isinstance(name, str) and not validate() else None
+
+
+def _read_json(path: Path):
+    try:
+        if path.stat().st_size > MAX_FILE:
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def probe_ok(root, name) -> bool:
+    """A probe is recorded for this route and the program ran (not missing, not timed out)."""
+    data = _read_json(Path(root) / PROBES_FILE)
+    rec = (data or {}).get("probes", {}).get(name) if data else None
+    return isinstance(rec, dict) and rec.get("ran") is True and rec.get("timed_out") is False
+
+
+def accepted(root, name) -> bool:
+    """The owner's line `accept NAME` is in the acceptance file. Unreadable means no."""
+    try:
+        p = Path(root) / ACCEPT_FILE
+        if p.stat().st_size > MAX_FILE:
+            return False
+        lines = p.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False
+    return ("accept " + name) in (ln.strip() for ln in lines)
+
+
+def enabled(root, name) -> bool:
+    """A route runs only with a known name, a valid table, a recorded probe and the owner's acceptance line."""
+    r = get(name)
+    if r is None or r.modal_step:
+        return False
+    return probe_ok(root, name) and accepted(root, name)

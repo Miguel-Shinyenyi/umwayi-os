@@ -489,6 +489,11 @@ def build_parser() -> argparse.ArgumentParser:
     aglog = agsub.add_parser("login", help="sign in on your terminal (Claude Code ACP: claude.ai; Kiro: kiro-cli "
                                            "login), then the login check; 0, 2, 3 or 64")
     aglog.add_argument("name", help="the agent name from agents.yaml")
+    agp = agsub.add_parser("probe", help="try one free CLI route once with a tiny read-only prompt and record the result; "
+                                         "0, 3 or 64. A probe never enables a route")
+    agp.add_argument("name", help="the route name (gemini, codex, copilot, ...)")
+    agp.add_argument("--sweep", action="store_true",
+                     help="try the route's candidate models in order, cheapest first, at medium effort, and record the first that answers")
     for sp in (agv, agl, agc, agr, agch, aglog):
         sp.add_argument("--agents", help="the agents file (default: agents.yaml in the root)")
 
@@ -1622,6 +1627,11 @@ def _cmd_agent(args, out) -> int:
                                                 workdir=args.workdir, scope_file=args.scope_file), out)
         if args.agent_command == "chat":
             return _cmd_helper(agents.chat_agent(Path(args.root), args.name, _today, args.agents, out), out)
+        if args.agent_command == "probe":
+            from umwayi import routeprobe
+            if getattr(args, "sweep", False):
+                return _cmd_helper(routeprobe.sweep(Path(args.root), args.name, _today()), out)
+            return _cmd_helper(routeprobe.probe(Path(args.root), args.name, _today()), out)
         if args.agent_command == "login":
             return _cmd_helper(agents.login_agent(Path(args.root), args.name, _today, args.agents), out)
         return _cmd_helper(agents.check_agent(Path(args.root), args.name, args.agents,
