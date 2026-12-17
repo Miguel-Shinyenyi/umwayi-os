@@ -1,5 +1,5 @@
 date: 2026-12-17
-pr: 487
+pr: 491
 what: G-0304 part 1, the free CLI route table and the probe command
 tests: python3 -m unittest tests.test_g0304_routes
 
