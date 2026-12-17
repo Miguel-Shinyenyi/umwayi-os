@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-17 | 493 | G-0304 part 4: the Modal deploy pipeline, and helper sign-in by each CLI's own status command, no API key | tests.test_g0304_deploy tests.test_deploy_container tests.test_modal_projects tests.test_muse_try_06 |
 | 2026-12-17 | 492 | G-0304 part 2: three helper seats and the swap when one reaches its limit | python3 -m unittest tests.test_g0304_switch |
 | 2026-12-17 | 491 | G-0304 part 1, the free CLI route table and the probe command | python3 -m unittest tests.test_g0304_routes |
 | 2026-12-17 | 490 | Accounts app fixes, part 3: tests for the wiring and the web entry, and the owner decisions | tests/test_g0306_wire.py |
@@ -63,7 +64,6 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-17 | 478 | G-0300, the guide points on pull request 476: unreadable grow state fails the auto cap closed, the counter saves before each call, the Muse fallback is muse only, notes print after an ask | tests.test_muse_try_07_wire tests.test_muse_try_07_g299 tests.test_muse_try_07_agentmodel tests.test_muse_try_07_vetstrict tests.test_muse_try_07_excerpt tests.test_muse_try_07_brief |
 | 2026-12-17 | 477 | goalci gains a shadow guard that fails diffs dropping a test name or cutting most test lines | python3 -B -m unittest tests.goal.test_q0767_shadow_guard, 15 tests, OK |
 | 2026-12-17 | 476 | Muse try 7 options, a known-limits part listing the options of the helper tools and of GitHub that umwayi-os does not use yet | python3 -m unittest tests.test_limits_numbers tests.test_limit_number_clash tests.test_generated_files tests.test_docs |
-| 2026-12-17 | see the pull request | G-0304 part 4: the Modal deploy pipeline, and helper sign-in by each CLI's own status command, no API key | tests.test_g0304_deploy tests.test_deploy_container tests.test_modal_projects tests.test_muse_try_06 |
 | 2026-12-16 | 476 | Muse try 7 vetstrict, a check is runnable only when it parses as a command | python3 -m unittest tests.test_muse_try_07_vetstrict tests.test_muse_try_07_vet tests.test_muse_try_07_proven tests.test_muse_try_07_gaps |
 | 2026-12-16 | 476 | Fail closed excerpts, cap helper calls, log stale requeues and dead helpers, refuse root reports (muse try 7, G-0299) | python3 -m unittest tests.test_muse_try_07_excerpt tests.test_muse_try_07_g299 tests.test_no_root_reports |
 | 2026-12-16 | 476 | Muse try 7 asks first gate: the slice hides the ask mark unless the map has a rules file and names a builder | python3 -m unittest tests.test_muse_try_07_slice |

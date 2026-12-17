@@ -1,5 +1,5 @@
 date: 2026-12-17
-pr: none
+pr: 493
 what: G-0304 part 4: the Modal deploy pipeline, and helper sign-in by each CLI's own status command, no API key
 tests: tests.test_g0304_deploy tests.test_deploy_container tests.test_modal_projects tests.test_muse_try_06
 
