@@ -1,6 +1,6 @@
 section: Users and user accounts
 title: Stories, videos and the project bible
-number: 515
+number: 516
 
 Part 6 of the users and user accounts module is pure code in `umwayi/accountstory.py`, behind the design in [the accounts design](accounts-design.md). Each task keeps the builder's story where the repo already keeps it, and the project bible is built from the stories alone with fixed code: no model call, no network, no clock. There is no linked tool, no report, no web app, and no page yet. Those are parts 7 to 11 of the design.
 

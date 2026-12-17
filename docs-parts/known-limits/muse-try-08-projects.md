@@ -1,6 +1,6 @@
 section: Users and user accounts
 title: Projects hold versioned main goals, modules, and a page ready outline
-number: 512
+number: 513
 
 Part 3 of the users and user accounts module is pure code in `umwayi/accountprojects.py`, behind the design in [the accounts design](accounts-design.md). It grows the part 1 project list into real projects: `project.json` holds id, owner, name, created and modules, and `goal-versions.jsonl` holds one version per line. There is no chat, no board, no story, no linked tool, no report, no web app, and no page yet. Those are parts 4 to 11 of the design.
 

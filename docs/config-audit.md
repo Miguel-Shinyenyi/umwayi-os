@@ -8,7 +8,7 @@ This page records which keys each example config declares and which code reads t
 
 Scope: the active (non comment) mapping keys of `units.yaml` (the real file stands in for the missing `units.example.yaml`), `autonomy.example.yaml`, `agents.example.yaml`, `goal.rules.example.yaml`, `serve.rules.example.yaml`, `schedule.example.yaml`, and the project key list of `umwayi/anyproject.py`. A reader is a line under `umwayi/`, `deploy/` or `tools/` where the key appears as a dict key or attribute read; tests, docs and the audit tool itself are not searched. Comment only keys (for example the `amend_apply` line of `autonomy.example.yaml`) are out of scope. Short generic keys (`name`, `at`, `run`, `day`) match broadly, so their `used` verdict is weaker than that of distinctive keys; the ratchet still catches a key that loses every reader.
 
-Result on 2026-12-17: 63 keys audited, 0 unread.
+Result on 2026-12-17: 63 keys audited, 0 keys not found in code. The audit is a string match: it shows that a key's name appears in code, not that the code reads it as a config key. Short names such as `day`, `type` and `rules` match many unrelated lines, so a clean result is not proof.
 
 | key | config | readers | status |
 | --- | --- | --- | --- |

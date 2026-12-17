@@ -1,6 +1,6 @@
 section: Users and user accounts
 title: Sign in verifies Google tokens, sessions are HMAC, the host holds keys
-number: 511
+number: 512
 
 Part 2 of the users and user accounts module is pure code in `umwayi/accountauth.py`, behind the design in [the accounts design](accounts-design.md). It verifies a Google id token against caller given keys, mints and reads HMAC session tokens, and signs in through the part 1 store with sign up on first sight. There is no project, no chat, no board, no story, no linked tool, no report, no web app, and no page yet. Those are parts 3 to 11 of the design.
 

@@ -1,6 +1,6 @@
 section: Users and user accounts
 title: Issue reports and the admin handoff
-number: 517
+number: 518
 
 Part 8 of the users and user accounts module is pure code in `umwayi/accountreports.py`, behind the design in [the accounts design](accounts-design.md). One report record per user issue lives in `reports.json` under the user's folder, reached through the new `FileStore.reports_path` store method. The record holds n, the kind, the redacted text, an owned pid or None, the state, the queue id or None, and when. The text is redacted before anything is stored, so no token, key, email, long run, path, or control character ever lands in a record. The admin handoff calls the injected `queue_add(title)` once with a title built from the redacted text only; the real wiring in part 10 will point that at the queue's own add command with kind task. Tests pass fakes. No page and no web app yet. Those are parts 10 and 11 of the design.
 

@@ -1,6 +1,6 @@
 section: Users and user accounts
 title: Accounts core is file backed, 10 projects per user, admin reads are audited
-number: 510
+number: 511
 
 Part 1 of the users and user accounts module is pure code in `umwayi/accounts.py`, behind the design in [the accounts design](accounts-design.md). One JSON file per user lives under `<root>/accounts/<id>/user.json`, projects under `<root>/accounts/<id>/projects.json`, and the audit log under `<root>/accounts/audit.jsonl`. There is no sign in, no linked tool, no report, and no page yet. Those are parts 2 to 6 of the design.
 
