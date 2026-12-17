@@ -58,6 +58,11 @@ READ_ONLY_FLAGS = ("--disable-shell", "--disable-write", "--disable-web-tools")
 WRITE_FLAGS = ("--trust-workspace", "--disable-web-tools")
 APPROVAL_FLAG = "--disable-approval"
 MAX_STEPS = 1000
+MODEL_MESSAGE = "model must be 1 to 80 letters, digits, '.', '-' or '_' and must not start with '-'"
+_MODEL_RE = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._-]{0,79}")
+_GONE_RE = re.compile(r"\bmodel\s+['\"]?([A-Za-z0-9._][A-Za-z0-9._-]{0,79})['\"]?\s+does not exist or you lack access",
+                       re.IGNORECASE)
+MODEL_GONE = "model_gone"
 KEY_WORDS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
 _SAFE_ARG = re.compile(r"^[A-Za-z0-9._/@:=+,-][A-Za-z0-9._/@:=+, -]{0,300}$")
 HOOK_BYTES = 64 * 1024
@@ -98,15 +103,45 @@ def command(max_steps, prompt_file: str, extra=(), write: bool = False) -> list:
             *(WRITE_FLAGS if write else READ_ONLY_FLAGS), "--prompt-file", prompt_file, *extra]
 
 
-def exec_argv(max_steps, prompt: str, command_path: str = "muse", write: bool = False) -> list:
+def check_model(model) -> str:
+    """A Muse model word from agents.yaml: one token of 1 to 80 letters, digits, dot, dash or underscore, never
+    starting with a dash and with no slash. Anything else is a ValueError with the fixed field message, never the value."""
+    if not isinstance(model, str) or _MODEL_RE.fullmatch(model) is None:
+        raise ValueError(MODEL_MESSAGE)
+    return model
+
+
+def model_gone_name(output) -> str | None:
+    """The model name in a `does not exist or you lack access` failure, or None. Only a strict read counts: the word
+    `model`, then one valid model word in optional quotes, then the fixed phrase. Anything else, and any non-text, is None."""
+    if not isinstance(output, str) or not output:
+        return None
+    m = _GONE_RE.search(output)
+    return m.group(1) if m else None
+
+
+def model_gone_line(name: str) -> str:
+    """The fixed line reported when a Muse start fails because its model is gone. The name is the file model, else the
+    name Muse gave, else `default`; it is never read from anywhere else."""
+    return (f"refused: {MODEL_GONE}. The model {name} is not available to this account. "
+            "Nothing was spent beyond the failed start. Pick another in agents.yaml or in Muse.")
+
+
+def exec_argv(max_steps, prompt: str, command_path: str = "muse", write: bool = False,
+              model: str | None = None) -> list:
     """The `muse exec` argument list of a run, with the prompt as the LAST argument (design note, Q-m1: as for Claude Code; a file would need a temporary
     folder). The same flags as `command`: always `--max-model-steps N` and `--contributor-mode off`, `--json`, never `--yolo` or `--disable-sandbox` or
     `--disable-approval`. `command_path` replaces the word `muse` (the caller gives the absolute path it found). A prompt that is empty, holds a NUL or
-    starts with `-` is a ValueError: it could be read as a flag."""
+    starts with `-` is a ValueError: it could be read as a flag. `model` None (the default) builds byte for byte the list of before; a model word is
+    checked with `check_model` and passed as `--model MODEL` before the prompt, which stays last."""
     if not isinstance(prompt, str) or not prompt.strip() or "\x00" in prompt or prompt.lstrip().startswith("-") or len(prompt) > 100_000:
         raise ValueError("the prompt must be text that does not start with '-', has no NUL and is at most 100000 characters")
+    if model is not None:
+        check_model(model)
     argv = command(max_steps, "prompt.txt", write=write)[:-2]  # drop `--prompt-file prompt.txt`: the flags, validated once, in one place
-    return [command_path, *argv[1:], prompt]
+    if model is None:
+        return [command_path, *argv[1:], prompt]
+    return [command_path, *argv[1:], "--model", model, prompt]
 
 
 def final_text(output) -> str | None:

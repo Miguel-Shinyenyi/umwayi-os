@@ -9,21 +9,27 @@
 # shell string anywhere: umwayi builds the command line itself (design.md, layer 10).
 #
 #   name             lowercase letter, then lowercase letters, digits and -, up to 32
-#   platform         claude-code, kiro or opencode
-#   command          claude for claude-code, kiro-cli for kiro, opencode for opencode (one word,
-#                    found on PATH)
-#   transport        cli (default), or acp (chat). opencode is acp only, and acp is its default
+#   platform         claude-code, kiro, opencode or muse
+#   command          claude for claude-code, kiro-cli for kiro, opencode for opencode, muse
+#                    for muse (one word, found on PATH)
+#   transport        cli (default), or acp (chat). opencode is acp only, and acp is its default;
+#                    muse is cli only
 #   workdir          absolute path to an existing folder; not the umwayi root, not inside
 #                    it, and not a folder that contains it
 #   kiro_agent       kiro only, not with acp: the Kiro agent name (--agent)
 #   trust_tools      kiro only: tool IDs a headless run may use without approval, from
 #                    read_file, grep_search, execute_bash, execute_pwsh, fs_write,
 #                    fs_append, str_replace, delete_file (never --trust-all-tools)
-#   max_turns        claude-code only: 1 to 200 (--max-turns)
+#   max_turns        claude-code or muse: 1 to 200 (--max-turns, or --max-model-steps
+#                    for muse)
 #   provider         opencode only, required: opencode, ollama, lmstudio, vllm, openai or
 #                    github-copilot (the routes umwayi offers)
-#   model            opencode only, required: PROVIDER/MODEL-ID, and the part before the slash
-#                    must equal provider
+#   model            opencode, required: PROVIDER/MODEL-ID, and the part before the slash
+#                    must equal provider. muse, optional: one token of 1 to 80 letters,
+#                    digits, dot, dash or underscore, never starting with a dash, no slash.
+#                    claude-code, optional: 1 to 64 characters from letters, digits and
+#                    . _ : / -, never starting with a dash (the `agent run --model` shape);
+#                    an explicit --model wins over the file
 #   timeout_minutes  1 to 720, default 30
 #
 # Before a start, umwayi refuses an agent it cannot gate. For Claude Code it adds the
@@ -42,6 +48,7 @@ agents:
     command: claude
     workdir: /home/me/projects/site
     max_turns: 20
+    # model: claude-sonnet-4-5
     timeout_minutes: 30
 
   - name: kiro-helper
@@ -55,6 +62,15 @@ agents:
     command: kiro-cli
     transport: acp
     workdir: /home/me/projects/site
+
+  # A Muse run is `muse exec` with the prompt last; max_turns is the step cap
+  # (--max-model-steps). The model is optional: one token, no slash.
+  - name: muse-judge
+    platform: muse
+    command: muse
+    workdir: /home/me/projects/site
+    max_turns: 7
+    # model: muse-spark-1.3
 
   # OpenCode examples. Each one is a chat (transport acp is the default and the only one).
   # You choose provider and model: use a model your own `opencode models` lists. The model

@@ -1252,6 +1252,10 @@
    "seconds": 19.5,
    "shard": 4
   },
+  "tests/test_muse_try_07_agentmodel.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/test_muse_try_07_agree.py": {
    "seconds": 19.5,
    "shard": 3
