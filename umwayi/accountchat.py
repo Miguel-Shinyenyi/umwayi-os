@@ -350,7 +350,7 @@ def send(store: accounts.Store, session_user, pid, text, now, panel_reply) -> di
         stamps = [entry for entry in _read_rate(store, me["id"])
                   if tick - RATE_WINDOW_S < entry <= tick]
         if len(stamps) >= RATE_MAX:
-            _refuse()
+            raise accounts.AccountsError(accounts.RATE_LIMITED)
         if len(messages) >= MAX_MESSAGES:
             raise accounts.AccountsError(CHAT_FULL)
         user_message = {

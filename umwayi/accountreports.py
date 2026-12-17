@@ -300,7 +300,7 @@ def report(store: accounts.Store, session_user, kind, text, project, now) -> dic
             if tick - RATE_WINDOW_S < entry <= tick
         ]
         if len(stamps) >= RATE_MAX:
-            _refuse()
+            raise accounts.AccountsError(accounts.RATE_LIMITED)
         record = {
             "n": len(records) + 1,
             "kind": kind,

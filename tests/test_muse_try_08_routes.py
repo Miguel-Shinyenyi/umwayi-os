@@ -105,6 +105,8 @@ def cookie_for(uid, now=NOW):
 
 def call(ctx, method, path, uid=None, body=None, headers=None, now=NOW, raw=None):
     heads = dict(headers) if headers else {}
+    if method in ("POST", "PUT", "DELETE") and "content-type" not in {k.lower() for k in heads}:
+        heads["Content-Type"] = "application/json"  # every page call sends it (G-0306 point 1)
     if uid is not None and "cookie" not in {k.lower() for k in heads}:
         heads["cookie"] = cookie_for(uid, now)
     if raw is not None:

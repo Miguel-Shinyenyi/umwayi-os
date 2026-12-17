@@ -370,9 +370,10 @@ class LimitTests(Base):
         second = self.make_project(store, user_a, "Second")
         for _ in range(30):
             chat.send(store, user_a, first["id"], "ping", NOW, echo_panel())
-        self.refused(chat.send, store, user_a, first["id"], "ping 31", NOW, echo_panel())
-        self.refused(chat.send, store, user_a, second["id"], "other project", NOW,
-                     echo_panel())
+        for pid, text in ((first["id"], "ping 31"), (second["id"], "other project")):
+            with self.assertRaises(accounts.AccountsError) as caught:  # the rate line, answered 429 by the routes
+                chat.send(store, user_a, pid, text, NOW, echo_panel())
+            self.assertEqual(str(caught.exception), accounts.RATE_LIMITED)
         chat.send(store, user_a, second["id"], "after a minute", NOW + 61, echo_panel())
         self.assertEqual(chat.history(store, user_a, second["id"])["last_n"], 2)
 
