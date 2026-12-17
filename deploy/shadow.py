@@ -32,6 +32,7 @@ import time
 from pathlib import Path
 
 from deploy import notify
+from deploy.shadow_report import append_run_record, run_record  # noqa: F401  one JSONL run record per task run
 from umwayi import panel
 
 TOOL = str(Path(__file__).resolve().parent.parent)
