@@ -37,6 +37,33 @@ values like the brand does:
   agent names means on for those only. Absent, a missing file or a
   value outside its shape reads as absent: on for every known helper
   on a root the owner marked public, off otherwise.
+
+Muse try 7, step Opt-9 (any host): where the project lives in git.
+Four more optional keys, each bounded and validated, unknown keys
+still ignored:
+
+* `default_branch`: the line the goal flow treats as the main line.
+  The default is `main`, so this repository stays byte for byte.
+* `remote`: the git remote the goal flow reads and pushes through.
+  The default is `origin`, so this repository stays byte for byte.
+* `branch_prefix`: the start of every task branch the flow builds,
+  always ending in `/`. The default is `umwayi/`, so this repository
+  stays byte for byte.
+* `host`: the code host the flow talks to for pull requests. The only
+  allowed words for now are `github` and `none`. The default is
+  `github`, so this repository stays byte for byte. `none` means no
+  code host is set up: pull request calls refuse with one fixed line
+  and the owner merges each branch by hand.
+
+A git name holds at most 60 characters from letters, digits, dot,
+underscore, dash and slash, with no `..`, no `@{`, no `.lock` end,
+no leading dash, dot or slash, and no empty part. The prefix must
+end in `/` and hold at least one name part before it. A missing file,
+or a file with none of these keys, reads as the defaults, so this
+repository stays byte for byte. A file that is present but unreadable,
+or a key that is present but outside its shape, refuses with one fixed
+line per key instead of silently using the default. Standard library
+only: no processes, no network, no secrets.
 """
 
 from __future__ import annotations
@@ -307,3 +334,157 @@ def excerpts(root):
                                     for name in raw):
         return list(raw)
     return None
+
+
+DEFAULT_BRANCH = "main"
+DEFAULT_REMOTE = "origin"
+DEFAULT_BRANCH_PREFIX = "umwayi/"
+DEFAULT_HOST = "github"
+HOSTS = ("github", "none")
+MAX_GIT_NAME = 60
+_GIT_REF = re.compile(r"[A-Za-z0-9._/-]{1,60}")
+
+BAD_DEFAULT_BRANCH = ("umwayi.json names a bad default branch: "
+                      "fix it, then answer")
+BAD_REMOTE = "umwayi.json names a bad remote: fix it, then answer"
+BAD_BRANCH_PREFIX = ("umwayi.json names a bad branch prefix: "
+                     "fix it, then answer")
+BAD_HOST = "umwayi.json names a bad code host: fix it, then answer"
+
+_MISSING = object()
+
+
+def _ref_parts_ok(value, want_slash_end) -> bool:
+    """True when value is a usable git name: short, plain characters,
+    no parent walk, no reflog mark, no lock end, no empty part. A
+    prefix must end in a slash, other names must not. Pure."""
+    if not isinstance(value, str):
+        return False
+    if not 1 <= len(value) <= MAX_GIT_NAME:
+        return False
+    if _GIT_REF.fullmatch(value) is None:
+        return False
+    if ".." in value or "@{" in value:
+        return False
+    if value[0] in "-./":
+        return False
+    if value.endswith(".lock"):
+        return False
+    if want_slash_end:
+        if not value.endswith("/"):
+            return False
+        body = value[:-1]
+        if not body or "//" in value:
+            return False
+        parts = body.split("/")
+    else:
+        if value.endswith("/") or value.endswith("."):
+            return False
+        if "//" in value:
+            return False
+        parts = value.split("/")
+    for part in parts:
+        if not part or part in (".", ".."):
+            return False
+        if part[0] in "-.":
+            return False
+    return True
+
+
+def valid_default_branch(value) -> bool:
+    """True when value is a usable default branch name. Pure."""
+    return _ref_parts_ok(value, False)
+
+
+def valid_remote(value) -> bool:
+    """True when value is a usable git remote name. Pure."""
+    return _ref_parts_ok(value, False)
+
+
+def valid_branch_prefix(value) -> bool:
+    """True when value is a usable task branch prefix: a git name
+    ending in a slash with at least one name part. Pure."""
+    if not _ref_parts_ok(value, True):
+        return False
+    return len(value) >= 2
+
+
+def valid_host(value) -> bool:
+    """True when value names a code host the flow talks to: one of
+    `github` or `none`. Pure."""
+    return value in HOSTS
+
+
+def _option(root, key, bad_line):
+    """The raw value of key in root/umwayi.json: _MISSING when the file
+    is absent or the key is absent, else the value. A present but
+    unreadable file, or a file outside its shape, raises ValueError
+    with the fixed line. Never returns a default."""
+    try:
+        path = Path(root, "umwayi.json")
+    except TypeError:
+        raise ValueError(bad_line)
+    try:
+        raw = json.loads(path.read_bytes().decode("utf-8"))
+    except FileNotFoundError:
+        return _MISSING
+    except (OSError, ValueError, UnicodeError):
+        raise ValueError(bad_line)
+    if not isinstance(raw, dict):
+        raise ValueError(bad_line)
+    if key not in raw:
+        return _MISSING
+    return raw[key]
+
+
+def default_branch(root) -> str:
+    """The default branch of the project at root: its umwayi.json
+    entry, or `main` when the file or the key is absent. A present but
+    unreadable file, or a present but unusable value, raises ValueError
+    with one fixed line. Never silently uses the default then."""
+    raw = _option(root, "default_branch", BAD_DEFAULT_BRANCH)
+    if raw is _MISSING:
+        return DEFAULT_BRANCH
+    if not valid_default_branch(raw):
+        raise ValueError(BAD_DEFAULT_BRANCH)
+    return raw
+
+
+def remote(root) -> str:
+    """The git remote of the project at root: its umwayi.json entry,
+    or `origin` when the file or the key is absent. A present but
+    unreadable file, or a present but unusable value, raises ValueError
+    with one fixed line. Never silently uses the default then."""
+    raw = _option(root, "remote", BAD_REMOTE)
+    if raw is _MISSING:
+        return DEFAULT_REMOTE
+    if not valid_remote(raw):
+        raise ValueError(BAD_REMOTE)
+    return raw
+
+
+def branch_prefix(root) -> str:
+    """The task branch prefix of the project at root: its umwayi.json
+    entry, or `umwayi/` when the file or the key is absent. A present
+    but unreadable file, or a present but unusable value, raises
+    ValueError with one fixed line. Never silently uses the default
+    then."""
+    raw = _option(root, "branch_prefix", BAD_BRANCH_PREFIX)
+    if raw is _MISSING:
+        return DEFAULT_BRANCH_PREFIX
+    if not valid_branch_prefix(raw):
+        raise ValueError(BAD_BRANCH_PREFIX)
+    return raw
+
+
+def host(root) -> str:
+    """The code host of the project at root: its umwayi.json entry, or
+    `github` when the file or the key is absent. A present but
+    unreadable file, or a present but unusable value, raises ValueError
+    with one fixed line. Never silently uses the default then."""
+    raw = _option(root, "host", BAD_HOST)
+    if raw is _MISSING:
+        return DEFAULT_HOST
+    if not valid_host(raw):
+        raise ValueError(BAD_HOST)
+    return raw

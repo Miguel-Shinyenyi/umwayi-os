@@ -1,0 +1,6 @@
+date: 2026-12-17
+pr: 484
+what: Grow tools for the real passes (muse try 7, growtools)
+tests: python3 -m unittest tests.test_muse_try_07_growtools
+
+Two replays of one real grow pass kept failing for avoidable reasons, so the pass grew three small tools. Saving the asks writes every helper prompt byte for byte with its reply and an index of N, role, agent, when and char counts, and it works for manual grow, grow --auto and keep with one subfolder per round. It refuses on a private root without the excerpts key, a DIR that is not empty or inside .git, and a DIR under the root that git does not ignore. Starting fresh backs the grow state and tree up under .umwayi/backup with a UTC stamp, keeps ten backups, then clears the asked keys, the asked-today counter and all but the root node, while the hard daily call cap stays untouched and a queued or running leaf refuses the reset. A root behind its local origin/main ref prints one fixed line with the count; grow --auto and each keep round then run nothing while manual grow prints the line and still runs, because a fix that had merged did not apply on a stale checkout. The wiring lives in new functions and the argument parser of deploy/maingoal.py with pure helpers in umwayi/growtools.py, and no other builder file changed shape.

@@ -852,6 +852,10 @@
    "seconds": 19.5,
    "shard": 2
   },
+  "tests/test_any_host_map.py": {
+   "seconds": 19.5,
+   "shard": 6
+  },
   "tests/test_archive.py": {
    "seconds": 3.9,
    "shard": 3
@@ -929,6 +933,10 @@
    "shard": 6
   },
   "tests/test_concurrency.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
+  "tests/test_config_audit.py": {
    "seconds": 19.5,
    "shard": 2
   },
@@ -1268,6 +1276,14 @@
    "seconds": 19.5,
    "shard": 1
   },
+  "tests/test_muse_try_07_agentopts.py": {
+   "seconds": 19.5,
+   "shard": 5
+  },
+  "tests/test_muse_try_07_agentopts2.py": {
+   "seconds": 19.5,
+   "shard": 6
+  },
   "tests/test_muse_try_07_agree.py": {
    "seconds": 19.5,
    "shard": 3
@@ -1275,6 +1291,34 @@
   "tests/test_muse_try_07_allow.py": {
    "seconds": 19.5,
    "shard": 3
+  },
+  "tests/test_muse_try_07_anyhost.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
+  "tests/test_muse_try_07_anyhost_git.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
+  "tests/test_muse_try_07_anyhost_nohost.py": {
+   "seconds": 19.5,
+   "shard": 5
+  },
+  "tests/test_muse_try_07_anyhost_planted.py": {
+   "seconds": 19.5,
+   "shard": 6
+  },
+  "tests/test_muse_try_07_anyhost_pr.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
+  "tests/test_muse_try_07_anyhost_push.py": {
+   "seconds": 19.5,
+   "shard": 2
+  },
+  "tests/test_muse_try_07_anyhost_worktree.py": {
+   "seconds": 19.5,
+   "shard": 5
   },
   "tests/test_muse_try_07_anyproject.py": {
    "seconds": 19.5,
@@ -1287,6 +1331,10 @@
   "tests/test_muse_try_07_brief.py": {
    "seconds": 19.5,
    "shard": 2
+  },
+  "tests/test_muse_try_07_capacity.py": {
+   "seconds": 19.5,
+   "shard": 6
   },
   "tests/test_muse_try_07_commands.py": {
    "seconds": 19.5,
@@ -1324,6 +1372,10 @@
    "seconds": 19.5,
    "shard": 3
   },
+  "tests/test_muse_try_07_g302.py": {
+   "seconds": 19.5,
+   "shard": 1
+  },
   "tests/test_muse_try_07_gaps.py": {
    "seconds": 19.5,
    "shard": 3
@@ -1339,6 +1391,10 @@
   "tests/test_muse_try_07_growrunner.py": {
    "seconds": 19.5,
    "shard": 4
+  },
+  "tests/test_muse_try_07_growtools.py": {
+   "seconds": 19.5,
+   "shard": 2
   },
   "tests/test_muse_try_07_integrity.py": {
    "seconds": 19.5,
@@ -1606,6 +1662,10 @@
   },
   "tests/test_scan_secrets.py": {
    "seconds": 7.3,
+   "shard": 4
+  },
+  "tests/test_scan_uncalled.py": {
+   "seconds": 19.5,
    "shard": 4
   },
   "tests/test_schedule.py": {

@@ -1119,14 +1119,17 @@ def _grant_allowance(ctx, goal, task, prev_reason=None):
     sha = gp.packet_from_dict(packet).sha256()
     gs.write_task(ctx.root, goal, task, dict(t, packet=packet, sha256=sha,
                                             **{gs.ALLOWANCE_UU_KEY: added, gs.ALLOWANCE_AT_KEY: ctx.when}))
+    write_failed = False
     try:
         gg = gs.read_goal(ctx.root, goal)
         prev_list = list(gg.get(gs.ALLOWANCES_KEY, []) or [])
         prev_list.append({"task": task, "uu": added, "left": left, "day": ctx.when})
         gs.write_goal(ctx.root, goal, dict(gg, **{gs.ALLOWANCES_KEY: prev_list}))
     except Exception:  # noqa: BLE001 the task grant stands; a goal record that cannot be written does not undo it
-        pass
+        write_failed = True
     grant_line = f"Allowance: goal {goal} task {task}: {added} UU added, goal budget left {left} UU."
+    if write_failed:
+        return [grant_line, "Allowance: the goal record could not be written, so the grant is not recorded there."]
     if added < budget:
         return [f"The goal budget has only {left} UU left, so the allowance is {left} UU.", grant_line]
     return [grant_line]
