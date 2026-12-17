@@ -77,6 +77,13 @@ def _load_static() -> dict:
     return found
 
 
+def _log(line) -> None:
+    """One fixed line to stderr, which Modal collects. The routes pass lines that hold no secret."""
+    import sys
+
+    print(str(line), file=sys.stderr, flush=True)
+
+
 class _Ctx:
     pass
 
@@ -134,6 +141,7 @@ def build_ctx(root=None):
     ctx.prove = accountwire.prove
     ctx.queue_add = accountwire.queue_add
     ctx.static = _load_static()
+    ctx.log = _log
     ctx.admin = None  # the routes import accountadmin lazily per admin call
     return ctx
 

@@ -27,7 +27,6 @@ import hmac
 import json
 import math
 import re
-import sys
 
 from umwayi import accounts
 from umwayi import fsutil
@@ -331,7 +330,7 @@ def sign_in(store, admin_emails, identity, now):
     raise AuthRefused(AUTH_REFUSED)
 
 
-def check_signin_rate(store, source, now) -> None:
+def check_signin_rate(store, source, now):
     """Count one sign in attempt for this source and refuse the 11th within ten minutes with RATE_LIMITED.
 
     The source is hashed before it is stored, so the record holds no address. A source that is not a non blank
@@ -339,11 +338,15 @@ def check_signin_rate(store, source, now) -> None:
     every other (G-0307 point 5). A record that cannot be read or has a bad shape is dropped, one fixed line is
     written to stderr, and the count starts again: it fails open per source, because a corrupt file must not lock
     out every sign in. Stamps older than the window and the oldest sources past SIGNIN_SOURCES_MAX are dropped on
-    every write."""
+    every write.
+
+    It returns SIGNIN_RESET_LINE when it reset an unreadable record and None otherwise. The caller logs the line; this
+    module has no output of its own. The line holds no source, hash or record text."""
     tick = int(now)
     known = isinstance(source, str) and bool(source.strip())
     key = hashlib.sha256(str(source if known else "unknown").encode("utf-8")).hexdigest()[:16]
     limit = SIGNIN_MAX if known else SIGNIN_UNKNOWN_MAX
+    reset = False
     path = store.counter_path("signin-rate")
     with store.locked():
         try:
@@ -358,7 +361,7 @@ def check_signin_rate(store, source, now) -> None:
                 for v in record.values())):
             record = None
         if record is None:
-            sys.stderr.write(SIGNIN_RESET_LINE + "\n")
+            reset = True
             record = {}
         live = {k: [x for x in v if tick - SIGNIN_WINDOW_S < x <= tick] for k, v in record.items()}
         live = {k: v for k, v in live.items() if v}
@@ -371,3 +374,4 @@ def check_signin_rate(store, source, now) -> None:
             live = {k: live[k] for k in keep}
         path.parent.mkdir(parents=True, exist_ok=True)
         fsutil.atomic_write(path, (json.dumps(live, sort_keys=True) + "\n").encode("utf-8"))
+    return SIGNIN_RESET_LINE if reset else None

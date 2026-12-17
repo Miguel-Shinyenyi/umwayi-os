@@ -3,8 +3,6 @@
 Each test can fail: it was written against the behaviour the point asks for."""
 from __future__ import annotations
 
-import contextlib
-import io
 import json
 import os
 import stat
@@ -149,22 +147,42 @@ class StaticGuardTests(unittest.TestCase):
 class SigninRateFailsOpenTests(unittest.TestCase):
     """G-0307 point 5."""
 
-    def test_a_corrupt_record_is_reset_with_one_fixed_line_and_no_secret(self):
+    def test_a_corrupt_record_is_reset_and_the_line_is_returned_with_no_secret(self):
         ctx, store, *_ = make_ctx(self)
         store.counter_path("signin-rate").write_text("not json 203.0.113.9", encoding="utf-8")
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            accountauth.check_signin_rate(store, "203.0.113.9", NOW)
-        self.assertEqual(err.getvalue(), accountauth.SIGNIN_RESET_LINE + "\n")
-        self.assertNotIn("203.0.113", err.getvalue())
+        line = accountauth.check_signin_rate(store, "203.0.113.9", NOW)
+        self.assertEqual(line, accountauth.SIGNIN_RESET_LINE)
+        self.assertNotIn("203.0.113", line)
+        self.assertNotIn("not json", line)
         record = json.loads(store.counter_path("signin-rate").read_text())
         self.assertEqual(sum(len(v) for v in record.values()), 1)
+        self.assertIsNone(accountauth.check_signin_rate(store, "203.0.113.9", NOW))  # a good record returns nothing
+
+    def test_the_routes_layer_records_the_line_through_ctx_log(self):
+        ctx, store, *_ = make_ctx(self)
+        logged = []
+        ctx.log = logged.append
+        store.counter_path("signin-rate").write_text("not json 203.0.113.9", encoding="utf-8")
+        with mock.patch.object(accountauth, "verify_id_token", side_effect=accountauth.AuthRefused("bad")):
+            status = call(ctx, "POST", "/api/signin", body={"id_token": "t"},
+                          headers={"x-umwayi-source": "203.0.113.9"})[0]
+        self.assertEqual(status, 401)  # the attempt was counted and refused on its token, not locked out
+        self.assertEqual(logged, [accountauth.SIGNIN_RESET_LINE])
+        self.assertNotIn("203.0.113", logged[0])
+
+    def test_a_context_without_a_log_still_resets_and_counts(self):
+        ctx, store, *_ = make_ctx(self)
+        self.assertFalse(hasattr(ctx, "log"))
+        store.counter_path("signin-rate").write_text("not json", encoding="utf-8")
+        with mock.patch.object(accountauth, "verify_id_token", side_effect=accountauth.AuthRefused("bad")):
+            status = call(ctx, "POST", "/api/signin", body={"id_token": "t"},
+                          headers={"x-umwayi-source": "203.0.113.9"})[0]
+        self.assertEqual(status, 401)
 
     def test_a_bad_shape_is_reset_too_and_other_sources_keep_counting(self):
         ctx, store, *_ = make_ctx(self)
         store.counter_path("signin-rate").write_text(json.dumps({"abc": "nope"}), encoding="utf-8")
-        with contextlib.redirect_stderr(io.StringIO()):
-            accountauth.check_signin_rate(store, "198.51.100.1", NOW)
+        self.assertEqual(accountauth.check_signin_rate(store, "198.51.100.1", NOW), accountauth.SIGNIN_RESET_LINE)
         for _ in range(accountauth.SIGNIN_MAX - 1):
             accountauth.check_signin_rate(store, "198.51.100.1", NOW)
         with self.assertRaises(accounts.AccountsError):
