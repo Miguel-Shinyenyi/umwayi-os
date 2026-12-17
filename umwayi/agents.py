@@ -1155,8 +1155,12 @@ def check_prompt(prompt, platform: str) -> str:
     return prompt
 
 
-def _assert_allowed(argv: list, skip: int | None = None) -> list:
-    """Every list passes through here. A forbidden flag is a bug: refuse to build the list."""
+def _assert_allowed(argv: list, skip: int | None = None, platform: str | None = None) -> list:
+    """Every list passes through here. A forbidden flag is a bug: refuse to build the list.
+
+    `platform` names the agent platform the list is built for. A `--model` value that fails
+    `check_model` is tried against the longer Muse shape only when the platform is muse;
+    callers that pass nothing get no fallback."""
     for i, word in enumerate(argv):
         if i == skip:
             continue  # the prompt is the owner's text, not a flag
@@ -1171,6 +1175,8 @@ def _assert_allowed(argv: list, skip: int | None = None) -> list:
                     try:
                         check_model(value)
                     except UsageError:
+                        if platform != "muse":
+                            raise
                         muse.check_model(value)  # a Muse word is longer and has no slash or colon
                 else:
                     check_effort(value)
@@ -1198,7 +1204,7 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
             raise UsageError(f"agent: {e}. Nothing was started.") from None
         except ValueError as e:
             raise UsageError(f"agent: {e}. Nothing was started.") from None
-        return _assert_allowed(argv, skip=len(argv) - 1), None
+        return _assert_allowed(argv, skip=len(argv) - 1, platform=agent.platform), None
     if (model is not None or effort is not None) and (mode != RUN or agent.platform not in ("claude-code", "kiro")):
         raise UsageError("agent: --model and --effort are only for agent run of a Claude Code or Kiro agent")
     extra = []
@@ -1212,15 +1218,16 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
     if mode == LOGIN:  # the sign-in, never an agent (10.R12.9, 10.R12.13)
         if agent.platform == "claude-code" and agent.transport == ACP:
             return _assert_allowed([command_path, str(claude_acp_path(CLAUDE_ACP_ADAPTER, src)),
-                                    *CLAUDE_LOGIN_TAIL]), None
+                                    *CLAUDE_LOGIN_TAIL], platform=agent.platform), None
         if agent.platform == "kiro":
-            return _assert_allowed([command_path, "login"]), None
+            return _assert_allowed([command_path, "login"], platform=agent.platform), None
         raise UsageError(LOGIN_ONLY)
     if agent.platform == "opencode":  # the chat and (W9.13) a run: always `opencode acp`, never `opencode run`, never a shell
-        return _assert_allowed([command_path, "acp"]), None
+        return _assert_allowed([command_path, "acp"], platform=agent.platform), None
     if is_claude_acp(agent, mode):
         # command_path is node here; the adapter is the fixed path, never looked up through PATH or npx
-        return _assert_allowed([command_path, str(claude_acp_path(CLAUDE_ACP_ADAPTER, src))]), None
+        return _assert_allowed([command_path, str(claude_acp_path(CLAUDE_ACP_ADAPTER, src))],
+                               platform=agent.platform), None
     if agent.platform == "claude-code":
         settings = claude_settings(python, hook_path("claude-code", src), root, sandbox=sandbox, broker=broker, scope=scope)
         if mode == RUN:
@@ -1229,8 +1236,9 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
                 argv += ["--max-turns", str(agent.max_turns)]
             argv += extra
             argv.append(check_prompt(prompt, agent.platform))
-            return _assert_allowed(argv, skip=len(argv) - 1), None
-        return _assert_allowed([command_path, "--permission-mode", "default", "--settings", settings]), None
+            return _assert_allowed(argv, skip=len(argv) - 1, platform=agent.platform), None
+        return _assert_allowed([command_path, "--permission-mode", "default", "--settings", settings],
+                               platform=agent.platform), None
     if agent.platform == "kiro":
         if mode == RUN:
             argv = [command_path, "chat", "--v3", "--no-interactive", *extra]
@@ -1238,13 +1246,13 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
                 argv += ["--agent", agent.kiro_agent]
             if agent.trust_tools:
                 argv.append("--trust-tools=" + ",".join(agent.trust_tools))
-            return _assert_allowed(argv), check_prompt(prompt, agent.platform)
+            return _assert_allowed(argv, platform=agent.platform), check_prompt(prompt, agent.platform)
         if agent.transport == ACP:
-            return _assert_allowed([command_path, "acp", "--agent-engine=v3"]), None
+            return _assert_allowed([command_path, "acp", "--agent-engine=v3"], platform=agent.platform), None
         argv = [command_path, "chat", "--v3"]
         if agent.kiro_agent:
             argv += ["--agent", agent.kiro_agent]
-        return _assert_allowed(argv), None
+        return _assert_allowed(argv, platform=agent.platform), None
     raise UsageError("agent: unknown platform")
 
 

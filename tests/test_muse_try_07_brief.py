@@ -280,7 +280,7 @@ class Step21PastDateTests(unittest.TestCase):
             found = goalgrow.grow(root, _boom, TODAY)
             self.assertEqual(found["stopped"], "past")
             self.assertEqual(found["asks"], 0)
-            self.assertEqual(len(found["line"].splitlines()), 3)
+            self.assertEqual(len(found["line"].splitlines()), 1)
             self.assertIn(PAST_DATE, found["line"])
         finally:
             tmp.cleanup()

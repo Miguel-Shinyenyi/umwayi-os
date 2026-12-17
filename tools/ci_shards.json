@@ -312,6 +312,10 @@
    "seconds": 19.5,
    "shard": 3
   },
+  "tests/goal/test_answer_allowance.py": {
+   "seconds": 19.5,
+   "shard": 4
+  },
   "tests/goal/test_answer_rerun.py": {
    "seconds": 19.5,
    "shard": 1
@@ -1320,6 +1324,10 @@
    "seconds": 19.5,
    "shard": 5
   },
+  "tests/test_muse_try_07_growrunner.py": {
+   "seconds": 19.5,
+   "shard": 4
+  },
   "tests/test_muse_try_07_integrity.py": {
    "seconds": 19.5,
    "shard": 6
@@ -1339,6 +1347,10 @@
   "tests/test_muse_try_07_proven.py": {
    "seconds": 19.5,
    "shard": 3
+  },
+  "tests/test_muse_try_07_root.py": {
+   "seconds": 19.5,
+   "shard": 4
   },
   "tests/test_muse_try_07_slice.py": {
    "seconds": 19.5,

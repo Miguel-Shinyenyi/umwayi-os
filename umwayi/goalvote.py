@@ -23,9 +23,11 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import re
 import secrets
 
 from umwayi import codeslice
+from umwayi import goalpacket
 from umwayi import goaltree
 from umwayi import panel
 
@@ -34,6 +36,9 @@ REASON_MAX = panel.MAX_LINE
 NONE = "none"
 NO_ANSWER = "no answer"
 UNKNOWN = "unknown"
+MAX_EXTRA_AREAS = 6
+
+_PATH_TOKEN = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+")
 
 
 def fixed_day():
@@ -149,6 +154,190 @@ def _judge_excerpts(excerpts, name, wants) -> str:
     return excerpts if isinstance(excerpts, str) else ""
 
 
+def _files_by_path(code_map):
+    """({path: entry}, {path: area}) for every file of the code map."""
+    files = {}
+    path_to_area = {}
+    areas = code_map.get("areas") if isinstance(code_map, dict) else None
+    if not isinstance(areas, list):
+        return files, path_to_area
+    for area in areas:
+        if not isinstance(area, dict):
+            continue
+        name = area.get("area")
+        if not isinstance(name, str) or not name:
+            continue
+        found = area.get("files")
+        if not isinstance(found, list):
+            continue
+        for entry in found:
+            if not isinstance(entry, dict):
+                continue
+            path = entry.get("path")
+            if not isinstance(path, str) or not path:
+                continue
+            if path not in files:
+                files[path] = entry
+            if path not in path_to_area:
+                path_to_area[path] = name
+    return files, path_to_area
+
+
+def _area_names(code_map):
+    areas = code_map.get("areas") if isinstance(code_map, dict) else None
+    out = set()
+    if isinstance(areas, list):
+        for area in areas:
+            if isinstance(area, dict):
+                name = area.get("area")
+                if isinstance(name, str) and name:
+                    out.add(name)
+    return out
+
+
+def _clean_path_token(raw):
+    if not isinstance(raw, str):
+        return ""
+    token = raw.strip("`'\"()[],;:!?")
+    while token.endswith(".") and len(token) > 1:
+        token = token[:-1]
+        if token.endswith("/"):
+            token = token[:-1]
+            break
+    return token.strip("`'\"()[],;:!?")
+
+
+def _is_root_only(wants):
+    if not wants:
+        return False
+    for claim in wants:
+        if not isinstance(claim, str) or not claim:
+            return False
+        if claim == ".":
+            continue
+        if "/" in claim:
+            return False
+    return True
+
+
+def _has_new_root_file(node, files):
+    try:
+        new = node.get("new")
+    except Exception:
+        new = None
+    if isinstance(new, list):
+        for path in new:
+            if isinstance(path, str) and path and "/" not in path and path not in (".", ".."):
+                return True
+    try:
+        aim = node.get("aim") if isinstance(node.get("aim"), str) else ""
+    except Exception:
+        aim = ""
+    if not aim:
+        return False
+    for word in aim.split():
+        clean = word.strip("`'\"()[],;:!?")
+        if not clean or "/" in clean or "." not in clean:
+            continue
+        if clean.startswith(".") or clean.startswith("-"):
+            continue
+        if len(clean) > 100:
+            continue
+        parts = clean.rsplit(".", 1)
+        if len(parts) != 2 or not parts[0] or not parts[1]:
+            continue
+        if not parts[1].isalnum() or len(parts[1]) > 4:
+            continue
+        if clean not in files:
+            return True
+    return False
+
+
+def _extra_areas(node, code_map, wants):
+    """Areas named by paths in aim and checks, at most MAX_EXTRA_AREAS.
+
+    Every file path token in aim and checks that exists in the code map
+    adds its area. When the leaf claims the root only because of a new
+    root file, folders named in checks add their area even when the exact
+    file is not mapped yet. Never an owner file, never a protected area,
+    never the root itself, sorted and capped. Empty when nothing qualifies,
+    so the slice stays byte for byte today's.
+    """
+    try:
+        aim = node.get("aim") if isinstance(node.get("aim"), str) else ""
+    except Exception:
+        aim = ""
+    try:
+        checks = node.get("checks")
+    except Exception:
+        checks = []
+    if not isinstance(checks, list):
+        checks = []
+    check_texts = [c for c in checks if isinstance(c, str) and c]
+    if not aim and not check_texts:
+        return []
+    files, path_to_area = _files_by_path(code_map)
+    if not files:
+        return []
+    area_names = _area_names(code_map)
+    blob = "\n".join(([aim] if aim else []) + check_texts)
+    try:
+        candidates = _PATH_TOKEN.findall(blob)
+    except Exception:
+        candidates = []
+    extras = set()
+    for raw in candidates:
+        token = _clean_path_token(raw)
+        if not token or token not in files:
+            continue
+        entry = files.get(token)
+        if isinstance(entry, dict) and entry.get("rules") == "no":
+            continue
+        area = path_to_area.get(token)
+        if not area or area == ".":
+            continue
+        if area in wants:
+            continue
+        try:
+            if goalpacket.is_protected(area) or goalpacket.is_protected(area + "/"):
+                continue
+        except Exception:
+            continue
+        extras.add(area)
+    try:
+        root_only = _is_root_only(wants)
+    except Exception:
+        root_only = False
+    if root_only:
+        try:
+            has_root_new = _has_new_root_file(node, files)
+        except Exception:
+            has_root_new = False
+        if has_root_new and check_texts:
+            try:
+                check_candidates = _PATH_TOKEN.findall("\n".join(check_texts))
+            except Exception:
+                check_candidates = []
+            for raw in check_candidates:
+                token = _clean_path_token(raw)
+                if not token or token in files or "/" not in token:
+                    continue
+                folder = token.rsplit("/", 1)[0]
+                if not folder or folder == "." or folder not in area_names:
+                    continue
+                if folder in wants or folder in extras:
+                    continue
+                try:
+                    if goalpacket.is_protected(folder) or goalpacket.is_protected(folder + "/"):
+                        continue
+                except Exception:
+                    continue
+                extras.add(folder)
+    if not extras:
+        return []
+    return sorted(extras)[:MAX_EXTRA_AREAS]
+
+
 def vote_node(tree, node_id, code_map, judges, judge, record, *, seen, excerpts=None):
     """One panel vote on one node: (new tree, result).
 
@@ -191,6 +380,11 @@ def vote_node(tree, node_id, code_map, judges, judge, record, *, seen, excerpts=
     wants = [c for c in node.get("area", []) if isinstance(c, str)]
     title = node.get("title") if isinstance(node.get("title"), str) else ""
     aim = node.get("aim") if isinstance(node.get("aim"), str) else ""
+    try:
+        _extras = _extra_areas(node, code_map, wants)
+    except Exception:
+        _extras = []
+    slice_wants = list(wants) + [a for a in _extras if a not in wants] if _extras else list(wants)
     verdicts = []
     words = []
     calls = 0
@@ -198,7 +392,7 @@ def vote_node(tree, node_id, code_map, judges, judge, record, *, seen, excerpts=
         nonce = secrets.token_hex(8)
         exc = _judge_excerpts(excerpts, name, wants)
         try:
-            slice_text, _left_out = codeslice.slice_text(code_map, wants,
+            slice_text, _left_out = codeslice.slice_text(code_map, slice_wants,
                                                          limit=codeslice.slice_limit_for(exc))
         except Exception:
             slice_text = ""

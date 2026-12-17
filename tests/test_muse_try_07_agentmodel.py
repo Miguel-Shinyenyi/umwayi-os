@@ -260,13 +260,38 @@ class BuildArgvTests(unittest.TestCase):
         self.assertIsNone(stdin)
 
     def test_the_allow_list_accepts_a_long_muse_word_and_refuses_the_rest(self):
-        self.assertEqual(agents._assert_allowed(["p", "--model", "m" * 80]), ["p", "--model", "m" * 80])
-        self.assertEqual(agents._assert_allowed(["p", "--model", MUSE_MODEL]), ["p", "--model", MUSE_MODEL])
+        self.assertEqual(agents._assert_allowed(["p", "--model", "m" * 80], platform="muse"),
+                         ["p", "--model", "m" * 80])
+        self.assertEqual(agents._assert_allowed(["p", "--model", MUSE_MODEL], platform="muse"),
+                         ["p", "--model", MUSE_MODEL])
         for argv in (["p", "--model", "a b"], ["p", "--model", "-x"], ["p", "--model", "m" * 81],
                      ["p", "--model"], ["p", "--effort", "extreme"]):
             with self.subTest(argv=argv):
                 with self.assertRaises(RuntimeError):
-                    agents._assert_allowed(argv)
+                    agents._assert_allowed(argv, platform="muse")
+        with self.assertRaises(RuntimeError):
+            agents._assert_allowed(["p", "--model", "m" * 80])
+
+
+class AssertAllowedPlatformTests(unittest.TestCase):
+    def test_non_muse_platforms_refuse_a_leading_dash_an_overlong_word_and_a_bad_slash(self):
+        for platform in ("claude-code", "opencode", "kiro"):
+            with self.subTest(platform=platform):
+                for bad in ("-x", "m" * 65, "ollama/a b"):
+                    with self.subTest(model=bad):
+                        with self.assertRaises(RuntimeError):
+                            agents._assert_allowed(["p", "--model", bad], platform=platform)
+
+    def test_non_muse_platforms_still_accept_a_valid_slashed_word(self):
+        for platform in ("claude-code", "opencode", "kiro"):
+            with self.subTest(platform=platform):
+                self.assertEqual(agents._assert_allowed(["p", "--model", "ollama/qwen3-coder"],
+                                                        platform=platform),
+                                 ["p", "--model", "ollama/qwen3-coder"])
+
+    def test_muse_accepts_a_valid_muse_word(self):
+        self.assertEqual(agents._assert_allowed(["p", "--model", MUSE_MODEL], platform="muse"),
+                         ["p", "--model", MUSE_MODEL])
 
 
 FAKE = """#!{py}
@@ -283,6 +308,45 @@ says = os.environ.get('FAKE_MUSE_SAYS')
 if says:
     print(says)
 print(json.dumps({{'type': 'message', 'text': 'ok'}}))
+code = 0
+for word in a[-1].split():
+    if word.startswith('exit='):
+        code = int(word[5:])
+sys.exit(code)
+"""
+
+GRANDCHILD_FAKE = """#!{py}
+import json, os, subprocess, sys
+a = sys.argv[1:]
+if a == ['--version']:
+    print('muse 0.3.1')
+    sys.exit(0)
+subprocess.Popen([sys.executable, "-c", "import time; time.sleep(13)"],
+                 stdin=subprocess.DEVNULL, stdout=sys.stdout,
+                 stderr=subprocess.DEVNULL, close_fds=True)
+log = os.environ.get('FAKE_MUSE_LOG')
+if log:
+    with open(log, 'a') as f:
+        f.write(json.dumps({{'argv': a}}) + '\\n')
+print(os.environ.get('FAKE_MUSE_SAYS', ''))
+print(json.dumps({{'type': 'message', 'text': 'ok'}}))
+sys.stdout.flush()
+code = 0
+for word in a[-1].split():
+    if word.startswith('exit='):
+        code = int(word[5:])
+sys.exit(code)
+"""
+
+NUMBERED_FAKE = """#!{py}
+import os, sys
+a = sys.argv[1:]
+if a == ['--version']:
+    print('muse 0.3.1')
+    sys.exit(0)
+for n in range(1, 201):
+    print('line-%03d' % n)
+sys.stdout.flush()
 code = 0
 for word in a[-1].split():
     if word.startswith('exit='):
@@ -385,6 +449,36 @@ class ModelGoneTests(ModelGoneCase):
         self.assertEqual(r.returncode, 64, r.stdout + r.stderr)
         self.assertIn("Muse takes no login, model or effort option here", r.stdout + r.stderr)
         self.assertEqual(self.calls(), [])
+
+
+class MuseDrainTests(ModelGoneCase):
+    def test_a_grandchild_holding_the_pipe_does_not_hang_the_run(self):
+        import time
+        p = self.bin / "muse"
+        p.write_text(GRANDCHILD_FAKE.format(py=sys.executable), encoding="utf-8")
+        p.chmod(0o755)
+        self.write_muse_agents(model=MUSE_MODEL)
+        start = time.monotonic()
+        r = self.run_muse("exit=1 work", says=GONE)
+        elapsed = time.monotonic() - start
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertGreaterEqual(elapsed, 9.0, "the pipe stays open past the child, so the 10 s join waits it out")
+        self.assertLess(elapsed, 20.0, "the run ends within the 10 s join plus a margin and does not hang")
+        # What model_gone then reports: nothing. The drain is still blocked in its first read
+        # when the join times out, so the scan runs on an empty buffer and the missing-model
+        # text is missed; the run is reported as a plain failed start.
+        self.assertNotIn("model_gone", r.stdout)
+        self.assertNotIn("model_gone", (self.root / "LOGBOOK.md").read_text(encoding="utf-8"))
+
+    def test_every_stdout_byte_reaches_the_terminal_in_order(self):
+        p = self.bin / "muse"
+        p.write_text(NUMBERED_FAKE.format(py=sys.executable), encoding="utf-8")
+        p.chmod(0o755)
+        self.write_muse_agents()
+        r = self.run_muse("exit=0 work")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([line for line in r.stdout.splitlines() if line.startswith("line-")],
+                         ["line-%03d" % n for n in range(1, 201)])
 
 
 if __name__ == "__main__":

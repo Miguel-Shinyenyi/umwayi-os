@@ -313,6 +313,23 @@ class FailClosedTests(unittest.TestCase):
         finally:
             tmp.cleanup()
 
+    def test_a_muse_agent_on_a_non_public_root_still_prints_the_note(self):
+        tmp, root, work = planted_root()
+        try:
+            write_agents(root, work, [("muse-guide", "muse", "muse"),
+                                      ("muse-j1", "muse", "muse"),
+                                      ("muse-j2", "muse", "muse")])
+            commit_all(root, "add Muse agents, no units file")
+            fake = FakePanel()
+            found = goalgrow.grow(root, fake, TODAY, guide="muse-guide",
+                                  judges=("muse-j1", "muse-j2"))
+            self.assertTrue(fake.calls)
+            for agent in ("muse-guide", "muse-j1", "muse-j2"):
+                self.assertIn("excerpts off for %s: the root is not public" % agent,
+                              found["line"])
+        finally:
+            tmp.cleanup()
+
     def test_a_public_root_plus_a_known_non_muse_agent_gets_excerpts(self):
         tmp, root, work = planted_root()
         try:

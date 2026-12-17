@@ -14,3 +14,5 @@ The backtick split (2026-12-16) runs before the vet in the gaps and proven parse
 - Only a leading span splits. A line with no leading backtick is unchanged. An unmatched backtick, an empty span, a span with a newline, or more than 300 characters stays as is and is refused.
 - The gaps answer joins checks with a semicolon, so a backticked command holding a semicolon still splits at that mark. The grep example passes through proven and the vet only.
 - A check longer than 300 characters cannot land in the tree, so a 400 character span is refused by the length cap in gaps and by empty checks in proven, not by the vet alone.
+
+The owner said yes to the stricter rule on 2026-12-16: 'yes build the stricter vet rule as a separate Muse task'.

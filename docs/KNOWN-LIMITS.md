@@ -2606,6 +2606,16 @@ A try that ran exits 0 whether it passed or failed; the printed line says which.
 - Why the builder made nothing is not looked at. A helper that ran with its workspace untrusted made nothing; this change only stops paying for what follows.
 - None of this ran with a real helper.
 
+### 498. A spent task budget gets one allowance on yes
+
+When the owner answers yes to a task whose spent UU is at or over its task budget (2026-12-17), the answer grants one allowance: the task budget becomes spent plus the original budget, so the rerun has the full original budget again. The grant is recorded in the task file as `allowance_uu` (the UU added) and `allowance_at` (the day), and the rerun lines name it before anything runs. A task with budget left gets no allowance, and answering no changes nothing.
+
+- One per task only. A second yes after the allowance was granted adds nothing and says `The task already got its one allowance on <day>. Raise its budget in the goal instead.`
+- Capped by the goal budget left. When the goal has less left than the original task budget, the answer grants what is left and says so; when nothing is left it grants nothing and says `The goal budget is spent too.`
+- The grant lives only in the task file and the printed lines. The goal record and the logbook carry no allowance entry, because the logbook words are a closed list: adding a new entry shape would change the strict entry tables. The file repair keeps the grant, since it only syncs state, reason, sequence and branch fields from the logbook.
+- The packet sha is renewed with the new budget, so the next start does not stop for a changed packet. The raised budget may pass the per-day limit; each run is still capped by the per-run and day limits.
+- The allowance line also shows on the resume paths (a yes that goes on from a kept commit), since those print the same budget lines. Only the answer yes path grants; every other command is unchanged.
+
 ## Agents
 
 ### 363. tests/agents/test_launch_env.py still expects other credentials to reach a cooperative helper
@@ -3524,6 +3534,14 @@ file the flow cannot start, build, or publish anywhere else.
 - `stale` is the reason of the cause `main_behind_origin`, not a decision of its own. When the root holds origin/main again, the loop requeues the task with the new reason `root_current` and says one line; no answer is recorded. While the root stays behind, the task waits for the owner as before.
 - A panel-run answer or merge that is refused or fails leaves one logbook entry with the fixed word `refused`, the goal and the task, and no helper text. Person-run commands write no such entry. The merge step itself is unchanged: its refusal words stay in the driver's log for the owner to record.
 
+### 497. What the standalone grow runner covers and what the tree lock does not cover
+
+- The settings of `grow --auto` come from the root itself, first non empty answer wins: the flags `--guides` and `--panel`, the environment (UMWAYI_GUIDES and UMWAYI_PANEL), the projects file named by `--projects` or UMWAYI_PROJECTS, the default projects file, then the root's agents.yaml (every name in order as the panel, the first claude-code agent else the first agent as the guide). The printed line of a pass names the source with one fixed word (`flags`, `env`, `projects`, `agents`): the later of the two settings' sources. The two helper call cap lines keep no source word. The goal records' guide is kept after the projects file guides and counts as `projects`.
+- The grow runner (`python3 -m deploy.maingoal keep` in the root) calls `grow_due` once per round and sleeps `--every` (default 900, bounds 60 to 86400) between rounds. It ends on the stop file `.umwayi/grow-stop` (checked before each round and every second of the sleep), after `--rounds N`, or after 20 failed rounds in a row, and only then: there is no idle gate. One runner at a time holds `.umwayi/grow-runner.lock`; a second runner refuses with one fixed line and exit 0, a lock with no live pid is taken over. `stop` and `go` set and remove the stop file.
+- The driver no longer runs grow: `Driver.grow_auto` and its call are gone. The driver's `keep` start and the deploy docs say to start the grow runner with `python3 -m deploy.maingoal keep` in the root.
+- Locked: each read-modify-write of the goal tree in a grow pass (`deploy/maingoal.py grow`), in `treesync.run` and in `treedraw.run`, under one advisory exclusive lock (`umwayi/fsutil.py file_lock` on `.umwayi/goal-tree.lock`), so a grow pass and a loop step cannot lose each other's change. Every tree write was already atomic (temp file then rename), so no write path changed.
+- Not locked: pure reads of the tree (atomic writes mean a read never sees torn data, only possibly a slightly stale tree), dry runs, the tree talk writes (`_tree_talk`), any direct `goaltree.write` caller outside the three locked paths, and the runner pid lock against two runners starting in the same instant (atomic write is last-writer-wins). On a platform without fcntl the tree lock is a no-op. A grow pass holds the tree lock for the whole pass, so a loop step waits while a pass runs; passes only run when no leaf is open, so contention is rare.
+
 ## Goal loop fix publish (G-0090)
 
 ### 380. The loop tries to publish a fix tip once and does not fetch main first
@@ -3848,6 +3866,8 @@ Only the first capture is kept. If the first match is a false one (a failure tha
 
 A Muse or Claude Code agent may name its model in agents.yaml (2026-12-16): a Muse model is one token of 1 to 80 letters, digits, dot, dash or underscore, never starting with a dash and with no slash, and a Claude Code model is the same shape `agent run --model` already accepts. A Muse run passes it as `--model` before the prompt; an explicit `--model` of `agent run` stays refused for Muse, while for Claude Code the explicit option wins over the file. A Muse run that fails with the words `does not exist or you lack access` is reported with one fixed line starting `refused: model_gone`, naming the file model, else the name Muse gave, else its default. What stays open: the read scans the run standard output only, keeps the first 1 MiB and only fires on a nonzero exit; the exit stays 2 with the word `model_gone`, and the lane stop on that word waits for the owner control files; `goal approve` still records the fixed word `muse` for a Muse builder. Kiro, OpenCode and the goal supervisor need no change: the supervisor already gives a Muse run no `--model`.
 
+A grandchild that keeps the pipe open makes the scan run on partial output: model_gone can be missed when a grandchild holds the pipe. Every stdout byte reaches the terminal in order, but the order between stdout and stderr is not kept, because stderr stays inherited.
+
 ## Projects that run by themselves
 
 ### 428. Stale goals are ordered by their id as text
@@ -4082,6 +4102,30 @@ The backtick split (2026-12-16) runs before the vet in the gaps and proven parse
 - Only a leading span splits. A line with no leading backtick is unchanged. An unmatched backtick, an empty span, a span with a newline, or more than 300 characters stays as is and is refused.
 - The gaps answer joins checks with a semicolon, so a backticked command holding a semicolon still splits at that mark. The grep example passes through proven and the vet only.
 - A check longer than 300 characters cannot land in the tree, so a 400 character span is refused by the length cap in gaps and by empty checks in proven, not by the vet alone.
+
+The owner said yes to the stricter rule on 2026-12-16: 'yes build the stricter vet rule as a separate Muse task'.
+
+### 495. What the unreadable grow state refusal and the smaller G-0300 fixes do not cover
+
+G-0300 (2026-12-17), the guide points on pull request 476. `grow --auto` fails the cap closed: an unreadable or corrupt grow state file refuses with one fixed line and the word `unreadable`, and no helper starts. The manual `grow` command keeps today conduct: it reads the same file as fresh state and runs. The day of the cap is UTC (`datetime.timezone.utc` in `grow_due`). The call counter is saved before each helper call with an atomic write, so a crash keeps what was spent.
+
+- The unreadable check runs after the module, tree and open leaf checks, so a missing tree still reports `no_tree` rather than `unreadable`.
+- The pre call save is best effort: when the state folder cannot be written the pass still runs, and only a crash in that state loses the count.
+- The Muse model fallback of the allow list is now muse only: a `--model` value that fails the common shape is tried against the longer Muse shape only when the agent platform is muse, and callers that pass no platform get no fallback.
+- The excerpt notes print only when at least one ask was made, so a pass that stops before the first ask prints its line alone.
+
+### 496. What the root leaf slice and the created file check still do not cover
+
+The root leaf slice (Q-0684, 2026-12-17) widens the vote slice when a leaf names file paths outside its claimed areas. Every path token in aim and checks that exists in the code map adds its area, and when a leaf claims the root only because of a new root file, folders named in checks add their area too. At most 6 extra areas, never an owner file, never a protected area, never the root itself, sorted and capped, under the same slice limit. When the leaf names nothing else, the slice is byte for byte todays. A leaf that creates check.sh at the root now shows the go, js, src and py areas beside the root README, so the judge sees the tests the aim names.
+
+The created file check (Q-0684, 2026-12-17) counts a check as runnable when its command names a file the leaf creates. When the leaf has a new list, a later word that is file-like and not in the map still passes when it equals a path in new, a basename of new, or a word in the aim. Only the exact path or its basename. A file-like word not in new, aim or map is refused. A leaf without new keeps todays vet. The prose rule stays: test that the cart works is refused with reads as a sentence.
+
+- The slice adds areas only from path tokens with a slash that exist in the map. A language name alone (Go, JS, TS, Python) adds nothing; the leaf must name a path like py/test_cart.py.
+- The root second step adds a folder from checks only when the exact file is not mapped yet but its folder is a mapped area. A bare file name with no slash adds nothing there.
+- The vet excuse needs new. A leaf with an empty new list keeps todays result even when its aim names a file; the aim excuse applies only beside new.
+- The missing file refusal needs new too. Sh missing.sh passes on a leaf without new and is refused on a leaf with new that does not name it.
+- File-like means a slash (relative only) or a basename with a lettered stem and a short alphanumeric extension. Flags, absolute paths, ./... and module dots like py.test_cart are not file-like and never refuse.
+- The prose check runs first. A line that reads as prose stays refused even when it names a created file.
 
 ## Helper tools and the repository
 

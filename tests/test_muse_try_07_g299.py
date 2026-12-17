@@ -106,6 +106,26 @@ class ManyGapsPanel:
         raise AssertionError(role)
 
 
+class CrashAfterTwo:
+    """Two good replies, then a crash on the third call: KeyboardInterrupt escapes the panel wrapper."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, role, prompt):
+        self.calls.append(role)
+        if len(self.calls) >= 3:
+            raise KeyboardInterrupt("simulated crash")
+        match = NONCE_RE.search(prompt)
+        nonce = match.group(1) if match else "00"
+        head = "thinking.\nNonce: %s\n" % nonce
+        if role == "there":
+            return head + "row 1|no|||not yet\nrow 2|no|||not yet"
+        if role == "gaps":
+            return head + gap_line("Front lists goods", "src/")
+        raise AssertionError(role)
+
+
 class CallsCapTests(unittest.TestCase):
     def test_unreadable_replies_still_count_toward_calls(self):
         tmp, root = planted_root()
@@ -171,6 +191,22 @@ class CallsCapTests(unittest.TestCase):
             result = maingoal.grow_due(root, when=TODAY, out=out.append)
             self.assertEqual((result["ran"], result["word"]), (False, "calls"))
             self.assertEqual(out, ["Main goal: grow --auto asked 60 of 60 helper calls today."])
+        finally:
+            tmp.cleanup()
+
+
+class CrashCountTests(unittest.TestCase):
+    def test_a_crash_on_the_third_call_leaves_three_on_disk(self):
+        tmp, root = planted_root()
+        try:
+            panel = CrashAfterTwo()
+            with self.assertRaises(KeyboardInterrupt):
+                goalgrow.grow(root, panel, TODAY)
+            self.assertEqual(panel.calls, ["there", "gaps", "proven"])
+            state = json.loads((root / ".umwayi" / "goal-grow.json").read_text(encoding="utf-8"))
+            self.assertEqual(state["day"], TODAY)
+            self.assertEqual(state["calls_today"], 3)
+            self.assertEqual(state["asked_today"], 2)
         finally:
             tmp.cleanup()
 
