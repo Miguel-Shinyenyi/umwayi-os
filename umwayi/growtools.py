@@ -15,6 +15,7 @@ library and the sibling record modules only.
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -120,6 +121,37 @@ def check_save_dir(root, dirname) -> str | None:
     return None
 
 
+FINALIZE_LINE = "Main goal: the index of the saved asks could not be written. The asks already saved stay in the folder."
+
+
+def finalize_report(sink, out=print) -> None:
+    """Finalize the sink and say so with one fixed line when the index could not be written, never silently."""
+    try:
+        sink.finalize()
+    except Exception:  # noqa: BLE001 a failing sink never stops the pass, but it is not silent
+        out(FINALIZE_LINE)
+        return
+    if getattr(sink, "failed", False):
+        out(FINALIZE_LINE)
+
+
+def _write_private(path: Path, data: bytes) -> None:
+    """Write a file with mode 600: saved asks can hold project code and, on a bad day, a pasted secret."""
+    try:
+        path.unlink()  # a file we made before may be wider than 600: make it new, so the mode below is the mode
+    except FileNotFoundError:
+        pass
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # a umask only removes bits
+    try:
+        os.write(fd, data)
+    finally:
+        os.close(fd)
+
+
+def _make_private_folder(folder: Path) -> None:
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)  # a new folder is 700; an existing one is left as it is
+
+
 class SaveAsks:
     """The asks of one pass, written as numbered files plus an index.
 
@@ -132,10 +164,11 @@ class SaveAsks:
         self.folder = Path(folder)
         self.when = when
         self.entries = []
+        self.failed = False
         try:
-            self.folder.mkdir(parents=True, exist_ok=True)
+            _make_private_folder(self.folder)
         except OSError:
-            pass
+            self.failed = True
 
     def record(self, role, agent, prompt, reply) -> int | None:
         n = len(self.entries) + 1
@@ -144,10 +177,11 @@ class SaveAsks:
         prompt = prompt if isinstance(prompt, str) else ""
         reply = reply if isinstance(reply, str) else ""
         try:
-            self.folder.mkdir(parents=True, exist_ok=True)
-            (self.folder / ("ask%d-prompt.txt" % n)).write_bytes(prompt.encode("utf-8")[:MAX_SAVE_FILE])
-            (self.folder / ("ask%d-reply.txt" % n)).write_bytes(reply.encode("utf-8")[:MAX_SAVE_FILE])
+            _make_private_folder(self.folder)
+            _write_private(self.folder / ("ask%d-prompt.txt" % n), prompt.encode("utf-8")[:MAX_SAVE_FILE])
+            _write_private(self.folder / ("ask%d-reply.txt" % n), reply.encode("utf-8")[:MAX_SAVE_FILE])
         except OSError:
+            self.failed = True
             return None
         self.entries.append({"n": n, "role": role, "agent": agent, "when": self.when,
                              "prompt_chars": len(prompt), "reply_chars": len(reply)})
@@ -156,10 +190,10 @@ class SaveAsks:
     def finalize(self) -> Path:
         path = self.folder / "asks.json"
         try:
-            self.folder.mkdir(parents=True, exist_ok=True)
-            path.write_bytes((json.dumps({"asks": self.entries}, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+            _make_private_folder(self.folder)
+            _write_private(path, (json.dumps({"asks": self.entries}, indent=2, sort_keys=True) + "\n").encode("utf-8"))
         except OSError:
-            pass
+            self.failed = True
         return path
 
 
@@ -210,10 +244,7 @@ def run_pass_recorded(root, guide, judges, max_asks=32, run=None, now=None,
                              judges=tuple(judges), proven_all=proven_all,
                              guide=guide)
     finally:
-        try:
-            sink.finalize()
-        except Exception:  # noqa: BLE001 the pass summary still returns
-            pass
+        finalize_report(sink)
 
 
 def tree_busy_ids(record) -> list:
@@ -331,6 +362,23 @@ def behind_count(root) -> int | None:
         return count if count > 0 else None
     except Exception:  # noqa: BLE001 a git call that cannot run reads as not behind
         return None
+
+
+BEHIND_UNKNOWN_LINE = ("Main goal: could not tell whether this root is behind origin/main (not a git checkout, "
+                       "no origin/main ref, or a failing git call). The pass runs anyway.")
+
+
+def behind_known(root) -> bool:
+    """True when the root can say whether it is behind: a git checkout with an origin/main ref and a working count.
+    False reads as unknown. The pass still runs when it is unknown (a project with no remote is a normal project),
+    but the unknown line is printed so nobody takes silence for a clean answer."""
+    try:
+        base = str(root)
+        if _git_run(base, "rev-parse", "--verify", "--quiet", "origin/main")[0] != 0:
+            return False
+        return _git_run(base, "rev-list", "--count", "HEAD..origin/main")[0] == 0
+    except Exception:  # noqa: BLE001 a git call that cannot run reads as unknown
+        return False
 
 
 def behind_line(count: int) -> str:

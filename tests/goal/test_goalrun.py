@@ -19,6 +19,7 @@ import stat
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1473,11 +1474,29 @@ class KillTests(StartCase):
         steps = rs.builder_steps(goal, "T-01", files=files, status=rs.STATUS_PART if status else None)
         return steps[:-3] + [{"silent": 7}]
 
+    def signal_when_written(self, goal, rel, text=None, tick=3):
+        """Set the signal once the fake builder has written `rel` (holding `text` when given), never before. The
+        builder is a real process and the clock is fake, so a signal fixed to a tick can land before its first write
+        on a slow machine; the CI run of pull request 485 did exactly that in three tests."""
+        path = Path(self.port.worktree_path(self.root, goal, "T-01")) / rel
+
+        def fire():
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                try:
+                    if path.exists() and (text is None or text in path.read_text(encoding="utf-8")):
+                        break
+                except OSError:
+                    pass
+                time.sleep(0.01)
+            self.env.stop.set("signal")
+        self.at_tick(tick, fire)
+
     def test_a_signal_after_the_builder_wrote_its_work_commits_it_on_the_task_branch(self):
         # G-0329 T-01: finished work is committed, so the tree is clean and the branch holds it
         goal = self.approved(1)
         self.make_env([{"steps": self.written(goal), "spend": 1}], policy=gw.Policy(stall_s=10_000))
-        self.at_tick(3, lambda: self.env.stop.set("signal"))
+        self.signal_when_written(goal, "docs-parts/status-log/%s-T-01.md" % goal)
         out = gr.run_task(self.env, goal, "T-01")
         self.assertEqual((out.state, out.reason), ("queued", "resumed"))
         base = gs.read_task(self.root, goal, "T-01")["base"]
@@ -1489,7 +1508,7 @@ class KillTests(StartCase):
     def test_a_signal_before_the_builder_wrote_its_status_part_commits_nothing(self):
         goal = self.approved(1)
         self.make_env([{"steps": self.written(goal, status=False), "spend": 1}], policy=gw.Policy(stall_s=10_000))
-        self.at_tick(3, lambda: self.env.stop.set("signal"))
+        self.signal_when_written(goal, "umwayi/piece1.py")
         out = gr.run_task(self.env, goal, "T-01")
         self.assertEqual((out.state, out.reason), ("queued", "resumed"))
         base = gs.read_task(self.root, goal, "T-01")["base"]
@@ -1504,7 +1523,7 @@ class KillTests(StartCase):
         reviewed = gs.read_task(self.root, goal, "T-01")["tip"]
         self.make_env([{"steps": [{"write": "umwayi/piece1.py", "text": "x = 2\n"}, {"silent": 7}], "spend": 1}],
                       policy=gw.Policy(stall_s=10_000))
-        self.at_tick(self.ticks + 3, lambda: self.env.stop.set("signal"))
+        self.signal_when_written(goal, "umwayi/piece1.py", "x = 2", tick=self.ticks + 3)
         cut = gr.run_fix_try(self.env, goal, "T-01")
         self.assertEqual(cut.word, "signal_received")
         path = self.port.worktree_path(self.root, goal, "T-01")
