@@ -72,3 +72,21 @@ jobs:
         shell: bash
         run: |
           echo "commit $(git rev-parse HEAD), deployed to Modal: ${UMWAYI_DEPLOYED:-no}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # G-0311: a deploy job that is skipped shows as a grey dot and can be mistaken for a deploy that was done. When the tests run
+  # on main was not green (or was not a push), this second job says so in the run summary. It has no secrets, no checkout and
+  # no permissions; the three values come from the event through the environment, never into the script text.
+  skipped:
+    if: github.event_name == 'workflow_run' && !(github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Say that nothing was deployed
+        shell: bash
+        env:
+          TESTS_SHA: ${{ github.event.workflow_run.head_sha }}
+          TESTS_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          TESTS_EVENT: ${{ github.event.workflow_run.event }}
+        run: |
+          echo "Deploy skipped: the tests run on main for ${TESTS_SHA:0:7} ended ${TESTS_CONCLUSION} (event ${TESTS_EVENT}). Nothing was deployed." | tee -a "$GITHUB_STEP_SUMMARY"

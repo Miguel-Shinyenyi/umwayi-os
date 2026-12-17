@@ -53,18 +53,34 @@ export async function launch(exe, { timeoutMs = 20000 } = {}) {
     '--disable-extensions', '--disable-background-networking', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
     '--hide-scrollbars', 'about:blank'];
   const child = spawn(exe, args, { stdio: ['ignore', 'ignore', 'pipe'] });
-  const endpoint = await new Promise((resolve, reject) => {
-    let text = '';
-    const timer = setTimeout(() => reject(new Error('the browser did not start in time')), timeoutMs);
-    child.stderr.on('data', (d) => {
-      text += d;
-      const m = /DevTools listening on (ws:\/\/\S+)/.exec(text);
-      if (m) { clearTimeout(timer); resolve(m[1]); }
+  // G-0311: a browser that is slow to start must not outlive the test. Every way out of launch() that does not hand the browser
+  // to the caller kills the child, closes its stderr pipe (an open pipe keeps node --test from exiting) and removes the profile.
+  let gone = false;
+  const dispose = () => {
+    if (gone) return;
+    gone = true;
+    try { child.kill('SIGKILL'); } catch { /* already gone */ }
+    try { child.stderr.destroy(); } catch { /* already closed */ }
+    try { removeProfile(profile); } catch { /* the profile is in the temp folder; a stale one is harmless */ }
+  };
+  let endpoint;
+  try {
+    endpoint = await new Promise((resolve, reject) => {
+      let text = '';
+      const timer = setTimeout(() => reject(new Error('the browser did not start in time')), timeoutMs);
+      child.stderr.on('data', (d) => {
+        text += d;
+        const m = /DevTools listening on (ws:\/\/\S+)/.exec(text);
+        if (m) { clearTimeout(timer); resolve(m[1]); }
+      });
+      child.on('error', (e) => { clearTimeout(timer); reject(new Error(`the browser did not start: ${e.code || e.message}`)); });
+      child.on('exit', (code) => { clearTimeout(timer); reject(new Error(`the browser exited with ${code}`)); });
     });
-    child.on('exit', (code) => { clearTimeout(timer); reject(new Error(`the browser exited with ${code}`)); });
-  });
+  } catch (e) { dispose(); throw e; }
   const ws = new WebSocket(endpoint);
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error('no DevTools connection')); });
+  try {
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error('no DevTools connection')); });
+  } catch (e) { try { ws.close(); } catch { /* already closed */ } dispose(); throw e; }
   let nextId = 1;
   const waiting = new Map(), listeners = [];
   ws.onmessage = (ev) => {
@@ -127,9 +143,12 @@ export async function launch(exe, { timeoutMs = 20000 } = {}) {
     newPage,
     async version() { return (await send('Browser.getVersion')).product; },
     async close() {
+      if (gone) return;
       try { await send('Browser.close'); } catch { /* already gone */ }
       try { ws.close(); } catch { /* already closed */ }
       child.kill('SIGKILL');
+      try { child.stderr.destroy(); } catch { /* already closed */ }
+      gone = true;
       removeProfile(profile);
     },
   };

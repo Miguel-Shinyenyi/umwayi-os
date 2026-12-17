@@ -8,11 +8,14 @@ name: tests
 #          W24: a pull request runs Python 3.10 and 3.13 only; a push to main runs 3.10, 3.11, 3.12 and 3.13. The
 #          versions are chosen in the plan step (tools/ci_plan.py), never in this file, so the matrix, the jobs and the
 #          check of result always agree. 3.11 and 3.12 therefore run only after a merge.
-#   node   the Node tests of ui/ and site/, only when the plan says so.
+#   node   the Node tests of ui/ and site/, only when the plan says so. G-0311: its test step is cut at 8 minutes (it takes
+#          about 3 on main), inside the job limit of 15, so a hung browser fails the step and does not cancel the job.
 #   result always runs, after the other three. It is the one check to require: it fails when a planned job failed, did
 #          not run or was cancelled, when a shard has no report, and when the shards together did not run every test
 #          that discovery found in the files the plan selected. A job the plan skipped on purpose is listed in its
 #          summary as NOT RUN, so a skipped job is never shown as a pass of something that did not run.
+#          G-0311: a job that was cancelled or timed out is named in one plain line, as an error annotation and at the
+#          top of the summary, before the list of problems.
 # The checks (names) are listed in docs/testing.md and in the pull request that introduced this file.
 on:
   pull_request:
@@ -139,6 +142,11 @@ jobs:
           restore-keys: |
             npm-${{ runner.os }}-
       - name: Node tests of ui/ and site/
+        # G-0311: the step has its own limit. It takes 3 to 3.5 minutes on main (runs ce4aed1, ea730d1, 6bd34d4: 3.5, 2.9 and
+        # 3.2 minutes). A hung browser held run a36c5da for the whole 15 minutes of the job and the run ended cancelled. With a
+        # step limit of 8 minutes (more than twice the normal time) a hung step fails as a step, the job result is `failure`
+        # and `result` names it, instead of the job being cancelled by the job limit below.
+        timeout-minutes: 8
         # CI.2: a runner without Chrome fails the phone tests of both folders instead of skipping them.
         env:
           UMWAYI_REQUIRE_BROWSER: "1"
