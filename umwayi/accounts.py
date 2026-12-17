@@ -76,7 +76,7 @@ TOO_MANY_PROJECTS = "A user has up to 10 projects for now."
 
 _ID_RE = re.compile(r"[0-9a-f]{16}")
 _AUDIT_FILE = re.compile(r"audit-([0-9]{6})\.jsonl")
-_AUDIT_WHAT = ("get_user", "list_users", "get_projects", "get_project", "reports")
+_AUDIT_WHAT = ("get_user", "list_users", "get_projects", "get_project", "reports", "self_view")  # Q-0806: self_view
 _NAME_LIMIT = 80
 
 
