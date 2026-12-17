@@ -1,5 +1,5 @@
 date: 2026-12-17
-pr: 485
+pr: 486
 what: The guide's G-0305 points on pull request 484, fixed by Claude Code
 tests: python3 -m unittest tests.test_g0305_fixes
 
