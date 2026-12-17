@@ -17,6 +17,14 @@ same way.
                                                       one real grow pass from the main goal to a vetted tree with
                                                       a named guide and two named judges (see `grow` below); the root
                                                       is the current folder
+    python3 -m deploy.maingoal grow --auto [--guides A,B] [--panel A,B,C] [--projects FILE]
+                                                      one grow pass when one is due, with the settings of the root
+                                                      itself (flags, environment, the projects file, agents.yaml);
+                                                      the printed line names the source
+    python3 -m deploy.maingoal keep [--every SECONDS] [--rounds N]
+                                                      the grow runner: a due pass every SECONDS until the stop file
+                                                      is set; it runs on its own, apart from the driver's loop
+    python3 -m deploy.maingoal stop|go                 set or remove the grow runner's stop file
 
 How a main goal is made (the owner, 2026-12-12). It is not written alone: it is a talk between the owner and the panel.
 The owner brings a draft, a file in the shape of `main-goal.md`. Each of the three panel members reads it and says
@@ -373,7 +381,7 @@ def grow(root, guide, judges, when: str, max_asks=32, run=None, out=print, prove
     fixed refusal line. With proven_all every area with files is asked in the proven stage. Returns the grow
     summary; the tree record is saved whenever it changed."""
     from deploy import shadow
-    from umwayi import agents, treegrow
+    from umwayi import agents, fsutil, goaltree, treegrow
     found_agents = agents.load(Path(root))
     agents.find(found_agents, guide)
     for name in judges:
@@ -384,8 +392,9 @@ def grow(root, guide, judges, when: str, max_asks=32, run=None, out=print, prove
     def _run(agent, prompt):
         return helper(base, agent, prompt)
 
-    found = treegrow.run_pass(Path(root), guide, list(judges), max_asks=max_asks, run=_run, now=when,
-                              proven_all=proven_all)
+    with fsutil.file_lock(goaltree.lock_path(Path(root))):
+        found = treegrow.run_pass(Path(root), guide, list(judges), max_asks=max_asks, run=_run, now=when,
+                                  proven_all=proven_all)
     for line in str(found.get("line", "")).splitlines() or [""]:
         out(line)
     return found
@@ -400,13 +409,24 @@ def _main_grow(args, out=print, today=None, run=None) -> int:
     nothing written). The root is the current folder."""
     from umwayi.errors import ConfigError, UsageError
     usage = ("usage: python3 -m deploy.maingoal grow (--guide NAME --judges A,B [--max-asks N] "
-             "[--proven-all] [--dry-run] | --auto)")
+             "[--proven-all] [--dry-run] | --auto [--guides A,B] [--panel A,B,C] [--projects FILE])")
     guide, judges_arg, max_asks, dry, proven_all, auto = None, None, 32, False, False, False
+    guides_arg, panel_arg, projects_arg = None, None, None
     seen = set()
     i = 0
     while i < len(args):
         flag = args[i]
-        if flag in ("--guide", "--judges", "--max-asks") and flag not in seen and i + 1 < len(args):
+        if flag in ("--guides", "--panel", "--projects") and flag not in seen and i + 1 < len(args):
+            seen.add(flag)
+            value = args[i + 1]
+            if flag == "--guides":
+                guides_arg = value
+            elif flag == "--panel":
+                panel_arg = value
+            else:
+                projects_arg = value
+            i += 2
+        elif flag in ("--guide", "--judges", "--max-asks") and flag not in seen and i + 1 < len(args):
             seen.add(flag)
             value = args[i + 1]
             if flag == "--guide":
@@ -434,10 +454,14 @@ def _main_grow(args, out=print, today=None, run=None) -> int:
             return 64
     root = Path.cwd()
     if auto:
-        if guide is not None or judges_arg is not None or max_asks != 32 or dry or proven_all or len(args) != 1:
+        if guide is not None or judges_arg is not None or max_asks != 32 or dry or proven_all:
             out(usage)
             return 64
-        return _main_auto(out=out, today=today, run=run)
+        return _main_auto(out=out, today=today, run=run, guides=guides_arg, panel=panel_arg,
+                          projects=projects_arg)
+    if guides_arg is not None or panel_arg is not None or projects_arg is not None:
+        out(usage)
+        return 64
     if dry:
         from umwayi import goalgrow
         for line in goalgrow.dry_run(root):
@@ -465,13 +489,14 @@ def _main_grow(args, out=print, today=None, run=None) -> int:
     return 0
 
 
-def _project_panel(root) -> tuple:
-    """The panel names of the project file's project whose root is this root, or (). Never raises: without a readable
-    projects file, or no project at this root, there is no panel to take."""
+def _project_panel(root, path=None) -> tuple:
+    """The panel names of the projects file's project whose root is this root, or (). `path` names the file to
+    read; None reads the default projects file. Never raises: without a readable projects file, or no project at
+    this root, there is no panel to take."""
     try:
         from deploy import projects
         base = Path(root).resolve()
-        for p in projects.load():
+        for p in projects.load(path or projects.FILE):
             if Path(p.root).resolve() == base:
                 return tuple(p.panel)
     except Exception:  # noqa: BLE001 closed: no readable project means no panel
@@ -499,13 +524,16 @@ def _project_guides(root) -> tuple:
     return ()
 
 
-def grow_due(root, when=None, run=None, out=print, guides=None, panel=None) -> dict:
+def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, projects=None) -> dict:
     """Auto-6, step C: decide whether a grow pass runs now, and run it. Prints exactly one line.
 
     `root` holds the main goal file; the root is the current folder for the command. `when` is the day
     (UTC today when not given); `run(root, agent, prompt)` is the helper path, None meaning the same path the talk
-    uses. `guides` and `panel` name the project's guides and panel for a test; when not given they are read from the
-    project (the UMWAYI_GUIDES list or the goal records, and the projects file's panel at this root).
+    uses. `guides` and `panel` name the project's guides and panel for a test or for the `--guides` and `--panel`
+    flags (a string is split on commas); `projects` names a projects file as `--projects` does. When not given,
+    each setting is read from the root itself, first non empty answer wins: the flags, the environment
+    (UMWAYI_GUIDES and UMWAYI_PANEL), the projects file named by `--projects` or UMWAYI_PROJECTS, the default
+    projects file, then the root's own agents.yaml (see `_resolve_auto`).
 
     A pass runs only when (a) a tree exists, (b) it has no open leaf (every leaf done, or the tree has only its
     root), (c) the grow day bounds are not used (readable asks and helper calls), and (d) the guide and two judges
@@ -513,8 +541,10 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None) -> d
     (`shadow.judges_for`). The current module is read first: a refused module never starts. Otherwise one line says
     why and nothing runs. The helper call cap refuses with the fixed word `calls` and a line that states the numbers.
 
-    Returns {"ran": whether a pass ran, "word": the fixed reason when none ran ("" when one ran),
-    "line": the printed line, "found": the grow summary or None}."""
+    When a pass runs, the printed line names the source of its settings with one fixed word (`flags`, `env`,
+    `projects` or `agents`). Returns {"ran": whether a pass ran, "word": the fixed reason when none ran
+    ("" when one ran), "line": the printed line, "found": the grow summary or None, "source": the fixed source
+    word, "" when no triple was seated}. The two helper call cap lines keep no source word and no "source" key."""
     import datetime
     from umwayi import goalgrow, goaltree, treegrow
     from umwayi.errors import ConfigError, UsageError
@@ -524,14 +554,14 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None) -> d
     def _say(word, text):
         line = f"{text} Nothing was started."
         out(line)
-        return {"ran": False, "word": word, "line": line, "found": None}
+        return {"ran": False, "word": word, "line": line, "found": None, "source": ""}
 
     try:
         current_module(read(base))  # refused here, before anything runs, so a bad module spends nothing
     except MainGoalError as e:
         line = f"No: {e}. Nothing was started."
         out(line)
-        return {"ran": False, "word": "refused", "line": line, "found": None}
+        return {"ran": False, "word": "refused", "line": line, "found": None, "source": ""}
     try:
         tree = goaltree.read(base)
     except Exception:  # noqa: BLE001 closed: a tree out of shape is no tree to grow
@@ -556,8 +586,7 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None) -> d
         line = "Main goal: grow --auto asked %d of %d helper calls today." % (made, goalgrow.MAX_CALLS_PER_DAY)
         out(line)
         return {"ran": False, "word": "calls", "line": line, "found": None}
-    guide_list = list(guides) if guides is not None else list(_project_guides(base))
-    panel_names = list(panel) if panel is not None else list(_project_panel(base))
+    guide_list, panel_names, source = _resolve_auto(base, guides, panel, projects)
     guide = next((g for g in guide_list if isinstance(g, str) and g), None)
     judges = None
     if guide is not None and panel_names:
@@ -575,18 +604,18 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None) -> d
     except (UsageError, ConfigError) as e:
         line = f"umwayi: error: {e}"
         out(line)
-        return {"ran": True, "word": "error", "line": line, "found": None}
+        return {"ran": True, "word": "error", "line": line, "found": None, "source": source}
     except ValueError as e:
         line = f"{e}"
         out(line)
-        return {"ran": True, "word": "refused", "line": line, "found": None}
+        return {"ran": True, "word": "refused", "line": line, "found": None, "source": source}
     summary = " ".join(str(found.get("line") or "").split())
     stopped = found.get("stopped") or ""
     if stopped in ("", "same"):
-        line = (f"Main goal: a grow pass ran (guide {guide}, judges {judges[0]},{judges[1]}): "
+        line = (f"Main goal: a grow pass ran (guide {guide}, judges {judges[0]},{judges[1]}) from {source}: "
                 f"{summary or 'the tree grew.'}")
         out(line)
-        return {"ran": True, "word": "", "line": line, "found": found}
+        return {"ran": True, "word": "", "line": line, "found": found, "source": source}
     if stopped == "calls":
         try:
             after = goalgrow._load_state(base)
@@ -596,25 +625,348 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None) -> d
         line = "Main goal: grow --auto asked %d of %d helper calls today." % (made, goalgrow.MAX_CALLS_PER_DAY)
         out(line)
         return {"ran": True, "word": stopped, "line": line, "found": found}
-    line = f"Main goal: the grow pass stopped ({stopped})."
+    line = f"Main goal: the grow pass stopped ({stopped}) from {source}."
     out(line)
-    return {"ran": True, "word": stopped, "line": line, "found": found}
+    return {"ran": True, "word": stopped, "line": line, "found": found, "source": source}
 
 
-def _main_auto(out=print, today=None, run=None) -> int:
+def _main_auto(out=print, today=None, run=None, guides=None, panel=None, projects=None) -> int:
     """The `grow --auto` command: `grow_due` decides and prints one line; the exit mirrors a named pass (2 when the
     pass was refused or stopped, 64 on an unusable value, else 0, including when nothing was due). The root is the
-    current folder."""
+    current folder. `guides`, `panel` and `projects` carry the `--guides`, `--panel` and `--projects` flags."""
     import datetime
     root = Path.cwd()
     if today is None:
         today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
-    result = grow_due(root, when=today, run=run, out=out)
+    result = grow_due(root, when=today, run=run, out=out, guides=guides, panel=panel, projects=projects)
     if not result["ran"]:
         return 2 if result["word"] == "refused" else 0
     if result["found"] is None:
         return 2 if result["word"] in ("refused", "error") else 0
     return 0 if result["found"].get("stopped") in ("", "same") else 2
+
+
+def _split_names(value) -> list:
+    """Agent names from a comma string or a sequence: stripped, non empty, in order. Never raises."""
+    try:
+        parts = value.split(",") if isinstance(value, str) else list(value or ())
+    except Exception:  # noqa: BLE001 closed: an unreadable value names nobody
+        return []
+    return [n.strip() for n in parts if isinstance(n, str) and n.strip()]
+
+
+def _project_entry(root, path=None):
+    """The projects file's project whose root is this root, or None. `path` names the file; None reads the
+    default projects file. Never raises."""
+    try:
+        from deploy import projects
+        base = Path(root).resolve()
+        for p in projects.load(path or projects.FILE):
+            if Path(p.root).resolve() == base:
+                return p
+    except Exception:  # noqa: BLE001 closed: no readable project means no entry
+        pass
+    return None
+
+
+def _project_file_guides(root, path=None) -> tuple:
+    """The guide names of the projects file's project at this root, or (). Never raises."""
+    try:
+        entry = _project_entry(root, path)
+        if entry is not None:
+            return tuple(n for n in entry.guides if isinstance(n, str) and n)
+    except Exception:  # noqa: BLE001 closed: no readable project means no guide
+        pass
+    return ()
+
+
+def _agents_fallback(root) -> tuple:
+    """(guides, panel) from the root's own agents.yaml, read with the agents module, names only: the panel is
+    every agent name in file order, the guides hold the first agent whose platform is claude-code, else the
+    first agent. ((), ()) when the file cannot be read. Never raises."""
+    try:
+        from umwayi import agents
+        found = agents.load(Path(root))
+    except Exception:  # noqa: BLE001 closed: no readable agents file means no fallback
+        return (), ()
+    try:
+        names = [a.name for a in found if isinstance(getattr(a, "name", None), str) and a.name]
+        if not names:
+            return (), ()
+        for a in found:
+            if getattr(a, "platform", None) == "claude-code" and a.name in names:
+                return (a.name,), tuple(names)
+        return (names[0],), tuple(names)
+    except Exception:  # noqa: BLE001 closed: an odd record means no fallback
+        return (), ()
+
+
+def _goal_record_guide(root) -> tuple:
+    """The guide of the newest goal that names one, or (). The kept back-compat tail of `_project_guides`,
+    counted as the `projects` source. Never raises."""
+    try:
+        from umwayi import goalstate as gs
+        for name in reversed(gs.list_goals(root)):
+            guide = gs.read_goal(root, name).get("guide")
+            if isinstance(guide, str) and guide:
+                return (guide,)
+    except Exception:  # noqa: BLE001 closed: unreadable goal records name no guide
+        pass
+    return ()
+
+
+def _resolve_auto(root, guides, panel, projects) -> tuple:
+    """(guide_list, panel_list, source) for `grow_due`: each setting from the first source with a non empty
+    answer, in order: the flags (the `guides` and `panel` arguments), the environment (UMWAYI_GUIDES and
+    UMWAYI_PANEL), the projects file named by `--projects` or UMWAYI_PROJECTS, the default projects file,
+    then the root's own agents.yaml. A flags value that splits to nothing falls through like any empty
+    answer. The source is one fixed word (`flags`, `env`, `projects`, `agents`): the later of the two
+    settings' sources, that is how far down the list the triple had to go to be complete. "" when either
+    setting is empty. The guides of a projects file are its project's guides; the goal records' guide is
+    kept after them and counts as `projects`. Never raises."""
+    try:
+        base = Path(root)
+        flag_guides = _split_names(guides) if guides is not None else []
+        flag_panel = _split_names(panel) if panel is not None else []
+        named = None
+        if isinstance(projects, os.PathLike):
+            projects = os.fspath(projects)
+        if isinstance(projects, str) and projects.strip():
+            named = projects.strip()
+        if named is None:
+            env_file = os.environ.get("UMWAYI_PROJECTS") or ""
+            if isinstance(env_file, str) and env_file.strip():
+                named = env_file.strip()
+        env_guides = _split_names(os.environ.get("UMWAYI_GUIDES") or "")
+        env_panel = _split_names(os.environ.get("UMWAYI_PANEL") or "")
+        if flag_guides:
+            guide_list, guide_level = list(flag_guides), 0
+        elif env_guides:
+            guide_list, guide_level = list(env_guides), 1
+        else:
+            guide_list, guide_level = [], -1
+            if named:
+                file_guides = list(_project_file_guides(base, named))
+                if file_guides:
+                    guide_list, guide_level = file_guides, 2
+            if not guide_list:
+                file_guides = list(_project_file_guides(base))
+                if file_guides:
+                    guide_list, guide_level = file_guides, 2
+            if not guide_list:
+                record = list(_goal_record_guide(base))
+                if record:
+                    guide_list, guide_level = record, 2
+            if not guide_list:
+                fell_guides, _fell_panel = _agents_fallback(base)
+                if fell_guides:
+                    guide_list, guide_level = list(fell_guides), 3
+        if flag_panel:
+            panel_list, panel_level = list(flag_panel), 0
+        elif env_panel:
+            panel_list, panel_level = list(env_panel), 1
+        else:
+            panel_list, panel_level = [], -1
+            if named:
+                file_panel = list(_project_panel(base, named))
+                if file_panel:
+                    panel_list, panel_level = file_panel, 2
+            if not panel_list:
+                file_panel = list(_project_panel(base))
+                if file_panel:
+                    panel_list, panel_level = file_panel, 2
+            if not panel_list:
+                _fell_guides, fell_panel = _agents_fallback(base)
+                if fell_panel:
+                    panel_list, panel_level = list(fell_panel), 3
+        if not guide_list or not panel_list:
+            return guide_list, panel_list, ""
+        return guide_list, panel_list, ("flags", "env", "projects", "agents")[max(guide_level, panel_level)]
+    except Exception:  # noqa: BLE001 closed: resolution never breaks a due check
+        return [], [], ""
+
+
+GROW_EVERY_S = 900        # `keep`: seconds between two rounds
+MIN_GROW_EVERY_S, MAX_GROW_EVERY_S = 60, 86400
+GROW_STOP_NAME = "grow-stop"          # `.umwayi/grow-stop`: when set, the runner ends
+GROW_LOCK_NAME = "grow-runner.lock"   # `.umwayi/grow-runner.lock`: the runner's pid
+MAX_ROUND_FAILS = 20      # failed rounds in a row that end the runner
+GROW_BUSY_LINE = "Main goal: a grow runner is already going. Nothing was started."
+GROW_FAILS_LINE = "Main goal: the grow runner ends after 20 failed rounds in a row."
+
+
+def _pid_alive(pid) -> bool:
+    """True when a process with this pid exists. Never raises: what cannot be told counts as dead, except a
+    process that refuses the signal, which is alive."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except Exception:  # noqa: BLE001 closed: an unusable pid is no live process
+        return False
+    return True
+
+
+def _lock_pid(path) -> int | None:
+    """The pid the lock file holds, or None when it holds none. Never raises."""
+    try:
+        text = Path(path).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    try:
+        pid = int(text, 10)
+    except ValueError:
+        return None
+    return pid if pid > 0 else None
+
+
+def _take_grow_lock(path) -> str:
+    """Take the runner lock file: write this process's pid through an atomic write. One fixed word: `fresh`
+    (no lock was there), `stale` (a lock with no live pid was taken over, or this process's own leftover),
+    `busy` (a live pid holds it) or `denied` (the lock cannot be written, so no runner goes). Never raises."""
+    from umwayi.fsutil import atomic_write
+    try:
+        held = _lock_pid(path)
+    except Exception:  # noqa: BLE001 closed: an unreadable lock is taken over
+        held = None
+    if held is not None and held != os.getpid() and _pid_alive(held):
+        return "busy"
+    if held is None:
+        try:
+            word = "stale" if Path(path).exists() else "fresh"
+        except OSError:
+            word = "fresh"
+    else:
+        word = "stale"
+    try:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(Path(path), ("%d\n" % os.getpid()).encode("ascii"))
+    except OSError:
+        return "denied"
+    return word
+
+
+def _drop_grow_lock(path) -> None:
+    """Remove the runner lock file when it still holds this process's pid. Never raises."""
+    try:
+        if _lock_pid(path) == os.getpid():
+            Path(path).unlink()
+    except OSError:
+        pass
+
+
+def keep(root, every=GROW_EVERY_S, rounds=None, out=print, sleep=None, due=None) -> int:
+    """The grow runner: each round calls `grow_due` once and prints its one line, then sleeps `every` seconds,
+    until the stop file `.umwayi/grow-stop` is set or `rounds` rounds ran. No idle gate: grow reads files and
+    asks helpers; it never touches the loop's worktrees.
+
+    `root` is the project root; `every` is between 60 and 86400 (a ValueError names the bounds); `rounds`
+    bounds the run for a test. `sleep` and `due` are seams for a test: `due` is called with no arguments
+    each round and defaults to `grow_due` on the root. The stop file is checked before each round and every
+    second of the sleep. One runner at a time holds `.umwayi/grow-runner.lock`: a second runner refuses with
+    one fixed line and exit 0, a stale lock is taken over. A round that raises is printed and the loop goes
+    on; 20 failed rounds in a row end the runner with a fixed line. Returns the exit code."""
+    import time
+    base = Path(root)
+    nap = time.sleep if sleep is None else sleep
+    if not isinstance(every, int) or isinstance(every, bool) \
+            or not MIN_GROW_EVERY_S <= every <= MAX_GROW_EVERY_S:
+        raise ValueError(f"--every is a whole number from {MIN_GROW_EVERY_S} to {MAX_GROW_EVERY_S}")
+    if rounds is not None and (not isinstance(rounds, int) or isinstance(rounds, bool) or rounds < 1):
+        raise ValueError("--rounds is a whole number of at least 1")
+    stop_path = base / ".umwayi" / GROW_STOP_NAME
+    lock_path = base / ".umwayi" / GROW_LOCK_NAME
+    taken = _take_grow_lock(lock_path)
+    if taken == "busy":
+        out(GROW_BUSY_LINE)
+        return 0
+    if taken == "denied":
+        out("Main goal: the grow runner lock could not be written. Nothing was started.")
+        return 2
+    if taken == "stale":
+        out("Main goal: the grow runner takes over a stale lock.")
+    run_due = due if due is not None else (lambda: grow_due(base, out=out))
+    fails, made = 0, 0
+    try:
+        while True:
+            if stop_path.exists():
+                out("Main goal: the grow runner stops: the stop file is set.")
+                return 0
+            made += 1
+            try:
+                run_due()
+                fails = 0
+            except Exception as error:  # noqa: BLE001 a failing round never ends the runner
+                fails += 1
+                detail = " ".join(str(error).split())[:200] or type(error).__name__
+                out(f"Main goal: a grow round failed ({detail}). The runner goes on.")
+                if fails >= MAX_ROUND_FAILS:
+                    out(GROW_FAILS_LINE)
+                    return 0
+            if rounds is not None and made >= rounds:
+                out(f"Main goal: the grow runner ends after {made} round(s).")
+                return 0
+            slept = 0
+            while slept < every:
+                if stop_path.exists():
+                    out("Main goal: the grow runner stops: the stop file is set.")
+                    return 0
+                nap(1)
+                slept += 1
+    finally:
+        _drop_grow_lock(lock_path)
+
+
+def _main_keep(args, out=print) -> int:
+    """The `keep` command: the grow runner in the root (the current folder). A bad number is the usage error
+    in the style of deploy.driver (64)."""
+    every, rounds = GROW_EVERY_S, None
+    seen = set()
+    i = 0
+    while i < len(args):
+        flag = args[i]
+        if flag in ("--every", "--rounds") and flag not in seen and i + 1 < len(args):
+            seen.add(flag)
+            try:
+                value = int(args[i + 1], 10)
+            except ValueError:
+                value = None
+            if flag == "--every":
+                if value is None or not MIN_GROW_EVERY_S <= value <= MAX_GROW_EVERY_S:
+                    out(f"usage: --every is a whole number from {MIN_GROW_EVERY_S} to {MAX_GROW_EVERY_S}")
+                    return 64
+                every = value
+            else:
+                if value is None or value < 1:
+                    out("usage: --rounds is a whole number of at least 1")
+                    return 64
+                rounds = value
+            i += 2
+        else:
+            out("usage: python3 -m deploy.maingoal keep [--every SECONDS] [--rounds N]")
+            return 64
+    return keep(Path.cwd(), every=every, rounds=rounds, out=out)
+
+
+def _main_stop(word, out=print) -> int:
+    """The `stop` and `go` commands: set or remove `.umwayi/grow-stop` in the root (the current folder),
+    like deploy.driver stop and go."""
+    flag = Path.cwd() / ".umwayi" / GROW_STOP_NAME
+    try:
+        if word == "stop":
+            flag.parent.mkdir(parents=True, exist_ok=True)
+            flag.touch()
+            out("Main goal: the grow stop flag is set. A running grow runner ends after the work in hand; "
+                "none starts.")
+        else:
+            flag.unlink(missing_ok=True)
+            out("Main goal: the grow stop flag is gone. The next grow runner runs.")
+    except OSError:
+        out("No: the grow stop flag could not be changed.")
+        return 2
+    return 0
 
 
 @dataclass(frozen=True)
@@ -868,9 +1220,19 @@ def main(argv=None, out=print, today=None, **kw) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     usage = ("usage: python3 -m deploy.maingoal ROOT [--ask GUIDE | --talk DRAFT --panel A,B,C [--tree]]\n"
              "       python3 -m deploy.maingoal grow --guide NAME --judges A,B [--max-asks N] [--proven-all] "
-             "[--dry-run]")
+             "[--dry-run]\n"
+             "       python3 -m deploy.maingoal grow --auto [--guides A,B] [--panel A,B,C] [--projects FILE]\n"
+             "       python3 -m deploy.maingoal keep [--every SECONDS] [--rounds N]\n"
+             "       python3 -m deploy.maingoal stop|go")
     if argv[:1] == ["grow"]:
         return _main_grow(argv[1:], out=out, today=today, run=kw.get("run"))
+    if argv[:1] == ["keep"]:
+        return _main_keep(argv[1:], out=out)
+    if argv[:1] in (["stop"], ["go"]):
+        if len(argv) != 1:
+            out(usage)
+            return 64
+        return _main_stop(argv[0], out=out)
     if len(argv) in (5, 6) and argv[1] == "--talk" and argv[3] == "--panel":
         names = argv[4].split(",")
         if len(names) != 3 or len(set(names)) != 3 or not all(_NAME.fullmatch(n) for n in names):

@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
 import shutil
 import stat
 import tempfile
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # a platform without fcntl: file_lock yields at once and locks nothing
+    fcntl = None
 
 
 def _umask() -> int:
@@ -92,5 +98,30 @@ def fsync_dir(path: Path) -> None:
         except OSError as e:
             if e.errno not in (errno.EINVAL, getattr(errno, "ENOTSUP", errno.EINVAL)):
                 raise
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def file_lock(path):
+    """An advisory exclusive lock on `path`, as a context manager (muse try 7, growrunner).
+
+    The lock is held on an open descriptor of `path`, which is created when missing, so two
+    processes or two threads cannot hold it at once; the second waits until the first leaves the
+    block. It is advisory: only holders of this same lock wait for each other, and a reader that
+    takes no lock reads straight through. On a platform without fcntl it yields at once and locks
+    nothing. The lock file is left behind for the next holder."""
+    if fcntl is None:
+        yield
+        return
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(target), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
     finally:
         os.close(fd)

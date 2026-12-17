@@ -360,6 +360,7 @@
   "tests/test_muse_try_07_gaps.py": [],
   "tests/test_muse_try_07_grow.py": [],
   "tests/test_muse_try_07_growfix.py": [],
+  "tests/test_muse_try_07_growrunner.py": [],
   "tests/test_muse_try_07_integrity.py": [],
   "tests/test_muse_try_07_lessons.py": [],
   "tests/test_muse_try_07_module.py": [],

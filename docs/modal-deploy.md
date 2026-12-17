@@ -178,6 +178,7 @@ Anything that helps: the rules of a hackathon, its dates, what a judge looks at.
 - **It grows with the file.** The same question (the same file and the same rows) is never asked twice. When the owner adds to the file, or the rows are built and closed, it is asked again. At most 6 questions a day.
 - **When we are there.** One line says so and nothing is added. The work ends there until the owner adds what comes next.
 - **By hand.** `python3 -m deploy.maingoal ROOT` prints the file and says whether its shape is right. `python3 -m deploy.maingoal ROOT --ask GUIDE` asks once.
+- **The tree grows on its own.** `python3 -m deploy.maingoal grow --auto` runs one grow pass when one is due, with the settings of the root itself (flags, environment, the projects file, agents.yaml). The driver no longer runs it: start the grow runner with `python3 -m deploy.maingoal keep` in the root. It runs a due pass every 15 minutes until `python3 -m deploy.maingoal stop` sets the stop file; `go` removes it.
 - **The same for every kind.** A hackathon project and the self build read the file the same way.
 - **What it cannot do.** The answer is a helper's text. It only adds task rows through the queue's writer. It closes, approves and builds nothing. A plan or pull request that changes `main-goal.md` goes to the owner (the never list, word `main_goal`). The file may wait uncommitted in the root, like a credit reading. Cooperative: the question itself stops nothing.
 - **Not shown yet.** Tests use a made up guide. No real guide has answered the question.
