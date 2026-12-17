@@ -128,17 +128,21 @@ def model_gone_line(name: str) -> str:
 
 
 def exec_argv(max_steps, prompt: str, command_path: str = "muse", write: bool = False,
-              model: str | None = None) -> list:
+              model: str | None = None, extra=()) -> list:
     """The `muse exec` argument list of a run, with the prompt as the LAST argument (design note, Q-m1: as for Claude Code; a file would need a temporary
     folder). The same flags as `command`: always `--max-model-steps N` and `--contributor-mode off`, `--json`, never `--yolo` or `--disable-sandbox` or
     `--disable-approval`. `command_path` replaces the word `muse` (the caller gives the absolute path it found). A prompt that is empty, holds a NUL or
     starts with `-` is a ValueError: it could be read as a flag. `model` None (the default) builds byte for byte the list of before; a model word is
-    checked with `check_model` and passed as `--model MODEL` before the prompt, which stays last."""
+    checked with `check_model` and passed as `--model MODEL` before the prompt, which stays last. `extra`
+    holds further flags (Opt-1 `--output-schema`, Opt-7 `--image`, Opt-8 `--permission-profile`)
+    before the prompt; empty by default, validated the way `command` validates extras."""
     if not isinstance(prompt, str) or not prompt.strip() or "\x00" in prompt or prompt.lstrip().startswith("-") or len(prompt) > 100_000:
         raise ValueError("the prompt must be text that does not start with '-', has no NUL and is at most 100000 characters")
     if model is not None:
         check_model(model)
-    argv = command(max_steps, "prompt.txt", write=write)[:-2]  # drop `--prompt-file prompt.txt`: the flags, validated once, in one place
+    given = list(extra)  # command() reads its extras twice, so a list, never an iterator
+    full = command(max_steps, "prompt.txt", extra=given, write=write)
+    argv = full[:len(full) - 2 - len(given)] + given  # drop `--prompt-file prompt.txt`: the flags, validated once, in one place
     if model is None:
         return [command_path, *argv[1:], prompt]
     return [command_path, *argv[1:], "--model", model, prompt]

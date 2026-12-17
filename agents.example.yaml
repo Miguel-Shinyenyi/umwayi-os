@@ -31,6 +31,29 @@
 #                    . _ : / -, never starting with a dash (the `agent run --model` shape);
 #                    an explicit --model wins over the file
 #   timeout_minutes  1 to 720, default 30
+#   schema           muse or claude-code, optional: true to let one ask carry a JSON
+#                    schema (Muse `--output-schema`, Claude Code `--json-schema` with
+#                    `--output-format json`), default false; the schema itself comes
+#                    from the caller of the ask, never from this file
+#   max_budget_usd   claude-code only, optional: 0.01 to 100, one run's dollars
+#                    (`--max-budget-usd`); Muse has no such flag, so the UU count
+#                    after the run stays the cap there
+#   system_text      claude-code only, optional: a project file, at most 8 KiB,
+#                    read at launch and appended (`--append-system-prompt`)
+#   exclude_dynamic  claude-code only, optional: true moves the per-machine system
+#                    sections into the first user message
+#                    (`--exclude-dynamic-system-prompt-sections`), default false
+#   images           muse only, optional: 1 to 4 .png or .jpg paths inside the
+#                    project or the temp dir, each at most 5 MiB (`--image`)
+#   add_dirs         claude-code only, optional: 1 to 4 existing folders, never
+#                    the home folder or / (`--add-dir`)
+#   allowed_tools    claude-code only, optional: 1 to 30 tool names from letters,
+#   disallowed_tools digits and _():* .- (up to 60); allowed never holds bare `*`
+#                    or bare `Bash`, and never a tool that is also disallowed
+#                    (`--allowedTools`, `--disallowedTools`)
+#   permission_profile
+#                    muse only, optional: a named Muse permission profile id
+#                    (`--permission-profile`)
 #
 # Before a start, umwayi refuses an agent it cannot gate. For Claude Code it adds the
 # layer 9 hook itself with --settings. For Kiro you add the hook file from
@@ -49,6 +72,13 @@ agents:
     workdir: /home/me/projects/site
     max_turns: 20
     # model: claude-sonnet-4-5
+    # schema: true
+    # max_budget_usd: 5
+    # system_text: rules/claude-extra.txt
+    # exclude_dynamic: true
+    # add_dirs: [/home/me/projects/other]
+    # allowed_tools: ['Bash(git *)', Edit]
+    # disallowed_tools: ['Bash(rm *)']
     timeout_minutes: 30
 
   - name: kiro-helper
@@ -71,6 +101,9 @@ agents:
     workdir: /home/me/projects/site
     max_turns: 7
     # model: muse-spark-1.3
+    # schema: true
+    # images: [docs/shots/panel.png]
+    # permission_profile: reviewer
 
   # OpenCode examples. Each one is a chat (transport acp is the default and the only one).
   # You choose provider and model: use a model your own `opencode models` lists. The model

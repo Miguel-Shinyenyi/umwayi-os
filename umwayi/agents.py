@@ -61,7 +61,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from umwayi import __version__, acp, budget, confine, credits, kill, logbook, miniyaml, modelturn, muse, rules, runlock, seatbelt, taskqueue, telemetry, toolcheck, trouble, units, watched
+from umwayi import __version__, acp, agentflags, budget, confine, credits, kill, logbook, miniyaml, modelturn, muse, rules, runlock, seatbelt, taskqueue, telemetry, toolcheck, trouble, units, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 AGENTS_FILE = "agents.yaml"
@@ -329,7 +329,9 @@ def token_pass(environ, agent, seat: bool) -> dict:
 
 
 KEYS = ("name", "platform", "command", "transport", "workdir", "kiro_agent", "trust_tools",
-        "max_turns", "timeout_minutes", "provider", "model", "env_keep", "confine", "token_env", "writes", "models")
+        "max_turns", "timeout_minutes", "provider", "model", "env_keep", "confine", "token_env", "writes", "models",
+        "schema", "max_budget_usd", "system_text", "exclude_dynamic", "images", "add_dirs",
+        "allowed_tools", "disallowed_tools", "permission_profile")
 MAX_MODELS = 8  # further models of an OpenCode agent
 REQUIRED = ("name", "platform", "command", "workdir")
 RUN, CHAT, LOGIN = "run", "chat", "login"  # LOGIN: `umwayi agent login NAME` (10.R12.9, part 7c-2)
@@ -361,6 +363,15 @@ class Agent:
     token_env: str | None = None  # G-0059 build 2: the NAME of the owner's token variable (docs/seatbelt-signin-design.md); build 4: token_pass
     writes: bool = False  # platform muse only (the owner, 2026-12-12): the run may write and run commands, behind the gate (a builder)
     models: tuple = ()  # platform opencode only (the owner, 2026-12-12): further models of the same provider, used in turn when one is used up
+    schema: bool = False  # muse or claude-code: the ask may carry a JSON schema (Opt-1)
+    max_budget_usd: float | None = None  # claude-code only: --max-budget-usd (Opt-5)
+    system_text: str | None = None  # claude-code only: file read as --append-system-prompt (Opt-6)
+    exclude_dynamic: bool = False  # claude-code only: --exclude-dynamic-system-prompt-sections (Opt-6)
+    images: tuple = ()  # muse only: --image paths (Opt-7)
+    add_dirs: tuple = ()  # claude-code only: --add-dir folders (Opt-7)
+    allowed_tools: tuple = ()  # claude-code only: --allowedTools (Opt-8)
+    disallowed_tools: tuple = ()  # claude-code only: --disallowedTools (Opt-8)
+    permission_profile: str | None = None  # muse only: --permission-profile (Opt-8)
 
 
 @dataclass(frozen=True)
@@ -679,6 +690,82 @@ def check_text(text: str, root: Path) -> tuple:
             elif any(m.split("/", 1)[0] != provider for m in models):
                 problem(f"{label}: every one of models must start with the same provider as provider, followed by '/'",
                         "agents", i, "models")
+        if "schema" in item:
+            if pname not in ("muse", "claude-code"):
+                problem(f"{label}: schema is only for platform muse or claude-code", "agents", i, "schema")
+            else:
+                try:
+                    agentflags.check_schema(item["schema"])
+                except ValueError as e:
+                    problem(f"{label}: {e}", "agents", i, "schema")
+        if "max_budget_usd" in item:
+            if pname == "muse":
+                problem(f"{label}: Muse has no --max-budget-usd flag; the UU count after the run stays the cap",
+                        "agents", i, "max_budget_usd")
+            elif pname != "claude-code":
+                problem(f"{label}: max_budget_usd is only for platform claude-code", "agents", i, "max_budget_usd")
+            else:
+                try:
+                    agentflags.check_max_budget_usd(item["max_budget_usd"])
+                except ValueError as e:
+                    problem(f"{label}: {e}", "agents", i, "max_budget_usd")
+        if "system_text" in item:
+            if pname == "muse":
+                problem(f"{label}: Muse lists no system prompt flag, so system_text is refused", "agents", i, "system_text")
+            elif pname != "claude-code":
+                problem(f"{label}: system_text is only for platform claude-code", "agents", i, "system_text")
+            else:
+                try:
+                    agentflags.check_system_text(item["system_text"], root)
+                except ValueError as e:
+                    problem(f"{label}: {e}", "agents", i, "system_text")
+        if "exclude_dynamic" in item:
+            if pname != "claude-code":
+                problem(f"{label}: exclude_dynamic is only for platform claude-code", "agents", i, "exclude_dynamic")
+            else:
+                try:
+                    agentflags.check_exclude_dynamic(item["exclude_dynamic"])
+                except ValueError as e:
+                    problem(f"{label}: {e}", "agents", i, "exclude_dynamic")
+        if "images" in item:
+            if pname != "muse":
+                problem(f"{label}: images is only for platform muse", "agents", i, "images")
+            else:
+                try:
+                    agentflags.check_images(item["images"], root)
+                except ValueError as e:
+                    problem(f"{label}: {e}", "agents", i, "images")
+        if "add_dirs" in item:
+            if pname != "claude-code":
+                problem(f"{label}: add_dirs is only for platform claude-code", "agents", i, "add_dirs")
+            else:
+                try:
+                    agentflags.check_add_dirs(item["add_dirs"])
+                except ValueError as e:
+                    problem(f"{label}: {e}", "agents", i, "add_dirs")
+        if "allowed_tools" in item or "disallowed_tools" in item:
+            if pname != "claude-code":
+                problem(f"{label}: allowed_tools and disallowed_tools are only for platform claude-code",
+                        "agents", i, "allowed_tools" if "allowed_tools" in item else "disallowed_tools")
+            else:
+                try:
+                    if "allowed_tools" in item:
+                        other = item.get("disallowed_tools", [])
+                        agentflags.check_allowed_tools(
+                            item["allowed_tools"],
+                            other if isinstance(other, list) else [])
+                    if "disallowed_tools" in item:
+                        agentflags.check_tool_names(item["disallowed_tools"])
+                except ValueError as e:
+                    problem(f"{label}: {e}", "agents", i, "allowed_tools" if "allowed_tools" in item else "disallowed_tools")
+        if "permission_profile" in item:
+            if pname != "muse":
+                problem(f"{label}: permission_profile is only for platform muse", "agents", i, "permission_profile")
+            else:
+                try:
+                    agentflags.check_permission_profile(item["permission_profile"])
+                except ValueError as e:
+                    problem(f"{label}: {e}", "agents", i, "permission_profile")
         if len(problems) == before:
             parsed.append(Agent(name, pname, cmd, transport, item["workdir"], kiro_agent,
                                 tuple(tools) if isinstance(tools, list) else (), max_turns, timeout, line("agents", i),
@@ -687,7 +774,17 @@ def check_text(text: str, root: Path) -> tuple:
                                 tuple(env_keep) if isinstance(env_keep, list) else (), confine is True,
                                 token_env if isinstance(token_env, str) and pname == "claude-code" else None,
                                 writes is True and pname == "muse",
-                                tuple(models) if isinstance(models, list) and pname == "opencode" else ()))
+                                tuple(models) if isinstance(models, list) and pname == "opencode" else (),
+                                item.get("schema", False) is True,
+                                float(item["max_budget_usd"]) if "max_budget_usd" in item else None,
+                                item.get("system_text") if isinstance(item.get("system_text"), str) else None,
+                                item.get("exclude_dynamic", False) is True,
+                                tuple(item["images"]) if isinstance(item.get("images"), list) else (),
+                                tuple(item["add_dirs"]) if isinstance(item.get("add_dirs"), list) else (),
+                                tuple(item["allowed_tools"]) if isinstance(item.get("allowed_tools"), list) else (),
+                                tuple(item["disallowed_tools"]) if isinstance(item.get("disallowed_tools"), list) else (),
+                                item.get("permission_profile")
+                                if isinstance(item.get("permission_profile"), str) else None))
     if problems:
         return None, sorted(problems, key=lambda p: p.line)
     return parsed, []
@@ -1188,18 +1285,24 @@ def _assert_allowed(argv: list, skip: int | None = None, platform: str | None = 
 
 def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: str,
                prompt: str | None = None, src: Path | None = None, model: str | None = None,
-               effort: str | None = None, sandbox: bool = False, broker: tuple | None = None, scope: str | None = None) -> tuple:
+               effort: str | None = None, sandbox: bool = False, broker: tuple | None = None, scope: str | None = None,
+               schema: dict | None = None) -> tuple:
     """(argument list, stdin text or None). The only place an agent's command line is made.
 
-    model and effort (W9.6) are for `agent run` of Claude Code and Kiro only; None adds nothing."""
+    model and effort (W9.6) are for `agent run` of Claude Code and Kiro only; None adds nothing.
+    schema (Opt-1) is the JSON schema dict of the ask; with `schema: true` on the agent it adds
+    `--output-schema` (Muse) or `--json-schema`/`--output-format` (Claude Code), else nothing."""
     if mode not in (RUN, CHAT, LOGIN):
         raise UsageError("agent: the mode must be run, chat or login")
     if agent.platform == "muse":  # M2 part 2, step 2: a run is `muse exec`, the prompt last; never a chat, a login or a flag of the owner's
         if mode != RUN or model is not None or effort is not None:
             raise UsageError(MUSE_NO_CHAT if mode == CHAT else "agent: Muse takes no login, model or effort option here. Nothing was started.")
+        if getattr(agent, "max_budget_usd", None) is not None:
+            raise UsageError(agentflags.MUSE_NO_BUDGET)
         try:
             argv = muse.exec_argv(agent.max_turns, prompt if prompt is not None else "", command_path,
-                                  write=getattr(agent, "writes", False) is True, model=getattr(agent, "model", None))
+                                  write=getattr(agent, "writes", False) is True, model=getattr(agent, "model", None),
+                                  extra=tuple(agentflags.muse_extra(agent, root, schema)))
         except muse.MuseRefused as e:
             raise UsageError(f"agent: {e}. Nothing was started.") from None
         except ValueError as e:
@@ -1235,6 +1338,10 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
             if agent.max_turns is not None:
                 argv += ["--max-turns", str(agent.max_turns)]
             argv += extra
+            try:
+                argv += agentflags.claude_extra(agent, root, schema)
+            except ValueError as e:
+                raise UsageError(f"agent: {e}. Nothing was started.") from None
             argv.append(check_prompt(prompt, agent.platform))
             return _assert_allowed(argv, skip=len(argv) - 1, platform=agent.platform), None
         return _assert_allowed([command_path, "--permission-mode", "default", "--settings", settings],
