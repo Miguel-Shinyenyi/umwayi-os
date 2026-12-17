@@ -2249,7 +2249,8 @@ def _tree_steps(ctx, st):
 def _requeue_stale_task(ctx, goal, task, t):
     """The owner's yes without the answer: the same state change `answer_approval` makes for yes, with reason
     `answered` replaced by `root_current`. No `Approval answered` entry is written, because the owner did not answer;
-    the queue row is answered and closed as the root being current again."""
+    the queue row is answered and closed as the root being current again. One logbook entry names the goal, the task
+    and the fixed reason word `root_current`, with no helper text."""
     next_state, reason = gp.reason_for("root_now_current")
     a = t.get("approval") or {}
     row = a.get("row")
@@ -2258,6 +2259,12 @@ def _requeue_stale_task(ctx, goal, task, t):
                         close_row=(row, "Root current") if row else None)
     except (UmwayiError, OSError):
         return False
+    try:
+        logbook.append(ctx.root, logbook.Entry(ctx.when, "umwayi goal loop",
+                                               "requeued %s %s root_current" % (goal, task),
+                                               "none", "nothing"))
+    except Exception:  # noqa: BLE001 the entry is visibility only
+        pass
     return True
 
 

@@ -67,6 +67,7 @@ STATE_NAME = "goal-grow.json"
 EVIDENCE_LIMIT = 20
 DEFAULT_MAX_ASKS = 32
 DEFAULT_MAX_PER_DAY = 6
+MAX_CALLS_PER_DAY = 60
 DEFAULT_MAX_PROVEN = 12
 BACKLOG_MAX = 300
 DEFAULT_JUDGES = ("first", "second")
@@ -398,8 +399,8 @@ def _state_path(base) -> Path:
 
 
 def _fresh_state() -> dict:
-    return {"asked_keys": [], "day": "", "asked_today": 0, "proven": {},
-            "backlog": []}
+    return {"asked_keys": [], "day": "", "asked_today": 0, "calls_today": 0,
+            "proven": {}, "backlog": []}
 
 
 def _load_state(base) -> dict:
@@ -423,6 +424,9 @@ def _load_state(base) -> dict:
     count = data.get("asked_today")
     if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
         state["asked_today"] = count
+    calls = data.get("calls_today")
+    if isinstance(calls, int) and not isinstance(calls, bool) and calls >= 0:
+        state["calls_today"] = calls
     if isinstance(data.get("proven"), dict):
         state["proven"] = data["proven"]
     titles = data.get("backlog")
@@ -561,19 +565,20 @@ def _excerpts_on(base) -> bool:
         return True
 
 
-def _muse_agent(base, name) -> bool:
-    """True when the named agent of the root runs on the Muse platform.
+def _muse_agent(base, name):
+    """True when the named agent is a known Muse agent, False when it is
+    known and not Muse, None on any doubt.
 
-    Read through the agents reader; a missing file or name reads as
-    False, so only a root that really names a Muse agent is treated
-    as one.
+    Read through the agents reader. An unreadable agents file or a name
+    that is not in the file reads as None, so doubt never reads as not
+    Muse: the excerpt step gives no excerpts on None.
     """
     try:
         from umwayi import agents as _agents
         found = _agents.load(Path(base))
         return _agents.find(found, name).platform == "muse"
-    except Exception:  # noqa: BLE001  an unreadable file names no Muse agent
-        return False
+    except Exception:  # noqa: BLE001  any doubt reads as unknown
+        return None
 
 
 def _root_public(base, today) -> bool:
@@ -595,23 +600,43 @@ def _root_public(base, today) -> bool:
 def _excerpt_state(base, today, guide, judges):
     """(allowed, notes) for the excerpt step of one pass.
 
-    allowed maps every named helper to True except a Muse agent asked
-    on a root the owner did not mark public, which reads False with
-    one line in notes: `excerpts off for <agent>: the root is not
-    public`. With the project key off every helper reads False and
-    notes stays empty, so the pass line says nothing and the prompts
-    read byte for byte what they read today.
+    Fail closed: only a public root plus a known non-Muse agent gets
+    excerpts. Every doubt means no excerpts for that agent, with one
+    fixed line in notes: an unreadable agents file, a name that is not
+    in the file, a root that is not public (a missing, unreadable or
+    invalid units file, or a public mark that is not exactly true),
+    or a known Muse agent even on a public root. With the project key
+    off every helper reads False and notes stays empty, so the pass
+    line says nothing and the prompts read byte for byte what they
+    read today.
     """
     names = sorted({n for n in (([guide] if isinstance(guide, str) else []) + list(judges or ()))
                     if isinstance(n, str) and n})
     if not _excerpts_on(base):
         return {n: False for n in names}, []
+    try:
+        from umwayi import agents as _agents
+        found_agents = _agents.load(Path(base))
+        by_name = {a.name: a.platform for a in found_agents}
+        agents_ok = True
+    except Exception:  # noqa: BLE001  any doubt is handled per name below
+        by_name = {}
+        agents_ok = False
     public = _root_public(base, today)
     allowed, notes = {}, []
     for name in names:
-        if not public and _muse_agent(base, name):
+        if not agents_ok:
+            allowed[name] = False
+            notes.append("excerpts off for %s: the agents file could not be read" % name)
+        elif name not in by_name:
+            allowed[name] = False
+            notes.append("excerpts off for %s: the agent is not known" % name)
+        elif not public:
             allowed[name] = False
             notes.append("excerpts off for %s: the root is not public" % name)
+        elif by_name[name] == "muse":
+            allowed[name] = False
+            notes.append("excerpts off for %s: the agent runs on Muse" % name)
         else:
             allowed[name] = True
     return allowed, notes
@@ -633,13 +658,16 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
     max_proven caps the proven areas past the gaps claims, and
     proven_all asks every area with files instead. guide names the
     guide agent so the excerpt step knows whose prompt each ask builds:
-    a Muse agent on a root the owner did not mark public gets the map
-    only, and the pass line says so.
+    only a public root plus a known non-Muse agent gets excerpts, every
+    doubt means the map only, and the pass line says so.
 
     An ask that returns nothing readable counts toward max_asks but
-    never toward the day, so a pass of failed asks leaves the day
-    open. No proposal vanishes silently: what the tree cannot hold
-    is reported as over capacity and kept in the grow state file.
+    never toward the day bound on readable asks, so a pass of failed
+    asks leaves that bound open. Every helper call counts toward the
+    hard daily cap on calls, readable or not, and the pass stops with
+    `calls` when the day reaches it. No proposal vanishes silently:
+    what the tree cannot hold is reported as over capacity and kept
+    in the grow state file.
 
     Returns the summary record: counts per stage, open questions,
     fixed reason words, the vetted leaf ids in forecast order, and
@@ -665,7 +693,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
     def _guide_excerpts(folders):
         """The excerpt text for a guide ask, or "" when it is off."""
         agent = guide if isinstance(guide, str) else ""
-        if not excerpt_ok.get(agent, True):
+        if not excerpt_ok.get(agent, False):
             return ""
         try:
             return codeslice.excerpt_text(base, code_map, folders)
@@ -674,7 +702,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
 
     def _judge_excerpts(name, wants):
         """The excerpt text for one judge ask, or "" when it is off."""
-        if not excerpt_ok.get(name, True):
+        if not excerpt_ok.get(name, False):
             return ""
         try:
             return codeslice.excerpt_text(base, code_map, wants)
@@ -695,6 +723,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
 
     state = _load_state(base)
     asked_today = state["asked_today"] if state["day"] == today else 0
+    calls_today = state["calls_today"] if state["day"] == today else 0
     found: dict = {"asks": 0, "stopped": "", "there": {}, "gaps": {},
                    "proven": {}, "split": {}, "vet": {}, "vote": {},
                    "integrity": {}, "vetted": [], "order": [],
@@ -752,7 +781,8 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                                      "The day is at its bound on asks.")
         return found
 
-    calls = {"n": 0, "day": 0, "empty_role": "", "empty_run": 0}
+    calls = {"n": 0, "day": 0, "empty_role": "", "empty_run": 0,
+             "last_judge": ""}
 
     def _day_ask():
         """One ask toward the day: only a readable reply counts."""
@@ -761,6 +791,8 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
     def _panel(role, prompt):
         if calls["n"] >= max_asks:
             raise _Stop("bound")
+        if calls_today + calls["n"] >= MAX_CALLS_PER_DAY:
+            raise _Stop("calls")
         calls["n"] += 1
         try:
             reply = ask(role, prompt)
@@ -786,6 +818,8 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
         return reply if isinstance(reply, str) else ""
 
     def _judge(name, prompt):
+        if isinstance(name, str) and name:
+            calls["last_judge"] = name
         return _panel("judge", prompt)
 
     try:
@@ -816,7 +850,8 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             found["line"] = _finish_line("All %d row(s) under 'Where this ends' are "
                                          "met with proof: no node is added."
                                          % len(rows))
-            _remember(state, key, today, asked_today + calls["day"], None)
+            _remember(state, key, today, asked_today + calls["day"], None,
+                      calls_today + calls["n"])
             _save_state(base, state)
             return found
 
@@ -1018,10 +1053,12 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                       today, asked_today + calls["day"],
                       {prow["area"]: prow for prow in prows
                        if isinstance(prow, dict) and "area" in prow
-                       and prow.get("reason") != "skipped"})
+                       and prow.get("reason") != "skipped"},
+                      calls_today + calls["n"])
         else:
             state["day"] = today
             state["asked_today"] = asked_today + calls["day"]
+            state["calls_today"] = calls_today + calls["n"]
             state["proven"] = {prow["area"]: prow for prow in prows
                                if isinstance(prow, dict) and "area" in prow
                                and prow.get("reason") != "skipped"}
@@ -1038,27 +1075,46 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                 pass
         state["day"] = today
         state["asked_today"] = asked_today + calls["day"]
+        state["calls_today"] = calls_today + calls["n"]
         try:
             _save_state(base, state)
         except Exception:
             pass
         if stopped.word.startswith("empty:"):
-            agent = stopped.word.split(":", 1)[1] or "judge"
+            role = stopped.word.split(":", 1)[1] or "judge"
+            count = calls.get("empty_run", 0) or 3
+            if role == "judge":
+                kind_word = "judge"
+                agent = calls.get("last_judge") or "judge"
+            else:
+                kind_word = "guide"
+                agent = guide if isinstance(guide, str) and guide else role
             agent = " ".join(str(agent).split())[:60] or "judge"
+            stopped_line = ("stopped: %s (%s) answered nothing %d times "
+                            "in a row" % (agent, kind_word, count))
             found["stopped"] = "empty"
-            found["line"] = _finish_line("stopped: %s answered nothing 3 times "
-                                         "in a row" % agent)
+            found["line"] = _finish_line(stopped_line)
+            try:
+                from umwayi import logbook as _logbook
+                _logbook.append(base, _logbook.Entry(today, "umwayi goal grow",
+                                                     stopped_line,
+                                                     "the panel replies",
+                                                     "nothing was vetted"))
+            except Exception:  # noqa: BLE001 the entry is visibility only
+                pass
             return found
         found["stopped"] = stopped.word
         found["line"] = _finish_line(_summary_line(found))
         return found
 
 
-def _remember(state, key, today, count, prows) -> None:
+def _remember(state, key, today, count, prows, calls_count=None) -> None:
     keys = [key] + [k for k in state.get("asked_keys", []) if k != key]
     state["asked_keys"] = keys[:200]
     state["day"] = today
     state["asked_today"] = count
+    if calls_count is not None:
+        state["calls_today"] = calls_count
     if prows is not None:
         state["proven"] = prows
 

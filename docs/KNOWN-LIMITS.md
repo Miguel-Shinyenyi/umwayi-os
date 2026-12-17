@@ -3844,6 +3844,10 @@ Also, `umwayi/muse.py` still holds the reason word `hook_file_missing` and the f
 
 Only the first capture is kept. If the first match is a false one (a failure that uses a phrase such as "usage limit" for another reason), it holds the file until a person removes it.
 
+### 494. A Muse model from agents.yaml and the model gone line
+
+A Muse or Claude Code agent may name its model in agents.yaml (2026-12-16): a Muse model is one token of 1 to 80 letters, digits, dot, dash or underscore, never starting with a dash and with no slash, and a Claude Code model is the same shape `agent run --model` already accepts. A Muse run passes it as `--model` before the prompt; an explicit `--model` of `agent run` stays refused for Muse, while for Claude Code the explicit option wins over the file. A Muse run that fails with the words `does not exist or you lack access` is reported with one fixed line starting `refused: model_gone`, naming the file model, else the name Muse gave, else its default. What stays open: the read scans the run standard output only, keeps the first 1 MiB and only fires on a nonzero exit; the exit stays 2 with the word `model_gone`, and the lane stop on that word waits for the owner control files; `goal approve` still records the fixed word `muse` for a Muse builder. Kiro, OpenCode and the goal supervisor need no change: the supervisor already gives a Muse run no `--model`.
+
 ## Projects that run by themselves
 
 ### 428. Stale goals are ordered by their id as text
@@ -3991,6 +3995,15 @@ Step 2 (2026-12-15): slice_text keeps only the areas at or under the asked folde
 - The slice never passes its share, not even through the left out lines. When the cuts cannot all be named in the room left, the printed list ends with a count of the trims not shown; the full list still comes back to the caller.
 - No real judge ran. Every new check uses a planted non Python record and a made up record of 400 areas and 20000 files; the live check builds the map of this repository only when step 1 is present, and it is skipped otherwise.
 
+### 492. What the asks first gate of the slice does not cover
+
+The asks first gate (2026-12-16) prints the ask mark only when the map record has a rules file and names a builder; otherwise a file marked ask prints with no mark, the folded and head lines drop the asks first count, and the owner only count stays only when above zero. With both flags set every byte stays as before. No extra sentence was added to the header: a header with no counts still reads as one line. The excerpts step is untouched.
+
+- The gate reads the record flags only. A stale or wrong map still gives a wrong slice with no warning from this step, as the slice step already records.
+- The drop order still prefers owner only files last. A hidden ask file is still dropped before an owner only file when the slice is cut.
+- The live tree of this repository names no builder, so its live slice now hides the ask marks. The both flags path is pinned by a test that sets a builder on the real map.
+- A root with no rules file gives every file yes in the map, so its slice holds no mark either way; the gate matters for roots with a rules file and no builder, where the bare ask marks misled the guide.
+
 ## Builder lessons from projects (try 07, step 22)
 
 ### 478. Project waits and refusals return as fixed queue rows
@@ -4050,3 +4063,42 @@ The grow pass after the try 7 fixes (2026-12-16) still leaves work to later pass
 The vet fix pass (2026-12-16) keeps product goals whose checks hold a runnable command, tells both prompts to ask for one, names refused leaves in the stage lines, keeps owner control files out of the tree, stops on repeated empty answers and lets a voteless pass run again. It still leaves work to the guide and to later passes. The vet never runs a check: a first word on PATH or a file of the map passes, and a command that fails from the project root still passes. A leaf with sentences only is refused, never repaired; the next pass needs the guide to follow the prompt and give a command. The owner filter covers the protected list only: main-goal.md and other owner-adjacent files still reach the vet when the map holds them. The empty stop counts per role, so agents that take turns answering empty never trip it. The stage lines name at most 8 refused leaves by title only, with the first table word. A pass with votes but no keeps still records its asked key; only a pass with no vote at all runs again the same day.
 
 The excerpt step (2026-12-16, Out-9) appends the first lines of the asked source files to the there, gaps, proven and judge vote prompts, so the helpers read code instead of file names only: at most 40 lines and 2,000 characters per file, 8 files per area, 12,000 characters per ask, test-linked files first. Binary, oversized, secret-marker, owner-list, control and state files are never excerpted, and each excerpt is wrapped in the same nonce-marked data block as the slice. The project key `excerpts` in umwayi.json turns it off (prompts then read byte for byte as before), and a Muse agent on a root the owner did not mark public gets the map only, with an `excerpts off for <agent>: the root is not public` line on the pass. Slices shrink by the excerpt bytes, so prompts stay under the 51,200 byte slice bound.
+
+### 490. What the G-0299 fixes still leave open
+
+The G-0299 pass (2026-12-16) fails closed on excerpts, caps helper calls per day, logs stale requeues and dead helpers, and keeps reports out of the root. Excerpts go only to a public root plus a known non-Muse agent; an unreadable agents file, an unknown name, a missing or unreadable units file, a public mark that is not exactly true, or a known Muse agent all read as off with a fixed pass line per agent. A grow pass makes at most 32 asks, and a day makes at most 60 helper calls in all passes together; unreadable replies count toward the call cap but not toward the readable ask bound of 6, the day resets both, and grow minus auto refuses with calls when the cap is reached. A stale requeue writes one logbook entry with the goal, the task and root_current; any other wait reason stays waiting. A helper that answers nothing 3 times in a row stops the pass with the agent, the guide or judge role and the count on the pass line and in one logbook entry. Reports named MUSE-REPORT star md are refused at the root by a guard test.
+
+### 491. What the stricter vet rule still does not cover
+
+The stricter vet rule (2026-12-16) counts a check as runnable only when its first word is a program on PATH or a file of the map, the line splits with shlex, and it does not read as prose. It reads as prose when every later word is plain (letters and apostrophes only) and there are at least 2 later words. A line that equals or starts with the project test command or a tools entry still passes, as does a language runner with a second word outside a small stop list. A leaf with only prose checks is refused with the count; when a prose check starts with a program name the detail adds reads as a sentence.
+
+The backtick split (2026-12-16) runs before the vet in the gaps and proven parsers. When a check line starts with a backtick span, the text inside is stored as the command and the rest as a sentence, both without backticks. The stricter prose rule then applies to the command, so a backticked prose span stays refused.
+
+- The vet never runs a check. A command that fails from the project root still passes, and a first word on PATH passes even when the rest of the line names files that do not exist.
+- One plain word after the program still passes. Echo hello and make test read as commands; echo it works and make sure the page loads read as sentences. A two word sentence with a runner and a plain second word outside the stop list also passes.
+- The stop list is small and fixed. That, the, a, an, it, sure, all, each, every, this, if, whether and to mark prose after a runner; any other second word marks a command. A sentence that starts with a runner and a word outside the list still passes.
+- The test command and tools come from the caller. The tree vet command reads the default command only; a project with its own command needs the caller to pass it, or a prose-like custom command is refused.
+- Quotes inside words are read as quoting. A word that starts or ends with a single quote never counts as plain, so a quoted argument always reads as a command part. An apostrophe inside a word still counts as plain, but the line then fails the shlex split and is refused anyway.
+- Only a leading span splits. A line with no leading backtick is unchanged. An unmatched backtick, an empty span, a span with a newline, or more than 300 characters stays as is and is refused.
+- The gaps answer joins checks with a semicolon, so a backticked command holding a semicolon still splits at that mark. The grep example passes through proven and the vet only.
+- A check longer than 300 characters cannot land in the tree, so a 400 character span is refused by the length cap in gaps and by empty checks in proven, not by the vet alone.
+
+## Helper tools and the repository
+
+### 493. Options of the helper tools and of GitHub that umwayi-os does not use yet
+
+Read on 2026-12-16 from `muse exec --help`, `claude --help`, `gh pr merge --help`, the repository settings, `umwayi/muse.py`, `umwayi/agents.py`, `.github/workflows/ci.yml` and `deploy/`. Each line is an option that exists and is not used. None is a defect; each is a gap for goal creation.
+
+- Structured replies: Muse has `--output-schema` and Claude Code has `--json-schema`. umwayi asks for pipe text and parses it, so a reply with backticks, an empty reply or an unreadable line is a fault the parser must catch.
+- Model fallback and effort: only an OpenCode agent can name further models used in turn. Claude Code has `--fallback-model`. The Muse launcher refuses a model and an effort option; the plan already has a model and an effort column per task.
+- Long runs: Muse has context compaction settings, `--max-tool-output-bytes` and `--session-id`; Claude Code has `--session-id`. A fix try starts a new session instead of continuing the builder's.
+- Cost cap: Claude Code has `--max-budget-usd`. umwayi counts UU after a run. Muse has no such flag.
+- Rules as system text: Claude Code has `--append-system-prompt`. The guidance lines travel in the prompt.
+- Images and a second folder: Muse `--image`, Claude Code `--add-dir`.
+- Tool permissions: Claude Code `--allowedTools` and `--disallowedTools`, Muse `--permission-profile`. umwayi sets its own permission mode, settings file and hook.
+- Merging: the repository does not allow auto merge and does not delete a branch after a merge. umwayi merges with `gh pr merge --merge --match-head-commit`, no `--delete-branch`. On 2026-12-16 the remote held 479 branches, 463 of them merged into main, and the clone held 124 worktrees. The ruleset on main requires the `result` check and forbids deletion and force pushes; it has no merge queue rule, so the one-pull-request-at-a-time rule is the only queue.
+- CI: the workflow has no `merge_group` trigger, so a GitHub merge queue could not run the checks. A merge queue may need an organization repository; not checked.
+- Modal: the app uses an image, a volume, a secret and a schedule. It sets no retries and no warm container. Not checked whether either would help.
+- A project's own settings: `umwayi.json` has seven keys (project_name, pr_header, own_files, test_command, tools, commit_author, excerpts). It has no key for the default branch, the remote, the branch prefix or the code host. The code names the branch `main` in 116 places and the remote `origin` in 24, builds branch names as `umwayi/g-NNNN-t-NN`, and calls `gh` 41 times, so a project on another default branch or on GitLab or Bitbucket cannot be built yet.
+- units.yaml (version, public, providers, limits, video) and autonomy.yaml (ten keys) hold the owner's settings and were read only for their key lists; their ranges and what each key is for were not checked against use.
+- Not read: OpenCode beyond its ACP launch, `git` features beyond worktree, diff, log, merge, push, fetch, apply and notes, and the optional keys of rules.yaml and guidance.yaml.

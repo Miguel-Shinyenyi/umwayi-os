@@ -328,5 +328,192 @@ class Step06SourceTests(unittest.TestCase):
                 self.assertTrue(top in std or top == "umwayi", name)
 
 
+# The gaps answer joins checks with a semicolon, so a backticked command
+# holding a semicolon (the grep example) cannot pass through this path
+# unchanged. The vet and proven suites cover all four examples; here the
+# three without a semicolon are used.
+GAPS_BACKTICK_EXAMPLES = (
+    ("`python3 -m unittest tests.test_schema` passes, with tests/test_schema.py loading db/schema.sql into in-memory sqlite3 and asserting both rejections and one accepted insert",
+     "python3 -m unittest tests.test_schema",
+     "passes, with tests/test_schema.py loading db/schema.sql into in-memory sqlite3 and asserting both rejections and one accepted insert"),
+    ("`sh check.sh` exits 0 on a clean tree, and exits nonzero when the count assertion in src/cart.ts is removed",
+     "sh check.sh",
+     "exits 0 on a clean tree, and exits nonzero when the count assertion in src/cart.ts is removed"),
+    ("`npm test` passes with assertions that add(\"\") and add(\"   \") are refused",
+     "npm test",
+     "passes with assertions that add(\"\") and add(\" \") are refused"),
+)
+
+
+def gaps_backtick_which(name):
+    if name in ("python3", "sh", "npm", "grep", "node", "make",
+                "test", "echo"):
+        return "/bin/" + name
+    return None
+
+
+class Step06BacktickTests(unittest.TestCase):
+    def gaps_reply(self, area, checks):
+        return ("goal|%s|Backtick work|Do the backtick work.|%s|%s|clear yes|"
+                % (MODULE, area, checks))
+
+    def test_the_examples_store_command_first_sentence_second(self):
+        from umwayi import goalvet
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            for line, command, sentence in GAPS_BACKTICK_EXAMPLES:
+                with self.subTest(line=line[:30]):
+                    reply = self.gaps_reply("src/", line)
+                    goals, _open, dropped = goalgaps.parse_gaps(
+                        reply, "zzz654321", MODULE, code_map)
+                    self.assertEqual(dropped, 0)
+                    self.assertEqual(len(goals), 1)
+                    self.assertEqual(goals[0]["checks"], [command, sentence])
+                    for part in goals[0]["checks"]:
+                        self.assertNotIn("`", part)
+                    record = goaltree.new_tree("shop", "Sell goods",
+                                               "Run the shop.", ["src/", "db/"],
+                                               TODAY)
+                    made = goaltree.add_child(record, "1", "Cart work",
+                                              "Do the cart.", ["src/cart.ts"],
+                                              checks=list(goals[0]["checks"]))
+                    findings = goalvet.vet_leaf(made, "1.1", code_map,
+                                                which=gaps_backtick_which)
+                    self.assertEqual(findings, [], line[:30])
+        finally:
+            tmp.cleanup()
+
+    def test_the_examples_pass_on_this_repo(self):
+        from umwayi import goalvet
+        code_map = codemap.build(REPO)
+        for line, command, sentence in GAPS_BACKTICK_EXAMPLES:
+            with self.subTest(line=line[:30]):
+                reply = self.gaps_reply("docs/", line)
+                goals, _open, dropped = goalgaps.parse_gaps(
+                    reply, "zzz654321", MODULE, code_map)
+                self.assertEqual(dropped, 0)
+                self.assertEqual(goals[0]["checks"], [command, sentence])
+                record = goaltree.new_tree("vet", "Vet", "Vet.", ["docs/"],
+                                           TODAY)
+                made = goaltree.add_child(record, "1", "Read", "Read.",
+                                          ["docs/"],
+                                          checks=list(goals[0]["checks"]))
+                self.assertEqual(goalvet.vet_leaf(made, "1.1", code_map,
+                                                  which=gaps_backtick_which),
+                                 [], line[:30])
+
+    def test_a_line_with_only_a_backticked_command_passes(self):
+        from umwayi import goalvet
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            reply = self.gaps_reply(
+                "src/", "`python3 -m unittest tests.test_schema`")
+            goals, _open, _dropped = goalgaps.parse_gaps(
+                reply, "zzz654321", MODULE, code_map)
+            self.assertEqual(goals[0]["checks"],
+                             ["python3 -m unittest tests.test_schema"])
+            record = goaltree.new_tree("shop", "Sell goods", "Run.",
+                                       ["src/", "db/"], TODAY)
+            made = goaltree.add_child(record, "1", "Cart", "Do.",
+                                      ["src/cart.ts"],
+                                      checks=list(goals[0]["checks"]))
+            self.assertEqual(goalvet.vet_leaf(made, "1.1", code_map,
+                                              which=gaps_backtick_which), [])
+        finally:
+            tmp.cleanup()
+
+    def test_unmatched_and_empty_spans_stay_single_and_refused(self):
+        from umwayi import goalvet
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            for line in ("`python3 -m unittest tests.test_schema passes",
+                         "`` passes with something"):
+                with self.subTest(line=line[:20]):
+                    reply = self.gaps_reply("src/", line)
+                    goals, _open, dropped = goalgaps.parse_gaps(
+                        reply, "zzz654321", MODULE, code_map)
+                    self.assertEqual(dropped, 0)
+                    self.assertEqual(goals[0]["checks"], [line])
+                    record = goaltree.new_tree("shop", "Sell goods", "Run.",
+                                               ["src/", "db/"], TODAY)
+                    made = goaltree.add_child(record, "1", "Cart", "Do.",
+                                              ["src/cart.ts"],
+                                              checks=list(goals[0]["checks"]))
+                    findings = goalvet.vet_leaf(made, "1.1", code_map,
+                                                which=gaps_backtick_which)
+                    self.assertEqual([w for w, _d in findings], ["nocheck"])
+        finally:
+            tmp.cleanup()
+
+    def test_a_400_char_span_is_dropped_by_the_length_cap(self):
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            line = "`" + "a" * 400 + "` passes with something"
+            reply = self.gaps_reply("src/", line)
+            goals, _open, dropped = goalgaps.parse_gaps(
+                reply, "zzz654321", MODULE, code_map)
+            self.assertEqual(goals, [])
+            self.assertEqual(dropped, 1)
+        finally:
+            tmp.cleanup()
+
+    def test_a_backticked_prose_span_stays_refused(self):
+        from umwayi import goalvet
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            reply = self.gaps_reply("src/", "`make sure it works`")
+            goals, _open, _dropped = goalgaps.parse_gaps(
+                reply, "zzz654321", MODULE, code_map)
+            self.assertEqual(goals[0]["checks"], ["make sure it works"])
+            record = goaltree.new_tree("shop", "Sell goods", "Run.",
+                                       ["src/", "db/"], TODAY)
+            made = goaltree.add_child(record, "1", "Cart", "Do.",
+                                      ["src/cart.ts"],
+                                      checks=list(goals[0]["checks"]))
+            findings = goalvet.vet_leaf(made, "1.1", code_map,
+                                        which=gaps_backtick_which)
+            self.assertEqual([w for w, _d in findings], ["nocheck"])
+            self.assertEqual(findings[0][1], (1, "reads as a sentence"))
+        finally:
+            tmp.cleanup()
+
+    def test_replay_of_the_shop_gaps_fixture_is_unchanged(self):
+        from umwayi import goalvet
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            reply = (REPO / "tests" / "data"
+                     / "grow_real_shop_gaps_reply.txt").read_text(
+                         encoding="utf-8")
+            goals, opened, _dropped = goalgaps.parse_gaps(
+                reply, "zzz", "Storefront", code_map)
+            self.assertEqual(len(goals), 4)
+            self.assertEqual(len(opened), 1)
+
+            def npm_only(name):
+                return "/bin/" + name if name == "npm" else None
+
+            for goal in goals:
+                area = goal["area"]
+                claim = area if area.endswith("/") or "/" in area \
+                    else area + "/"
+                record = goaltree.new_tree("shop", "Sell goods", "Run.",
+                                           ["src/", "db/", "public/"], TODAY)
+                made = goaltree.add_child(record, "1", "Work", "Do.",
+                                          [claim],
+                                          checks=list(goal["checks"]))
+                findings = goalvet.vet_leaf(made, "1.1", code_map,
+                                            which=npm_only)
+                self.assertEqual([w for w, _d in findings], ["nocheck"],
+                                 goal["title"])
+        finally:
+            tmp.cleanup()
+
+
 if __name__ == "__main__":
     unittest.main()

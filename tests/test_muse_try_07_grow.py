@@ -390,7 +390,9 @@ class StepGrowEmptyTests(unittest.TestCase):
             found = goalgrow.grow(root, lambda role, prompt: "", TODAY)
             self.assertEqual(found["stopped"], "empty")
             self.assertEqual(found["line"],
-                             "stopped: proven answered nothing 3 times in a row")
+                             "stopped: proven (guide) answered nothing 3 times in a row\n"
+                             "excerpts off for first: the agents file could not be read\n"
+                             "excerpts off for second: the agents file could not be read")
         finally:
             tmp.cleanup()
 

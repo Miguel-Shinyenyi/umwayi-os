@@ -114,6 +114,7 @@ PLATFORMS = {
 }
 MUSE_NO_CHAT = "agent: a Muse chat is not built: `agent run` starts `muse exec` (M2 part 2, step 2); `agent chat` is refused. Nothing was started."
 MUSE_VERSION_TIMEOUT = 15.0  # seconds for `muse --version`
+MUSE_OUTPUT_MAX = 1024 * 1024  # bytes of a Muse run's standard output kept for the model_gone scan (the first 1 MiB; every byte still reaches the terminal)
 
 # Part 7: Claude Code over ACP (10.R11). The adapter is a pinned npm package in adapters/claude_acp/,
 # installed by the owner (`npm ci --ignore-scripts`); umwayi never runs npm. An ACP chat runs
@@ -354,7 +355,7 @@ class Agent:
     timeout_minutes: int = DEFAULT_TIMEOUT_MINUTES
     line: int = 0
     provider: str | None = None  # platform opencode only (10.R13.2)
-    model: str | None = None  # platform opencode only: provider/model-id
+    model: str | None = None  # opencode (required: provider/model-id), muse or claude-code (optional); refused for the rest
     env_keep: tuple = ()  # W78 step 2: names (never values) an enforced start passes on besides the allow list
     confine: bool = False  # W78 step 6: an enforced `claude -p` run of this agent starts through Landlock (off by default)
     token_env: str | None = None  # G-0059 build 2: the NAME of the owner's token variable (docs/seatbelt-signin-design.md); build 4: token_pass
@@ -633,11 +634,26 @@ def check_text(text: str, root: Path) -> tuple:
             elif confine is not True:
                 problem(f"{label}: token_env needs confine: true (the token is for a confined Seatbelt start)", "agents", i, "token_env")
         provider, model = item.get("provider"), item.get("model")
-        for key in ("provider", "model"):
-            if pname == "opencode" and key not in item:
-                problem(f"{label} needs {key}", "agents", i)
-            elif pname != "opencode" and key in item:
-                problem(f"{label}: {key} is only for platform opencode", "agents", i, key)
+        if pname == "opencode":
+            for key in ("provider", "model"):
+                if key not in item:
+                    problem(f"{label} needs {key}", "agents", i)
+        else:
+            if "provider" in item:
+                problem(f"{label}: provider is only for platform opencode", "agents", i, "provider")
+            if "model" in item and pname not in ("muse", "claude-code"):
+                problem(f"{label}: model is only for platform opencode, muse or claude-code", "agents", i, "model")
+        if pname == "muse" and "model" in item:
+            try:
+                muse.check_model(model)
+            except ValueError:
+                problem(f"{label}: {muse.MODEL_MESSAGE}", "agents", i, "model")
+        elif pname == "claude-code" and "model" in item:
+            try:
+                check_model(model)
+            except UsageError:
+                problem(f"{label}: model must be 1 to 64 characters from letters, digits and . _ : / - "
+                        "and must not start with '-'", "agents", i, "model")
         if pname == "opencode":
             # the shape only (OC16): whether a route is offered is decided at the start, with exit 2
             provider_ok = isinstance(provider, str) and _OPENCODE_PROVIDER.fullmatch(provider) is not None
@@ -666,7 +682,8 @@ def check_text(text: str, root: Path) -> tuple:
         if len(problems) == before:
             parsed.append(Agent(name, pname, cmd, transport, item["workdir"], kiro_agent,
                                 tuple(tools) if isinstance(tools, list) else (), max_turns, timeout, line("agents", i),
-                                provider if pname == "opencode" else None, model if pname == "opencode" else None,
+                                provider if pname == "opencode" else None,
+                                model if pname in ("opencode", "muse", "claude-code") else None,
                                 tuple(env_keep) if isinstance(env_keep, list) else (), confine is True,
                                 token_env if isinstance(token_env, str) and pname == "claude-code" else None,
                                 writes is True and pname == "muse",
@@ -1150,8 +1167,14 @@ def _assert_allowed(argv: list, skip: int | None = None) -> list:
         if word in ("--model", "--effort"):  # W9.6: the only new words, each followed by a checked value
             value = argv[i + 1] if i + 1 < len(argv) and i + 1 != skip else None
             try:
-                check_model(value) if word == "--model" else check_effort(value)
-            except UsageError:
+                if word == "--model":
+                    try:
+                        check_model(value)
+                    except UsageError:
+                        muse.check_model(value)  # a Muse word is longer and has no slash or colon
+                else:
+                    check_effort(value)
+            except (UsageError, ValueError):
                 raise RuntimeError("agent: an argument list held a model or effort that is not allowed; "
                                    "nothing was started") from None
     return argv
@@ -1169,7 +1192,8 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
         if mode != RUN or model is not None or effort is not None:
             raise UsageError(MUSE_NO_CHAT if mode == CHAT else "agent: Muse takes no login, model or effort option here. Nothing was started.")
         try:
-            argv = muse.exec_argv(agent.max_turns, prompt if prompt is not None else "", command_path, write=getattr(agent, "writes", False) is True)
+            argv = muse.exec_argv(agent.max_turns, prompt if prompt is not None else "", command_path,
+                                  write=getattr(agent, "writes", False) is True, model=getattr(agent, "model", None))
         except muse.MuseRefused as e:
             raise UsageError(f"agent: {e}. Nothing was started.") from None
         except ValueError as e:
@@ -1180,6 +1204,8 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
     extra = []
     if model is not None:
         extra += ["--model", check_model(model)]
+    elif mode == RUN and agent.platform == "claude-code" and getattr(agent, "model", None) is not None:
+        extra += ["--model", check_model(agent.model)]  # the file model; an explicit --model wins
     if effort is not None:
         extra += ["--effort", check_effort(effort)]
     root = Path(root)
@@ -2095,6 +2121,8 @@ class _Run:
         self.opencode_config = None  # OpenCode chat: the inline config, passed in OPENCODE_CONFIG_CONTENT
         self.gate = None  # login: the gate of the checks before the sign-in (the program found, for the check after)
         self.budget = None  # budget governor: the reservation of this start (run id, micros, units, receiver)
+        self.muse_output = bytearray()  # a Muse run: the first bytes of its standard output, for the model_gone scan
+        self._muse_thread = None  # a Muse run: the thread that drains its standard output to the terminal
 
     # ------------------------------------------------------------ logbook
 
@@ -2889,6 +2917,10 @@ class _Run:
             stdin, stdout = None, None
         elif self.mode == CHAT or self._opencode():  # ACP (an OpenCode run too: the prompt goes over the pipe)
             stdin, stdout = subprocess.PIPE, subprocess.PIPE
+        elif self.mode == RUN and self.agent.platform == "muse":
+            # A Muse run is scanned for the model_gone words, so its standard output goes through a pipe; every byte
+            # is still written to the terminal as it arrives. Standard error stays inherited.
+            stdin, stdout = (subprocess.DEVNULL if stdin_text is None else subprocess.PIPE), subprocess.PIPE
         else:
             stdin, stdout = (subprocess.DEVNULL if stdin_text is None else subprocess.PIPE), None
         # W78 step 2: the scrub and the run marker apply only to a start under a mode file that says `enforced`. A start with no
@@ -2938,6 +2970,64 @@ class _Run:
             # read it, would otherwise block here, and the watcher (kill switch, timeout) would never run.
             threading.Thread(target=_feed, args=(self.proc.stdin, stdin_text.encode("utf-8")),
                              name="umwayi-agent-stdin", daemon=True).start()
+        if self.mode == RUN and self.agent.platform == "muse" and self.proc.stdout is not None:
+            self.muse_output = bytearray()
+            self._muse_thread = threading.Thread(target=self._muse_drain, name="umwayi-muse-drain",
+                                                 daemon=True)
+            self._muse_thread.start()
+
+    def _muse_drain(self) -> None:
+        """Read a Muse run's standard output to the end: every byte reaches the terminal, and the first
+        MUSE_OUTPUT_MAX bytes are kept for the model_gone scan. Never raises."""
+        out = self.proc.stdout
+        try:
+            while True:
+                try:
+                    chunk = out.read(8192)
+                except (OSError, ValueError):
+                    break
+                if not chunk:
+                    break
+                if len(self.muse_output) < MUSE_OUTPUT_MAX:
+                    self.muse_output += chunk[:MUSE_OUTPUT_MAX - len(self.muse_output)]
+                try:
+                    sys.stdout.buffer.write(chunk)
+                    sys.stdout.buffer.flush()
+                except (OSError, ValueError, AttributeError):
+                    try:
+                        sys.stdout.write(chunk.decode("utf-8", "replace"))
+                        sys.stdout.flush()
+                    except (OSError, ValueError):
+                        pass
+        finally:
+            try:
+                out.close()
+            except (OSError, ValueError):
+                pass
+
+    def _muse_join(self) -> None:
+        """Wait for the Muse drain thread to finish (the pipe closes when the agent exits). Never raises."""
+        thread = self._muse_thread
+        if thread is not None:
+            self._muse_thread = None
+            try:
+                thread.join(timeout=10.0)
+            except (OSError, ValueError, RuntimeError):
+                pass
+
+    def _model_gone(self, code: int) -> tuple | None:
+        """(model name, fixed line) when a Muse run failed with the model_gone words, else None. Only a nonzero exit
+        fires, and only standard output is scanned. The name is the file model, else the name Muse gave, else `default`."""
+        if self.mode != RUN or self.agent.platform != "muse" or code == 0:
+            return None
+        try:
+            text = bytes(self.muse_output).decode("utf-8", "replace")
+        except (OSError, ValueError):
+            return None
+        if "does not exist or you lack access" not in text:
+            return None
+        name = getattr(self.agent, "model", None) or muse.model_gone_name(text) or "default"
+        return name, muse.model_gone_line(name)
 
     def _shares_terminal(self) -> bool:
         """The cli chat and the sign-in get the owner's terminal unchanged: umwayi has no pipe to them."""
@@ -3029,6 +3119,7 @@ class _Run:
             p.wait(timeout=STOP_GRACE)
         except subprocess.TimeoutExpired:
             pass
+        self._muse_join()  # a Muse run: its drain thread ends with the pipe
 
     def _stop_group_and_seen(self) -> None:
         """Claude Code ACP chat (10.R11.11) and OpenCode chat (10.R13, item 8): close its stdin, then SIGTERM its process group and every descendant
@@ -3149,6 +3240,7 @@ class _Run:
             token = self._tick()
             if token is not None:
                 return self._tick_stop(token)
+        self._muse_join()  # a Muse run: every output byte is on the terminal before the end is logged
         return self._end(code)
 
     # ------------------------------------------------------------ the sign-in (part 7c-2, 10.R12.9)
@@ -3334,6 +3426,15 @@ class _Run:
             return self._login_end(code)
         a = self.agent
         seconds = round(time.monotonic() - self.started)
+        gone = self._model_gone(code)
+        if gone is not None:
+            name, line = gone
+            why = self.log(f"Agent {a.name} ended: model_gone (model {name}) after {seconds} s",
+                           "the agent ran with every tool call checked by the layer 9 hook", NOT_LOGGED)
+            if why is not None:
+                return self.result(2, [f"Agent {a.name} exited {_exit_text(code)}, but the end could not be logged "
+                                       "(exit 2).", line], why)
+            return Result(2, [f"Agent {a.name} exited {_exit_text(code)} (exit 2).", line])
         why = self.log(f"Agent {a.name} exited {_exit_text(code)} after {seconds} s",
                        "the agent ran with every tool call checked by the layer 9 hook", NOT_LOGGED)
         if why is not None:

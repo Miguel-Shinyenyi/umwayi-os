@@ -34,6 +34,15 @@ recent: a claim overlaps a claim in recent_claims, the lately merged goals.
 nocheck: the leaf has no check, or no check is a command that could run.
 A leaf with at least one runnable check passes; its other checks
 (sentences) stay as they are as the acceptance checks of the leaf.
+A check is runnable only when its first word is a program on PATH or a
+file of the project, the line splits with shlex, and it does not read
+as prose. It reads as prose when every later word is plain (letters
+and apostrophes only) and there are at least 2 later words. A line
+that equals or starts with the project test command or a project tools
+entry is a command anyway, as is a language runner with a second word
+outside a small stop list. A leaf with only prose checks is refused
+nocheck with the count; when a prose check starts with a program name
+the detail adds reads as a sentence.
 big: the claimed files are over a limit the caller gives, or the leaf own
   text is. A limit key that is absent is not checked.
 
@@ -45,8 +54,10 @@ that with own; this module knows no such folder itself.
 
 from __future__ import annotations
 
+import shlex
 import shutil
 
+from umwayi import anyproject
 from umwayi import goaltree
 
 WORDS = ("notleaf", "missing", "owner", "ask", "guarded", "twice",
@@ -67,6 +78,62 @@ LINES = {
     "big": "refused: the leaf is over its size limit.",
     "never": "refused: the leaf touches a never touch path.",
 }
+
+RUNNERS = frozenset((
+    "python3", "python", "node", "npm", "npx", "pnpm", "yarn", "go",
+    "cargo", "sh", "bash", "make", "pytest", "mvn", "gradle", "dotnet",
+    "ruby", "php", "swift", "deno", "bun",
+))
+
+STOP = frozenset((
+    "that", "the", "a", "an", "it", "sure", "all", "each", "every",
+    "this", "if", "whether", "to",
+))
+
+PROSE_PHRASE = "reads as a sentence"
+
+BACKTICK_SPAN_MAX = 300
+
+
+def split_backticked(line):
+    """Split one check line that starts with a backtick span.
+
+    When the line starts with an opening backtick, text, and the first
+    closing backtick, the text inside is the command and the rest of the
+    line, trimmed, is a sentence check. One reply line becomes two check
+    lines: the command first, then the sentence, both without backticks.
+    A line with only a backticked command gives one check line.
+
+    A line with no leading backtick is unchanged. An unmatched backtick,
+    an empty span, a span holding a newline, or a span of more than 300
+    characters is left as is, so the vet refuses it as before. Pure: it
+    never runs anything. Callers vet the extracted command with the
+    stricter prose rule, so a backticked prose span stays refused.
+    """
+    if not isinstance(line, str):
+        return [line]
+    if not line.startswith("`"):
+        return [line]
+    end = line.find("`", 1)
+    if end == -1:
+        return [line]
+    inside = line[1:end]
+    if not inside.strip():
+        return [line]
+    if "\n" in inside or "\r" in inside:
+        return [line]
+    if len(inside) > BACKTICK_SPAN_MAX:
+        return [line]
+    command = " ".join(inside.split())
+    if not command:
+        return [line]
+    rest = line[end + 1:].strip()
+    if not rest:
+        return [command]
+    sentence = " ".join(rest.split())
+    if not sentence:
+        return [command]
+    return [command, sentence]
 
 
 def fixed_line(word):
@@ -180,8 +247,146 @@ def _goal_hits(claims, goals):
     return hit
 
 
+def _is_plain_word(word):
+    """True when the word holds letters and inner apostrophes only."""
+    if not isinstance(word, str) or not word:
+        return False
+    if '"' in word or "`" in word:
+        return False
+    if word.startswith("'") or word.endswith("'"):
+        return False
+    letters = 0
+    for ch in word:
+        if ch == "'":
+            continue
+        if "a" <= ch <= "z" or "A" <= ch <= "Z":
+            letters += 1
+            continue
+        return False
+    return letters > 0
+
+
+def _reads_as_prose(words):
+    """True when the later words are plain words only, at least 2."""
+    if not isinstance(words, list) or len(words) < 3:
+        return False
+    for word in words[1:]:
+        if not _is_plain_word(word):
+            return False
+    return True
+
+
+def _is_runner_save(first, second):
+    """True when a runner has a second word outside the stop list."""
+    if first not in RUNNERS:
+        return False
+    if not isinstance(second, str) or not second:
+        return False
+    return second.lower() not in STOP
+
+
+def _norm_line(value):
+    """One space between words, no ends. Empty for a non string."""
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.split())
+
+
+def _starts_with_cmd(line, cmd):
+    """True when the line equals the command or starts with it and a space."""
+    if not line or not cmd:
+        return False
+    if line == cmd:
+        return True
+    if len(line) > len(cmd) and line.startswith(cmd):
+        return line[len(cmd)].isspace()
+    return False
+
+
+def _tools_list(tools):
+    """The command strings found in a tools value, in stable order."""
+    if tools is None:
+        return []
+    if isinstance(tools, str):
+        found = [tools] if tools.strip() else []
+        return [_norm_line(c) for c in found if _norm_line(c)]
+    if isinstance(tools, dict):
+        out = []
+        for key in sorted(k for k in tools if isinstance(k, str)):
+            norm = _norm_line(key)
+            if norm and norm not in out:
+                out.append(norm)
+        for key in sorted(tools, key=repr):
+            try:
+                value = tools[key]
+            except Exception:
+                continue
+            if isinstance(value, str):
+                norm = _norm_line(value)
+                if norm and norm not in out:
+                    out.append(norm)
+        return out
+    if isinstance(tools, (list, tuple, set, frozenset)):
+        out = []
+        for item in tools:
+            if isinstance(item, str):
+                norm = _norm_line(item)
+                if norm and norm not in out:
+                    out.append(norm)
+        return out
+    return []
+
+
+def _is_known_command(line, test_command, known_tools):
+    """True when the line equals or starts with the test command or a tool."""
+    norm = _norm_line(line)
+    if not norm:
+        return False
+    cmds = []
+    if isinstance(test_command, str):
+        norm_cmd = _norm_line(test_command)
+        if norm_cmd:
+            cmds.append(norm_cmd)
+    cmds.extend(known_tools or [])
+    for cmd in cmds:
+        if _starts_with_cmd(norm, cmd):
+            return True
+    return False
+
+
+def _check_fate(line, files, finder, test_command, known_tools):
+    """(runnable, prose_with_program) for one check line. Pure."""
+    words = line.split() if isinstance(line, str) else []
+    first = words[0] if words else None
+    if first is None:
+        return (False, False)
+    try:
+        found = finder(first) is not None
+    except Exception:
+        found = False
+    if not found and first not in files:
+        return (False, False)
+    try:
+        shlex.split(line)
+        parses = True
+    except Exception:
+        parses = False
+    prose = _reads_as_prose(words)
+    second = words[1] if len(words) > 1 else None
+    if prose:
+        if _is_known_command(line, test_command, known_tools):
+            return (parses, False)
+        if _is_runner_save(first, second):
+            return (parses, False)
+        return (False, True)
+    if not parses:
+        return (False, False)
+    return (True, False)
+
+
 def vet_leaf(tree, node_id, code_map, *, open_claims=(), recent_claims=(),
-             guards=None, limits=None, which=None, own=(), never=()):
+             guards=None, limits=None, which=None, own=(), never=(),
+             test_command=None, tools=None):
     """Every finding for one leaf, in table order. Empty when it passes."""
     leaves = goaltree.leaves(tree)
     node = goaltree.node(tree, node_id)
@@ -279,18 +484,37 @@ def vet_leaf(tree, node_id, code_map, *, open_claims=(), recent_claims=(),
         findings.append(("nocheck", ()))
     else:
         finder = shutil.which if which is None else which
+        if test_command is None:
+            try:
+                effective_test = anyproject.DEFAULT_TEST_COMMAND
+            except Exception:
+                effective_test = "python3 -m unittest"
+        else:
+            effective_test = test_command
+        try:
+            known_tools = _tools_list(tools)
+        except Exception:
+            known_tools = []
         runnable = 0
         sentences = 0
+        prose_program = 0
         for line in checks:
-            words = line.split() if isinstance(line, str) else []
-            first = words[0] if words else None
-            if first is not None and (finder(first) is not None
-                                      or first in files):
+            try:
+                is_run, is_prose = _check_fate(
+                    line, files, finder, effective_test, known_tools)
+            except Exception:
+                is_run, is_prose = (False, False)
+            if is_run:
                 runnable += 1
             else:
                 sentences += 1
+                if is_prose:
+                    prose_program += 1
         if runnable == 0:
-            findings.append(("nocheck", (sentences,)))
+            if prose_program:
+                findings.append(("nocheck", (sentences, PROSE_PHRASE)))
+            else:
+                findings.append(("nocheck", (sentences,)))
 
     wanted = limits if isinstance(limits, dict) else {}
     parts = []

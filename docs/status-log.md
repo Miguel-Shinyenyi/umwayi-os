@@ -22,6 +22,11 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-17 | 476 | Muse try 7 options, a known-limits part listing the options of the helper tools and of GitHub that umwayi-os does not use yet | python3 -m unittest tests.test_limits_numbers tests.test_limit_number_clash tests.test_generated_files tests.test_docs |
+| 2026-12-16 | 476 | Muse try 7 vetstrict, a check is runnable only when it parses as a command | python3 -m unittest tests.test_muse_try_07_vetstrict tests.test_muse_try_07_vet tests.test_muse_try_07_proven tests.test_muse_try_07_gaps |
+| 2026-12-16 | 476 | Fail closed excerpts, cap helper calls, log stale requeues and dead helpers, refuse root reports (muse try 7, G-0299) | python3 -m unittest tests.test_muse_try_07_excerpt tests.test_muse_try_07_g299 tests.test_no_root_reports |
+| 2026-12-16 | 476 | Muse try 7 asks first gate: the slice hides the ask mark unless the map has a rules file and names a builder | python3 -m unittest tests.test_muse_try_07_slice |
+| 2026-12-16 | 476 | Muse try 7 agent model field: agents.yaml model for Muse and Claude Code agents, --model passed before the prompt, model_gone line on a failed start | python3 -m unittest tests.test_muse_try_07_agentmodel tests.agents.test_muse_platform tests.agents.test_agents_opencode_file tests.budget.test_run_options |
 | 2026-12-16 | 475 | Wire the loop to run the goal creation steps and the retries itself (muse try 7, items Auto-6 to Auto-8) | python3 -m unittest tests.test_muse_try_07_wire |
 | 2026-12-16 | 475 | Muse try 7 vet fix: a leaf passes with one runnable check, prompts ask for a command, refused leaves are named, owner files stay out, empty agents stop the pass | python3 -m unittest tests.test_muse_try_07_vet tests.test_muse_try_07_gaps tests.test_muse_try_07_proven tests.test_muse_try_07_grow tests.test_muse_try_07_growfix |
 | 2026-12-16 | 474 | every line the driver prints through its default output starts with the UTC date and time, once | python3 -B -m unittest tests.test_deploy_driver, 117 tests, OK |
