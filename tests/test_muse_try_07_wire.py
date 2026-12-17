@@ -458,7 +458,9 @@ class GrowAutoCommandTests(GrowRoot, unittest.TestCase):
         from deploy import maingoal
         (self.root / "agents.yaml").write_text(AGENTS.format(work=str(self.work)), encoding="utf-8")
         goaltree.write(self.root, goaltree.new_tree(MODULE, "Shop work", "The aims.", ["src/"], TODAY))
-        with mock.patch.dict(os.environ, {"UMWAYI_GUIDES": "g-guide"}), \
+        # The auto path reads UMWAYI_PANEL from the environment before the projects
+        # file, so an ambient value would win over the mocked panel below.
+        with mock.patch.dict(os.environ, {"UMWAYI_GUIDES": "g-guide", "UMWAYI_PANEL": ""}), \
                 mock.patch.object(maingoal, "_project_panel", return_value=("g-guide", "j-one", "j-two")):
             self.assertEqual(self.auto(["--auto"], today=TODAY, run=self.fake_run("g-guide")), 0)
         self.assertEqual(len(self.out), 1)
