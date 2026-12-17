@@ -847,9 +847,9 @@ class CodeGuardTests(unittest.TestCase):
         # Multiline: before layer 10 this pattern had no (?m), so it only looked at the first line and matched nothing.
         pattern = r"(?m)^\s*(import|from)\s+subprocess"
         users = sorted(n for n in self.MODULES if re.search(pattern, (PKG / n).read_text(encoding="utf-8")))
-        self.assertEqual(users, ["agents.py", "goalgit.py", "goalpr.py", "goalrun.py", "provsign.py", "report.py"],  # W49: provsign.py runs ssh-keygen
+        self.assertEqual(users, ["agents.py", "goalgit.py", "goalpr.py", "goalrun.py", "provsign.py", "report.py", "routeprobe.py"],  # W49: provsign.py runs ssh-keygen; G-0304: routeprobe.py runs one fixed probe of a free CLI route
                          "only report.py (git log), agents.py (layer 10 gate checks), goalgit.py (W9.6b, the fixed "
-                         "git list of goal orchestration) and goalpr.py (B4: gh pr create --draft, one fixed argument list) may start a program")
+                         "git list of goal orchestration) goalpr.py (B4: gh pr create --draft, one fixed argument list) and routeprobe.py (G-0304: one tiny read only probe of a free CLI route, a fixed argument list built from the route table) may start a program")
 
     def test_no_shell_anywhere(self):
         for name in self.MODULES:
