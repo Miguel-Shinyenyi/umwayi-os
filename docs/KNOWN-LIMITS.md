@@ -4171,3 +4171,17 @@ Read on 2026-12-16 from `muse exec --help`, `claude --help`, `gh pr merge --help
 - A project's own settings: `umwayi.json` has seven keys (project_name, pr_header, own_files, test_command, tools, commit_author, excerpts). It has no key for the default branch, the remote, the branch prefix or the code host. The code names the branch `main` in 116 places and the remote `origin` in 24, builds branch names as `umwayi/g-NNNN-t-NN`, and calls `gh` 41 times, so a project on another default branch or on GitLab or Bitbucket cannot be built yet.
 - units.yaml (version, public, providers, limits, video) and autonomy.yaml (ten keys) hold the owner's settings and were read only for their key lists; their ranges and what each key is for were not checked against use.
 - Not read: OpenCode beyond its ACP launch, `git` features beyond worktree, diff, log, merge, push, fetch, apply and notes, and the optional keys of rules.yaml and guidance.yaml.
+
+## Config audit (try 07)
+
+### 502. Short generic config keys match broadly, so their used verdict is weak
+
+The Opt-12 audit counts a key as used when its string appears as a dict key
+or attribute read anywhere under umwayi, deploy or tools. For distinctive
+keys such as `credits_uu` or `jobs_file` that is a real proof of use. For
+short generic keys such as `name`, `at`, `run`, `day` or `type` the same
+match fires on unrelated code, so `used` only means no reader was proven
+absent. The ratchet test still fails when any key loses every match, which
+is the case that matters: a key nobody reads at all. A stricter match (the
+config's own validator module first) would strengthen the verdict for the
+generic keys.
