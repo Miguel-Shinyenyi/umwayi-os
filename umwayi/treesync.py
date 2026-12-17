@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from umwayi import fsutil
 from umwayi import goalback
 from umwayi import goaldraw
 from umwayi import goallog
@@ -147,34 +148,37 @@ def run(root, dry_run=False) -> dict:
 
     Returns {"applied": [...], "unmapped": [...], "words": [...],
     "next": "are_we_there" or "more"}. A dry run reads everything
-    but writes nothing.
+    but writes nothing. The read-modify-write runs under the tree
+    lock, so a grow pass and a loop step cannot lose each other's
+    change.
     """
     base = Path(root)
-    tree = goaltree.read(base)
-    if tree is None:
-        return {"applied": [], "unmapped": [], "words": [],
-                "next": "more"}
-    events, unmapped = collect(base)
-    words = []
-    if dry_run:
+    with fsutil.file_lock(goaltree.lock_path(base)):
+        tree = goaltree.read(base)
+        if tree is None:
+            return {"applied": [], "unmapped": [], "words": [],
+                    "next": "more"}
+        events, unmapped = collect(base)
+        words = []
+        if dry_run:
+            for event in events:
+                words.append("%s %s" % (event["kind"], event["node"]))
+            return {"applied": [], "unmapped": unmapped, "words": words,
+                    "next": goalback.next_step(tree)}
+        made = tree
+        applied = []
         for event in events:
-            words.append("%s %s" % (event["kind"], event["node"]))
-        return {"applied": [], "unmapped": unmapped, "words": words,
+            try:
+                made, result = goalback.apply_event(made, event)
+            except Exception:
+                continue
+            applied.append({"node": event["node"],
+                            "kind": event["kind"],
+                            "word": result.get("word")})
+            words.append("%s %s: %s" % (event["kind"], event["node"],
+                                        result.get("word")))
+        if applied:
+            goaltree.write(base, made)
+            tree = made
+        return {"applied": applied, "unmapped": unmapped, "words": words,
                 "next": goalback.next_step(tree)}
-    made = tree
-    applied = []
-    for event in events:
-        try:
-            made, result = goalback.apply_event(made, event)
-        except Exception:
-            continue
-        applied.append({"node": event["node"],
-                        "kind": event["kind"],
-                        "word": result.get("word")})
-        words.append("%s %s: %s" % (event["kind"], event["node"],
-                                    result.get("word")))
-    if applied:
-        goaltree.write(base, made)
-        tree = made
-    return {"applied": applied, "unmapped": unmapped, "words": words,
-            "next": goalback.next_step(tree)}

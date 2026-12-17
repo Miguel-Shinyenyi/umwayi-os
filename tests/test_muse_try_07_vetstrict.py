@@ -379,6 +379,19 @@ class VetstrictParseTests(unittest.TestCase):
             tmp.cleanup()
 
 
+class VetstrictBacktickTests(unittest.TestCase):
+    def test_a_backticked_command_followed_by_a_sentence_passes_and_is_stored_command_first(self):
+        tmp, root = planted_root()
+        try:
+            code_map = codemap.build(root)
+            split = goalvet.split_backticked("`npm test` runs the suite and checks the cart count")
+            self.assertEqual(split, ["npm test", "runs the suite and checks the cart count"])
+            tree = make_tree(["src/cart.ts"], checks=list(split))
+            self.assertEqual(goalvet.vet_leaf(tree, "1.1", code_map, which=FOUND), [])
+        finally:
+            tmp.cleanup()
+
+
 class VetstrictReplayTests(unittest.TestCase):
     def test_the_four_shop_goals_still_behave(self):
         from umwayi import goalgaps

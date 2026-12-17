@@ -1084,6 +1084,39 @@ def answer(ctx, goal, task, word):
         raise
 
 
+def _grant_allowance(ctx, goal, task):
+    """Muse try 7, budget: the one allowance of a task answered yes with its budget spent.
+
+    When spent is at or over the task budget and the task never got one, the task budget becomes spent plus the
+    original budget, so the rerun has the full original budget again. The packet sha is renewed with it, so the next
+    start does not see a changed packet. The grant is capped by what the goal budget has left. Returns the extra
+    printed lines (none or one). Runs inside the answer lock, after the requeue; its own errors stay unwrapped,
+    because the answer already changed the state."""
+    t = gs.read_task(ctx.root, goal, task)
+    budget = t["packet"].get("budget_uu")
+    spent = int(t.get("spent_uu") or 0)
+    if not (isinstance(budget, int) and not isinstance(budget, bool)):
+        return []
+    if spent < budget:
+        return []
+    if gs.ALLOWANCE_UU_KEY in t or gs.ALLOWANCE_AT_KEY in t:
+        day = t.get(gs.ALLOWANCE_AT_KEY, "")
+        return [f"The task already got its one allowance on {day}. Raise its budget in the goal instead."]
+    g = gs.read_goal(ctx.root, goal)
+    goal_budget = g.get("goal_budget_uu")
+    left = (goal_budget - _spent(ctx, goal)) if (isinstance(goal_budget, int) and not isinstance(goal_budget, bool)) else 0
+    if left <= 0:
+        return ["The goal budget is spent too."]
+    added = min(budget, left)
+    packet = dict(t["packet"], budget_uu=spent + added)
+    sha = gp.packet_from_dict(packet).sha256()
+    gs.write_task(ctx.root, goal, task, dict(t, packet=packet, sha256=sha,
+                                            **{gs.ALLOWANCE_UU_KEY: added, gs.ALLOWANCE_AT_KEY: ctx.when}))
+    if added < budget:
+        return [f"The goal budget has only {left} UU left, so the allowance is {left} UU."]
+    return []
+
+
 def _answer(ctx, goal, task, word):
     """The answer itself; `answer` above only adds the panel refusal entry."""
     _need_goal(goal)
@@ -1102,17 +1135,18 @@ def _answer(ctx, goal, task, word):
             raise
         except gs.GoalError as e:
             raise Refused(f"{str(e).rstrip('.')}. Nothing changed.") from None
+        allowance_note = _grant_allowance(ctx, goal, task) if word == "yes" else []
     finally:
         lock.__exit__(None, None, None)
     if word == "yes":
         queued = f"Goal {goal} task {task} is queued again. Answering starts nothing: run it with umwayi goal run {goal}."
         t = gs.read_task(ctx.root, goal, task)
         if gr.resume_point(ctx.root, goal, task) is not None:  # G-0091
-            ctx.say(queued, *resume_lines(t))
+            ctx.say(queued, *resume_lines(t), *allowance_note)
         elif gr.answered_cap_point(ctx.root, goal, task) is not None:  # muse try 5, step 10: yes after the fix
             # tries ran out, with work on its branch: the next start goes on from that branch (no builder runs),
             # so the rerun lines and the leftover warning do not apply
-            ctx.say(queued, *resume_lines(t))
+            ctx.say(queued, *resume_lines(t), *allowance_note)
         else:
             # muse try 6, step 14: yes after the fix tries ran out, with the branch left and no worktree. A branch
             # with work is made into a worktree again and goes on from its kept commit, so the rerun lines and the
@@ -1122,14 +1156,14 @@ def _answer(ctx, goal, task, word):
             # start, so the rerun lines and the kept-branch line apply but no warning does.
             orphan = gr.answered_orphan_point(ctx.root, goal, task)
             if orphan is not None and orphan[0] == "work":
-                ctx.say(queued, *resume_lines(t))
+                ctx.say(queued, *resume_lines(t), *allowance_note)
             elif orphan is not None and orphan[0] == "refused":
-                ctx.say(queued, *rerun_lines(t),
+                ctx.say(queued, *rerun_lines(t), *allowance_note,
                         "The task's branch sits at a base main does not hold, so the next start renames the branch "
                         "aside to a kept name (umwayi/kept/<goal>-<task>-<N>, never deleted) and builds from the "
                         "start on a fresh branch from main.")
             elif orphan is not None:
-                ctx.say(queued, *rerun_lines(t),
+                ctx.say(queued, *rerun_lines(t), *allowance_note,
                         "The task's branch holds no work, so the next start makes its worktree again from the "
                         "branch and builds from the start in it.")
             else:
@@ -1138,11 +1172,11 @@ def _answer(ctx, goal, task, word):
                 except (UmwayiError, ValueError, OSError):
                     leftover = None
                 if leftover is not None and len(leftover) == 1 and leftover[0][0] == "task-branch":
-                    ctx.say(queued, *rerun_lines(t),
+                    ctx.say(queued, *rerun_lines(t), *allowance_note,
                             f"If the branch {leftover[0][1]} is still there, the next start stops as leftover until "
                             f"you remove it with git branch -d {leftover[0][1]}.")
                 else:
-                    ctx.say(queued, *rerun_lines(t),
+                    ctx.say(queued, *rerun_lines(t), *allowance_note,
                             "If the task's worktree or branch is still there, the next start stops as leftover until you remove it "
                             "with git worktree remove.")
     else:
@@ -1150,17 +1184,31 @@ def _answer(ctx, goal, task, word):
     return OK
 
 
+def _allowance_line(t):
+    """Muse try 7, budget: the one line that names the task's allowance, or None when it has none."""
+    added = t.get(gs.ALLOWANCE_UU_KEY)
+    budget = t["packet"].get("budget_uu")
+    if not (isinstance(added, int) and not isinstance(added, bool) and added >= 1):
+        return None
+    if not (isinstance(budget, int) and not isinstance(budget, bool)):
+        return None
+    return (f"Allowance: {added} UU added once, so the rerun has {budget} UU. "
+            "(the budget is raised once per task)")
+
+
 def rerun_lines(t):
     """B2 of the self-build blockers: what yes means for a task, said before it runs. Yes runs the task again from its packet: the builder
     starts over, then the tester and the check. The task budget is not reset by a rerun, so the UU left is said here, from the task file."""
+    line = _allowance_line(t)
     return ["Yes means run it again: the builder starts the task over from its packet, then the tester and the guide's check.",
-            *_budget_lines(t)]
+            *([line] if line is not None else []), *_budget_lines(t)]
 
 
 def resume_lines(t):
     """G-0091: what yes means for a stale task whose commit is kept (`goalrun.resume_point`)."""
+    line = _allowance_line(t)
     return ["Yes means go on from the kept commit: umwayi merges main into the task branch, then the tester and the guide's "
-            "check run. No builder runs.", *_budget_lines(t)]
+            "check run. No builder runs.", *([line] if line is not None else []), *_budget_lines(t)]
 
 
 def _budget_lines(t):
