@@ -1,5 +1,5 @@
 date: 2026-12-17
-pr: none
+pr: 492
 what: G-0304 part 2: three helper seats and the swap when one reaches its limit
 tests: python3 -m unittest tests.test_g0304_switch
 
