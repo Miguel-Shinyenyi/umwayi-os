@@ -198,7 +198,7 @@ class RouteHelpTests(unittest.TestCase):
         _, calls = self.run_help()
         self.assertTrue(calls)
         for argv in calls:
-            self.assertEqual(argv[:4], ["runuser", "-u", container.PROBE_USER, "--"])
+            self.assertEqual([os.path.basename(argv[0]), *argv[1:4]], ["runuser", "-u", container.PROBE_USER, "--"])
             self.assertEqual(argv[-1], "--help")
 
     def test_at_most_six_lines_per_cli(self):

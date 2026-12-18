@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import signal
 import subprocess
 import threading
@@ -46,8 +47,46 @@ LIVE_SNAPSHOT_S = 1800  # while a slice runs: a container that dies loses at mos
 GIT_IDENTITY = (("user.name", "umwayi-os"), ("user.email", "umwayi-os@users.noreply.github.com"), ("init.defaultBranch", "main"))
 
 
+RUNUSER_DIRS = ("/usr/sbin", "/sbin", "/usr/bin", "/bin")
+
+
+def runuser_path() -> str:
+    """Where `runuser` is, looked up at the time of the call, or the plain name. Python finds a bare program name on the
+    PATH of the `env` it is given, and the narrow environments of a status command and a helper start (`PATH=/usr/local/bin:
+    /usr/bin:/bin`) do not hold /usr/sbin, where Debian keeps `runuser`: a bare name raised FileNotFoundError for every call
+    (the owner's slice of 2026-12-18, G-0330)."""
+    for folder in RUNUSER_DIRS:  # a plain file check, so a test that replaces `shutil.which` does not reach this
+        candidate = os.path.join(folder, "runuser")
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return "runuser"
+
+
+def _found(argv):
+    """`argv` with a leading plain `runuser` replaced by its found path. `as_user` still builds the plain name; the two
+    runners below (`_run`, `_capture`) are the only places a program is started, so the path is put in front there."""
+    if argv and argv[0] == "runuser":
+        return [runuser_path(), *list(argv)[1:]]
+    return argv
+
+
+def runuser_argv(user, argv) -> list:
+    """`[runuser path, "-u", user, "--", *argv]`: the probe code starts programs with `subprocess.run` itself, which does not
+    pass through `_run`, so it builds its argv with the found path here (G-0330). `as_user` keeps the plain name because
+    tests pin its shape, and `_run`/`_capture` put the path in front for it."""
+    return [runuser_path(), "-u", user, "--", *argv]
+
+
+def fault_words(exc) -> str:
+    """Why a program could not be started, as fixed words: the class name of the exception and, for an OSError, its errno
+    number. Never the message text (a message can hold a path or a value)."""
+    name = type(exc).__name__
+    errno = getattr(exc, "errno", None) if isinstance(exc, OSError) else None
+    return f"{name} errno {errno}" if errno is not None else name
+
+
 def _run(argv, **kw):
-    return subprocess.run(argv, check=False, **kw).returncode
+    return subprocess.run(_found(argv), check=False, **kw).returncode
 
 
 def user_exists(name: str) -> bool:
@@ -173,7 +212,7 @@ def scrub_lines(text, count=OUTPUT_LINES) -> list:
 def _capture(argv, **kw):
     """Run a status command again with its output kept: `(exit code, text)`. Used only after a failed check, to show a
     redacted head of the first line (G-0323)."""
-    r = subprocess.run(argv, check=False, capture_output=True, text=True, errors="replace", **kw)
+    r = subprocess.run(_found(argv), check=False, capture_output=True, text=True, errors="replace", **kw)
     return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 
@@ -191,8 +230,8 @@ def status_head(name, environ, project, which=None, capture=_capture) -> str | N
     try:
         code, text = capture(as_user(project, [found, *tail]), env=env, cwd=project.home if os.path.isdir(project.home) else None,
                              timeout=20, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:  # a run that could not start: the kind, names only
+        return f"could not run: {fault_words(exc)}"
     head = scrub_head(text)
     return f'exit {code}, status_head: "{head}"' if head else f"exit {code}"
 
@@ -217,7 +256,7 @@ def import_opencode(project, run, capture, out, which=None):
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user, "LOGNAME": project.user,
            "LANG": "C.UTF-8"}
     argv = as_user(project, [found, "auth", "import", "--standalone", path])
-    head = None
+    head = fault = None
     try:
         if capture is not None:
             code, text = capture(argv, env=env, cwd=project.home, timeout=IMPORT_S, stdin=subprocess.DEVNULL)
@@ -225,13 +264,15 @@ def import_opencode(project, run, capture, out, which=None):
         else:
             code = run(argv, env=env, cwd=project.home, timeout=IMPORT_S, stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        code = -1
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        code, fault = -1, fault_words(exc)
     try:
         os.remove(path)
     except OSError:
         pass
     out(f"project {project.id}: opencode credentials imported (exit {code})")
+    if fault:
+        out(f"project {project.id}: opencode import could not run: {fault}")
     if code != 0 and head:
         out(f'project {project.id}: opencode import status_head: "{head}"')
     return code
@@ -275,7 +316,9 @@ def _signed_in(name, environ, project=None, which=None, run=_run, notes=None, fa
                 fallback["ok"] = code == 0
             return code == 0
         return False
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError) as exc:  # the command could not start or ran out of time: say which kind
+        if notes is not None:
+            notes[f"{name}_fault"] = fault_words(exc)
         return False
 
 
@@ -308,6 +351,8 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
                 signed += 1
         else:
             seen = status_head(name, environ, project, which, capture) if capture is not None else None
+            if not seen and notes.get(f"{name}_fault"):  # the first check could not start: the same fault, names only
+                seen = f"could not run: {notes[f'{name}_fault']}"
             lines.append(f"project {project.id}: helper {name}: not signed in" + (f" ({seen})" if seen else "")
                          + f" (repair: {SIGNIN_REPAIR[name]}).")
     return {"lines": lines, "signed": signed, "installed": installed}
@@ -684,7 +729,7 @@ def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out
 
         def as_probe_user(argv, **kw):
             kw["cwd"] = cwd  # the sweep's own scratch folder is root's; this one belongs to the probe user
-            done = run(["runuser", "-u", PROBE_USER, "--", *argv], **kw)
+            done = run(runuser_argv(PROBE_USER, argv), **kw)
             if current[0] not in heads:
                 raw = getattr(done, "stdout", b"") or b""
                 heads[current[0]] = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
@@ -789,7 +834,7 @@ def probe_platforms(home, cwd, installed, run, out, environ, which=None) -> dict
     results = {}
 
     def run_as_probe(argv, env, **kw):
-        return run(["runuser", "-u", PROBE_USER, "--", *argv], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+        return run(runuser_argv(PROBE_USER, argv), cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=PLATFORM_S, **kw)
 
     def capture(argv, **kw):
@@ -900,10 +945,10 @@ def route_help(run=subprocess.run, ensure=None, out=print) -> None:
             out(f"route_help: {cli}: the command is not in the image")
             continue
         try:
-            done = run(["runuser", "-u", PROBE_USER, "--", found, "--help"], env=env, cwd="/tmp", timeout=HELP_S,
+            done = run(runuser_argv(PROBE_USER, [found, "--help"]), env=env, cwd="/tmp", timeout=HELP_S,
                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        except (OSError, subprocess.SubprocessError):
-            out(f"route_help: {cli}: the help did not answer")
+        except (OSError, subprocess.SubprocessError) as exc:  # the kind of fault, names only (G-0330)
+            out(f"route_help: {cli}: the help did not answer: could not run: {fault_words(exc)}")
             continue
         raw = getattr(done, "stdout", b"") or b""
         text = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
@@ -935,7 +980,7 @@ def probe(volume_dir: str, run=_run) -> dict:
     import fcntl
     out = {"kernel": os.uname().release, "uid": os.getuid()}
     out["useradd"] = run(["useradd", "--create-home", "umwayi-probe"]) == 0
-    out["runuser"] = run(["runuser", "-u", "umwayi-probe", "--", "true"]) == 0
+    out["runuser"] = run(runuser_argv("umwayi-probe", ["true"])) == 0
     for name, folder in (("flock_disk", "/tmp"), ("flock_volume", volume_dir)):
         path = os.path.join(folder, ".probe.lock")
         try:
