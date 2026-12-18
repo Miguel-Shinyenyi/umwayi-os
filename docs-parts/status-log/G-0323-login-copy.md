@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 502
 what: a slice copies only the known credential file of Codex, Muse and OpenCode, says why a CLI folder was refused, and shows a redacted status head
 tests: python3 -m unittest tests.test_g0323_login_copy tests.test_g0304_logins tests.test_deploy_snapshot tests.test_deploy_container
 
