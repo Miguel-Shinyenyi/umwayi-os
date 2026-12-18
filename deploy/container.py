@@ -166,6 +166,46 @@ def status_head(name, environ, project, which=None, capture=_capture) -> str | N
     return f'exit {code}, status_head: "{head}"' if head else f"exit {code}"
 
 
+OPENCODE_EXPORT = ".config/opencode/export.json"  # made once by the owner: `opencode auth export` (snapshot.LOGIN_FILES)
+IMPORT_S = 60
+
+
+def import_opencode(project, run, capture, out, which=None):
+    """Load the owner's exported OpenCode credentials into the project user's own OpenCode database, then delete the copy.
+
+    OpenCode keeps its login in a database that also holds session history, so the database is never copied; the owner's
+    export file is (`snapshot.LOGIN_FILES`). Returns None when the file is not in the home, else the exit code of
+    `opencode auth import --standalone FILE` (-1 when it could not run or ran out of time). The command runs as the project
+    user with a built from nothing environment. One fixed line is printed with the exit code; on a failure also the
+    scrubbed first line of its output, never the output. The copy of the export is removed in every case."""
+    import shutil
+    path = os.path.join(project.home, OPENCODE_EXPORT)
+    if not os.path.isfile(path):
+        return None
+    found = (which or shutil.which)("opencode") or "opencode"
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user, "LOGNAME": project.user,
+           "LANG": "C.UTF-8"}
+    argv = as_user(project, [found, "auth", "import", "--standalone", path])
+    head = None
+    try:
+        if capture is not None:
+            code, text = capture(argv, env=env, cwd=project.home, timeout=IMPORT_S, stdin=subprocess.DEVNULL)
+            head = scrub_head(text) if code != 0 else None
+        else:
+            code = run(argv, env=env, cwd=project.home, timeout=IMPORT_S, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        code = -1
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    out(f"project {project.id}: opencode credentials imported (exit {code})")
+    if code != 0 and head:
+        out(f'project {project.id}: opencode import status_head: "{head}"')
+    return code
+
+
 def _signed_in(name, environ, project=None, which=None, run=_run, notes=None) -> bool | None:
     """Whether helper `name` is signed in, by its own status command. None for a helper with no status command
     (`sign_in_unchecked`). True or False otherwise; only the exit code is read, never any output or value.
@@ -379,6 +419,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         if logins:
             installed = login_store.install(login_base, project.home, (owner_of or _owner_of)(project), chown)
             out(login_store.line(project.id, installed))
+            imported = import_opencode(project, run, capture, out, which)
+            if imported is not None:
+                result["opencode_import"] = imported
             again = signin_report(project, environ, which, run, capture)
             for text in again["lines"]:
                 out(text)

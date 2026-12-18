@@ -13,7 +13,7 @@ that has the Volume (docs/modal-deploy.md). A slice then does this:
     write_back  keep them on the Volume, one file at a time under a temporary name, then a rename;
     remove      delete every copy from the home, before the snapshot is written and again on any way out.
 
-For the CLIs whose credential file is known (`snapshot.LOGIN_FILES`: codex, muse, opencode) only that one file is copied,
+For the CLIs whose credential file is known (`snapshot.LOGIN_FILES`: codex, muse, and opencode's export file) only that one file is copied,
 read back and written back, not the folder around it: those folders also hold sessions, logs and caches, which made a
 whole folder look too big. For every other CLI the whole folder rule stays. A refusal carries one word of a closed set
 (`symlink`, `too_big`, `too_many`, `kind`), and the report names it per CLI; it never shows a file name or content.

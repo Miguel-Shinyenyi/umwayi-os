@@ -45,7 +45,7 @@ class AllowlistTests(Base):
         self.assertEqual(sorted(snapshot.LOGIN_FILES), ["codex", "muse", "opencode"])
         self.assertEqual(snapshot.LOGIN_FILES["codex"], (".codex/auth.json",))
         self.assertEqual(snapshot.LOGIN_FILES["muse"], (".config/muse/auth.json",))
-        self.assertEqual(snapshot.LOGIN_FILES["opencode"], (".local/share/opencode/auth.json",))
+        self.assertEqual(snapshot.LOGIN_FILES["opencode"], (".config/opencode/export.json",))  # G-0323: auth.json was falsified by the owner's listing
         for cli, files in snapshot.LOGIN_FILES.items():
             for rel in files:
                 self.assertTrue(any(rel.startswith(path + "/") for path in snapshot.LOGIN_PATHS[cli]), rel)
@@ -68,12 +68,20 @@ class AllowlistTests(Base):
     def test_muse_and_opencode_copy_only_their_credential_file(self):
         put(self.mount, ".config/muse/auth.json")
         put(self.mount, ".config/muse/cache.bin")
-        put(self.mount, ".local/share/opencode/auth.json")
-        put(self.mount, ".local/share/opencode/log/a.log")
+        put(self.mount, ".config/opencode/export.json")
         put(self.mount, ".config/opencode/opencode.json")
+        put(self.mount, ".local/share/opencode/log/a.log")
         report = self.install()
         self.assertEqual(sorted(report["present"]), ["muse", "opencode"])
-        self.assertEqual(self.files_in_home(), [".config/muse/auth.json", ".local/share/opencode/auth.json"])
+        self.assertEqual(self.files_in_home(), [".config/muse/auth.json", ".config/opencode/export.json"])
+
+    def test_the_opencode_database_is_never_copied(self):
+        for name in ("opencode.db", "opencode.db-wal", "opencode.db-shm"):
+            put(self.mount, ".local/share/opencode/" + name, b"sessions " + PLANT)
+        put(self.mount, ".config/opencode/export.json")
+        self.install()
+        self.assertEqual(self.files_in_home(), [".config/opencode/export.json"])
+        self.assertIn(".local/share/opencode", snapshot.LOGIN_EXCLUDES)
 
     def test_a_symlink_named_auth_json_is_refused_with_the_reason_symlink(self):
         outside = put(self.base, "outside/secret")
@@ -317,11 +325,84 @@ class VersionTests(Base):
         self.assertFalse(os.path.exists((self.base / "seen").read_text().strip()))
 
 
+class OpencodeImportTests(FakeBase):
+    EXPORT = ".config/opencode/export.json"
+
+    def setUp(self):
+        super().setUp()
+        self.lines = []
+        self.calls = []
+
+    def runner(self, code=0, text=""):
+        def capture(argv, **kw):
+            self.calls.append((argv, kw))
+            return code, text
+        return capture
+
+    def import_it(self, capture="default", run=None):
+        capture = self.runner() if capture == "default" else capture
+        return container.import_opencode(self.p, run or (lambda argv, **kw: self.calls.append((argv, kw)) or 0), capture,
+                                         self.lines.append, which=lambda n: "/usr/local/bin/" + n)
+
+    def plant(self):
+        return put(self.home, self.EXPORT)
+
+    def test_with_the_export_file_the_import_command_is_built_exactly_and_the_file_is_deleted(self):
+        path = self.plant()
+        self.assertEqual(self.import_it(), 0)
+        argv, kw = self.calls[0]
+        self.assertEqual(argv, ["runuser", "-u", "umwayi-toy", "--", "/usr/local/bin/opencode", "auth", "import", "--standalone", str(path)])
+        self.assertEqual(sorted(kw["env"]), ["HOME", "LANG", "LOGNAME", "PATH", "USER"])
+        self.assertEqual(kw["timeout"], 60)
+        self.assertEqual(kw["stdin"], subprocess.DEVNULL)
+        self.assertFalse(path.exists(), "the copy of the export is gone after the import")
+        self.assertEqual(self.lines, ["project toy: opencode credentials imported (exit 0)"])
+
+    def test_without_the_export_file_no_command_runs_and_nothing_is_printed(self):
+        self.assertIsNone(self.import_it())
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.lines, [])
+
+    def test_a_failed_import_prints_one_fixed_line_and_a_scrubbed_head_and_still_deletes_the_file(self):
+        path = self.plant()
+        text = f"import failed for someone@example.test token={FAKE_KEY}\n{PLANT_TEXT}\nsecond line"
+        self.assertEqual(self.import_it(self.runner(2, text)), 2)
+        self.assertEqual(self.lines[0], "project toy: opencode credentials imported (exit 2)")
+        joined = "\n".join(self.lines)
+        for secret in (FAKE_KEY, PLANT_TEXT, "someone@example.test", "second line"):
+            self.assertNotIn(secret, joined)
+        self.assertFalse(path.exists())
+
+    def test_a_successful_import_prints_no_output_of_the_command(self):
+        self.plant()
+        self.import_it(self.runner(0, f"imported {FAKE_KEY} {PLANT_TEXT}"))
+        self.assertEqual(self.lines, ["project toy: opencode credentials imported (exit 0)"])
+
+    def test_a_command_that_raises_reads_as_exit_minus_1_and_the_file_is_deleted(self):
+        path = self.plant()
+
+        def boom(argv, **kw):
+            raise subprocess.TimeoutExpired(argv, 60)
+        self.assertEqual(self.import_it(boom), -1)
+        self.assertEqual(self.lines, ["project toy: opencode credentials imported (exit -1)"])
+        self.assertFalse(path.exists())
+
+    def test_without_a_capture_the_runner_gets_the_output_thrown_away(self):
+        self.plant()
+        self.import_it(None)
+        argv, kw = self.calls[0]
+        self.assertEqual(kw["stdout"], subprocess.DEVNULL)
+        self.assertEqual(kw["stderr"], subprocess.DEVNULL)
+        self.assertEqual(self.lines, ["project toy: opencode credentials imported (exit 0)"])
+
+
 class DocsTests(unittest.TestCase):
     def test_the_deploy_doc_names_the_allowlist_the_reasons_and_the_status_head(self):
         doc = (Path(__file__).resolve().parent.parent / "docs" / "modal-deploy.md").read_text(encoding="utf-8")
-        for word in ("LOGIN_FILES", "status_head", "too_many", "symlink", "too_big", "kind", "unverified"):
+        for word in ("LOGIN_FILES", "status_head", "too_many", "symlink", "too_big", "kind", "unverified",
+                     "auth export", "auth import"):
             self.assertIn(word, doc, word)
+        self.assertNotIn(".local/share/opencode/auth.json", doc.replace("never `.local/share/opencode/auth.json`", ""))
 
 
 if __name__ == "__main__":

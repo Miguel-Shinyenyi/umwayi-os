@@ -43,13 +43,16 @@ LOGIN_PATHS = {
 }
 # The one credential file of a CLI, where it is known: only these files are copied into a slice and written back, never the
 # folder around them (sessions, logs and caches). Names only. Sources: codex from its docs (UNVERIFIED on the image), muse
-# from the owner's own login output ("Credential saved to .../.config/muse/auth.json"), opencode from its public docs
-# (UNVERIFIED). Every path here lies under a path of LOGIN_PATHS, and LOGIN_EXCLUDES still keeps the whole folders out of a
-# snapshot. A CLI not listed keeps the whole-folder rule of deploy/logins.py.
+# from the owner's own login output ("Credential saved to .../.config/muse/auth.json"). OpenCode keeps its login inside a
+# database (`.local/share/opencode/opencode.db`, which also holds the session history and is never copied: the owner's
+# listing of 2026-12-18 showed there is no auth.json), so its file is an EXPORT the owner makes once with
+# `opencode auth export` and the slice loads with `opencode auth import` (deploy/container.py, `import_opencode`).
+# Every path here lies under a path of LOGIN_PATHS, and LOGIN_EXCLUDES still keeps the whole folders out of a snapshot. A CLI
+# not listed keeps the whole-folder rule of deploy/logins.py.
 LOGIN_FILES = {
     "codex": (".codex/auth.json",),
     "muse": (".config/muse/auth.json",),
-    "opencode": (".local/share/opencode/auth.json",),
+    "opencode": (".config/opencode/export.json",),
 }
 LOGIN_EXCLUDES = tuple(path for paths in LOGIN_PATHS.values() for path in paths)
 LEASE = "LEASE"
