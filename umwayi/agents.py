@@ -1470,14 +1470,17 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
         extra += ["--effort", check_effort(effort)]
     elif mode == RUN and agent.platform == "claude-code" and getattr(agent, "effort", None) is not None:
         extra += ["--effort", check_effort(agent.effort)]  # the file effort; an explicit --effort wins
+    # The session words come right after the settings, before --max-turns, --model, --effort and the prompt, so the tail of the
+    # argv (the options the callers and tests pin) is the same with or without a session.
+    session_words = []
     if mode == RUN and agent.platform == "claude-code" and session is not None and checked_session(agent) is not False:
-        extra += list(session.flags)  # one session per helper and project: --session-id the first time, --resume after
+        session_words += list(session.flags)  # one session per helper and project: --session-id the first time, --resume after
     elif mode == RUN and agent.platform == "claude-code" and checked_session(agent) is not None:
         if agent.session is True:
             if task_id is not None:
-                extra += ["--session-id", session_id_for(task_id)]
+                session_words += ["--session-id", session_id_for(task_id)]
         else:
-            extra += ["--no-session-persistence"]
+            session_words += ["--no-session-persistence"]
     root = Path(root)
     if mode == LOGIN:  # the sign-in, never an agent (10.R12.9, 10.R12.13)
         if agent.platform == "claude-code" and agent.transport == ACP:
@@ -1495,7 +1498,7 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
     if agent.platform == "claude-code":
         settings = claude_settings(python, hook_path("claude-code", src), root, sandbox=sandbox, broker=broker, scope=scope)
         if mode == RUN:
-            argv = [command_path, "-p", "--permission-mode", "default", "--settings", settings]
+            argv = [command_path, "-p", "--permission-mode", "default", "--settings", settings, *session_words]
             if agent.max_turns is not None:
                 argv += ["--max-turns", str(agent.max_turns)]
             argv += extra
@@ -3877,12 +3880,15 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
                        task_id=task_id, session=sess)
             result = run.go()
             if sess is not None:
-                if result.code not in (2, 64):
+                # A run that was refused or asked (2, 3, 64) before any program started made no session: write nothing down
+                # and say nothing about it, or the next start would look for a session that never existed.
+                began = result.code not in (2, 3, 64) or getattr(run, "started", None) is not None
+                if began:
                     sess.note_start()
                     if omode == "full":
                         sess.note_oriented(osize)
-                if sess.line is not None:
-                    result = Result(result.code, [sess.line] + list(result.lines))
+                    if sess.line is not None:
+                        result = Result(result.code, [sess.line] + list(result.lines))
             if oline is not None:
                 result = Result(result.code, [oline] + list(result.lines))
         return run, result

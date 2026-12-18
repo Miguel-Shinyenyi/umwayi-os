@@ -155,6 +155,20 @@ class StartAndResumeTests(Base):
             self.assertTrue(b.note_start())
             self.assertEqual(hs.read_record(self.root, "c")["count"], 2)
 
+    def test_a_first_ever_start_says_nothing_about_a_lost_session(self):
+        with self.use() as a:
+            self.assertIsNone(a.line)
+            self.assertEqual(a.flags[0], "--session-id")
+            self.assertFalse(a.resume)
+
+    def test_a_run_that_never_started_leaves_no_record_to_find_lost_later(self):
+        # a refused or asked run (exit 2, 3, 64) does not call note_start, so the next start is a first start again
+        with self.use() as a:
+            self.assertIsNone(a.line)
+        with self.use() as b:
+            self.assertIsNone(b.line)
+            self.assertIsNone(hs.read_record(self.root, "c"))
+
     def test_the_record_holds_names_only(self):
         with self.use() as a:
             a.note_start()
@@ -411,6 +425,16 @@ class ArgvTests(unittest.TestCase):
     def session(self, resume=False, platform="claude-code"):
         sid = hs.helper_session_id("p", "x")
         return hs.Session("/r", "x", platform, "p", 0, sid, resume, None, None, True)
+
+    def test_the_session_words_come_before_the_options_whose_order_callers_pin(self):
+        argv = self.build(claude_agent(), session=self.session(resume=True))
+        self.assertEqual(argv[-1], "p")
+        i = argv.index("--resume")
+        self.assertEqual(argv[i + 1], hs.helper_session_id("p", "x"))
+        self.assertGreater(i, argv.index("--settings"))
+        for word in ("--max-turns", "--model", "--effort"):
+            if word in argv:
+                self.assertGreater(argv.index(word), i)
 
     def test_without_a_session_the_argv_is_the_one_of_before(self):
         plain = self.build(claude_agent())
