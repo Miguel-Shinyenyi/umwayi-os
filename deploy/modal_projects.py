@@ -64,7 +64,7 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 PROJECTS = pj.load()
 
 _base = modal.Image.debian_slim(python_version="3.12").apt_install("git", "gh", "util-linux", "passwd", "curl",
-                                                                   "ca-certificates", "xz-utils")
+                                                                   "ca-certificates", "xz-utils", "libsecret-1-0")
 for _command in imagecmds.NODE_COMMANDS:
     _base = _base.run_commands(_command)
 if HELPER_VERSION:
