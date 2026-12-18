@@ -22,8 +22,9 @@ Secret umwayi-helper is gone. Modal has no optional Secret, so a deploy needs um
 its sign-in in login files has no variable to put there (docs/modal-deploy.md lists each as an owner decision).
 Volumes: besides each project's own Volume, one private Volume `umwayi-cli-logins` holds the sign ins of the helper CLIs, a
 folder per user id (`deploy/logins.py`). It is never part of a snapshot and never mounted by `modal_web.py`.
-Every run is labelled cooperative: nothing here is called enforced or confined. No project is enabled until the owner
-sets `enabled` in the projects file, so a deploy of this file as it is schedules nothing.
+Every run is labelled cooperative: nothing here is called enforced or confined. A project runs only when the owner sets
+`enabled` in the projects file. The owner set it for the `self` project on 2026-12-18, so a deploy now schedules a
+slice of that project every six hours. A slice that finds no signed in helper starts nothing and says so.
 
 Only this file and `modal_app.py` import `modal`. `tests/test_modal_projects.py` reads this file as source.
 """

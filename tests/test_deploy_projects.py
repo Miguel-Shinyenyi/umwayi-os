@@ -17,10 +17,10 @@ def text(*items):
 
 
 class FileTests(unittest.TestCase):
-    def test_the_real_file_is_well_formed_and_nothing_runs_until_the_owner_enables_it(self):
+    def test_the_real_file_is_well_formed_and_only_the_owners_enabled_projects_run(self):
         found = pj.load()
         self.assertEqual([p.kind for p in found].count("self"), 1)
-        self.assertFalse(any(p.enabled for p in found))
+        self.assertEqual([p.id for p in found if p.enabled], ["self"])  # the owner enabled the self project on 2026-12-18; no other
         self.assertEqual(pj.main(["check"], out=lambda s: None), 0)
 
     def test_the_example_file_shows_a_toy_and_two_hackathon_projects_and_enables_none(self):
