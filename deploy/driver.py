@@ -42,7 +42,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from deploy import notify, projects as pj, rootstate, safety, shadow
+from deploy import notify, projects as pj, rootstate, safety, seed, shadow
 from umwayi import budget, fsutil, logbook, trouble
 from umwayi.errors import UmwayiError
 
@@ -210,6 +210,10 @@ class Driver:
                 return "home_not_made"
             if not self.clone(self.p.repo, str(self.root)):
                 return "clone_failed"
+        try:  # the personal files of the seed (deploy/seed.py): absent ones only, never over a file that is there
+            seed.place(self.home, self.root, self.out, self.p.id)
+        except OSError:
+            self.out(f"project {self.p.id}: the seed could not be placed. The slice goes on.")
         if not safety.install_hook(self.root, self.p.kind, TOOL, repo=self.p.repo):
             return "hook_not_installed"
         return None
@@ -563,6 +567,7 @@ class Driver:
         asked for a drain. (the worst exit code, the fixed word of why it was drained or cut or None, restarts)."""
         env = dict(self.environ, PYTHONPATH=TOOL, PYTHONDONTWRITEBYTECODE="1")
         env["UMWAYI_PROJECT_KIND"] = self.p.kind  # umwayi/blocklist.py: a hackathon project with no blocklist pushes nothing
+        env["UMWAYI_SEATS"] = "1"  # G-0332: umwayi/goalrun.py seats the builders (a word, never a value; docs/builder-seats.md)
         env.pop("UMWAYI_GUIDES", None)  # only the project's own list reaches the loop
         if getattr(self.p, "guides", ()):
             env["UMWAYI_GUIDES"] = ",".join(self.p.guides)  # umwayi/goalloop.py: the guides take turns

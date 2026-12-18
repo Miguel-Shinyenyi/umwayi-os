@@ -19,6 +19,7 @@ No key, no run text and no notes are ever written by this module.
 from __future__ import annotations
 
 from umwayi import routeswitch as rsw
+from umwayi.datarule import reads_user_text  # noqa: F401  the one data rule (G-0332); the name is kept for patching in tests
 
 CONSTANT = rsw.CONSTANT
 LINE_NO_HELPER = "Seat %d: no helper is free for this task, so nothing was started."
@@ -169,3 +170,70 @@ def waiting(root, by: str) -> list:
 def answer(root, n: int, by: str, agree: bool, now: int) -> dict:
     """The user's or the admin's answer to switch n, stored as fixed words by the switch."""
     return rsw.answer(root, n, by, agree, now)
+
+
+# ----------------------------------------------------------------------------------------- the builders (G-0332)
+# The owner, 2026-12-18: seat the builders at the `umwayi agent run NAME` launch of `umwayi/goalrun.py`. The goal loop calls
+# the two functions below only when the environment word `UMWAYI_SEATS=1` is set (the container sets it, `deploy/container.py`
+# `child_environ`); with no word nothing here is called and a builder starts exactly as before. A swap is a different AGENT of
+# agents.yaml (its own platform, gate and budget follow), chosen from the builders some approved goal of the root already
+# names; a helper of another platform is only seated when the data rule allows it to see a user's text.
+LINE_BUILDER_STATE = "Seat %d: the routes file cannot be read, so the builder ran as named and no switch was made."
+LINE_BUILDER_NONE = "Seat %d: no other helper is free, so the builder ran as named."
+LINE_BUILDER_NO_AGENT = "Seat %d: helper %s holds the seat but no known builder uses it, so the builder ran as named."
+LINE_BUILDER_DATA = "Seat %d: helper %s may not be sent a user's text, so the builder ran as named."
+LINE_BUILDER_SEATED = "Seat %d: platform %s is at its limit, so builder %s takes over (helper %s)."
+LIMIT_TEXT = "usage limit reached"  # one fixed phrase that the switch reads as a limit; nothing else is ever passed
+
+
+def builder_choice(root, agent, platform, by_platform, now, may_see=None) -> dict:
+    """Which agent builds, when the named builder `agent` (of `platform`) is asked for: {"agent", "line"}.
+
+    `by_platform` maps a platform to the known builder agent of that platform. The answer is `agent` itself (no line) for
+    Claude Code, for a platform that holds no seat, and when the seat still holds the same helper; it is `agent` with one fixed
+    line when nothing can be swapped (the routes file cannot be read, no helper is free, no known builder uses the helper, or
+    the data rule says the helper may not see a user's text: fail closed to the builder as named, which is what ran before). Only
+    when another helper holds the seat and a known builder of its platform may see the text is that builder returned, with
+    a line. The text of a builder's task is project text, so the data rule is always asked (`may_see(agent_name)`, default
+    `reads_user_text`). Never raises on a bad state: the routes file is read through the switch."""
+    as_named = {"agent": agent, "line": None}
+    seat = seat_for(root, platform)
+    if seat is None or seat == 0:
+        return as_named
+    if not state_ok(root):
+        return {"agent": agent, "line": LINE_BUILDER_STATE % seat}
+    got = helper_for(root, seat, now)
+    helper = got["helper"]
+    if helper is None:
+        return {"agent": agent, "line": LINE_BUILDER_NONE % seat}
+    if helper == platform:
+        return as_named
+    target = by_platform.get(helper)
+    if not target:
+        return {"agent": agent, "line": LINE_BUILDER_NO_AGENT % (seat, helper)}
+    ask = may_see or (lambda name: reads_user_text(root, name))
+    try:
+        allowed = bool(ask(target))
+    except Exception:
+        allowed = False
+    if not allowed:
+        return {"agent": agent, "line": LINE_BUILDER_DATA % (seat, helper)}
+    return {"agent": target, "line": LINE_BUILDER_SEATED % (seat, platform, target, helper)}
+
+
+def builder_limited(root, platform, now, reset_s: int = rsw.DEFAULT_RESET_S) -> dict:
+    """A builder of `platform` stopped at its usage limit (the goal loop saw the limit line, `umwayi/usagepause.py`). Mark
+    the helper that holds that platform's seat as used up, so the NEXT builder start gets a fresh one. Returns {"line"}: a
+    fixed line or None. Seat 0 and a platform with no seat change nothing. The run that stopped is paused and started again
+    by the loop as before; the swap shows at its next start. Only the fixed phrase is read; no run text is passed in."""
+    seat = seat_for(root, platform)
+    if seat is None or seat == 0:
+        return {"line": None}
+    state = rsw.read_state(root)
+    if not state["ok"] or state["seats"][seat] != platform:  # the seat already holds another helper: nothing of it ran
+        return {"line": None}
+    try:
+        got = rsw.on_run_end(root, seat, 1, LIMIT_TEXT, int(now), reset_s)
+    except (OSError, ValueError):
+        return {"line": LINE_NOT_WRITTEN}
+    return {"line": got.get("line")}

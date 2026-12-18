@@ -1,0 +1,302 @@
+"""The seed step (G-0326): the personal files of a root reach a project on Modal, once, without going through git.
+
+A fresh slice clones the public repo and has none of the files that stay out of git: the queue, `agents.yaml`,
+`autonomy.yaml`, `main-goal.md`, `memory/`, the logbook files. The owner copies them to the project's Volume through the
+terminal (`docs/umwayi-seed.sh`, which runs `modal volume put`) into the folder `seed/` at the top of the Volume. A slice
+then does two small steps, in the way a new user's home is filled from /etc/skel: it never overwrites a file that is there.
+
+    stage  (`apply`)  at slice start, after the home is restored and the project's user exists: the files of `seed/` are
+                      copied into `<home>/.seed/`, owned by the project's user. A marker `seed/.applied` (a count only) says
+                      it was done; a later slice stages nothing until the owner adds a marker `seed/.again`.
+    place  (`place`)  in the driver's `prepare`, after the clone: each staged file that is absent from the project's root
+                      is copied there (folders mode 0700, files 0600), and the root's own `.git/info/exclude` gets a line
+                      for each name, so a builder cannot commit a personal file into the public repo. The staging is
+                      removed. No file is ever overwritten.
+
+Only counts are printed. No file name and no content is ever printed or returned except by `plan`, which is names and
+sizes for the owner's own terminal. Standard library only; nothing here uses the network or starts a process.
+
+    python3 -m deploy.seed plan --root DIR [--queue-file NAME] [--with-state]   names and sizes; exit 2 when anything is refused
+    python3 -m deploy.seed info PROJECT [--projects FILE]                       volume=NAME and queue_file=NAME
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+import sys
+from pathlib import Path
+
+SEED_DIR = "seed"  # inside a project's Volume store
+STAGE_DIR = ".seed"  # inside a project's home
+APPLIED, AGAIN = ".applied", ".again"
+MAX_FILE = 64 << 20  # bytes in one file
+MAX_TOTAL = 1 << 30  # bytes in the whole seed
+MAX_FILES = 20000
+NAMES = ("agents.yaml", "autonomy.yaml", "main-goal.md", "LOGBOOK.md", "LOGBOOK.record")  # the queue file is added
+FOLDERS = ("memory",)
+STATE_FOLDERS = (".umwayi",)  # only with `--with-state`: it can be large
+# Inside a state folder: a lock or a pid says that a process runs on the machine it was made on, so it must not travel; a
+# token is a secret; a backup is a copy of what is already there. They are left out, not refused, and only counted.
+LEFT_OUT_SUFFIXES = (".lock", ".pid", ".sock", ".token", ".tmp")
+LEFT_OUT_FOLDERS = ("backup",)
+REASONS = ("symlink", "kind", "too_big", "too_many", "too_large")  # the closed set of why an entry is refused
+
+
+def safe_rel(rel) -> bool:
+    """A relative path of plain parts: no `..`, no `.`, no empty part, not absolute, no backslash or NUL."""
+    if not isinstance(rel, str) or not rel or "\0" in rel or "\\" in rel or rel.startswith("/"):
+        return False
+    return all(part not in ("", ".", "..") for part in rel.split("/"))
+
+
+def _queue_name(queue_file) -> str:
+    if not isinstance(queue_file, str) or "/" in queue_file or not safe_rel(queue_file):
+        raise ValueError("the queue file is a plain file name")
+    return queue_file
+
+
+def plan(root, queue_file, with_state: bool = False, max_file: int = MAX_FILE, max_files: int = MAX_FILES,
+         max_total: int = MAX_TOTAL) -> dict:
+    """What would be seeded from the root `root`: `{"files": [(rel, size)], "refused": [(rel, reason word)], "left_out": n}`, the lists sorted.
+    Names and sizes only. A symlink anywhere, anything that is not a regular file or a folder, a file over `max_file`, more
+    than `max_files` files or more than `max_total` bytes is refused, never followed."""
+    queue = _queue_name(queue_file)
+    root = Path(root)
+    files, refused, total, left_out = [], [], 0, 0
+
+    def take(rel: str, path: Path) -> None:
+        nonlocal total
+        try:
+            info = os.lstat(path)
+        except OSError:
+            return
+        if stat.S_ISLNK(info.st_mode):
+            refused.append((rel, "symlink"))
+        elif not stat.S_ISREG(info.st_mode):
+            refused.append((rel, "kind"))
+        elif info.st_size > max_file:
+            refused.append((rel, "too_big"))
+        elif len(files) >= max_files:
+            refused.append((rel, "too_many"))
+        elif total + info.st_size > max_total:
+            refused.append((rel, "too_large"))
+        else:
+            files.append((rel, info.st_size))
+            total += info.st_size
+
+    for name in (*NAMES, queue):
+        path = root / name
+        if os.path.lexists(path):
+            take(name, path)
+    for folder in (*FOLDERS, *(STATE_FOLDERS if with_state else ())):
+        base = root / folder
+        if os.path.islink(base):
+            refused.append((folder, "symlink"))
+            continue
+        if not base.is_dir():
+            continue
+        state = folder in STATE_FOLDERS
+        for here, dirs, names in os.walk(base):
+            dirs.sort()
+            for entry in sorted(dirs):  # a symlinked folder is listed by os.walk as a folder: refuse it, do not enter it
+                if os.path.islink(os.path.join(here, entry)):
+                    refused.append((os.path.relpath(os.path.join(here, entry), root).replace(os.sep, "/"), "symlink"))
+            dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(here, d))]
+            if state and Path(here) == base:
+                for gone in [d for d in dirs if d in LEFT_OUT_FOLDERS]:
+                    left_out += sum(len(n) for _, _, n in os.walk(base / gone))
+                dirs[:] = [d for d in dirs if d not in LEFT_OUT_FOLDERS]
+            for entry in sorted(names):
+                full = Path(here) / entry
+                if state and entry.endswith(LEFT_OUT_SUFFIXES):
+                    left_out += 1
+                    continue
+                take(os.path.relpath(full, root).replace(os.sep, "/"), full)
+    return {"files": sorted(files), "refused": sorted(refused), "left_out": left_out}
+
+
+def _walk(base) -> list:
+    """(rel, path) for each regular file under `base`, sorted. A symlink, a folder that is a symlink and the marker files
+    at the top are left out."""
+    base = Path(base)
+    found = []
+    for here, dirs, names in os.walk(base):
+        dirs.sort()
+        dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(here, d))]
+        for entry in sorted(names):
+            full = Path(here) / entry
+            rel = os.path.relpath(full, base).replace(os.sep, "/")
+            found.append((rel, full))
+    return found
+
+
+def _regular(path) -> bool:
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def _count_refused(base) -> int:
+    """Entries under `base` that `_walk` leaves out (symlinks, other kinds), for the one count that is printed."""
+    count = 0
+    for here, dirs, names in os.walk(base):
+        for entry in (*dirs, *names):
+            full = os.path.join(here, entry)
+            if os.path.islink(full) or not (os.path.isdir(full) or _regular(full)):
+                count += 1
+    return count
+
+
+def apply(store, home, owner_ids, chown, out, project_id: str):
+    """Stage the seed of `store` into `<home>/.seed` (step one of two, above). None when there is nothing to do: no seed
+    folder, or the marker `.applied` is there and `.again` is not. Otherwise `{"staged": n, "refused": r}` and one line of
+    counts. `chown(path, uid, gid)` is called for what is made when `owner_ids` is not None."""
+    seed_dir = Path(store) / SEED_DIR
+    if not seed_dir.is_dir():
+        return None
+    applied, again = seed_dir / APPLIED, seed_dir / AGAIN
+    if applied.exists() and not again.exists():
+        return None
+    stage = Path(home) / STAGE_DIR
+    staged = 0
+    refused = _count_refused(seed_dir)
+    try:
+        for rel, path in _walk(seed_dir):
+            if rel in (APPLIED, AGAIN) or not safe_rel(rel):
+                continue
+            if not _regular(path):
+                continue
+            target = stage / rel
+            parents = []
+            cursor = target.parent
+            while cursor != stage.parent and cursor not in parents:
+                parents.append(cursor)
+                cursor = cursor.parent
+            target.parent.mkdir(parents=True, exist_ok=True)
+            for folder in parents:
+                try:
+                    folder.chmod(0o700)
+                    if owner_ids is not None:
+                        chown(folder, *owner_ids)
+                except OSError:
+                    pass
+            shutil.copyfile(path, target)
+            target.chmod(0o600)
+            if owner_ids is not None:
+                chown(target, *owner_ids)
+            staged += 1
+        applied.write_text(f"{staged}\n", encoding="ascii")
+        try:
+            again.unlink()
+        except OSError:
+            pass
+    except OSError:
+        out(f"project {project_id}: the seed could not be staged. The slice goes on.")
+        return None
+    out(f"project {project_id}: seed staged, {staged} files, refused {refused}.")
+    return {"staged": staged, "refused": refused}
+
+
+def _exclude(root: Path, tops: list) -> None:
+    """Add a line to the root's own `.git/info/exclude` for each top level name, once."""
+    info = root / ".git" / "info"
+    if not (root / ".git").is_dir():
+        return
+    info.mkdir(parents=True, exist_ok=True)
+    path = info / "exclude"
+    try:
+        have = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        have = []
+    add = [line for line in tops if line not in have]
+    if add:
+        with open(path, "a", encoding="utf-8") as f:
+            if have and not path.read_text(encoding="utf-8").endswith("\n"):
+                f.write("\n")
+            f.write("\n".join(add) + "\n")
+
+
+def place(home, root, out, project_id: str):
+    """Copy each staged file that is absent from `root` into it (step two of two, above). None when nothing is staged or
+    the root does not exist yet (the staging stays for the next start). Otherwise `{"placed": n, "skipped": m}` and one
+    line of counts. A file or a symlink that is there is never touched."""
+    stage = Path(home) / STAGE_DIR
+    root = Path(root)
+    if not stage.is_dir() or not root.is_dir():
+        return None
+    placed = skipped = 0
+    tops = []
+    for rel, path in _walk(stage):
+        if not safe_rel(rel) or not _regular(path):
+            skipped += 1
+            continue
+        target = root / rel
+        if os.path.lexists(target):
+            skipped += 1
+        else:
+            created = []
+            cursor = target.parent
+            while not cursor.exists() and cursor != root:
+                created.append(cursor)
+                cursor = cursor.parent
+            target.parent.mkdir(parents=True, exist_ok=True)
+            for folder in created:
+                folder.chmod(0o700)
+            shutil.copyfile(path, target)
+            target.chmod(0o600)
+            placed += 1
+        top = rel.split("/")[0]
+        line = f"/{top}/" if "/" in rel else f"/{top}"
+        if line not in tops:
+            tops.append(line)
+    _exclude(root, tops)
+    shutil.rmtree(stage, ignore_errors=True)
+    out(f"project {project_id}: seeded {placed} files, skipped {skipped} that already exist.")
+    return {"placed": placed, "skipped": skipped}
+
+
+def main(argv=None, out=print) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="python3 -m deploy.seed", description=__doc__.split("\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("plan")
+    p.add_argument("--root", required=True)
+    p.add_argument("--queue-file", default="queue.md")
+    p.add_argument("--with-state", action="store_true")
+    i = sub.add_parser("info")
+    i.add_argument("project")
+    i.add_argument("--projects", default=os.environ.get("UMWAYI_PROJECTS") or None)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as e:
+        return 64 if e.code else 0
+    if args.command == "info":
+        from deploy import projects as pj
+
+        try:
+            found = pj.find(pj.load(args.projects) if args.projects else pj.load(), args.project)
+        except (pj.ProjectsError, OSError, ValueError) as e:
+            sys.stderr.write(f"deploy.seed: {e}\n")
+            return 2
+        out(f"volume={found.volume}")
+        out(f"queue_file={found.queue_file}")
+        return 0
+    try:
+        result = plan(args.root, args.queue_file, with_state=args.with_state)
+    except ValueError as e:
+        sys.stderr.write(f"deploy.seed: {e}\n")
+        return 64
+    for rel, size in result["files"]:
+        out(f"file {size} {rel}")
+    for rel, word in result["refused"]:
+        out(f"refused {word} {rel}")
+    if result["left_out"]:
+        out(f"left_out {result['left_out']} locks, pids, tokens and backups of the state folder (they must not travel)")
+    return 2 if result["refused"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

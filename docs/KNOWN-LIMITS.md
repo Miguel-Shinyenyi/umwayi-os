@@ -4594,3 +4594,25 @@ The login folder rule is 8 MiB per file, 256 files and 64 MiB per folder, and th
 ### 536. The runuser lookup fix and the could not run words of G-0330 are tested against fakes only
 
 A slice now names why a helper command could not be started (`could not run: KIND`, the error class and its number, never the message) and finds `runuser` by a path that includes /usr/sbin and /sbin. The cause was read from the owner's real slice log and from how Python's subprocess finds a program with the PATH of the `env` it is given; it was not seen on Modal. The tests plant a fake `runuser` and fake commands. What is not proven: that `runuser` on the Modal image really sits in one of the four folders searched (/usr/sbin, /sbin, /usr/bin, /bin), that this was the only reason Claude, Muse and Codex read as not signed in, and that a login copied to the project home works for them once the commands run. The probe code (`probe_routes`, `probe_platforms`, `route_help`, the proof probe) and `route_help`'s failure line use the same lookup (`runuser_argv`). The first real `route_help` on Modal (deploy of b8a503cf) answered nothing for all seven CLIs, which fits the same cause, but it is not proven until a run prints flag lines. `as_user` still builds the plain name because a guard test pins it.
+
+### 538. The builder seats are tested against fakes only and swap at the next start, not during a pause (G-0332)
+
+A builder is seated only when `UMWAYI_SEATS=1`, which the driver sets. The swap shows at the next builder start after a usage
+limit: the run that stopped is paused and started again with the same helper, as before. The reset window of a used up helper is
+the default of the switch, which is unverified. A swap needs another helper in the seat and a known builder of its platform (an
+agent some approved goal of the root already names as a builder); without both the builder runs as named. The data rule keeps a
+free route and a free credits provider from every swap, so on routes like the owner's own few swaps are made. No hand over of notes
+is made for a builder. Nothing here has run on Modal.
+
+## Deploy
+
+### 537. The seed step has never run on Modal, and the two way sync is a design only (G-0326)
+
+These are facts of the code of this change. No slice ran with it on Modal.
+
+- The seed step (`deploy/seed.py`, `docs/umwayi-seed.sh`) is tested with fake folders and a fake `modal` program. A real `modal volume put` into `/seed/`, a real first slice that stages it and the driver that places it are unproven.
+- The seed copies a file only where none exists. A file the clone already made is skipped, and a file changed on your machine after the first seed does not reach Modal unless you seed again with `--again`.
+- Only counts are printed. When a file is skipped you cannot see which one from the slice output. The dry run of the script names files on your own terminal only.
+- The seed leaves locks, pids, sockets, tokens and a `backup/` folder out of `.umwayi/` and counts them. Whether anything else in `.umwayi/` is tied to the machine it was made on is not known.
+- Nothing syncs back. A change made on Modal does not reach your machine, and a change made on your machine after the seed does not reach Modal. `docs/modal-seed-and-sync.md` is a design with three options and a recommendation, waiting for the owner's decision.
+- The onboarding page (`docs/onboard-existing-project.md`) was read from the code and not run on a project that is not umwayi-os.

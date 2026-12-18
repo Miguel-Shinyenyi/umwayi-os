@@ -1108,6 +1108,10 @@
    "seconds": 1.9,
    "shard": 6
   },
+  "tests/test_g0326_seed.py": {
+   "seconds": 19.1,
+   "shard": 6
+  },
   "tests/test_g0327_probe_points.py": {
    "seconds": 0.2,
    "shard": 6
@@ -1123,6 +1127,10 @@
   "tests/test_g0330_slice_reasons.py": {
    "seconds": 0.5,
    "shard": 6
+  },
+  "tests/test_g0332_builder_seats.py": {
+   "seconds": 0.2,
+   "shard": 2
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,

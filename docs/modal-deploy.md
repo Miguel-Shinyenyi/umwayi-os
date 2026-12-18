@@ -376,3 +376,7 @@ Turn it on and off as you see fit; the next pull request and the next slice read
 - **Q-m3.** `probe` reports whether `useradd` and `runuser` work in the container, whether `flock` works on its disk and on a Volume, and whether a Volume keeps a file's owner and mode. If `useradd` fails, projects cannot be separate users there and the design needs the owner's word.
 - **Q-m4.** Which AI helper signs in headless on Modal, and with which variable? Recommendation: try the one the self project already uses, with one small goal capped at about 300 UU.
 - **Q-m5 (answered, built).** A person's terminal session in a project's root is `deploy/container.py shell`, inside `modal shell ...::shell_project`. Not proven on Modal: that the Volume is committed when that container ends, which is what makes the session's snapshot last.
+
+The personal root files reach a project through the seed step: see [seed and sync](modal-seed-and-sync.md) and [bring an existing project](onboard-existing-project.md).
+
+The task builders of a project are seated by the loop (`UMWAYI_SEATS=1`, set by the driver): see [builder seats](builder-seats.md).
