@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 508
 what: the seed step that copies the personal root files to a project's Volume once, plus the onboarding page and the sync design
 tests: python3 -m unittest tests.test_g0326_seed tests.test_g0304_deploy tests.test_deploy_container tests.test_deploy_driver
 
