@@ -1,0 +1,144 @@
+# UI workflow with free design tools
+
+## Purpose
+
+This page is the design of a UI workflow for umwayi-os. A goal of kind `ui` goes through the same goal creation path
+([goals](goals.md)) and the same shadow mode path (`deploy/shadow.py`) as any other goal. Five free design tools join as extra
+builder style helpers. Nothing here is built. This page comes first, with no code, so the owner can read it before any tool
+is called.
+
+The vendor facts below come from the owner's notes on free design tools (a file that is not in this repo). The guide did not
+verify them. Every vendor number on this page is **unverified**. Check each one against the vendor page named beside it before
+any code relies on it.
+
+## Current state
+
+### What is built and what is not
+
+Nothing in this design is built. There is no kind `ui`, no acceptance list, no design tool helper, no wrapper and no check
+script. No real tool has been called. This page is the only new file. The existing parts it reuses are built and are named
+where they are used.
+
+Not in scope: slides. Gamma makes slides only, so it is out of scope for UI work and is not used.
+
+### Where each tool fits
+
+All numbers are unverified. Page to check: the vendor's own pricing or limits page, named in the last column.
+
+| Tool | Endpoint (from the notes) | Makes | Sign in (from the notes) | Credits (from the notes, unverified) | Page to check |
+| --- | --- | --- | --- | --- | --- |
+| Google Stitch | `stitch.googleapis.com/mcp` | screens and variants | API key in a header | a daily pool | Google's Stitch documentation |
+| Vercel v0 | `v0.app/api/mcp` | one React component | browser OAuth | a 5 dollar credit that never refills | v0 pricing page |
+| Lovable | `mcp.lovable.dev` | a full prototype | browser OAuth | 5 build credits a day, 30 a month | Lovable pricing page |
+| Canva | `mcp.canva.com/mcp` | image assets | browser OAuth | not given | Canva's developer documentation |
+| Gamma | `mcp.gamma.app/mcp` | slides only | browser OAuth | 400 credits | out of scope, not used |
+
+Each tool is a builder style helper for a goal of kind `ui`. A tool makes a thing. It never judges one.
+
+### Goal creation: kind `ui` and its acceptance list
+
+A goal of kind `ui` is made by the same path as other goals: the panel talk fixes the goal, the plan names the tasks, the
+checks are written before the build (see [goals](goals.md)). The one addition is an **acceptance list**, written at creation
+and kept with the goal. It is the list the build is tested against. It holds, for each screen:
+
+- the screen name and what it must show;
+- the widths 360, 768 and 1280 pixels;
+- light and dark;
+- text contrast (the accessibility scan sets the bar);
+- a label for every control and image;
+- the tab order.
+
+The list is plain text with one line per item, so it can be parsed and counted. A goal of kind `ui` without a list is refused
+at creation, as a goal without checks is today.
+
+Finish the copy and the acceptance list on this machine first. A generation spends the tool's credits, so a bad brief wastes
+them.
+
+### Judges
+
+The two panel judges stay the existing CLI helpers (the panel in `umwayi/panel.py`). They are not the design tools. A tool that
+made a screen must not vote on it.
+
+The judges are given data, not the tool's opinion: screenshots and the output of the checks. The checks run on this machine:
+Playwright screenshots at 360, 768 and 1280 pixels in light and dark, and an accessibility scan. The check output is data the
+judges read. It is labelled as data in the prompt, as the panel already does for a diff (`data_block` and `judge_prompt` in
+`deploy/shadow.py`).
+
+### Shadow mode
+
+The same path as any shadow run (`deploy/shadow.py`). One JSONL run record per task (`append_run_record` in
+`deploy/shadow_report.py`) with these keys added for a `ui` goal: the tool name, the credits spent as the tool reports them, the
+checks and their results, and the votes. Nothing is merged. Nothing is published.
+
+**Never call a publish action.** Lovable hosting on a `lovable.app` address counts as publishing. So does any share link that
+makes a design public. The helper's brief says so, and the call list of each helper holds no publish action.
+
+### Sign in
+
+A design tool is signed in the way the other helpers are: through its signed in CLI and the login copy to the project login
+folder (`LOGIN_PATHS` and the `LOGIN_FILES` allowlist in `deploy/snapshot.py`, and [modal deploy](modal-deploy.md)). The owner
+types the sign in. No API key is used by default.
+
+Four of the five tools use a browser sign in (OAuth) by the notes. A Modal worker cannot do a browser sign in. So the first
+lane is the owner's machine, with the sign in typed by the owner. Whether a copied login folder keeps a design tool signed in
+on Modal is **unverified** for every tool.
+
+Stitch uses an API key by the notes. A key could only ever be a Modal Secret that the owner creates, and no code of ours
+would read it. That is not planned.
+
+### Limited credits
+
+A tool that has run out of credits has hit a usage limit of that helper. The existing usage limit path handles it. umwayi
+makes no per tool budget row and no cap of its own for a design tool.
+
+- The loop recognises a usage limit by a line the helper prints (`seen` in `umwayi/usagepause.py`). It waits for the reset, or
+  swaps the seat to the next free helper ([builder seats](builder-seats.md)).
+- The next helper gets the hand over: the notes, the code map slice, the diff so far and the task
+  ([builder seats](builder-seats.md), "Hand over").
+- A swap is triggered only by a usage limit. Never by umwayi units or caps.
+
+What the path needs from a design tool: it must print a line that `usagepause.seen` recognises (for example `usage limit
+reached` or `you're out of usage`). Whether each tool prints such a line is **open** and is to be checked per tool with a real
+call. Do not assume it. A tool that prints no such line will look like a failed run, not a limit.
+
+### Sessions
+
+One session per helper and project ([helper sessions](helper-sessions.md)) applies to each design tool helper where the tool is
+a CLI. A tool that is only an MCP server and has no CLI needs a thin helper wrapper that starts it as a helper. That wrapper
+does not exist. It is **open**, with the work and the resume question left for a real run.
+
+### Data rule
+
+Design tools are third party. They get only public umwayi-os content and the task text. The rule is the one orientation uses
+(`reads_user_text` in `umwayi/datarule.py`, and [helper orientation](helper-orientation.md)). No personal text, no owner
+files, no employer or customer data, and no company name from the blocklist is in any prompt. A task that reads user text is
+not sent to a design tool.
+
+### Go rule
+
+The owner says go before any real tool call, as for Modal. Until then every test uses a fake tool.
+
+### Tests (planned, fakes only)
+
+A refusal of a publish action. The data rule. The shape of the run record. The parse of the acceptance list. No test calls a
+real tool.
+
+## Decisions log
+
+- 2026-12-19, guide (G-0329): design a UI workflow on the goal creation path and the shadow mode path, with five free design
+  tools as extra helpers, page first and no code.
+- 2026-12-19, owner: the limits the guide named are already handled. Sign in uses the signed in CLI and the login copy. Limited
+  credits are a usage limit, handled by the existing usage limit path. So there are no per tool budget rows and no separate
+  sign in design.
+- 2026-12-19, guide: the judges stay CLI helpers. A design tool never judges.
+- 2026-12-19, guide: Gamma is out of scope for UI.
+
+## Open questions
+
+- Which tools print a usage limit line that `usagepause.seen` recognises? Only a real call shows it.
+- Does a copied login folder keep each design tool signed in on Modal? Unverified for all five.
+- Which tools have a CLI, and which need a thin helper wrapper around an MCP server?
+- Every vendor number on this page. Each is to be checked against the vendor page before use.
+- The guide recommends starting with Stitch alone as one lane (an API key and no browser sign in), then adding v0 on the
+  owner's machine once Stitch works end to end. The owner's rule is no API key by default, so which lane goes first is for the
+  owner.
