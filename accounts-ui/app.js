@@ -186,6 +186,52 @@ function renderBible(bible) {
   return '<pre class="bible">' + esc(text) + "</pre>";
 }
 
+function renderSwitches(switches) {
+  const list = switches || [];
+  if (list.length === 0) {
+    return "<p>" + esc("No route switch is waiting for your answer.") + "</p>";
+  }
+  return "<ul>" + list.map(function (s) {
+    const text = "Switch " + s.n + ", seat " + s.seat + ": " + s.from + " was replaced by " + (s.to || "no helper") +
+      " (" + s.kind + " stop)";
+    return "<li>" + esc(text) +
+      ' <button type="button" data-switch="' + esc(s.n) + '" data-answer="agree">Agree</button>' +
+      ' <button type="button" data-switch="' + esc(s.n) + '" data-answer="disagree">Disagree</button></li>';
+  }).join("") + "</ul>";
+}
+
+function wireSwitches(boxId, errorId, listPath, answerPath, onShown) {
+  const box = document.getElementById(boxId);
+  if (!box) {
+    return;
+  }
+  function load() {
+    api("GET", listPath).then(function (data) {
+      box.innerHTML = renderSwitches(data.switches);
+      if (onShown) {
+        onShown((data.switches || []).length);
+      }
+    }).catch(function (err) {
+      if (isUnauthorized(err)) {
+        goLogin();
+        return;
+      }
+      showError(errorId, err);
+    });
+  }
+  box.addEventListener("click", function (ev) {
+    const target = ev.target;
+    const word = target && target.getAttribute ? target.getAttribute("data-answer") : null;
+    if (word !== "agree" && word !== "disagree") {
+      return;
+    }
+    api("POST", answerPath(target.getAttribute("data-switch")), { answer: word }).then(load).catch(function (err) {
+      showError(errorId, err);
+    });
+  });
+  load();
+}
+
 function renderTools(tools) {
   const list = tools || [];
   if (list.length === 0) {
@@ -448,6 +494,11 @@ function initProject() {
       });
     }
     startChatPoll(pid, "chat-list", "project-error");
+    wireSwitches("switches-box", "project-error", `/api/projects/${enc(pid)}/switches`, function (n) {
+      return `/api/projects/${enc(pid)}/switches/${enc(n)}/answer`;
+    }, function (count) {
+      document.getElementById("switches").hidden = count === 0;
+    });
     const tabs = document.querySelectorAll("[data-tab]");
     tabs.forEach(function (tab) {
       tab.addEventListener("click", function () {
@@ -620,6 +671,9 @@ function initAdmin() {
     }).catch(function (err) {
       refused("admin-reports", err);
     });
+    wireSwitches("admin-switches", "admin-switches-error", "/api/admin/switches", function (n) {
+      return `/api/admin/switches/${enc(n)}/answer`;
+    });
     const handoff = document.getElementById("handoff-report");
     if (handoff) {
       handoff.addEventListener("submit", function (ev) {
@@ -664,6 +718,7 @@ if (typeof module !== "undefined" && module.exports) {
     renderMindmap: renderMindmap,
     renderStories: renderStories,
     renderBible: renderBible,
+    renderSwitches: renderSwitches,
     renderTools: renderTools,
     renderReports: renderReports,
     renderAdminRefused: renderAdminRefused,

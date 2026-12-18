@@ -204,10 +204,33 @@ def log_today(root, when: str | None = None) -> str:
     return rules.logbook_today(None if root is None else Path(root), when)
 
 
-def _agent_run(root: str, agent: str, prompt: str) -> str:
-    p = subprocess.run(judge_argv(root, agent), input=prompt, text=True,
-                       capture_output=True, cwd=TOOL, timeout=JUDGE_TIMEOUT_S, check=False,
-                       env={**os.environ, "PYTHONPATH": TOOL})
+def _agent_run(root: str, agent: str, prompt: str, user_text: bool = False) -> str:
+    """One helper run, answered as text ("" when it failed). G-0318: the named helper runs as whatever holds its seat
+    now (`deploy/seatwire.py`), and how the run ended is told to the switch, so a helper that reached its limit is
+    replaced for the next run. Claude Code never moves. A fault in the seat code runs the named helper as before.
+    `user_text` marks a run whose prompt carries a user's text: no free route may then be seated."""
+    helper, seat = agent, None
+    try:
+        from deploy import seatwire  # lazy: the seat wire imports this module
+        picked = seatwire.pick(root, agent, user_text)
+    except Exception:
+        seatwire, picked = None, None
+    if picked is not None:
+        for line in picked["lines"]:
+            print(line)
+        helper, seat = picked["helper"], picked["seat"]
+        if helper is None:
+            return ""
+    try:
+        p = subprocess.run(judge_argv(root, helper), input=prompt, text=True,
+                           capture_output=True, cwd=TOOL, timeout=JUDGE_TIMEOUT_S, check=False,
+                           env={**os.environ, "PYTHONPATH": TOOL})
+    except (OSError, subprocess.SubprocessError):
+        if seat is not None:
+            seatwire.finish(root, seat, -1, "", user_text=user_text)
+        raise
+    if seat is not None:
+        seatwire.finish(root, seat, p.returncode, (p.stdout or "") + "\n" + (p.stderr or ""), user_text=user_text)
     from umwayi import muse  # a Muse run prints an event stream: its answer is inside the last event, not on a line
     if p.returncode != 0:
         if muse.no_credits(p.stdout):  # the owner, 2026-12-12: credits that ended stop Muse for the day and the owner is told
