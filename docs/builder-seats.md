@@ -61,5 +61,20 @@ Files: `umwayi/seats.py` (`builder_choice`, `builder_limited`), `umwayi/datarule
 
 ## Open questions
 
-1. Should the swap also happen during a usage pause, not only at the next start? It would change what a pause means (G-0256).
+1. Should the swap also happen during a usage pause, not only at the next start? It would change what a pause means (G-0256). See `## Open decisions`.
 2. Should a builder with no known builder of the new platform be chosen from agents.yaml instead of running as named? Today it is not, as for the fix try rotation.
+
+## A refused swap
+
+When the data rule says a helper may not be sent a user's text, the seat code does not swap. The builder runs as named and one fixed line is printed. Free and credit routes refuse most swaps for a task that carries a user's text, so this is the line a reader will see most. It was produced by running `seats.builder_choice` with fakes: the builder `u-muse-build` (platform `muse`), seat 2 held by `opencode`, and a data rule that answers no.
+
+```
+Seat 2: helper opencode may not be sent a user's text, so the builder ran as named.
+```
+
+Nothing is written, no helper is marked used up, and the task is not stopped. The slice summary counts this line with the other seat lines (`deploy/driver.py`, `seat_summary`), so a seat that keeps refusing shows at the end of a slice. A fault in the seat code itself gives `Seat ?: the seat state could not be used, so the builder ran as named and no switch was made.` and is counted the same way.
+
+## Open decisions
+
+1. **Seats during a usage pause (task Q-0905).** Should the swap also happen during a usage pause, so that the loop moves on to another signed in helper at once and does not wait for the first one's allowance to return? The decider is the owner. My recommendation: keep today's behaviour, where the paused helper restarts after the wait, and revisit after the first seeded slice on Modal has shown that the swap at the next start works. Swaps are triggered only by a model's usage limit being reached; umwayi units and caps never trigger one (owner, 2026-12-18).
+

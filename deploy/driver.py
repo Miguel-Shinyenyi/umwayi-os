@@ -78,6 +78,11 @@ TERM_GRACE_S = 30
 WAIT_SECONDS = "60"
 RESTART_MARK = "Start it with: umwayi goal loop"  # the line `goal loop` prints when main moved (umwayi/goal.py)
 KEPT_LINES = 200
+# G-0327 point 2: a line of the seat code ("Seat 2: ...", "Seat ?: ..."): fixed words, numbers and helper names only. The slice
+# summary counts them so a misconfigured seat is seen at the end of a slice and not lost in the output of the loops.
+SEAT_LINE = re.compile(r"(?:^|\s)(Seat (?:\d+|\?): .{1,200})$")
+MAX_SEAT_LINES = 20  # different lines kept
+SEAT_SHOWN = 5
 STALE_DAYS = 14  # a goal with a stopped or failed task and no logbook event for this long is stale
 MAX_STOPS = 20  # goals stopped in one slice
 READING_FILE = "credits.yaml"  # the one tracked file the owner changes in the root between slices
@@ -181,6 +186,7 @@ class Driver:
         self.environ = dict(os.environ if environ is None else environ)
         self.post, self.fetch = post, fetch
         self.tail = collections.deque(maxlen=KEPT_LINES)
+        self.seat_counts = collections.Counter()  # G-0327 point 2: the seat lines of the loops, by their fixed text
         self.now = time.time  # the wall clock of a veto window; it is kept in a file, so it outlives a restart
         self.code_root = Path(__file__).resolve().parent.parent  # where this driver's own code was loaded from
         self.restart, self.started_head = _restart, None
@@ -525,6 +531,9 @@ class Driver:
             line = line.rstrip("\n")
             tail.append(line)
             self.tail.append(line)
+            seat = SEAT_LINE.search(line)
+            if seat and (seat.group(1) in self.seat_counts or len(self.seat_counts) < MAX_SEAT_LINES):
+                self.seat_counts[seat.group(1)] += 1
             self.out(f"[{self.p.id}] {line}")
 
     def _end(self, proc):
@@ -659,6 +668,15 @@ class Driver:
         worst = 2 if any(c not in (0, 3) for c in codes) else (3 if 3 in codes else 0)
         return worst, why, restarts
 
+    def seat_summary(self) -> None:
+        """The seat lines of this slice, counted, at the end of the slice (G-0327 point 2). Nothing when there were none."""
+        if not self.seat_counts:
+            return
+        total = sum(self.seat_counts.values())
+        self.out(f"Project {self.p.id}: {total} seat lines in this slice, {len(self.seat_counts)} different:")
+        for text, count in self.seat_counts.most_common(SEAT_SHOWN):
+            self.out(f"Project {self.p.id}:   x{count} {text}")
+
     def run(self) -> Result:
         if not self.p.enabled:
             self.out(f"Ask me first: project {self.p.id} is not enabled in the projects file. Nothing was started.")
@@ -682,6 +700,7 @@ class Driver:
         before = rootstate.read(self.root, self.today())
         shadow.BESIDE = getattr(self.p, "lanes", False) is True  # a judge of the review lane runs beside a build
         result = self.slice()
+        self.seat_summary()
         self.review_wait()  # the review lane of this slice ends before the steps after it: never two at once
         self.tell(before)
         self.make_clip()

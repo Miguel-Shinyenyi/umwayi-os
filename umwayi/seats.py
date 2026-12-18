@@ -183,10 +183,22 @@ LINE_BUILDER_NONE = "Seat %d: no other helper is free, so the builder ran as nam
 LINE_BUILDER_NO_AGENT = "Seat %d: helper %s holds the seat but no known builder uses it, so the builder ran as named."
 LINE_BUILDER_DATA = "Seat %d: helper %s may not be sent a user's text, so the builder ran as named."
 LINE_BUILDER_SEATED = "Seat %d: platform %s is at its limit, so builder %s takes over (helper %s)."
+LINE_BUILDER_FAULT = "Seat ?: the seat state could not be used, so the builder ran as named and no switch was made."
+LINE_BUILDER_LIMIT_FAULT = "Seat ?: a usage limit could not be recorded, so nothing was changed and the seats stay as they were."
 LIMIT_TEXT = "usage limit reached"  # one fixed phrase that the switch reads as a limit; nothing else is ever passed
 
 
 def builder_choice(root, agent, platform, by_platform, now, may_see=None) -> dict:
+    """The guide on PR 508 (G-0327 point 1): any fault in the choice, such as a state file that parses but holds the wrong
+    shape, gives the builder as named with one fixed line, and never raises into the goal loop. The rules are in
+    `_builder_choice` below."""
+    try:
+        return _builder_choice(root, agent, platform, by_platform, now, may_see)
+    except Exception:  # noqa: BLE001  the seat code never stops a builder
+        return {"agent": agent, "line": LINE_BUILDER_FAULT}
+
+
+def _builder_choice(root, agent, platform, by_platform, now, may_see=None) -> dict:
     """Which agent builds, when the named builder `agent` (of `platform`) is asked for: {"agent", "line"}.
 
     `by_platform` maps a platform to the known builder agent of that platform. The answer is `agent` itself (no line) for
@@ -222,6 +234,16 @@ def builder_choice(root, agent, platform, by_platform, now, may_see=None) -> dic
 
 
 def builder_limited(root, platform, now, reset_s: int = rsw.DEFAULT_RESET_S) -> dict:
+    """The guide on PR 508 (G-0327 point 1): the whole body is guarded. A malformed state, a seat that cannot be indexed or any
+    other fault gives `{"line": LINE_BUILDER_LIMIT_FAULT}` and never raises into the goal loop. The rules are in
+    `_builder_limited` below."""
+    try:
+        return _builder_limited(root, platform, now, reset_s)
+    except Exception:  # noqa: BLE001  the seat code never stops a builder
+        return {"line": LINE_BUILDER_LIMIT_FAULT}
+
+
+def _builder_limited(root, platform, now, reset_s: int = rsw.DEFAULT_RESET_S) -> dict:
     """A builder of `platform` stopped at its usage limit (the goal loop saw the limit line, `umwayi/usagepause.py`). Mark
     the helper that holds that platform's seat as used up, so the NEXT builder start gets a fresh one. Returns {"line"}: a
     fixed line or None. Seat 0 and a platform with no seat change nothing. The run that stopped is paused and started again

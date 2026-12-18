@@ -40,6 +40,9 @@ STATE_FOLDERS = (".umwayi",)  # only with `--with-state`: it can be large
 # token is a secret; a backup is a copy of what is already there. They are left out, not refused, and only counted.
 LEFT_OUT_SUFFIXES = (".lock", ".pid", ".sock", ".token", ".tmp")
 LEFT_OUT_FOLDERS = ("backup",)
+# G-0327 point 5: a name that holds one of these words (any case) is a secret or a login whatever its suffix: left out and counted,
+# in a state folder only (a plain file of the seed set, such as `agents.yaml`, is named by the allowlist above).
+LEFT_OUT_WORDS = ("token", "auth", "secret", "key", "credential", "password")
 REASONS = ("symlink", "kind", "too_big", "too_many", "too_large")  # the closed set of why an entry is refused
 
 
@@ -48,6 +51,11 @@ def safe_rel(rel) -> bool:
     if not isinstance(rel, str) or not rel or "\0" in rel or "\\" in rel or rel.startswith("/"):
         return False
     return all(part not in ("", ".", "..") for part in rel.split("/"))
+
+
+def _secret_name(name: str) -> bool:
+    low = name.lower()
+    return any(word in low for word in LEFT_OUT_WORDS)
 
 
 def _queue_name(queue_file) -> str:
@@ -107,9 +115,13 @@ def plan(root, queue_file, with_state: bool = False, max_file: int = MAX_FILE, m
                 for gone in [d for d in dirs if d in LEFT_OUT_FOLDERS]:
                     left_out += sum(len(n) for _, _, n in os.walk(base / gone))
                 dirs[:] = [d for d in dirs if d not in LEFT_OUT_FOLDERS]
+            if state:  # a folder named with a secret word is left out whole, at any depth
+                for gone in [d for d in dirs if _secret_name(d)]:
+                    left_out += sum(len(n) for _, _, n in os.walk(Path(here) / gone))
+                dirs[:] = [d for d in dirs if not _secret_name(d)]
             for entry in sorted(names):
                 full = Path(here) / entry
-                if state and entry.endswith(LEFT_OUT_SUFFIXES):
+                if state and (entry.endswith(LEFT_OUT_SUFFIXES) or _secret_name(entry)):
                     left_out += 1
                     continue
                 take(os.path.relpath(full, root).replace(os.sep, "/"), full)
@@ -138,15 +150,30 @@ def _regular(path) -> bool:
         return False
 
 
-def _count_refused(base) -> int:
-    """Entries under `base` that `_walk` leaves out (symlinks, other kinds), for the one count that is printed."""
-    count = 0
+def _refused_by_reason(base) -> dict:
+    """Entries under `base` that `_walk` leaves out, by reason word: `symlink`, or `kind` (anything that is not a regular
+    file or a folder). Counts only, never a name."""
+    found = {}
     for here, dirs, names in os.walk(base):
         for entry in (*dirs, *names):
             full = os.path.join(here, entry)
-            if os.path.islink(full) or not (os.path.isdir(full) or _regular(full)):
-                count += 1
-    return count
+            if os.path.islink(full):
+                found["symlink"] = found.get("symlink", 0) + 1
+            elif not (os.path.isdir(full) or _regular(full)):
+                found["kind"] = found.get("kind", 0) + 1
+    return found
+
+
+def _count_refused(base) -> int:
+    """Entries under `base` that `_walk` leaves out (symlinks, other kinds), for the one count that is printed."""
+    return sum(_refused_by_reason(base).values())
+
+
+def by_reason(counts: dict) -> str:
+    """` By reason: a 1, b 2.` for the non zero counts, in a fixed order, or the empty string. Words and numbers only."""
+    order = (*REASONS, "exists")
+    parts = [f"{word} {counts[word]}" for word in order if counts.get(word)]
+    return f" By reason: {', '.join(parts)}." if parts else ""
 
 
 def apply(store, home, owner_ids, chown, out, project_id: str):
@@ -161,7 +188,8 @@ def apply(store, home, owner_ids, chown, out, project_id: str):
         return None
     stage = Path(home) / STAGE_DIR
     staged = 0
-    refused = _count_refused(seed_dir)
+    reasons = _refused_by_reason(seed_dir)
+    refused = sum(reasons.values())
     try:
         for rel, path in _walk(seed_dir):
             if rel in (APPLIED, AGAIN) or not safe_rel(rel):
@@ -195,7 +223,7 @@ def apply(store, home, owner_ids, chown, out, project_id: str):
     except OSError:
         out(f"project {project_id}: the seed could not be staged. The slice goes on.")
         return None
-    out(f"project {project_id}: seed staged, {staged} files, refused {refused}.")
+    out(f"project {project_id}: seed staged, {staged} files, refused {refused}.{by_reason(reasons)}")
     return {"staged": staged, "refused": refused}
 
 
@@ -227,14 +255,17 @@ def place(home, root, out, project_id: str):
     if not stage.is_dir() or not root.is_dir():
         return None
     placed = skipped = 0
+    why = {}
     tops = []
     for rel, path in _walk(stage):
         if not safe_rel(rel) or not _regular(path):
             skipped += 1
+            why["kind"] = why.get("kind", 0) + 1
             continue
         target = root / rel
         if os.path.lexists(target):
             skipped += 1
+            why["exists"] = why.get("exists", 0) + 1
         else:
             created = []
             cursor = target.parent
@@ -253,7 +284,7 @@ def place(home, root, out, project_id: str):
             tops.append(line)
     _exclude(root, tops)
     shutil.rmtree(stage, ignore_errors=True)
-    out(f"project {project_id}: seeded {placed} files, skipped {skipped} that already exist.")
+    out(f"project {project_id}: seeded {placed} files, skipped {skipped} that already exist.{by_reason(why)}")
     return {"placed": placed, "skipped": skipped}
 
 

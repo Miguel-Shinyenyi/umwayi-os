@@ -4604,6 +4604,10 @@ agent some approved goal of the root already names as a builder); without both t
 free route and a free credits provider from every swap, so on routes like the owner's own few swaps are made. No hand over of notes
 is made for a builder. Nothing here has run on Modal.
 
+### 539. The seat fault lines and the seed reason counts are tested against fakes only (G-0336)
+
+A fault in the seat code gives the builder as named and a fixed line, never a stop. The slice summary counts seat lines by their text and keeps at most twenty different ones. The seed output names reason words and counts, never a file name. A state folder name that holds token, auth, secret, key, credential or password is left out of a `--with-state` seed by its name alone, so an ordinary file with such a word in its name is also left out and counted. Nothing here has run on Modal. The swap during a usage pause is not decided (Q-0905).
+
 ## Deploy
 
 ### 537. The seed step has never run on Modal, and the two way sync is a design only (G-0326)

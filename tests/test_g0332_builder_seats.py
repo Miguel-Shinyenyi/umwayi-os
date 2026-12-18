@@ -113,7 +113,7 @@ class SeatedBuilderTests(unittest.TestCase):
             raise RuntimeError("boom")
         run, got, _again, _c = self.run_with(choice)
         self.assertEqual(got, "u-muse-build")
-        self.assertEqual(run.said, [])
+        self.assertEqual(run.said, [seats.LINE_BUILDER_FAULT])  # G-0327 point 2: said, not silent
         self.assertFalse(run.__dict__.get("_seat_changed"))
 
     def test_an_unchanged_choice_keeps_the_packet_model(self):
@@ -137,11 +137,11 @@ class SeatedBuilderTests(unittest.TestCase):
         self.assertEqual(lim.call_args.args[1], "muse")
         self.assertEqual(run.said, ["Switch: x"])
 
-    def test_a_fault_in_the_limit_hook_is_silent(self):
+    def test_a_fault_in_the_limit_hook_is_said_not_silent(self):
         run = fake_run()
         with mock.patch.object(goalrun.agents, "load", side_effect=RuntimeError("x")):
             call("seat_limited", run, "u-muse-build")
-        self.assertEqual(run.said, [])
+        self.assertEqual(run.said, [seats.LINE_BUILDER_LIMIT_FAULT])  # G-0327 point 2
 
 
 class SourceShapeTests(unittest.TestCase):
