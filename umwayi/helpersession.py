@@ -187,7 +187,7 @@ class use:
     def _lock(self, root, name, wait_s, poll_s, sleep, clock) -> bool:
         try:
             _dir(root).mkdir(parents=True, exist_ok=True)
-            fd = os.open(str(_dir(root) / (str(name) + ".lock")), os.O_RDWR | os.O_CREAT, 0o600)
+            fd = os.open(str(_dir(root) / (str(name) + ".lock")), os.O_RDWR | os.O_CREAT, 0o666)  # the umask decides, as for every state file
         except OSError:
             return True  # no folder to lock in: nothing can be shared through it, so the run goes on unlocked
         deadline = clock() + max(0, wait_s)

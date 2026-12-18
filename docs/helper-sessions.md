@@ -51,6 +51,12 @@ A judge or a tester that shares the builder's session can remember the builder's
 
 The CLIs compact their own context. umwayi does not compact. No help text read here names a context-full message, so a new generation (a new id suffix when a session is too full) is NOT built. That is an open limit.
 
+## Decisions log
+
+- 2026-12-18, owner: one session per helper and per project, never shared across projects or users.
+- 2026-12-18, owner: it holds for every role of the helper (builder, tester, panel judge, guide); `session: false` on an agent is the opt out.
+- 2026-12-18, owner: never a second session for a busy helper; the role goes to another free helper, else waits, else is not started.
+
 ## Open questions
 
 - Does the caller of a skipped run (a tester or a judge) retry later? It sees an exit 2 as for any helper that could not start. A real slice will show how often it happens.

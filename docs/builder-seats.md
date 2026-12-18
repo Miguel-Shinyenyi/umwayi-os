@@ -39,6 +39,8 @@ One word turns it on: `UMWAYI_SEATS=1` in the environment of the goal loop. The 
   (`routeswitch.DEFAULT_RESET_S`, unverified). The paused run starts again as before; the NEXT builder start has a fresh helper.
   Only the fixed phrase `usage limit reached` is passed to the switch; no run text is read, kept or stored.
 
+A helper keeps one session per project across tasks and roles, and a busy helper sends a role to another one: see [helper sessions](helper-sessions.md). That redirect is not a usage limit swap.
+
 ### What it does not do
 
 - It does not swap during a pause: the same helper starts again after the wait (`usagepause`), as before.
