@@ -303,6 +303,7 @@
   "tests/test_g0315_probe_routes.py": ["docs"],
   "tests/test_g0316_seats.py": [],
   "tests/test_g0318_seat_wiring.py": ["docs"],
+  "tests/test_g0319_pythonpath.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

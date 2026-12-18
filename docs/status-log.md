@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-18 | 499 | the Modal image has the repo folder on its Python path, so a serialized project function can load | python3 -m unittest tests.test_g0319_pythonpath tests.test_modal_projects tests.test_g0304_deploy |
 | 2026-12-18 | 498 | the seats are wired into the one helper run, and a user answers the route switches of their own projects | python3 -m unittest tests.test_g0318_seat_wiring tests.test_g0316_seats tests.test_muse_try_08_routes |
 | 2026-12-18 | 497 | the self project names its owner, agy keeps its login under .gemini, and a Modal function probes each signed in route | python3 -m unittest tests.test_g0315_probe_routes tests.test_g0304_logins tests.test_modal_projects tests.test_deploy_projects |
 | 2026-12-18 | 497 | G-0304 part 3: a run asks the seats for a helper and tells the switch how it ended | python3 -m unittest tests.test_g0316_seats |
