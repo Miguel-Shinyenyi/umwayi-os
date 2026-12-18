@@ -382,3 +382,5 @@ Turn it on and off as you see fit; the next pull request and the next slice read
 The personal root files reach a project through the seed step: see [seed and sync](modal-seed-and-sync.md) and [bring an existing project](onboard-existing-project.md).
 
 The task builders of a project are seated by the loop (`UMWAYI_SEATS=1`, set by the driver): see [builder seats](builder-seats.md).
+
+A scribe beside each task builder maps the build and writes handover notes with no model call: see [builder scribe](builder-scribe.md).
