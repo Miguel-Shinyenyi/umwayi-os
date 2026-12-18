@@ -314,6 +314,7 @@
   "tests/test_g0329_ci_modal.py": [".github"],
   "tests/test_g0330_slice_reasons.py": [],
   "tests/test_g0332_builder_seats.py": [],
+  "tests/test_g0335_builder_handover.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

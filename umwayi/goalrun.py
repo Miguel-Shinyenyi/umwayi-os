@@ -63,7 +63,7 @@ from umwayi import agents, anyproject, budget, fsutil, goalbudget, goaldocs, goa
 from umwayi import goalci
 from umwayi import goalpacket as gp
 from umwayi import goalstate as gs, goalwatch as gw, goalwhy, goalworktree
-from umwayi import enforce, kill, logbook, panel, rules, runlock, seats, taskqueue, units, usagepause, watched
+from umwayi import enforce, handover, kill, logbook, panel, rules, runlock, seats, taskqueue, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 try:
@@ -2234,7 +2234,40 @@ class _Run:
             self.say(got["line"])
         if got["agent"] != name:
             self.__dict__["_seat_changed"] = True  # the packet's model and effort belong to the first platform: not passed on
+            self.__dict__["_seat_from"] = name  # G-0335: whose work the incoming builder takes on
         return got["agent"]
+
+    def with_handover(self, role, agent, prompt):
+        """G-0335: the prompt of a builder that took a task over from a helper that reached its usage limit, with the hand over
+        text after it (`umwayi/handover.py`: notes, code map slice, diff so far, task). Every other start, and every run
+        without `UMWAYI_SEATS=1`, gets the prompt byte for byte. A swap refused by the data rule leaves `_seat_changed` unset,
+        so no hand over is built then. A fault gives the prompt unchanged and one fixed line, once."""
+        if role != "builder" or os.environ.get(SEATS_ENV) != "1":
+            return prompt
+        came_from = self.__dict__.get("_seat_from")
+        if not self.__dict__.get("_seat_changed") or not came_from or came_from == agent:
+            return prompt
+        try:
+            text = handover.compose(self.root, self.task, came_from, agent, str(getattr(self.packet, "goal", "") or ""),
+                                    self._handover_diff())
+            if not text:
+                return prompt
+        except Exception:  # a fault in the hand over never stops a builder
+            if not self.__dict__.get("_handover_failed"):
+                self.__dict__["_handover_failed"] = True
+                self.say(handover.LINE_FAILED)
+            return prompt
+        if not self.__dict__.get("_handover_said"):
+            self.__dict__["_handover_said"] = True
+            self.say(handover.LINE_SENT % (came_from, agent, len(text.encode("utf-8", "replace"))))
+        return prompt + "\n\n" + text
+
+    def _handover_diff(self):
+        """The diff of the builder's worktree since BASE, or "" (a fresh worktree has none; a kept one has the earlier work)."""
+        try:
+            return GIT.fix_diff(self.root, str(self.worktree), self.base) or ""
+        except Exception:
+            return ""
 
     def seat_limited(self, agent):
         """G-0332: the helper of `agent` stopped at its usage limit: the seat of its platform is marked used up, so the next
@@ -2755,6 +2788,7 @@ class _Run:
                           self.write_scope(role, platform, self.packet.files if role == "builder" else (),
                                            self.own if role == "builder" else ()), run_id=secrets.token_hex(8))
         fp_fn = self.fp_all(self.own) if role == "builder" else None
+        prompt = self.with_handover(role, agent, prompt)  # G-0335: only a builder that took a task over after a usage limit
         return argv, prompt, fp_fn, cap, before, agent, TAGS.get(role)
 
     def write_scope(self, role, platform, files, own):
