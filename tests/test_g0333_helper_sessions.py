@@ -272,6 +272,79 @@ class FakeAgent:
 
 
 class RedirectTests(Base):
+    def go(self, agents_, agent, may_see):
+        """redirect_names with the row the goal loop would give it (seats.redirect_row)."""
+        from umwayi import seats
+        return hs.redirect_names(self.root, agents_, agent, 100, may_see=may_see, row=seats.redirect_row(self.root, 100))
+
+    def test_no_row_means_nobody_to_go_to(self):
+        agents_ = [FakeAgent("cc", "claude-code"), FakeAgent("cx", "codex")]
+        with unittest.mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("UMWAYI_ROW", None)
+            self.assertEqual(hs.redirect_names(self.root, agents_, agents_[0], 100, may_see=lambda n: True), [])
+            self.assertEqual(hs.redirect_names(self.root, agents_, agents_[0], 100, may_see=lambda n: True, row=[]), [])
+
+    def test_the_row_comes_from_the_environment_word_when_not_given(self):
+        agents_ = [FakeAgent("cc", "claude-code"), FakeAgent("cx", "codex"), FakeAgent("oc", "opencode")]
+        with unittest.mock.patch.dict(os.environ, {"UMWAYI_ROW": " claude-code, opencode ,,"}):
+            self.assertEqual(hs.row_from_environ(), ["claude-code", "opencode"])
+            self.assertEqual(hs.redirect_names(self.root, agents_, agents_[1], 100, may_see=lambda n: True), ["cc", "oc"])
+
+    def test_seats_row_excludes_a_limited_helper_and_starts_with_claude_code(self):
+        from umwayi import seats
+        self.row(used_up={"codex": 500})
+        self.assertEqual(seats.redirect_row(self.root, 100), ["claude-code", "opencode"])
+
+    def test_seats_row_with_a_bad_routes_file_is_claude_code_only(self):
+        from umwayi import routeswitch as rsw
+        from umwayi import seats
+        with unittest.mock.patch.object(rsw, "read_state", lambda root: {"ok": False}):
+            self.assertEqual(seats.redirect_row(self.root, 100), ["claude-code"])
+
+    def test_seats_row_with_no_routes_file_never_raises(self):
+        from umwayi import seats
+        got = seats.redirect_row(self.root, 100)
+        self.assertEqual(got[0], "claude-code")
+
+    def test_seats_row_fault_gives_an_empty_row(self):
+        from umwayi import routeswitch as rsw
+        from umwayi import seats
+
+        def boom(root):
+            raise RuntimeError("x")
+
+        with unittest.mock.patch.object(rsw, "read_state", boom):
+            self.assertEqual(seats.redirect_row(self.root, 100), [])
+
+    def test_the_goal_loop_gives_the_child_the_row_only_with_seats_on(self):
+        import types
+        from umwayi import goalrun
+        run = types.SimpleNamespace(root=self.root)
+        put = goalrun._Run.put_row
+        with unittest.mock.patch.dict(os.environ, {"UMWAYI_SEATS": "1"}):
+            env = {}
+            put(run, env)
+            self.assertTrue(env["UMWAYI_ROW"].startswith("claude-code"))
+        with unittest.mock.patch.dict(os.environ, {}):
+            os.environ.pop("UMWAYI_SEATS", None)
+            env = {}
+            put(run, env)
+            self.assertNotIn("UMWAYI_ROW", env)
+
+    def test_a_fault_in_the_row_leaves_the_word_unset(self):
+        import types
+        from umwayi import goalrun, seats
+        run = types.SimpleNamespace(root=self.root)
+        with unittest.mock.patch.dict(os.environ, {"UMWAYI_SEATS": "1"}), \
+                unittest.mock.patch.object(seats, "redirect_row", side_effect=RuntimeError("x")):
+            env = {"UMWAYI_ROW": "stale"}
+            goalrun._Run.put_row(run, env)
+            self.assertNotIn("UMWAYI_ROW", env)
+
+    def test_the_helper_session_module_never_names_the_switch(self):
+        text = (Path(hs.__file__)).read_text(encoding="utf-8")
+        self.assertNotIn("route" + "switch", text)
+
     def row(self, used_up=None, pool=("codex", "opencode")):
         from umwayi import routeswitch as rsw
         self._p = [unittest.mock.patch.object(rsw, "pool", lambda root: tuple(pool)),
@@ -285,13 +358,13 @@ class RedirectTests(Base):
     def test_the_next_free_helper_of_the_row_is_listed_in_order(self):
         self.row()
         agents_ = [FakeAgent("cc", "claude-code"), FakeAgent("cx", "codex"), FakeAgent("oc", "opencode")]
-        got = hs.redirect_names(self.root, agents_, agents_[0], 100, may_see=lambda n: True)
+        got = self.go(agents_, agents_[0], lambda n: True)
         self.assertEqual(got, ["cx", "oc"])
 
     def test_a_limited_helper_is_skipped(self):
         self.row(used_up={"codex": 500})
         agents_ = [FakeAgent("cc", "claude-code"), FakeAgent("cx", "codex"), FakeAgent("oc", "opencode")]
-        self.assertEqual(hs.redirect_names(self.root, agents_, agents_[0], 100, may_see=lambda n: True), ["oc"])
+        self.assertEqual(self.go(agents_, agents_[0], lambda n: True), ["oc"])
 
     def test_the_data_rule_decides_for_every_candidate(self):
         self.row()
@@ -302,14 +375,14 @@ class RedirectTests(Base):
             asked.append(name)
             return name == "oc"
 
-        self.assertEqual(hs.redirect_names(self.root, agents_, agents_[0], 100, may_see=ask), ["oc"])
+        self.assertEqual(self.go(agents_, agents_[0], ask), ["oc"])
         self.assertEqual(asked, ["cx", "oc"])
 
     def test_a_writer_goes_only_to_a_writer_and_the_busy_agent_never_to_itself(self):
         self.row()
         agents_ = [FakeAgent("cc", "claude-code", True), FakeAgent("cx", "codex", False), FakeAgent("cw", "codex", True)]
-        self.assertEqual(hs.redirect_names(self.root, agents_, agents_[0], 100, may_see=lambda n: True), ["cw"])
-        self.assertEqual(hs.redirect_names(self.root, agents_, agents_[2], 100, may_see=lambda n: True), ["cc"])
+        self.assertEqual(self.go(agents_, agents_[0], lambda n: True), ["cw"])
+        self.assertEqual(self.go(agents_, agents_[2], lambda n: True), ["cc"])
 
     def test_a_fault_gives_no_candidate(self):
         self.row()
@@ -318,13 +391,13 @@ class RedirectTests(Base):
             raise RuntimeError("x")
 
         agents_ = [FakeAgent("cc", "claude-code"), FakeAgent("cx", "codex")]
-        self.assertEqual(hs.redirect_names(self.root, agents_, agents_[0], 100, may_see=boom), [])
+        self.assertEqual(self.go(agents_, agents_[0], boom), [])
 
     def test_a_bad_routes_file_leaves_only_claude_code(self):
         from umwayi import routeswitch as rsw
         with unittest.mock.patch.object(rsw, "read_state", lambda root: {"ok": False}):
             agents_ = [FakeAgent("cc", "claude-code"), FakeAgent("cx", "codex"), FakeAgent("cx2", "claude-code")]
-            self.assertEqual(hs.redirect_names(self.root, agents_, agents_[1], 100, may_see=lambda n: True), ["cc"])
+            self.assertEqual(self.go(agents_, agents_[1], lambda n: True), ["cc"])
 
 
 class RunAgentBusyTests(Base):

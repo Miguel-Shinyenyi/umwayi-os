@@ -3036,6 +3036,17 @@ class _Run:
             except Exception:  # noqa: BLE001
                 pass
 
+    def put_row(self, environ):
+        """The row of helpers a busy role may go to (`seats.redirect_row`), as `UMWAYI_ROW` in the child's environment, at each
+        child start and only with the seats on. The child's busy helper redirect (`umwayi/helpersession.py`) reads it, so
+        that module never reads the routes file. A fault leaves the word unset: nobody to go to, the role waits."""
+        if os.environ.get(SEATS_ENV) != "1":
+            return
+        try:
+            environ["UMWAYI_ROW"] = ",".join(seats.redirect_row(self.root, int(time.time())))
+        except Exception:  # noqa: BLE001
+            environ.pop("UMWAYI_ROW", None)
+
     def spawn_child(self, role, argv, prompt, cap, agent):
         """Start one child and give it its prompt. Returns what `collect_child` reads after its watch."""
         e = self.env
@@ -3043,6 +3054,7 @@ class _Run:
         # W55a, and the check and the guide too (first real goal run, 2026-11-22): no __pycache__ left in the worktree by a
         # Python the helper runs. The tester and the check are read-only roles, so a bytecode folder they write fails the task.
         environ["PYTHONDONTWRITEBYTECODE"] = "1"
+        self.put_row(environ)
         run = argv[argv.index("--run-id") + 1]  # this child's run id: its reservation and its entries name it
         if getattr(self, "_side_by_side", False):  # the tester and the check read one worktree together
             environ["UMWAYI_WORK_READER"] = "1"

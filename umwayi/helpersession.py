@@ -32,7 +32,6 @@ import time
 import uuid
 from pathlib import Path
 
-from umwayi import routeswitch as rsw
 from umwayi.datarule import reads_user_text
 
 STATE_DIR = ".umwayi/sessions"
@@ -266,19 +265,29 @@ class use:
         return False
 
 
-def redirect_names(root, all_agents, agent, now, may_see=None, taken=()) -> list:
-    """The agents a role may go to when the helper `agent` is busy: the next helpers of the row (Claude Code, then the pool,
-    in the fixed order of `routeswitch`) that are not limited (`routeswitch.is_fresh`), that have an agent of the same kind
-    (`writes` alike) in agents.yaml, that the data rule allows (`reads_user_text`, asked for every one) and that are not in
-    `taken`. A bad routes file gives only Claude Code. Never raises. This is a busy helper redirect, not a usage limit swap."""
+ENV_ROW = "UMWAYI_ROW"  # the goal loop sets it at each helper start: the platforms a busy role may go to, comma separated, in order
+
+
+def row_from_environ(environ=None) -> list:
+    """The row of platform names in `UMWAYI_ROW`, or [] when it is not set or holds nothing usable. Never raises."""
     try:
-        state = rsw.read_state(root)
-        row = (rsw.CONSTANT,) + (tuple(rsw.pool(root)) if state.get("ok") else ())
+        text = (os.environ if environ is None else environ).get(ENV_ROW, "")
+        return [x for x in (t.strip() for t in str(text).split(",")) if x and len(x) <= 64]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def redirect_names(root, all_agents, agent, now, may_see=None, taken=(), row=None) -> list:
+    """The agents a role may go to when the helper `agent` is busy: the next helpers of the row (Claude Code, then the pool, in
+    a fixed order; the row is made by the goal loop from the seats module, already without helpers at a usage limit and
+    given as `row` or in `UMWAYI_ROW`) that have an agent of the same kind (`writes` alike) in agents.yaml, that the data
+    rule allows (`reads_user_text`, asked for every one) and that are not in `taken`. With no row nobody is listed, so the
+    role waits and is then skipped. Never raises. This is a busy helper redirect, not a usage limit swap."""
+    try:
+        helpers = list(row) if row is not None else row_from_environ()
         ask = may_see or (lambda n: reads_user_text(root, n))
         out = []
-        for helper in row:
-            if helper != rsw.CONSTANT and not rsw.is_fresh(state, helper, int(now)):
-                continue
+        for helper in helpers:
             for other in all_agents:
                 if (other.platform == helper and other.name != agent.name and other.name not in taken
                         and bool(other.writes) == bool(agent.writes) and other.name not in out and ask(other.name)):

@@ -44,6 +44,21 @@ def _extra(user_text: bool, may_see) -> dict:
 HOME = {name: i + 1 for i, name in enumerate(rsw.BASE_POOL)}
 
 
+def redirect_row(root, now) -> list:
+    """The helpers a busy role may be sent to, as platform names in the fixed order: Claude Code first, then the pool, each
+    pool helper only while it is not at a usage limit. The busy helper redirect (`umwayi/helpersession.py`) takes this row
+    from the goal loop (`UMWAYI_ROW`), so that module never reads the routes file itself. A bad or absent routes file gives
+    Claude Code only, a fault gives an empty row. Never raises."""
+    try:
+        state = rsw.read_state(root)
+        row = [CONSTANT]
+        if state.get("ok"):
+            row += [h for h in rsw.pool(root) if isinstance(h, str) and rsw.is_fresh(state, h, int(now))]
+        return row
+    except Exception:  # noqa: BLE001 - the row is a help for a busy helper, a fault gives no other helper
+        return []
+
+
 def state_ok(root) -> bool:
     """True when the routes file of this root is absent (the blank state) or readable and whole."""
     return bool(rsw.read_state(root)["ok"])

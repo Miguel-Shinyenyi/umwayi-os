@@ -255,13 +255,12 @@ def update_text(root, helper, refresh, build_map=None, environ=None) -> str:
 
 
 def limited(root, helper, now) -> bool:
-    """Whether the helper is at a usage limit now: marked used up in the route state, or (OpenCode) every model used up today.
-    Reads only. A state that cannot be read counts as not limited."""
+    """Whether the helper is known to be at a usage limit now: for an OpenCode agent, every model used up today. Reads only. The
+    route state of the seats is read by the seats module alone (a guard pins that), so a helper at a limit elsewhere is not
+    skipped here: its warm turn fails with its usage limit line and the helper is warmed at its next start. A state that
+    cannot be read counts as not limited."""
     try:
-        from umwayi import modelturn, routeswitch as rsw
-        state = rsw.read_state(root)
-        if helper.platform != rsw.CONSTANT and state.get("ok") and not rsw.is_fresh(state, helper.platform, int(now)):
-            return True
+        from umwayi import modelturn
         return helper.platform == "opencode" and modelturn.all_used_up(root, helper, time.strftime("%Y-%m-%d", time.gmtime(now)))
     except Exception:
         return False

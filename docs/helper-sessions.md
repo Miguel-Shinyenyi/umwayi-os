@@ -77,3 +77,11 @@ The CLIs compact their own context. umwayi does not compact. No help text read h
 - Does Muse `exec` resume an existing `--session-id`? Only a real run can say. If it cannot, name `muse` in `helpersession.NO_RESUME`.
 - Kiro `--resume` resumes the most recent conversation of the directory. A task worktree is a new directory, so a later task there finds none. A real run shows what Kiro does then.
 - Which roles should opt out for independence? The owner chooses per agent.
+
+## Where the redirect row comes from
+
+The busy helper redirect needs the helpers that are not at a usage limit. Only the seats module reads the routes file (a guard
+pins that), so the goal loop makes the row with `seats.redirect_row(root, now)` at each helper start and gives it to the child
+in the environment word `UMWAYI_ROW` (platform names, comma separated, Claude Code first), only with `UMWAYI_SEATS=1`
+(`_Run.put_row` in `umwayi/goalrun.py`). `helpersession.redirect_names` reads that word, or a `row` argument. With no row
+nobody is listed: the role waits for the lock and is then skipped, as before. A fault leaves the word unset.
