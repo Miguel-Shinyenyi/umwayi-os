@@ -854,7 +854,11 @@ def _empty_folder(folder, parent="/home", passwd=None) -> None:
         if passwd is None:
             import pwd
             passwd = pwd.getpwall
-        for entry in passwd():
+        try:
+            entries = list(passwd())
+        except (OSError, KeyError, ValueError, TypeError):
+            return  # a passwd database that cannot be read cannot show whose home this is: do nothing (G-0328)
+        for entry in entries:
             if getattr(entry, "pw_name", None) != PROBE_USER and os.path.realpath(getattr(entry, "pw_dir", "") or "/nonexistent-home") == resolved:
                 return
         names = os.listdir(folder)
@@ -880,7 +884,7 @@ def route_help(run=subprocess.run, ensure=None, out=print) -> None:
     """G-0327 (the guide on PR 503): print, from INSIDE the image, the lines of `CLI --help` that show the options a route
     passes (`--model`, `-p`, `--prompt`, `-x`, `--effort`, `--reasoning-effort`, `-r`, `exec`), so a flag that drifted shows at once.
     Each help runs as the throw away user with a built from nothing environment and no login. Only lines that start with a
-    dash or with `exec` and hold one of those words as a whole word are printed, cut to 140 characters, at most
+    dash or with `exec` and hold one of those words as a whole word are printed, each through `scrub_head` (G-0328), at most
     ROUTE_HELP_LINES per CLI. A CLI that is missing or does not answer prints one fixed line."""
     import shutil
     from umwayi import routetable
@@ -907,7 +911,8 @@ def route_help(run=subprocess.run, ensure=None, out=print) -> None:
         for ln in text.splitlines():
             stripped = ln.strip()
             if (stripped.startswith("-") or stripped.startswith("exec")) and words.search(stripped):
-                out(f"route_help: {cli}: {''.join(c for c in stripped if c.isprintable())[:140]}")
+                head = scrub_head(stripped)  # G-0328: the one function that guards every printed CLI line
+                out(f"route_help: {cli}: {head}" if head else f"route_help: {cli}: a line was hidden by the scrub")
                 shown += 1
                 if shown >= ROUTE_HELP_LINES:
                     break

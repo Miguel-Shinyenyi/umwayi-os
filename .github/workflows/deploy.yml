@@ -70,9 +70,16 @@ jobs:
           echo "UMWAYI_DEPLOYED=yes" >> "$GITHUB_ENV"
           # G-0327 (guide G-0322 point 5, owner yes 2026-12-18): the flag lines of the route CLIs' own help, read from inside the
           # deployed image, so a flag that drifts from the pinned version shows on the deploy. Names and flag lines only, no
-          # Secret and no Volume. It runs in this step because the Modal token is read in this one step only (test_g0304_deploy),
-          # and it never fails the deploy.
-          python -m modal run deploy/modal_projects.py::route_help | tee -a "$GITHUB_STEP_SUMMARY" || echo "route_help did not run; the deploy above is not affected"
+          # Secret and no Volume. It runs in this step because the Modal token is read in this one step only (test_g0304_deploy).
+          # G-0328 (guide G-0324 point 1): the exit code of `modal run` itself is kept, the output is shown in the run summary and
+          # the log, and a non zero code is a visible warning on the run page. It never fails the deploy above.
+          # GitHub runs this shell with -e: the `||` keeps a failing `modal run` from ending the step before its code is read.
+          code=0
+          python -m modal run deploy/modal_projects.py::route_help > "$RUNNER_TEMP/route_help.txt" 2>&1 || code=$?
+          cat "$RUNNER_TEMP/route_help.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$code" != "0" ]; then
+            echo "::warning::route_help exited with code $code, the deploy above is not affected"
+          fi
       - name: The deployed commit
         shell: bash
         run: |
