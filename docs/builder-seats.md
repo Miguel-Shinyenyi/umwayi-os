@@ -118,3 +118,5 @@ Nothing is written, no helper is marked used up, and the task is not stopped. Th
 
 1. **Seats during a usage pause (task Q-0905).** Should the swap also happen during a usage pause, so that the loop moves on to another signed in helper at once and does not wait for the first one's allowance to return? The decider is the owner. My recommendation: keep today's behaviour, where the paused helper restarts after the wait, and revisit after the first seeded slice on Modal has shown that the swap at the next start works. Swaps are triggered only by a model's usage limit being reached; umwayi units and caps never trigger one (owner, 2026-12-18).
 
+
+See also: [a change to a guarded file asks the panel first](guard-ask.md).
