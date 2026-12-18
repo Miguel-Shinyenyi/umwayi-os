@@ -1,15 +1,21 @@
 # Builder seats: a builder at its usage limit is swapped for the next helper
 
+## Purpose
+
+Record how the task builders of the goal loop are seated: which helper builds, and what happens when it reaches its usage limit.
+
+## Current state
+
 Status: built, tested with fakes, NOT run on Modal (G-0332, owner 2026-12-18). The first slice with a seeded queue shows it.
 
-## The problem
+### The problem
 
 `umwayi/goalrun.py` starts every task builder as `python -m umwayi agent run NAME ...` (`CHILD_PREFIX`, `child_argv`). The
 goal's builder is one agent of agents.yaml. When its helper reaches its usage limit the loop pauses and starts the same
 helper again (`umwayi/usagepause.py`). Nothing ever moved a builder to another helper, and in a container nothing tied a
 builder to a helper that is signed in.
 
-## The seam
+### The seam
 
 One word turns it on: `UMWAYI_SEATS=1` in the environment of the goal loop. The driver sets it for its loop children (`deploy/driver.py`,
 `once`). With no word, a builder starts exactly as before; a test pins the argument list.
@@ -33,7 +39,7 @@ One word turns it on: `UMWAYI_SEATS=1` in the environment of the goal loop. The 
   (`routeswitch.DEFAULT_RESET_S`, unverified). The paused run starts again as before; the NEXT builder start has a fresh helper.
   Only the fixed phrase `usage limit reached` is passed to the switch; no run text is read, kept or stored.
 
-## What it does not do
+### What it does not do
 
 - It does not swap during a pause: the same helper starts again after the wait (`usagepause`), as before.
 - It does not add a route or a page: a swap that waits on a person is shown by the existing switch list (`seats.waiting`) and the
@@ -46,3 +52,14 @@ Files: `umwayi/seats.py` (`builder_choice`, `builder_limited`), `umwayi/datarule
 `_Run.agent_of`, `_Run.seated`, `_Run._pick_seated`, `_Run.seat_limited`, the model drop in `prepare_role`, the hook in
 `run_child`), `deploy/driver.py` (the word in the loop environment), `deploy/accountwire.py` (`reads_user_text`),
 `tests/test_g0332_builder_seats.py`.
+
+## Decisions log
+
+- 2026-12-18, owner: seat the builders at the `umwayi agent run NAME` launch, in one pull request with the seed (G-0332).
+- 2026-12-18, owner: no new account route for a swap that waits on a person; reuse the ask path.
+- 2026-12-18, owner: free models first; three helpers rotate (Claude Code constant, two rotating).
+
+## Open questions
+
+1. Should the swap also happen during a usage pause, not only at the next start? It would change what a pause means (G-0256).
+2. Should a builder with no known builder of the new platform be chosen from agents.yaml instead of running as named? Today it is not, as for the fix try rotation.
