@@ -153,13 +153,42 @@ not sent to a design tool.
 
 The owner says go before any real tool call, as for Modal. Until then every test uses a fake tool.
 
-### Tests (planned, fakes only)
+### What is built, and what is not
 
-A refusal of a publish action. The data rule. The shape of the run record. The parse of the acceptance list. No test calls a
-real tool.
+Built, with fakes only (`tests/test_g0342_ui_workflow.py`):
+
+- `umwayi/designtools.py`: the public registry (five tools, Gamma off), the argument list or text that adds a tool to a helper
+  (`add_argv`, `render_claude`, `render_codex`, `render_json`, `render_bridge`), `config_target`, and `check_publish`. They
+  return text or argument lists and write no file.
+- `umwayi/uigoal.py`: the acceptance list parse and render. A goal has no `kind` field, so a UI goal is marked the way a
+  module row is: its text starts with `UI:`.
+- `umwayi/designrun.py`: the run record (never published, never a vote by a tool) and `prompt_for_tool`, the one door for text
+  that goes to a tool (data rule, scrub, the owner's blocklist, no personal file).
+
+Each CLI's own help (read 2026-12-19, help text only) shows how it adds a remote server by URL. `FORMATS` marks it, and
+`FLAGS` quotes the line:
+
+| Helper | How a tool is added | Help line |
+| --- | --- | --- |
+| claude-code | add | `claude mcp add --transport http NAME URL` |
+| codex | add | `codex mcp add <NAME> --url <URL>` |
+| copilot | add | `copilot mcp add --transport http <name> <url>` |
+| opencode | add | `opencode mcp add <name> --url <URL>` |
+| muse | add | `muse mcp add <name> --url <URL>` |
+| kiro | add | `kiro-cli mcp add --name <NAME> --url <URL>` |
+| amp | add | `amp mcp add <name> <url>` |
+| droid | add | `droid mcp add --type http <name> <url>` |
+| vibe | add | `vibe mcp add <name> --url <URL> --transport http` |
+| agy | add | `antigravity mcp add --type http <name> <url>` (flags before the name) |
+| kimi | none | `kimi mcp` answers `unknown command 'mcp'`, so no design tool |
+
+Not built: no real tool call, no goal runner that uses a design tool, no write of any helper's config, no check script for
+screenshots or accessibility. The `add` argument lists are from help text and have not been run.
 
 ## Decisions log
 
+- 2026-12-19, builder: the code is a library with fakes only. A UI goal is marked by the `UI:` start of its text because a goal
+  has no kind field. Every helper whose own help shows a way to add a remote server gets `add`; kimi gets none and is never guessed.
 - 2026-12-19, guide (G-0329): design a UI workflow on the goal creation path and the shadow mode path, with five free design
   tools as extra helpers, page first and no code.
 - 2026-12-19, owner: the limits the guide named are already handled. Sign in uses the signed in CLI and the login copy. Limited
