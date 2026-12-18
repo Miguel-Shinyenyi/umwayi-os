@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-18 | 507 | runuser is found by path in every runner and probe call, and a helper command that could not start is named in the slice log and in route_help | tests/test_g0330_slice_reasons.py |
 | 2026-12-18 | 506 | the tests job installs the pinned Modal client on the plan's quick Python version, so the serializer test runs in CI | tests/test_g0329_ci_modal.py |
 | 2026-12-18 | 506 | probe fixes for codex, copilot and vibe, three masked output lines, and a platform probe for claude, muse and opencode | python3 -m unittest tests.test_g0328_probe_platforms tests.test_g0304_routes tests.test_g0324_probe_setup tests.test_g0327_probe_points |
 | 2026-12-18 | 505 | one scrub for every printed CLI line, a safe _empty_folder, route_help on every deploy, Vibe listed as open | python3 -m unittest tests.test_g0327_probe_points tests.test_g0324_probe_setup tests.test_g0322_pickle tests.test_modal_projects |
@@ -38,7 +39,6 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-18 | 496 | the self project is enabled, so a deploy schedules a slice of it every six hours | python3 -m unittest tests.test_modal_projects tests.test_deploy_projects tests.test_g0304_deploy |
 | 2026-12-18 | 495 | G-0312 image fixes found by the first Modal image build | python3 -m unittest tests.test_g0304_deploy tests.test_g0304_logins tests.test_modal_projects |
 | 2026-12-18 | 494 | G-0311 the node job hang of run a36c5da: a browser that is slow to start is killed, a cancelled job is named in one line, a skipped deploy says so | python3 -m unittest tests.test_g0311_node_hang tests.test_ci_shards tests.test_ci_workflow tests.test_g0304_deploy; node --test ui/test/browserstart.test.mjs |
-| 2026-12-18 | see the pull request | runuser is found by path in every runner and probe call, and a helper command that could not start is named in the slice log and in route_help | tests/test_g0330_slice_reasons.py |
 | 2026-12-17 | 493 | G-0304 part 4: the Modal deploy pipeline, and helper sign-in by each CLI's own status command, no API key | tests.test_g0304_deploy tests.test_deploy_container tests.test_modal_projects tests.test_muse_try_06 |
 | 2026-12-17 | 492 | G-0304 part 2: three helper seats and the swap when one reaches its limit | python3 -m unittest tests.test_g0304_switch |
 | 2026-12-17 | 491 | G-0304 part 1, the free CLI route table and the probe command | python3 -m unittest tests.test_g0304_routes |

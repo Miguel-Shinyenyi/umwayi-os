@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 507
 what: runuser is found by path in every runner and probe call, and a helper command that could not start is named in the slice log and in route_help
 tests: tests/test_g0330_slice_reasons.py
 
