@@ -1,0 +1,6 @@
+date: 2026-12-19
+pr: none
+what: the first goal starts by itself (Q-0940), and the root excludes `.umwayi/` (Q-0939)
+tests: tests/test_g0343_first_goal_bootstrap.py; tests/test_deploy_driver.py run once. UNVERIFIED on Modal.
+
+The first seeded slice on Modal ended at once with nothing done, for two reasons. The driver's own state folder `.umwayi/` showed as an untracked change, so the root care step refused to fast forward. And no approved goal existed, so the goal loop had nothing to continue and nothing started the first one. The care step now writes `.umwayi/` to the root's own `.git/info/exclude`, once, for every project. A root with no `.git` is left alone. A new module `deploy/boot.py`, called by the driver before the main goal question, starts one planning goal with a fixed public text when the project is enabled, no kill or stop flag is set, the day cap has room, no goal is approved, waiting or running, and open task rows can be planned. It runs once a day and is off with `UMWAYI_BOOT=0`. A project whose panel approves leaves approval to the panel. For any other project the driver asks `goal approve` itself, through the owner's rules, only when the plan lists no file at all. Otherwise it prints the approve line and the plan waits. A fault prints its class name and never stops the slice. Nothing here ran on Modal.

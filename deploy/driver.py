@@ -297,6 +297,9 @@ class Driver:
         that says why, and never stops the slice. The second slice in a row behind is escalated to the trouble log.
         True when the root is at the main of origin after the step."""
         try:
+            # Q-0939: the driver's own state folder is never a change of the root. Written to the root's own
+            # `.git/info/exclude`, so it is local and never committed; a root with no `.git` is left alone.
+            seed._exclude(self.root, [".umwayi/"])
             from umwayi import goalsync
             if goalsync.helper_run_going(str(self.root)):  # Q-0505: a run the goal locks miss moves no file under the helper
                 self.out(f"Project {self.p.id}: the root was not fast forwarded: another umwayi run holds the run lock.")
@@ -699,6 +702,7 @@ class Driver:
         self.record_merged()
         self.care_goals()
         self.stop_old_plans()
+        self.boot_first_goal()
         self.ask_main_goal()
         self.log_helpers()
         before = rootstate.read(self.root, self.today())
@@ -819,6 +823,24 @@ class Driver:
             self.out(f"Project {self.p.id}: slice {n} of at most {slices} starts.")
             before, result = after, self.run()
         return result
+
+    def boot_first_goal(self, **seams) -> bool:
+        """G-0343 (Q-0940): a slice with no approved goal starts the first planning goal itself (`deploy/boot.py` says how
+        and what it never does). True when a goal was started. A failure here never stops the slice."""
+        try:
+            from deploy import boot
+            from umwayi import kill
+            return boot.step(root=self.root, project_id=self.p.id, guides=getattr(self.p, "guides", ()),
+                             panel_approves=bool(getattr(self.p, "panel_approves", False)),
+                             daily_cap_uu=self.p.daily_cap_uu, spent_uu=rootstate.spent_today_uu(self.root, self.today()),
+                             today=self.today(), environ=self.environ, kill_stopped=kill.stopped(kill.state(self.root)),
+                             stop_asked=self.stop_asked(), out=lambda line: self.out(f"[{self.p.id}] {line}"),
+                             log=lambda added, checked, not_done: logbook.append(self.root, logbook.Entry(
+                                 shadow.log_today(self.root, self.today()), "umwayi deploy", added, checked, not_done)),
+                             **seams)
+        except Exception as e:  # noqa: BLE001
+            self.out(f"[{self.p.id}] Boot: it failed ({type(e).__name__}), the slice goes on.")
+            return False
 
     def ask_main_goal(self, run=None) -> bool:
         """The owner, 2026-12-12: a project has a main goal, and the queue is fed from it. Before a slice, when the root

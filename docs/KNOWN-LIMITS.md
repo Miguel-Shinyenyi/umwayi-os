@@ -4639,6 +4639,16 @@ The gate in `umwayi/guardask.py` asks the panel before the owner when a plan lis
 
 Two functions in `deploy/modal_projects.py` mount the Volume of every project: `set_flag`, which sets or clears the stop flag, and `shell_project`, the container for a person's terminal. That is safe only while there is one owner, who is allowed to see every project. With a second owner each project needs its own function or its own token. Session resume is assumed for every CLI and verified for none (`docs/helper-sessions.md`, table "Which resumes are verified"): a row flips only after a real run. The decision whether a swap also happens during a usage pause (Q-0905) is still open; swaps are triggered only by a model's usage limit being reached.
 
+### 547. The first goal starts by itself, and its approval path is unverified on Modal (G-0343)
+
+When a slice finds no approved goal, the driver now starts one planning goal itself (`deploy/boot.py`). It has run only against fakes. No real helper, no real `goal approve` and no Modal slice has run it.
+
+- The driver asks `goal approve` for the plan of that one goal only when the plan lists no file for any task. The command still asks the owner's rules for `panel_approve`. If the rules answer No, or no agent pair of agents.yaml qualifies, the plan waits and the owner's line is printed.
+- A claude-code agent needs both `model` and `effort` in agents.yaml to be a builder or tester here. The driver never invents them.
+- A project whose panel approves leaves the plan to the panel. The panel's own limits apply to it.
+- The driver starts the goal at most once a day, from a marker in the root's `.umwayi/`. A start that fails is not tried again the same day.
+- The planning goal is bound to the cap of 300 UU in all. A day with 100 UU already spent starts nothing.
+
 ## Deploy
 
 ### 537. The seed step has never run on Modal, and the two way sync is a design only (G-0326)
