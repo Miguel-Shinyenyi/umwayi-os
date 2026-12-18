@@ -4506,3 +4506,15 @@ A user's own tool token reaches the process today as the environment value `UMWA
 - A routes file that cannot be read, has the wrong shape, or is over 64 KiB leaves only Claude Code, and the file is not overwritten.
 - Only the last 50 switches are kept. The user and the project admin each give one answer per switch; the answer changes nothing by itself, the caller decides what an answer means.
 - The hand-over passes the previous helper's notes file (`.umwayi/handover/<task>.md`, at most 8 KiB, refused whole when it holds a key shaped string) and the code map slice of the task's files. A key shape is found by a fixed list of shapes and can miss a new kind of key. A start-over is a fresh path name; nothing creates or deletes that folder here.
+
+## Modal deploy and logins
+
+### 528. the owner key, the agy login folder and the route probe inside the container
+
+These are facts of the code of this change. The first real run is `modal run deploy/modal_projects.py::probe_routes`.
+
+- The `self` project has an `owner` key since 2026-12-18. A slice installs the logins in that user's folder of the login Volume, and the folder name is the user id. The id is a random label, not a secret, and it is in a public repository. Whether the accounts app can adopt this id as the admin's id is not built; until it does, the key is only the name of a folder.
+- The login whitelist of `agy` is `.gemini`. A folder with that name is also the home of Gemini CLI, which is not in the image. Anything else a CLI writes under it is copied with it, under the size and symlink limits, and a refreshed file is written back like any other.
+- `probe_routes` runs the model sweep inside the container for each route CLI with a login in the owner's folder. It prints names and ok or failed only. The result is not stored and the route table stays disabled until the owner adds the `accept` line. A route whose CLI refuses a login copied to another user shows as `failed` and a probe of the route on the owner's Mac may still pass. The `umwayi-probe` user is made inside the container on first use and has no password.
+- The sweep tries up to four models per route for up to 60 seconds each, seven routes, so one run can take up to 28 minutes and the function has a 60 minute limit. It uses the owner's subscriptions: each attempt is one short request.
+- The login copies live on the container's disk for the length of the run and are deleted before it returns, also when the sweep raises. A killed container loses them with its disk.

@@ -448,6 +448,85 @@ def main(argv=None, out=print, **kw) -> int:
     return r["exit"] if isinstance(r["exit"], int) else 2
 
 
+PROBE_USER = "umwayi-probe"
+# The login folder (a name in `snapshot.LOGIN_PATHS`) of each route CLI, and the route it is probed as in
+# `umwayi/routetable.py`. Muse, OpenCode and Claude Code are seats of the switch, not free routes, so they are not here.
+PROBE_ROUTES = {"codex": "codex", "copilot": "copilot", "kimi": "kimi", "amp": "amp", "droid": "droid", "vibe": "vibe",
+                "agy": "antigravity"}
+
+
+def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out=print) -> dict:
+    """Q-0816: run the route sweep of `umwayi/routeprobe.py` inside this container for each route CLI whose sign in is
+    in the owner's folder of the login Volume. The Volume is only read: the whitelisted folders are copied into a
+    scratch home owned by a throw away user, the sweep runs as that user, and the copies are deleted before this returns.
+    Prints one line per CLI (its name, ok or failed, the first working model name). Never prints a file name or content.
+    Returns `{"cli": {"ok": bool, "model": name or None}, ...}` or `{"error": fixed word}`."""
+    import json
+    import shutil
+    import tempfile
+    from umwayi import routeprobe
+
+    base = login_store.owner_base(logins_mount, owner)
+    if base is None:
+        out("probe_routes: the project has no valid owner key (16 hex characters), so no login folder was read")
+        return {"error": "no_owner"}
+    scratch = tempfile.mkdtemp(prefix="probe-routes-", dir=work)
+    home = os.path.join(scratch, "home")
+    cwd = os.path.join(scratch, "cwd")
+    results = {}
+    saved = {name: os.environ.get(name) for name in ("HOME", "TMPDIR")}
+    try:
+        os.makedirs(home, mode=0o700)
+        os.makedirs(cwd, mode=0o700)
+        if not (ensure or ensure_probe_user)(run):
+            out("probe_routes: the probe user could not be made, nothing was run")
+            return {"error": "no_user"}
+        import pwd
+        entry = pwd.getpwnam(PROBE_USER)
+        owner_ids = (entry.pw_uid, entry.pw_gid)
+        for folder in (home, cwd):
+            os.chown(folder, *owner_ids)
+        installed = login_store.install(base, home, owner_ids, os.chown)
+        os.environ["HOME"] = home
+        os.environ["TMPDIR"] = cwd
+
+        def as_probe_user(argv, **kw):
+            kw["cwd"] = cwd  # the sweep's own scratch folder is root's and closed; this one belongs to the probe user
+            return run(["runuser", "-u", PROBE_USER, "--", *argv], **kw)
+
+        for cli, route in PROBE_ROUTES.items():
+            if cli not in installed["present"]:
+                out(f"probe_routes: {cli}: no login in the owner's folder, skipped")
+                continue
+            reply = routeprobe.sweep(scratch, route, run=as_probe_user)
+            model = None
+            try:
+                with open(os.path.join(scratch, ".umwayi", "probes.json"), encoding="utf-8") as f:
+                    model = json.load(f)["probes"][route]["sweep"]["working_model"]
+            except (OSError, ValueError, KeyError, TypeError):
+                model = None
+            ok = reply.code == 0 and model is not None
+            results[cli] = {"ok": ok, "model": model if ok else None}
+            out(f"probe_routes: {cli}: {'ok' if ok else 'failed'}" + (f", working model {model}" if ok else ""))
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        login_store.remove(home)
+        shutil.rmtree(scratch, ignore_errors=True)
+    return results
+
+
+def ensure_probe_user(run=subprocess.run) -> bool:
+    """The throw away user of `probe_routes`, made when it is missing. A fixed argument list."""
+    if user_exists(PROBE_USER):
+        return True
+    done = run(["useradd", "--no-create-home", "--shell", "/bin/sh", PROBE_USER], check=False)
+    return getattr(done, "returncode", done) == 0
+
+
 def probe(volume_dir: str, run=_run) -> dict:
     """T-01: what this container allows. Facts only; no project runs and nothing is kept."""
     import fcntl
