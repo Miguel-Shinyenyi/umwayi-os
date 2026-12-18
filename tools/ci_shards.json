@@ -1124,6 +1124,10 @@
    "seconds": 0.5,
    "shard": 6
   },
+  "tests/test_g0331_import_path_probe_rule.py": {
+   "seconds": 0.2,
+   "shard": 6
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

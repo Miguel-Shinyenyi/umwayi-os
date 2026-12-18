@@ -72,10 +72,10 @@ class AnsweredTests(unittest.TestCase):
     def test_an_error_text_with_the_word_is_not_answered_when_the_exit_code_is_one(self):
         self.assertFalse(routeprobe.answered(1, False, "Error: the CLI is not ready\n"))
 
-    def test_a_time_out_a_long_last_line_and_a_last_line_without_the_word_are_not(self):
+    def test_a_time_out_a_long_line_and_an_empty_text_are_not_and_a_later_line_may_follow(self):
         self.assertFalse(routeprobe.answered(0, True, "ready\n"))
         self.assertFalse(routeprobe.answered(0, False, "ready " + "x" * 80 + "\n"))
-        self.assertFalse(routeprobe.answered(0, False, "ready\nbut then something else\n"))
+        self.assertTrue(routeprobe.answered(0, False, "ready\nbut then something else\n"))  # G-0331: any line may be the answer
         self.assertFalse(routeprobe.answered(0, False, ""))
         self.assertFalse(routeprobe.answered(0, False, None))
 
@@ -163,7 +163,8 @@ class PlatformProbeTests(unittest.TestCase):
         out = self.probe()
         self.assertEqual(out, {"claude": {"ok": True}, "muse": {"ok": True}, "opencode": {"ok": True}})
         for name in ("claude", "muse", "opencode"):
-            self.assertIn(f"probe_platforms: {name}: ok", self.lines)
+            self.assertIn(f"probe_platforms: {name}: ok, model " + ("opencode/big-pickle" if name == "opencode" else "default"),
+                          self.lines)
 
     def test_the_commands_are_the_ones_read_from_the_help_and_the_run_flags(self):
         self.export()

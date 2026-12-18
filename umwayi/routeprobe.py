@@ -60,18 +60,28 @@ def _shape(text: str) -> str:
 
 
 PREAMBLES = ("Reading API keys",)  # lines a CLI prints before its answer (Vibe, 2026-12-18); they do not count as the answer
-ANSWER_MAX = 80  # characters of the last line that still counts as the one word answer
+READY_LINE_MAX = 40  # characters of a line that ends with the word `ready` and still counts as the answer
 
 
 def answered(code, timed_out, text) -> bool:
-    """G-0328: the run gave the answer the probe asked for. Exit code 0, no time out, and the LAST non empty line (after the lines
-    that start with a known preamble) is at most ANSWER_MAX characters and holds the word `ready`, case aside. The shape of the
-    whole output is still recorded as measured: Vibe printed a key reading line first and exited 0 with the answer, so a
-    `many lines` shape alone called a working route failed. An error text with the word in it fails by its exit code."""
+    """The run gave the answer the probe asked for (G-0331). Exit code 0, no time out, and at least one output line that is the
+    word `ready` alone (case aside, trailing `.` or `!` allowed). A line that only ENDS with the word counts when it is at most
+    40 characters and holds neither `not` nor `already` as a word. Lines before and after do not matter: Vibe prints a key
+    reading notice first and Copilot a `Changes` and `AI Credits` footer after its answer, and both exited 0 with the answer.
+    An error text with the word in it fails by its exit code or by the line rules. The shape of the whole output is still
+    recorded as measured."""
     if code != 0 or timed_out or not isinstance(text, str):
         return False
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith(PREAMBLES)]
-    return bool(lines) and len(lines[-1]) <= ANSWER_MAX and "ready" in lines[-1].lower()
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(PREAMBLES):
+            continue
+        low = line.lower().rstrip(".! ")
+        if low == "ready":
+            return True
+        if len(low) <= READY_LINE_MAX and re.search(r"\bready$", low) and not re.search(r"\b(?:not|already)\b", low):
+            return True
+    return False
 
 
 def _limit(route, code, text) -> bool:

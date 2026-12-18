@@ -312,6 +312,7 @@
   "tests/test_g0328_probe_platforms.py": [],
   "tests/test_g0329_ci_modal.py": [".github"],
   "tests/test_g0330_slice_reasons.py": [],
+  "tests/test_g0331_import_path_probe_rule.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
