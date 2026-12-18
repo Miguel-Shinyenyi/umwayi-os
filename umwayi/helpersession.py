@@ -1,0 +1,235 @@
+"""One session per helper and per project (the owner, 2026-12-18, queue Q-0901).
+
+A helper does not start a new session on every task: it keeps one, which remembers the earlier tasks, and resumes it. The
+scope is the helper (the agent name of agents.yaml) and the project (never shared across projects or users). It holds for
+every role the helper takes, because every role starts through `umwayi agent run NAME` (`agents.run_agent`).
+
+What this file does, with no subprocess, no network and no model call:
+
+  * `helper_session_id(project_key, agent_name, generation)`: a stable UUID from a SHA-256 of the three. No path, no user
+    name and no secret goes in it.
+  * `project_key(root, environ)`: `UMWAYI_PROJECT` when the deploy gives one, else a hash of the real path of the root.
+  * a record file `.umwayi/sessions/NAME.json` (names only: agent, platform, project, generation, started, count). A corrupt
+    or unreadable record reads as no record. A write that fails is ignored. Never an error that stops a task.
+  * `use(...)`: a lock per helper session (flock, released in a finally; a dead holder frees it by itself), a bounded
+    wait, and then the flags for the platform. There is exactly ONE session per helper and project, never a second one
+    (the owner, 2026-12-18). A helper whose lock is held by another role is busy: `redirect_names` lists the other helpers
+    of the row that the role may go to instead, and when none is free the run is skipped with a fixed line.
+
+Flags are the platforms' own, read from their `--help` on 2026-12-18: Claude Code `--session-id UUID` creates and
+`--resume UUID` resumes; Muse takes `--session-id UUID` only (its help does not say that an existing id resumes, so Muse
+uses it only when the agent says `session: true`); OpenCode runs as `opencode acp`, which has no such flag here.
+"""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+import time
+import uuid
+from pathlib import Path
+
+from umwayi import routeswitch as rsw
+from umwayi.datarule import reads_user_text
+
+STATE_DIR = ".umwayi/sessions"
+ENV_PROJECT = "UMWAYI_PROJECT"
+WAIT_S = 600  # how long a start waits for the helper's session when another process holds it
+POLL_S = 1.0
+LINE_LOST = "Session: not found, started a new one."
+LINE_SKIPPED = "Session: helper busy and no other helper free, the run was not started."
+LINE_REDIRECT = "Session: helper %s is busy with another role, so helper %s took this run."
+PLATFORMS = ("claude-code", "muse")
+ENV_SEATS = "UMWAYI_SEATS"  # the container sets it: the busy redirect works only with seats, as the builder seats do
+_KEYS = ("agent", "platform", "project", "generation", "started", "count")
+
+
+def project_key(root, environ=None) -> str:
+    """A stable name of the project: the deploy's project word, else a hash of the real path of the root. Never a user name."""
+    env = os.environ if environ is None else environ
+    word = env.get(ENV_PROJECT)
+    if isinstance(word, str) and word and len(word) <= 64 and word.isprintable() and "\x00" not in word:
+        return word
+    real = os.path.realpath(str(root))
+    return "root-" + hashlib.sha256(real.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def helper_session_id(project, agent_name: str, generation: int = 0) -> str:
+    """The same project, helper and generation always give the same UUID; any other gives another."""
+    text = "\0".join(("umwayi-helper-session", str(project), str(agent_name), str(int(generation))))
+    return str(uuid.UUID(hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]))
+
+
+def applies(platform: str, session) -> bool:
+    """Whether a helper of `platform` with the agent's `session` value takes part. `session: false` is the owner's opt out.
+    Claude Code takes part unless it says false; Muse only when it says true (its help does not show a resume)."""
+    if session is False:
+        return False
+    if platform == "claude-code":
+        return True
+    return platform == "muse" and session is True
+
+
+def _dir(root) -> Path:
+    return Path(root) / STATE_DIR
+
+
+def _record_path(root, agent_name: str) -> Path:
+    return _dir(root) / (str(agent_name) + ".json")
+
+
+def read_record(root, agent_name: str):
+    """The record of this helper, or None when there is none, it cannot be read or it is not what this file wrote."""
+    try:
+        data = json.loads(_record_path(root, agent_name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or any(k not in data for k in _KEYS):
+        return None
+    if not isinstance(data["generation"], int) or isinstance(data["generation"], bool) or data["generation"] < 0:
+        return None
+    if not isinstance(data["count"], int) or isinstance(data["count"], bool) or data["count"] < 0:
+        return None
+    return data
+
+
+def _write_record(root, agent_name: str, record: dict) -> bool:
+    try:
+        folder = _dir(root)
+        folder.mkdir(parents=True, exist_ok=True)
+        path = _record_path(root, agent_name)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        return False
+
+
+def claude_session_exists(session_id: str, home) -> bool:
+    """Whether Claude Code's own store holds this session: a file named ID.jsonl under HOME/.claude/projects/*/. Only the
+    name is looked at, never a content. A lost store reads as no session."""
+    try:
+        base = Path(home) / ".claude" / "projects"
+        return any((folder / (session_id + ".jsonl")).is_file() for folder in base.iterdir() if folder.is_dir())
+    except OSError:
+        return False
+
+
+def flags(platform: str, session_id: str, resume: bool) -> list:
+    """The platform's own session words. Claude Code creates with --session-id and resumes with --resume; Muse has --session-id
+    only; any other platform adds nothing."""
+    if platform == "claude-code":
+        return ["--resume", session_id] if resume else ["--session-id", session_id]
+    if platform == "muse":
+        return ["--session-id", session_id]
+    return []
+
+
+class Session:
+    """The helper's session for one run. `flags` go into the argv, `line` (or None) is one fixed line for the result."""
+
+    def __init__(self, root, agent_name, platform, project, generation, session_id, resume, line, record, locked):
+        self.root, self.agent_name, self.platform = root, agent_name, platform
+        self.project, self.generation, self.id = project, generation, session_id
+        self.resume, self.line, self.record, self.locked = resume, line, record, locked
+        self.busy = not locked  # another role holds this helper's one session
+        self.flags = flags(platform, session_id, resume) if locked else []
+
+    def note_start(self) -> bool:
+        """Write down that the session exists now. Only the holder of the lock writes. False when it could not be written."""
+        if not self.locked:
+            return False
+        old = self.record or {}
+        started = old.get("started") or time.strftime("%Y-%m-%d", time.gmtime())
+        count = (old.get("count", 0) if old.get("generation") == self.generation else 0) + 1
+        return _write_record(self.root, self.agent_name, {
+            "agent": self.agent_name, "platform": self.platform, "project": self.project,
+            "generation": self.generation, "started": started, "count": count})
+
+
+class use:
+    """`with use(root, name, platform, session=...) as s:` holds the lock of the helper's session for the run, then frees it.
+
+    `s` is a `Session`, or None when the platform does not take part. Waits at most `wait_s` (poll `poll_s`, through the
+    injectable `sleep` and `clock`, never a busy loop). When the lock is still held, `s.busy` is True, `s.flags` is empty
+    and `s.note_start()` writes nothing: the caller must not start this helper (no second session)."""
+
+    def __init__(self, root, agent_name, platform, session=None, environ=None, home=None, wait_s=WAIT_S, poll_s=POLL_S,
+                 sleep=time.sleep, clock=time.monotonic):
+        self.args = (root, agent_name, platform, session, environ, home, wait_s, poll_s, sleep, clock)
+        self.fd = None
+
+    def __enter__(self):
+        root, name, platform, session, environ, home, wait_s, poll_s, sleep, clock = self.args
+        if platform not in PLATFORMS or not applies(platform, session):
+            return None
+        project = project_key(root, environ)
+        locked = self._lock(root, name, wait_s, poll_s, sleep, clock)
+        record = read_record(root, name) if locked else None
+        generation = record["generation"] if record and record.get("project") == project else 0
+        sid = helper_session_id(project, name, generation)
+        if not locked:
+            return Session(root, name, platform, project, generation, sid, False, None, None, False)
+        line, resume = None, False
+        if record and record.get("project") == project and record.get("count", 0) > 0:
+            if platform == "claude-code":
+                where = Path(home) if home is not None else Path(os.environ.get("HOME") or Path.home())
+                if claude_session_exists(sid, where):
+                    resume = True
+                else:
+                    line = LINE_LOST
+            else:
+                resume = True
+        return Session(root, name, platform, project, generation, sid, resume, line, record, True)
+
+    def _lock(self, root, name, wait_s, poll_s, sleep, clock) -> bool:
+        try:
+            _dir(root).mkdir(parents=True, exist_ok=True)
+            fd = os.open(str(_dir(root) / (str(name) + ".lock")), os.O_RDWR | os.O_CREAT, 0o666)  # the umask decides, as for every state file
+        except OSError:
+            return True  # no folder to lock in: nothing can be shared through it, so the run goes on unlocked
+        deadline = clock() + max(0, wait_s)
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.fd = fd
+                return True
+            except OSError:
+                if clock() >= deadline:
+                    os.close(fd)
+                    return False
+                sleep(poll_s)
+
+    def __exit__(self, *exc):
+        fd, self.fd = self.fd, None
+        if fd is not None:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+        return False
+
+
+def redirect_names(root, all_agents, agent, now, may_see=None, taken=()) -> list:
+    """The agents a role may go to when the helper `agent` is busy: the next helpers of the row (Claude Code, then the pool,
+    in the fixed order of `routeswitch`) that are not limited (`routeswitch.is_fresh`), that have an agent of the same kind
+    (`writes` alike) in agents.yaml, that the data rule allows (`reads_user_text`, asked for every one) and that are not in
+    `taken`. A bad routes file gives only Claude Code. Never raises. This is a busy helper redirect, not a usage limit swap."""
+    try:
+        state = rsw.read_state(root)
+        row = (rsw.CONSTANT,) + (tuple(rsw.pool(root)) if state.get("ok") else ())
+        ask = may_see or (lambda n: reads_user_text(root, n))
+        out = []
+        for helper in row:
+            if helper != rsw.CONSTANT and not rsw.is_fresh(state, helper, int(now)):
+                continue
+            for other in all_agents:
+                if (other.platform == helper and other.name != agent.name and other.name not in taken
+                        and bool(other.writes) == bool(agent.writes) and other.name not in out and ask(other.name)):
+                    out.append(other.name)
+                    break
+        return out
+    except Exception:
+        return []

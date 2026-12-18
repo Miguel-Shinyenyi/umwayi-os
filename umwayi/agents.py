@@ -63,7 +63,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from umwayi import __version__, acp, agentflags, budget, confine, credits, kill, logbook, miniyaml, modelturn, muse, routetable, rules, runlock, seatbelt, taskqueue, telemetry, toolcheck, trouble, units, watched
+from umwayi import __version__, acp, agentflags, budget, confine, credits, helpersession, kill, logbook, miniyaml, modelturn, muse, routetable, rules, runlock, seatbelt, taskqueue, telemetry, toolcheck, trouble, units, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 AGENTS_FILE = "agents.yaml"
@@ -1419,13 +1419,15 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
                prompt: str | None = None, src: Path | None = None, model: str | None = None,
                effort: str | None = None, sandbox: bool = False, broker: tuple | None = None, scope: str | None = None,
                task_id: str | None = None,
-               schema: dict | None = None) -> tuple:
+               schema: dict | None = None, session=None) -> tuple:
     """(argument list, stdin text or None). The only place an agent's command line is made.
 
     model and effort (W9.6) are for `agent run` of Claude Code and Kiro, and effort also of Muse; None adds nothing.
     The agent's own `model` (Muse, Claude Code) and `effort` (Muse, Claude Code) are the default when the task names
     none. `task_id` names the goal task of the run: with `session: true` the argv carries a stable `--session-id`
     built from it, so a rerun of the same task can resume; no id is carried when the caller passes none.
+    `session` (the owner, 2026-12-18) is the helper's session of `umwayi/helpersession.py` (one per helper and project, for
+    every role): its `flags` replace the per task id words, and `session: false` on the agent still wins.
     schema (Opt-1) is the JSON schema dict of the ask; with `schema: true` on the agent it adds
     `--output-schema` (Muse) or `--json-schema`/`--output-format` (Claude Code), else nothing."""
     if mode not in (RUN, CHAT, LOGIN):
@@ -1443,6 +1445,8 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
                 raise UsageError(f"agent: {e}. Nothing was started.") from None
         sess = checked_session(agent)
         sid = session_id_for(task_id) if sess is True and task_id is not None else None
+        if session is not None and sess is not False and session.flags:
+            sid = session.flags[-1]  # Muse takes --session-id only: the helper's own id
         try:
             argv = muse.exec_argv(agent.max_turns, prompt if prompt is not None else "", command_path,
                                   write=getattr(agent, "writes", False) is True, model=getattr(agent, "model", None),
@@ -1466,7 +1470,9 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
         extra += ["--effort", check_effort(effort)]
     elif mode == RUN and agent.platform == "claude-code" and getattr(agent, "effort", None) is not None:
         extra += ["--effort", check_effort(agent.effort)]  # the file effort; an explicit --effort wins
-    if mode == RUN and agent.platform == "claude-code" and checked_session(agent) is not None:
+    if mode == RUN and agent.platform == "claude-code" and session is not None and checked_session(agent) is not False:
+        extra += list(session.flags)  # one session per helper and project: --session-id the first time, --resume after
+    elif mode == RUN and agent.platform == "claude-code" and checked_session(agent) is not None:
         if agent.session is True:
             if task_id is not None:
                 extra += ["--session-id", session_id_for(task_id)]
@@ -2372,7 +2378,8 @@ class _Run:
 
     def __init__(self, root: Path, agent: Agent, prompt: str | None, clock, mode: str = RUN, out=None,
                  options: RunOptions | None = None, worktree: str | None = None, scope_file: str | None = None,
-                 task_id: str | None = None):
+                 task_id: str | None = None, session=None):
+        self.session = session  # the helper's session (umwayi/helpersession.py), or None
         self.scope_file = scope_file  # W9.16: a scope file of a goal task; the Claude Code hook passes it to `umwayi check --scope`
         self.task_id = task_id  # try 7: the goal task of the run; with `session: true` the argv carries its stable id
         self.options = options or RunOptions()  # W9.6: all None unless `agent run` was given an option
@@ -2589,7 +2596,8 @@ class _Run:
         try:
             argv, stdin_text = build_argv(a, self.mode, gate.command_path, root, python_path(), prompt=self.prompt,
                                           model=self.options.model, effort=self.options.effort, sandbox=self._sandbox(),
-                                          broker=self._broker_start(), scope=self.scope_file, task_id=self.task_id)
+                                          broker=self._broker_start(), scope=self.scope_file, task_id=self.task_id,
+                                          session=self.session)
         except BrokerNotStarted:  # W78 step 5: not confined, reason `broker`; never a fallback to cooperative
             why = self.log(f"Refused agent {a.name}: not confined (broker)", "the enforcement broker of the run could not be started",
                            "Nothing was started.")
@@ -3808,6 +3816,12 @@ def login_agent(root, name: str, clock, given: str | None = None) -> Result:
     return _Run(root, agent, None, clock, mode=LOGIN).go()
 
 
+class _NoRun:
+    """The run object of a start that did not happen (a busy helper and no other free): the loops below read these two."""
+    model_gone_name = None
+    model_used_up = False
+
+
 def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap_uu: str | None = None,
               model: str | None = None, effort: str | None = None, workdir: str | None = None,
               scope_file: str | None = None, task_id: str | None = None) -> Result:
@@ -3843,11 +3857,46 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
     if agent.platform == "opencode" and modelturn.all_used_up(root, agent, str(clock())[:10]):
         return Result(2, [f"Agent {agent.name}: every model is used-up for today. Nothing was started. (exit 2)"])
 
+    def start(a, text, wait_s, opts=None):
+        """One start of agent `a`, holding the lock of its helper's one session. (run, result), or None when that helper is
+        busy (another role holds its session): nothing was started then."""
+        with helpersession.use(root, a.name, a.platform, session=getattr(a, "session", None), wait_s=wait_s) as sess:
+            if sess is not None and sess.busy:
+                return None
+            run = _Run(root, a, prompt if text is None else text, clock, options=opts or options,
+                       worktree=None if workdir is None else os.path.basename(a.workdir), scope_file=scope_file,
+                       task_id=task_id, session=sess)
+            result = run.go()
+            if sess is not None:
+                if result.code not in (2, 64):
+                    sess.note_start()
+                if sess.line is not None:
+                    result = Result(result.code, [sess.line] + list(result.lines))
+        return run, result
+
     def once(a, text=None):
-        run = _Run(root, a, prompt if text is None else text, clock, options=options,
-                   worktree=None if workdir is None else os.path.basename(a.workdir), scope_file=scope_file,
-                   task_id=task_id)
-        return run, run.go()
+        # One session per helper and project for every role (the owner, 2026-12-18): the lock of the helper's session is held
+        # for the run. A busy helper (another role holds its session) is never given a second session: with seats on, the role
+        # goes to the next free helper of the row; if none is free it waits for the lock, bounded, then the run is not started.
+        got = start(a, text, 0)
+        if got is not None:
+            return got
+        if os.environ.get(helpersession.ENV_SEATS) == "1":
+            try:
+                names = helpersession.redirect_names(root, load(root, given), a, int(time.time()))
+            except (UmwayiError, OSError, ValueError):
+                names = []
+            for name in names:
+                other = with_workdir(root, find(load(root, given), name), workdir)
+                # the model and effort of the packet belong to the first helper: the other one runs with its own
+                got = start(other, text, 0, RunOptions(cap_uu=options.cap_uu))
+                if got is not None:
+                    run, result = got
+                    return run, Result(result.code, [helpersession.LINE_REDIRECT % (a.name, other.name)] + list(result.lines))
+        got = start(a, text, helpersession.WAIT_S)
+        if got is not None:
+            return got
+        return _NoRun(), Result(2, [helpersession.LINE_SKIPPED + " (exit 2)"])
 
     if agent.platform == "muse" and agent.fallback_models:
         # Try 7, Opt-2: a run whose model is gone is done again with the next fallback model, up to the list length.
