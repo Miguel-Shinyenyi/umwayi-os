@@ -44,9 +44,12 @@ What does not follow it is listed in the table below, with the queue task for ea
 - 2026-12-18: Q-0818 to Q-0837 are not built one by one. They are built as parts of one design: a per user record that holds a uid, groups, a home, a skeleton, a notification target and a set of Secret names.
 - 2026-12-18: the order of the first three parts is the project record (Q-0818), the Secret set per owner (Q-0819) and the notification target (Q-0820). They are the shortest path to one extra user.
 
+- 2026-12-18, owner yes to every recommendation on this page:
+  - The per user record lives in the accounts Volume, which plays the passwd file. A project's own Volume is that user's home.
+  - A slice sees only its owner's logins. The way to get there is one login Volume per user, mounted only into that user's slices (Q-0864). This matches a 0700 home.
+  - A project record is created only after the admin approves it, until per user quotas exist (Q-0827). Then a user creates one within their quota, and the admin can suspend a project (Q-0865).
+  - The first parts to build are Q-0818, Q-0819 and Q-0820, then Q-0840 and Q-0861.
+
 ## Open questions
 
-- Where does the per user record live: the accounts Volume, a file in each project's Volume, or both? Linux keeps one passwd file and one home per user. The accounts Volume is the passwd file here. A project Volume is the home.
-- How does a Modal function mount only one user's login folder? A Modal Volume mounts whole. The options are a Volume per user, or a copy step by a small function that holds the whole Volume read only and hands one folder over. A Volume per user matches Linux best. It costs one Volume per user.
-- Who may create a project record: any signed in user within their quota, or only after the admin approves? Linux gives `useradd` to root only. A signup form is the web equivalent of an admin that approves by policy.
-- Which of the 20 rows does the owner want first, if not the three above?
+None open. The four questions of 2026-12-18 are answered in the decisions log above.
