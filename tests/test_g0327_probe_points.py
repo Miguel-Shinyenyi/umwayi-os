@@ -55,13 +55,13 @@ class SharedScrubTests(unittest.TestCase):
         for secret in (LONG, JWT):
             lines = self.probe({"kimi": line(secret).encode() + b"\n"})
             text = "\n".join(lines)
-            self.assertIn('probe_routes: kimi: first line: "the request to the service was rejected for <redacted> because the sign in has expired, so please sign in again"', text)
+            self.assertIn('probe_routes: kimi: output line 1: "the request to the service was rejected for <redacted> because the sign in has expired, so please sign in again"', text)
             self.assertNotIn(secret, text)
 
     def test_the_probe_failure_line_calls_the_one_function(self):
         src = (REPO / "deploy" / "container.py").read_text(encoding="utf-8")
         body = src[src.index("def probe_routes"):src.index("def _empty_folder")]
-        self.assertIn("scrub_head(", body)
+        self.assertIn("scrub_lines(", body)
         self.assertNotIn("re.sub(", body, "no pattern code of its own in the probe: the one function is shared")
 
     def probe(self, outputs, home=None, run_override=None, parent=None):

@@ -2,7 +2,7 @@
 
     modal run deploy/modal_projects.py::probe                       what this kind of container allows; no project runs
     modal run deploy/modal_projects.py::once --project self         one slice of one project, now
-    modal run deploy/modal_projects.py::probe_routes                which model each signed in route CLI answers with (the owner's logins, read only)
+    modal run deploy/modal_projects.py::probe_routes                which model each signed in route CLI answers with, and whether Claude Code, Muse and OpenCode answer (the owner's logins, read only)
     modal run deploy/modal_projects.py::flag --project self         set the stop flag (--no-stop takes it away)
     modal shell deploy/modal_projects.py::shell_project             a terminal in a container; then, inside it:
         python3 -m deploy.container shell self                      a shell as the project's user in its restored root
@@ -86,6 +86,10 @@ app = modal.App(APP_NAME, image=image)
 volumes = {p.id: modal.Volume.from_name(p.volume, create_if_missing=True) for p in PROJECTS}
 secrets = [modal.Secret.from_name(name) for name in SECRET_NAMES]
 logins_volume = modal.Volume.from_name(LOGINS_VOLUME, create_if_missing=True)
+# G-0328: the platform probe needs the Claude Code token. Only this one Secret reaches the probe function, taken from the list
+# above (no second `Secret.from_name`). The same Secret holds UMWAYI_ADMIN_OWNER; `deploy/container.py` passes the one
+# token variable to Claude Code alone and nothing else of the environment to any CLI.
+signin_secret = [secrets[SECRET_NAMES.index("umwayi-cli-signin")]]
 
 
 # G-0322: the body of a `project_*` function is pickled BY VALUE with its closure, but a function of this module that it
@@ -185,11 +189,13 @@ def login_shell() -> str:
     return "open this with: modal shell deploy/modal_projects.py::login_shell"
 
 
-@app.function(timeout=3600, cpu=1.0, memory=2048, volumes={LOGINS: logins_volume.with_mount_options(read_only=True)})
+@app.function(timeout=3600, cpu=1.0, memory=2048, volumes={LOGINS: logins_volume.with_mount_options(read_only=True)},
+              secrets=signin_secret)
 def probe_routes_container(owner) -> dict:
     """Q-0816: the route sweep for each signed in route CLI of one user, inside this image. The login Volume is mounted read
     only, there is no Secret and no project Volume, the copies of the logins are deleted before it returns, and the answer
-    is names and ok or failed only (`deploy/container.py`, `probe_routes`)."""
+    is names and ok or failed only (`deploy/container.py`, `probe_routes`). G-0328: it also probes Claude Code, Muse and OpenCode,
+    and for that it has the one Secret `umwayi-cli-signin`, whose token variable goes to Claude Code alone."""
     import sys
 
     sys.path.insert(0, TOOL)
