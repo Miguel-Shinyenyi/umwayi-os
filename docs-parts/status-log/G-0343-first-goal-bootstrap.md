@@ -1,5 +1,5 @@
 date: 2026-12-19
-pr: none
+pr: 511
 what: the first goal starts by itself (Q-0940), and the root excludes `.umwayi/` (Q-0939)
 tests: tests/test_g0343_first_goal_bootstrap.py; tests/test_deploy_driver.py run once. UNVERIFIED on Modal.
 
