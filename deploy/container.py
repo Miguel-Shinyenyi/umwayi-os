@@ -16,6 +16,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 
@@ -59,7 +60,19 @@ def runuser_path() -> str:
         candidate = os.path.join(folder, "runuser")
         if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
             return candidate
+    _note_runuser_missing()
     return "runuser"
+
+
+_RUNUSER_NOTE = []  # one fixed line per process when the plain name is the fallback (G-0326 point 1 of the guide)
+
+
+def _note_runuser_missing(out=None) -> None:
+    """One fixed line, once per process, when `runuser` is in none of `RUNUSER_DIRS`: the plain name then fails the old way
+    for a narrow PATH, and the line says why."""
+    if not _RUNUSER_NOTE:
+        _RUNUSER_NOTE.append(True)
+        (out or (lambda text: print(text, file=sys.stderr, flush=True)))("runuser not found in known folders")
 
 
 def _found(argv):
@@ -255,7 +268,7 @@ def import_opencode(project, run, capture, out, which=None):
     found = (which or shutil.which)("opencode") or "opencode"
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user, "LOGNAME": project.user,
            "LANG": "C.UTF-8"}
-    argv = as_user(project, [found, "auth", "import", "--standalone", path])
+    argv = runuser_argv(project.user, [found, "auth", "import", "--standalone", path])  # G-0331: works with any runner
     head = fault = None
     try:
         if capture is not None:
@@ -273,6 +286,8 @@ def import_opencode(project, run, capture, out, which=None):
     out(f"project {project.id}: opencode credentials imported (exit {code})")
     if fault:
         out(f"project {project.id}: opencode import could not run: {fault}")
+    elif isinstance(code, int) and code < 0:  # G-0331: a negative exit code is a signal, never silent
+        out(f"project {project.id}: opencode import was stopped by signal {-code}")
     if code != 0 and head:
         out(f'project {project.id}: opencode import status_head: "{head}"')
     return code
@@ -876,9 +891,10 @@ def probe_platforms(home, cwd, installed, run, out, environ, which=None) -> dict
         except (OSError, subprocess.SubprocessError, ValueError):
             code = None
         seconds = round(time.monotonic() - started, 1)
-        ok = code == 0 and not timed_out and "ready" in text.lower()
+        ok = routeprobe.answered(code, timed_out, text)
+        model = OPENCODE_PROBE_MODEL if name == "opencode" else "default"
         results[name] = {"ok": ok}
-        out(f"probe_platforms: {name}: {'ok' if ok else 'failed'}")
+        out(f"probe_platforms: {name}: " + (f"ok, model {model}" if ok else "failed"))
         if not ok:
             out(f"probe_platforms: {name}: attempt exit={code} timed_out={timed_out} seconds={seconds}")
             for n, head in enumerate(scrub_lines(text), 1):
@@ -936,6 +952,8 @@ def route_help(run=subprocess.run, ensure=None, out=print) -> None:
     ROUTE_HELP_LINES per CLI. A CLI that is missing or does not answer prints one fixed line."""
     import shutil
     from umwayi import routetable
+    found_runuser = runuser_path()
+    out("route_help: runuser at " + (found_runuser if found_runuser != "runuser" else "not found"))  # G-0331: shown on every deploy
     if not (ensure or ensure_probe_user)(run):
         out("route_help: the probe user could not be made, nothing was run")
         return
