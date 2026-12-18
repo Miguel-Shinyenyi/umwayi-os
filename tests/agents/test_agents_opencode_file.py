@@ -85,7 +85,7 @@ class PlatformTableTests(unittest.TestCase):
                                    # try 7 agent options: platform keys that default to nothing (Opt-1 to Opt-8)
                                    "fallback_models", "compaction", "max_tool_output_bytes", "session", "effort",
                                    "schema", "max_budget_usd", "system_text", "exclude_dynamic", "images", "add_dirs",
-                                   "allowed_tools", "disallowed_tools", "permission_profile"))
+                                   "allowed_tools", "disallowed_tools", "permission_profile", "aliases"))
         self.assertEqual(agents.REQUIRED, ("name", "platform", "command", "workdir"))
 
     def test_the_agent_record_has_provider_and_model_with_no_default(self):
