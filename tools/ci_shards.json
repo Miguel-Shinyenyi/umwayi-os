@@ -1132,6 +1132,10 @@
    "seconds": 0.2,
    "shard": 2
   },
+  "tests/test_g0333_helper_sessions.py": {
+   "seconds": 0.6,
+   "shard": 2
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4
