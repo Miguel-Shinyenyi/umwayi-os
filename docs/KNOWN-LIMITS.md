@@ -4555,3 +4555,13 @@ These are facts of the code of this change. The first real run is `modal run dep
 - The status head is a redacted first line, at most 120 characters. The scrub is by pattern: an email address, a `Bearer` value, a key shaped run of 20 or more characters, and the text after a colon that follows the word token, key or secret. A secret in another shape would not be removed. When the scrub removes more than half of the line, only the exit code is shown.
 - The version of OpenCode and Amp was `unknown` for two reasons found in the code, not on the image: OpenCode makes a log folder under the home before it prints and the version call gave it a home that does not exist, and Amp's third number has ten digits, which the pattern did not accept. Both are fixed; whether they read right on the image is unverified until the next run.
 - Claude Code reads as not signed in when `claude auth status` fails, even with the token variable set. The cause is not found: the code passes the variable to the `runuser` call, and whether `auth status` exits non zero with only that variable, or `runuser -u` drops it, is unverified. One fallback call (`claude -p "reply ok" --no-session-persistence`, 90 seconds) now counts exit 0 as signed in. It spends one short model call per failed status check. The names line shows the variables the status command was given, not what `claude` received.
+
+### 533. The probe fixes are tested against fakes only, and Vibe's app server permission is unexplained (G-0324)
+
+The probe user now has a real home, its scratch folder is mode 0711, the image has `libsecret-1-0`, Kimi runs with `-p` and Amp takes the model with `--model`. None of it ran on Modal. The owner's next probe is the only proof.
+
+- Vibe failed with `failed to spawn /usr/local/bin/vibe-app-server: Permission denied`. The closed scratch folder is the likely cause, but it is a guess. The image installs Vibe with `pip`, and no test here can read the file modes of the built image.
+- The flags were checked against the local `--help` text of Kimi 2.10.1 and Amp 0.0.1797508834-gd564a8, the versions the image pins. Copilot, Vibe, Droid and Antigravity (local 1.5.32, image 1.6.0) matched their routes by the same read; the run on Modal still decides.
+- The probe user's home is emptied after the run, including the state a CLI wrote there. A probe runs in a fresh container, so nothing is kept either way.
+- `libsecret-1-0` lets Amp, Droid and Vibe load their keyring module. There is no keyring service in the container, so each falls back to a file. Whether each does is unverified.
+- This part may need a new number when the open pull requests merge: the numbers must have no gap.

@@ -603,12 +603,17 @@ def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out
         out("probe_routes: the project has no valid owner key (16 hex characters), so no login folder was read")
         return {"error": "no_owner"}
     scratch = tempfile.mkdtemp(prefix="probe-routes-", dir=work)
-    home = os.path.join(scratch, "home")
+    # G-0324: `mkdtemp` makes it 0700 and root's, and the probe user's cwd lies inside it, so the user could not even walk to
+    # it (droid: `stat failed with EACCES` on `.../cwd/.factory`). `x` for everyone lets it reach the folder it owns and
+    # nothing else: nobody can list or read the scratch folder itself.
+    os.chmod(scratch, 0o711)
     cwd = os.path.join(scratch, "cwd")
+    home = None
     results = {}
     saved = {name: os.environ.get(name) for name in ("HOME", "TMPDIR")}
+    heads = {}
+    current = [None]
     try:
-        os.makedirs(home, mode=0o700)
         os.makedirs(cwd, mode=0o700)
         if not (ensure or ensure_probe_user)(run):
             out("probe_routes: the probe user could not be made, nothing was run")
@@ -616,46 +621,102 @@ def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out
         import pwd
         entry = pwd.getpwnam(PROBE_USER)
         owner_ids = (entry.pw_uid, entry.pw_gid)
+        # The logins go into the real home of the passwd entry, so HOME and the passwd home are the same folder whatever
+        # `runuser` does with the environment. It is emptied again below. A record that does not name the probe user's own
+        # folder falls back to a folder inside the scratch one.
+        entry_home = getattr(entry, "pw_dir", None)
+        if isinstance(entry_home, str) and os.path.basename(entry_home) == PROBE_USER:
+            home = entry_home
+        else:
+            home = os.path.join(scratch, "home")
+        os.makedirs(home, mode=0o700, exist_ok=True)
         for folder in (home, cwd):
             os.chown(folder, *owner_ids)
         installed = login_store.install(base, home, owner_ids, os.chown)
+        reasons = installed.get("reasons", {})
         os.environ["HOME"] = home
         os.environ["TMPDIR"] = cwd
 
         def as_probe_user(argv, **kw):
-            kw["cwd"] = cwd  # the sweep's own scratch folder is root's and closed; this one belongs to the probe user
-            return run(["runuser", "-u", PROBE_USER, "--", *argv], **kw)
+            kw["cwd"] = cwd  # the sweep's own scratch folder is root's; this one belongs to the probe user
+            done = run(["runuser", "-u", PROBE_USER, "--", *argv], **kw)
+            if current[0] not in heads:
+                raw = getattr(done, "stdout", b"") or b""
+                heads[current[0]] = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+            return done
 
         for cli, route in PROBE_ROUTES.items():
             if cli not in installed["present"]:
-                out(f"probe_routes: {cli}: no login in the owner's folder, skipped")
+                if cli in reasons:
+                    out(f"probe_routes: {cli}: login folder refused ({reasons[cli]}), skipped")
+                else:
+                    out(f"probe_routes: {cli}: no login in the owner's folder, skipped")
                 continue
+            current[0] = cli
             reply = routeprobe.sweep(scratch, route, run=as_probe_user)
             model = None
+            attempts = []
             try:
                 with open(os.path.join(scratch, ".umwayi", "probes.json"), encoding="utf-8") as f:
-                    model = json.load(f)["probes"][route]["sweep"]["working_model"]
+                    sweep_record = json.load(f)["probes"][route]["sweep"]
+                model = sweep_record["working_model"]
+                attempts = sweep_record["attempts"]
             except (OSError, ValueError, KeyError, TypeError):
                 model = None
             ok = reply.code == 0 and model is not None
             results[cli] = {"ok": ok, "model": model if ok else None}
             out(f"probe_routes: {cli}: {'ok' if ok else 'failed'}" + (f", working model {model}" if ok else ""))
+            if not ok:
+                # Why it failed (Q-0880): each try as the sweep recorded it (never an answer), and ONE masked line of what
+                # the first try printed. A key shaped run and an e-mail address are removed, and a line that was mostly
+                # secret is not shown.
+                for at in attempts if isinstance(attempts, list) else []:
+                    if isinstance(at, dict):
+                        out(f"probe_routes: {cli}: attempt model={at.get('model')} exit={at.get('exit_code')} "
+                            f"timed_out={at.get('timed_out')} shape={at.get('output_shape')} "
+                            f"limit_signal={at.get('limit_signal_seen')} seconds={at.get('seconds')}")
+                head = scrub_head(heads.get(cli))
+                if head:
+                    out(f'probe_routes: {cli}: first line: "{head}"')
     finally:
         for name, value in saved.items():
             if value is None:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
-        login_store.remove(home)
+        if home is not None:
+            login_store.remove(home)
+            if os.path.basename(home) == PROBE_USER:
+                _empty_folder(home)  # the CLIs' own state too: this user is throw away, and the folder is its real home
         shutil.rmtree(scratch, ignore_errors=True)
     return results
+
+
+def _empty_folder(folder) -> None:
+    """Delete what is inside `folder` and keep the folder. A symlink is unlinked, never followed."""
+    import shutil
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        path = os.path.join(folder, name)
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                os.unlink(path)
+        except OSError:
+            pass
 
 
 def ensure_probe_user(run=subprocess.run) -> bool:
     """The throw away user of `probe_routes`, made when it is missing. A fixed argument list."""
     if user_exists(PROBE_USER):
         return True
-    done = run(["useradd", "--no-create-home", "--shell", "/bin/sh", PROBE_USER], check=False)
+    # A real home it owns (G-0324): copilot and agy use the home of the passwd entry, and the first probe on Modal failed with
+    # `mkdir '/home/umwayi-probe'` because `--no-create-home` left none.
+    done = run(["useradd", "--create-home", "--shell", "/bin/sh", PROBE_USER], check=False)
     return getattr(done, "returncode", done) == 0
 
 

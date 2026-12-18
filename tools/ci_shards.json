@@ -1100,6 +1100,10 @@
    "seconds": 19.4,
    "shard": 2
   },
+  "tests/test_g0324_probe_setup.py": {
+   "seconds": 19.4,
+   "shard": 4
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4
