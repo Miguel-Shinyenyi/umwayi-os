@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 501
 what: the project function no longer names a function of its own module, so the container can load it
 tests: python3 -m unittest tests.test_g0322_pickle tests.test_modal_projects tests.test_g0304_deploy
 
