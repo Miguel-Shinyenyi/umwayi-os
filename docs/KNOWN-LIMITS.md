@@ -4555,3 +4555,16 @@ These are facts of the code of this change. The first real run is `modal run dep
 - The status head is a redacted first line, at most 120 characters. The scrub is by pattern: an email address, a `Bearer` value, a key shaped run of 20 or more characters, and the text after a colon that follows the word token, key or secret. A secret in another shape would not be removed. When the scrub removes more than half of the line, only the exit code is shown.
 - The version of OpenCode and Amp was `unknown` for two reasons found in the code, not on the image: OpenCode makes a log folder under the home before it prints and the version call gave it a home that does not exist, and Amp's third number has ten digits, which the pattern did not accept. Both are fixed; whether they read right on the image is unverified until the next run.
 - Claude Code reads as not signed in when `claude auth status` fails, even with the token variable set. The cause is not found: the code passes the variable to the `runuser` call, and whether `auth status` exits non zero with only that variable, or `runuser -u` drops it, is unverified. One fallback call (`claude -p "reply ok" --no-session-persistence`, 90 seconds) now counts exit 0 as signed in. It spends one short model call per failed status check. The names line shows the variables the status command was given, not what `claude` received.
+
+## Deploy
+
+### 533. The seed step has never run on Modal, and the two way sync is a design only (G-0326)
+
+These are facts of the code of this change. No slice ran with it on Modal.
+
+- The seed step (`deploy/seed.py`, `docs/umwayi-seed.sh`) is tested with fake folders and a fake `modal` program. A real `modal volume put` into `/seed/`, a real first slice that stages it and the driver that places it are unproven.
+- The seed copies a file only where none exists. A file the clone already made is skipped, and a file changed on your machine after the first seed does not reach Modal unless you seed again with `--again`.
+- Only counts are printed. When a file is skipped you cannot see which one from the slice output. The dry run of the script names files on your own terminal only.
+- The seed leaves locks, pids, sockets, tokens and a `backup/` folder out of `.umwayi/` and counts them. Whether anything else in `.umwayi/` is tied to the machine it was made on is not known.
+- Nothing syncs back. A change made on Modal does not reach your machine, and a change made on your machine after the seed does not reach Modal. `docs/modal-seed-and-sync.md` is a design with three options and a recommendation, waiting for the owner's decision.
+- The onboarding page (`docs/onboard-existing-project.md`) was read from the code and not run on a project that is not umwayi-os.

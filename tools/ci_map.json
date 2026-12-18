@@ -306,6 +306,7 @@
   "tests/test_g0319_pythonpath.py": [],
   "tests/test_g0322_pickle.py": [],
   "tests/test_g0323_login_copy.py": ["docs"],
+  "tests/test_g0326_seed.py": ["docs"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

@@ -18,7 +18,7 @@ import subprocess
 import threading
 import time
 
-from deploy import driver, logins as login_store, snapshot
+from deploy import driver, logins as login_store, seed, snapshot
 from umwayi import muse as muse_route
 
 TOOL = driver.TOOL
@@ -416,6 +416,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             result["restored"] = snapshot.restore(store, project.home)
         if not ensure_user(project, run, exists):
             return dict(result, exit=2, why="user_not_made")
+        staged = seed.apply(store, project.home, (owner_of or _owner_of)(project), chown, out, project.id)
+        if staged is not None:
+            result["seed"] = staged
         if logins:
             installed = login_store.install(login_base, project.home, (owner_of or _owner_of)(project), chown)
             out(login_store.line(project.id, installed))

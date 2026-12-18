@@ -42,7 +42,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from deploy import notify, projects as pj, rootstate, safety, shadow
+from deploy import notify, projects as pj, rootstate, safety, seed, shadow
 from umwayi import budget, fsutil, logbook, trouble
 from umwayi.errors import UmwayiError
 
@@ -210,6 +210,10 @@ class Driver:
                 return "home_not_made"
             if not self.clone(self.p.repo, str(self.root)):
                 return "clone_failed"
+        try:  # the personal files of the seed (deploy/seed.py): absent ones only, never over a file that is there
+            seed.place(self.home, self.root, self.out, self.p.id)
+        except OSError:
+            self.out(f"project {self.p.id}: the seed could not be placed. The slice goes on.")
         if not safety.install_hook(self.root, self.p.kind, TOOL, repo=self.p.repo):
             return "hook_not_installed"
         return None
