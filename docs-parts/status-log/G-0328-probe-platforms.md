@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 506
 what: probe fixes for codex, copilot and vibe, three masked output lines, and a platform probe for claude, muse and opencode
 tests: python3 -m unittest tests.test_g0328_probe_platforms tests.test_g0304_routes tests.test_g0324_probe_setup tests.test_g0327_probe_points
 

@@ -246,8 +246,10 @@ class RealSerializerTests(unittest.TestCase):
             blob = pathlib.Path(tmp) / "f.pickle"
             blob.write_bytes(made.stdout)
             load = f"import pickle\nf = pickle.loads(open({str(blob)!r}, 'rb').read())\nprint(f.__name__)\n"
-            ok = subprocess.run([sys.executable, "-I", "-c", load], capture_output=True, cwd=tmp, timeout=60,
-                                env={"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(ROOT)})
+            # `-I` ignores PYTHONPATH, so the repo folder is put on the path inside the interpreter, as the image does.
+            with_repo = f"import sys\nsys.path.insert(0, {str(ROOT)!r})\n" + load
+            ok = subprocess.run([sys.executable, "-I", "-c", with_repo], capture_output=True, cwd=tmp, timeout=60,
+                                env={"PATH": os.environ.get("PATH", "")})
             self.assertEqual(ok.returncode, 0, ok.stderr.decode("utf-8", "replace")[-300:])
             bare = subprocess.run([sys.executable, "-I", "-c", load], capture_output=True, cwd=tmp, timeout=60,
                                   env={"PATH": os.environ.get("PATH", "")})

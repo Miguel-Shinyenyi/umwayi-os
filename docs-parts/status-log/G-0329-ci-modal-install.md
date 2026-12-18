@@ -1,6 +1,8 @@
 date: 2026-12-18
-pr: none
+pr: 506
 what: the tests job installs the pinned Modal client on the plan's quick Python version, so the serializer test runs in CI
 tests: tests/test_g0329_ci_modal.py
 
 The guide asked in G-0323 point 1 that the Modal serializer test run in CI, because the tests job did not install `modal` and the test was skipped every time. The owner said yes on 2026-12-18 after the benefit was explained: the test pickles the project function the way Modal does and would have caught the fault of 2026-12-18, where the function named a module the container did not have, before PR 501 had to fix it after a failed slice. One step was added to the `test` job in `.github/workflows/ci.yml`. It runs `pip install "modal==1.7.1"`, the same pin the deploy workflow uses, and only on the Python version the plan names as its quick version, which is read from the plan output and never written in the workflow, as the workflow tests require. The step has no secret and no environment. Three tests read the workflow text. Nothing has run on GitHub yet: the first pull request after the merge is the real check, and its skip count for the serializer test should drop from one to zero on that leg. The cost is a few seconds and one network call on one leg.
+
+The first CI run with `modal` installed was also the first time the serializer test ran anywhere but one Mac, and it failed: the check that loads the pickle in a clean interpreter used `python -I` with `PYTHONPATH`, and `-I` ignores `PYTHONPATH`, so the load could not find the `deploy` package. The test had been skipped everywhere, so the fault was latent. The loading code now puts the repo folder on the path itself, as the Modal image does with its own `PYTHONPATH`. It was reproduced and fixed with the Modal venv on the owner's machine, where the module passes with `modal` installed.
