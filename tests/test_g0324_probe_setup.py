@@ -72,7 +72,7 @@ class ProbeFolderTests(unittest.TestCase):
         with mock.patch("pwd.getpwnam", return_value=entry), mock.patch("os.chown"), \
                 mock.patch.object(routeprobe.shutil, "which", side_effect=lambda c: "/usr/bin/" + c):
             return container.probe_routes(OWNER, self.mount, self.work, run=fake_run, ensure=lambda run: True,
-                                          out=self.lines.append)
+                                          out=self.lines.append, home_parent=self.tmp.name)
 
     def test_the_scratch_folder_can_be_walked_through_but_not_listed(self):
         self.run_probe()
