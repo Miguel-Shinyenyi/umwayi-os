@@ -71,7 +71,7 @@ them.
 
 ### Judges
 
-The two panel judges stay the existing CLI helpers (the panel in `umwayi/panel.py`). They are not the design tools. A tool that
+The two panel judges stay the existing CLI helpers (they may call a design tool; see "One registry for every CLI and the panel") (the panel in `umwayi/panel.py`). They are not the design tools. A tool that
 made a screen must not vote on it.
 
 The judges are given data, not the tool's opinion: screenshots and the output of the checks. The checks run on this machine:
@@ -87,6 +87,28 @@ checks and their results, and the votes. Nothing is merged. Nothing is published
 
 **Never call a publish action.** Lovable hosting on a `lovable.app` address counts as publishing. So does any share link that
 makes a design public. The helper's brief says so, and the call list of each helper holds no publish action.
+
+### One registry for every CLI and the panel
+
+The design tools are added once, in one place, and every CLI helper can use them. They are not added to one CLI such as Claude Code.
+
+- **One registry.** One public table holds the name, the endpoint and the sign in kind of each tool (the table above is its source). It
+  holds no key and no token. Nothing in it is private, so it may live in the repo.
+- **One renderer per CLI format.** umwayi writes each helper's own MCP config from that table, in the format that helper reads.
+  From the owner's file there are three formats: the `claude mcp add --transport http NAME URL` command, a Codex `[mcp_servers.NAME]`
+  TOML block, and a JSON `mcpServers` block (Gemini CLI, Antigravity, Cursor, VS Code style), with `mcp-remote` as a bridge for a CLI
+  that cannot speak remote HTTP. The format of every other helper we run (Muse, OpenCode, Kiro, Copilot, Kimi, Amp, Droid, Vibe, Agy)
+  is **open** and is read from that CLI's own help, never guessed. A helper whose help shows no way to add an MCP server is listed
+  as not able to use the tools, and the others go on.
+- **Where the config goes.** Into the helper's own config location inside the project's home or login folder, the same place the
+  sign in copy uses ([modal deploy](modal-deploy.md)). It is machine local and is never committed. A token in a CLI's MCP config is
+  never printed and never read by umwayi.
+- **The panel has access too.** The panel's judges and the guide are CLI helpers, so they get the same registry through the same
+  renderer. They may call a design tool, for example to look at a design or to ask for a variant. One rule stays: **a design tool's
+  own output is never a vote.** A tool that made a screen does not judge it, and a judge decides from the screenshots and the check
+  output as data. The panel reaches the tools as helpers do, so the same data rule, the same go rule and the same never-publish rule
+  apply to it.
+- **No new helper and no wrapper.** The helper's session, orientation, seat and hand over are the ones it already has.
 
 ### Sign in
 
@@ -145,6 +167,8 @@ real tool.
   sign in design.
 - 2026-12-19, owner: the UI tools are used only as design tools, so that the builders build better UIs. They do not build,
   host or publish anything.
+- 2026-12-19, owner: the design tools are added in a way every CLI can use, not to one CLI, and the panel has access to them. The
+  rule that a design tool's own output is never a vote stays.
 - 2026-12-19, guide: the judges stay CLI helpers. A design tool never judges.
 - 2026-12-19, guide: Gamma is out of scope for UI.
 
