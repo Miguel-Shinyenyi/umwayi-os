@@ -4,7 +4,7 @@
 
 This page is the design of a UI workflow for umwayi-os. A goal of kind `ui` goes through the same goal creation path
 ([goals](goals.md)) and the same shadow mode path (`deploy/shadow.py`) as any other goal. Five free design tools join as extra
-builder style helpers. Nothing here is built. This page comes first, with no code, so the owner can read it before any tool
+helpers, and only as design tools: they make designs so that the real builder helpers build better UIs. Nothing here is built. This page comes first, with no code, so the owner can read it before any tool
 is called.
 
 The vendor facts below come from the owner's notes on free design tools (a file that is not in this repo). The guide did not
@@ -33,7 +33,10 @@ All numbers are unverified. Page to check: the vendor's own pricing or limits pa
 | Canva | `mcp.canva.com/mcp` | image assets | browser OAuth | not given | Canva's developer documentation |
 | Gamma | `mcp.gamma.app/mcp` | slides only | browser OAuth | 400 credits | out of scope, not used |
 
-Each tool is a builder style helper for a goal of kind `ui`. A tool makes a thing. It never judges one.
+Each tool is a design helper for a goal of kind `ui`, and nothing else (owner, 2026-12-19). It makes design material: screens,
+variants, a component sketch, image assets, a prototype to look at. The real builder helpers read that material and write the
+UI code in the project, as they write any code. A design tool is not used to build, host, deploy or publish an app, and it
+never judges a design.
 
 ### Goal creation: kind `ui` and its acceptance list
 
@@ -130,6 +133,8 @@ real tool.
 - 2026-12-19, owner: the limits the guide named are already handled. Sign in uses the signed in CLI and the login copy. Limited
   credits are a usage limit, handled by the existing usage limit path. So there are no per tool budget rows and no separate
   sign in design.
+- 2026-12-19, owner: the UI tools are used only as design tools, so that the builders build better UIs. They do not build,
+  host or publish anything.
 - 2026-12-19, guide: the judges stay CLI helpers. A design tool never judges.
 - 2026-12-19, guide: Gamma is out of scope for UI.
 
