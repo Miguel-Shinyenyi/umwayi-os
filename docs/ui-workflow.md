@@ -23,15 +23,27 @@ Not in scope: slides. Gamma makes slides only, so it is out of scope for UI work
 
 ### Where each tool fits
 
-All numbers are unverified. Page to check: the vendor's own pricing or limits page, named in the last column.
+The numbers come from the owner's reference file `free-design-mcp-cli-guide.md` (read 2026-12-19). They are not checked against the
+vendor pages, so they stay **unverified**. Page to check: the vendor's own pricing or limits page, named in the last column.
 
-| Tool | Endpoint (from the notes) | Makes | Sign in (from the notes) | Credits (from the notes, unverified) | Page to check |
+| Tool | Endpoint | Makes (design material only) | Sign in | Free allowance (owner's file) | Page to check |
 | --- | --- | --- | --- | --- | --- |
-| Google Stitch | `stitch.googleapis.com/mcp` | screens and variants | API key in a header | a daily pool | Google's Stitch documentation |
-| Vercel v0 | `v0.app/api/mcp` | one React component | browser OAuth | a 5 dollar credit that never refills | v0 pricing page |
-| Lovable | `mcp.lovable.dev` | a full prototype | browser OAuth | 5 build credits a day, 30 a month | Lovable pricing page |
-| Canva | `mcp.canva.com/mcp` | image assets | browser OAuth | not given | Canva's developer documentation |
-| Gamma | `mcp.gamma.app/mcp` | slides only | browser OAuth | 400 credits | out of scope, not used |
+| Google Stitch | `stitch.googleapis.com/mcp` | screens, variants, HTML and CSS, styles | API key in the `X-Goog-Api-Key` header, or a Google Cloud token | a daily pool, renews at 00:00 UTC | Google's Stitch documentation |
+| Vercel v0 | `v0.app/api/mcp` | one React component, a preview to look at | browser OAuth | 5 dollar starter credit, 7 messages a day, never refills | v0 pricing page |
+| Lovable | `mcp.lovable.dev` | a prototype to look at | browser OAuth, no API keys | 5 build credits a day, 30 a month; reading tools are free | Lovable pricing page |
+| Canva | `mcp.canva.com/mcp` | image assets | browser OAuth | a limited AI quota; 20 generation or export calls a minute | Canva's developer documentation |
+| Gamma | `mcp.gamma.app/mcp` | slides only | browser OAuth | 400 signup credits | out of scope, not used |
+
+Lovable hosting on `lovable.app` and the v0 preview link are publishing. They are never used (see "Never call a publish action").
+
+### How a design tool joins: an MCP server on a helper we already have
+
+None of the five tools is a CLI. Each is a remote MCP server. The owner's file shows how a CLI helper takes one: Claude Code with
+`claude mcp add --transport http NAME URL`, Codex CLI with an `[mcp_servers.NAME]` block, and a JSON `mcpServers` block for the
+other CLIs (and `mcp-remote` as a bridge for a CLI without remote HTTP). So a design tool is **not a new helper**. It is an MCP
+server added to the config of a helper that is already signed in, and that helper calls it. The helper's session, orientation,
+seat and hand over are the ones it already has. No wrapper is needed. Which of our helpers can take a remote MCP server, and how
+each is told to use one only for design, is **open** and is read from each CLI's own help, not assumed.
 
 Each tool is a design helper for a goal of kind `ui`, and nothing else (owner, 2026-12-19). It makes design material: screens,
 variants, a component sketch, image assets, a prototype to look at. The real builder helpers read that material and write the
@@ -106,9 +118,7 @@ call. Do not assume it. A tool that prints no such line will look like a failed 
 
 ### Sessions
 
-One session per helper and project ([helper sessions](helper-sessions.md)) applies to each design tool helper where the tool is
-a CLI. A tool that is only an MCP server and has no CLI needs a thin helper wrapper that starts it as a helper. That wrapper
-does not exist. It is **open**, with the work and the resume question left for a real run.
+One session per helper and project ([helper sessions](helper-sessions.md)) applies as it does today: a design tool is an MCP server on a helper, so it adds no session of its own.
 
 ### Data rule
 
@@ -142,8 +152,9 @@ real tool.
 
 - Which tools print a usage limit line that `usagepause.seen` recognises? Only a real call shows it.
 - Does a copied login folder keep each design tool signed in on Modal? Unverified for all five.
-- Which tools have a CLI, and which need a thin helper wrapper around an MCP server?
-- Every vendor number on this page. Each is to be checked against the vendor page before use.
+- Which of our helpers can take a remote MCP server, and how is each told to use it for design only? Read from each CLI's help.
+- A tool's own credit limit is an error inside the helper's run, not a model usage limit. Does the helper print a line that `usagepause.seen` recognises? Only a real call shows it.
+- Every vendor number on this page comes from the owner's file and is to be checked against the vendor page before use.
 - The guide recommends starting with Stitch alone as one lane (an API key and no browser sign in), then adding v0 on the
   owner's machine once Stitch works end to end. The owner's rule is no API key by default, so which lane goes first is for the
   owner.
