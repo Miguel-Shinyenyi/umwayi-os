@@ -88,24 +88,10 @@ secrets = [modal.Secret.from_name(name) for name in SECRET_NAMES]
 logins_volume = modal.Volume.from_name(LOGINS_VOLUME, create_if_missing=True)
 
 
-def _slice(project_id: str, slice_s: int) -> dict:
-    import sys
-
-    sys.path.insert(0, TOOL)
-    from deploy import container
-
-    project = pj.find(PROJECTS, project_id)
-    volume = volumes[project.id]
-    return container.run_slice(project, slice_s, f"{VOLUMES}/{project.id}", commit=volume.commit, reload=volume.reload,
-                               pin=HELPER_VERSION, logins=LOGINS,
-                               save_logins=lambda payload: _keep_logins(project.owner, payload))
-
-
-def _keep_logins(owner, payload: dict):
-    """Hand refreshed sign in files to `save_logins`, the one function that has the Volume writable. Only the files that
-    already exist on the Volume are kept, and the answer is two counts."""
-    result = modal.Function.from_name(APP_NAME, "save_logins").remote(owner, payload)
-    return result["written"], result["refused"]
+# G-0322: the body of a `project_*` function is pickled BY VALUE with its closure, but a function of this module that it
+# names (the old `_slice`, `_keep_logins`) is pickled BY REFERENCE as `modal_projects._slice`, and the container has no
+# module of that name ("No module named modal_projects", 2026-12-18). So the body below names only values (strings,
+# Volumes, the project) and the importable package `deploy`. `tests/test_g0322_pickle.py` lists what the pickle names.
 
 
 def _make(project):
@@ -116,7 +102,23 @@ def _make(project):
                            LOGINS: logins_volume.with_mount_options(read_only=True)},
                   secrets=secrets, timeout=TIMEOUT_S, cpu=2.0, memory=4096, schedule=schedule, serialized=True)
     def run(slice_s: int = SLICE_S) -> dict:
-        return _slice(project.id, slice_s)
+        import sys
+
+        sys.path.insert(0, TOOL)
+        from deploy import container
+
+        # The Volume is found by name here, in the container, where it is mounted: a Volume object captured in the closure
+        # would have to be hydrated when the function is pickled.
+        volume = modal.Volume.from_name(project.volume)
+
+        def keep_logins(payload: dict):
+            """Hand refreshed sign in files to `save_logins`, the one function that has the Volume writable. Only the
+            files that already exist on the Volume are kept, and the answer is two counts."""
+            result = modal.Function.from_name(APP_NAME, "save_logins").remote(project.owner, payload)
+            return result["written"], result["refused"]
+
+        return container.run_slice(project, slice_s, f"{VOLUMES}/{project.id}", commit=volume.commit,
+                                   reload=volume.reload, pin=HELPER_VERSION, logins=LOGINS, save_logins=keep_logins)
 
     return run
 
