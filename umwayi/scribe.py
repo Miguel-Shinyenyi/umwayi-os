@@ -52,6 +52,31 @@ STATUSES = ("added", "modified", "deleted")
 
 _TASK = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _KEYISH = re.compile(r"[A-Za-z0-9_\-]{20,}")
+_HUMPS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
+_VOWEL = re.compile(r"[AEIOUYaeiouy]")
+_HEXISH = re.compile(r"[0-9A-Fa-f]{20,}")
+NAME_MAX = 80  # a long identifier is kept up to this many characters
+
+
+def name_like(run) -> bool:
+    """G-0328 point 7: whether a run of 20 or more token characters is a long NAME (a function or a class) and not a key. It
+    is a name when it holds only letters, digits and underscores, starts with a letter, has at most 2 digits and no run of 3,
+    is not all hex, is at most NAME_MAX long, and every word part of it (split at underscores and camel case) of 2 or more
+    characters has a vowel and is at most 15 long. A random key fails the vowel test almost every time. When in doubt it is
+    a key: a lost name is better than a leaked key."""
+    if not isinstance(run, str) or len(run) > NAME_MAX or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", run):
+        return False
+    if _HEXISH.fullmatch(run) or sum(c.isdigit() for c in run) > 2 or re.search(r"[0-9]{3}", run):
+        return False
+    parts = [x for x in _HUMPS.findall(run.replace("_", " ")) if not x.isdigit()]
+    if len(parts) < 3:
+        return False
+    return all(len(x) <= 15 and (len(x) < 2 or _VOWEL.search(x)) for x in parts)
+
+
+def _keyish(text) -> bool:
+    """A key shaped run in `text`: a run of 20 or more token characters that is not a long name (`name_like`)."""
+    return any(not name_like(m.group(0)) for m in _KEYISH.finditer(text))
 _BEARER = re.compile(r"(?i)\bbearer\b")
 _EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[A-Za-z]{2,}")
 _ABS = re.compile(r"(?<![\w.:-])(~/[^\s\"'`:;,)]*|/[^\s\"'`:;,)]*)")
@@ -118,7 +143,7 @@ def clean_line(line, worktree=None):
     text = "".join(c for c in line if c.isprintable()).strip()
     if not text:
         return None
-    if _KEYISH.search(text) or _BEARER.search(text) or _EMAIL.search(text) or _WORDISH.search(text):
+    if _keyish(text) or _BEARER.search(text) or _EMAIL.search(text) or _WORDISH.search(text):
         return None
     base = os.path.abspath(worktree) if worktree else None
     for m in _ABS.finditer(text):

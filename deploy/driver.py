@@ -80,7 +80,8 @@ RESTART_MARK = "Start it with: umwayi goal loop"  # the line `goal loop` prints 
 KEPT_LINES = 200
 # G-0327 point 2: a line of the seat code ("Seat 2: ...", "Seat ?: ..."): fixed words, numbers and helper names only. The slice
 # summary counts them so a misconfigured seat is seen at the end of a slice and not lost in the output of the loops.
-SEAT_LINE = re.compile(r"(?:^|\s)(Seat (?:\d+|\?): .{1,200})$")
+SEAT_LINE = re.compile(r"(?:^|\s)(Seat (?:[A-Za-z0-9_.-]{1,40}|\?): .{1,200})$")
+SEAT_FAULT = re.compile(r"\([A-Za-z_]\w*\)\.$")  # a fault line ends with the class of the exception (G-0328 point 3)
 MAX_SEAT_LINES = 20  # different lines kept
 SEAT_SHOWN = 5
 STALE_DAYS = 14  # a goal with a stopped or failed task and no logbook event for this long is stale
@@ -676,6 +677,9 @@ class Driver:
         self.out(f"Project {self.p.id}: {total} seat lines in this slice, {len(self.seat_counts)} different:")
         for text, count in self.seat_counts.most_common(SEAT_SHOWN):
             self.out(f"Project {self.p.id}:   x{count} {text}")
+        faults = sum(count for text, count in self.seat_counts.items() if SEAT_FAULT.search(text))
+        if faults:
+            self.out(f"Project {self.p.id}: Seat faults: {faults}")
 
     def run(self) -> Result:
         if not self.p.enabled:

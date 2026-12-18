@@ -26,6 +26,14 @@ After the seed, each helper in use gets the overall context and the code map onc
 
 Failure behaviour: a seed that cannot be staged or placed prints one line and the slice goes on. A root that does not exist yet keeps the staging for the next start.
 
+### What the state copy leaves out by name (G-0328 point 6)
+
+With `--with-state`, a file or folder of the state folder is left out and counted when one of its WORD PARTS is `token`, `auth`,
+`secret`, `key`, `credential`, `password`, `passwd` or `oauth`, the plural of one, or a run of them such as `authtoken` or `apikey`. The
+parts are split at dots, hyphens, underscores, digits and camel case, so `api_key.txt`, `AuthToken.txt` and `credentials.json` are
+left out, and `monkey.md`, `author.md`, `keyboard.md` and `turkey.md` are copied: `key` and `auth` are only part of a longer word
+there. A harmless file that really is named `key.md` is still left out, which is the safe side.
+
 ## Who can read the project Volume
 
 The seed lives in `/seed/` on the project's own Volume, so the question is who can read that Volume. This follows the rules of `docs/multi-user-linux-model.md`: a home is a user's, and a slice sees only its owner's files.

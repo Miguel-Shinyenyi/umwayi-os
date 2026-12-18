@@ -22,6 +22,7 @@ sizes for the owner's own terminal. Standard library only; nothing here uses the
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
 import sys
@@ -53,9 +54,16 @@ def safe_rel(rel) -> bool:
     return all(part not in ("", ".", "..") for part in rel.split("/"))
 
 
+_PARTS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
+_JOINED = re.compile(r"(?:api)?(?:(?:%s)s?)+" % "|".join(LEFT_OUT_WORDS + ("passwd", "oauth")))
+
+
 def _secret_name(name: str) -> bool:
-    low = name.lower()
-    return any(word in low for word in LEFT_OUT_WORDS)
+    """G-0328 point 6: a name is a secret when one of its WORD PARTS is a listed word (or the plural, or a joined run of listed
+    words such as `authtoken` or `apikey`). The parts are split at dots, hyphens, underscores, spaces, digits and camel case
+    (`AuthToken` is Auth and Token). `monkey.md`, `author.md`, `keyboard.md` and `turkey.md` are not secrets: `key` and `auth`
+    are only part of a longer word there."""
+    return any(_JOINED.fullmatch(part.lower()) for part in _PARTS.findall(name))
 
 
 def _queue_name(queue_file) -> str:

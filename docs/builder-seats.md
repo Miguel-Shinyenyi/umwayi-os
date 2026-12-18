@@ -112,7 +112,7 @@ When the data rule says a helper may not be sent a user's text, the seat code do
 Seat 2: helper opencode may not be sent a user's text, so the builder ran as named.
 ```
 
-Nothing is written, no helper is marked used up, and the task is not stopped. The slice summary counts this line with the other seat lines (`deploy/driver.py`, `seat_summary`), so a seat that keeps refusing shows at the end of a slice. A fault in the seat code itself gives `Seat ?: the seat state could not be used, so the builder ran as named and no switch was made.` and is counted the same way.
+Nothing is written, no helper is marked used up, and the task is not stopped. The line names the seat (its number, else the platform, `?` only when unknown) and ends with the CLASS of the exception, never its text, for example `Seat 2: the seat state could not be used, so the builder ran as named and no switch was made (KeyError).` The slice summary counts this line with the other seat lines (`deploy/driver.py`, `seat_summary`), so a seat that keeps refusing shows at the end of a slice, and it adds one line `Seat faults: N` for the lines that end with an exception class. A fault in the seat code itself gives `Seat ?: the seat state could not be used, so the builder ran as named and no switch was made.` and is counted the same way.
 
 ## Open decisions
 

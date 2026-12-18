@@ -168,7 +168,7 @@ def _prompt(rec, nonce, other_codes=()):
         "<data nonce=%s>" % nonce,
         "task: %s" % rec["task"],
         "file: %s" % rec["path"],
-        "reason: %s" % rec["why"],
+        "reason: %s" % str(rec["why"]).replace("<", "(").replace(">", ")"),  # one line, and no tag that could end the data block
         "lines added: %d, removed: %d" % (rec["summary"]["added"], rec["summary"]["removed"]),
     ]
     if other_codes:
