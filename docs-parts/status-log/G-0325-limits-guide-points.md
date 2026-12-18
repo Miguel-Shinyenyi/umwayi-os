@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 504
 what: the login folder limits are raised to the owner's numbers, the merge step runs its helper as code, the sign in head is cut by an allowlist, the Claude fallback call runs once per slice, and the guide's points on PRs 500, 501 and 502 are answered
 tests: python3 -m unittest tests.test_g0325_followups tests.test_g0323_login_copy tests.test_g0324_probe_setup tests.test_g0304_logins tests.test_panelstep
 
