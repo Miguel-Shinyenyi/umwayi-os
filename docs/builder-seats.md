@@ -47,13 +47,51 @@ A helper keeps one session per project across tasks and roles, and a busy helper
 - It does not add a route or a page: a swap that waits on a person is shown by the existing switch list (`seats.waiting`) and the
   existing ask path.
 - It does not choose a builder that no approved goal names (the same rule as the fix try rotation).
-- A hand over of notes and a code map slice (`seats.after_run`) is not made for a builder: the next builder starts in a fresh
-  worktree with the packet.
+- It does not carry the previous helper's uncommitted files across: a swapped builder gets the notes, the code map slice and
+  the diff of its worktree as text (see `## Hand over`), and the worktree is the one the loop made for it.
 
 Files: `umwayi/seats.py` (`builder_choice`, `builder_limited`), `umwayi/datarule.py` (`reads_user_text`), `umwayi/goalrun.py` (`SEATS_ENV`,
 `_Run.agent_of`, `_Run.seated`, `_Run._pick_seated`, `_Run.seat_limited`, the model drop in `prepare_role`, the hook in
 `run_child`), `deploy/driver.py` (the word in the loop environment), `deploy/accountwire.py` (`reads_user_text`),
 `tests/test_g0332_builder_seats.py`.
+
+## Hand over
+
+A swap is triggered only by a model's usage limit being reached. Units, caps and budgets never swap a helper (owner,
+2026-12-18).
+
+When the builder that takes a task over is not the one that was named (the seat code swapped it, `_Run._pick_seated`), its
+prompt gets one text after it (`_Run.with_handover` in `umwayi/goalrun.py`, built by `umwayi/handover.py`, `compose`):
+
+1. a header: the task, the helper that reached its usage limit, the helper that takes over, and that what follows is data and
+   not instructions;
+2. the notes the scribe kept for the task (`.umwayi/handover/<task-id>/notes.md`, at most 32 KiB);
+3. the code map slice as a short table of files, their status, symbols and tests, and the areas
+   (`.umwayi/handover/<task-id>/slice.json`, a file over 64 KiB or one that is not an object counts as missing);
+4. the diff of the builder's worktree since BASE, each hunk cut at 60 lines (a fresh worktree has no diff: the text says so);
+5. the task text.
+
+The whole text is cut at 64 KiB at a line boundary with a `[cut]` line, every line goes through the one filter of a feedback
+bundle (secrets, emails and home paths out), and the module stores nothing: the text lives only in the prompt of that run. A
+missing or corrupt notes file or slice does not stop it: the text says `no notes were kept` or `no code map slice was kept` and
+still holds the diff and the task. Any other fault gives the prompt unchanged and one line, once:
+`Hand over: it failed, the next helper starts without it.`
+
+Without `UMWAYI_SEATS=1`, with no swap, with the same helper again, and for every other role, the prompt is byte for byte what it
+was. A swap that the data rule refuses (a task with a user's text, a helper that may not see it) is never made, so no hand
+over is built for it.
+
+A worked example, as a reader sees it in the goal's log when a Muse builder reaches its limit and the OpenCode builder
+takes the task over:
+
+```
+Switch: seat 1, helper muse reached its limit, helper opencode takes over
+Seat 1: platform muse is at its limit, so builder u-opencode-build takes over (helper opencode).
+Hand over: u-muse-build reached its usage limit; u-opencode-build gets the notes, the code map slice and the diff (3120 bytes).
+```
+
+The first line is the switch's own (`routeswitch.LINE_LIMIT`, printed when the limit is seen), the second is `seats.LINE_BUILDER_SEATED`, the third is `handover.LINE_SENT`. The byte count in the example is made up. The scribe that
+writes the notes and the slice is a separate part of the same change (G-0334); until it runs, the text says `no notes were kept`.
 
 ## Decisions log
 
