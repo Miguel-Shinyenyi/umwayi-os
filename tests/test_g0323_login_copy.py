@@ -402,7 +402,8 @@ class OpencodeImportTests(FakeBase):
         def boom(argv, **kw):
             raise subprocess.TimeoutExpired(argv, 60)
         self.assertEqual(self.import_it(boom), -1)
-        self.assertEqual(self.lines, ["project toy: opencode credentials imported (exit -1)"])
+        self.assertEqual(self.lines, ["project toy: opencode credentials imported (exit -1)",
+                                      "project toy: opencode import could not run: TimeoutExpired"])  # G-0330: the kind, names only
         self.assertFalse(path.exists())
 
     def test_without_a_capture_the_runner_gets_the_output_thrown_away(self):

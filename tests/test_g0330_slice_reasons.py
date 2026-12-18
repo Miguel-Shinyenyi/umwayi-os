@@ -1,0 +1,243 @@
+"""G-0330: a helper command that cannot be started is named in the slice log, and `runuser` is always found.
+
+The owner's real slice on Modal (2026-12-18) printed `not signed in` for Claude, Muse and Codex with no reason, no Claude
+fallback line, and `opencode credentials imported (exit -1)`. Every command had raised before it ran. The cause read from
+the code: each status env sets `PATH=/usr/local/bin:/usr/bin:/bin`, and Python's subprocess finds the program with the
+PATH of the `env` it is given, so a bare `runuser` (which lives in /usr/sbin on Debian) was not found.
+
+Everything here runs on temporary folders and fakes. No `modal`, no account, no model call."""
+import os
+import stat
+import subprocess
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from deploy import container
+
+SECRET_TEXT = "planted-message-" + "q" * 12  # an exception message must never reach the log
+
+
+class PrincipleTests(unittest.TestCase):
+    """What Python does with a bare program name and an `env` argument (the cause, kept as a regression test)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        fake = self.dir / "runuser"
+        fake.write_text("#!/bin/sh\nexit 0\n")
+        fake.chmod(0o755)
+
+    def test_a_bare_name_is_looked_up_on_the_path_of_the_env_given(self):
+        with self.assertRaises(FileNotFoundError):
+            subprocess.run(["runuser", "-u", "x", "--", "true"], env={"PATH": "/usr/bin:/bin"}, check=False)
+        done = subprocess.run(["runuser", "-u", "x", "--", "true"], env={"PATH": f"{self.dir}:/usr/bin:/bin"}, check=False)
+        self.assertEqual(done.returncode, 0)
+
+    def test_an_absolute_path_does_not_depend_on_the_env(self):
+        done = subprocess.run([str(self.dir / "runuser"), "-u", "x", "--", "true"], env={"PATH": "/usr/bin:/bin"}, check=False)
+        self.assertEqual(done.returncode, 0)
+
+
+class RunuserPathTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+
+    def seen_by(self, runner_name, argv, found):
+        seen = {}
+
+        def fake_run(a, **kw):
+            seen["argv"] = a
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(container.shutil, "which", return_value=found), \
+             mock.patch.object(container.subprocess, "run", fake_run):
+            getattr(container, runner_name)(argv, env={"PATH": "/usr/bin:/bin"})
+        return seen["argv"]
+
+    def test_as_user_keeps_the_plain_name_so_every_pin_on_its_shape_holds(self):
+        project = types.SimpleNamespace(user="umwayi-toy")
+        self.assertEqual(container.as_user(project, ["x"]), ["runuser", "-u", "umwayi-toy", "--", "x"])
+
+    def test_the_runner_puts_the_found_path_in_front(self):
+        argv = ["runuser", "-u", "umwayi-toy", "--", "x"]
+        self.assertEqual(self.seen_by("_run", argv, "/usr/sbin/runuser"), ["/usr/sbin/runuser", "-u", "umwayi-toy", "--", "x"])
+
+    def test_the_capture_runner_does_the_same(self):
+        argv = ["runuser", "-u", "umwayi-toy", "--", "x"]
+        self.assertEqual(self.seen_by("_capture", argv, "/usr/sbin/runuser"), ["/usr/sbin/runuser", "-u", "umwayi-toy", "--", "x"])
+
+    def test_without_a_found_path_the_plain_name_stays(self):
+        argv = ["runuser", "-u", "umwayi-toy", "--", "x"]
+        self.assertEqual(self.seen_by("_run", argv, None), argv)
+
+    def test_another_program_is_never_rewritten(self):
+        argv = ["useradd", "-m", "toy"]
+        self.assertEqual(self.seen_by("_run", argv, "/usr/sbin/runuser"), argv)
+
+    def test_the_lookup_covers_the_sbin_folders(self):
+        calls = []
+        with mock.patch.object(container.shutil, "which", side_effect=lambda n, path=None: calls.append(path)):
+            container.runuser_path()
+        self.assertEqual(len(calls), 1)
+        self.assertIn("/usr/sbin", calls[0].split(os.pathsep))
+        self.assertIn("/sbin", calls[0].split(os.pathsep))
+
+    def test_a_real_fake_runuser_in_a_folder_is_found_and_run_with_a_narrow_env(self):
+        fake = self.dir / "runuser"
+        fake.write_text("#!/bin/sh\nshift 3\nexec \"$@\"\n")
+        fake.chmod(0o755)
+        with mock.patch.object(container.shutil, "which", return_value=str(fake)):
+            code = container._run(["runuser", "-u", "u", "--", "/bin/sh", "-c", "exit 0"], env={"PATH": "/usr/bin:/bin"})
+        self.assertEqual(code, 0)
+
+
+class FaultWordsTests(unittest.TestCase):
+    def test_a_class_name_and_for_an_os_error_its_errno(self):
+        self.assertEqual(container.fault_words(FileNotFoundError(2, SECRET_TEXT)), "FileNotFoundError errno 2")
+        self.assertEqual(container.fault_words(PermissionError(13, SECRET_TEXT)), "PermissionError errno 13")
+        self.assertEqual(container.fault_words(subprocess.TimeoutExpired("x", 5)), "TimeoutExpired")
+        self.assertEqual(container.fault_words(ValueError(SECRET_TEXT)), "ValueError")
+
+    def test_an_os_error_without_an_errno_prints_the_class_alone(self):
+        self.assertEqual(container.fault_words(OSError(SECRET_TEXT)), "OSError")
+
+    def test_the_message_text_never_appears(self):
+        for exc in (FileNotFoundError(2, SECRET_TEXT), subprocess.SubprocessError(SECRET_TEXT), ValueError(SECRET_TEXT)):
+            self.assertNotIn(SECRET_TEXT, container.fault_words(exc))
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.home = self.base / "home"
+        self.home.mkdir()
+        self.bin = self.base / "bin"
+        self.bin.mkdir()
+        self.p = types.SimpleNamespace(id="toy", home=str(self.home), user="umwayi-toy")
+
+    def which(self, name):
+        found = self.bin / name
+        return str(found) if found.exists() else None
+
+    def present(self, *names):
+        for name in names:
+            path = self.bin / name
+            path.write_text("#!/bin/sh\nexit 0\n")
+            path.chmod(0o755)
+
+
+def raising(exc):
+    def run(argv, **kw):
+        raise exc
+    return run
+
+
+class SignedInFaultTests(Base):
+    def test_a_command_that_cannot_start_names_its_fault_in_the_notes(self):
+        self.present("muse")
+        notes = {}
+        state = container._signed_in("muse", {}, self.p, self.which, raising(FileNotFoundError(2, SECRET_TEXT)), notes)
+        self.assertIs(state, False)
+        self.assertEqual(notes["muse_fault"], "FileNotFoundError errno 2")
+
+    def test_the_report_line_says_could_not_run_and_never_the_message(self):
+        self.present("muse")
+        report = container.signin_report(self.p, {}, self.which, raising(FileNotFoundError(2, SECRET_TEXT)),
+                                         raising(FileNotFoundError(2, SECRET_TEXT)))
+        line = next(ln for ln in report["lines"] if "helper muse" in ln and "variables" not in ln)
+        self.assertIn("not signed in", line)
+        self.assertIn("could not run: FileNotFoundError errno 2", line)
+        self.assertNotIn(SECRET_TEXT, line)
+
+    def test_a_timeout_is_named_too(self):
+        self.present("codex")
+        run = raising(subprocess.TimeoutExpired("codex", 20))
+        report = container.signin_report(self.p, {}, self.which, run, run)
+        line = next(ln for ln in report["lines"] if "helper codex" in ln and "variables" not in ln)
+        self.assertIn("could not run: TimeoutExpired", line)
+
+    def test_status_head_alone_also_names_the_fault(self):
+        self.present("muse")
+        head = container.status_head("muse", {}, self.p, self.which, raising(PermissionError(13, SECRET_TEXT)))
+        self.assertEqual(head, "could not run: PermissionError errno 13")
+
+    def test_a_command_that_ran_and_failed_still_prints_its_exit_code(self):
+        self.present("muse")
+        report = container.signin_report(self.p, {}, self.which, lambda argv, **kw: 3,
+                                         lambda argv, **kw: (3, "Please sign in again"))
+        line = next(ln for ln in report["lines"] if "helper muse" in ln and "variables" not in ln)
+        self.assertIn('exit 3, status_head: "Please sign in again"', line)
+        self.assertNotIn("could not run", line)
+
+    def test_the_claude_fallback_still_runs_when_status_fails_with_the_token_set(self):
+        self.present("claude")
+        calls = []
+
+        def run(argv, **kw):
+            calls.append(argv)
+            return 1 if "status" in argv else 0
+
+        fallback = {}
+        report = container.signin_report(self.p, {"CLAUDE_CODE_OAUTH_TOKEN": "tok"}, self.which, run, None, fallback=fallback)
+        text = "\n".join(report["lines"])
+        self.assertIn("claude fallback call ran (exit 0)", text)
+        self.assertEqual(len(calls), 2)
+
+    def test_a_fault_on_the_fallback_call_is_named_and_not_signed_in(self):
+        self.present("claude")
+
+        def run(argv, **kw):
+            if "status" in argv:
+                return 1
+            raise subprocess.TimeoutExpired("claude", 90)
+
+        report = container.signin_report(self.p, {"CLAUDE_CODE_OAUTH_TOKEN": "tok"}, self.which, run, None)
+        line = next(ln for ln in report["lines"] if "helper claude" in ln and "not signed in" in ln)
+        self.assertIn("could not run: TimeoutExpired", line)
+
+
+class ImportFaultTests(Base):
+    def put_export(self):
+        path = self.home / container.OPENCODE_EXPORT
+        path.parent.mkdir(parents=True)
+        path.write_text("{}")
+        return path
+
+    def test_an_import_that_cannot_start_prints_the_exit_and_the_fault_and_removes_the_copy(self):
+        path = self.put_export()
+        self.present("opencode")
+        lines = []
+        code = container.import_opencode(self.p, raising(FileNotFoundError(2, SECRET_TEXT)), None, lines.append, self.which)
+        self.assertEqual(code, -1)
+        self.assertFalse(path.exists())
+        self.assertIn("opencode credentials imported (exit -1)", lines[0])
+        self.assertTrue(any("could not run: FileNotFoundError errno 2" in ln for ln in lines))
+        self.assertFalse(any(SECRET_TEXT in ln for ln in lines))
+
+    def test_the_capture_path_names_the_fault_too(self):
+        self.put_export()
+        self.present("opencode")
+        lines = []
+        code = container.import_opencode(self.p, None, raising(subprocess.TimeoutExpired("opencode", 60)), lines.append, self.which)
+        self.assertEqual(code, -1)
+        self.assertTrue(any("could not run: TimeoutExpired" in ln for ln in lines))
+
+    def test_a_clean_import_prints_one_line_only(self):
+        self.put_export()
+        self.present("opencode")
+        lines = []
+        code = container.import_opencode(self.p, lambda argv, **kw: 0, None, lines.append, self.which)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(lines), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

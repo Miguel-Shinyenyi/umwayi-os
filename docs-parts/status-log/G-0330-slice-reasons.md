@@ -1,0 +1,6 @@
+date: 2026-12-18
+pr: none
+what: runuser is found by path in the two runners, and a helper command that could not start is named in the slice log
+tests: tests/test_g0330_slice_reasons.py
+
+The owner ran a supervised slice on Modal after the login copy limits were raised (PR 504). It printed `not signed in` for Claude, Muse and Codex with no reason and no Claude fallback line, although the Secret delivered the token variable, and the OpenCode import printed `exit -1` with no head. Nine sign-ins were present on the Volume. Reading the code showed that every status command, the import and the helper start raised an exception that the code turned into a quiet false: the status environment sets PATH to /usr/local/bin:/usr/bin:/bin, Python finds a program by the PATH of the env it is given, and Debian keeps runuser in /usr/sbin, so a bare runuser was never found. The hypothesis came from that slice log, not from a Modal run of this change. The two runners now put the found path in front, `as_user` still builds the plain name, and a failed start prints its error class and number as `could not run: KIND`. The fix is UNVERIFIED on Modal until the owner reruns a slice. If the next slice still says not signed in, the new could not run words give the cause.
