@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-19 | 510 | the guide's nine points on PR 509, built as one change | tests/test_g0341_guide_points_509.py |
 | 2026-12-18 | 509 | a helper keeps one session per helper and per project, for every role, and resumes it | tests/test_g0333_helper_sessions.py |
 | 2026-12-18 | 509 | a change to a guarded file asks the panel first, and the owner is told only when the panel says no | tests/test_g0339_guard_ask.py |
 | 2026-12-18 | 509 | each helper in use gets the overall context and the code map once, in its one session, with no extra model call | tests/test_g0338_orient.py |

@@ -150,7 +150,8 @@ class AnsweredRuleTests(unittest.TestCase):
         self.assertFalse(routeprobe.answered(0, True, "ready\n"))
 
     def test_a_short_line_that_ends_with_the_word_counts_and_a_long_one_does_not(self):
-        self.assertTrue(routeprobe.answered(0, False, "The CLI is ready\n"))
+        self.assertFalse(routeprobe.answered(0, False, "The CLI is ready\n"))  # G-0328 point 2: only the line ready alone is the answer
+        self.assertFalse(routeprobe.answered(0, False, "model says ready\n"))
         self.assertFalse(routeprobe.answered(0, False, "x" * 60 + " ready\n"))
 
     def test_case_and_end_punctuation_do_not_matter_and_nothing_is_not_an_answer(self):

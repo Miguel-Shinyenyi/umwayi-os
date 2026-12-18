@@ -17,7 +17,7 @@ Every 15 seconds, and once more at the stop, it replaces two files whole (temp f
 
 `scribe.read(root, task_id)` and `scribe.paths(root, task_id)` are the only readers. A task id with a separator or `..` is refused. The code map is rebuilt at most once a minute and only when the set of changed files changed.
 
-What it never records: the contents of a file, a patch body, an environment value. A builder output line with a run of 20 or more token characters, a Bearer word, an email address, a name like password or authorization followed by `:` or `=`, or an absolute path outside the worktree is dropped whole.
+What it never records: the contents of a file, a patch body, an environment value. A builder output line with a run of 20 or more token characters that is not a long name (`scribe.name_like`: letters, digits and underscores only, at most 2 digits and no run of 3, not all hex, at most 80 long, and every word part of 2 or more letters has a vowel, so `build_the_handover_notes_text` stays and a random key does not; when in doubt it is a key, because a lost name is better than a leaked key), a Bearer word, an email address, a name like password or authorization followed by `:` or `=`, or an absolute path outside the worktree is dropped whole.
 
 `UMWAYI_SCRIBE=0` turns it off. Any fault in it is counted, one line is printed once (`Scribe: stopped, the build goes on.`) and the builder result is unchanged.
 

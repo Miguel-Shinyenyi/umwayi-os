@@ -40,6 +40,7 @@ WAIT_S = 600  # how long a start waits for the helper's session when another pro
 POLL_S = 1.0
 LINE_LOST = "Session: not found, started a new one."
 LINE_SKIPPED = "Session: helper busy and no other helper free, the run was not started."
+LINE_LOCK_FAULT = "Session: the lock could not be taken, the run was not started."
 LINE_REDIRECT = "Session: helper %s is busy with another role, so helper %s took this run."
 PLATFORMS = ("claude-code", "muse", "kiro")
 NO_RESUME = ()  # platforms a real run showed cannot resume (empty: every helper is assumed to). An entry needs a recorded fact
@@ -177,6 +178,7 @@ class Session:
         self.root, self.agent_name, self.platform = root, agent_name, platform
         self.project, self.generation, self.id = project, generation, session_id
         self.resume, self.line, self.record, self.locked = resume, line, record, locked
+        self.fault = False
         self.busy = not locked  # another role holds this helper's one session
         self.flags = flags(platform, session_id, resume) if locked else []
 
@@ -216,6 +218,7 @@ class use:
                  sleep=time.sleep, clock=time.monotonic):
         self.args = (root, agent_name, platform, session, environ, home, wait_s, poll_s, sleep, clock)
         self.fd = None
+        self.fault = False  # the lock file could not be opened: nothing is started (G-0328 point 1)
 
     def __enter__(self):
         root, name, platform, session, environ, home, wait_s, poll_s, sleep, clock = self.args
@@ -227,7 +230,9 @@ class use:
         generation = record["generation"] if record and record.get("project") == project else 0
         sid = helper_session_id(project, name, generation)
         if not locked:
-            return Session(root, name, platform, project, generation, sid, False, None, None, False)
+            held = Session(root, name, platform, project, generation, sid, False, None, None, False)
+            held.fault = self.fault
+            return held
         line, resume = None, False
         if record and record.get("project") == project and record.get("count", 0) > 0:
             if platform == "claude-code":
@@ -245,7 +250,8 @@ class use:
             _dir(root).mkdir(parents=True, exist_ok=True)
             fd = os.open(str(_dir(root) / (str(name) + ".lock")), os.O_RDWR | os.O_CREAT, 0o666)  # the umask decides, as for every state file
         except OSError:
-            return True  # no folder to lock in: nothing can be shared through it, so the run goes on unlocked
+            self.fault = True  # the lock cannot be taken, so two roles could share the session: the run is not started
+            return False
         deadline = clock() + max(0, wait_s)
         while True:
             try:

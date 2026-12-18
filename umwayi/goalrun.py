@@ -2265,9 +2265,9 @@ class _Run:
                 by_platform.setdefault(agents.find(all_agents, other).platform, other)
             now = int(self.env.now()) if hasattr(self.env, "now") else int(time.time())
             got = seats.builder_choice(self.root, name, platform, by_platform, now)
-        except Exception:  # a fault in the seat code never stops a builder: it runs as named, and says so (G-0327 point 2)
+        except Exception as exc:  # a fault in the seat code never stops a builder: it runs as named, and says so (G-0327 point 2)
             try:
-                self.say(seats.LINE_BUILDER_FAULT)
+                self.say(seats.fault_line(seats.LINE_BUILDER_FAULT, seats.seat_label(self.root, locals().get("platform")), exc))
             except Exception:  # noqa: BLE001
                 pass
             return name
@@ -2319,9 +2319,9 @@ class _Run:
             platform = agents.find(agents.load(self.root), agent).platform
             now = int(self.env.now()) if hasattr(self.env, "now") else int(time.time())
             got = seats.builder_limited(self.root, platform, now)
-        except Exception:  # said, not silent (G-0327 point 2)
+        except Exception as exc:  # said, not silent (G-0327 point 2), with the class of the fault (G-0328 point 3)
             try:
-                self.say(seats.LINE_BUILDER_LIMIT_FAULT)
+                self.say(seats.fault_line(seats.LINE_BUILDER_LIMIT_FAULT, seats.seat_label(self.root, locals().get("platform")), exc))
             except Exception:  # noqa: BLE001
                 pass
             return
@@ -3045,7 +3045,11 @@ class _Run:
         if os.environ.get(SEATS_ENV) != "1":
             return
         try:
-            environ["UMWAYI_ROW"] = ",".join(seats.redirect_row(self.root, int(time.time())))
+            row, line = seats.redirect_row_checked(self.root, int(time.time()))
+            environ["UMWAYI_ROW"] = ",".join(row)
+            if line and not self.__dict__.get("_row_said"):  # a real fault is said once, with the class of the exception (G-0328 point 3)
+                self.__dict__["_row_said"] = True
+                self.say(line)
         except Exception:  # noqa: BLE001
             environ.pop("UMWAYI_ROW", None)
 
