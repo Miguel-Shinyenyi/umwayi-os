@@ -2254,6 +2254,7 @@ class _Run:
         return memo[name]
 
     def _pick_seated(self, name):
+        platform = None  # set before anything can fail, so the fault line always has a seat name (G-0330 point 2)
         try:
             all_agents = agents.load(self.root)
             platform = agents.find(all_agents, name).platform
@@ -2267,7 +2268,7 @@ class _Run:
             got = seats.builder_choice(self.root, name, platform, by_platform, now)
         except Exception as exc:  # a fault in the seat code never stops a builder: it runs as named, and says so (G-0327 point 2)
             try:
-                self.say(seats.fault_line(seats.LINE_BUILDER_FAULT, seats.seat_label(self.root, locals().get("platform")), exc))
+                self.say(seats.fault_line(seats.LINE_BUILDER_FAULT, seats.seat_label(self.root, platform or name), exc))
             except Exception:  # noqa: BLE001
                 pass
             return name
@@ -2315,13 +2316,14 @@ class _Run:
         builder start has a fresh helper. The run itself is paused and started again by the loop, as before."""
         if os.environ.get(SEATS_ENV) != "1":
             return
+        platform = None  # set before anything can fail, so the fault line always has a seat name (G-0330 point 2)
         try:
             platform = agents.find(agents.load(self.root), agent).platform
             now = int(self.env.now()) if hasattr(self.env, "now") else int(time.time())
             got = seats.builder_limited(self.root, platform, now)
         except Exception as exc:  # said, not silent (G-0327 point 2), with the class of the fault (G-0328 point 3)
             try:
-                self.say(seats.fault_line(seats.LINE_BUILDER_LIMIT_FAULT, seats.seat_label(self.root, locals().get("platform")), exc))
+                self.say(seats.fault_line(seats.LINE_BUILDER_LIMIT_FAULT, seats.seat_label(self.root, platform or agent), exc))
             except Exception:  # noqa: BLE001
                 pass
             return

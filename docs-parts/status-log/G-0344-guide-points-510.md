@@ -1,0 +1,6 @@
+date: 2026-12-19
+pr: none
+what: the guide's four points on PR 510, built as one change
+tests: tests/test_g0344_guide_points_510.py
+
+The guide merged PR 510 and sent four small points. First, the guard ask doc now says that line breaks and other control characters are removed from a reason before it is stored, so a reason that spans several lines is one line and a pasted verdict line cannot start a line of its own. A test proves it on the record and on the judge prompt. Second, the two seat fault sites in the goal run no longer read a local name by `locals()`. The platform is set to none before anything can fail, and the fault line falls back to the agent name, so the line always has a seat word. Tests run both sites with the platform unset. Third, a test shows that a 32 character mixed case key shaped string is not a name and that a line holding it is dropped, while a real long name is kept. The key is built from parts so no key shaped text sits in the source. Fourth, `deploy.projects` has `single_owner`, and `python3 -m deploy.projects check` now refuses a file with more than one distinct owner, because two owner functions mount every project's Volume. The doc and the known limit say so. No guarded file changed.

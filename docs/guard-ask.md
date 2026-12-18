@@ -53,7 +53,7 @@ Each is printed once and becomes one open `decision` row in the queue, once per 
 ### What a record holds
 
 The task id, the path, a reason line cut to 200 characters (a line with a key shaped run, a Bearer word, an email or a
-secret like name is dropped), the counts of added and removed lines, the votes as words. Never a file body.
+secret like name is dropped; line breaks and other control characters are removed first, so a reason that spans several lines becomes one line and a pasted `verdict:` line cannot start a line of its own), the counts of added and removed lines, the votes as words. Never a file body.
 
 ### What is not built
 

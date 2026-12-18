@@ -279,6 +279,21 @@ def public_problems(project: Project, fetch) -> list:
     return problems
 
 
+LINE_MANY_OWNERS = ("No: %d different owners are configured. set_flag and shell_project in deploy/modal_projects.py mount the "
+                    "Volume of every project, so with more than one owner one owner's terminal could reach another owner's "
+                    "Volume. Scope those two functions per owner first (G-0330 point 4).")
+
+
+def single_owner(projects) -> tuple:
+    """G-0330 point 4: `(True, "")` when the projects name at most one distinct owner id, else `(False, line)`. The line gives
+    the number of owners, never an id. A project with no owner counts as none. The unsafe condition, exactly: more than one
+    distinct `owner` id among the projects of `deploy/projects.json`, while `set_flag` and `shell_project` mount every
+    project's Volume."""
+    ids = {getattr(p, "owner", None) for p in projects}
+    ids.discard(None)
+    return (True, "") if len(ids) <= 1 else (False, LINE_MANY_OWNERS % len(ids))
+
+
 def main(argv=None, out=print) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     if not argv or argv[0] not in ("check", "list") or len(argv) > 2:
@@ -293,6 +308,10 @@ def main(argv=None, out=print) -> int:
         for p in found:
             out(f"{p.id}  {p.kind}  user {p.user}  {'enabled' if p.enabled else 'not enabled'}  cap {p.daily_cap_uu} UU a day")
     else:
+        ok, line = single_owner(found)
+        if not ok:
+            out(line)
+            return 2
         out(f"Yes: {len(found)} project(s), well formed.")
     return 0
 
