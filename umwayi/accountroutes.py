@@ -41,6 +41,7 @@ from umwayi import accountprojects
 from umwayi import accountreports
 from umwayi import accounts
 from umwayi import accountstory
+from umwayi import accountswitches
 from umwayi import accounttools
 
 __all__ = ["BODY_MAX", "ROUTES", "dispatch"]
@@ -77,6 +78,8 @@ ROUTES = (
     ("GET", "/api/projects/{pid}/stories"),
     ("GET", "/api/projects/{pid}/stories/{goal}/{task}"),
     ("GET", "/api/projects/{pid}/bible"),
+    ("GET", "/api/projects/{pid}/switches"),
+    ("POST", "/api/projects/{pid}/switches/{n}/answer"),
     ("GET", "/api/tools"),
     ("POST", "/api/tools"),
     ("POST", "/api/tools/verify"),
@@ -86,6 +89,8 @@ ROUTES = (
     ("GET", "/api/admin/users"),
     ("GET", "/api/admin/projects"),
     ("GET", "/api/admin/reports"),
+    ("GET", "/api/admin/switches"),
+    ("POST", "/api/admin/switches/{n}/answer"),
     ("POST", "/api/admin/reports/{n}/handoff"),
     ("GET", "/"),
     ("GET", "/{page}.html"),
@@ -210,6 +215,23 @@ def _need(body, *names) -> list:
             raise _BadInput
         values.append(body[name])
     return values
+
+
+def _answer_word(body_bytes) -> str:
+    """The one word of an answer: the body holds exactly the key `answer`, a string (the set is checked by the part)."""
+    body = _body_of(body_bytes)
+    if set(body) != {"answer"} or not isinstance(body["answer"], str) or body["answer"] not in accountswitches.ANSWERS:
+        raise _BadInput
+    return body["answer"]
+
+
+def _self_root(ctx, actor, now):
+    """The folder of the self project for an admin, or None when the wiring gave none. A user who is not an admin is
+    refused with the fixed line, whether or not a folder is wired."""
+    me = accounts.get_user(ctx.store, actor, actor["id"], now)
+    if me["role"] != "admin":
+        raise accounts.AccountsError(REFUSED)
+    return getattr(ctx, "self_root", None)
 
 
 def _check_pid(pid) -> str:
@@ -408,6 +430,15 @@ def _run(ctx, method, text, args, headers, body_bytes, now, parts) -> tuple:
         pid = _check_pid(found["pid"])
         number = _check_n(found["n"])
         return _json(200, {"goal": accountprojects.goal_at(ctx.store, actor, pid, number, now)})
+    found = _match("/api/projects/{pid}/switches", parts)
+    if found is not None:
+        pid = _check_pid(found["pid"])
+        return _json(200, {"switches": accountswitches.list_waiting(ctx.store, actor, pid, now)})
+    found = _match("/api/projects/{pid}/switches/{n}/answer", parts)
+    if found is not None:
+        pid = _check_pid(found["pid"])
+        number = _check_n(found["n"])
+        return _json(200, accountswitches.answer(ctx.store, actor, pid, number, _answer_word(body_bytes), now))
     found = _match("/api/projects/{pid}/chat", parts)
     if found is not None and method == "GET":
         pid = _check_pid(found["pid"])
@@ -477,6 +508,18 @@ def _run(ctx, method, text, args, headers, body_bytes, now, parts) -> tuple:
             200,
             {"report": accountreports.report(ctx.store, actor, kind, report_text, project, now)},
         )
+    if text == "/api/admin/switches" and method == "GET":
+        root = _self_root(ctx, actor, now)
+        return _json(200, {"switches": [] if root is None else accountswitches.list_root(root, "admin")})
+    found = _match("/api/admin/switches/{n}/answer", parts)
+    if found is not None:
+        number = _check_n(found["n"])
+        word = _answer_word(body_bytes)
+        root = _self_root(ctx, actor, now)
+        if root is None:
+            raise accounts.AccountsError(REFUSED)
+        accountswitches.check_rate(ctx.store, actor["id"], now)
+        return _json(200, accountswitches.answer_root(root, number, word, "admin", now))
     admin = _admin_module(ctx)
     if text == "/api/admin/users" and method == "GET":
         return _json(

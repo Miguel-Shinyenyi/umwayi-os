@@ -332,9 +332,10 @@ class EdgeTests(unittest.TestCase):
     def test_only_the_seat_modules_name_the_switch(self):
         self.assertEqual([p for p in self.naming("routeswitch") if p != "umwayi/routeswitch.py"], ["umwayi/seats.py"])
 
-    def test_only_the_wire_names_the_seats_and_no_owner_file_does(self):
+    def test_only_the_wire_the_shadow_run_and_the_account_part_name_the_seats_and_no_owner_file_does(self):
         named = self.naming("seatwire") + [p for p in self.naming("from umwayi import seats")]
-        self.assertEqual(sorted(set(named)), ["deploy/seatwire.py"])
+        # G-0318: the one caller of the wire is shadow._agent_run; the account part lists and answers through seats
+        self.assertEqual(sorted(set(named)), ["deploy/seatwire.py", "deploy/shadow.py", "umwayi/accountswitches.py"])
         for owner_file in ("deploy/driver.py", "deploy/panelstep.py", "umwayi/panel.py", "umwayi/goalloop.py"):
             text = (REPO / owner_file).read_text(encoding="utf-8")
             self.assertNotIn("seatwire", text, owner_file)

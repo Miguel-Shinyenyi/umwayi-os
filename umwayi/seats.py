@@ -39,6 +39,31 @@ def _extra(user_text: bool, may_see) -> dict:
     return {"user_text": bool(user_text), "may_see": may_see} if _rule_known() else {}
 
 
+# G-0318: the seat a named helper works in when nothing was swapped: the base pool in its fixed order, one per seat.
+HOME = {name: i + 1 for i, name in enumerate(rsw.BASE_POOL)}
+
+
+def state_ok(root) -> bool:
+    """True when the routes file of this root is absent (the blank state) or readable and whole."""
+    return bool(rsw.read_state(root)["ok"])
+
+
+def seat_for(root, name):
+    """The seat a named helper works in: 0 for Claude Code, the seat that holds it now, else its home seat (the base
+    pool in its fixed order), else None for a name that is no seat helper (it runs as named and is never reported).
+    Reads the routes file only for a name that is not Claude Code."""
+    if not isinstance(name, str):
+        return None
+    if name == CONSTANT:
+        return 0
+    state = rsw.read_state(root)
+    if state["ok"]:
+        for i in range(1, rsw.SEATS):
+            if state["seats"][i] == name:
+                return i
+    return HOME.get(name)
+
+
 def helper_for(root, seat: int, now: int, user_text: bool = False, may_see=None) -> dict:
     """Which helper sits in `seat` for this task: {"helper": name or None, "line": fixed line or None}.
 
