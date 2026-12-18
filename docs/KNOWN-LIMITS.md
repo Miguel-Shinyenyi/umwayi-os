@@ -4631,6 +4631,10 @@ A fault in the seat code gives the builder as named and a fixed line, never a st
 
 The overall context and the code map go ahead of the first prompt of a new helper session, once. The text is at most 48 KiB, cut at a line, and a helper the data rule does not allow gets the public parts only. A start where umwayi holds no session (session false, OpenCode over ACP) repeats a short text of 12 KiB that reads the recorded code map and never builds one. Whether a session really remembers the text is shown only by a real run: nothing here has run on Modal or with a real helper. Kiro `--resume` resumes the most recent conversation of its directory, so a task worktree may not find it. A context update turn goes to every helper in use when the main goal is written by the panel talk; a main goal written by a project start or edited by hand does not trigger it. The manual command is a dry run unless `--go`.
 
+### 545. A guarded file goes to the panel first, tested against fakes only, with no real judges wired (G-0339)
+
+The gate in `umwayi/guardask.py` asks the panel before the owner when a plan lists a protected file, and tells the owner once when the panel says no. It is tested against fakes. No real judge is supplied yet: `_PlanRun.guard_judge` is `None`, because the panel's judges run in `deploy/panelstep.py`, which only the owner edits. Until a caller supplies them, every ask is undecided and the owner is told. The panel's never list stays as it was, so owner files, workflows, budgets and the panel's own files always go to the owner. A file that a guard test pins but no list names is stopped by CI, not by this gate.
+
 ## Deploy
 
 ### 537. The seed step has never run on Modal, and the two way sync is a design only (G-0326)

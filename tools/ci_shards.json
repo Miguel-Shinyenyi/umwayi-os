@@ -1156,6 +1156,10 @@
    "seconds": 0.3,
    "shard": 2
   },
+  "tests/test_g0339_guard_ask.py": {
+   "seconds": 18.8,
+   "shard": 2
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4
