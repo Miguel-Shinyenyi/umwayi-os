@@ -44,12 +44,14 @@ class Route:
     candidates: tuple = (None,)  # model ids in order, cheapest and most likely free first; None ends it: the CLI default
     prefix_len: int = 0        # leading words of `noninteractive` that stay BEFORE the model and effort flags
     effort_in_name: bool = False  # the model name carries its effort (agy): no effort flag is sent with such a name
+    effort_needs_model: bool = False  # the effort flag is sent only with a named model (copilot: the default `auto` refuses it)
 
 
 def _r(name, label, command, flags, roles, patterns, reset, data="unverified", codes=(), modal=False,
-       model_flag="", effort_flag=(), candidates=(None,), prefix_len=0, effort_in_name=False):
+       model_flag="", effort_flag=(), candidates=(None,), prefix_len=0, effort_in_name=False, effort_needs_model=False):
     return Route(name, label, command, tuple(flags), tuple(roles), tuple(codes), tuple(patterns), reset, data,
-                 False, modal, model_flag, tuple(effort_flag), "medium", tuple(candidates), prefix_len, effort_in_name)
+                 False, modal, model_flag, tuple(effort_flag), "medium", tuple(candidates), prefix_len, effort_in_name,
+                 effort_needs_model)
 
 
 _ALL = ("builder", "reviewer", "guide", "tester")
@@ -62,16 +64,19 @@ ROUTES = {
     "antigravity": _r("antigravity", "Antigravity CLI", "agy", ("-p",), ("reviewer", "guide", "tester"), _RATE,
                       "unverified", model_flag="--model", effort_flag=("--effort", "{effort}"),
                       candidates=("gemini-4-hydrogen-medium", "gemini-4-hydrogen-low", None), effort_in_name=True),
-    "codex": _r("codex", "Codex CLI", "codex", ("exec",), _ALL, _RATE + (r"(?i)usage limit",),
+    # G-0328: `--skip-git-repo-check` is listed by `codex exec --help` ("Allow running Codex outside a Git repository"); the probe
+    # and a route in a scratch folder run outside one. The prompt is the positional argument, so stdin is not read.
+    "codex": _r("codex", "Codex CLI", "codex", ("exec", "--skip-git-repo-check"), _ALL, _RATE + (r"(?i)usage limit",),
                 "unverified: rolling window", model_flag="-m", effort_flag=("-c", "model_reasoning_effort={effort}"),
                 prefix_len=1),
     "copilot": _r("copilot", "GitHub Copilot CLI", "copilot", ("-p",), _ALL, _RATE + (r"(?i)premium request",),
-                  "unverified: monthly allowance", model_flag="--model", effort_flag=("--reasoning-effort", "{effort}")),
+                  "unverified: monthly allowance", model_flag="--model", effort_flag=("--reasoning-effort", "{effort}"),
+                  effort_needs_model=True),  # G-0328: `copilot --help`: levels depend on the model; the default `auto` refused `medium`
     "vibe": _r("vibe", "Mistral Vibe", "vibe", ("-p",), _ALL, _RATE, "unverified", model_flag="--model"),
-    "kimi": _r("kimi", "Kimi Code", "kimi", ("--print", "-p"), _ALL, _RATE, "unverified", model_flag="-m"),
+    "kimi": _r("kimi", "Kimi Code", "kimi", ("-p",), _ALL, _RATE, "unverified", model_flag="-m"),
     "hermes": _r("hermes", "Hermes Agent", "hermes", ("chat", "-q"), ("reviewer", "tester"), _RATE, "unverified", model_flag="-m",
                     effort_flag=("--reasoning", "{effort}"), prefix_len=1),
-    "amp": _r("amp", "Amp", "amp", ("-x",), ("reviewer", "tester"), _RATE + (r"(?i)out of credits",), "unverified", model_flag="-m",
+    "amp": _r("amp", "Amp", "amp", ("-x",), ("reviewer", "tester"), _RATE + (r"(?i)out of credits",), "unverified", model_flag="--model",
                 effort_flag=("--effort", "{effort}"),
                 candidates=("openai/gpt-6-luna", "anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-5", None)),
     "droid": _r("droid", "Droid", "droid", ("exec",), _ALL, _RATE, "unverified", model_flag="-m", effort_flag=("-r", "{effort}"), prefix_len=1),
@@ -133,7 +138,7 @@ def extra_args(route, model) -> list:
     words = []
     if model is not None and route.model_flag:
         words += [route.model_flag, model]
-    if route.effort_flag and not (route.effort_in_name and model is not None):
+    if route.effort_flag and not (route.effort_in_name and model is not None) and not (route.effort_needs_model and model is None):
         words += [w.replace("{effort}", route.effort) for w in route.effort_flag]
     return words
 

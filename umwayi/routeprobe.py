@@ -59,6 +59,21 @@ def _shape(text: str) -> str:
     return "one line" if "\n" not in s else "many lines"
 
 
+PREAMBLES = ("Reading API keys",)  # lines a CLI prints before its answer (Vibe, 2026-12-18); they do not count as the answer
+ANSWER_MAX = 80  # characters of the last line that still counts as the one word answer
+
+
+def answered(code, timed_out, text) -> bool:
+    """G-0328: the run gave the answer the probe asked for. Exit code 0, no time out, and the LAST non empty line (after the lines
+    that start with a known preamble) is at most ANSWER_MAX characters and holds the word `ready`, case aside. The shape of the
+    whole output is still recorded as measured: Vibe printed a key reading line first and exited 0 with the answer, so a
+    `many lines` shape alone called a working route failed. An error text with the word in it fails by its exit code."""
+    if code != 0 or timed_out or not isinstance(text, str):
+        return False
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith(PREAMBLES)]
+    return bool(lines) and len(lines[-1]) <= ANSWER_MAX and "ready" in lines[-1].lower()
+
+
 def _limit(route, code, text) -> bool:
     if code in route.limit_exit_codes:
         return True
@@ -169,7 +184,7 @@ MAX_ATTEMPTS = 4
 
 def sweep(root, name, now=None, run=subprocess.run) -> Out:
     """Try the route's candidate models in order, cheapest first, at medium effort, and stop at the first that exits 0
-    with a one line answer: that is the working model. All attempts are recorded (model, effort, exit code, shape,
+    with the one word answer (`answered`): that is the working model. All attempts are recorded (model, effort, exit code, shape,
     limit signal, seconds), never any output text. `free` is always `unknown`: a probe cannot know a price."""
     route, exe, stop = _precheck(name)
     if stop is not None:
@@ -183,12 +198,12 @@ def sweep(root, name, now=None, run=subprocess.run) -> Out:
             return Out(3, [FIXED_MISSING % (name, route.command)])
         rec = _record_of(route, code, text, timed_out, seconds, now)
         last = rec
-        effort = route.effort if route.effort_flag and not (route.effort_in_name and model is not None) else (
-            "in the model name" if route.effort_in_name and model is not None else "none")
+        sent = bool(route.effort_flag) and not (route.effort_needs_model and model is None)  # as `routetable.extra_args` decides
+        effort = "in the model name" if route.effort_in_name and model is not None else (route.effort if sent else "none")
         attempts.append({"model": model if model is not None else "default", "effort": effort,
                          "exit_code": code, "timed_out": timed_out, "output_shape": rec["output_shape"],
                          "limit_signal_seen": rec["limit_signal_seen"], "seconds": seconds})
-        if code == 0 and not timed_out and rec["output_shape"] == "one line":
+        if answered(code, timed_out, text):
             working = attempts[-1]["model"]
             break
     rec = dict(last)

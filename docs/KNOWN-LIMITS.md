@@ -4551,14 +4551,53 @@ These are facts of the code of this change. The first real run is `modal run dep
 - The names come from four places. Droid: the owner's own listing of `.factory` on 2026-12-18 showed `auth.v2.file` and `auth.v2.key`, and `droid doctor` passed its four Authentication checks with them there. Both files are copied, because the key opens the file. Codex: its docs say `.codex/auth.json`. Nobody has run it on the image, so this is unverified. Muse: the owner's own login output said "Credential saved to .../.config/muse/auth.json". OpenCode: its public docs said `.local/share/opencode/auth.json`, and the owner's listing of 2026-12-18 showed that is wrong: the login is inside `opencode.db`, which also holds session history and is never copied. OpenCode's file is an export the owner makes with `opencode auth export` (`.config/opencode/export.json`), loaded with `opencode auth import --standalone` as the project user and then deleted. That route is **unverified** on the image until a slice prints `opencode credentials imported (exit 0)`.
 - A CLI that keeps a second file it needs to start, such as a config or a device id, will read as not signed in even with its credential file in place. The new `status_head` on the sign-in line shows the first line of what the status command said, so the next run tells which.
 - A CLI that refreshes its token by writing a different file than the listed one keeps no refresh on the Volume. Only the listed file is written back.
-- Every other CLI keeps the whole-folder rule: a symlink, a file over 1 MiB, a kind that is not a file or a folder, or more than 64 files refuses the folder whole. The refusal now carries one word, `symlink`, `too_big`, `too_many` or `kind`.
+- Every other CLI keeps the whole-folder rule: a symlink, a file over 8 MiB (the owner raised it from 1 MiB on 2026-12-18), files that add up to more than 64 MiB, a kind that is not a file or a folder, or more than 256 files (it was 64) refuses the folder whole. The refusal now carries one word, `symlink`, `too_big`, `too_many` or `kind`.
 - The status head is a redacted first line, at most 120 characters. The scrub is by pattern: an email address, a `Bearer` value, a key shaped run of 20 or more characters, and the text after a colon that follows the word token, key or secret. A secret in another shape would not be removed. When the scrub removes more than half of the line, only the exit code is shown.
 - The version of OpenCode and Amp was `unknown` for two reasons found in the code, not on the image: OpenCode makes a log folder under the home before it prints and the version call gave it a home that does not exist, and Amp's third number has ten digits, which the pattern did not accept. Both are fixed; whether they read right on the image is unverified until the next run.
 - Claude Code reads as not signed in when `claude auth status` fails, even with the token variable set. The cause is not found: the code passes the variable to the `runuser` call, and whether `auth status` exits non zero with only that variable, or `runuser -u` drops it, is unverified. One fallback call (`claude -p "reply ok" --no-session-persistence`, 90 seconds) now counts exit 0 as signed in. It spends one short model call per failed status check. The names line shows the variables the status command was given, not what `claude` received.
 
+### 533. The probe fixes are tested against fakes only, and Vibe's app server permission is unexplained (G-0324)
+
+The probe user now has a real home, its scratch folder is mode 0711, the image has `libsecret-1-0`, Kimi runs with `-p` and Amp takes the model with `--model`. None of it ran on Modal. The owner's next probe is the only proof.
+
+- Vibe failed with `failed to spawn /usr/local/bin/vibe-app-server: Permission denied`. The closed scratch folder is the likely cause, but it is a guess. The image installs Vibe with `pip`, and no test here can read the file modes of the built image.
+- The flags were checked against the local `--help` text of Kimi 2.10.1 and Amp 0.0.1797508834-gd564a8, the versions the image pins. Copilot, Vibe, Droid and Antigravity (local 1.5.32, image 1.6.0) matched their routes by the same read; the run on Modal still decides.
+- The probe user's home is emptied after the run, including the state a CLI wrote there. A probe runs in a fresh container, so nothing is kept either way.
+- `libsecret-1-0` lets Amp, Droid and Vibe load their keyring module. There is no keyring service in the container, so each falls back to a file. Whether each does is unverified.
+- Who can run in the container during a probe (G-0327). The code starts the Modal function as root and runs each CLI as the probe user through `runuser`, and nothing else. What I verified: `deploy/container.py` has no other process start in `probe_routes`. What I could not verify: the processes of Modal's own runtime in the container, which this repo does not start and cannot list from here.
+- Mode 0711 on the scratch folder lets any user that knows a name inside it enter the folder, and does not let anyone list it. The login folders themselves stay mode 0700 and their files 0600 (`deploy/logins.py`), so another user cannot walk into them.
+- The probe home is emptied only when it is the folder `/home/umwayi-probe`, is not a symlink and is not the home of another user in the passwd database; otherwise nothing is deleted (`_empty_folder`, G-0327) It also deletes nothing when the passwd database cannot be read (G-0328, a test with a fake that raises). It assumes the Linux layout: the parent is `/home`, and the passwd database is the one `pwd.getpwall` reads. The Modal runtime is Linux on a Debian slim image (`modal.Image.debian_slim` in `deploy/modal_projects.py`), so that holds there. What I verified: the code only reads the passwd entries and compares resolved paths. What I could not verify: how Modal's own runtime lays out users or homes inside the container, and whether it adds passwd entries that point at `/home/umwayi-probe`; the real run is the check.
+- This part may need a new number when the open pull requests merge: the numbers must have no gap.
+
+### 534. The raised login limits, the allowlist scrub and the once per slice fallback are tested on fakes only (G-0325)
+
+The login folder rule is 8 MiB per file, 256 files and 64 MiB per folder, and the status head is cut by an allowlist. Neither ran on Modal. The owner's next slice shows whether a folder that was refused before now copies.
+
+- The total cap of 64 MiB per folder is mine, not the owner's. It is a safety bound and can be raised by one number (`MAX_TOTAL` in `deploy/logins.py`).
+- The allowlist scrub redacts any run of 20 or more letters, digits, `_` or `-`, so a long plain word is hidden too. That is a choice for safety: a hidden word costs a clue, a shown secret costs a key.
+- The Claude fallback is counted once per slice. A slice that needs a second answer later gets the first one again.
+- The test that pickles the project function with Modal's serializer is skipped where `modal` is not installed, and the tests workflow does not install it.
+
+### 535. The platform probe and the probe fixes of G-0328 are tested against fakes only
+
+`probe_routes` now also runs one turn of Claude Code, Muse and OpenCode as the throw away probe user, and four route faults of the first probe are changed. None of it ran on Modal. The owner's next `probe_routes` is the only proof.
+
+- Codex gets `--skip-git-repo-check` (listed by `codex exec --help`: "Allow running Codex outside a Git repository"). That the missing check was the cause of the exit 1 is a reading of the help, not a fact: the first probe showed only its first line ("Reading additional input from stdin").
+- Copilot sends no `--reasoning-effort` when no model is named. `copilot --help` says the levels depend on the model, and the default `auto` refused `medium`. Whether a named model accepts `medium` is unverified; the route table names none, so the sweep never sends one.
+- Kimi is NOT changed. `kimi --help` lists `-p, --prompt <prompt>` as "Run one prompt non-interactively", which is what the route sends. Its cause is read from the three output lines of the next probe.
+- A route run counts as answered when it exits 0 and the last non empty line, after a line that starts with `Reading API keys`, is at most 80 characters and holds `ready`. A route that answers with another word or with an error text that has the word `ready` in it and exit 0 is a false pass; the exit code is the only guard.
+- A failed route or platform shows up to three masked lines (the allowlist of `scrub_head`). A line that was mostly secret is skipped, so a failing CLI can still print nothing.
+- The platform probe is not the gate. umwayi starts OpenCode only as `opencode acp` and Claude Code with `--permission-mode default --settings ...`; the probe runs `opencode run --standalone -m opencode/big-pickle` and `claude -p ... --no-session-persistence`, so it proves the sign in and one answer, not the run path. OpenCode's model is the free one of `agents.example.yaml`, so it may answer without the owner's login being used.
+- The probe function now has the Secret `umwayi-cli-signin`. The same Secret holds `UMWAYI_ADMIN_OWNER`. The code passes the one token variable to Claude Code alone and builds every other environment from nothing, and a test pins that, but a Secret in the container is a wider reach than the probe had before.
+- This part may need a new number when the open pull requests merge: the numbers must have no gap.
+
+### 536. The runuser lookup fix and the could not run words of G-0330 are tested against fakes only
+
+A slice now names why a helper command could not be started (`could not run: KIND`, the error class and its number, never the message) and finds `runuser` by a path that includes /usr/sbin and /sbin. The cause was read from the owner's real slice log and from how Python's subprocess finds a program with the PATH of the `env` it is given; it was not seen on Modal. The tests plant a fake `runuser` and fake commands. What is not proven: that `runuser` on the Modal image really sits in one of the four folders searched (/usr/sbin, /sbin, /usr/bin, /bin), that this was the only reason Claude, Muse and Codex read as not signed in, and that a login copied to the project home works for them once the commands run. The probe code (`probe_routes`, `probe_platforms`, `route_help`, the proof probe) and `route_help`'s failure line use the same lookup (`runuser_argv`). The first real `route_help` on Modal (deploy of b8a503cf) answered nothing for all seven CLIs, which fits the same cause, but it is not proven until a run prints flag lines. `as_user` still builds the plain name because a guard test pins it.
+
 ## Deploy
 
-### 533. The seed step has never run on Modal, and the two way sync is a design only (G-0326)
+### 537. The seed step has never run on Modal, and the two way sync is a design only (G-0326)
 
 These are facts of the code of this change. No slice ran with it on Modal.
 

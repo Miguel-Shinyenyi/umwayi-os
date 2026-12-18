@@ -9,7 +9,7 @@ that has the Volume (docs/modal-deploy.md). A slice then does this:
     install     copy only the folders named in `snapshot.LOGIN_PATHS` from the Volume into the project user's home
                 (folders mode 0700, files mode 0600, owned by that user), before the sign in check;
     collect     when the slice ends, read the files that a CLI refreshed (a file that already exists on the Volume
-                and now differs), up to 1 MiB each and 64 files per folder;
+                and now differs), up to 8 MiB each and 256 files per folder;
     write_back  keep them on the Volume, one file at a time under a temporary name, then a rename;
     remove      delete every copy from the home, before the snapshot is written and again on any way out.
 
@@ -33,10 +33,11 @@ import stat
 from deploy import snapshot
 
 USER_ID = re.compile(r"[0-9a-f]{16}")  # the id format of umwayi/accounts.py (_ID_RE); a test keeps the two equal
-MAX_FILE = 1 << 20  # bytes in one file
-MAX_FILES = 64  # files in one login folder
+MAX_FILE = 8 << 20  # bytes in one file (owner, 2026-12-18: was 1 MiB; a CLI folder holds more than its login)
+MAX_FILES = 256  # files in one login folder (was 64)
+MAX_TOTAL = 64 << 20  # bytes in all the files of one folder: the copy goes into a home and through one Modal call
 REFUSED = "login_refused"  # the one fixed word of every refusal here
-REASONS = ("symlink", "too_big", "too_many", "kind")  # why a CLI was refused: a closed set of fixed words
+REASONS = ("symlink", "too_big", "too_many", "kind", "missing_file")  # why a CLI was refused: a closed set of fixed words
 
 
 class LoginRefused(Exception):
@@ -142,8 +143,8 @@ def _file_of(base: str, rel: str) -> list:
 
 def _files_of(base: str, path: str) -> list:
     """The relative paths of the regular files under `base/path` (the path itself when it is a file). Raises
-    LoginRefused for a symlink anywhere, a file over MAX_FILE, a kind that is not file or folder, or more than MAX_FILES,
-    with the reason `symlink`, `too_big`, `kind` or `too_many`."""
+    LoginRefused for a symlink anywhere, a file over MAX_FILE or files that add up to more than MAX_TOTAL, a kind that is
+    not file or folder, or more than MAX_FILES, with the reason `symlink`, `too_big`, `kind` or `too_many`."""
     top = os.path.join(base, path)
     st = _lstat(top)
     if st is None:
@@ -157,6 +158,7 @@ def _files_of(base: str, path: str) -> list:
     if not stat.S_ISDIR(st.st_mode):
         raise LoginRefused(REFUSED, "kind")
     found = []
+    total = 0
     for folder, dirs, files in os.walk(top, followlinks=False):
         for name in list(dirs) + list(files):
             full = os.path.join(folder, name)
@@ -167,7 +169,8 @@ def _files_of(base: str, path: str) -> list:
                 continue
             if not stat.S_ISREG(info.st_mode):
                 raise LoginRefused(REFUSED, "kind")
-            if info.st_size > MAX_FILE:
+            total += info.st_size
+            if info.st_size > MAX_FILE or total > MAX_TOTAL:
                 raise LoginRefused(REFUSED, "too_big")
             rel = os.path.relpath(full, base).replace(os.sep, "/")
             if not safe_rel(rel):
@@ -179,9 +182,15 @@ def _files_of(base: str, path: str) -> list:
 
 
 def _plan(base: str, cli: str, paths) -> list:
-    """What to copy or collect for one CLI: the known credential files, or the files of its whole folders."""
+    """What to copy or collect for one CLI: the known credential files, or the files of its whole folders. A CLI whose
+    allowlist names several files and has only some of them is refused with `missing_file`: copying one half of a login
+    would read as not signed in with no reason (G-0321). None of them present is simply absent."""
     if cli in snapshot.LOGIN_FILES:
-        return [rel for rel in snapshot.LOGIN_FILES[cli] for rel in _file_of(base, rel)]
+        wanted = snapshot.LOGIN_FILES[cli]
+        found = [item for rel in wanted for item in _file_of(base, rel)]
+        if found and len(found) < len(wanted):
+            raise LoginRefused(REFUSED, "missing_file")
+        return found
     return [rel for path in paths for rel in _files_of(base, path)]
 
 
