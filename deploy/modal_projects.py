@@ -2,6 +2,7 @@
 
     modal run deploy/modal_projects.py::probe                       what this kind of container allows; no project runs
     modal run deploy/modal_projects.py::once --project self         one slice of one project, now
+    modal run deploy/modal_projects.py::probe_routes                which model each signed in route CLI answers with (the owner's logins, read only)
     modal run deploy/modal_projects.py::flag --project self         set the stop flag (--no-stop takes it away)
     modal shell deploy/modal_projects.py::shell_project             a terminal in a container; then, inside it:
         python3 -m deploy.container shell self                      a shell as the project's user in its restored root
@@ -175,6 +176,24 @@ def login_shell() -> str:
     deploy/modal_projects.py::login_shell`, run `export HOME=/logins`, then each CLI's own login (docs/modal-deploy.md).
     It has no Secret and no project Volume. Called as a function it does nothing."""
     return "open this with: modal shell deploy/modal_projects.py::login_shell"
+
+
+@app.function(timeout=3600, cpu=1.0, memory=2048, volumes={LOGINS: logins_volume.with_mount_options(read_only=True)})
+def probe_routes_container(owner) -> dict:
+    """Q-0816: the route sweep for each signed in route CLI of one user, inside this image. The login Volume is mounted read
+    only, there is no Secret and no project Volume, the copies of the logins are deleted before it returns, and the answer
+    is names and ok or failed only (`deploy/container.py`, `probe_routes`)."""
+    import sys
+
+    sys.path.insert(0, TOOL)
+    from deploy import container
+
+    return container.probe_routes(owner, LOGINS, "/tmp")
+
+
+@app.local_entrypoint()
+def probe_routes(project: str = "self"):
+    print(probe_routes_container.remote(pj.find(PROJECTS, project).owner))
 
 
 @app.local_entrypoint()

@@ -72,6 +72,15 @@ jobs:
         shell: bash
         run: |
           echo "commit $(git rev-parse HEAD), deployed to Modal: ${UMWAYI_DEPLOYED:-no}" | tee -a "$GITHUB_STEP_SUMMARY"
+      # G-0314 point 3: the stops on cost, printed from the files in this commit (never from the event), so the owner sees
+      # them on every deploy: the time limit of one slice, and for each enabled project its schedule and daily cap.
+      - name: The cost stops
+        shell: bash
+        run: |
+          slice="$(sed -n 's/^SLICE_S = \([0-9][0-9]*\).*/\1/p' deploy/modal_projects.py)"
+          test -n "$slice"
+          echo "container time limit of one slice: $((slice + 1800)) s (a slice works for $slice s)" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -c 'import json; [print("enabled project " + p["id"] + ": schedule " + p["schedule"] + ", daily cap " + str(p["daily_cap_uu"]) + " units") for p in json.load(open("deploy/projects.json"))["projects"] if p["enabled"]]' | tee -a "$GITHUB_STEP_SUMMARY"
 
   # G-0311: a deploy job that is skipped shows as a grey dot and can be mistaken for a deploy that was done. When the tests run
   # on main was not green (or was not a push), this second job says so in the run summary. It has no secrets, no checkout and

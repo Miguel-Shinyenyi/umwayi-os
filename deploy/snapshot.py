@@ -39,7 +39,7 @@ LOGIN_PATHS = {
     "amp": (".config/amp", ".local/share/amp"),
     "droid": (".factory",),
     "vibe": (".vibe",),
-    "agy": (),  # the folder was not found on the owner's Mac by name; the first sign in must show where it lands
+    "agy": (".gemini",),  # the owner confirmed on 2026-12-18 that Antigravity signs in under this folder in the container
 }
 LOGIN_EXCLUDES = tuple(path for paths in LOGIN_PATHS.values() for path in paths)
 LEASE = "LEASE"

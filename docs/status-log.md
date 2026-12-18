@@ -22,6 +22,9 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-18 | 497 | the self project names its owner, agy keeps its login under .gemini, and a Modal function probes each signed in route | python3 -m unittest tests.test_g0315_probe_routes tests.test_g0304_logins tests.test_modal_projects tests.test_deploy_projects |
+| 2026-12-18 | 497 | G-0304 part 3: a run asks the seats for a helper and tells the switch how it ended | python3 -m unittest tests.test_g0316_seats |
+| 2026-12-18 | 497 | tests and build time checks for the image install steps, the slice that starts nothing, and the limits of a scheduled slice | python3 -m unittest tests.test_g0313_g0314 tests.test_g0304_logins tests.test_g0304_deploy tests.test_deploy_projects |
 | 2026-12-18 | 496 | the self project is enabled, so a deploy schedules a slice of it every six hours | python3 -m unittest tests.test_modal_projects tests.test_deploy_projects tests.test_g0304_deploy |
 | 2026-12-18 | 495 | G-0312 image fixes found by the first Modal image build | python3 -m unittest tests.test_g0304_deploy tests.test_g0304_logins tests.test_modal_projects |
 | 2026-12-18 | 494 | G-0311 the node job hang of run a36c5da: a browser that is slow to start is killed, a cancelled job is named in one line, a skipped deploy says so | python3 -m unittest tests.test_g0311_node_hang tests.test_ci_shards tests.test_ci_workflow tests.test_g0304_deploy; node --test ui/test/browserstart.test.mjs |

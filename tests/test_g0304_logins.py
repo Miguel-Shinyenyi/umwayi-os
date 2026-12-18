@@ -469,8 +469,9 @@ class ModalSourceTests(unittest.TestCase):
                 text = ast.unparse(deco)
                 if "LOGINS" in text:
                     mounted[node.name] = text
-        self.assertEqual(sorted(mounted), ["login_shell", "run", "save_logins"])
+        self.assertEqual(sorted(mounted), ["login_shell", "probe_routes_container", "run", "save_logins"])
         self.assertIn("with_mount_options(read_only=True)", mounted["run"], "a slice cannot write the Volume")
+        self.assertIn("with_mount_options(read_only=True)", mounted["probe_routes_container"], "the route probe cannot write it")
         for name in ("save_logins", "login_shell"):
             self.assertNotIn("read_only", mounted[name])
         for name in ("probe_container", "set_flag", "shell_project"):

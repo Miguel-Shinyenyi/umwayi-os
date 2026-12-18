@@ -24,7 +24,7 @@ done
 
 run() { if [ "$dry" -eq 1 ]; then echo "would run: $*"; else "$@"; fi; }
 
-if [ ! -x "$PY" ]; then
+if [ "$dry" -eq 0 ] && [ ! -x "$PY" ]; then
   echo "Python 3.12 is not at $PY. Install it first with: brew install python@3.12" >&2
   exit 1
 fi
