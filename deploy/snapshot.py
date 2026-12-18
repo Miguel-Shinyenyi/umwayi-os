@@ -53,6 +53,9 @@ LOGIN_FILES = {
     "codex": (".codex/auth.json",),
     "muse": (".config/muse/auth.json",),
     "opencode": (".config/opencode/export.json",),
+    # droid: the two files that its own `droid doctor` read as the stored credential, from the owner's listing of
+    # `.factory` on 2026-12-18 (no system keychain in a container, so the key sits beside the file). Both are needed.
+    "droid": (".factory/auth.v2.file", ".factory/auth.v2.key"),
 }
 LOGIN_EXCLUDES = tuple(path for paths in LOGIN_PATHS.values() for path in paths)
 LEASE = "LEASE"

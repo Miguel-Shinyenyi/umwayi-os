@@ -42,9 +42,10 @@ class Base(unittest.TestCase):
 
 class AllowlistTests(Base):
     def test_the_list_names_files_under_login_paths_and_the_folders_stay_excluded(self):
-        self.assertEqual(sorted(snapshot.LOGIN_FILES), ["codex", "muse", "opencode"])
+        self.assertEqual(sorted(snapshot.LOGIN_FILES), ["codex", "droid", "muse", "opencode"])
         self.assertEqual(snapshot.LOGIN_FILES["codex"], (".codex/auth.json",))
         self.assertEqual(snapshot.LOGIN_FILES["muse"], (".config/muse/auth.json",))
+        self.assertEqual(snapshot.LOGIN_FILES["droid"], (".factory/auth.v2.file", ".factory/auth.v2.key"))  # from the owner's listing
         self.assertEqual(snapshot.LOGIN_FILES["opencode"], (".config/opencode/export.json",))  # G-0323: auth.json was falsified by the owner's listing
         for cli, files in snapshot.LOGIN_FILES.items():
             for rel in files:
@@ -108,13 +109,27 @@ class AllowlistTests(Base):
         for i in range(logins.MAX_FILES + 1):
             put(self.mount, f".kimi-code/f{i}", b"x")
         put(self.mount, ".vibe/big", b"x" * (logins.MAX_FILE + 1))
-        put(self.mount, ".factory/ok")
+        put(self.mount, ".config/amp/ok")
         os.symlink(self.base, self.mount / ".gemini")
         os.mkfifo(self.mount / ".copilot")
         report = self.install()
         self.assertEqual(report["reasons"], {"kimi": "too_many", "vibe": "too_big", "copilot": "kind", "agy": "symlink"})
-        self.assertEqual(report["present"], ["droid"])
+        self.assertEqual(report["present"], ["amp"])
         self.assertTrue(set(report["reasons"].values()) <= set(logins.REASONS))
+
+    def test_droid_copies_only_its_two_credential_files(self):
+        put(self.mount, ".factory/auth.v2.file", b"f")
+        put(self.mount, ".factory/auth.v2.key", b"k")
+        put(self.mount, ".factory/sessions/chat.jsonl", b"private")
+        put(self.mount, ".factory/bin/big", b"x" * (logins.MAX_FILE + 1))
+        report = self.install()
+        self.assertEqual(report["present"], ["droid"])
+        self.assertEqual(report["refused"], [])
+        home = self.home
+        self.assertTrue((home / ".factory" / "auth.v2.file").is_file())
+        self.assertTrue((home / ".factory" / "auth.v2.key").is_file())
+        self.assertFalse((home / ".factory" / "sessions").exists())
+        self.assertFalse((home / ".factory" / "bin").exists())
 
     def test_no_file_name_or_content_is_in_a_report_or_a_printed_line(self):
         put(self.mount, ".codex/auth.json")
