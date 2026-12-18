@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 497
 what: G-0304 part 3: a run asks the seats for a helper and tells the switch how it ended
 tests: python3 -m unittest tests.test_g0316_seats
 
