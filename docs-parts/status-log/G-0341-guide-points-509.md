@@ -1,5 +1,5 @@
 date: 2026-12-19
-pr: none
+pr: 510
 what: the guide's nine points on PR 509, built as one change
 tests: tests/test_g0341_guide_points_509.py
 
