@@ -1116,6 +1116,10 @@
    "seconds": 0.1,
    "shard": 6
   },
+  "tests/test_g0329_ci_modal.py": {
+   "seconds": 0.1,
+   "shard": 6
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

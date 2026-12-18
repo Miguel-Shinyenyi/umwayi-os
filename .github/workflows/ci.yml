@@ -90,6 +90,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      # G-0323 point 1 (owner yes 2026-12-18): the serializer test of the Modal project function needs `modal` and is skipped
+      # without it. One Python version only (the plan's quick one; versions are never named here), at the version the deploy workflow pins.
+      - name: Install the Modal client for the serializer test
+        if: matrix.python-version == needs.plan.outputs.quick_python
+        run: python -m pip install "modal==1.7.1"
       - name: Run the tests of this shard
         env:
           CI_PLAN: ${{ needs.plan.outputs.plan }}
