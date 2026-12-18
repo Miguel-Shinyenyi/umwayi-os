@@ -1092,6 +1092,10 @@
    "seconds": 19.4,
    "shard": 6
   },
+  "tests/test_g0322_pickle.py": {
+   "seconds": 19.4,
+   "shard": 1
+  },
   "tests/test_g0323_login_copy.py": {
    "seconds": 19.4,
    "shard": 2
