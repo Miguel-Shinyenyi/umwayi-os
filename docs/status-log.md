@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-18 | 508 | the builders are seated at the agent run launch of the goal loop, default neutral, swap at the next start after a usage limit | tests/test_g0332_builder_seats.py |
 | 2026-12-18 | 508 | the seed step that copies the personal root files to a project's Volume once, plus the onboarding page and the sync design | python3 -m unittest tests.test_g0326_seed tests.test_g0304_deploy tests.test_deploy_container tests.test_deploy_driver |
 | 2026-12-18 | 507 | runuser is found by path in every runner and probe call, and a helper command that could not start is named in the slice log and in route_help | tests/test_g0330_slice_reasons.py |
 | 2026-12-18 | 506 | the tests job installs the pinned Modal client on the plan's quick Python version, so the serializer test runs in CI | tests/test_g0329_ci_modal.py |

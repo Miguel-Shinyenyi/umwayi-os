@@ -63,7 +63,7 @@ from umwayi import agents, anyproject, budget, fsutil, goalbudget, goaldocs, goa
 from umwayi import goalci
 from umwayi import goalpacket as gp
 from umwayi import goalstate as gs, goalwatch as gw, goalwhy, goalworktree
-from umwayi import enforce, kill, logbook, panel, rules, runlock, taskqueue, units, usagepause, watched
+from umwayi import enforce, kill, logbook, panel, rules, runlock, seats, taskqueue, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 try:
@@ -86,6 +86,7 @@ BUSY_WAIT_S = 60.0
 MAX_FILE_READ = 2 * 1024 * 1024  # the fingerprint reads a file up to this size (design.md, "The work fingerprint")
 MAX_PART_FILE = 64 * 1024  # a status or limits part is read up to this size
 CHILD_PREFIX = [sys.executable, "-m", "umwayi", "agent", "run"]
+SEATS_ENV = "UMWAYI_SEATS"  # G-0332: "1" seats the builders (`umwayi/seats.py`); unset, a builder starts as it always did
 RECORD_FAILED = gs.RECORD_FAILED
 GAP_NOT_QUEUED = "umwayi could not add the queue row that names the gap of this task. Nothing else changed."
 STALE_NOT_CLOSED = "umwayi could not close the stale rows in the queue. The planning run goes on."
@@ -2199,8 +2200,55 @@ class _Run:
     # ---- small helpers
 
     def agent_of(self, role):
-        return {"builder": self.g["builder"], "tester": self.g["tester"], "check": self.g["guide"],
+        name = {"builder": self.g["builder"], "tester": self.g["tester"], "check": self.g["guide"],
                 "guide": self.g["guide"]}[role]
+        return self.seated(name) if role == "builder" else name
+
+    def seated(self, name):
+        """G-0332: the builder that really builds, when the builders are seated (`UMWAYI_SEATS=1`, set by the container). The
+        agent of a platform whose helper is at its limit is swapped for a known builder of the helper that now holds the
+        seat (`seats.builder_choice`); anything else, any fault, and every run without the word give `name` unchanged. Chosen
+        once per try."""
+        if os.environ.get(SEATS_ENV) != "1":
+            return name
+        memo = self.__dict__.setdefault("_seated", {})
+        if name not in memo:
+            memo[name] = self._pick_seated(name)
+        return memo[name]
+
+    def _pick_seated(self, name):
+        try:
+            all_agents = agents.load(self.root)
+            platform = agents.find(all_agents, name).platform
+            skip = {self.g.get("guide"), self.g.get("tester")} | set(_goal_judge_names(self.root, self.goal))
+            by_platform = {platform: name}
+            for other in _known_builder_names(self.root) or ():
+                if other in skip or other == name:
+                    continue
+                by_platform.setdefault(agents.find(all_agents, other).platform, other)
+            now = int(self.env.now()) if hasattr(self.env, "now") else int(time.time())
+            got = seats.builder_choice(self.root, name, platform, by_platform, now)
+        except Exception:  # a fault in the seat code never stops a builder: it runs as named
+            return name
+        if got["line"]:
+            self.say(got["line"])
+        if got["agent"] != name:
+            self.__dict__["_seat_changed"] = True  # the packet's model and effort belong to the first platform: not passed on
+        return got["agent"]
+
+    def seat_limited(self, agent):
+        """G-0332: the helper of `agent` stopped at its usage limit: the seat of its platform is marked used up, so the next
+        builder start has a fresh helper. The run itself is paused and started again by the loop, as before."""
+        if os.environ.get(SEATS_ENV) != "1":
+            return
+        try:
+            platform = agents.find(agents.load(self.root), agent).platform
+            now = int(self.env.now()) if hasattr(self.env, "now") else int(time.time())
+            got = seats.builder_limited(self.root, platform, now)
+        except Exception:
+            return
+        if got.get("line"):
+            self.say(got["line"])
 
     def model_effort(self, role):
         if role == "builder":
@@ -2701,6 +2749,8 @@ class _Run:
         if role == "builder":
             self.begin_builder(agent, cap)
         model, effort = self.model_effort(role)
+        if role == "builder" and self.__dict__.get("_seat_changed"):
+            model = effort = None  # G-0332: the packet's model word is of the platform that was swapped out
         argv = child_argv(agent, cap, self.worktree, options_for(platform, model, effort),
                           self.write_scope(role, platform, self.packet.files if role == "builder" else (),
                                            self.own if role == "builder" else ()), run_id=secrets.token_hex(8))
@@ -2787,6 +2837,8 @@ class _Run:
         while True:
             res = self.run_child_once(role, argv, prompt, fp_fn, cap, before, agent, nonce_tag)
             usage = getattr(res.reader, "usage", None)
+            if usage is not None and role == "builder" and n == 0:
+                self.seat_limited(agent)  # G-0332: no effect unless the builders are seated
             if (res.code == 3 and res.why is None and getattr(res.reader, "saw_lock", False) and res.spent_uu == 0
                     and lock_races < LOCK_RACE_TRIES and not (res.guard or res.broker_lost or res.unchecked)):
                 lock_races += 1
@@ -4278,7 +4330,7 @@ class _FixRun(_Run):
         if role == "builder":
             other = self.rotated_builder()
             if other is not None:
-                return other
+                return self.seated(other)
         return super().agent_of(role)
 
     def read_fix_events(self):

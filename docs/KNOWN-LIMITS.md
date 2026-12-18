@@ -4595,6 +4595,15 @@ The login folder rule is 8 MiB per file, 256 files and 64 MiB per folder, and th
 
 A slice now names why a helper command could not be started (`could not run: KIND`, the error class and its number, never the message) and finds `runuser` by a path that includes /usr/sbin and /sbin. The cause was read from the owner's real slice log and from how Python's subprocess finds a program with the PATH of the `env` it is given; it was not seen on Modal. The tests plant a fake `runuser` and fake commands. What is not proven: that `runuser` on the Modal image really sits in one of the four folders searched (/usr/sbin, /sbin, /usr/bin, /bin), that this was the only reason Claude, Muse and Codex read as not signed in, and that a login copied to the project home works for them once the commands run. The probe code (`probe_routes`, `probe_platforms`, `route_help`, the proof probe) and `route_help`'s failure line use the same lookup (`runuser_argv`). The first real `route_help` on Modal (deploy of b8a503cf) answered nothing for all seven CLIs, which fits the same cause, but it is not proven until a run prints flag lines. `as_user` still builds the plain name because a guard test pins it.
 
+### 538. The builder seats are tested against fakes only and swap at the next start, not during a pause (G-0332)
+
+A builder is seated only when `UMWAYI_SEATS=1`, which the driver sets. The swap shows at the next builder start after a usage
+limit: the run that stopped is paused and started again with the same helper, as before. The reset window of a used up helper is
+the default of the switch, which is unverified. A swap needs another helper in the seat and a known builder of its platform (an
+agent some approved goal of the root already names as a builder); without both the builder runs as named. The data rule keeps a
+free route and a free credits provider from every swap, so on routes like the owner's own few swaps are made. No hand over of notes
+is made for a builder. Nothing here has run on Modal.
+
 ## Deploy
 
 ### 537. The seed step has never run on Modal, and the two way sync is a design only (G-0326)

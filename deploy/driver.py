@@ -567,6 +567,7 @@ class Driver:
         asked for a drain. (the worst exit code, the fixed word of why it was drained or cut or None, restarts)."""
         env = dict(self.environ, PYTHONPATH=TOOL, PYTHONDONTWRITEBYTECODE="1")
         env["UMWAYI_PROJECT_KIND"] = self.p.kind  # umwayi/blocklist.py: a hackathon project with no blocklist pushes nothing
+        env["UMWAYI_SEATS"] = "1"  # G-0332: umwayi/goalrun.py seats the builders (a word, never a value; docs/builder-seats.md)
         env.pop("UMWAYI_GUIDES", None)  # only the project's own list reaches the loop
         if getattr(self.p, "guides", ()):
             env["UMWAYI_GUIDES"] = ",".join(self.p.guides)  # umwayi/goalloop.py: the guides take turns

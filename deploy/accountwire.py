@@ -245,25 +245,13 @@ NO_SAFE_HELPER_LINE = "The panel cannot answer here: no helper is allowed to see
 
 
 def reads_user_text(root, name, today=None) -> bool:
-    """True when the helper may be sent a user's chat or project text. HARD RULE (G-0306 point 3): a helper over a
-    route on which the provider may train on or use what it is sent never receives it, because a user's text is not
-    public repo work. The facts come from main's own data, nothing is invented:
-      - an opencode agent on a route in `agents.FREE_OPENCODE_ROUTES` (the signed out free tier) is out;
-      - an agent whose platform is a provider in units.yaml with `cost_kind: free_credits` is out (Muse today);
-      - a helper the agents file does not list, or a file that does not load, is out (it fails closed).
-    The `public: true` mark of the root does not lift this: it says the repo holds nothing private, not the user's text."""
-    try:
-        from umwayi import agents, units
-        found = agents.find(agents.load(root), name)
-        if found.platform == "opencode" and agents.opencode_route_is_free(found.provider):
-            return False
-        loaded = units.load(Path(root), today or time.strftime("%Y-%m-%d", time.gmtime()))
-        provider = loaded.providers.get(found.platform)
-        if provider is not None and provider.cost_kind == "free_credits":
-            return False
-        return True
-    except Exception:  # an unreadable file, an unknown name: no helper sees the text
-        return False
+    """True when the helper may be sent a user's chat or project text. HARD RULE (G-0306 point 3): a helper over a route on
+    which the provider may train on or use what it is sent never receives it. The rule itself lives in one place,
+    `umwayi/datarule.py` (G-0332: the goal loop needs it too and `umwayi/` never imports `deploy`); this keeps its old name for
+    every caller here. Facts: a free opencode route is out, a `free_credits` provider (Muse today) is out, an unknown helper or
+    an unreadable file is out (fail closed). The `public: true` mark of the root does not lift this."""
+    from umwayi import datarule
+    return datarule.reads_user_text(root, name, today)
 
 
 def make_panel_reply(ask, agents, may_read=None):
