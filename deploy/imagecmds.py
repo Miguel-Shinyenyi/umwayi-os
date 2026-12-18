@@ -64,7 +64,10 @@ NODE_COMMANDS = (
                      "tar -xJf {file} -C /usr/local --strip-components=1 && " + f'test "$(node --version)" = "v{NODE_VERSION}"'),
 )
 OPENCODE_COMMANDS = (
-    checked_download(OPENCODE_URL, OPENCODE_SHA256, OPENCODE_FILE, "tar -xzf {file} -C /usr/local/bin opencode"),
+    checked_download(OPENCODE_URL, OPENCODE_SHA256, OPENCODE_FILE,
+                     "mkdir -p /opt/opencode && tar -xzf {file} -C /opt/opencode && "
+                     "bin=\"$(find /opt/opencode -type f -name opencode | head -n 1)\" && test -n \"$bin\" && "
+                     "install -m 0755 \"$bin\" /usr/local/bin/opencode && test -x /usr/local/bin/opencode"),
 )
 DROID_COMMANDS = (
     checked_download(DROID_URL, DROID_SHA256, "droid", "install -m 0755 {file} /usr/local/bin/droid"),
@@ -72,7 +75,10 @@ DROID_COMMANDS = (
 AGY_COMMANDS = (
     checked_download(AGY_URL, AGY_SHA512, AGY_FILE,
                      "mkdir -p /opt/agy && tar -xzf {file} -C /opt/agy && "
-                     "ln -sf \"$(find /opt/agy -type f -name agy | head -n 1)\" /usr/local/bin/agy && test -x /usr/local/bin/agy"),
+                     "bin=\"$(find /opt/agy -type f \\( -name antigravity -o -name agy \\) | head -n 1)\" && test -n \"$bin\" && "
+                     "chmod 0755 \"$bin\" && "
+                     "printf '#!/bin/sh\\nAGY_CLI_DISABLE_AUTO_UPDATE=true exec %s \"$@\"\\n' \"$bin\" > /usr/local/bin/agy && "
+                     "chmod 0755 /usr/local/bin/agy && test -x /usr/local/bin/agy"),
 )
 # Muse Code: the file is downloaded, never piped. `install.sh` puts only the launcher in MUSE_INSTALL_DIR; the launcher
 # fetches the program into the same folder (`MUSE_LAUNCHER_INSTALL=1`), and may need a sign in to do that. So the line

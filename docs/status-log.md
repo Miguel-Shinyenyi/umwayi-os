@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-18 | 495 | G-0312 image fixes found by the first Modal image build | python3 -m unittest tests.test_g0304_deploy tests.test_g0304_logins tests.test_modal_projects |
 | 2026-12-18 | 494 | G-0311 the node job hang of run a36c5da: a browser that is slow to start is killed, a cancelled job is named in one line, a skipped deploy says so | python3 -m unittest tests.test_g0311_node_hang tests.test_ci_shards tests.test_ci_workflow tests.test_g0304_deploy; node --test ui/test/browserstart.test.mjs |
 | 2026-12-17 | 493 | G-0304 part 4: the Modal deploy pipeline, and helper sign-in by each CLI's own status command, no API key | tests.test_g0304_deploy tests.test_deploy_container tests.test_modal_projects tests.test_muse_try_06 |
 | 2026-12-17 | 492 | G-0304 part 2: three helper seats and the swap when one reaches its limit | python3 -m unittest tests.test_g0304_switch |

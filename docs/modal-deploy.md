@@ -135,7 +135,17 @@ Until the two secrets exist the workflow deploys nothing and says so in its log.
 | `umwayi-cli-signin` | `CLAUDE_CODE_OAUTH_TOKEN` | The owner: the token `claude setup-token` prints. Required to exist. |
 | `umwayi-accounts` | `UMWAYI_GOOGLE_CLIENT_ID`, `UMWAYI_SESSION_KEY` | The owner, for the accounts web app only (`DEPLOY_ACCOUNTS`). |
 
-**The first deploy, by hand, watched.** From the umwayi-os folder, once the Secrets above exist: `python3 -m modal deploy deploy/modal_projects.py`, then `modal run deploy/modal_projects.py::probe`, then one slice (steps 3 to 6 above). Only then give the two GitHub secrets. The first run on a real Modal is the first proof that the options in `modal_projects.py` are right.
+**The Modal client on the owner's Mac.** Modal needs Python 3.12 on the machine that deploys, because the project functions are serialized and must match the image's Python. Make a clean virtual environment outside the repo and install exactly one package, with nothing typed after it:
+
+```
+/opt/homebrew/bin/python3.12 -m venv ~/umwayi-modal-venv312
+~/umwayi-modal-venv312/bin/pip install "modal==1.7.1"
+chmod 600 ~/.modal.toml
+```
+
+Type nothing after the package name. Anything else on that line is installed too: on 2026-12-18 a stray `cd` pasted onto the line made pip fetch an unrelated package named `cd` from the public index and run its build code. The script `umwayi-modal-setup.sh` in `docs/` does these three steps and refuses extra words. If a stray package was installed, delete the venv (`rm -rf ~/umwayi-modal-venv312`), make it again and think about creating a new Modal token.
+
+**The first deploy, by hand, watched.** From the umwayi-os folder, once the Secrets above exist: `~/umwayi-modal-venv312/bin/modal deploy deploy/modal_projects.py`, then `modal run deploy/modal_projects.py::probe`, then one slice (steps 3 to 6 above). Only then give the two GitHub secrets. The first run on a real Modal is the first proof that the options in `modal_projects.py` are right.
 
 #### Sign-in of each helper (G-0304 PR 4)
 
