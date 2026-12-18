@@ -39,7 +39,7 @@ LOGIN_PATHS = {
     "amp": (".config/amp", ".local/share/amp"),
     "droid": (".factory",),
     "vibe": (".vibe",),
-    "agy": (".gemini",),  # the owner confirmed on 2026-12-18 that Antigravity signs in under this folder in the container
+    "agy": (".gemini",),  # the owner said in chat on 2026-12-18 that `.gemini` is Antigravity's folder (guide row G-0315 point 5); Gemini CLI is not installed in the image, so it holds Antigravity data only
 }
 LOGIN_EXCLUDES = tuple(path for paths in LOGIN_PATHS.values() for path in paths)
 LEASE = "LEASE"

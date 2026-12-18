@@ -13,6 +13,8 @@ Checks written before the code:
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import re
 import sys
@@ -154,7 +156,7 @@ class WiringTests(unittest.TestCase):
             raise OSError("no such program")
         with mock.patch.object(shadow.subprocess, "run", broken):
             with self.assertRaises(OSError):
-                shadow._agent_run(str(self.root), "opencode", "prompt")
+                shadow._agent_run(str(self.root), "opencode", "prompt", user_text=False)
         self.assertEqual(len(rsw.read_state(self.root)["switches"]), 1)
 
     @unittest.skipUnless(HAS_UNKNOWN_RULE, "needs the unknown stop rule of G-0309 point 1")
@@ -209,8 +211,22 @@ class CallerTests(unittest.TestCase):
             self.assertNotIn("umwayi import seats", text, owner_file)
 
     def test_the_panel_reply_passes_the_user_text_flag(self):
-        text = (REPO / "deploy/accountwire.py").read_text(encoding="utf-8")
-        self.assertRegex(text, r"shadow\._agent_run\(root, agent, prompt, user_text=True\)")
+        # G-0316 point 2: a behaviour check, not a regex on the source. The panel function built from the environment
+        # asks the helper path with user_text True.
+        from deploy import accountwire
+        seen = []
+
+        def fake(root, agent, prompt, user_text=None):
+            seen.append((agent, user_text))
+            return "x"
+
+        env = {accountwire.PANEL_AGENT_ENV: "opencode", "UMWAYI_PANEL_ROOT": "."}
+        with mock.patch.object(shadow, "_agent_run", fake), \
+                mock.patch.object(accountwire, "reads_user_text", return_value=True), \
+                mock.patch.object(accountwire, "panel_prompt", return_value="p"), \
+                mock.patch.object(accountwire, "parse_panel_answer", return_value={"text": "t", "goal": None}):
+            accountwire.panel_reply_from_env(env)({"blocked_agents": []})
+        self.assertEqual(seen, [("opencode", True)])
 
     def test_the_new_code_has_no_key_shape_no_em_dash_and_no_program_start_in_the_pure_modules(self):
         for rel in ("umwayi/accountswitches.py", "umwayi/seats.py", "deploy/seatwire.py", "tests/test_g0318_seat_wiring.py"):
@@ -220,6 +236,79 @@ class CallerTests(unittest.TestCase):
         for rel in ("umwayi/accountswitches.py", "umwayi/seats.py"):
             text = (REPO / rel).read_text(encoding="utf-8")
             self.assertIsNone(re.search(r"^\s*(import|from)\s+(subprocess|socket|urllib|http|deploy)\b", text, re.M), rel)
+
+
+class UserTextSafetyTests(unittest.TestCase):
+    """G-0316 points 1 to 3, 5 and 6: the safe default, a behaviour check that no free route gets a user's text, the
+    fail open path, a lost outcome that is never silent, and nothing key shaped reaches the routes file."""
+
+    def setUp(self):
+        self.root = make_root(self)
+        accept(self.root, "gemini")
+        patcher = mock.patch.object(seats, "_hand_over", return_value=dict(FINE_HAND_OVER))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_default(self, fake, agent="opencode", **kw):
+        with mock.patch.object(shadow.subprocess, "run", fake), mock.patch.object(seatwire.time, "time", return_value=NOW):
+            return shadow._agent_run(str(self.root), agent, "prompt", **kw)
+
+    def test_an_unmarked_caller_is_the_safe_one_and_the_judges_are_marked_no(self):
+        import inspect
+        self.assertIs(inspect.signature(shadow._agent_run).parameters["user_text"].default, True)
+        for name in ("vote_at", "judge_early", "vote", "judge", "judge_outside"):
+            self.assertIs(inspect.signature(getattr(shadow, name)).parameters["run"].default, shadow._code_run, name)
+
+    def test_a_run_nobody_marked_with_only_a_free_route_fresh_starts_nothing(self):
+        plant(self.root, ("claude-code", None, "muse"))
+        state = rsw.read_state(self.root)
+        state["used_up"] = {"opencode": NOW * 2}
+        rsw.write_state(self.root, state)
+        fake = RunFake()
+        self.assertEqual(self.run_default(fake), "")  # user_text was not given: the default, True
+        self.assertEqual(fake.helpers, [])
+
+    def test_the_code_runner_is_marked_no_and_may_seat_a_free_route(self):
+        seen = []
+
+        def spy(root, agent, prompt, user_text=True):
+            seen.append(user_text)
+            return "ok"
+
+        with mock.patch.object(shadow, "_agent_run", spy):
+            shadow._code_run("r", "a", "p")
+        self.assertEqual(seen, [False])
+
+    def test_a_seat_code_fault_stops_a_user_text_run_and_says_so(self):
+        fake = RunFake()
+        out = io.StringIO()
+        with mock.patch.object(seatwire, "pick", side_effect=RuntimeError("boom")), contextlib.redirect_stdout(out):
+            self.assertEqual(self.run_default(fake), "")
+        self.assertEqual(fake.helpers, [])
+        self.assertIn(shadow.SEAT_FAULT_LINE, out.getvalue())
+
+    def test_a_seat_code_fault_runs_a_code_run_as_named_as_before(self):
+        fake = RunFake()
+        with mock.patch.object(seatwire, "pick", side_effect=RuntimeError("boom")):
+            self.assertEqual(self.run_default(fake, user_text=False), "the answer")
+        self.assertEqual(fake.helpers, ["opencode"])
+
+    def test_finish_prints_one_fixed_line_when_it_swallows_an_error(self):
+        lines = []
+        with mock.patch.object(seats, "after_run", side_effect=RuntimeError("boom")):
+            self.assertIsNone(seatwire.finish(self.root, 1, 0, "text", out=lines.append))
+        self.assertEqual(lines, [seatwire.LINE_OUTCOME_LOST % 1])
+
+    def test_a_key_shaped_string_in_the_helper_output_is_never_written_anywhere_under_the_root(self):
+        shaped = "sk" + "-" + "A1b2" * 6  # built from pieces: no key shaped literal in this file
+        fake = RunFake(code=1, err=LIMIT_TEXT + " " + shaped, out="out " + shaped)
+        self.run_default(fake, user_text=False)
+        self.assertEqual(rsw.read_state(self.root)["seats"][1], "gemini")  # the run did swap, so the file was written
+        found = []
+        for path in self.root.rglob("*"):
+            if path.is_file() and shaped in path.read_text(encoding="utf-8", errors="replace"):
+                found.append(path.name)
+        self.assertEqual(found, [])
 
 
 class RouteTests(unittest.TestCase):

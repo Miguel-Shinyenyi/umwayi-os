@@ -1053,7 +1053,7 @@
    "shard": 3
   },
   "tests/test_g0304_switch.py": {
-   "seconds": 19.4,
+   "seconds": 0.5,
    "shard": 3
   },
   "tests/test_g0305_fixes.py": {
@@ -1069,27 +1069,27 @@
    "shard": 4
   },
   "tests/test_g0311_node_hang.py": {
-   "seconds": 19.4,
+   "seconds": 0.2,
    "shard": 5
   },
   "tests/test_g0313_g0314.py": {
-   "seconds": 19.4,
+   "seconds": 4.7,
    "shard": 6
   },
   "tests/test_g0315_probe_routes.py": {
-   "seconds": 19.4,
+   "seconds": 0.5,
    "shard": 1
   },
   "tests/test_g0316_seats.py": {
-   "seconds": 19.4,
+   "seconds": 0.3,
    "shard": 3
   },
   "tests/test_g0318_seat_wiring.py": {
-   "seconds": 19.4,
+   "seconds": 0.6,
    "shard": 5
   },
   "tests/test_g0319_pythonpath.py": {
-   "seconds": 19.4,
+   "seconds": 0.1,
    "shard": 6
   },
   "tests/test_generated_files.py": {

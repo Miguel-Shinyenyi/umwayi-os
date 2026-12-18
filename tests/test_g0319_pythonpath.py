@@ -29,5 +29,48 @@ class PythonPathTests(unittest.TestCase):
         self.assertIsNone(re.search(r"\.(run_commands|env|pip_install|apt_install|workdir)\(", after))
 
 
+class AsDataTests(unittest.TestCase):
+    """G-0317 point 1: read the image definition as data (the syntax tree), not as text. `modal` is not installed under the
+    interpreter of the tests, so the real image cannot be built here. The proof that a container can import `deploy` is one
+    slice on Modal: `modal run deploy/modal_projects.py::once --project self --slice-seconds 600`."""
+
+    def setUp(self):
+        import ast
+        self.tree = ast.parse(TEXT)
+        self.ast = ast
+
+    def constants(self):
+        out = {}
+        for node in self.tree.body:
+            if isinstance(node, self.ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], self.ast.Name) \
+                    and isinstance(node.value, self.ast.Constant):
+                out[node.targets[0].id] = node.value.value
+        return out
+
+    def calls(self, attr):
+        return [n for n in self.ast.walk(self.tree) if isinstance(n, self.ast.Call) and isinstance(n.func, self.ast.Attribute)
+                and n.func.attr == attr]
+
+    def test_the_env_layer_sets_one_variable_to_the_folder_the_repo_is_copied_to(self):
+        env = self.calls("env")
+        self.assertEqual(len(env), 1)
+        (arg,) = env[0].args
+        self.assertEqual([k.value for k in arg.keys], ["PYTHONPATH"])
+        self.assertEqual([v.id for v in arg.values], ["TOOL"])  # the value is the one folder, never a list or a join
+        copy = self.calls("add_local_dir")
+        self.assertEqual(len(copy), 1)
+        remote = [k.value.id for k in copy[0].keywords if k.arg == "remote_path"]
+        self.assertEqual(remote, ["TOOL"])
+        self.assertEqual(self.constants()["TOOL"], "/opt/umwayi-os")
+
+    def test_the_env_layer_comes_before_the_added_files_in_the_tree(self):
+        env, copy = self.calls("env")[0], self.calls("add_local_dir")[0]
+        self.assertLess(env.lineno, copy.lineno)
+
+    def test_the_inserts_in_the_function_bodies_stay_until_a_real_slice_has_run_and_say_why(self):
+        self.assertIn("sys.path.insert(0, TOOL)", TEXT)
+        self.assertIn("G-0317 point 3", TEXT)
+
+
 if __name__ == "__main__":
     unittest.main()

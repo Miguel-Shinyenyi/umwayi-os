@@ -91,6 +91,9 @@ logins_volume = modal.Volume.from_name(LOGINS_VOLUME, create_if_missing=True)
 def _slice(project_id: str, slice_s: int) -> dict:
     import sys
 
+    # G-0317 point 3: `PYTHONPATH` (the image layer above) now puts TOOL on the path before any function loads, so these
+    # inserts are redundant in this file. They stay until the first real slice on Modal has shown the layer works; then
+    # they go (queued). They cost nothing: the same folder is put first on the path once more.
     sys.path.insert(0, TOOL)
     from deploy import container
 
