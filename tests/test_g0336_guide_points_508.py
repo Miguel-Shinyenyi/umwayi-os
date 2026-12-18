@@ -283,7 +283,8 @@ class DocsTests(unittest.TestCase):
         self.assertIn("UNVERIFIED", status)
         self.assertIn("renumbers", status)
         limits = (REPO / "docs-parts" / "known-limits" / "G-0336-guide-points-508.md").read_text(encoding="utf-8")
-        self.assertIn("number: 539", limits)
+        # the parent renumbers limits parts at every merge, so only the header line is pinned, not its value
+        self.assertRegex(limits, r"(?m)^number: [0-9]+$")
 
 
 if __name__ == "__main__":
