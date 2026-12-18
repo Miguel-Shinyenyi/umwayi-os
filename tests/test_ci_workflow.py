@@ -42,6 +42,14 @@ class JobTests(unittest.TestCase):
         # G-0142: a hung Node test once held the node job for 1 h 17 min; 15 minutes is about four times a normal run.
         self.assertRegex(job("node"), re.compile(r"^    timeout-minutes: 15$", re.M))
 
+    def test_the_node_test_step_has_its_own_shorter_limit(self):
+        # G-0311: a hung browser held run a36c5da for the whole 15 minutes of the job and the run ended cancelled. The step takes
+        # 3 to 3.5 minutes on main; 8 minutes ends a hung step as a failed step, and `result` then names the node job.
+        j = job("node")
+        step = j.split("- name: Node tests of ui/ and site/")[1]
+        self.assertRegex(step, re.compile(r"^        timeout-minutes: 8$", re.M))
+        self.assertRegex(j, re.compile(r"^    timeout-minutes: 15$", re.M), "the job limit is unchanged")
+
     def test_the_five_jobs(self):
         # `quick` joined on 2026-12-13 (the owner asked for a fast subset): four jobs before
         self.assertEqual(re.findall(r"^  (\w+):\n    ", CODE.split("\njobs:")[1], re.M),

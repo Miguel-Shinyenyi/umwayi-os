@@ -467,6 +467,34 @@ class VerifyCliTests(unittest.TestCase):
         self.write_reports(good_reports())
         self.assertEqual(self.verify(full_plan(), {**OK, "test": "banana"}).returncode, 2)
 
+    def test_a_cancelled_node_job_prints_one_line_naming_it_and_the_run_still_fails(self):
+        # G-0311: run a36c5da ended with the node job cancelled at its time limit and the result job exiting 2 with no plain reason.
+        self.write_reports(good_reports())
+        out = self.dir / "summary.md"
+        env = {"CI_PLAN": json.dumps(full_plan(node=True)), "PLAN_RESULT": "success", "TEST_RESULT": "success",
+               "NODE_RESULT": "cancelled", "GITHUB_STEP_SUMMARY": str(out)}
+        r = run_cli(self.dir, "verify", "--assignments", str(self.dir / "assign.json"), "--reports", str(self.dir / "reports"), env=env)
+        self.assertEqual(r.returncode, 2)
+        line = ci_shards.CANCELLED_LINE.format(job="node")
+        self.assertIn("The node job was cancelled or timed out.", line)
+        self.assertEqual(r.stdout.count(line), 2, "once in the ::error annotation and once in the summary text")
+        self.assertIn("::error title=a job was cancelled or timed out::" + line, r.stdout)
+        written = out.read_text(encoding="utf-8")
+        self.assertEqual(written.splitlines()[0], "## tests: FAIL")
+        self.assertEqual(written.splitlines()[2], "**" + line + "**", "the line comes first, before the plan and the problems")
+        self.assertIn("the node job was planned but its result is cancelled", written, "the old problem line is kept")
+
+    def test_a_cancelled_python_job_is_named_test(self):
+        self.write_reports(good_reports())
+        r = self.verify(full_plan(), {**OK, "test": "cancelled"})
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("The test job was cancelled or timed out.", r.stdout)
+
+    def test_a_failed_or_green_run_prints_no_cancelled_line(self):
+        self.write_reports(good_reports())
+        self.assertNotIn("cancelled or timed out", self.verify(full_plan(), {**OK, "node": "failure"}).stdout)
+        self.assertNotIn("cancelled or timed out", self.verify(full_plan()).stdout)
+
     def test_exit_64_for_usage(self):
         self.assertEqual(run_cli(self.dir, "verify").returncode, 64)
 

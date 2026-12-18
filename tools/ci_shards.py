@@ -13,6 +13,8 @@ Standard library only.
       from the environment and the shard reports from DIR. Fails (exit 2) when any shard failed, did not run or has
       no report, when a planned job was skipped or cancelled, when the shards disagree about which tests exist, or
       when the tests the shards ran are not all the tests discovery found in the files the plan selected.
+      G-0311: for each job whose result is `cancelled` (a job limit or a stop) it also prints one plain line naming the job,
+      as a ::error annotation and at the top of the summary, so a cancelled run is never an exit 2 with no reason.
   python -m tools.ci_shards balance --times FILE [--shards N] [--root DIR] [--out FILE]
       Writes the assignment: every test file to a shard, balanced by the measured seconds in FILE (a JSON object
       {file: seconds}), longest first onto the lightest shard. The result is deterministic.
@@ -364,8 +366,20 @@ def verify_all(plan, results, reports, assign):
     return problems
 
 
-def summary(plan, problems, reports):
+CANCELLED_LINE = ("The {job} job was cancelled or timed out. It did not finish, so this run is not green. "
+                  "Its time limit is set in .github/workflows/ci.yml.")
+
+
+def cancelled_lines(results):
+    """G-0311: one plain line for each job whose result is `cancelled` (a job limit or a stop), naming the job. A cancelled job
+    used to show only as `the node job was planned but its result is cancelled` among the problems; the line comes first."""
+    return [CANCELLED_LINE.format(job=job) for job in ("plan", "test", "node") if _state(results, job) == "cancelled"]
+
+
+def summary(plan, problems, reports, headlines=()):
     lines = [f"## tests: {'PASS' if not problems else 'FAIL'}", ""]
+    for h in headlines:
+        lines += [f"**{h}**", ""]
     if plan.get("reason"):
         lines += [f"Plan: {plan['reason']}", ""]
     by_version = {}
@@ -476,7 +490,10 @@ def cmd_verify(argv):
     reports, rproblems = load_reports(o["--reports"]) if Path(o["--reports"]).is_dir() else ({}, [])
     problems += rproblems
     problems += verify_all(plan, results, reports, assign)
-    text = summary(plan if isinstance(plan, dict) else {}, problems, reports)
+    headlines = cancelled_lines(results)
+    text = summary(plan if isinstance(plan, dict) else {}, problems, reports, headlines)
+    for h in headlines:
+        print(f"::error title=a job was cancelled or timed out::{h}")
     print(text)
     target = o.get("--summary") or os.environ.get("GITHUB_STEP_SUMMARY")
     if target:
