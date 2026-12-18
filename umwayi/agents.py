@@ -340,7 +340,8 @@ KEYS = ("name", "platform", "command", "transport", "workdir", "kiro_agent", "tr
         "max_turns", "timeout_minutes", "provider", "model", "env_keep", "confine", "token_env", "writes", "models",
         "fallback_models", "compaction", "max_tool_output_bytes", "session", "effort",
         "schema", "max_budget_usd", "system_text", "exclude_dynamic", "images", "add_dirs",
-        "allowed_tools", "disallowed_tools", "permission_profile")
+        "allowed_tools", "disallowed_tools", "permission_profile", "aliases")
+MAX_ALIASES = 4  # G-0321: old names of one agent, kept so an old goal file, queue row or vote still names it
 MAX_MODELS = 8  # further models of an OpenCode agent
 MAX_FALLBACK_MODELS = 4  # further models of a Muse agent, tried in turn when its model is gone
 REQUIRED = ("name", "platform", "command", "workdir")
@@ -390,6 +391,7 @@ class Agent:
     allowed_tools: tuple = ()  # claude-code only: --allowedTools (Opt-8)
     disallowed_tools: tuple = ()  # claude-code only: --disallowedTools (Opt-8)
     permission_profile: str | None = None  # muse only: --permission-profile (Opt-8)
+    aliases: tuple = ()  # G-0321: old names of this agent (a rename keeps the history readable); `find` and `canonical` resolve them
 
 
 @dataclass(frozen=True)
@@ -560,6 +562,7 @@ def check_text(text: str, root: Path) -> tuple:
 
     parsed: list = []
     names: set = set()
+    alias_rows: list = []
     for i, item in enumerate(items, 1):
         label = f"agent {i}"
         if not isinstance(item, dict):
@@ -840,6 +843,26 @@ def check_text(text: str, root: Path) -> tuple:
                     agentflags.check_permission_profile(item["permission_profile"])
                 except ValueError as e:
                     problem(f"{label}: {e}", "agents", i, "permission_profile")
+        aliases = item.get("aliases", [])
+        if "aliases" in item:
+            if not isinstance(aliases, list):
+                problem(f"{label}: aliases must be a list of old agent names", "agents", i, "aliases")
+                aliases = []
+            elif len(aliases) > MAX_ALIASES:
+                problem(f"{label}: aliases has at most {MAX_ALIASES} names", "agents", i, "aliases")
+                aliases = []
+            elif len(set(map(str, aliases))) != len(aliases):
+                problem(f"{label}: aliases names one old name twice", "agents", i, "aliases")
+                aliases = []
+            elif any(not isinstance(a, str) or not _NAME.match(a) for a in aliases):
+                problem(f"{label}: each alias must be a lowercase letter, then lowercase letters, digits and '-' (up to 32)",
+                        "agents", i, "aliases")
+                aliases = []
+            elif name in aliases:
+                problem(f"{label}: an alias is the agent's own name", "agents", i, "aliases")
+                aliases = []
+            else:
+                alias_rows.append((i, aliases))
         if len(problems) == before:
             parsed.append(Agent(name, pname, cmd, transport, item["workdir"], kiro_agent,
                                 tuple(tools) if isinstance(tools, list) else (), max_turns, timeout, line("agents", i),
@@ -864,7 +887,17 @@ def check_text(text: str, root: Path) -> tuple:
                                 tuple(item["allowed_tools"]) if isinstance(item.get("allowed_tools"), list) else (),
                                 tuple(item["disallowed_tools"]) if isinstance(item.get("disallowed_tools"), list) else (),
                                 item.get("permission_profile")
-                                if isinstance(item.get("permission_profile"), str) else None))
+                                if isinstance(item.get("permission_profile"), str) else None,
+                                tuple(aliases)))
+    claimed: dict = {}
+    for i, listed in alias_rows:  # an alias is not any agent's name and no two agents share one (G-0321)
+        for a in listed:
+            if a in names:
+                problem(f"agent {i}: the alias {a} is the name of an agent", "agents", i, "aliases")
+            elif a in claimed:
+                problem(f"agent {i}: the alias {a} is already an alias of agent {claimed[a]}", "agents", i, "aliases")
+            else:
+                claimed[a] = i
     if problems:
         return None, sorted(problems, key=lambda p: p.line)
     return parsed, []
@@ -893,7 +926,20 @@ def find(agents: list, name: str) -> Agent:
     for a in agents:
         if a.name == name:
             return a
+    for a in agents:  # G-0321: an old name of an agent finds that agent
+        if name in a.aliases:
+            return a
     raise UsageError(f"agent: there is no agent named {name} in the agents file")
+
+
+def canonical(agents: list, name):
+    """G-0321: the name the agents file gives this agent now. An old name (an alias) becomes its agent's name. A name that
+    is already one, or that no agent knows, comes back as it came, so a caller keeps its own refusal for an unknown name."""
+    if isinstance(name, str) and not any(a.name == name for a in agents):
+        for a in agents:
+            if name in a.aliases:
+                return a.name
+    return name
 
 
 def validate_file(root, given: str | None = None) -> Result:

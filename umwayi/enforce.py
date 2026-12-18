@@ -388,8 +388,10 @@ def set_mode(root, mode, agent=None, goal=None, until=None, today=None, tty=None
         raise UsageError("enforce set: --until is only for cooperative")
     if agent is not None:
         agents.check_name(agent)
-        if all(a.name != agent for a in agents.load(root)):
+        listed = agents.load(root)
+        if all(a.name != agent and agent not in a.aliases for a in listed):
             raise UsageError(f"enforce set: there is no agent named {agent} in agents.yaml")
+        agent = agents.canonical(listed, agent)  # G-0321: the mode is kept under the agent's name now
     if goal is not None:
         if not GOAL_ID.fullmatch(goal):
             raise UsageError("enforce set: a goal id looks like G-0007")

@@ -1778,7 +1778,9 @@ def _guide_turn(ctx, g, environ=None) -> tuple:
         if not names:
             return same
         from umwayi import agents, goal as gl
-        listed = {a.name: a for a in agents.load(ctx.root)}
+        loaded = agents.load(ctx.root)
+        listed = {a.name: a for a in loaded}
+        listed.update({old: a for a in loaded for old in a.aliases if old not in listed})  # G-0321: an old name is the same agent
         sg = _newest_started_goal(ctx)
         if sg is None or sg["guide"] == g["guide"]:
             last, last_words = g["guide"], (g["guide_model"], g["guide_effort"])

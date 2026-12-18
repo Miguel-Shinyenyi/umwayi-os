@@ -2198,9 +2198,17 @@ class _Run:
 
     # ---- small helpers
 
+    def canon(self, name):
+        """G-0321: the name agents.yaml gives this agent now, so a goal file written under an old name (an alias) is
+        run, ruled on and recorded as the agent it names. An unreadable agents file leaves the name as it is."""
+        try:
+            return agents.canonical(agents.load(self.root), name)
+        except UmwayiError:
+            return name
+
     def agent_of(self, role):
-        return {"builder": self.g["builder"], "tester": self.g["tester"], "check": self.g["guide"],
-                "guide": self.g["guide"]}[role]
+        return self.canon({"builder": self.g["builder"], "tester": self.g["tester"], "check": self.g["guide"],
+                           "guide": self.g["guide"]}[role])
 
     def model_effort(self, role):
         if role == "builder":
@@ -4320,16 +4328,19 @@ class _FixRun(_Run):
         known = _known_builder_names(self.root)
         if not known:
             return None
-        goal_builder = self.g.get("builder")
+        canon = lambda n: agents.canonical(all_agents, n)  # G-0321: an old name and its new name are one agent  # noqa: E731
+        seen = [canon(b) for b in seen]
+        known = [canon(n) for n in known]
+        goal_builder = canon(self.g.get("builder"))
         last = seen[-1] if seen else goal_builder
-        avoid = (set(seen) | {self.g.get(k) for k in ("builder", "tester", "guide")}
-                 | _goal_judge_names(self.root, self.goal))
+        avoid = ({canon(n) for n in seen} | {canon(self.g.get(k)) for k in ("builder", "tester", "guide")}
+                 | {canon(n) for n in _goal_judge_names(self.root, self.goal)})
         return next_fix_builder(all_agents, last, avoid, known)
 
     def stamp_builder(self, data):
         """Name the builder that ran this try in its `fix_try` event when it is not the goal's own, so a reader sees
         the change of helper (muse try 5, step 4). A try with the goal's builder holds no such key, as before."""
-        if self.agent_of("builder") != self.g.get("builder"):
+        if self.agent_of("builder") != self.canon(self.g.get("builder")):
             data["builder"] = self.agent_of("builder")
         return data
 
@@ -4981,7 +4992,7 @@ class _PlanRun(_Run):
         return self.writer
 
     def agent_of(self, role):
-        return self.g["guide"]
+        return self.canon(self.g["guide"])
 
     def model_effort(self, role):
         return self.g["guide_model"], self.g["guide_effort"]

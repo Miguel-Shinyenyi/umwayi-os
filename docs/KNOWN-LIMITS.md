@@ -4543,3 +4543,15 @@ These are facts of the code of this change. The first real run is `modal run dep
 - The accounts pages list the waiting switches of the user's own projects and take one word, agree or disagree. The admin sees every project and the self project when the wiring sets `ctx.self_root`; the Modal wiring does not set it yet, so the self list is empty until the owner adds that one line.
 - The admin's read of another user's project is audited with the existing `get_project` entry, not a new one. The answer stores the party (user or admin), the word as a boolean and the time, nothing else.
 - At most 20 answers a minute per user. The count lives in a file next to the user's chat count.
+
+## Agent aliases (G-0321), found while building it
+
+### 532. an alias finds an agent by an old name, and only the readers listed here resolve it
+
+These are facts of the code of this change. No real goal run used an alias.
+
+- `agents.find`, `agents.canonical`, the goal run and plan run (`agent_of`), the fix builder rotation, the guide rotation of `goalloop` and `enforce set --agent` resolve an alias. Other readers of a name from an old file (for example a script, `UMWAYI_GUIDES`, `UMWAYI_PANEL_AGENT` or a `projects.json` list) are read through `find` only where the code already calls it. A name read as plain text is not resolved.
+- A rule list is matched on the exact name of the run. A run started under an old name is recorded and ruled on under the new name, so a rules file must list the new name. While the old name is also listed, either works.
+- Logbook rows, queue rows and goal files are never rewritten. They keep the old name for good.
+- The old budget and mode records kept under an old name are not moved. A new record starts under the new name.
+- An agents file that holds `aliases` is refused by code from before this change (the key is unknown), so the live file is edited only after this code is deployed.
