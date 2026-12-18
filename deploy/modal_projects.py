@@ -203,6 +203,24 @@ def probe_routes(project: str = "self"):
     print(probe_routes_container.remote(pj.find(PROJECTS, project).owner))
 
 
+@app.function(timeout=900, cpu=1.0, memory=1024)
+def route_help_container() -> None:
+    """G-0327: print, from inside this image, the lines of each route CLI's `--help` that show the options a route passes, so a
+    flag that drifted shows at once. No login Volume, no Secret and no project Volume: the help of a CLI needs none
+    (`deploy/container.py`, `route_help`). Names and flag lines only."""
+    import sys
+
+    sys.path.insert(0, TOOL)
+    from deploy import container
+
+    container.route_help()
+
+
+@app.local_entrypoint()
+def route_help():
+    route_help_container.remote()
+
+
 @app.local_entrypoint()
 def probe():
     print(probe_container.remote())

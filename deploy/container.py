@@ -603,7 +603,7 @@ PROBE_ROUTES = {"codex": "codex", "copilot": "copilot", "kimi": "kimi", "amp": "
                 "agy": "antigravity"}
 
 
-def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out=print) -> dict:
+def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out=print, home_parent="/home") -> dict:
     """Q-0816: run the route sweep of `umwayi/routeprobe.py` inside this container for each route CLI whose sign in is
     in the owner's folder of the login Volume. The Volume is only read: the whitelisted folders are copied into a
     scratch home owned by a throw away user, the sweep runs as that user, and the copies are deleted before this returns.
@@ -703,15 +703,30 @@ def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out
         if home is not None:
             login_store.remove(home)
             if os.path.basename(home) == PROBE_USER:
-                _empty_folder(home)  # the CLIs' own state too: this user is throw away, and the folder is its real home
+                _empty_folder(home, parent=home_parent)  # the CLIs' own state too: this user is throw away, and the folder is its real home
         shutil.rmtree(scratch, ignore_errors=True)
     return results
 
 
-def _empty_folder(folder) -> None:
-    """Delete what is inside `folder` and keep the folder. A symlink is unlinked, never followed."""
+def _empty_folder(folder, parent="/home", passwd=None) -> None:
+    """Delete what is inside the probe user's home and keep the folder. A symlink inside is unlinked, never followed.
+
+    It does nothing at all (G-0327, the guide on PR 503) when the folder is itself a symlink, when its resolved path is not
+    `parent/PROBE_USER`, or when it is the home of any other user in the passwd database. `rmtree` is the one call here that
+    can do harm, so the three checks come before it."""
     import shutil
     try:
+        if os.path.islink(folder):
+            return
+        resolved = os.path.realpath(folder)
+        if resolved != os.path.join(os.path.realpath(parent), PROBE_USER):
+            return
+        if passwd is None:
+            import pwd
+            passwd = pwd.getpwall
+        for entry in passwd():
+            if getattr(entry, "pw_name", None) != PROBE_USER and os.path.realpath(getattr(entry, "pw_dir", "") or "/nonexistent-home") == resolved:
+                return
         names = os.listdir(folder)
     except OSError:
         return
@@ -724,6 +739,50 @@ def _empty_folder(folder) -> None:
                 os.unlink(path)
         except OSError:
             pass
+
+
+ROUTE_HELP_WORDS = ("--model", "-p", "--prompt", "-x", "--effort", "--reasoning-effort", "-r", "exec")
+ROUTE_HELP_LINES = 6  # per CLI
+HELP_S = 30
+
+
+def route_help(run=subprocess.run, ensure=None, out=print) -> None:
+    """G-0327 (the guide on PR 503): print, from INSIDE the image, the lines of `CLI --help` that show the options a route
+    passes (`--model`, `-p`, `--prompt`, `-x`, `--effort`, `--reasoning-effort`, `-r`, `exec`), so a flag that drifted shows at once.
+    Each help runs as the throw away user with a built from nothing environment and no login. Only lines that start with a
+    dash or with `exec` and hold one of those words as a whole word are printed, cut to 140 characters, at most
+    ROUTE_HELP_LINES per CLI. A CLI that is missing or does not answer prints one fixed line."""
+    import shutil
+    from umwayi import routetable
+    if not (ensure or ensure_probe_user)(run):
+        out("route_help: the probe user could not be made, nothing was run")
+        return
+    words = re.compile(r"(?<![\w-])(?:" + "|".join(re.escape(w) for w in ROUTE_HELP_WORDS) + r")(?![\w-])")
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp", "LANG": "C.UTF-8", "NO_COLOR": "1"}
+    for cli, name in PROBE_ROUTES.items():
+        command = routetable.get(name).command
+        found = shutil.which(command)
+        if not found:
+            out(f"route_help: {cli}: the command is not in the image")
+            continue
+        try:
+            done = run(["runuser", "-u", PROBE_USER, "--", found, "--help"], env=env, cwd="/tmp", timeout=HELP_S,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        except (OSError, subprocess.SubprocessError):
+            out(f"route_help: {cli}: the help did not answer")
+            continue
+        raw = getattr(done, "stdout", b"") or b""
+        text = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+        shown = 0
+        for ln in text.splitlines():
+            stripped = ln.strip()
+            if (stripped.startswith("-") or stripped.startswith("exec")) and words.search(stripped):
+                out(f"route_help: {cli}: {''.join(c for c in stripped if c.isprintable())[:140]}")
+                shown += 1
+                if shown >= ROUTE_HELP_LINES:
+                    break
+        if not shown:
+            out(f"route_help: {cli}: no line of the help names a route option")
 
 
 def ensure_probe_user(run=subprocess.run) -> bool:
