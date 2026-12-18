@@ -1129,7 +1129,7 @@
    "shard": 6
   },
   "tests/test_g0331_import_path_probe_rule.py": {
-   "seconds": 19.0,
+   "seconds": 0.2,
    "shard": 2
   },
   "tests/test_g0332_builder_seats.py": {
@@ -1141,11 +1141,15 @@
    "shard": 2
   },
   "tests/test_g0334_scribe.py": {
-   "seconds": 19.0,
+   "seconds": 0.6,
    "shard": 1
   },
+  "tests/test_g0335_builder_handover.py": {
+   "seconds": 0.3,
+   "shard": 5
+  },
   "tests/test_g0336_guide_points_508.py": {
-   "seconds": 19.0,
+   "seconds": 0.3,
    "shard": 4
   },
   "tests/test_generated_files.py": {

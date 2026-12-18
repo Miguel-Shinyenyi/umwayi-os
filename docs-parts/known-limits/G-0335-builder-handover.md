@@ -1,6 +1,6 @@
 section: Helpers
 title: The builder hand over is tested with fixture files only; it has never run on Modal and a fresh worktree carries no earlier diff (G-0335)
-number: 539
+number: 542
 
 These are facts of the code of this change. No slice ran with it on Modal.
 

@@ -2289,7 +2289,7 @@ class _Run:
         if not self.__dict__.get("_seat_changed") or not came_from or came_from == agent:
             return prompt
         try:
-            text = handover.compose(self.root, self.task, came_from, agent, str(getattr(self.packet, "goal", "") or ""),
+            text = handover.compose(self.root, scribe.handover_id(self.goal, self.task), came_from, agent, str(getattr(self.packet, "goal", "") or ""),
                                     self._handover_diff())
             if not text:
                 return prompt

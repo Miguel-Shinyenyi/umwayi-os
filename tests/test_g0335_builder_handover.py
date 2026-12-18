@@ -222,7 +222,7 @@ class HookTests(unittest.TestCase):
         args = comp.call_args
         self.assertEqual(args.args[:4] if args.args else (args.kwargs["root"], args.kwargs["task_id"],
                                                           args.kwargs["from_agent"], args.kwargs["to_agent"]),
-                         ("/nowhere", "T-1", "u-muse-build", "u-opencode-build"))
+                         ("/nowhere", "g-1-T-1", "u-muse-build", "u-opencode-build"))
 
     def test_a_fault_gives_the_prompt_unchanged_and_one_fixed_line_once(self):
         run = stand_in()
