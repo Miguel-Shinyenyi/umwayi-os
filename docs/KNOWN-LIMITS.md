@@ -4604,6 +4604,15 @@ agent some approved goal of the root already names as a builder); without both t
 free route and a free credits provider from every swap, so on routes like the owner's own few swaps are made. No hand over of notes
 is made for a builder. Nothing here has run on Modal.
 
+### 539. The scribe is tested against fakes only and has not run beside a real builder (G-0334)
+
+The scribe writes `.umwayi/handover/<goal>-<task>/notes.md` and `slice.json` every 15 seconds while a task builder runs, and once more
+when it stops. It records names only: files, statuses, function and class names, the tests the code map names, the commit and the
+last filtered lines the builder printed. A change to a file that is not under git status is not seen, and the symbol names are read
+with simple patterns, so a language other than Python, JavaScript and TypeScript gets file names only. The code map is rebuilt at most
+once a minute. A fault in the scribe is counted and one line is printed; the build goes on. Nothing here has run on Modal or beside a
+real builder, and nothing reads the files yet until the hand over (G-0335) is built.
+
 ## Deploy
 
 ### 537. The seed step has never run on Modal, and the two way sync is a design only (G-0326)

@@ -63,7 +63,7 @@ from umwayi import agents, anyproject, budget, fsutil, goalbudget, goaldocs, goa
 from umwayi import goalci
 from umwayi import goalpacket as gp
 from umwayi import goalstate as gs, goalwatch as gw, goalwhy, goalworktree
-from umwayi import enforce, kill, logbook, panel, rules, runlock, seats, taskqueue, units, usagepause, watched
+from umwayi import enforce, kill, logbook, panel, rules, runlock, scribe, seats, taskqueue, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 try:
@@ -114,6 +114,7 @@ _CAP_REFUSAL_TEXT = re.compile(r"the cap of \d+ UU is below the \d+ UU that umwa
 # characters. Only `after_exit` reads them, and only for a non zero exit, through `keep_why` (owner only, redacted).
 TAIL_KEPT = 8
 TAIL_LINE_CHARS = 200
+RECENT_KEPT = 20  # G-0334
 # Scan 15 (Q-0381): the supervisor probes the run lock and lets it go, and the child takes it a moment later. A job or
 # a chat that took the lock in between made the child end with exit 3, and the task needed the owner. That is a race
 # like the budget one, so the child is started again after a short wait, at most LOCK_RACE_TRIES times.
@@ -1735,6 +1736,7 @@ class OutputReader(threading.Thread):
         self.saw_timeout = self.saw_budget = self.saw_race = self.saw_lock = False
         self.saw_cap_refusal = False  # step 12: the child's own cap refusal, which is not a budget race
         self.tail = []  # step 12: the last printable stdout lines, at most TAIL_KEPT, each cut to TAIL_LINE_CHARS
+        self.recent = []  # G-0334: the last RECENT_KEPT printable lines, for the scribe's notes only
         self.usage = None  # G-0256: a usage limit line was printed: its reset time, or 0 when it named none
         self.done = threading.Event()
 
@@ -1756,6 +1758,8 @@ class OutputReader(threading.Thread):
         if text.isprintable():  # step 12: the last lines of a helper that dies, read as data by after_exit
             self.tail.append(text[:TAIL_LINE_CHARS])
             del self.tail[:-TAIL_KEPT]
+            self.recent.append(text[:TAIL_LINE_CHARS])  # G-0334: the scribe reads these, filtered, for its notes
+            del self.recent[:-RECENT_KEPT]
         limit = usagepause.seen(text)
         if limit is not None:
             self.usage = max(self.usage or 0, limit)
@@ -2170,6 +2174,39 @@ def answered_orphan_point(root, goal, task):
         return ("work", base, tip)
     except (UmwayiError, ValueError, OSError):
         return None
+
+
+SCRIBE_ENV = "UMWAYI_SCRIBE"
+_SCRIBE_STATUS = (("??", "added"), ("A", "added"), ("D", "deleted"))
+
+
+def scribe_diff(root, worktree):
+    """G-0334: what the builder changed in its worktree, as the scribe reads it: `[(status, path, text)]`. The status comes
+    from `git status` through `GIT` (`umwayi/goalgit.py`, the only place git is started); the text is the file as it is
+    now, cut to the scribe's bound, and is read for names only. A deleted file has no text."""
+    out = []
+    base = Path(worktree)
+    for code, rel in GIT.status(root, worktree):
+        kind = "modified"
+        for mark, word in _SCRIBE_STATUS:
+            if mark in code:
+                kind = word
+                break
+        text = ""
+        if kind != "deleted":
+            try:
+                with open(base / rel, "rb") as f:
+                    text = f.read(scribe.MAX_TEXT).decode("utf-8", "replace")
+            except OSError:
+                text = ""
+        out.append((kind, rel, text))
+    return out
+
+
+def scribe_map(worktree):
+    """G-0334: the code map of the worktree (`umwayi/codemap.py`), built with fixed code."""
+    from umwayi import codemap
+    return codemap.build(worktree)
 
 
 class _Run:
@@ -2911,12 +2948,51 @@ class _Run:
     def run_child_once(self, role, argv, prompt, fp_fn, cap, before, agent, nonce_tag):
         started = self.spawn_child(role, argv, prompt, cap, agent)
         proc, reader = started[0], started[1]
+        writer = self.start_scribe(role, reader, agent)
         try:
             why = self.watch(role, proc, reader, fp_fn)
         finally:
             if proc.poll() is None:
                 self.stop_child(proc)
+            self.stop_scribe(writer)
         return self.collect_child(role, started, why, cap, before, agent)
+
+    def start_scribe(self, role, reader, agent):
+        """G-0334: the scribe beside a builder run (`umwayi/scribe.py`): it maps the build as it is built and writes the notes,
+        with no model call. Only for a builder with a task and a worktree; `UMWAYI_SCRIBE=0` turns it off. A fault in it is
+        swallowed (one fixed line, once) and the run goes on exactly as it would without it."""
+        if role != "builder" or os.environ.get(SCRIBE_ENV) == "0" or not self.task or self.worktree is None:
+            return None
+        try:
+            tree, root = str(self.worktree), self.root
+            writer = scribe.Scribe(
+                root, scribe.handover_id(self.goal, self.task), agent, tree,
+                read_diff=lambda wt: scribe_diff(root, wt), build_map=scribe_map,
+                tail=lambda: list(getattr(reader, "recent", ())), commit=lambda: GIT.head(root, tree),
+                title=str((self.t.get("title") if isinstance(self.t, dict) else "") or ""))
+            writer.start()
+            return writer
+        except Exception:  # noqa: BLE001
+            self.scribe_fault()
+            return None
+
+    def stop_scribe(self, writer):
+        if writer is None:
+            return
+        try:
+            writer.stop()
+            if writer.errors:
+                self.scribe_fault()
+        except Exception:  # noqa: BLE001
+            self.scribe_fault()
+
+    def scribe_fault(self):
+        if not getattr(self, "_scribe_said", False):
+            self._scribe_said = True
+            try:
+                self.say(scribe.FAULT_LINE)
+            except Exception:  # noqa: BLE001
+                pass
 
     def spawn_child(self, role, argv, prompt, cap, agent):
         """Start one child and give it its prompt. Returns what `collect_child` reads after its watch."""
