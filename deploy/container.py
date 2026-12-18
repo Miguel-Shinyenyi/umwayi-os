@@ -112,31 +112,36 @@ _EMAIL = re.compile(r"[^\s@:;,<>()\"']+@[^\s@:;,<>()\"']+")
 _BEARER = re.compile(r"(?i)\bbearer\s+\S+")
 _AFTER_WORD = re.compile(r"(?i)(\b(?:token|key|secret)\b[^:=\n]*)[:=].*$")
 _RUN = re.compile(r"[A-Za-z0-9_\-]{20,}")
-
-
-def _key_shaped(run: str) -> bool:
-    """A long run that has a digit, or both cases: the shape of a key or a token, not of a word like `installed_binary`."""
-    return any(c.isdigit() for c in run) or (run != run.lower() and run != run.upper())
+# G-0321: the head is built from an ALLOWLIST. Only these characters survive, so a secret in a shape that no pattern knew
+# cannot pass: any other character is dropped, and any run of 20 or more token characters becomes `<redacted>` whatever
+# it looks like (a key, a JWT part, a long word). Three runs joined by dots (a JWT) become one placeholder.
+_KEEP = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;-_/()'\"!?=+")
+_MARK = "\x00"
+PLACEHOLDER = "<redacted>"
 
 
 def scrub_head(text) -> str | None:
-    """The first non empty line of a status command's output with secrets removed, at most STATUS_HEAD_MAX characters, or
-    None when nothing is left to show. Removed: email addresses, `Bearer ...`, key shaped runs of 20 or more characters,
-    and anything after a colon or equals sign that follows the word token, key or secret. When the scrub removed more than
-    half of the line, nothing is shown (the line was mostly a secret)."""
+    """The first non empty line of a status command's output, cut down to the allowlist, at most STATUS_HEAD_MAX
+    characters, or None when nothing is left to show. Kept: ASCII letters, digits, spaces and the punctuation of `_KEEP`.
+    Removed: every other character, email addresses, `Bearer ...`, anything after a colon or equals sign that follows the
+    word token, key or secret, and every run of 20 or more token characters (replaced by `<redacted>`). When the scrub
+    removed more than half of the line, nothing is shown (the line was mostly a secret)."""
     if not isinstance(text, str):
         return None
     first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
     first = "".join(c for c in first if c.isprintable())
     if not first:
         return None
-    cleaned = _AFTER_WORD.sub(r"\1", first)
+    cleaned = _AFTER_WORD.sub(r"\1", first)  # the patterns see the line whole, before any character is dropped
     cleaned = _BEARER.sub("", _EMAIL.sub("", cleaned))
-    cleaned = _RUN.sub(lambda m: "" if _key_shaped(m.group(0)) else m.group(0), cleaned)
+    cleaned = "".join(c for c in cleaned if c in _KEEP)
+    cleaned = _RUN.sub(_MARK, cleaned)
+    cleaned = re.sub(_MARK + r"(?:\." + _MARK + r")+", _MARK, cleaned)
     cleaned = " ".join(cleaned.split())
-    if not cleaned or (len(first) - len(cleaned)) * 2 > len(first):
+    kept = len(cleaned.replace(_MARK, ""))
+    if not kept or (len(first) - kept) * 2 > len(first):
         return None
-    return cleaned[:STATUS_HEAD_MAX]
+    return cleaned.replace(_MARK, PLACEHOLDER)[:STATUS_HEAD_MAX]
 
 
 def _capture(argv, **kw):
@@ -206,14 +211,17 @@ def import_opencode(project, run, capture, out, which=None):
     return code
 
 
-def _signed_in(name, environ, project=None, which=None, run=_run, notes=None) -> bool | None:
+def _signed_in(name, environ, project=None, which=None, run=_run, notes=None, fallback=None) -> bool | None:
     """Whether helper `name` is signed in, by its own status command. None for a helper with no status command
     (`sign_in_unchecked`). True or False otherwise; only the exit code is read, never any output or value.
 
     The command runs as the project's user with an environment built from nothing: a path, the home and, for Claude,
     the subscription token variable if it is set. It never gets a key variable. Without a project and a runner (older
     callers, tests) the check runs nothing and the helper counts as not signed in. A missing command, a missing home,
-    a refused run and a late answer all read as not signed in, never as an error."""
+    a refused run and a late answer all read as not signed in, never as an error.
+
+    `fallback` is a dict held by one slice: the Claude fallback call (a real model call) runs at most once there, and a
+    later check in the same slice gets the answer of the first (G-0321). With None there is no cap."""
     tail = STATUS_COMMANDS.get(name)
     if tail is None:
         return None
@@ -230,16 +238,22 @@ def _signed_in(name, environ, project=None, which=None, run=_run, notes=None) ->
                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0:
             return True
         if name == "claude" and HELPER_VARS[0] in env:  # the token is there but `auth status` failed: one bounded call
+            if fallback is not None and "ok" in fallback:  # already asked in this slice: the same answer, no second call
+                return fallback["ok"]
+            code = run(as_user(project, [found, *CLAUDE_FALLBACK]), env=env, cwd=cwd, timeout=FALLBACK_S,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if notes is not None:
                 notes[name] = "auth status failed with the token variable set; one fallback call was tried"
-            return run(as_user(project, [found, *CLAUDE_FALLBACK]), env=env, cwd=cwd, timeout=FALLBACK_S,
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
+                notes["claude_exit"] = code
+            if fallback is not None:
+                fallback["ok"] = code == 0
+            return code == 0
         return False
     except (OSError, subprocess.SubprocessError):
         return False
 
 
-def signin_report(project, environ, which=None, run=_run, capture=None) -> dict:
+def signin_report(project, environ, which=None, run=_run, capture=None, fallback=None) -> dict:
     """One line per installed helper command, and how many of the three panel platforms are signed in.
 
     `{"lines", "signed", "installed"}`: `installed` is whether any helper command is on the path; `signed`
@@ -252,13 +266,14 @@ def signin_report(project, environ, which=None, run=_run, capture=None) -> dict:
             continue
         installed = True
         notes = {}
-        state = _signed_in(name, environ, project, which, run, notes)
+        state = _signed_in(name, environ, project, which, run, notes, fallback)
         if name in STATUS_COMMANDS and project is not None and run is not None:  # names only, never a value
             lines.append(f"project {project.id}: helper {name}: status command was given the variables: "
                          + ", ".join(sorted(status_env(name, environ, project))) + ".")
         if name in notes:
             lines.append(f"project {project.id}: helper {name}: {notes[name]}"
                          + (" and it worked." if state else " and it failed too."))
+            lines.append(f"project {project.id}: claude fallback call ran (exit {notes.get('claude_exit')})")
         if state is None:
             lines.append(f"project {project.id}: helper {name}: installed, {UNCHECKED} (it has no status command).")
         elif state:
@@ -379,7 +394,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     result = {"project": project.id, "label": LABEL, "exit": None, "restored": None, "saved": None, "why": None}
     if not project.enabled:
         return dict(result, exit=3, why="not_enabled")
-    report = signin_report(project, environ, which, run, capture)
+    fallback = {}  # the Claude fallback call is a real model call: at most one per slice, both reports share this
+    report = signin_report(project, environ, which, run, capture, fallback=fallback)
     for line in report["lines"]:  # one line per helper, names only, before anything is restored or started
         out(line)
     if report["installed"] and report["signed"] < 3:
@@ -422,7 +438,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             imported = import_opencode(project, run, capture, out, which)
             if imported is not None:
                 result["opencode_import"] = imported
-            again = signin_report(project, environ, which, run, capture)
+            again = signin_report(project, environ, which, run, capture, fallback=fallback)
             for text in again["lines"]:
                 out(text)
             if again["signed"] < 1:

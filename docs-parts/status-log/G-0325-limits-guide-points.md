@@ -1,0 +1,14 @@
+date: 2026-12-18
+pr: 504
+what: the login folder limits are raised to the owner's numbers, the merge step runs its helper as code, the sign in head is cut by an allowlist, the Claude fallback call runs once per slice, and the guide's points on PRs 500, 501 and 502 are answered
+tests: python3 -m unittest tests.test_g0325_followups tests.test_g0323_login_copy tests.test_g0324_probe_setup tests.test_g0304_logins tests.test_panelstep
+
+The owner said yes to four things on 2026-12-18. The first is the login folder rule: a CLI that is not on the credential file list may now bring 8 MiB per file and 256 files, where it was 1 MiB and 64. A symlink and a kind that is not a file are still refused. I added one cap the owner did not name: all the files of one folder together may not pass 64 MiB, so the copy and the call that keeps refreshed files stay bounded. The second is the merge step in `deploy/panelstep.py`: its default runner is now `shadow._code_run`, which marks the run as code, not as a user's chat text. The third is for the next PR, the seam where builders are seated. The fourth is that no variable is set anywhere.
+
+The sign in head that a failed status command prints was a list of patterns that remove secrets. A pattern list misses a secret in a shape nobody listed. It is now an allowlist: only plain letters, digits, spaces and a short list of punctuation survive, and any run of 20 or more token characters becomes `<redacted>`, whatever it looks like. The Claude fallback is a real model call on the owner's subscription. It now runs at most once per project in a slice, the second report reuses the first answer, and one fixed line shows when it ran and its exit code. A CLI whose allowlist names several files and has only some of them is refused with the word `missing_file`, so a half copied login no longer reads as plain not signed in. The inner name `rel` in the plan code no longer shadows the outer one.
+
+The guide's points on PR 501 are tested: every project in `deploy/projects.json` names one valid unique Volume, and a test pickles the project function with Modal's own serializer and loads it in a clean interpreter. The CI tests job does not install modal (only the deploy workflow does), so that one test is skipped in CI and runs wherever modal is installed. In the first real slice the helper checks that failed were the ones for Claude (the token was set and `auth status` still said not signed in), and for amp and opencode, whose version came back unknown. Codex and OpenCode login folders were refused by the old 1 MiB and 64 file rule.
+
+The page `docs/multi-user-linux-model.md` now names the files and lines it describes, says where each owner approval was given, records the token store design as not built (Q-0879) with the one threat it does not cover, lists the quotas as open, and maps each of the 17 rows to its queue task.
+
+Not verified: nothing here ran on Modal. The tests use temporary folders and fake commands.

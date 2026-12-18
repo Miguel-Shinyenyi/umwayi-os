@@ -1089,20 +1089,24 @@
    "shard": 5
   },
   "tests/test_g0319_pythonpath.py": {
-   "seconds": 19.4,
+   "seconds": 0.1,
    "shard": 6
   },
   "tests/test_g0322_pickle.py": {
-   "seconds": 19.4,
+   "seconds": 0.1,
    "shard": 1
   },
   "tests/test_g0323_login_copy.py": {
-   "seconds": 19.4,
+   "seconds": 3.5,
    "shard": 2
   },
   "tests/test_g0324_probe_setup.py": {
-   "seconds": 19.4,
+   "seconds": 0.2,
    "shard": 4
+  },
+  "tests/test_g0325_followups.py": {
+   "seconds": 1.9,
+   "shard": 6
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,

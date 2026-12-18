@@ -241,6 +241,14 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = False) -> s
     return p.stdout if answer is None else answer
 
 
+
+def _code_run(root: str, agent: str, prompt: str) -> str:
+    """A helper run whose prompt is code, a diff or a builder's plan and never a user's chat text: marked as code. The
+    merge step of deploy/panelstep.py takes this one (the owner, 2026-12-18). The G-0320 follow-up defines the same
+    wrapper and also makes `_agent_run` default to a marked user text run; the two definitions are the same."""
+    return _agent_run(root, agent, prompt, user_text=False)
+
+
 def agent_run_code(root: str, agent: str, prompt: str, timeout_s: int = 1800) -> tuple:
     """One helper run for the seats (G-0316): (exit code, text of both streams). Unlike `_agent_run` it keeps the exit
     code and the error stream, because the switch reads both for a limit message. A program that cannot start or runs

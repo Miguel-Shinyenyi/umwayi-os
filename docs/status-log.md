@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-18 | 504 | the login folder limits are raised to the owner's numbers, the merge step runs its helper as code, the sign in head is cut by an allowlist, the Claude fallback call runs once per slice, and the guide's points on PRs 500, 501 and 502 are answered | python3 -m unittest tests.test_g0325_followups tests.test_g0323_login_copy tests.test_g0324_probe_setup tests.test_g0304_logins tests.test_panelstep |
 | 2026-12-18 | 503 | the probe user has a real home and a reachable scratch folder, the image has libsecret, kimi and amp get the flags their CLIs have, and a failed route prints why | python3 -m unittest tests.test_g0324_probe_setup tests.test_g0315_probe_routes tests.test_g0304_routes tests.test_g0304_switch |
 | 2026-12-18 | 502 | a slice copies only the known credential file of Codex, Muse and OpenCode (an export, loaded with auth import), says why a CLI folder was refused, and shows a redacted status head | python3 -m unittest tests.test_g0323_login_copy tests.test_g0304_logins tests.test_deploy_snapshot tests.test_deploy_container |
 | 2026-12-18 | 501 | the project function no longer names a function of its own module, so the container can load it | python3 -m unittest tests.test_g0322_pickle tests.test_modal_projects tests.test_g0304_deploy |
