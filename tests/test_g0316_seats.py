@@ -291,7 +291,7 @@ class WireTests(unittest.TestCase):
         return subprocess.CompletedProcess([], code, stdout=out, stderr=err)
 
     def test_the_runner_returns_both_streams_and_the_exit_code(self):
-        with mock.patch("deploy.seatwire.subprocess.run", return_value=self.done(1, "a", "429 rate limit")) as run:
+        with mock.patch("deploy.shadow.subprocess.run", return_value=self.done(1, "a", "429 rate limit")) as run:
             code, text = seatwire.runner("/r", "prompt")("opencode")
         self.assertEqual(code, 1)
         self.assertIn("rate limit", text)
@@ -300,14 +300,14 @@ class WireTests(unittest.TestCase):
 
     def test_a_timeout_or_a_missing_program_is_exit_minus_one(self):
         for exc in (subprocess.TimeoutExpired("x", 1), OSError("no")):
-            with self.subTest(exc=exc), mock.patch("deploy.seatwire.subprocess.run", side_effect=exc):
+            with self.subTest(exc=exc), mock.patch("deploy.shadow.subprocess.run", side_effect=exc):
                 self.assertEqual(seatwire.runner("/r", "p")("opencode"), (-1, ""))
 
     def test_run_task_ends_to_end_and_prints_the_fixed_lines(self):
         root = make_root(self)
         accept(root, "amp")
         lines = []
-        with mock.patch("deploy.seatwire.subprocess.run", return_value=self.done(1, "", "HTTP 429")):
+        with mock.patch("deploy.shadow.subprocess.run", return_value=self.done(1, "", "HTTP 429")):
             got = seatwire.run_task(root, 1, "do it", task="G-0001-T-01", now=NOW, out=lines.append)
         self.assertEqual(got["switch"]["to"], "amp")
         self.assertEqual(lines, ["Switch: seat 1, helper opencode reached its limit, helper amp takes over"])

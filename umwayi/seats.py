@@ -64,7 +64,7 @@ def after_run(root, seat: int, code, text, now: int, reset_s: int = rsw.DEFAULT_
 
     `line` is the fixed line to show (a switch, an unknown stop, a busy file), or None. `switch` is the record when a
     helper was swapped. `handover` is the hand over for the incoming helper (or None): its `ok` is False when it could
-    not be built, and then the seat was left empty. The text is read for limit messages only, capped at MAX_TEXT
+    not be built, and then the seat was left vacant. The text is read for limit messages only, capped at MAX_TEXT
     characters and never stored. Seat 0 is never swapped."""
     code = code if isinstance(code, int) and not isinstance(code, bool) else -1
     text = text[:MAX_TEXT] if isinstance(text, str) else ""

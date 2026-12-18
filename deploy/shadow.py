@@ -218,6 +218,18 @@ def _agent_run(root: str, agent: str, prompt: str) -> str:
     return p.stdout if answer is None else answer
 
 
+def agent_run_code(root: str, agent: str, prompt: str, timeout_s: int = 1800) -> tuple:
+    """One helper run for the seats (G-0316): (exit code, text of both streams). Unlike `_agent_run` it keeps the exit
+    code and the error stream, because the switch reads both for a limit message. A program that cannot start or runs
+    past the timeout is (-1, ""). The text is not parsed and not kept here."""
+    try:
+        p = subprocess.run(judge_argv(root, agent), input=prompt, text=True, capture_output=True, cwd=TOOL,
+                           timeout=timeout_s, check=False, errors="replace", env={**os.environ, "PYTHONPATH": TOOL})
+    except (OSError, subprocess.SubprocessError):
+        return -1, ""
+    return p.returncode, (p.stdout or "") + "\n" + (p.stderr or "")
+
+
 def _gh(root: str, number: int) -> dict | None:
     """The pull request's facts, read only: changed files, merged or not, mergeable, checks."""
     p = subprocess.run(["gh", "pr", "view", str(number), "--json", "files,state,mergedAt,mergeable,statusCheckRollup,isDraft,headRefOid"],
