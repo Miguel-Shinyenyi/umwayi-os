@@ -435,13 +435,14 @@ def protected_entry(path):
     return None
 
 
-def files_problem(entry):
-    """None if `entry` may be listed in `files`, else a fixed word: `files` or `protected`."""
+def files_problem(entry, allow=()):
+    """None if `entry` may be listed in `files`, else a fixed word: `files` or `protected`. `allow` (G-0339): exact entries
+    that the panel approved for this task (`umwayi/guardask.py`); empty, as it is by default, changes nothing."""
     parts = _norm_parts(entry)
     if parts is None or any(c in entry for c in "*?[]"):
         return "files"
     if is_protected(entry):
-        return "protected"
+        return None if entry in allow else "protected"
     return None
 
 
@@ -474,7 +475,7 @@ def _depth(v, d=0):
     return d
 
 
-def parse_plan(data, file_size=None, is_private=None, kind=None):
+def parse_plan(data, file_size=None, is_private=None, kind=None, allow=()):
     """The guide's plan object as bytes -> a tuple of Packets (T-01 ...), or a PlanError (W9.R4.2, W9.R5.3).
 
     `file_size(path)` gives the size of a regular, non-link file or None; `is_private(path)` is True for a private
@@ -517,7 +518,7 @@ def parse_plan(data, file_size=None, is_private=None, kind=None):
         raise PlanError("count")
     packets, total = [], 0
     for i, t in enumerate(tasks, 1):
-        packets.append(_guide_task(t, i, file_size, is_private))
+        packets.append(_guide_task(t, i, file_size, is_private, allow))
         total += packets[-1].size
         word = layout_problem(packets[-1].files, packets[-1].context, kind, packets[-1].goal) if kind is not None else None
         if word:
@@ -527,7 +528,7 @@ def parse_plan(data, file_size=None, is_private=None, kind=None):
     return tuple(packets)
 
 
-def _guide_task(t, i, file_size, is_private):
+def _guide_task(t, i, file_size, is_private, allow=()):
     if not isinstance(t, dict):
         raise PlanError("type", i)
     if set(t) - set(GUIDE_KEYS):
@@ -566,7 +567,7 @@ def _guide_task(t, i, file_size, is_private):
     if not isinstance(files, list) or not 1 <= len(files) <= MAX_FILES:
         raise PlanError("files", i)
     for f in files:
-        word = files_problem(f)
+        word = files_problem(f, allow)
         if word:
             raise PlanError(word, i, protected=protected_entry(f) if word == "protected" else None)
     return Packet(f"T-{i:02d}", goal, tuple(context), tuple(checks), {}, size, "", "", tuple(files), None)

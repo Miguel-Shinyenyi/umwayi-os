@@ -63,7 +63,7 @@ from umwayi import agents, anyproject, budget, fsutil, goalbudget, goaldocs, goa
 from umwayi import goalci
 from umwayi import goalpacket as gp
 from umwayi import goalstate as gs, goalwatch as gw, goalwhy, goalworktree
-from umwayi import enforce, handover, kill, logbook, panel, rules, runlock, scribe, seats, taskqueue, units, usagepause, watched
+from umwayi import enforce, guardask, handover, kill, logbook, panel, rules, runlock, scribe, seats, taskqueue, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 try:
@@ -2441,6 +2441,8 @@ class _Run:
                 raise _Done(Outcome(2, "", "", "record")) from None
             except gs.GoalError:
                 raise _Done(Outcome(2, "", "", "state")) from None
+            if new in ("merged", "stopped"):  # G-0339: a panel approval to change a guarded file ends with its task
+                guardask.close(self.root, f"{self.goal}-{self.task}")
             if new in COUNT_STATES and getattr(self, "limits_found", False):
                 self.queue_gap("known_limit")
             if new == "failed":  # no failed task without a row that says why
@@ -3526,7 +3528,9 @@ class _Run:
         diff = git.changed(root, path, self.base) if self.resume_tip is None \
             else git.changed_between(root, self.base, self.resume_tip)
         changed = [p for _code, p in diff]
-        bad = gp.scope_violations(changed, self.packet.files, own=self.own)
+        # G-0339: a guarded file that the panel approved for this task and this exact path is as good as the task's own
+        extra = guardask.approved_paths(self.root, f"{self.goal}-{self.task}", self.env.when()) if guardask.enabled() else ()
+        bad = gp.scope_violations(changed, self.packet.files, own=tuple(self.own or ()) + extra if extra else self.own)
         if bad:
             # Q-0189: which files, for the owner only (the why file is 0600, redacted and capped; no entry or row names them)
             self.keep_why([f"scope: a changed file is outside the packet or protected: {b}" for b in bad[:20] if isinstance(b, str)])
@@ -5573,18 +5577,25 @@ class _PlanRun(_Run):
         parsed = gp.parse_result_line(res.reader.tagged_text(), "UMWAYI-PLAN", nonce, gp.MAX_PLAN_BYTES)
         if not parsed.ok:
             return "unclear"
-        try:
-            self.packets = gp.parse_plan(parsed.raw, file_size=self.file_size, is_private=self.is_private,
-                                         kind=self.path_kind if repo_map(str(self.worktree)) else None)
-        except gp.PlanError as err:
-            if err.word == "context" and err.entry and err.why in gp.CONTEXT_WHYS:  # W55b: where and why, not the path
-                self.refused_context = {"task": err.index, "entry": err.entry, "why": err.why}
-            if err.word == "context" and err.total:  # over the size limit: the task and both sizes in KB, rounded up
-                self.refused_size = {"task": err.index, "total_kb": (err.total + 1023) // 1024,
-                                     "limit_kb": gp.MAX_CONTEXT_BYTES // 1024}
-            if err.word == "protected" and err.protected:  # the protected list's own entry that matched, not the path
-                self.refused_protected = {"task": err.index, "entry": err.protected}
-            return err.word
+        allow = ()
+        while True:
+            try:
+                self.packets = gp.parse_plan(parsed.raw, file_size=self.file_size, is_private=self.is_private,
+                                             kind=self.path_kind if repo_map(str(self.worktree)) else None, allow=allow)
+                break
+            except gp.PlanError as err:
+                if err.word == "protected" and not allow:  # G-0339: ask the panel before the owner (UMWAYI_GUARD_ASK=0: no)
+                    allow = self.guard_allow(parsed.raw)
+                    if allow:
+                        continue
+                if err.word == "context" and err.entry and err.why in gp.CONTEXT_WHYS:  # W55b: where and why, not the path
+                    self.refused_context = {"task": err.index, "entry": err.entry, "why": err.why}
+                if err.word == "context" and err.total:  # over the size limit: the task and both sizes in KB, rounded up
+                    self.refused_size = {"task": err.index, "total_kb": (err.total + 1023) // 1024,
+                                         "limit_kb": gp.MAX_CONTEXT_BYTES // 1024}
+                if err.word == "protected" and err.protected:  # the protected list's own entry that matched, not the path
+                    self.refused_protected = {"task": err.index, "entry": err.protected}
+                return err.word
         # Q-0399: a task with a file that the rules refuse every builder to write is turned away here, before any
         # build spend. The guide is told why at its next plan for the same text (REFUSAL_HINTS).
         from umwayi import goalrefuse
@@ -5593,6 +5604,34 @@ class _PlanRun(_Run):
                 self.packets = None
                 return RULED
         return None
+
+    guard_judge = None  # G-0339: the panel's two judges as `judge(name, prompt) -> text`; None until a caller supplies them
+
+    def guard_allow(self, raw):
+        """The protected files of the plan that the panel approved, as a tuple, or () when the plan lists any file that the
+        panel did not approve or may not be asked about: the plan is then refused as before and the owner told once
+        (`umwayi/guardask.py`). Never raises."""
+        try:
+            if not guardask.enabled():
+                return ()
+            found = []
+            for i, t in enumerate(json.loads(raw)["tasks"], 1):
+                found += [(f"T-{i:02d}", f) for f in t["files"] if isinstance(f, str) and gp.is_protected(f)]
+            if not found or len(found) > 5:
+                return ()
+            names = tuple(sorted(_goal_judge_names(self.root, self.goal)))[:2]
+
+            def notify(title, text):
+                taskqueue.add_once(self.root, "decision", title[:120], text[:300], self.env.when())
+            out = []
+            for tid, f in found:
+                if not guardask.gate(self.root, f"{self.goal}-{tid}", f, "a plan task lists this file", None,
+                                     self.guard_judge, names, notify, self.say, self.env.when()):
+                    return ()
+                out.append(f)
+            return tuple(out)
+        except Exception:  # noqa: BLE001 a fault never allows a guarded file
+            return ()
 
     def path_kind(self, rel):
         """`file`, `dir` or None for a path of the plan's worktree; a link is nothing."""

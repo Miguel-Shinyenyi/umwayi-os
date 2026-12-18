@@ -319,6 +319,7 @@
   "tests/test_g0334_scribe.py": [],
   "tests/test_g0335_builder_handover.py": [],
   "tests/test_g0336_guide_points_508.py": ["docs", "docs-parts"],
+  "tests/test_g0339_guard_ask.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
