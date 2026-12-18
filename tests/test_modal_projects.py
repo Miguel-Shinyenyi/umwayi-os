@@ -44,9 +44,9 @@ class ModalProjectsTests(unittest.TestCase):
         self.assertIn("TIMEOUT_S = SLICE_S + 1800", TEXT)
         self.assertLessEqual(constant("SLICE_S") + 2 * container.MARGIN_S, constant("SLICE_S") + 1800)
 
-    def test_only_an_enabled_project_gets_a_schedule_and_none_is_enabled_today(self):
+    def test_only_an_enabled_project_gets_a_schedule_and_only_self_is_enabled(self):
         self.assertIn("modal.Cron(project.schedule) if project.enabled else None", TEXT)
-        self.assertFalse(any(p.enabled for p in pj.load()))
+        self.assertEqual([p.id for p in pj.load() if p.enabled], ["self"])  # the owner enabled the self project on 2026-12-18
 
     def test_the_helper_is_pinned_to_one_exact_version_or_not_installed(self):
         version = constant("HELPER_VERSION")

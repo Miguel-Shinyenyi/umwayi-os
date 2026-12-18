@@ -10,7 +10,7 @@
       "queue_file": "queue.md",
       "daily_cap_uu": 300,
       "schedule": "0 */6 * * *",
-      "enabled": false
+      "enabled": true
     }
   ]
 }

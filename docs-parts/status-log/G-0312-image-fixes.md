@@ -10,3 +10,5 @@ Picture a delivery driver told to collect a parcel labelled with one name, when 
 Nothing here changes what runs after the image is built. Each further failure of the first deploy is added to this change.
 
 The same change adds the clean setup steps for the Modal client to `docs/modal-deploy.md` and a script, `docs/umwayi-modal-setup.sh`, that makes the Python 3.12 environment, installs exactly `modal==1.7.1` and refuses any other word on its command line. On 2026-12-18 a stray `cd` pasted onto the `pip install` line made pip install an unrelated package of that name and run its build code, so the script closes that door.
+
+The owner also enabled the `self` project in `deploy/projects.json` on 2026-12-18, so a deploy now schedules a slice of it every six hours. A slice that finds no signed in helper starts nothing and says so. The two tests that said no project is enabled now expect exactly the `self` project.
