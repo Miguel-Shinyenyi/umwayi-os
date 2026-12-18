@@ -16,11 +16,25 @@ The session id is a UUID from a SHA-256 of the project key, the agent name and a
 
 ### What resumes, per platform
 
-The flags come from each CLI's own `--help`, read on 2026-12-18.
+Every helper is ASSUMED to resume until a real run shows it cannot (owner, 2026-12-18). The flags come from each CLI's own local `--help`, read on 2026-12-18 (help text only). `helpersession.NO_RESUME` lists a platform only after a recorded fact shows it cannot resume. It is empty.
 
-- Claude Code: the first start passes `--session-id UUID`. Later starts pass `--resume UUID`. Before a resume, umwayi looks for the file `UUID.jsonl` under `~/.claude/projects/*/`. It reads the name only.
-- Muse: `muse exec` has `--session-id UUID`. Its help does not say that an existing id resumes. Muse takes part only when the agent says `session: true`, and then carries the same id each time.
-- OpenCode, Kiro and the rest: no flag is used. They start as today.
+| CLI | Run path here | Flag in its help | What umwayi does |
+| --- | --- | --- | --- |
+| Claude Code | yes (`claude -p`) | `--session-id`, `--resume` | the first start passes `--session-id UUID`; later starts pass `--resume UUID`. Before a resume umwayi looks for `UUID.jsonl` under `~/.claude/projects/*/` (the name only) |
+| Muse | yes (`muse exec`) | `exec --session-id <UUID>` "Use a specific session id"; `muse resume --last` and `muse resume <session-ref>` (interactive) | `exec` carries the same `--session-id UUID` at every start. It takes part unless the agent says `session: false`. Whether `exec` resumes an existing id is checked by the first real run |
+| Kiro | yes (`kiro-cli chat --no-interactive`) | `--resume`, `--resume-id <SESSION_ID>`, `--list-sessions` | Kiro makes its own id, so the first start has no flag and later starts pass `--resume` (the most recent conversation of the directory). A task worktree is another directory: open question below |
+| OpenCode | yes, as `opencode acp` | `opencode run`: `--continue`, `--session ID` (not used here); `opencode acp --help` shows none | unchanged: no flag. A resume over ACP (`session/load`) is not built |
+| Codex | no run path | `codex resume [SESSION_ID]`, `codex exec resume`, `--last` | listed for when it gets a run path |
+| Copilot | no run path | `--resume`, `--continue` | same |
+| Kimi | no run path | `-S, --session [id]`, `-c, --continue` | same |
+| Amp | no run path | `amp threads continue`, `amp last` | same |
+| Droid | no run path | `exec -s, --session-id <id>`, `-r, --resume [sessionId]`, `--last` | same |
+| Vibe | no run path | `--session-id <UUID>`, `--resume [<RESUME>]`, `-c` | same |
+| Agy | no run path | `--conversation`, `--resume`, `-c, --continue` | same |
+
+### The orientation
+
+A new session also gets the overall context and the code map once, ahead of its first prompt. See `docs/helper-orientation.md`.
 
 ### The record
 
@@ -60,5 +74,6 @@ The CLIs compact their own context. umwayi does not compact. No help text read h
 ## Open questions
 
 - Does the caller of a skipped run (a tester or a judge) retry later? It sees an exit 2 as for any helper that could not start. A real slice will show how often it happens.
-- Does Muse resume an existing `--session-id`? Only a real run can say.
+- Does Muse `exec` resume an existing `--session-id`? Only a real run can say. If it cannot, name `muse` in `helpersession.NO_RESUME`.
+- Kiro `--resume` resumes the most recent conversation of the directory. A task worktree is a new directory, so a later task there finds none. A real run shows what Kiro does then.
 - Which roles should opt out for independence? The owner chooses per agent.

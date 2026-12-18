@@ -42,6 +42,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-18 | 495 | G-0312 image fixes found by the first Modal image build | python3 -m unittest tests.test_g0304_deploy tests.test_g0304_logins tests.test_modal_projects |
 | 2026-12-18 | 494 | G-0311 the node job hang of run a36c5da: a browser that is slow to start is killed, a cancelled job is named in one line, a skipped deploy says so | python3 -m unittest tests.test_g0311_node_hang tests.test_ci_shards tests.test_ci_workflow tests.test_g0304_deploy; node --test ui/test/browserstart.test.mjs |
 | 2026-12-18 | see the pull request | a helper keeps one session per helper and per project, for every role, and resumes it | tests/test_g0333_helper_sessions.py |
+| 2026-12-18 | see the pull request | each helper in use gets the overall context and the code map once, in its one session, with no extra model call | tests/test_g0338_orient.py |
 | 2026-12-18 | see the pull request | the guide's eight points on the seed and the builder seats, built after PR 508 merged | tests/test_g0336_guide_points_508.py |
 | 2026-12-18 | see the pull request | a builder that takes a task over after a usage limit gets the notes, the code map slice, the diff so far and the task | tests/test_g0335_builder_handover.py |
 | 2026-12-18 | see the pull request | a background scribe beside each task builder maps the build and writes handover notes with no model call | tests/test_g0334_scribe.py |

@@ -92,20 +92,26 @@ class RuleTests(unittest.TestCase):
         self.assertTrue(hs.applies("claude-code", True))
         self.assertFalse(hs.applies("claude-code", False))
 
-    def test_muse_takes_part_only_when_it_says_true(self):
-        self.assertFalse(hs.applies("muse", None))
-        self.assertTrue(hs.applies("muse", True))
-        self.assertFalse(hs.applies("muse", False))
+    def test_muse_and_kiro_take_part_unless_they_say_false(self):
+        for platform in ("muse", "kiro"):  # every helper is assumed to resume (the owner, 2026-12-18)
+            self.assertTrue(hs.applies(platform, None))
+            self.assertTrue(hs.applies(platform, True))
+            self.assertFalse(hs.applies(platform, False))
 
-    def test_other_platforms_do_not(self):
-        for platform in ("opencode", "kiro", "codex"):
+    def test_platforms_with_no_session_flag_do_not(self):
+        for platform in ("opencode", "codex"):
             self.assertFalse(hs.applies(platform, True))
+
+    def test_no_platform_is_listed_as_unable_to_resume_without_a_recorded_fact(self):
+        self.assertEqual(hs.NO_RESUME, ())
 
     def test_the_flags_are_the_platforms_own(self):
         self.assertEqual(hs.flags("claude-code", "ID", False), ["--session-id", "ID"])
         self.assertEqual(hs.flags("claude-code", "ID", True), ["--resume", "ID"])
         self.assertEqual(hs.flags("muse", "ID", False), ["--session-id", "ID"])
         self.assertEqual(hs.flags("muse", "ID", True), ["--session-id", "ID"])
+        self.assertEqual(hs.flags("kiro", "ID", False), [])  # Kiro makes its own id: the first start has no flag
+        self.assertEqual(hs.flags("kiro", "ID", True), ["--resume"])  # `kiro-cli chat --resume`
         self.assertEqual(hs.flags("opencode", "ID", True), [])
 
 
@@ -190,8 +196,26 @@ class StartAndResumeTests(Base):
             self.assertIsNone(s)
         with self.use("c", "claude-code", False) as s:
             self.assertIsNone(s)
-        with self.use("m", "muse", None) as s:
+        with self.use("m", "muse", False) as s:
             self.assertIsNone(s)
+
+    def test_kiro_first_start_creates_and_a_later_start_resumes(self):
+        with self.use("k", "kiro") as a:
+            self.assertEqual(a.flags, [])
+            self.assertFalse(a.resume)
+            a.note_start()
+        with self.use("k", "kiro") as b:
+            self.assertTrue(b.resume)
+            self.assertEqual(b.flags, ["--resume"])
+
+    def test_muse_without_a_session_word_takes_part_and_resumes_the_same_id(self):
+        with self.use("m", "muse", None) as a:
+            sid = a.id
+            self.assertEqual(a.flags, ["--session-id", sid])
+            a.note_start()
+        with self.use("m", "muse", None) as b:
+            self.assertTrue(b.resume)
+            self.assertEqual(b.flags, ["--session-id", sid])
 
 
 class LockTests(Base):
@@ -411,6 +435,16 @@ class ArgvTests(unittest.TestCase):
         argv = self.build(claude_agent(session=False), self.session(True))
         self.assertIn("--no-session-persistence", argv)
         self.assertNotIn("--resume", argv)
+
+    def test_kiro_gets_resume_only_after_the_first_start(self):
+        kiro = Agent(name="k", platform="kiro", command="kiro-cli", transport="cli", workdir="/w", max_turns=20)
+        first = self.build(kiro, self.session(False, "kiro"))
+        self.assertNotIn("--resume", first)
+        again = self.build(kiro, self.session(True, "kiro"))
+        self.assertIn("--resume", again)
+        self.assertEqual(again[:3], ["/bin/kiro-cli", "chat", "--v3"])
+        off = Agent(name="k", platform="kiro", command="kiro-cli", transport="cli", workdir="/w", max_turns=20, session=False)
+        self.assertNotIn("--resume", self.build(off, self.session(True, "kiro")))
 
     def test_muse_gets_the_helper_id_with_its_own_flag(self):
         argv = self.build(muse_agent(session=True), self.session(True, "muse"))

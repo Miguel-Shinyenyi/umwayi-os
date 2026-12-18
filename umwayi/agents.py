@@ -63,7 +63,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from umwayi import __version__, acp, agentflags, budget, confine, credits, helpersession, kill, logbook, miniyaml, modelturn, muse, routetable, rules, runlock, seatbelt, taskqueue, telemetry, toolcheck, trouble, units, watched
+from umwayi import __version__, acp, agentflags, budget, codemap, confine, credits, helpersession, kill, logbook, miniyaml, modelturn, muse, orient, routetable, rules, runlock, seatbelt, taskqueue, telemetry, toolcheck, trouble, units, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 AGENTS_FILE = "agents.yaml"
@@ -748,8 +748,8 @@ def check_text(text: str, root: Path) -> tuple:
                     problem(f"{label}: {muse.TOOL_OUTPUT_MESSAGE}", "agents", i, "max_tool_output_bytes")
         session = item.get("session")
         if "session" in item:
-            if pname not in ("muse", "claude-code"):
-                problem(f"{label}: session is only for platform muse or claude-code", "agents", i, "session")
+            if pname not in ("muse", "claude-code", "kiro"):
+                problem(f"{label}: session is only for platform muse, claude-code or kiro", "agents", i, "session")
             elif session is not True and session is not False:
                 problem(f"{label}: session must be true or false", "agents", i, "session")
         effort = item.get("effort")
@@ -853,7 +853,7 @@ def check_text(text: str, root: Path) -> tuple:
                                 compaction if isinstance(compaction, str) and pname == "muse" else None,
                                 tool_bytes if isinstance(tool_bytes, int) and not isinstance(tool_bytes, bool)
                                 and pname == "muse" else None,
-                                session if pname in ("muse", "claude-code") and session in (True, False) else None,
+                                session if pname in ("muse", "claude-code", "kiro") and session in (True, False) else None,
                                 effort if pname in ("muse", "claude-code") and isinstance(effort, str) else None,
                                 item.get("schema", False) is True,
                                 float(item["max_budget_usd"]) if "max_budget_usd" in item else None,
@@ -1510,6 +1510,8 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
     if agent.platform == "kiro":
         if mode == RUN:
             argv = [command_path, "chat", "--v3", "--no-interactive", *extra]
+            if session is not None and checked_session(agent) is not False:
+                argv += list(session.flags)  # one session per helper: --resume on a later start
             if agent.kiro_agent:
                 argv += ["--agent", agent.kiro_agent]
             if agent.trust_tools:
@@ -3863,15 +3865,23 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
         with helpersession.use(root, a.name, a.platform, session=getattr(a, "session", None), wait_s=wait_s) as sess:
             if sess is not None and sess.busy:
                 return None
-            run = _Run(root, a, prompt if text is None else text, clock, options=opts or options,
+            # The orientation (umwayi/orient.py): the overall context and the code map, ahead of the first prompt of a new session
+            # (a short one at every start where nothing remembers). No extra model call. A fault leaves the prompt as it was.
+            base = prompt if text is None else text
+            given_text, oline, osize, omode = orient.for_start(root, a, sess, base, build_map=codemap.build)
+            run = _Run(root, a, given_text, clock, options=opts or options,
                        worktree=None if workdir is None else os.path.basename(a.workdir), scope_file=scope_file,
                        task_id=task_id, session=sess)
             result = run.go()
             if sess is not None:
                 if result.code not in (2, 64):
                     sess.note_start()
+                    if omode == "full":
+                        sess.note_oriented(osize)
                 if sess.line is not None:
                     result = Result(result.code, [sess.line] + list(result.lines))
+            if oline is not None:
+                result = Result(result.code, [oline] + list(result.lines))
         return run, result
 
     def once(a, text=None):

@@ -4627,6 +4627,10 @@ The hand over text (`umwayi/handover.py`) reads the notes and the code map slice
 
 A fault in the seat code gives the builder as named and a fixed line, never a stop. The slice summary counts seat lines by their text and keeps at most twenty different ones. The seed output names reason words and counts, never a file name. A state folder name that holds token, auth, secret, key, credential or password is left out of a `--with-state` seed by its name alone, so an ordinary file with such a word in its name is also left out and counted. Nothing here has run on Modal. The swap during a usage pause is not decided (Q-0905).
 
+### 544. The helper orientation is tested against fakes only (G-0338)
+
+The overall context and the code map go ahead of the first prompt of a new helper session, once. The text is at most 48 KiB, cut at a line, and a helper the data rule does not allow gets the public parts only. A start where umwayi holds no session (session false, OpenCode over ACP) repeats a short text of 12 KiB that reads the recorded code map and never builds one. Whether a session really remembers the text is shown only by a real run: nothing here has run on Modal or with a real helper. Kiro `--resume` resumes the most recent conversation of its directory, so a task worktree may not find it. The warm up is the owner's command and a dry run unless `--go`.
+
 ## Deploy
 
 ### 537. The seed step has never run on Modal, and the two way sync is a design only (G-0326)
@@ -4646,7 +4650,7 @@ These are facts of the code of this change. No slice ran with it on Modal.
 
 These are facts of the code of this change. No real helper ran with it.
 
-- Only Claude Code resumes with a flag we read from its help (`--resume UUID`). Muse takes `--session-id` and only with `session: true`; whether an existing id resumes is not proven. Other platforms start as before.
+- Every helper is assumed to resume until a real run shows it cannot. Claude Code resumes with `--resume UUID`, Muse `exec` carries the same `--session-id UUID` and Kiro passes `--resume` (the most recent conversation of its directory); none of these has run on Modal. OpenCode (over ACP) has no session flag and starts as before. The platform list of `helpersession.NO_RESUME` is empty.
 - A session shared by all roles of a helper means a judge or tester can remember the builder's reasoning. The opt out is `session: false` on the agent in `agents.yaml`, an owner file not edited here.
 - A busy helper sends the role to the next free helper of the row (seats on), or waits up to 600 seconds, then the run is not started (exit 2). No second session is ever made, so a long build can make a judge or tester skip a run.
 - No compaction and no new generation when a session is full are built.

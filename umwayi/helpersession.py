@@ -17,8 +17,10 @@ What this file does, with no subprocess, no network and no model call:
     of the row that the role may go to instead, and when none is free the run is skipped with a fixed line.
 
 Flags are the platforms' own, read from their `--help` on 2026-12-18: Claude Code `--session-id UUID` creates and
-`--resume UUID` resumes; Muse takes `--session-id UUID` only (its help does not say that an existing id resumes, so Muse
-uses it only when the agent says `session: true`); OpenCode runs as `opencode acp`, which has no such flag here.
+`--resume UUID` resumes; Muse `exec --session-id UUID` ("Use a specific session id", the same id every start); Kiro
+`chat --resume` ("Resume the most recent conversation from this directory"). Every helper is ASSUMED to resume until a real
+run shows it cannot (the owner, 2026-12-18): `NO_RESUME` lists the platforms a recorded fact shows cannot, and is empty.
+OpenCode runs as `opencode acp`, whose help shows no session flag; the other CLIs have no run path here yet.
 """
 from __future__ import annotations
 
@@ -40,7 +42,8 @@ POLL_S = 1.0
 LINE_LOST = "Session: not found, started a new one."
 LINE_SKIPPED = "Session: helper busy and no other helper free, the run was not started."
 LINE_REDIRECT = "Session: helper %s is busy with another role, so helper %s took this run."
-PLATFORMS = ("claude-code", "muse")
+PLATFORMS = ("claude-code", "muse", "kiro")
+NO_RESUME = ()  # platforms a real run showed cannot resume (empty: every helper is assumed to). An entry needs a recorded fact
 ENV_SEATS = "UMWAYI_SEATS"  # the container sets it: the busy redirect works only with seats, as the builder seats do
 _KEYS = ("agent", "platform", "project", "generation", "started", "count")
 
@@ -63,12 +66,8 @@ def helper_session_id(project, agent_name: str, generation: int = 0) -> str:
 
 def applies(platform: str, session) -> bool:
     """Whether a helper of `platform` with the agent's `session` value takes part. `session: false` is the owner's opt out.
-    Claude Code takes part unless it says false; Muse only when it says true (its help does not show a resume)."""
-    if session is False:
-        return False
-    if platform == "claude-code":
-        return True
-    return platform == "muse" and session is True
+    Every platform of PLATFORMS takes part unless it says false (every helper is assumed to resume)."""
+    return session is not False and platform in PLATFORMS
 
 
 def _dir(root) -> Path:
@@ -119,11 +118,14 @@ def claude_session_exists(session_id: str, home) -> bool:
 
 def flags(platform: str, session_id: str, resume: bool) -> list:
     """The platform's own session words. Claude Code creates with --session-id and resumes with --resume; Muse has --session-id
-    only; any other platform adds nothing."""
+    only; Kiro has no way to set an id, so its later starts pass `--resume` (the most recent conversation of the directory);
+    any other platform adds nothing."""
     if platform == "claude-code":
         return ["--resume", session_id] if resume else ["--session-id", session_id]
     if platform == "muse":
         return ["--session-id", session_id]
+    if platform == "kiro":
+        return ["--resume"] if resume else []
     return []
 
 
@@ -144,9 +146,26 @@ class Session:
         old = self.record or {}
         started = old.get("started") or time.strftime("%Y-%m-%d", time.gmtime())
         count = (old.get("count", 0) if old.get("generation") == self.generation else 0) + 1
-        return _write_record(self.root, self.agent_name, {
-            "agent": self.agent_name, "platform": self.platform, "project": self.project,
-            "generation": self.generation, "started": started, "count": count})
+        record = {"agent": self.agent_name, "platform": self.platform, "project": self.project,
+                  "generation": self.generation, "started": started, "count": count}
+        if old.get("generation") == self.generation and isinstance(old.get("oriented"), dict):
+            record["oriented"] = old["oriented"]
+        return _write_record(self.root, self.agent_name, record)
+
+    def oriented(self) -> bool:
+        """Whether the record says this session was given the orientation (`umwayi/orient.py`) and still exists."""
+        return bool(self.resume and isinstance((self.record or {}).get("oriented"), dict))
+
+    def note_oriented(self, size: int) -> bool:
+        """Add `oriented` (the date and the size of the text, nothing else) to the record. Only the lock holder writes, and only
+        after note_start wrote the record of a run that started."""
+        if not self.locked:
+            return False
+        record = read_record(self.root, self.agent_name)
+        if record is None:
+            return False
+        record["oriented"] = {"date": time.strftime("%Y-%m-%d", time.gmtime()), "bytes": int(size)}
+        return _write_record(self.root, self.agent_name, record)
 
 
 class use:
