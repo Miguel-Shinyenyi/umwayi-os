@@ -75,6 +75,11 @@ for _package, _version in EXTRA_PIP:
     _base = _base.run_commands(f"pip install {_package}=={_version}")
 for _command in (imagecmds.OPENCODE_COMMANDS + imagecmds.DROID_COMMANDS + imagecmds.AGY_COMMANDS + imagecmds.MUSE_COMMANDS):
     _base = _base.run_commands(_command)
+# G-0319: `project_*` is a serialized function. Its body names `_slice` of this module, which is pickled by reference
+# (`deploy.modal_projects._slice`), so the container must be able to import `deploy` while it loads the function, before
+# any `sys.path.insert` inside a function body can run. The first slice by hand failed on 2026-12-18 with "No module named
+# 'deploy'". The folder with the repo is on the path from the start (`env` goes before `add_local_dir`, which must be last).
+_base = _base.env({"PYTHONPATH": TOOL})
 image = _base.add_local_dir(REPO, remote_path=TOOL,
                             ignore=[".git", "**/.git", "**/node_modules", "**/__pycache__", ".umwayi", "memory/private"])
 app = modal.App(APP_NAME, image=image)
