@@ -2304,7 +2304,7 @@ class _Run:
         return prompt + "\n\n" + text
 
     def _handover_diff(self):
-        """The diff of the builder's worktree since BASE, or "" (a fresh worktree has none; a kept one has the earlier work)."""
+        """The diff of the builder's worktree since BASE, or "" (a kept worktree, the usual case after a usage limit, holds the earlier work; a worktree made new has none)."""
         try:
             return GIT.fix_diff(self.root, str(self.worktree), self.base) or ""
         except Exception:

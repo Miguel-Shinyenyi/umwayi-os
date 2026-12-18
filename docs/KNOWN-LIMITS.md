@@ -4617,11 +4617,11 @@ with simple patterns, so a language other than Python, JavaScript and TypeScript
 once a minute. A fault in the scribe is counted and one line is printed; the build goes on. Nothing here has run on Modal or beside a
 real builder, and nothing reads the files yet until the hand over (G-0335) is built.
 
-### 542. The builder hand over is tested with fixture files only; it has never run on Modal and a fresh worktree carries no earlier diff (G-0335)
+### 542. The builder hand over is tested with fixture files only; it has never run on Modal or with a real usage limit (G-0335)
 
 These are facts of the code of this change. No slice ran with it on Modal.
 
-The hand over text (`umwayi/handover.py`) reads the notes and the code map slice that the scribe writes under `.umwayi/handover/<task-id>/`; until the scribe runs, a swapped builder gets `no notes were kept` and only the diff and the task. The diff is read from the builder's worktree since BASE: a swapped builder works in the worktree the loop makes for it, so unless that worktree is a kept one it holds none of the first helper's uncommitted files, and the diff part says so. The usage limit line is read by `usagepause.seen`; a helper that stops without printing it is not swapped. The size of the text is capped at 64 KiB; a helper with a smaller context window may not use all of it.
+The hand over text (`umwayi/handover.py`) reads the notes and the code map slice that the scribe writes under `.umwayi/handover/<goal>-<task>/`; until the scribe runs, a swapped builder gets `no notes were kept` and only the diff and the task. The diff is read from the builder's worktree since BASE. After a usage limit the loop goes on in the worktree the first helper left (G-0256, `kept_tree` in `umwayi/goalrun.py`), so the new helper's diff holds the first helper's files; the diff part says `no diff` only when no worktree was kept. This is read from the code, not shown by a real run (Q-0928). The usage limit line is read by `usagepause.seen`; a helper that stops without printing it is not swapped. The size of the text is capped at 64 KiB; a helper with a smaller context window may not use all of it.
 
 ### 543. The seat fault lines and the seed reason counts are tested against fakes only (G-0336)
 

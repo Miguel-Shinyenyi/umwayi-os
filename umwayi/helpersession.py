@@ -43,6 +43,7 @@ LINE_SKIPPED = "Session: helper busy and no other helper free, the run was not s
 LINE_REDIRECT = "Session: helper %s is busy with another role, so helper %s took this run."
 PLATFORMS = ("claude-code", "muse", "kiro")
 NO_RESUME = ()  # platforms a real run showed cannot resume (empty: every helper is assumed to). An entry needs a recorded fact
+ENV_OFF = "UMWAYI_SESSIONS"  # `0` turns every helper session off (the tests of the old argv shapes use it); unset is on
 ENV_SEATS = "UMWAYI_SEATS"  # the container sets it: the busy redirect works only with seats, as the builder seats do
 _KEYS = ("agent", "platform", "project", "generation", "started", "count")
 
@@ -66,6 +67,8 @@ def helper_session_id(project, agent_name: str, generation: int = 0) -> str:
 def applies(platform: str, session) -> bool:
     """Whether a helper of `platform` with the agent's `session` value takes part. `session: false` is the owner's opt out.
     Every platform of PLATFORMS takes part unless it says false (every helper is assumed to resume)."""
+    if os.environ.get(ENV_OFF) == "0":
+        return False
     return session is not False and platform in PLATFORMS
 
 

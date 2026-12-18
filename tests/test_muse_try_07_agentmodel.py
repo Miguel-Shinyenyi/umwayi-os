@@ -412,7 +412,9 @@ class ModelGoneTests(ModelGoneCase):
         self.assertIn(f"ended: model_gone (model {MUSE_MODEL})",
                       (self.root / "LOGBOOK.md").read_text(encoding="utf-8"))
         (call,) = self.calls()
-        self.assertEqual(call["argv"][-3:], ["--model", MUSE_MODEL, "exit=1 work"])
+        argv = call["argv"]  # the helper's session words (umwayi/helpersession.py) may sit between the model and the prompt
+        self.assertEqual(argv[argv.index("--model"):argv.index("--model") + 2], ["--model", MUSE_MODEL])
+        self.assertEqual(argv[-1], "exit=1 work")
 
     def test_without_a_file_model_the_name_muse_gave_is_used(self):
         self.write_muse_agents()

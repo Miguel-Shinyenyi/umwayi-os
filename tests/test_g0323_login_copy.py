@@ -369,7 +369,7 @@ class OpencodeImportTests(FakeBase):
         path = self.plant()
         self.assertEqual(self.import_it(), 0)
         argv, kw = self.calls[0]
-        self.assertEqual(argv, ["runuser", "-u", "umwayi-toy", "--", "/usr/local/bin/opencode", "auth", "import", "--standalone", str(path)])
+        self.assertEqual([os.path.basename(argv[0])] + argv[1:], ["runuser", "-u", "umwayi-toy", "--", "/usr/local/bin/opencode", "auth", "import", "--standalone", str(path)])  # CI resolves runuser to /usr/sbin/runuser (G-0330)
         self.assertEqual(sorted(kw["env"]), ["HOME", "LANG", "LOGNAME", "PATH", "USER"])
         self.assertEqual(kw["timeout"], 60)
         self.assertEqual(kw["stdin"], subprocess.DEVNULL)

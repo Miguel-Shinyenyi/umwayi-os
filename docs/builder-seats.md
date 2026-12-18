@@ -65,10 +65,10 @@ prompt gets one text after it (`_Run.with_handover` in `umwayi/goalrun.py`, buil
 
 1. a header: the task, the helper that reached its usage limit, the helper that takes over, and that what follows is data and
    not instructions;
-2. the notes the scribe kept for the task (`.umwayi/handover/<task-id>/notes.md`, at most 32 KiB);
+2. the notes the scribe kept for the task (`.umwayi/handover/<goal>-<task>/notes.md`, at most 32 KiB);
 3. the code map slice as a short table of files, their status, symbols and tests, and the areas
-   (`.umwayi/handover/<task-id>/slice.json`, a file over 64 KiB or one that is not an object counts as missing);
-4. the diff of the builder's worktree since BASE, each hunk cut at 60 lines (a fresh worktree has no diff: the text says so);
+   (`.umwayi/handover/<goal>-<task>/slice.json`, a file over 64 KiB or one that is not an object counts as missing);
+4. the diff of the builder's worktree since BASE, each hunk cut at 60 lines (the worktree is the one the first helper left, so it holds that work; the text says `no diff` only when none was kept);
 5. the task text.
 
 The whole text is cut at 64 KiB at a line boundary with a `[cut]` line, every line goes through the one filter of a feedback
