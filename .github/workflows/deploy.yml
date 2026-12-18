@@ -68,6 +68,11 @@ jobs:
             echo "DEPLOY_ACCOUNTS is not true: the accounts web app was not deployed."
           fi
           echo "UMWAYI_DEPLOYED=yes" >> "$GITHUB_ENV"
+          # G-0327 (guide G-0322 point 5, owner yes 2026-12-18): the flag lines of the route CLIs' own help, read from inside the
+          # deployed image, so a flag that drifts from the pinned version shows on the deploy. Names and flag lines only, no
+          # Secret and no Volume. It runs in this step because the Modal token is read in this one step only (test_g0304_deploy),
+          # and it never fails the deploy.
+          python -m modal run deploy/modal_projects.py::route_help | tee -a "$GITHUB_STEP_SUMMARY" || echo "route_help did not run; the deploy above is not affected"
       - name: The deployed commit
         shell: bash
         run: |

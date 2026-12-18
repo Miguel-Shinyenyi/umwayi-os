@@ -9,6 +9,7 @@ import re
 import tempfile
 import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from deploy import container
@@ -211,3 +212,29 @@ class RouteHelpTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeployWorkflowRouteFlagsTests(unittest.TestCase):
+    """Owner yes 2026-12-18: the deploy prints the flag lines of the route CLIs' help, and never fails because of it. It runs in
+    the one step that reads the Modal token (tests/test_g0304_deploy.py pins that)."""
+
+    def setUp(self):
+        self.text = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
+        start = self.text.index("- name: Deploy to Modal")
+        self.step = self.text[start:self.text.index("- name: The deployed commit", start)]
+
+    def test_the_deploy_step_runs_route_help_after_the_deploy_and_never_fails_on_it(self):
+        self.assertIn("python -m modal run deploy/modal_projects.py::route_help", self.step)
+        self.assertIn('tee -a "$GITHUB_STEP_SUMMARY"', self.step)
+        line = [ln for ln in self.step.splitlines() if "::route_help" in ln][0]
+        self.assertIn("||", line)
+        self.assertLess(self.step.index("python -m modal deploy deploy/modal_projects.py"), self.step.index("::route_help"))
+        self.assertLess(self.step.index('UMWAYI_DEPLOYED=yes'), self.step.index("::route_help"))
+
+    def test_the_token_is_still_read_in_one_step_only(self):
+        self.assertEqual(self.text.count("secrets.MODAL_TOKEN_ID"), 1)
+        self.assertEqual(self.text.count("secrets.MODAL_TOKEN_SECRET"), 1)
+
+    def test_a_deploy_that_did_not_happen_runs_no_route_help(self):
+        exit_at = self.step.index("exit 0")
+        self.assertLess(exit_at, self.step.index("::route_help"))
