@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 506
 what: the tests job installs the pinned Modal client on the plan's quick Python version, so the serializer test runs in CI
 tests: tests/test_g0329_ci_modal.py
 
