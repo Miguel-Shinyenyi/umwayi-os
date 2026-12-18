@@ -63,7 +63,7 @@ from umwayi import agents, anyproject, budget, fsutil, goalbudget, goaldocs, goa
 from umwayi import goalci
 from umwayi import goalpacket as gp
 from umwayi import goalstate as gs, goalwatch as gw, goalwhy, goalworktree
-from umwayi import enforce, kill, logbook, panel, rules, runlock, seats, taskqueue, units, usagepause, watched
+from umwayi import enforce, guardask, handover, kill, logbook, panel, rules, runlock, scribe, seats, taskqueue, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 try:
@@ -114,6 +114,7 @@ _CAP_REFUSAL_TEXT = re.compile(r"the cap of \d+ UU is below the \d+ UU that umwa
 # characters. Only `after_exit` reads them, and only for a non zero exit, through `keep_why` (owner only, redacted).
 TAIL_KEPT = 8
 TAIL_LINE_CHARS = 200
+RECENT_KEPT = 20  # G-0334
 # Scan 15 (Q-0381): the supervisor probes the run lock and lets it go, and the child takes it a moment later. A job or
 # a chat that took the lock in between made the child end with exit 3, and the task needed the owner. That is a race
 # like the budget one, so the child is started again after a short wait, at most LOCK_RACE_TRIES times.
@@ -1735,6 +1736,7 @@ class OutputReader(threading.Thread):
         self.saw_timeout = self.saw_budget = self.saw_race = self.saw_lock = False
         self.saw_cap_refusal = False  # step 12: the child's own cap refusal, which is not a budget race
         self.tail = []  # step 12: the last printable stdout lines, at most TAIL_KEPT, each cut to TAIL_LINE_CHARS
+        self.recent = []  # G-0334: the last RECENT_KEPT printable lines, for the scribe's notes only
         self.usage = None  # G-0256: a usage limit line was printed: its reset time, or 0 when it named none
         self.done = threading.Event()
 
@@ -1756,6 +1758,8 @@ class OutputReader(threading.Thread):
         if text.isprintable():  # step 12: the last lines of a helper that dies, read as data by after_exit
             self.tail.append(text[:TAIL_LINE_CHARS])
             del self.tail[:-TAIL_KEPT]
+            self.recent.append(text[:TAIL_LINE_CHARS])  # G-0334: the scribe reads these, filtered, for its notes
+            del self.recent[:-RECENT_KEPT]
         limit = usagepause.seen(text)
         if limit is not None:
             self.usage = max(self.usage or 0, limit)
@@ -2172,6 +2176,39 @@ def answered_orphan_point(root, goal, task):
         return None
 
 
+SCRIBE_ENV = "UMWAYI_SCRIBE"
+_SCRIBE_STATUS = (("??", "added"), ("A", "added"), ("D", "deleted"))
+
+
+def scribe_diff(root, worktree):
+    """G-0334: what the builder changed in its worktree, as the scribe reads it: `[(status, path, text)]`. The status comes
+    from `git status` through `GIT` (`umwayi/goalgit.py`, the only place git is started); the text is the file as it is
+    now, cut to the scribe's bound, and is read for names only. A deleted file has no text."""
+    out = []
+    base = Path(worktree)
+    for code, rel in GIT.status(root, worktree):
+        kind = "modified"
+        for mark, word in _SCRIBE_STATUS:
+            if mark in code:
+                kind = word
+                break
+        text = ""
+        if kind != "deleted":
+            try:
+                with open(base / rel, "rb") as f:
+                    text = f.read(scribe.MAX_TEXT).decode("utf-8", "replace")
+            except OSError:
+                text = ""
+        out.append((kind, rel, text))
+    return out
+
+
+def scribe_map(worktree):
+    """G-0334: the code map of the worktree (`umwayi/codemap.py`), built with fixed code."""
+    from umwayi import codemap
+    return codemap.build(worktree)
+
+
 class _Run:
     """The state of one task through its runs: the builder, the scope check, the tester and the guide's check."""
 
@@ -2228,13 +2265,50 @@ class _Run:
                 by_platform.setdefault(agents.find(all_agents, other).platform, other)
             now = int(self.env.now()) if hasattr(self.env, "now") else int(time.time())
             got = seats.builder_choice(self.root, name, platform, by_platform, now)
-        except Exception:  # a fault in the seat code never stops a builder: it runs as named
+        except Exception:  # a fault in the seat code never stops a builder: it runs as named, and says so (G-0327 point 2)
+            try:
+                self.say(seats.LINE_BUILDER_FAULT)
+            except Exception:  # noqa: BLE001
+                pass
             return name
         if got["line"]:
             self.say(got["line"])
         if got["agent"] != name:
             self.__dict__["_seat_changed"] = True  # the packet's model and effort belong to the first platform: not passed on
+            self.__dict__["_seat_from"] = name  # G-0335: whose work the incoming builder takes on
         return got["agent"]
+
+    def with_handover(self, role, agent, prompt):
+        """G-0335: the prompt of a builder that took a task over from a helper that reached its usage limit, with the hand over
+        text after it (`umwayi/handover.py`: notes, code map slice, diff so far, task). Every other start, and every run
+        without `UMWAYI_SEATS=1`, gets the prompt byte for byte. A swap refused by the data rule leaves `_seat_changed` unset,
+        so no hand over is built then. A fault gives the prompt unchanged and one fixed line, once."""
+        if role != "builder" or os.environ.get(SEATS_ENV) != "1":
+            return prompt
+        came_from = self.__dict__.get("_seat_from")
+        if not self.__dict__.get("_seat_changed") or not came_from or came_from == agent:
+            return prompt
+        try:
+            text = handover.compose(self.root, scribe.handover_id(self.goal, self.task), came_from, agent, str(getattr(self.packet, "goal", "") or ""),
+                                    self._handover_diff())
+            if not text:
+                return prompt
+        except Exception:  # a fault in the hand over never stops a builder
+            if not self.__dict__.get("_handover_failed"):
+                self.__dict__["_handover_failed"] = True
+                self.say(handover.LINE_FAILED)
+            return prompt
+        if not self.__dict__.get("_handover_said"):
+            self.__dict__["_handover_said"] = True
+            self.say(handover.LINE_SENT % (came_from, agent, len(text.encode("utf-8", "replace"))))
+        return prompt + "\n\n" + text
+
+    def _handover_diff(self):
+        """The diff of the builder's worktree since BASE, or "" (a kept worktree, the usual case after a usage limit, holds the earlier work; a worktree made new has none)."""
+        try:
+            return GIT.fix_diff(self.root, str(self.worktree), self.base) or ""
+        except Exception:
+            return ""
 
     def seat_limited(self, agent):
         """G-0332: the helper of `agent` stopped at its usage limit: the seat of its platform is marked used up, so the next
@@ -2245,7 +2319,11 @@ class _Run:
             platform = agents.find(agents.load(self.root), agent).platform
             now = int(self.env.now()) if hasattr(self.env, "now") else int(time.time())
             got = seats.builder_limited(self.root, platform, now)
-        except Exception:
+        except Exception:  # said, not silent (G-0327 point 2)
+            try:
+                self.say(seats.LINE_BUILDER_LIMIT_FAULT)
+            except Exception:  # noqa: BLE001
+                pass
             return
         if got.get("line"):
             self.say(got["line"])
@@ -2363,6 +2441,8 @@ class _Run:
                 raise _Done(Outcome(2, "", "", "record")) from None
             except gs.GoalError:
                 raise _Done(Outcome(2, "", "", "state")) from None
+            if new in ("merged", "stopped"):  # G-0339: a panel approval to change a guarded file ends with its task
+                guardask.close(self.root, f"{self.goal}-{self.task}")
             if new in COUNT_STATES and getattr(self, "limits_found", False):
                 self.queue_gap("known_limit")
             if new == "failed":  # no failed task without a row that says why
@@ -2755,6 +2835,7 @@ class _Run:
                           self.write_scope(role, platform, self.packet.files if role == "builder" else (),
                                            self.own if role == "builder" else ()), run_id=secrets.token_hex(8))
         fp_fn = self.fp_all(self.own) if role == "builder" else None
+        prompt = self.with_handover(role, agent, prompt)  # G-0335: only a builder that took a task over after a usage limit
         return argv, prompt, fp_fn, cap, before, agent, TAGS.get(role)
 
     def write_scope(self, role, platform, files, own):
@@ -2911,12 +2992,62 @@ class _Run:
     def run_child_once(self, role, argv, prompt, fp_fn, cap, before, agent, nonce_tag):
         started = self.spawn_child(role, argv, prompt, cap, agent)
         proc, reader = started[0], started[1]
+        writer = self.start_scribe(role, reader, agent)
         try:
             why = self.watch(role, proc, reader, fp_fn)
         finally:
             if proc.poll() is None:
                 self.stop_child(proc)
+            self.stop_scribe(writer)
         return self.collect_child(role, started, why, cap, before, agent)
+
+    def start_scribe(self, role, reader, agent):
+        """G-0334: the scribe beside a builder run (`umwayi/scribe.py`): it maps the build as it is built and writes the notes,
+        with no model call. Only for a builder with a task and a worktree; `UMWAYI_SCRIBE=0` turns it off. A fault in it is
+        swallowed (one fixed line, once) and the run goes on exactly as it would without it."""
+        if role != "builder" or os.environ.get(SCRIBE_ENV) == "0" or not self.task or self.worktree is None:
+            return None
+        try:
+            tree, root = str(self.worktree), self.root
+            writer = scribe.Scribe(
+                root, scribe.handover_id(self.goal, self.task), agent, tree,
+                read_diff=lambda wt: scribe_diff(root, wt), build_map=scribe_map,
+                tail=lambda: list(getattr(reader, "recent", ())), commit=lambda: GIT.head(root, tree),
+                title=str((self.t.get("title") if isinstance(self.t, dict) else "") or ""))
+            writer.start()
+            return writer
+        except Exception:  # noqa: BLE001
+            self.scribe_fault()
+            return None
+
+    def stop_scribe(self, writer):
+        if writer is None:
+            return
+        try:
+            writer.stop()
+            if writer.errors:
+                self.scribe_fault()
+        except Exception:  # noqa: BLE001
+            self.scribe_fault()
+
+    def scribe_fault(self):
+        if not getattr(self, "_scribe_said", False):
+            self._scribe_said = True
+            try:
+                self.say(scribe.FAULT_LINE)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def put_row(self, environ):
+        """The row of helpers a busy role may go to (`seats.redirect_row`), as `UMWAYI_ROW` in the child's environment, at each
+        child start and only with the seats on. The child's busy helper redirect (`umwayi/helpersession.py`) reads it, so
+        that module never reads the routes file. A fault leaves the word unset: nobody to go to, the role waits."""
+        if os.environ.get(SEATS_ENV) != "1":
+            return
+        try:
+            environ["UMWAYI_ROW"] = ",".join(seats.redirect_row(self.root, int(time.time())))
+        except Exception:  # noqa: BLE001
+            environ.pop("UMWAYI_ROW", None)
 
     def spawn_child(self, role, argv, prompt, cap, agent):
         """Start one child and give it its prompt. Returns what `collect_child` reads after its watch."""
@@ -2925,6 +3056,7 @@ class _Run:
         # W55a, and the check and the guide too (first real goal run, 2026-11-22): no __pycache__ left in the worktree by a
         # Python the helper runs. The tester and the check are read-only roles, so a bytecode folder they write fails the task.
         environ["PYTHONDONTWRITEBYTECODE"] = "1"
+        self.put_row(environ)
         run = argv[argv.index("--run-id") + 1]  # this child's run id: its reservation and its entries name it
         if getattr(self, "_side_by_side", False):  # the tester and the check read one worktree together
             environ["UMWAYI_WORK_READER"] = "1"
@@ -3408,7 +3540,9 @@ class _Run:
         diff = git.changed(root, path, self.base) if self.resume_tip is None \
             else git.changed_between(root, self.base, self.resume_tip)
         changed = [p for _code, p in diff]
-        bad = gp.scope_violations(changed, self.packet.files, own=self.own)
+        # G-0339: a guarded file that the panel approved for this task and this exact path is as good as the task's own
+        extra = guardask.approved_paths(self.root, f"{self.goal}-{self.task}", self.env.when()) if guardask.enabled() else ()
+        bad = gp.scope_violations(changed, self.packet.files, own=tuple(self.own or ()) + extra if extra else self.own)
         if bad:
             # Q-0189: which files, for the owner only (the why file is 0600, redacted and capped; no entry or row names them)
             self.keep_why([f"scope: a changed file is outside the packet or protected: {b}" for b in bad[:20] if isinstance(b, str)])
@@ -5455,18 +5589,25 @@ class _PlanRun(_Run):
         parsed = gp.parse_result_line(res.reader.tagged_text(), "UMWAYI-PLAN", nonce, gp.MAX_PLAN_BYTES)
         if not parsed.ok:
             return "unclear"
-        try:
-            self.packets = gp.parse_plan(parsed.raw, file_size=self.file_size, is_private=self.is_private,
-                                         kind=self.path_kind if repo_map(str(self.worktree)) else None)
-        except gp.PlanError as err:
-            if err.word == "context" and err.entry and err.why in gp.CONTEXT_WHYS:  # W55b: where and why, not the path
-                self.refused_context = {"task": err.index, "entry": err.entry, "why": err.why}
-            if err.word == "context" and err.total:  # over the size limit: the task and both sizes in KB, rounded up
-                self.refused_size = {"task": err.index, "total_kb": (err.total + 1023) // 1024,
-                                     "limit_kb": gp.MAX_CONTEXT_BYTES // 1024}
-            if err.word == "protected" and err.protected:  # the protected list's own entry that matched, not the path
-                self.refused_protected = {"task": err.index, "entry": err.protected}
-            return err.word
+        allow = ()
+        while True:
+            try:
+                self.packets = gp.parse_plan(parsed.raw, file_size=self.file_size, is_private=self.is_private,
+                                             kind=self.path_kind if repo_map(str(self.worktree)) else None, allow=allow)
+                break
+            except gp.PlanError as err:
+                if err.word == "protected" and not allow:  # G-0339: ask the panel before the owner (UMWAYI_GUARD_ASK=0: no)
+                    allow = self.guard_allow(parsed.raw)
+                    if allow:
+                        continue
+                if err.word == "context" and err.entry and err.why in gp.CONTEXT_WHYS:  # W55b: where and why, not the path
+                    self.refused_context = {"task": err.index, "entry": err.entry, "why": err.why}
+                if err.word == "context" and err.total:  # over the size limit: the task and both sizes in KB, rounded up
+                    self.refused_size = {"task": err.index, "total_kb": (err.total + 1023) // 1024,
+                                         "limit_kb": gp.MAX_CONTEXT_BYTES // 1024}
+                if err.word == "protected" and err.protected:  # the protected list's own entry that matched, not the path
+                    self.refused_protected = {"task": err.index, "entry": err.protected}
+                return err.word
         # Q-0399: a task with a file that the rules refuse every builder to write is turned away here, before any
         # build spend. The guide is told why at its next plan for the same text (REFUSAL_HINTS).
         from umwayi import goalrefuse
@@ -5475,6 +5616,34 @@ class _PlanRun(_Run):
                 self.packets = None
                 return RULED
         return None
+
+    guard_judge = None  # G-0339: the panel's two judges as `judge(name, prompt) -> text`; None until a caller supplies them
+
+    def guard_allow(self, raw):
+        """The protected files of the plan that the panel approved, as a tuple, or () when the plan lists any file that the
+        panel did not approve or may not be asked about: the plan is then refused as before and the owner told once
+        (`umwayi/guardask.py`). Never raises."""
+        try:
+            if not guardask.enabled():
+                return ()
+            found = []
+            for i, t in enumerate(json.loads(raw)["tasks"], 1):
+                found += [(f"T-{i:02d}", f) for f in t["files"] if isinstance(f, str) and gp.is_protected(f)]
+            if not found or len(found) > 5:
+                return ()
+            names = tuple(sorted(_goal_judge_names(self.root, self.goal)))[:2]
+
+            def notify(title, text):
+                taskqueue.add_once(self.root, "decision", title[:120], text[:300], self.env.when())
+            out = []
+            for tid, f in found:
+                if not guardask.gate(self.root, f"{self.goal}-{tid}", f, "a plan task lists this file", None,
+                                     self.guard_judge, names, notify, self.say, self.env.when()):
+                    return ()
+                out.append(f)
+            return tuple(out)
+        except Exception:  # noqa: BLE001 a fault never allows a guarded file
+            return ()
 
     def path_kind(self, rel):
         """`file`, `dir` or None for a path of the plan's worktree; a link is nothing."""

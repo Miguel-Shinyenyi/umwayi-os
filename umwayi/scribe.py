@@ -1,0 +1,360 @@
+"""G-0334 (queue Q-0904): the scribe, a small background job beside each builder run.
+
+A builder at its usage limit cannot be asked to write down what it did. The scribe does that while the builder works, so a
+swap has something to hand over (G-0335) and nothing depends on the builder remembering. It makes no model call, so it
+costs no units and no allowance of any helper.
+
+Two designs are copied. A write ahead log: every change is recorded as it happens, so a crash loses nothing that was
+already seen. Linux auditd: the record is kept by a separate small process (here a thread) that the audited work cannot
+switch off, and the record is only ever replaced whole, never edited in place.
+
+Two files, both inside the task's own folder `<root>/.umwayi/handover/<task-id>/` and nowhere else:
+  notes.md   human readable, at most NOTES_MAX bytes.
+  slice.json at most SLICE_MAX bytes:
+    {"task": id, "agent": name, "updated": ISO time,
+     "files": [{"path", "area", "language", "status": "added|modified|deleted", "symbols": [...], "tests": [...]}],
+     "areas": [...], "commit": sha or null}
+
+What is recorded: file names, the status of each, the names of functions and classes found in the changed files, the
+tests the code map says name them, the commit, and the last lines the builder printed after they passed a strict filter.
+What is never recorded: the contents of any file, a patch body, an environment value, a key. A line of the builder's
+output that holds a key shaped run, a Bearer word, an email address or a path outside the worktree is dropped whole.
+
+The module starts no process and imports no network library. Everything that runs a process is injected:
+  read_diff(worktree) -> [(status, path, text)]   status is added, modified or deleted; text is the file as it is now
+                                                   (or a patch); only def and class names are read from it, never kept
+  build_map(worktree) -> a record of `umwayi/codemap.py`
+  tail() -> the last lines the builder printed
+  commit() -> the sha of the worktree head, or None
+A fault in any of them, or in the writing, is counted in `errors` and never raised: the build goes on."""
+import json
+import os
+import re
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+NOTES_MAX = 32 * 1024
+SLICE_MAX = 64 * 1024
+INTERVAL_S = 15
+MAP_EVERY_S = 60  # the code map is rebuilt at most this often, and only when the set of changed files changed
+FOLDER = (".umwayi", "handover")
+NOTES_NAME, SLICE_NAME = "notes.md", "slice.json"
+MAX_FILES = 200
+MAX_SYMBOLS = 40
+MAX_TESTS = 6
+MAX_TAIL = 20
+LINE_MAX = 200
+MAX_TEXT = 256 * 1024  # of one file read for its names
+TIMELINE_MAX = 60
+STATUSES = ("added", "modified", "deleted")
+
+_TASK = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_KEYISH = re.compile(r"[A-Za-z0-9_\-]{20,}")
+_BEARER = re.compile(r"(?i)\bbearer\b")
+_EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[A-Za-z]{2,}")
+_ABS = re.compile(r"(?<![\w.:-])(~/[^\s\"'`:;,)]*|/[^\s\"'`:;,)]*)")
+_WORDISH = re.compile(r"(?i)\b(password|passwd|secret|api[_-]?key|authorization)\b\s*[:=]")
+_PY_DEF = re.compile(r"^[ \t]*(?:async[ \t]+)?(?:def|class)[ \t]+([A-Za-z_][A-Za-z0-9_]*)", re.M)
+_JS_DEF = re.compile(r"^[ \t]*(?:export[ \t]+)?(?:default[ \t]+)?(?:async[ \t]+)?(?:function\*?|class)[ \t]+([A-Za-z_$][A-Za-z0-9_$]*)",
+                     re.M)
+_HUNK = re.compile(r"^@@ .*? @@[ \t]*(?:async[ \t]+)?(?:def|class|function)[ \t]+([A-Za-z_$][A-Za-z0-9_$]*)", re.M)
+_TEST_NAME = re.compile(r"(^|/)(test_[^/]*|[^/]*_test\.[^/]*|[^/]*\.(test|spec)\.[^/]*)$")
+_PY_EXT, _JS_EXT = (".py",), (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")
+_LANG = {".py": "py", ".js": "js", ".jsx": "js", ".ts": "ts", ".tsx": "ts", ".mjs": "js", ".cjs": "js", ".md": "md",
+         ".json": "json", ".yml": "yaml", ".yaml": "yaml", ".sh": "sh", ".toml": "toml", ".html": "html", ".css": "css"}
+
+FAULT_LINE = "Scribe: stopped, the build goes on."
+
+
+def valid_task(task_id) -> bool:
+    """A task id is a plain name: no separator, no dot dot, at most 64 characters."""
+    return isinstance(task_id, str) and _TASK.fullmatch(task_id) is not None and ".." not in task_id
+
+
+def handover_id(goal, task) -> str:
+    """The folder name of one task's handover: the goal id and the task id, so two goals never share a folder."""
+    return f"{goal}-{task}"
+
+
+def paths(root, task_id):
+    """`{"folder", "notes", "slice"}` (Path values) of the task's handover folder, or None for an id that is not a plain
+    name. Nothing is made here."""
+    if not valid_task(task_id):
+        return None
+    folder = Path(os.path.abspath(root)).joinpath(*FOLDER, task_id)
+    return {"folder": folder, "notes": folder / NOTES_NAME, "slice": folder / SLICE_NAME}
+
+
+def read(root, task_id):
+    """What the scribe wrote for a task: `{"notes": str, "slice": dict}`, or None when there is no readable file or the id
+    is not a plain name. A slice that cannot be read as JSON reads as `{}`; a missing notes file reads as ''."""
+    where = paths(root, task_id)
+    if where is None:
+        return None
+    notes, slice_, found = "", {}, False
+    try:
+        notes = where["notes"].read_text(encoding="utf-8", errors="replace")[:NOTES_MAX]
+        found = True
+    except OSError:
+        pass
+    try:
+        data = json.loads(where["slice"].read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            slice_ = data
+        found = True
+    except (OSError, ValueError):
+        pass
+    return {"notes": notes, "slice": slice_} if found else None
+
+
+def clean_line(line, worktree=None):
+    """One printed line of the builder, cut to LINE_MAX, or None when the line must be dropped whole: it has a run of 20 or
+    more token characters, a Bearer word, an email address, a name that looks like a stored secret, or an absolute path
+    that is not under the worktree. Control characters are removed first."""
+    if not isinstance(line, str):
+        return None
+    text = "".join(c for c in line if c.isprintable()).strip()
+    if not text:
+        return None
+    if _KEYISH.search(text) or _BEARER.search(text) or _EMAIL.search(text) or _WORDISH.search(text):
+        return None
+    base = os.path.abspath(worktree) if worktree else None
+    for m in _ABS.finditer(text):
+        token = m.group(1)
+        if token.startswith("~/") or base is None or not (token == base or token.startswith(base + os.sep)):
+            if token not in ("/", ""):
+                return None
+    return text[:LINE_MAX]
+
+
+def symbols_of(path, text):
+    """The names of the functions and classes a file or a patch defines, in order, without repeats. Only the names."""
+    if not isinstance(text, str):
+        return []
+    text = text[:MAX_TEXT]
+    low = str(path).lower()
+    found = []
+    if low.endswith(_PY_EXT):
+        found = _PY_DEF.findall(text)
+    elif low.endswith(_JS_EXT):
+        found = _JS_DEF.findall(text)
+    found += _HUNK.findall(text)
+    out = []
+    for name in found:
+        if name not in out:
+            out.append(name)
+        if len(out) >= MAX_SYMBOLS:
+            break
+    return out
+
+
+def _language(path):
+    return _LANG.get(os.path.splitext(str(path))[1].lower(), "other")
+
+
+def _area(path):
+    folder = str(path).rpartition("/")[0]
+    return folder or "."
+
+
+def _index(record):
+    """`{path: (area, tests)}` from a code map record, for the paths it holds."""
+    out = {}
+    if not isinstance(record, dict):
+        return out
+    for area in record.get("areas") or ():
+        if not isinstance(area, dict):
+            continue
+        for entry in area.get("files") or ():
+            if isinstance(entry, dict) and isinstance(entry.get("path"), str):
+                tests = entry.get("tests")
+                out[entry["path"]] = (area.get("area"), [t for t in tests if isinstance(t, str)] if isinstance(tests, list) else [])
+    return out
+
+
+def _atomic(path, text, cap):
+    """Write `text` (at most `cap` bytes) whole: a temp file in the same folder, then a rename. A crash between the two
+    leaves the old file as it was."""
+    data = text.encode("utf-8")[:cap]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".scribe-", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+class Scribe:
+    """One scribe for one builder run. `start` begins the thread, `stop` writes once more and ends it. Nothing here raises
+    out of `start`, `stop` or `snapshot`: a fault is added to `errors` (and the last fault class to `last_fault`)."""
+
+    def __init__(self, root, task_id, agent, worktree, read_diff, build_map, now=time.time, interval_s=INTERVAL_S,
+                 tail=None, commit=None, title=""):
+        self.root, self.task_id, self.agent, self.worktree = root, task_id, agent, worktree
+        self.read_diff, self.build_map, self.now = read_diff, build_map, now
+        self.interval_s = interval_s
+        self.tail, self.commit, self.title = tail, commit, title
+        self.errors = 0
+        self.last_fault = None
+        self.writes = 0
+        self._stop = threading.Event()
+        self._thread = None
+        self._timeline = []
+        self._map = None
+        self._map_paths = None
+        self._map_at = None
+
+    # -- the thread ---------------------------------------------------------------------------------------------------
+
+    def start(self):
+        try:
+            if self._thread is not None or paths(self.root, self.task_id) is None:
+                return
+            self._thread = threading.Thread(target=self._run, name="scribe", daemon=True)
+            self._thread.start()
+        except Exception as exc:  # noqa: BLE001  a scribe that cannot start leaves the build as it was
+            self._fault(exc)
+
+    def stop(self):
+        try:
+            self._stop.set()
+            thread = self._thread
+            if thread is not None:
+                thread.join(timeout=5)
+            self.snapshot()
+        except Exception as exc:  # noqa: BLE001
+            self._fault(exc)
+
+    def _run(self):
+        try:
+            self.snapshot()
+            while not self._stop.wait(self.interval_s):
+                self.snapshot()
+        except BaseException as exc:  # noqa: BLE001  the thread never raises
+            self._fault(exc)
+
+    def _fault(self, exc):
+        self.errors += 1
+        self.last_fault = type(exc).__name__
+
+    # -- one write ----------------------------------------------------------------------------------------------------
+
+    def snapshot(self):
+        """Read the work as it is, and replace both files whole. Returns True when both were written. Never raises."""
+        try:
+            where = paths(self.root, self.task_id)
+            if where is None:
+                self.errors += 1
+                self.last_fault = "BadTaskId"
+                return False
+            changes = self._changes()
+            record = self._record(changes)
+            commit = self._call(self.commit)
+            files = self._files(changes, record)
+            slice_ = {"task": self.task_id, "agent": self.agent, "updated": self._iso(), "files": files,
+                      "areas": sorted({f["area"] for f in files}), "commit": commit if isinstance(commit, str) else None}
+            self._mark(len(files))
+            notes = self._notes(files, commit)
+            body = json.dumps(slice_, sort_keys=True, indent=1)
+            while len(body.encode("utf-8")) > SLICE_MAX and slice_["files"]:  # the cap drops whole files, never half a JSON
+                slice_["files"] = slice_["files"][:len(slice_["files"]) // 2]
+                slice_["areas"] = sorted({f["area"] for f in slice_["files"]})
+                body = json.dumps(slice_, sort_keys=True, indent=1)
+            _atomic(where["slice"], body, SLICE_MAX)
+            _atomic(where["notes"], notes, NOTES_MAX)
+            self.writes += 1
+            return True
+        except Exception as exc:  # noqa: BLE001
+            self._fault(exc)
+            return False
+
+    def _call(self, fn, *args):
+        if fn is None:
+            return None
+        try:
+            return fn(*args)
+        except Exception as exc:  # noqa: BLE001
+            self._fault(exc)
+            return None
+
+    def _changes(self):
+        got = self._call(self.read_diff, self.worktree)
+        out = []
+        for item in got if isinstance(got, (list, tuple)) else ():
+            try:
+                status, path, text = item
+            except (TypeError, ValueError):
+                self.errors += 1
+                continue
+            if status in STATUSES and isinstance(path, str) and path and not path.startswith("/") and ".." not in path.split("/"):
+                out.append((status, path, text if isinstance(text, str) else ""))
+            if len(out) >= MAX_FILES:
+                break
+        out.sort(key=lambda c: c[1])
+        return out
+
+    def _record(self, changes):
+        paths_now = tuple(p for _s, p, _t in changes)
+        due = self._map_at is None or (self.now() - self._map_at >= MAP_EVERY_S and paths_now != self._map_paths)
+        if due and paths_now:
+            self._map = self._call(self.build_map, self.worktree)
+            self._map_paths, self._map_at = paths_now, self.now()
+        return self._map
+
+    def _files(self, changes, record):
+        index = _index(record)
+        out = []
+        for status, path, text in changes:
+            area, tests = index.get(path, (None, []))
+            if _TEST_NAME.search(path):
+                tests = []
+            out.append({"path": path, "area": area if isinstance(area, str) else _area(path), "language": _language(path),
+                        "status": status, "symbols": [] if status == "deleted" else symbols_of(path, text),
+                        "tests": tests[:MAX_TESTS]})
+        return out
+
+    def _iso(self):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.now()))
+
+    def _mark(self, count):
+        stamp = time.strftime("%H:%M:%S", time.gmtime(self.now()))
+        if not self._timeline or self._timeline[-1][1] != count:
+            self._timeline.append((stamp, count))
+            del self._timeline[:-TIMELINE_MAX]
+
+    def _notes(self, files, commit):
+        lines = [f"# Notes of task {self.task_id}", ""]
+        if self.title:
+            cleaned = clean_line(self.title, self.worktree)
+            if cleaned:
+                lines += [f"Task: {cleaned}", ""]
+        lines += [f"Agent: {self.agent}", f"Updated: {self._iso()}",
+                  f"Commit: {commit if isinstance(commit, str) and commit else 'none yet'}", "",
+                  "These notes are written by code while the builder works. They hold names only, never file contents.", "",
+                  "## Timeline (time, files changed)"]
+        lines += [f"- {stamp}: {count}" for stamp, count in self._timeline] or ["- nothing changed yet"]
+        lines += ["", "## Files"]
+        if not files:
+            lines.append("- none yet")
+        for f in files:
+            lines.append(f"- {f['status']} {f['path']} (area {f['area']}, {f['language']})")
+            if f["symbols"]:
+                lines.append("  - names: " + ", ".join(f["symbols"][:12]))
+            if f["tests"]:
+                lines.append("  - tests that name it: " + ", ".join(f["tests"]))
+        lines += ["", "## The last lines the builder printed (filtered)"]
+        shown = []
+        for raw in self._call(self.tail) or ():
+            cleaned = clean_line(raw, self.worktree)
+            if cleaned:
+                shown.append(cleaned)
+        lines += [f"    {text}" for text in shown[-MAX_TAIL:]] or ["    none"]
+        return "\n".join(lines) + "\n"

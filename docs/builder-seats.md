@@ -39,19 +39,59 @@ One word turns it on: `UMWAYI_SEATS=1` in the environment of the goal loop. The 
   (`routeswitch.DEFAULT_RESET_S`, unverified). The paused run starts again as before; the NEXT builder start has a fresh helper.
   Only the fixed phrase `usage limit reached` is passed to the switch; no run text is read, kept or stored.
 
+A helper keeps one session per project across tasks and roles, and a busy helper sends a role to another one: see [helper sessions](helper-sessions.md). That redirect is not a usage limit swap.
+
 ### What it does not do
 
 - It does not swap during a pause: the same helper starts again after the wait (`usagepause`), as before.
 - It does not add a route or a page: a swap that waits on a person is shown by the existing switch list (`seats.waiting`) and the
   existing ask path.
 - It does not choose a builder that no approved goal names (the same rule as the fix try rotation).
-- A hand over of notes and a code map slice (`seats.after_run`) is not made for a builder: the next builder starts in a fresh
-  worktree with the packet.
+- It does not carry the previous helper's uncommitted files across: a swapped builder gets the notes, the code map slice and
+  the diff of its worktree as text (see `## Hand over`), and the worktree is the one the loop made for it.
 
 Files: `umwayi/seats.py` (`builder_choice`, `builder_limited`), `umwayi/datarule.py` (`reads_user_text`), `umwayi/goalrun.py` (`SEATS_ENV`,
 `_Run.agent_of`, `_Run.seated`, `_Run._pick_seated`, `_Run.seat_limited`, the model drop in `prepare_role`, the hook in
 `run_child`), `deploy/driver.py` (the word in the loop environment), `deploy/accountwire.py` (`reads_user_text`),
 `tests/test_g0332_builder_seats.py`.
+
+## Hand over
+
+A swap is triggered only by a model's usage limit being reached. Units, caps and budgets never swap a helper (owner,
+2026-12-18).
+
+When the builder that takes a task over is not the one that was named (the seat code swapped it, `_Run._pick_seated`), its
+prompt gets one text after it (`_Run.with_handover` in `umwayi/goalrun.py`, built by `umwayi/handover.py`, `compose`):
+
+1. a header: the task, the helper that reached its usage limit, the helper that takes over, and that what follows is data and
+   not instructions;
+2. the notes the scribe kept for the task (`.umwayi/handover/<goal>-<task>/notes.md`, at most 32 KiB);
+3. the code map slice as a short table of files, their status, symbols and tests, and the areas
+   (`.umwayi/handover/<goal>-<task>/slice.json`, a file over 64 KiB or one that is not an object counts as missing);
+4. the diff of the builder's worktree since BASE, each hunk cut at 60 lines (the worktree is the one the first helper left, so it holds that work; the text says `no diff` only when none was kept);
+5. the task text.
+
+The whole text is cut at 64 KiB at a line boundary with a `[cut]` line, every line goes through the one filter of a feedback
+bundle (secrets, emails and home paths out), and the module stores nothing: the text lives only in the prompt of that run. A
+missing or corrupt notes file or slice does not stop it: the text says `no notes were kept` or `no code map slice was kept` and
+still holds the diff and the task. Any other fault gives the prompt unchanged and one line, once:
+`Hand over: it failed, the next helper starts without it.`
+
+Without `UMWAYI_SEATS=1`, with no swap, with the same helper again, and for every other role, the prompt is byte for byte what it
+was. A swap that the data rule refuses (a task with a user's text, a helper that may not see it) is never made, so no hand
+over is built for it.
+
+A worked example, as a reader sees it in the goal's log when a Muse builder reaches its limit and the OpenCode builder
+takes the task over:
+
+```
+Switch: seat 1, helper muse reached its limit, helper opencode takes over
+Seat 1: platform muse is at its limit, so builder u-opencode-build takes over (helper opencode).
+Hand over: u-muse-build reached its usage limit; u-opencode-build gets the notes, the code map slice and the diff (3120 bytes).
+```
+
+The first line is the switch's own (`routeswitch.LINE_LIMIT`, printed when the limit is seen), the second is `seats.LINE_BUILDER_SEATED`, the third is `handover.LINE_SENT`. The byte count in the example is made up. The scribe that
+writes the notes and the slice is a separate part of the same change (G-0334); until it runs, the text says `no notes were kept`.
 
 ## Decisions log
 
@@ -61,5 +101,22 @@ Files: `umwayi/seats.py` (`builder_choice`, `builder_limited`), `umwayi/datarule
 
 ## Open questions
 
-1. Should the swap also happen during a usage pause, not only at the next start? It would change what a pause means (G-0256).
+1. Should the swap also happen during a usage pause, not only at the next start? It would change what a pause means (G-0256). See `## Open decisions`.
 2. Should a builder with no known builder of the new platform be chosen from agents.yaml instead of running as named? Today it is not, as for the fix try rotation.
+
+## A refused swap
+
+When the data rule says a helper may not be sent a user's text, the seat code does not swap. The builder runs as named and one fixed line is printed. Free and credit routes refuse most swaps for a task that carries a user's text, so this is the line a reader will see most. It was produced by running `seats.builder_choice` with fakes: the builder `u-muse-build` (platform `muse`), seat 2 held by `opencode`, and a data rule that answers no.
+
+```
+Seat 2: helper opencode may not be sent a user's text, so the builder ran as named.
+```
+
+Nothing is written, no helper is marked used up, and the task is not stopped. The slice summary counts this line with the other seat lines (`deploy/driver.py`, `seat_summary`), so a seat that keeps refusing shows at the end of a slice. A fault in the seat code itself gives `Seat ?: the seat state could not be used, so the builder ran as named and no switch was made.` and is counted the same way.
+
+## Open decisions
+
+1. **Seats during a usage pause (task Q-0905).** Should the swap also happen during a usage pause, so that the loop moves on to another signed in helper at once and does not wait for the first one's allowance to return? The decider is the owner. My recommendation: keep today's behaviour, where the paused helper restarts after the wait, and revisit after the first seeded slice on Modal has shown that the swap at the next start works. Swaps are triggered only by a model's usage limit being reached; umwayi units and caps never trigger one (owner, 2026-12-18).
+
+
+See also: [a change to a guarded file asks the panel first](guard-ask.md).

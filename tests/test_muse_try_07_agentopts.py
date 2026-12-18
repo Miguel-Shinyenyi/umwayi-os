@@ -196,14 +196,19 @@ class LongRunValidatorTests(unittest.TestCase):
         self.assertIsNone(found)
         self.assertEqual(problems[0].render(), "line 7: agent 1: session must be true or false")
 
-    def test_session_is_only_for_muse_or_claude_code(self):
-        for base in (KIRO_AGENT, OPENCODE_AGENT):
+    def test_kiro_may_say_session_true(self):
+        found, problems = check(KIRO_AGENT + "    session: true\n", self.root, self.work)
+        self.assertEqual(problems, [])
+        self.assertIs(found[0].session, True)
+
+    def test_session_is_only_for_muse_claude_code_or_kiro(self):
+        for base in (OPENCODE_AGENT,):
             with self.subTest(platform=base.split("\n")[1]):
                 found, problems = check(base + "    session: true\n", self.root, self.work)
                 self.assertIsNone(found)
                 self.assertEqual(problems[0].render(),
                                  f"line {2 + base.count(chr(10))}: "
-                                 "agent 1: session is only for platform muse or claude-code")
+                                 "agent 1: session is only for platform muse, claude-code or kiro")
 
 
 class EffortValidatorTests(unittest.TestCase):

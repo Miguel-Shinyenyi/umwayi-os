@@ -32,7 +32,16 @@ def _load() -> dict:
     return json.loads(GOLDEN.read_text(encoding="utf-8")) if GOLDEN.exists() else {}
 
 
+
 class WorkdirGoldenCase(BudgetCase):
+    def setUp(self):
+        """These goldens keep the argument lists of before the helper sessions (umwayi/helpersession.py): sessions are off here,
+        for this test only."""
+        super().setUp()
+        saved = os.environ.get("UMWAYI_SESSIONS")
+        os.environ["UMWAYI_SESSIONS"] = "0"
+        self.addCleanup(lambda: os.environ.pop("UMWAYI_SESSIONS", None) if saved is None else os.environ.__setitem__("UMWAYI_SESSIONS", saved))
+
     def norm(self, text) -> str:
         if not isinstance(text, str):
             return text

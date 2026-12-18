@@ -98,3 +98,4 @@ if [ "$again" = 1 ]; then
   rm -rf "$tmp"
 fi
 echo "umwayi-seed: copied. The next slice puts these files in the project's root, once, and never over a file that is there."
+echo "umwayi-seed: to give each helper its context and code map up front, run: python3 -m umwayi.orient warm (a dry run; add --go to run it)."

@@ -4604,6 +4604,37 @@ agent some approved goal of the root already names as a builder); without both t
 free route and a free credits provider from every swap, so on routes like the owner's own few swaps are made. No hand over of notes
 is made for a builder. Nothing here has run on Modal.
 
+### 539. The import path fix and the new probe pass rule of G-0331 are tested against fakes only
+
+A probe run on Modal is the only proof. The OpenCode import now builds its `runuser` command with the found path, but it has not run on Modal, so it is not known that the import then exits 0, or that OpenCode then answers with the owner's login and not on its free tier. The pass rule accepts a line that is the word `ready` anywhere in the output, so a CLI that prints that word in some other meaning with exit 0 would count as answered. The `ok` line names the model asked for, which for Claude Code and Muse is `default`, not a model that was read from the answer. Kimi's failure after a sign in (`Prompt turn ended with reason: failed`) has no known cause.
+
+### 541. The scribe is tested against fakes only and has not run beside a real builder (G-0334)
+
+The scribe writes `.umwayi/handover/<goal>-<task>/notes.md` and `slice.json` every 15 seconds while a task builder runs, and once more
+when it stops. It records names only: files, statuses, function and class names, the tests the code map names, the commit and the
+last filtered lines the builder printed. A change to a file that is not under git status is not seen, and the symbol names are read
+with simple patterns, so a language other than Python, JavaScript and TypeScript gets file names only. The code map is rebuilt at most
+once a minute. A fault in the scribe is counted and one line is printed; the build goes on. Nothing here has run on Modal or beside a
+real builder, and nothing reads the files yet until the hand over (G-0335) is built.
+
+### 542. The builder hand over is tested with fixture files only; it has never run on Modal or with a real usage limit (G-0335)
+
+These are facts of the code of this change. No slice ran with it on Modal.
+
+The hand over text (`umwayi/handover.py`) reads the notes and the code map slice that the scribe writes under `.umwayi/handover/<goal>-<task>/`; until the scribe runs, a swapped builder gets `no notes were kept` and only the diff and the task. The diff is read from the builder's worktree since BASE. After a usage limit the loop goes on in the worktree the first helper left (G-0256, `kept_tree` in `umwayi/goalrun.py`), so the new helper's diff holds the first helper's files; the diff part says `no diff` only when no worktree was kept. This is read from the code, not shown by a real run (Q-0928). The usage limit line is read by `usagepause.seen`; a helper that stops without printing it is not swapped. The size of the text is capped at 64 KiB; a helper with a smaller context window may not use all of it.
+
+### 543. The seat fault lines and the seed reason counts are tested against fakes only (G-0336)
+
+A fault in the seat code gives the builder as named and a fixed line, never a stop. The slice summary counts seat lines by their text and keeps at most twenty different ones. The seed output names reason words and counts, never a file name. A state folder name that holds token, auth, secret, key, credential or password is left out of a `--with-state` seed by its name alone, so an ordinary file with such a word in its name is also left out and counted. Nothing here has run on Modal. The swap during a usage pause is not decided (Q-0905).
+
+### 544. The helper orientation is tested against fakes only (G-0338)
+
+The overall context and the code map go ahead of the first prompt of a new helper session, once. The text is at most 48 KiB, cut at a line, and a helper the data rule does not allow gets the public parts only. A start where umwayi holds no session (session false, OpenCode over ACP) repeats a short text of 12 KiB that reads the recorded code map and never builds one. Whether a session really remembers the text is shown only by a real run: nothing here has run on Modal or with a real helper. Kiro `--resume` resumes the most recent conversation of its directory, so a task worktree may not find it. A context update turn goes to every helper in use when the main goal is written by the panel talk; a main goal written by a project start or edited by hand does not trigger it. The manual command is a dry run unless `--go`.
+
+### 545. A guarded file goes to the panel first, tested against fakes only, with no real judges wired (G-0339)
+
+The gate in `umwayi/guardask.py` asks the panel before the owner when a plan lists a protected file, and tells the owner once when the panel says no. It is tested against fakes. No real judge is supplied yet: `_PlanRun.guard_judge` is `None`, because the panel's judges run in `deploy/panelstep.py`, which only the owner edits. Until a caller supplies them, every ask is undecided and the owner is told. The panel's never list stays as it was, so owner files, workflows, budgets and the panel's own files always go to the owner. A file that a guard test pins but no list names is stopped by CI, not by this gate.
+
 ## Deploy
 
 ### 537. The seed step has never run on Modal, and the two way sync is a design only (G-0326)
@@ -4616,3 +4647,16 @@ These are facts of the code of this change. No slice ran with it on Modal.
 - The seed leaves locks, pids, sockets, tokens and a `backup/` folder out of `.umwayi/` and counts them. Whether anything else in `.umwayi/` is tied to the machine it was made on is not known.
 - Nothing syncs back. A change made on Modal does not reach your machine, and a change made on your machine after the seed does not reach Modal. `docs/modal-seed-and-sync.md` is a design with three options and a recommendation, waiting for the owner's decision.
 - The onboarding page (`docs/onboard-existing-project.md`) was read from the code and not run on a project that is not umwayi-os.
+
+## Helper sessions (Q-0901), found while building it
+
+### 540. a helper resumes one session per project, and only Claude Code is known to resume
+
+These are facts of the code of this change. No real helper ran with it.
+
+- Every helper is assumed to resume until a real run shows it cannot. Claude Code resumes with `--resume UUID`, Muse `exec` carries the same `--session-id UUID` and Kiro passes `--resume` (the most recent conversation of its directory); none of these has run on Modal. OpenCode (over ACP) has no session flag and starts as before. The platform list of `helpersession.NO_RESUME` is empty.
+- A session shared by all roles of a helper means a judge or tester can remember the builder's reasoning. The opt out is `session: false` on the agent in `agents.yaml`, an owner file not edited here.
+- A busy helper sends the role to the next free helper of the row (seats on), or waits up to 600 seconds, then the run is not started (exit 2). No second session is ever made, so a long build can make a judge or tester skip a run.
+- No compaction and no new generation when a session is full are built.
+
+The busy helper redirect gets its row of helpers from the goal loop (`UMWAYI_ROW`, made by `seats.redirect_row`). A run started outside the goal loop has no row, so it lists no other helper: the role waits for the lock and is then skipped.
