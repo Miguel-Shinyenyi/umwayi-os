@@ -147,6 +147,23 @@ Type nothing after the package name. Anything else on that line is installed too
 
 **The first deploy, by hand, watched.** From the umwayi-os folder, once the Secrets above exist: `~/umwayi-modal-venv312/bin/modal deploy deploy/modal_projects.py`, then `modal run deploy/modal_projects.py::probe`, then one slice (steps 3 to 6 above). Only then give the two GitHub secrets. The first run on a real Modal is the first proof that the options in `modal_projects.py` are right.
 
+#### Every download in the image, and what each step assumes (G-0313)
+
+Each line is in `deploy/imagecmds.py`. Each one downloads to a file, checks the checksum written in that file, and only then unpacks. A line that finds no program, or finds two, fails the build. Each ends with the program's own `--version`, so a program that cannot start fails the build and not a slice. Nothing was downloaded to read an archive: the layout assumptions below come from the Mac's own install and the pages named in `deploy/imagecmds.py`, and the only proof is a real Modal build.
+
+| Step | File | Checksum | Layout assumption | Proof |
+|---|---|---|---|---|
+| Node.js | `node-v24.24.0-linux-x64.tar.xz` | sha256 from `SHASUMS256.txt` | The archive has one top folder with `bin/`, so `--strip-components=1` into `/usr/local` works. | The line ends with `test "$(node --version)" = "v24.24.0"`. |
+| OpenCode | `opencode-linux-x64.tar.gz` | sha256 shown by GitHub for the release asset | A file named `opencode` is somewhere in the archive. The first match is installed. | `opencode --version` at the end of the line. |
+| Droid | `droid` (one binary) | sha256 from the `.sha256` file next to it | The download is the program, not an archive. | `droid --version` at the end of the line. |
+| Antigravity | `cli_linux_x64.tar.gz` | sha512 from its manifest | Exactly one file named `antigravity` or `agy` is in the archive. None or two fails the build. | `agy --version` through the wrapper at the end of the line. |
+| Muse Code | `https://dev.meta.ai/install.sh` | none (the named unpinned installer) | The script puts a launcher in `/opt/muse/bin`; the program may or may not be fetched at build. | Its sha256 and version go to `/opt/umwayi-os/build-info.txt`. The build does not fail on a missing program. |
+| npm and pip packages | one exact version each | the registry | `npm install --global NAME@X.Y.Z`, `pip install NAME==X.Y.Z`. | Pinned by version only, no hashes (see the limits part). |
+
+The Antigravity wrapper bakes in the path found at build time. A new release that moves the program inside the archive fails the build at the `find` step, which is the point.
+
+**A scheduled slice has two hard limits** (read by `tests/test_g0313_g0314.py`): the container time limit is `TIMEOUT_S = 19800` seconds, which is the slice length `SLICE_S = 18000` (5 hours) plus 1800 seconds, and the day cap of the self project is `daily_cap_uu = 300` UU in `deploy/projects.json`. The schedule `0 */6 * * *` starts at most 4 slices a day, so a day holds at most 4 slices of 5 hours. The deploy run summary does not print these values yet. That needs an edit of `.github/workflows/deploy.yml`, which waits for the owner's yes.
+
 #### Sign-in of each helper (G-0304 PR 4)
 
 At every slice start the container runs each installed helper's own read only status command as the project's user, keeps only the exit code and prints one line: `signed in`, `not signed in (repair: ...)` or `sign_in_unchecked`. No value is printed. The names of the commands are from each CLI's own help on the owner's Mac (2026-12-17).

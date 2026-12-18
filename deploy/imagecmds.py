@@ -63,23 +63,27 @@ NODE_COMMANDS = (
     checked_download(NODE_URL, NODE_SHA256, NODE_FILE,
                      "tar -xJf {file} -C /usr/local --strip-components=1 && " + f'test "$(node --version)" = "v{NODE_VERSION}"'),
 )
-OPENCODE_COMMANDS = (
-    checked_download(OPENCODE_URL, OPENCODE_SHA256, OPENCODE_FILE,
-                     "mkdir -p /opt/opencode && tar -xzf {file} -C /opt/opencode && "
-                     "bin=\"$(find /opt/opencode -type f -name opencode | head -n 1)\" && test -n \"$bin\" && "
-                     "install -m 0755 \"$bin\" /usr/local/bin/opencode && test -x /usr/local/bin/opencode"),
-)
-DROID_COMMANDS = (
-    checked_download(DROID_URL, DROID_SHA256, "droid", "install -m 0755 {file} /usr/local/bin/droid"),
-)
-AGY_COMMANDS = (
-    checked_download(AGY_URL, AGY_SHA512, AGY_FILE,
-                     "mkdir -p /opt/agy && tar -xzf {file} -C /opt/agy && "
-                     "bin=\"$(find /opt/agy -type f \\( -name antigravity -o -name agy \\) | head -n 1)\" && test -n \"$bin\" && "
-                     "chmod 0755 \"$bin\" && "
-                     "printf '#!/bin/sh\\nAGY_CLI_DISABLE_AUTO_UPDATE=true exec %s \"$@\"\\n' \"$bin\" > /usr/local/bin/agy && "
-                     "chmod 0755 /usr/local/bin/agy && test -x /usr/local/bin/agy"),
-)
+# What is done with a downloaded archive. These are named so a test can run them on a fake archive in a temporary
+# folder (`tests/test_g0313_g0314.py`). `{file}` is the checked download. Each line ends with the program's own
+# `--version`, so a build that installed something that cannot start fails there and not in a slice (G-0313 point 3).
+OPENCODE_UNPACK = ("mkdir -p /opt/opencode && tar -xzf {file} -C /opt/opencode && "
+                   "bin=\"$(find /opt/opencode -type f -name opencode | head -n 1)\" && test -n \"$bin\" && "
+                   "install -m 0755 \"$bin\" /usr/local/bin/opencode && test -x /usr/local/bin/opencode && "
+                   "opencode --version > /dev/null")
+OPENCODE_COMMANDS = (checked_download(OPENCODE_URL, OPENCODE_SHA256, OPENCODE_FILE, OPENCODE_UNPACK),)
+DROID_UNPACK = "install -m 0755 {file} /usr/local/bin/droid && droid --version > /dev/null"
+DROID_COMMANDS = (checked_download(DROID_URL, DROID_SHA256, "droid", DROID_UNPACK),)
+# Antigravity: the archive holds one program. Its name is `antigravity` on the owner's Mac (the Homebrew package) and `agy`
+# is the wrapper name this image gives it. No archive of this release was listed (nothing is downloaded outside a build),
+# so either name is accepted, but exactly ONE file may match: none or two fails the build, so the choice never depends on
+# the order of a folder. The wrapper bakes in the path found at build time and turns off the program's own updates.
+AGY_UNPACK = ("mkdir -p /opt/agy && tar -xzf {file} -C /opt/agy && "
+              "found=\"$(find /opt/agy -type f \\( -name antigravity -o -name agy \\))\" && "
+              "test \"$(printf '%s\\n' \"$found\" | grep -c .)\" = 1 && bin=\"$found\" && "
+              "chmod 0755 \"$bin\" && "
+              "printf '#!/bin/sh\\nAGY_CLI_DISABLE_AUTO_UPDATE=true exec %s \"$@\"\\n' \"$bin\" > /usr/local/bin/agy && "
+              "chmod 0755 /usr/local/bin/agy && test -x /usr/local/bin/agy && agy --version > /dev/null")
+AGY_COMMANDS = (checked_download(AGY_URL, AGY_SHA512, AGY_FILE, AGY_UNPACK),)
 # Muse Code: the file is downloaded, never piped. `install.sh` puts only the launcher in MUSE_INSTALL_DIR; the launcher
 # fetches the program into the same folder (`MUSE_LAUNCHER_INSTALL=1`), and may need a sign in to do that. So the line
 # tries it at build time and records the outcome in BUILD_INFO either way. A wrapper in /usr/local/bin starts the

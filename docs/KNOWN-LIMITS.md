@@ -3711,6 +3711,18 @@ A merge to main deploys to Modal only after the tests of that merge pass, throug
 - Unverified: that `with_mount_options(read_only=True)` and `modal.Function.from_name(...).remote(owner, payload)` work from inside a slice on Modal (nothing was deployed); that a Volume keeps file modes and is committed when `modal shell` ends; that Codex and OpenCode and the route CLIs have a device code sign-in that works in a container (Muse Code's launcher uses the device code grant, not run).
 - Where each login folder comes from: Muse Code from its own launcher script, Codex from its docs, OpenCode from public docs and third party pages (OpenCode 2.x keeps a database in its data folder), Claude Code from its docs, Copilot, Kimi, Amp, Droid and Vibe from folder names that exist on the owner's Mac (names only, no file opened). None was read from a CLI in a container, so each folder is unverified there. Status commands: `claude auth status`, `codex login status` and `muse usage`, from each CLI's help; the others have none and stay `sign_in_unchecked`. A device code sign-in is verified in the help only for Codex (`--device-auth`), and from source for Muse's launcher; it is unverified for the rest.
 
+### 528. The schedule is live, and the image install steps and the Modal client are pinned by version only (G-0313, G-0314)
+
+The self project is enabled in `deploy/projects.json` (the owner, 2026-12-18). From the next deploy a slice of it is scheduled every six hours (`0 */6 * * *`), unattended. These are the facts of the code of this change. No real slice has run.
+
+- The schedule is live from the next deploy after the merge of the enable change. A slice with no helper signed in, or with an `owner` key that is empty or not 16 lowercase hex characters, starts nothing and prints one fixed line that names the key. The two cases are tests in `tests/test_g0313_g0314.py`. Whether a real slice with a real login folder works is not proven.
+- Who can switch it off: the owner sets `"enabled": false` for the project in `deploy/projects.json` through a pull request (the next deploy removes the schedule), or stops the app `umwayi-os-projects` in the Modal dashboard at once. A flag file (`modal run deploy/modal_projects.py::flag --project ID`) ends the loop after the work in hand.
+- The cost limits are a container time limit of 19800 seconds per slice and the day cap of 300 UU of AI helpers per project. At most 4 slices start a day. What Modal itself charges is not counted by the budget governor. The deploy run summary does not print the limits yet.
+- The Modal client on the owner's Mac is installed with `pip install modal==1.7.1`, which is pinned by version only. There are no hashes, so a changed file under the same version on the package index would be installed. The same is true of the npm and pip packages in the image (one exact version each, no hashes).
+- The Antigravity step accepts the program under either name, `antigravity` or `agy`, and fails the build when none or two match. No archive of that release was listed, so which name it carries is unverified until a real build. The wrapper bakes in the path found at build.
+- The end of build check is each program's own `--version`. For Antigravity that flag is unverified. If it does not exist, the build fails at that step and the line names it.
+- The setup script `docs/umwayi-modal-setup.sh` refuses any word but `--fresh` and `--dry`, so a stray word cannot become a second package. It does not check hashes or the Python it finds.
+
 ## Concurrency step 3 (two goal helpers and two task runs at once)
 
 ### 404. What two runs at once share is not proven with real helpers

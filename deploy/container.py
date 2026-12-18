@@ -262,7 +262,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         out(login_store.line(project.id, {"present": [c for c, v in on_volume.items() if v],
                                           "absent": [c for c, v in on_volume.items() if not v]}))
         if login_base is None:
-            out(f"project {project.id}: no owner is set for this project, so no sign in file is copied from anyone.")
+            out(f"project {project.id}: no owner is set for this project (the key `owner` of its entry in deploy/projects.json "
+                "is missing, empty or not 16 lowercase hex characters), so no sign in file is copied from anyone.")
     # a sign in file is only in the home after the restore, so the check is repeated then (below)
     problem = (HELPER_MISSING if not report["installed"]
                else (None if report["signed"] >= 1 or any(on_volume.values()) else NO_SIGN_IN))
