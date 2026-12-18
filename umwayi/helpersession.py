@@ -19,7 +19,7 @@ What this file does, with no subprocess, no network and no model call:
 Flags are the platforms' own, read from their `--help` on 2026-12-18: Claude Code `--session-id UUID` creates and
 `--resume UUID` resumes; Muse `exec --session-id UUID` ("Use a specific session id", the same id every start); Kiro
 `chat --resume` ("Resume the most recent conversation from this directory"). Every helper is ASSUMED to resume until a real
-run shows it cannot (the owner, 2026-12-18): `NO_RESUME` lists the platforms a recorded fact shows cannot, and is empty.
+run shows it cannot (the owner, 2026-12-18): `NO_RESUME` lists the platforms a recorded fact shows cannot. That list has no entry yet.
 OpenCode runs as `opencode acp`, whose help shows no session flag; the other CLIs have no run path here yet.
 """
 from __future__ import annotations

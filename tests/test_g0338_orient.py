@@ -280,6 +280,7 @@ class RunAgentTests(Base):
         for p in self.patches:
             p.start()
             self.addCleanup(p.stop)
+        os.environ.pop(orient.ENV_OFF, None)  # tests/__init__.py turns it off; these tests need it on (patch.dict restores it)
 
     def run_c(self, prompt="task"):
         return agents.run_agent(self.root, "c", prompt, lambda: "2026-12-18")
@@ -386,7 +387,7 @@ class SourceTests(unittest.TestCase):
 
     def test_the_docs_exist_and_link(self):
         doc = (REPO / "docs" / "helper-orientation.md").read_text(encoding="utf-8")
-        self.assertIn("helper-sessions.md", doc)
+        self.assertIn("(helper-sessions.md)", doc)
         self.assertIn("helper-orientation.md", (REPO / "docs" / "helper-sessions.md").read_text(encoding="utf-8"))
         self.assertNotIn("—", doc)
 

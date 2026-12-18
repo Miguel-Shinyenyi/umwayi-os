@@ -34,7 +34,7 @@ Every helper is ASSUMED to resume until a real run shows it cannot (owner, 2026-
 
 ### The orientation
 
-A new session also gets the overall context and the code map once, ahead of its first prompt. See `docs/helper-orientation.md`.
+A new session also gets the overall context and the code map once, ahead of its first prompt. See [helper orientation](helper-orientation.md).
 
 ### The record
 

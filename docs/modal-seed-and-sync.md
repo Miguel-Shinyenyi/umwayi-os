@@ -22,7 +22,7 @@ Like `/etc/skel`, which fills a new user's home with defaults once and never ove
 
 Why two steps: the driver clones into `<home>/root` only when `root/.git` is absent, and a clone into a folder that already holds files fails. So the files wait in `.seed` until the clone has made the root.
 
-After the seed, each helper in use gets the overall context and the code map once in its one session: see `docs/helper-orientation.md`.
+After the seed, each helper in use gets the overall context and the code map once in its one session: see [helper orientation](helper-orientation.md).
 
 Failure behaviour: a seed that cannot be staged or placed prints one line and the slice goes on. A root that does not exist yet keeps the staging for the next start.
 

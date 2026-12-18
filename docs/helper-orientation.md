@@ -40,7 +40,7 @@ By default no extra call is made and nothing is stored. The text adds up to 48 K
 
 ### Independence
 
-A judge or tester in the builder's session can remember the builder's reasoning. See `docs/helper-sessions.md`, section Independent review.
+A judge or tester in the builder's session can remember the builder's reasoning. See [helper sessions](helper-sessions.md), section Independent review.
 
 ## Decisions log
 
