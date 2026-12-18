@@ -350,7 +350,7 @@ class RedirectTests(Base):
         from umwayi import goalrun, seats
         run = types.SimpleNamespace(root=self.root)
         with unittest.mock.patch.dict(os.environ, {"UMWAYI_SEATS": "1"}), \
-                unittest.mock.patch.object(seats, "redirect_row", side_effect=RuntimeError("x")):
+                unittest.mock.patch.object(seats, "redirect_row_checked", side_effect=RuntimeError("x")):
             env = {"UMWAYI_ROW": "stale"}
             goalrun._Run.put_row(run, env)
             self.assertNotIn("UMWAYI_ROW", env)

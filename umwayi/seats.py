@@ -18,6 +18,8 @@ No key, no run text and no notes are ever written by this module.
 """
 from __future__ import annotations
 
+import re
+
 from umwayi import routeswitch as rsw
 from umwayi.datarule import reads_user_text  # noqa: F401  the one data rule (G-0332); the name is kept for patching in tests
 
@@ -48,15 +50,21 @@ def redirect_row(root, now) -> list:
     """The helpers a busy role may be sent to, as platform names in the fixed order: Claude Code first, then the pool, each
     pool helper only while it is not at a usage limit. The busy helper redirect (`umwayi/helpersession.py`) takes this row
     from the goal loop (`UMWAYI_ROW`), so that module never reads the routes file itself. A bad or absent routes file gives
-    Claude Code only, a fault gives an empty row. Never raises."""
+    Claude Code only, a fault gives an empty row. Never raises. `redirect_row_checked` also says the fault."""
+    return redirect_row_checked(root, now)[0]
+
+
+def redirect_row_checked(root, now):
+    """`(row, line)`: the row of `redirect_row` and, when a real fault made it empty, one fixed line naming the class of the
+    exception (G-0328 point 3); None otherwise. Never raises."""
     try:
         state = rsw.read_state(root)
         row = [CONSTANT]
         if state.get("ok"):
             row += [h for h in rsw.pool(root) if isinstance(h, str) and rsw.is_fresh(state, h, int(now))]
-        return row
-    except Exception:  # noqa: BLE001 - the row is a help for a busy helper, a fault gives no other helper
-        return []
+        return row, None
+    except Exception as exc:  # noqa: BLE001 - the row is a help for a busy helper, a fault gives no other helper
+        return [], fault_line(LINE_ROW_FAULT, "all", exc)
 
 
 def state_ok(root) -> bool:
@@ -198,9 +206,33 @@ LINE_BUILDER_NONE = "Seat %d: no other helper is free, so the builder ran as nam
 LINE_BUILDER_NO_AGENT = "Seat %d: helper %s holds the seat but no known builder uses it, so the builder ran as named."
 LINE_BUILDER_DATA = "Seat %d: helper %s may not be sent a user's text, so the builder ran as named."
 LINE_BUILDER_SEATED = "Seat %d: platform %s is at its limit, so builder %s takes over (helper %s)."
-LINE_BUILDER_FAULT = "Seat ?: the seat state could not be used, so the builder ran as named and no switch was made."
-LINE_BUILDER_LIMIT_FAULT = "Seat ?: a usage limit could not be recorded, so nothing was changed and the seats stay as they were."
+# G-0328 points 3 and 4: a fault line names the seat (its number, else the platform, `?` only when unknown) and the CLASS of the
+# exception, never its text (the text may hold a path or a value). `fault_line` fills a template; the class is always last.
+LINE_BUILDER_FAULT = "Seat %s: the seat state could not be used, so the builder ran as named and no switch was made (%s)."
+LINE_BUILDER_LIMIT_FAULT = "Seat %s: a usage limit could not be recorded, so nothing was changed and the seats stay as they were (%s)."
+LINE_ROW_FAULT = "Seat %s: the free helpers could not be read, so no other helper is offered to a busy role (%s)."
 LIMIT_TEXT = "usage limit reached"  # one fixed phrase that the switch reads as a limit; nothing else is ever passed
+
+
+_WORD = re.compile(r"[A-Za-z0-9_.-]{1,40}")
+
+
+def seat_label(root, platform) -> str:
+    """The name of a seat for a fault line: its number when it is known, else the platform name, else `?`. Never raises."""
+    try:
+        seat = seat_for(root, platform)
+        if isinstance(seat, int) and not isinstance(seat, bool):
+            return str(seat)
+    except Exception:  # noqa: BLE001
+        pass
+    return platform if isinstance(platform, str) and _WORD.fullmatch(platform) else "?"
+
+
+def fault_line(template, label, exc) -> str:
+    """`template` with the seat `label` and the class name of `exc` (a plain word, never the message). Never raises."""
+    name = type(exc).__name__ if exc is not None else "Error"
+    return template % (label if isinstance(label, str) and (label == "?" or _WORD.fullmatch(label)) else "?",
+                       name if _WORD.fullmatch(name) else "Error")
 
 
 def builder_choice(root, agent, platform, by_platform, now, may_see=None) -> dict:
@@ -209,8 +241,8 @@ def builder_choice(root, agent, platform, by_platform, now, may_see=None) -> dic
     `_builder_choice` below."""
     try:
         return _builder_choice(root, agent, platform, by_platform, now, may_see)
-    except Exception:  # noqa: BLE001  the seat code never stops a builder
-        return {"agent": agent, "line": LINE_BUILDER_FAULT}
+    except Exception as exc:  # noqa: BLE001  the seat code never stops a builder
+        return {"agent": agent, "line": fault_line(LINE_BUILDER_FAULT, seat_label(root, platform), exc)}
 
 
 def _builder_choice(root, agent, platform, by_platform, now, may_see=None) -> dict:
@@ -254,8 +286,8 @@ def builder_limited(root, platform, now, reset_s: int = rsw.DEFAULT_RESET_S) -> 
     `_builder_limited` below."""
     try:
         return _builder_limited(root, platform, now, reset_s)
-    except Exception:  # noqa: BLE001  the seat code never stops a builder
-        return {"line": LINE_BUILDER_LIMIT_FAULT}
+    except Exception as exc:  # noqa: BLE001  the seat code never stops a builder
+        return {"line": fault_line(LINE_BUILDER_LIMIT_FAULT, seat_label(root, platform), exc)}
 
 
 def _builder_limited(root, platform, now, reset_s: int = rsw.DEFAULT_RESET_S) -> dict:

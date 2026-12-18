@@ -65,6 +65,25 @@ A judge or a tester that shares the builder's session can remember the builder's
 
 The CLIs compact their own context. umwayi does not compact. No help text read here names a context-full message, so a new generation (a new id suffix when a session is too full) is NOT built. That is an open limit.
 
+## Which resumes are verified (G-0328 point 8)
+
+Every helper is assumed to resume until a real run shows it does not. Nothing below is verified yet. A row is flipped only by a real
+run on a real helper, and the flip is an edit of this table (a test lists every platform of `helpersession.PLATFORMS` here).
+
+| Platform word | CLI | Resume flag used | Verified |
+| --- | --- | --- | --- |
+| claude-code | Claude Code | `--session-id`, then `--resume` | unverified (assumed until a real run) |
+| muse | Muse | `exec --session-id` | unverified (assumed until a real run) |
+| kiro | Kiro | `--resume` | unverified (assumed until a real run) |
+| opencode | OpenCode | none used here (`opencode acp`) | unverified (assumed until a real run) |
+| codex | Codex | no run path yet | unverified (assumed until a real run) |
+| copilot | Copilot | no run path yet | unverified (assumed until a real run) |
+| kimi | Kimi | no run path yet | unverified (assumed until a real run) |
+| amp | Amp | no run path yet | unverified (assumed until a real run) |
+| droid | Droid | no run path yet | unverified (assumed until a real run) |
+| vibe | Vibe | no run path yet | unverified (assumed until a real run) |
+| agy | Agy | no run path yet | unverified (assumed until a real run) |
+
 ## Decisions log
 
 - 2026-12-18, owner: one session per helper and per project, never shared across projects or users.

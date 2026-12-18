@@ -3870,6 +3870,8 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
         busy (another role holds its session): nothing was started then."""
         with helpersession.use(root, a.name, a.platform, session=getattr(a, "session", None), wait_s=wait_s) as sess:
             if sess is not None and sess.busy:
+                if getattr(sess, "fault", False):  # the lock file could not be opened: no run, no redirect, no wait (G-0328)
+                    return _NoRun(), Result(2, [helpersession.LINE_LOCK_FAULT + " (exit 2)"])
                 return None
             # The orientation (umwayi/orient.py): the overall context and the code map, ahead of the first prompt of a new session
             # (a short one at every start where nothing remembers). No extra model call. A fault leaves the prompt as it was.

@@ -87,20 +87,24 @@ class CorruptStateTests(unittest.TestCase):
             with self.subTest(type(exc).__name__), mock.patch.object(rsw, "read_state", side_effect=exc):
                 got = seats.builder_choice(self.root, "u-muse-build", "muse", BY, 1000, may_see=lambda n: True)
                 lim = seats.builder_limited(self.root, "muse", 1000)
-                self.assertEqual(got, {"agent": "u-muse-build", "line": seats.LINE_BUILDER_FAULT})
-                self.assertEqual(lim, {"line": seats.LINE_BUILDER_LIMIT_FAULT})
+                self.assertEqual(got["agent"], "u-muse-build")
+                self.assertRegex(got["line"], r"^Seat \S+: the seat state could not be used.* \(%s\)\.$" % type(exc).__name__)
+                self.assertRegex(lim["line"], r"^Seat \S+: a usage limit could not be recorded.* \(%s\)\.$" % type(exc).__name__)
 
     def test_a_fault_inside_the_choice_is_caught_whatever_it_is(self):
         with mock.patch.object(seats, "helper_for", side_effect=ValueError("v")):
             with mock.patch.object(rsw, "read_state", return_value={"ok": True, "seats": ["claude-code", "muse", None],
                                                                     "used_up": {}, "switches": []}):
                 got = seats.builder_choice(self.root, "u-muse-build", "muse", BY, 1000, may_see=lambda n: True)
-        self.assertEqual(got, {"agent": "u-muse-build", "line": seats.LINE_BUILDER_FAULT})
+        self.assertEqual(got["agent"], "u-muse-build")
+        self.assertRegex(got["line"], r"^Seat \S+: the seat state could not be used.* \(ValueError\)\.$")
 
-    def test_the_fixed_lines_carry_no_value(self):
-        for line in (seats.LINE_BUILDER_FAULT, seats.LINE_BUILDER_LIMIT_FAULT):
+    def test_the_fault_lines_carry_no_value(self):
+        for template in (seats.LINE_BUILDER_FAULT, seats.LINE_BUILDER_LIMIT_FAULT, seats.LINE_ROW_FAULT):
+            line = seats.fault_line(template, "2", KeyError("/private/secret/path"))  # G-0328 point 3: the class, never the text
+            self.assertNotIn("secret", line)
             self.assertNotRegex(line, r"[%{]")
-            self.assertLess(len(line), 140)
+            self.assertLess(len(line), 160)
 
 
 class RefusedSwapLineTests(unittest.TestCase):
@@ -133,13 +137,15 @@ class SeatSummaryTests(td.Case):
     def test_seat_lines_are_counted_and_printed_at_the_end(self):
         d = self.driver()
         stamp = "2026-12-18T14:57:09Z "
-        self.feed(d, [stamp + seats.LINE_BUILDER_FAULT, stamp + seats.LINE_BUILDER_FAULT, "other output",
+        fault = seats.fault_line(seats.LINE_BUILDER_FAULT, "2", KeyError("k"))
+        self.feed(d, [stamp + fault, stamp + fault, "other output",
                       stamp + seats.LINE_BUILDER_DATA % (2, "opencode")])
         before = len(self.out)
         d.seat_summary()
         said = self.out[before:]
         self.assertEqual(said[0], "Project " + d.p.id + ": 3 seat lines in this slice, 2 different:")
-        self.assertIn("Project " + d.p.id + ":   x2 " + seats.LINE_BUILDER_FAULT, said)
+        self.assertIn("Project " + d.p.id + ":   x2 " + fault, said)
+        self.assertIn("Project " + d.p.id + ": Seat faults: 2", said)  # G-0328 point 3
         self.assertIn("Project " + d.p.id + ":   x1 " + seats.LINE_BUILDER_DATA % (2, "opencode"), said)
 
     def test_no_seat_line_prints_nothing(self):

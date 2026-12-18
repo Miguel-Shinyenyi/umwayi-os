@@ -113,7 +113,8 @@ class SeatedBuilderTests(unittest.TestCase):
             raise RuntimeError("boom")
         run, got, _again, _c = self.run_with(choice)
         self.assertEqual(got, "u-muse-build")
-        self.assertEqual(run.said, [seats.LINE_BUILDER_FAULT])  # G-0327 point 2: said, not silent
+        self.assertEqual(len(run.said), 1)  # G-0327 point 2: said, not silent; G-0328 points 3 and 4: the seat and the class of the fault
+        self.assertRegex(run.said[0], r"^Seat \S+: the seat state could not be used.* \(RuntimeError\)\.$")
         self.assertFalse(run.__dict__.get("_seat_changed"))
 
     def test_an_unchanged_choice_keeps_the_packet_model(self):
@@ -141,7 +142,8 @@ class SeatedBuilderTests(unittest.TestCase):
         run = fake_run()
         with mock.patch.object(goalrun.agents, "load", side_effect=RuntimeError("x")):
             call("seat_limited", run, "u-muse-build")
-        self.assertEqual(run.said, [seats.LINE_BUILDER_LIMIT_FAULT])  # G-0327 point 2
+        self.assertEqual(len(run.said), 1)  # G-0327 point 2
+        self.assertRegex(run.said[0], r"^Seat \S+: a usage limit could not be recorded.* \(RuntimeError\)\.$")
 
 
 class SourceShapeTests(unittest.TestCase):
