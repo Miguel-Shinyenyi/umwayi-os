@@ -4521,13 +4521,25 @@ These are facts of the code of this change. The first real run is `modal run dep
 
 ## Helpers
 
-### 530. The helper seats are built and tested, but nothing in the driver calls them yet (G-0316)
+### 530. The helper seats are tested with fake helpers only (G-0316)
 
 `umwayi/seats.py` is the one place where a run asks for a helper and tells the switch how the run ended. `deploy/seatwire.py` gives it a real runner and the data rule. Both are tested with fake helpers only: no real CLI was started and no helper was swapped on a real limit message.
 
-- Nothing calls the seats. The call site belongs in `deploy/panelstep.py` or `deploy/driver.py`, which are owner files, so the one line that wires it is left for the owner: `deploy.seatwire.run_task(root, seat, prompt, task=..., files=..., user_text=...)` in place of the single helper run of a step. Until the owner adds it, every run still uses the helper it used before, and the switch changes nothing.
+- The one caller of the seats is `shadow._agent_run` in `deploy/shadow.py` (G-0318, the owner's yes of 2026-12-18). Builder runs for goals start in `umwayi/goalrun.py` and are not seated yet: see the G-0318 part.
 - The seats depend on the fixes of G-0307 to G-0309 in `umwayi/routeswitch.py` and `umwayi/routetable.py` (the data rule, the unknown stop that swaps only on a repeat, the routes lock, the checked probe record). Without them a task that carries a user's text seats no helper at all, which is safe but stops that task. Four of the 28 tests are skipped in a tree that lacks them.
 - The limit message of each route is a guess. A run is read for the words of its route, then for generic words (rate limit, quota, 429), and only the first 64 KiB of its output is read. A real limit message that no pattern matches counts as an unknown stop: it swaps the helper on its second one in a row, and shows the first to the owner.
 - The one hour rest after a limit is a guess. The real reset time of each plan is unverified.
-- A switch is shown to the user and to the project admin through `seats.waiting`, and their answers are stored by `seats.answer`. The page that shows the list and takes the answer is not built: the app has no route for it yet, and a new account route is an owner stop.
+- A switch is shown to the user and to the project admin through `seats.waiting`, and their answers are stored by `seats.answer`. The accounts pages list and answer them (G-0318); the answer never stops or starts a run.
 - The hand over passes the previous helper's notes file and the code map slice. If the code map cannot be built the seat stays empty and the line says so. The empty seat is filled at the next run.
+
+### 531. The seats work through one helper run, and a user answers the switches of their own projects (G-0318)
+
+`shadow._agent_run` in `deploy/shadow.py` is the one helper run of the deploy side. It now asks `deploy/seatwire.py` which helper holds the seat of the named one, runs that helper and tells the switch how the run ended. The main goal questions, the amendment vote, the panel reply and the panel step all go through it.
+
+- Builder runs are not seated. A goal's builder starts in `umwayi/goalrun.py`, which runs `umwayi agent run NAME` for the name it was given, so a builder that reaches its limit is not swapped by this change. A second change in `umwayi/goalrun.py` would be needed.
+- A judge swapped out of its seat is replaced by whatever holds its home seat (OpenCode seat 1, Muse seat 2) or, when it sits in the other seat, by itself. A name that is no seat helper runs as named and is never reported. Claude Code is seat 0 and never moves.
+- A routes file that cannot be read runs the named helper as it was, says so in one fixed line and records nothing. A run with a user's text then starts nothing.
+- The panel reply carries a user's text, so no free route is seated for it. This needs the data rule of G-0309 in `umwayi/routeswitch.py`. Until that is in main, a run with a user's text starts nothing, and a first unknown stop swaps as a limit does.
+- The accounts pages list the waiting switches of the user's own projects and take one word, agree or disagree. The admin sees every project and the self project when the wiring sets `ctx.self_root`; the Modal wiring does not set it yet, so the self list is empty until the owner adds that one line.
+- The admin's read of another user's project is audited with the existing `get_project` entry, not a new one. The answer stores the party (user or admin), the word as a boolean and the time, nothing else.
+- At most 20 answers a minute per user. The count lives in a file next to the user's chat count.

@@ -307,5 +307,5 @@ def panel_reply_from_env(environ=None):
         return panel_reply
     from deploy import shadow
     root = env.get("UMWAYI_PANEL_ROOT", ".")
-    return make_panel_reply(lambda agent, prompt: shadow._agent_run(root, agent, prompt), names,
+    return make_panel_reply(lambda agent, prompt: shadow._agent_run(root, agent, prompt, user_text=True), names,
                             lambda name: reads_user_text(root, name))
