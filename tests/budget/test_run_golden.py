@@ -33,22 +33,16 @@ def _load() -> dict:
     return json.loads(GOLDEN.read_text(encoding="utf-8")) if GOLDEN.exists() else {}
 
 
-_SESSIONS_WAS = os.environ.get("UMWAYI_SESSIONS")
-
-
-def setUpModule():
-    """These goldens keep the argument lists of before the helper sessions (umwayi/helpersession.py); the sessions are off here."""
-    os.environ["UMWAYI_SESSIONS"] = "0"
-
-
-def tearDownModule():
-    if _SESSIONS_WAS is None:
-        os.environ.pop("UMWAYI_SESSIONS", None)
-    else:
-        os.environ["UMWAYI_SESSIONS"] = _SESSIONS_WAS
-
 
 class GoldenCase(BudgetCase):
+    def setUp(self):
+        """These goldens keep the argument lists of before the helper sessions (umwayi/helpersession.py): sessions are off here,
+        for this test only."""
+        super().setUp()
+        saved = os.environ.get("UMWAYI_SESSIONS")
+        os.environ["UMWAYI_SESSIONS"] = "0"
+        self.addCleanup(lambda: os.environ.pop("UMWAYI_SESSIONS", None) if saved is None else os.environ.__setitem__("UMWAYI_SESSIONS", saved))
+
     def norm(self, text: str) -> str:
         for real, name in ((str(self.tmp), "TMP"), (str(REPO), "REPO"), (sys.executable, "PYTHON")):
             text = text.replace(real, name)
