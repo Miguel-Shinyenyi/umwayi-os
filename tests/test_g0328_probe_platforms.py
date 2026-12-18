@@ -179,7 +179,7 @@ class PlatformProbeTests(unittest.TestCase):
         self.export()
         self.probe()
         for argv, env, kw in self.turns():
-            self.assertEqual(argv[:4], ["runuser", "-u", container.PROBE_USER, "--"])
+            self.assertEqual([os.path.basename(argv[0]), *argv[1:4]], ["runuser", "-u", container.PROBE_USER, "--"])
             self.assertLessEqual(set(env), {"PATH", "LANG", "TERM", "HOME", "TMPDIR", "CLAUDE_CODE_OAUTH_TOKEN"})
             self.assertEqual((env["HOME"], env["TMPDIR"], kw["cwd"]), (self.home, self.cwd, self.cwd))
             self.assertIs(kw["stdin"], subprocess.DEVNULL)

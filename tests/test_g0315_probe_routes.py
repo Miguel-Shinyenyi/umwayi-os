@@ -94,7 +94,7 @@ class ProbeRoutesTests(unittest.TestCase):
         self.assertNotIn("SECRET-LOGIN-TEXT", text)
         self.assertNotIn("auth.json", text)
         for argv, _kw in self.calls:
-            self.assertEqual(argv[:4], ["runuser", "-u", container.PROBE_USER, "--"])
+            self.assertEqual([os.path.basename(argv[0]), *argv[1:4]], ["runuser", "-u", container.PROBE_USER, "--"])
 
     def test_a_cli_without_a_login_is_skipped_and_never_run(self):
         self.run_probe()

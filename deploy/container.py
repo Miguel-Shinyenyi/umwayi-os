@@ -55,7 +55,11 @@ def runuser_path() -> str:
     PATH of the `env` it is given, and the narrow environments of a status command and a helper start (`PATH=/usr/local/bin:
     /usr/bin:/bin`) do not hold /usr/sbin, where Debian keeps `runuser`: a bare name raised FileNotFoundError for every call
     (the owner's slice of 2026-12-18, G-0330)."""
-    return shutil.which("runuser", path=os.pathsep.join(RUNUSER_DIRS)) or "runuser"
+    for folder in RUNUSER_DIRS:  # a plain file check, so a test that replaces `shutil.which` does not reach this
+        candidate = os.path.join(folder, "runuser")
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return "runuser"
 
 
 def _found(argv):
@@ -64,6 +68,13 @@ def _found(argv):
     if argv and argv[0] == "runuser":
         return [runuser_path(), *list(argv)[1:]]
     return argv
+
+
+def runuser_argv(user, argv) -> list:
+    """`[runuser path, "-u", user, "--", *argv]`: the probe code starts programs with `subprocess.run` itself, which does not
+    pass through `_run`, so it builds its argv with the found path here (G-0330). `as_user` keeps the plain name because
+    tests pin its shape, and `_run`/`_capture` put the path in front for it."""
+    return [runuser_path(), "-u", user, "--", *argv]
 
 
 def fault_words(exc) -> str:
@@ -718,7 +729,7 @@ def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out
 
         def as_probe_user(argv, **kw):
             kw["cwd"] = cwd  # the sweep's own scratch folder is root's; this one belongs to the probe user
-            done = run(["runuser", "-u", PROBE_USER, "--", *argv], **kw)
+            done = run(runuser_argv(PROBE_USER, argv), **kw)
             if current[0] not in heads:
                 raw = getattr(done, "stdout", b"") or b""
                 heads[current[0]] = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
@@ -823,7 +834,7 @@ def probe_platforms(home, cwd, installed, run, out, environ, which=None) -> dict
     results = {}
 
     def run_as_probe(argv, env, **kw):
-        return run(["runuser", "-u", PROBE_USER, "--", *argv], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+        return run(runuser_argv(PROBE_USER, argv), cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=PLATFORM_S, **kw)
 
     def capture(argv, **kw):
@@ -934,10 +945,10 @@ def route_help(run=subprocess.run, ensure=None, out=print) -> None:
             out(f"route_help: {cli}: the command is not in the image")
             continue
         try:
-            done = run(["runuser", "-u", PROBE_USER, "--", found, "--help"], env=env, cwd="/tmp", timeout=HELP_S,
+            done = run(runuser_argv(PROBE_USER, [found, "--help"]), env=env, cwd="/tmp", timeout=HELP_S,
                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        except (OSError, subprocess.SubprocessError):
-            out(f"route_help: {cli}: the help did not answer")
+        except (OSError, subprocess.SubprocessError) as exc:  # the kind of fault, names only (G-0330)
+            out(f"route_help: {cli}: the help did not answer: could not run: {fault_words(exc)}")
             continue
         raw = getattr(done, "stdout", b"") or b""
         text = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
@@ -969,7 +980,7 @@ def probe(volume_dir: str, run=_run) -> dict:
     import fcntl
     out = {"kernel": os.uname().release, "uid": os.getuid()}
     out["useradd"] = run(["useradd", "--create-home", "umwayi-probe"]) == 0
-    out["runuser"] = run(["runuser", "-u", "umwayi-probe", "--", "true"]) == 0
+    out["runuser"] = run(runuser_argv("umwayi-probe", ["true"])) == 0
     for name, folder in (("flock_disk", "/tmp"), ("flock_volume", volume_dir)):
         path = os.path.join(folder, ".probe.lock")
         try:

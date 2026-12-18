@@ -48,15 +48,21 @@ class RunuserPathTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
 
-    def seen_by(self, runner_name, argv, found):
+    def plant(self, script="#!/bin/sh\nexit 0\n"):
+        fake = self.dir / "runuser"
+        fake.write_text(script)
+        fake.chmod(0o755)
+        return fake
+
+    def seen_by(self, runner_name, argv, planted):
         seen = {}
 
         def fake_run(a, **kw):
             seen["argv"] = a
             return types.SimpleNamespace(returncode=0, stdout="", stderr="")
 
-        with mock.patch.object(container.shutil, "which", return_value=found), \
-             mock.patch.object(container.subprocess, "run", fake_run):
+        folders = (str(self.dir),) if planted else (str(self.dir / "nothing-here"),)
+        with mock.patch.object(container, "RUNUSER_DIRS", folders), mock.patch.object(container.subprocess, "run", fake_run):
             getattr(container, runner_name)(argv, env={"PATH": "/usr/bin:/bin"})
         return seen["argv"]
 
@@ -65,36 +71,114 @@ class RunuserPathTests(unittest.TestCase):
         self.assertEqual(container.as_user(project, ["x"]), ["runuser", "-u", "umwayi-toy", "--", "x"])
 
     def test_the_runner_puts_the_found_path_in_front(self):
+        fake = self.plant()
         argv = ["runuser", "-u", "umwayi-toy", "--", "x"]
-        self.assertEqual(self.seen_by("_run", argv, "/usr/sbin/runuser"), ["/usr/sbin/runuser", "-u", "umwayi-toy", "--", "x"])
+        self.assertEqual(self.seen_by("_run", argv, True), [str(fake), "-u", "umwayi-toy", "--", "x"])
 
     def test_the_capture_runner_does_the_same(self):
+        fake = self.plant()
         argv = ["runuser", "-u", "umwayi-toy", "--", "x"]
-        self.assertEqual(self.seen_by("_capture", argv, "/usr/sbin/runuser"), ["/usr/sbin/runuser", "-u", "umwayi-toy", "--", "x"])
+        self.assertEqual(self.seen_by("_capture", argv, True), [str(fake), "-u", "umwayi-toy", "--", "x"])
 
     def test_without_a_found_path_the_plain_name_stays(self):
         argv = ["runuser", "-u", "umwayi-toy", "--", "x"]
-        self.assertEqual(self.seen_by("_run", argv, None), argv)
+        self.assertEqual(self.seen_by("_run", argv, False), argv)
+
+    def test_a_file_that_is_not_executable_is_not_taken(self):
+        (self.dir / "runuser").write_text("x")
+        (self.dir / "runuser").chmod(0o644)
+        with mock.patch.object(container, "RUNUSER_DIRS", (str(self.dir),)):
+            self.assertEqual(container.runuser_path(), "runuser")
 
     def test_another_program_is_never_rewritten(self):
+        self.plant()
         argv = ["useradd", "-m", "toy"]
-        self.assertEqual(self.seen_by("_run", argv, "/usr/sbin/runuser"), argv)
+        self.assertEqual(self.seen_by("_run", argv, True), argv)
 
     def test_the_lookup_covers_the_sbin_folders(self):
-        calls = []
-        with mock.patch.object(container.shutil, "which", side_effect=lambda n, path=None: calls.append(path)):
-            container.runuser_path()
-        self.assertEqual(len(calls), 1)
-        self.assertIn("/usr/sbin", calls[0].split(os.pathsep))
-        self.assertIn("/sbin", calls[0].split(os.pathsep))
+        self.assertIn("/usr/sbin", container.RUNUSER_DIRS)
+        self.assertIn("/sbin", container.RUNUSER_DIRS)
+
+    def test_the_first_folder_that_holds_it_wins(self):
+        other = self.dir / "second"
+        other.mkdir()
+        (other / "runuser").write_text("#!/bin/sh\n")
+        (other / "runuser").chmod(0o755)
+        fake = self.plant()
+        with mock.patch.object(container, "RUNUSER_DIRS", (str(self.dir), str(other))):
+            self.assertEqual(container.runuser_path(), str(fake))
+
+    def test_runuser_argv_builds_the_probe_shape_with_the_found_path(self):
+        fake = self.plant()
+        with mock.patch.object(container, "RUNUSER_DIRS", (str(self.dir),)):
+            self.assertEqual(container.runuser_argv("umwayi-probe", ["x", "--help"]),
+                             [str(fake), "-u", "umwayi-probe", "--", "x", "--help"])
 
     def test_a_real_fake_runuser_in_a_folder_is_found_and_run_with_a_narrow_env(self):
-        fake = self.dir / "runuser"
-        fake.write_text("#!/bin/sh\nshift 3\nexec \"$@\"\n")
-        fake.chmod(0o755)
-        with mock.patch.object(container.shutil, "which", return_value=str(fake)):
+        self.plant("#!/bin/sh\nshift 3\nexec \"$@\"\n")
+        with mock.patch.object(container, "RUNUSER_DIRS", (str(self.dir),)):
             code = container._run(["runuser", "-u", "u", "--", "/bin/sh", "-c", "exit 0"], env={"PATH": "/usr/bin:/bin"})
         self.assertEqual(code, 0)
+
+
+class ProbeCodeUsesTheFoundPathTests(unittest.TestCase):
+    """The probe code starts programs with `subprocess.run` itself; its argv must carry the found path (G-0330)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.fake = Path(self.tmp.name) / "runuser"
+        self.fake.write_text("#!/bin/sh\n")
+        self.fake.chmod(0o755)
+
+    def test_route_help_runs_each_help_through_the_found_runuser(self):
+        calls, lines = [], []
+
+        def fake_run(argv, **kw):
+            calls.append(argv)
+            return types.SimpleNamespace(returncode=0, stdout=b"  --model <id>   m\n", stderr=b"")
+
+        with mock.patch.object(container, "RUNUSER_DIRS", (self.tmp.name,)), \
+             mock.patch.object(container.shutil, "which", side_effect=lambda c, *a, **k: "/usr/bin/" + c):
+            container.route_help(run=fake_run, ensure=lambda run: True, out=lines.append)
+        self.assertTrue(calls)
+        for argv in calls:
+            self.assertEqual(argv[:4], [str(self.fake), "-u", container.PROBE_USER, "--"])
+
+    def test_route_help_names_the_fault_when_the_help_cannot_start(self):
+        lines = []
+        with mock.patch.object(container.shutil, "which", side_effect=lambda c, *a, **k: "/usr/bin/" + c):
+            container.route_help(run=raising(FileNotFoundError(2, SECRET_TEXT)), ensure=lambda run: True, out=lines.append)
+        answered = [ln for ln in lines if "did not answer" in ln]
+        self.assertEqual(len(answered), len(container.PROBE_ROUTES))
+        for ln in answered:
+            self.assertTrue(ln.endswith("the help did not answer: could not run: FileNotFoundError errno 2"), ln)
+        self.assertFalse(any(SECRET_TEXT in ln for ln in lines))
+
+    def test_route_help_names_a_timeout_too(self):
+        lines = []
+        with mock.patch.object(container.shutil, "which", side_effect=lambda c, *a, **k: "/usr/bin/" + c):
+            container.route_help(run=raising(subprocess.TimeoutExpired("x", 30)), ensure=lambda run: True, out=lines.append)
+        self.assertTrue(all(ln.endswith("could not run: TimeoutExpired") for ln in lines if "did not answer" in ln))
+
+    def test_the_proof_probe_asks_for_the_found_runuser(self):
+        calls = []
+
+        def run(argv, **kw):
+            calls.append(argv)
+            return 0
+
+        with mock.patch.object(container, "RUNUSER_DIRS", (self.tmp.name,)):
+            try:
+                container.probe(self.tmp.name, run=run)
+            except Exception:  # the later parts of the proof need a real kernel; only the first two calls matter here
+                pass
+        self.assertIn([str(self.fake), "-u", "umwayi-probe", "--", "true"], calls)
+
+    def test_no_runuser_argv_is_written_by_hand_in_the_probe_code(self):
+        text = (Path(__file__).resolve().parents[1] / "deploy" / "container.py").read_text(encoding="utf-8")
+        hand = [ln for ln in text.splitlines() if '["runuser", "-u"' in ln]
+        self.assertEqual(len(hand), 1, hand)  # as_user only: tests pin its plain name and the runners put the path in front
 
 
 class FaultWordsTests(unittest.TestCase):
