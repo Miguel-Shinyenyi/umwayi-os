@@ -103,27 +103,27 @@ class SnapshotTests(Base):
 class InstallTests(Base):
     def test_only_login_folders_are_copied_with_modes_700_and_600_and_the_project_user_owns_them(self):
         put(self.mount, ".codex/auth.json")
-        put(self.mount, ".codex/sub/more.json")
+        put(self.mount, ".kimi-code/sub/more.json")
         put(self.mount, ".claude.json")
         put(self.mount, "not-a-login/file", PLANT)
         put(self.mount, "root/work.txt", PLANT)
         owned = []
         report = logins.install(self.mount, self.home, (4242, 4343), lambda path, uid, gid: owned.append((path, uid, gid)))
-        self.assertEqual(sorted(report["present"]), ["claude", "codex"])
-        self.assertEqual(sorted(report["absent"]), ["agy", "amp", "copilot", "droid", "kimi", "muse", "opencode", "vibe"])
+        self.assertEqual(sorted(report["present"]), ["claude", "codex", "kimi"])
+        self.assertEqual(sorted(report["absent"]), ["agy", "amp", "copilot", "droid", "muse", "opencode", "vibe"])
         self.assertEqual(report["refused"], [])
         self.assertFalse((self.home / "not-a-login").exists())
         self.assertFalse((self.home / "root").exists())
         self.assertEqual((self.home / ".codex" / "auth.json").read_bytes(), PLANT)
-        for rel in (".codex/auth.json", ".codex/sub/more.json", ".claude.json"):
+        for rel in (".codex/auth.json", ".kimi-code/sub/more.json", ".claude.json"):
             self.assertEqual(stat.S_IMODE(os.stat(self.home / rel).st_mode), 0o600, rel)
-        for rel in (".codex", ".codex/sub"):
+        for rel in (".codex", ".kimi-code", ".kimi-code/sub"):
             self.assertEqual(stat.S_IMODE(os.stat(self.home / rel).st_mode), 0o700, rel)
         self.assertTrue(owned and all(uid == 4242 and gid == 4343 for _p, uid, gid in owned))
         self.assertIn(str(self.home / ".codex" / "auth.json"), [p for p, _u, _g in owned])
 
     def test_a_login_folder_under_a_parent_makes_the_parents_mode_700_too(self):
-        put(self.mount, ".config/muse/auth")
+        put(self.mount, ".config/muse/auth.json")
         logins.install(self.mount, self.home, None, lambda *a: None)
         self.assertEqual(stat.S_IMODE(os.stat(self.home / ".config").st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(os.stat(self.home / ".config" / "muse").st_mode), 0o700)
@@ -134,24 +134,26 @@ class InstallTests(Base):
         os.symlink(outside, self.mount / ".codex" / "link")
         os.symlink(outside.parent, self.mount / ".kimi-code")
         report = logins.install(self.mount, self.home, None, lambda *a: None)
-        self.assertEqual(sorted(report["refused"]), ["codex", "kimi"])
-        self.assertFalse((self.home / ".codex").exists(), "a refused folder is copied whole or not at all")
-        self.assertFalse((self.home / ".kimi-code").exists())
+        self.assertEqual(report["refused"], ["kimi"], "codex copies its auth.json only, so a stray symlink beside it is not read")
+        self.assertEqual(report["reasons"], {"kimi": "symlink"})
+        self.assertEqual(os.listdir(self.home / ".codex"), ["auth.json"])
+        self.assertFalse((self.home / ".kimi-code").exists(), "a refused folder is copied whole or not at all")
         self.assertFalse(logins.present(self.mount)["kimi"], "a symlink does not count as present")
 
     def test_an_oversize_file_and_too_many_files_are_refused(self):
-        put(self.mount, ".codex/big", b"x" * (logins.MAX_FILE + 1))
+        put(self.mount, ".vibe/big", b"x" * (logins.MAX_FILE + 1))
         for i in range(logins.MAX_FILES + 1):
             put(self.mount, f".kimi-code/f{i}", b"x")
-        put(self.mount, ".config/muse/ok", b"fine")
+        put(self.mount, ".config/muse/auth.json", b"fine")
         report = logins.install(self.mount, self.home, None, lambda *a: None)
-        self.assertEqual(sorted(report["refused"]), ["codex", "kimi"])
+        self.assertEqual(sorted(report["refused"]), ["kimi", "vibe"])
+        self.assertEqual(report["reasons"], {"vibe": "too_big", "kimi": "too_many"})
         self.assertEqual(report["present"], ["muse"])
-        self.assertFalse((self.home / ".codex").exists())
+        self.assertFalse((self.home / ".vibe").exists())
         self.assertFalse((self.home / ".kimi-code").exists())
 
     def test_exactly_the_caps_are_allowed(self):
-        put(self.mount, ".codex/edge", b"x" * logins.MAX_FILE)
+        put(self.mount, ".codex/auth.json", b"x" * logins.MAX_FILE)
         for i in range(logins.MAX_FILES):
             put(self.mount, f".kimi-code/f{i}", b"x")
         report = logins.install(self.mount, self.home, None, lambda *a: None)
@@ -256,8 +258,8 @@ class CollectAndWriteBackTests(Base):
 
     def test_write_back_keeps_at_most_64_files_of_one_folder_per_call(self):
         for i in range(logins.MAX_FILES + 3):
-            put(self.mount, f".codex/f{i}", b"old")
-        payload = {f".codex/f{i}": b"new" for i in range(logins.MAX_FILES + 3)}
+            put(self.mount, f".kimi-code/f{i}", b"old")
+        payload = {f".kimi-code/f{i}": b"new" for i in range(logins.MAX_FILES + 3)}
         self.assertEqual(logins.write_back(self.mount, payload), (logins.MAX_FILES, 3))
 
 
@@ -271,7 +273,7 @@ class SliceTests(Base):
         self.driver_step = None
         self.status_exit = 0
         put(self.mine, ".codex/auth.json", b"old-token")
-        put(self.mine, ".config/muse/auth", b"old-muse")
+        put(self.mine, ".config/muse/auth.json", b"old-muse")
 
     def fake_run(self, argv, **kw):
         if argv[0] == "useradd":
@@ -284,7 +286,7 @@ class SliceTests(Base):
             self.seen["mid_run"] = sorted(
                 str(p.relative_to(self.home)) for path in snapshot.LOGIN_EXCLUDES for p in [self.home / path] if p.exists())
             self.seen["modes"] = {rel: stat.S_IMODE(os.stat(self.home / rel).st_mode)
-                                  for rel in (".codex/auth.json", ".config/muse/auth") if (self.home / rel).exists()}
+                                  for rel in (".codex/auth.json", ".config/muse/auth.json") if (self.home / rel).exists()}
             (self.home / "root").mkdir(exist_ok=True)
             (self.home / "root" / "work.txt").write_text("work\n")
             if self.driver_step:
@@ -306,7 +308,7 @@ class SliceTests(Base):
         r = self.slice()
         self.assertEqual((r["exit"], r["why"]), (0, None))
         self.assertEqual(self.seen["mid_run"], [".codex", ".config/muse"])
-        self.assertEqual(self.seen["modes"], {".codex/auth.json": 0o600, ".config/muse/auth": 0o600})
+        self.assertEqual(self.seen["modes"], {".codex/auth.json": 0o600, ".config/muse/auth.json": 0o600})
         self.assertIn((7, 8), self.chowned)
         self.assertEqual(self.logins_in_home(), [], "no copy stays in the home")
         self.assertEqual([x for x in names_in(self.store / "snap-00000001.tar") if snapshot.is_login_path(x)], [])
@@ -373,11 +375,12 @@ class SliceTests(Base):
 
     def test_a_symlink_on_the_volume_is_refused_and_said_by_cli_name(self):
         outside = put(self.base, "outside/secret", PLANT)
-        os.symlink(outside, self.mine / ".codex" / "link")
+        put(self.mine, ".kimi-code/token")
+        os.symlink(outside, self.mine / ".kimi-code" / "link")
         r = self.slice()
         self.assertEqual(r["exit"], 0, "the muse sign in is still there")
-        self.assertIn("codex refused", "\n".join(self.out))
-        self.assertEqual(self.seen["mid_run"], [".config/muse"])
+        self.assertIn("kimi refused (symlink)", "\n".join(self.out))
+        self.assertEqual(self.seen["mid_run"], [".codex", ".config/muse"], "kimi is refused whole; codex and muse copy")
 
     def test_with_nothing_signed_in_before_or_after_the_install_nothing_starts(self):
         self.status_exit = 1
@@ -390,7 +393,7 @@ class SliceTests(Base):
         self.status_exit = 1
         for path in ("auth.json",):
             (self.mine / ".codex" / path).unlink()
-        (self.mine / ".config" / "muse" / "auth").unlink()
+        (self.mine / ".config" / "muse" / "auth.json").unlink()
         r = self.slice()
         self.assertEqual((r["exit"], r["why"]), (3, "no_sign_in_variable"))
         self.assertEqual(self.store.exists() and snapshot.numbers(self.store), [] if self.store.exists() else False)
@@ -399,7 +402,7 @@ class SliceTests(Base):
         put(self.mount / self.other, ".codex/auth.json", b"A-admin-token")
         put(self.mount / self.other, ".kimi-code/oauth", b"A-kimi-token")
         self.p.owner = "aaaaaaaaaaaaaaaa"
-        put(self.mount / self.p.owner, ".config/muse/auth", b"B-muse-token")
+        put(self.mount / self.p.owner, ".config/muse/auth.json", b"B-muse-token")
         touched = []
         real_lstat, real_read = logins._lstat, logins._read
         logins._lstat = lambda path: (touched.append(str(path)), real_lstat(path))[1]
