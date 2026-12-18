@@ -1,6 +1,6 @@
 section: Helpers
 title: The scribe is tested against fakes only and has not run beside a real builder (G-0334)
-number: 539
+number: 541
 
 The scribe writes `.umwayi/handover/<goal>-<task>/notes.md` and `slice.json` every 15 seconds while a task builder runs, and once more
 when it stops. It records names only: files, statuses, function and class names, the tests the code map names, the commit and the

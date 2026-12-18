@@ -1,6 +1,6 @@
 section: Helper sessions (Q-0901), found while building it
 title: a helper resumes one session per project, and only Claude Code is known to resume
-number: 539
+number: 540
 
 These are facts of the code of this change. No real helper ran with it.
 
