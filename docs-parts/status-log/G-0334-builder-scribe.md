@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 509
 what: a background scribe beside each task builder maps the build and writes handover notes with no model call
 tests: tests/test_g0334_scribe.py
 

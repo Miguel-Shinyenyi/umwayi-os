@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 509
 what: the guide's eight points on the seed and the builder seats, built after PR 508 merged
 tests: tests/test_g0336_guide_points_508.py
 

@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 509
 what: each helper in use gets the overall context and the code map once, in its one session, with no extra model call
 tests: tests/test_g0338_orient.py
 

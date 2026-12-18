@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 509
 what: a builder that takes a task over after a usage limit gets the notes, the code map slice, the diff so far and the task
 tests: tests/test_g0335_builder_handover.py
 

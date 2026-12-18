@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 509
 what: the OpenCode import finds runuser by path and never fails silently, the probe pass rule accepts the answer line anywhere, the ok lines name the model
 tests: tests/test_g0331_import_path_probe_rule.py
 

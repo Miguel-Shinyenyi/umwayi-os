@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 509
 what: a helper keeps one session per helper and per project, for every role, and resumes it
 tests: tests/test_g0333_helper_sessions.py
 

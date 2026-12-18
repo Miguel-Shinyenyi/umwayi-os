@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 509
 what: a change to a guarded file asks the panel first, and the owner is told only when the panel says no
 tests: tests/test_g0339_guard_ask.py
 

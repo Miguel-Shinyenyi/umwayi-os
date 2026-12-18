@@ -22,6 +22,13 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-18 | 509 | a helper keeps one session per helper and per project, for every role, and resumes it | tests/test_g0333_helper_sessions.py |
+| 2026-12-18 | 509 | a change to a guarded file asks the panel first, and the owner is told only when the panel says no | tests/test_g0339_guard_ask.py |
+| 2026-12-18 | 509 | each helper in use gets the overall context and the code map once, in its one session, with no extra model call | tests/test_g0338_orient.py |
+| 2026-12-18 | 509 | the guide's eight points on the seed and the builder seats, built after PR 508 merged | tests/test_g0336_guide_points_508.py |
+| 2026-12-18 | 509 | a builder that takes a task over after a usage limit gets the notes, the code map slice, the diff so far and the task | tests/test_g0335_builder_handover.py |
+| 2026-12-18 | 509 | a background scribe beside each task builder maps the build and writes handover notes with no model call | tests/test_g0334_scribe.py |
+| 2026-12-18 | 509 | the OpenCode import finds runuser by path and never fails silently, the probe pass rule accepts the answer line anywhere, the ok lines name the model | tests/test_g0331_import_path_probe_rule.py |
 | 2026-12-18 | 508 | the builders are seated at the agent run launch of the goal loop, default neutral, swap at the next start after a usage limit | tests/test_g0332_builder_seats.py |
 | 2026-12-18 | 508 | the seed step that copies the personal root files to a project's Volume once, plus the onboarding page and the sync design | python3 -m unittest tests.test_g0326_seed tests.test_g0304_deploy tests.test_deploy_container tests.test_deploy_driver |
 | 2026-12-18 | 507 | runuser is found by path in every runner and probe call, and a helper command that could not start is named in the slice log and in route_help | tests/test_g0330_slice_reasons.py |
@@ -41,13 +48,6 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-18 | 496 | the self project is enabled, so a deploy schedules a slice of it every six hours | python3 -m unittest tests.test_modal_projects tests.test_deploy_projects tests.test_g0304_deploy |
 | 2026-12-18 | 495 | G-0312 image fixes found by the first Modal image build | python3 -m unittest tests.test_g0304_deploy tests.test_g0304_logins tests.test_modal_projects |
 | 2026-12-18 | 494 | G-0311 the node job hang of run a36c5da: a browser that is slow to start is killed, a cancelled job is named in one line, a skipped deploy says so | python3 -m unittest tests.test_g0311_node_hang tests.test_ci_shards tests.test_ci_workflow tests.test_g0304_deploy; node --test ui/test/browserstart.test.mjs |
-| 2026-12-18 | see the pull request | a helper keeps one session per helper and per project, for every role, and resumes it | tests/test_g0333_helper_sessions.py |
-| 2026-12-18 | see the pull request | a change to a guarded file asks the panel first, and the owner is told only when the panel says no | tests/test_g0339_guard_ask.py |
-| 2026-12-18 | see the pull request | each helper in use gets the overall context and the code map once, in its one session, with no extra model call | tests/test_g0338_orient.py |
-| 2026-12-18 | see the pull request | the guide's eight points on the seed and the builder seats, built after PR 508 merged | tests/test_g0336_guide_points_508.py |
-| 2026-12-18 | see the pull request | a builder that takes a task over after a usage limit gets the notes, the code map slice, the diff so far and the task | tests/test_g0335_builder_handover.py |
-| 2026-12-18 | see the pull request | a background scribe beside each task builder maps the build and writes handover notes with no model call | tests/test_g0334_scribe.py |
-| 2026-12-18 | see the pull request | the OpenCode import finds runuser by path and never fails silently, the probe pass rule accepts the answer line anywhere, the ok lines name the model | tests/test_g0331_import_path_probe_rule.py |
 | 2026-12-17 | 493 | G-0304 part 4: the Modal deploy pipeline, and helper sign-in by each CLI's own status command, no API key | tests.test_g0304_deploy tests.test_deploy_container tests.test_modal_projects tests.test_muse_try_06 |
 | 2026-12-17 | 492 | G-0304 part 2: three helper seats and the swap when one reaches its limit | python3 -m unittest tests.test_g0304_switch |
 | 2026-12-17 | 491 | G-0304 part 1, the free CLI route table and the probe command | python3 -m unittest tests.test_g0304_routes |
