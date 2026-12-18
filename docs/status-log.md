@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-18 | 502 | a slice copies only the known credential file of Codex, Muse and OpenCode (an export, loaded with auth import), says why a CLI folder was refused, and shows a redacted status head | python3 -m unittest tests.test_g0323_login_copy tests.test_g0304_logins tests.test_deploy_snapshot tests.test_deploy_container |
 | 2026-12-18 | 501 | the project function no longer names a function of its own module, so the container can load it | python3 -m unittest tests.test_g0322_pickle tests.test_modal_projects tests.test_g0304_deploy |
 | 2026-12-18 | 500 | a design page that maps the 20 multi user gaps of umwayi-os to the Linux mechanism that solves each | python3 -m unittest tests.test_docs tests.test_generated_files |
 | 2026-12-18 | 499 | the Modal image has the repo folder on its Python path, so a serialized project function can load | python3 -m unittest tests.test_g0319_pythonpath tests.test_modal_projects tests.test_g0304_deploy |

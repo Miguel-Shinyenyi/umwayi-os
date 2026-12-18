@@ -92,7 +92,121 @@ SIGNIN_REPAIR = {
 }
 
 
-def _signed_in(name, environ, project=None, which=None, run=_run) -> bool | None:
+CLAUDE_FALLBACK = ("-p", "reply ok", "--no-session-persistence")  # flags read from `claude --help` (2026-12-18); --max-turns is
+# NOT in that help text, so it is not used. One short call, as the project user, bounded by FALLBACK_S.
+FALLBACK_S = 90
+
+
+def status_env(name, environ, project) -> dict:
+    """The environment of a status command: a path, the home and, for Claude, the subscription token variable if it is set."""
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user,
+           "LOGNAME": project.user, "LANG": "C.UTF-8"}
+    for var in HELPER_VARS if name == "claude" else ():
+        if environ.get(var) and not muse_route.is_key_variable(var):
+            env[var] = environ[var]
+    return env
+
+
+STATUS_HEAD_MAX = 120  # characters of a redacted status head
+_EMAIL = re.compile(r"[^\s@:;,<>()\"']+@[^\s@:;,<>()\"']+")
+_BEARER = re.compile(r"(?i)\bbearer\s+\S+")
+_AFTER_WORD = re.compile(r"(?i)(\b(?:token|key|secret)\b[^:=\n]*)[:=].*$")
+_RUN = re.compile(r"[A-Za-z0-9_\-]{20,}")
+
+
+def _key_shaped(run: str) -> bool:
+    """A long run that has a digit, or both cases: the shape of a key or a token, not of a word like `installed_binary`."""
+    return any(c.isdigit() for c in run) or (run != run.lower() and run != run.upper())
+
+
+def scrub_head(text) -> str | None:
+    """The first non empty line of a status command's output with secrets removed, at most STATUS_HEAD_MAX characters, or
+    None when nothing is left to show. Removed: email addresses, `Bearer ...`, key shaped runs of 20 or more characters,
+    and anything after a colon or equals sign that follows the word token, key or secret. When the scrub removed more than
+    half of the line, nothing is shown (the line was mostly a secret)."""
+    if not isinstance(text, str):
+        return None
+    first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+    first = "".join(c for c in first if c.isprintable())
+    if not first:
+        return None
+    cleaned = _AFTER_WORD.sub(r"\1", first)
+    cleaned = _BEARER.sub("", _EMAIL.sub("", cleaned))
+    cleaned = _RUN.sub(lambda m: "" if _key_shaped(m.group(0)) else m.group(0), cleaned)
+    cleaned = " ".join(cleaned.split())
+    if not cleaned or (len(first) - len(cleaned)) * 2 > len(first):
+        return None
+    return cleaned[:STATUS_HEAD_MAX]
+
+
+def _capture(argv, **kw):
+    """Run a status command again with its output kept: `(exit code, text)`. Used only after a failed check, to show a
+    redacted head of the first line (G-0323)."""
+    r = subprocess.run(argv, check=False, capture_output=True, text=True, errors="replace", **kw)
+    return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+
+def status_head(name, environ, project, which=None, capture=_capture) -> str | None:
+    """`exit N, status_head: "..."` for helper `name` after a failed status check, or None. Runs the same read only command
+    with the same environment as `_signed_in`; a failure to run reads as nothing to show."""
+    tail = STATUS_COMMANDS.get(name)
+    if tail is None or project is None or capture is None:
+        return None
+    import shutil
+    found = (which or shutil.which)(name)
+    if not found:
+        return None
+    env = status_env(name, environ, project)
+    try:
+        code, text = capture(as_user(project, [found, *tail]), env=env, cwd=project.home if os.path.isdir(project.home) else None,
+                             timeout=20, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    head = scrub_head(text)
+    return f'exit {code}, status_head: "{head}"' if head else f"exit {code}"
+
+
+OPENCODE_EXPORT = ".config/opencode/export.json"  # made once by the owner: `opencode auth export` (snapshot.LOGIN_FILES)
+IMPORT_S = 60
+
+
+def import_opencode(project, run, capture, out, which=None):
+    """Load the owner's exported OpenCode credentials into the project user's own OpenCode database, then delete the copy.
+
+    OpenCode keeps its login in a database that also holds session history, so the database is never copied; the owner's
+    export file is (`snapshot.LOGIN_FILES`). Returns None when the file is not in the home, else the exit code of
+    `opencode auth import --standalone FILE` (-1 when it could not run or ran out of time). The command runs as the project
+    user with a built from nothing environment. One fixed line is printed with the exit code; on a failure also the
+    scrubbed first line of its output, never the output. The copy of the export is removed in every case."""
+    import shutil
+    path = os.path.join(project.home, OPENCODE_EXPORT)
+    if not os.path.isfile(path):
+        return None
+    found = (which or shutil.which)("opencode") or "opencode"
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user, "LOGNAME": project.user,
+           "LANG": "C.UTF-8"}
+    argv = as_user(project, [found, "auth", "import", "--standalone", path])
+    head = None
+    try:
+        if capture is not None:
+            code, text = capture(argv, env=env, cwd=project.home, timeout=IMPORT_S, stdin=subprocess.DEVNULL)
+            head = scrub_head(text) if code != 0 else None
+        else:
+            code = run(argv, env=env, cwd=project.home, timeout=IMPORT_S, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        code = -1
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    out(f"project {project.id}: opencode credentials imported (exit {code})")
+    if code != 0 and head:
+        out(f'project {project.id}: opencode import status_head: "{head}"')
+    return code
+
+
+def _signed_in(name, environ, project=None, which=None, run=_run, notes=None) -> bool | None:
     """Whether helper `name` is signed in, by its own status command. None for a helper with no status command
     (`sign_in_unchecked`). True or False otherwise; only the exit code is read, never any output or value.
 
@@ -109,20 +223,23 @@ def _signed_in(name, environ, project=None, which=None, run=_run) -> bool | None
     found = (which or shutil.which)(name)
     if not found:
         return False
-    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user,
-           "LOGNAME": project.user, "LANG": "C.UTF-8"}
-    for var in HELPER_VARS if name == "claude" else ():
-        if environ.get(var) and not muse_route.is_key_variable(var):
-            env[var] = environ[var]
+    env = status_env(name, environ, project)
+    cwd = project.home if os.path.isdir(project.home) else None
     try:
-        return run(as_user(project, [found, *tail]), env=env, cwd=project.home if os.path.isdir(project.home) else None,
-                   timeout=STATUS_S, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL) == 0
+        if run(as_user(project, [found, *tail]), env=env, cwd=cwd, timeout=STATUS_S, stdin=subprocess.DEVNULL,
+               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0:
+            return True
+        if name == "claude" and HELPER_VARS[0] in env:  # the token is there but `auth status` failed: one bounded call
+            if notes is not None:
+                notes[name] = "auth status failed with the token variable set; one fallback call was tried"
+            return run(as_user(project, [found, *CLAUDE_FALLBACK]), env=env, cwd=cwd, timeout=FALLBACK_S,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
+        return False
     except (OSError, subprocess.SubprocessError):
         return False
 
 
-def signin_report(project, environ, which=None, run=_run) -> dict:
+def signin_report(project, environ, which=None, run=_run, capture=None) -> dict:
     """One line per installed helper command, and how many of the three panel platforms are signed in.
 
     `{"lines", "signed", "installed"}`: `installed` is whether any helper command is on the path; `signed`
@@ -134,7 +251,14 @@ def signin_report(project, environ, which=None, run=_run) -> dict:
         if not which(name):
             continue
         installed = True
-        state = _signed_in(name, environ, project, which, run)
+        notes = {}
+        state = _signed_in(name, environ, project, which, run, notes)
+        if name in STATUS_COMMANDS and project is not None and run is not None:  # names only, never a value
+            lines.append(f"project {project.id}: helper {name}: status command was given the variables: "
+                         + ", ".join(sorted(status_env(name, environ, project))) + ".")
+        if name in notes:
+            lines.append(f"project {project.id}: helper {name}: {notes[name]}"
+                         + (" and it worked." if state else " and it failed too."))
         if state is None:
             lines.append(f"project {project.id}: helper {name}: installed, {UNCHECKED} (it has no status command).")
         elif state:
@@ -142,7 +266,9 @@ def signin_report(project, environ, which=None, run=_run) -> dict:
             if name in PANEL_HELPERS:
                 signed += 1
         else:
-            lines.append(f"project {project.id}: helper {name}: not signed in (repair: {SIGNIN_REPAIR[name]}).")
+            seen = status_head(name, environ, project, which, capture) if capture is not None else None
+            lines.append(f"project {project.id}: helper {name}: not signed in" + (f" ({seen})" if seen else "")
+                         + f" (repair: {SIGNIN_REPAIR[name]}).")
     return {"lines": lines, "signed": signed, "installed": installed}
 
 
@@ -176,14 +302,16 @@ def helper_problem(environ, which=None, project=None, run=None) -> str | None:
 
 UNPINNED, CHANGED = "helper_unpinned", "helper_version_changed"
 PIN_ENV, VERSIONS_ENV = "UMWAYI_HELPER_PIN", "UMWAYI_HELPER_VERSIONS"
-_VERSION = re.compile(r"\b(\d{1,6}\.\d{1,6}\.\d{1,6})\b")
+_VERSION = re.compile(r"\b(\d{1,6}\.\d{1,6}\.\d{1,12})\b")  # Amp's third number has ten digits
 
 
 def _version_of(path: str) -> str:
     """What `PATH --version` prints as three numbers, or `unknown`. No model is started by a version flag."""
-    try:
-        r = subprocess.run([path, "--version"], capture_output=True, text=True, errors="replace", timeout=30, check=False,
-                           env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/nonexistent", "LANG": "C.UTF-8"})
+    import tempfile
+    try:  # OpenCode makes a log folder under HOME before it prints anything, so HOME must be writable: a throw away folder
+        with tempfile.TemporaryDirectory() as scratch:
+            r = subprocess.run([path, "--version"], capture_output=True, text=True, errors="replace", timeout=30, check=False,
+                               env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": scratch, "LANG": "C.UTF-8"})
     except (OSError, subprocess.SubprocessError):
         return "unknown"
     m = _VERSION.search(r.stdout or "")
@@ -242,15 +370,16 @@ def mirror_flag(project, store) -> None:
 
 def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, environ=None, commit=lambda: None,
               reload=None, now=time.time, out=print, which=None, pin="", version_of=_version_of, logins=None,
-              save_logins=None, logins_commit=lambda: None, owner_of=None, chown=os.chown) -> dict:
+              save_logins=None, logins_commit=lambda: None, owner_of=None, chown=os.chown, capture=None) -> dict:
     """One slice. `logins` is the folder where the private Volume of sign ins is mounted (None: no sign in files, only
     the token variable). Only the folder of the project's owner is read (`project.owner`, a user id); with no owner, or
     no folder for it, no sign in file is copied and a CLI that needs one is not signed in. There is no fallback. `save_logins(payload)` keeps refreshed sign in files (default: write them into `logins`)."""
     environ = os.environ if environ is None else environ
+    capture = _capture if capture is None and run is _run else capture  # a fake runner never gets the real capture
     result = {"project": project.id, "label": LABEL, "exit": None, "restored": None, "saved": None, "why": None}
     if not project.enabled:
         return dict(result, exit=3, why="not_enabled")
-    report = signin_report(project, environ, which, run)
+    report = signin_report(project, environ, which, run, capture)
     for line in report["lines"]:  # one line per helper, names only, before anything is restored or started
         out(line)
     if report["installed"] and report["signed"] < 3:
@@ -290,7 +419,10 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         if logins:
             installed = login_store.install(login_base, project.home, (owner_of or _owner_of)(project), chown)
             out(login_store.line(project.id, installed))
-            again = signin_report(project, environ, which, run)
+            imported = import_opencode(project, run, capture, out, which)
+            if imported is not None:
+                result["opencode_import"] = imported
+            again = signin_report(project, environ, which, run, capture)
             for text in again["lines"]:
                 out(text)
             if again["signed"] < 1:
