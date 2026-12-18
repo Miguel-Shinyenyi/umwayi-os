@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 503
 what: the probe user has a real home and a reachable scratch folder, the image has libsecret, kimi and amp get the flags their CLIs have, and a failed route prints why
 tests: python3 -m unittest tests.test_g0324_probe_setup tests.test_g0315_probe_routes tests.test_g0304_routes tests.test_g0304_switch
 
