@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 498
 what: the seats are wired into the one helper run, and a user answers the route switches of their own projects
 tests: python3 -m unittest tests.test_g0318_seat_wiring tests.test_g0316_seats tests.test_muse_try_08_routes
 
