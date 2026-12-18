@@ -144,6 +144,32 @@ def scrub_head(text) -> str | None:
     return cleaned.replace(_MARK, PLACEHOLDER)[:STATUS_HEAD_MAX]
 
 
+OUTPUT_LINES = 3  # lines of a failed run's output that are shown, each through `scrub_head`
+OUTPUT_SCAN = 8   # raw non empty lines looked at to find them (a line that was mostly a secret is skipped)
+
+
+def scrub_lines(text, count=OUTPUT_LINES) -> list:
+    """G-0328: up to `count` lines of `text`, each one cut down by `scrub_head` (the allowlist, at most STATUS_HEAD_MAX
+    characters, nothing when the scrub removed more than half). The first OUTPUT_SCAN non empty lines are looked at in order;
+    a line that has nothing left to show is skipped. A text that is not a string gives an empty list."""
+    if not isinstance(text, str):
+        return []
+    found = []
+    seen = 0
+    for raw in text.splitlines():
+        if not raw.strip():
+            continue
+        seen += 1
+        if seen > OUTPUT_SCAN:
+            break
+        head = scrub_head(raw)
+        if head:
+            found.append(head)
+            if len(found) >= count:
+                break
+    return found
+
+
 def _capture(argv, **kw):
     """Run a status command again with its output kept: `(exit code, text)`. Used only after a failed check, to show a
     redacted head of the first line (G-0323)."""
@@ -603,11 +629,14 @@ PROBE_ROUTES = {"codex": "codex", "copilot": "copilot", "kimi": "kimi", "amp": "
                 "agy": "antigravity"}
 
 
-def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out=print, home_parent="/home") -> dict:
+def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out=print, home_parent="/home",
+                 environ=None) -> dict:
     """Q-0816: run the route sweep of `umwayi/routeprobe.py` inside this container for each route CLI whose sign in is
     in the owner's folder of the login Volume. The Volume is only read: the whitelisted folders are copied into a
     scratch home owned by a throw away user, the sweep runs as that user, and the copies are deleted before this returns.
     Prints one line per CLI (its name, ok or failed, the first working model name). Never prints a file name or content.
+    After the routes it probes the three agent platforms the same way (`probe_platforms`: claude, muse, opencode), as the same
+    user, in the same home. `environ` (default: this process's) is read for the one Claude Code token variable and nothing else.
     Returns `{"cli": {"ok": bool, "model": name or None}, ...}` or `{"error": fixed word}`."""
     import json
     import shutil
@@ -683,17 +712,17 @@ def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out
             results[cli] = {"ok": ok, "model": model if ok else None}
             out(f"probe_routes: {cli}: {'ok' if ok else 'failed'}" + (f", working model {model}" if ok else ""))
             if not ok:
-                # Why it failed (Q-0880): each try as the sweep recorded it (never an answer), and ONE masked line of what
-                # the first try printed. A key shaped run and an e-mail address are removed, and a line that was mostly
-                # secret is not shown.
+                # Why it failed (Q-0880): each try as the sweep recorded it (never an answer), and up to THREE masked lines of
+                # what the first try printed (G-0328). A key shaped run and an e-mail address are removed, and a line that
+                # was mostly secret is not shown.
                 for at in attempts if isinstance(attempts, list) else []:
                     if isinstance(at, dict):
                         out(f"probe_routes: {cli}: attempt model={at.get('model')} exit={at.get('exit_code')} "
                             f"timed_out={at.get('timed_out')} shape={at.get('output_shape')} "
                             f"limit_signal={at.get('limit_signal_seen')} seconds={at.get('seconds')}")
-                head = scrub_head(heads.get(cli))
-                if head:
-                    out(f'probe_routes: {cli}: first line: "{head}"')
+                for n, head in enumerate(scrub_lines(heads.get(cli)), 1):
+                    out(f'probe_routes: {cli}: output line {n}: "{head}"')
+        results.update(probe_platforms(home, cwd, installed, run, out, environ if environ is not None else os.environ))
     finally:
         for name, value in saved.items():
             if value is None:
@@ -705,6 +734,107 @@ def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out
             if os.path.basename(home) == PROBE_USER:
                 _empty_folder(home, parent=home_parent)  # the CLIs' own state too: this user is throw away, and the folder is its real home
         shutil.rmtree(scratch, ignore_errors=True)
+    return results
+
+
+PLATFORM_S = 90  # seconds for one platform turn
+PROBE_PLATFORMS = ("claude", "muse", "opencode")  # the agent platforms of `agents.PLATFORMS` that are signed in CLIs, not routes
+OPENCODE_PROBE_MODEL = "opencode/big-pickle"  # the free model of agents.example.yaml (route 1, the signed out free tier)
+ENV_BASE = ("PATH", "LANG", "TERM")
+
+
+def platform_argv(name, found, prompt):
+    """The one turn command of a platform probe, from each CLI's own `--help` on 2026-12-18 and, for Muse, from
+    `umwayi/muse.py` (`exec_argv`, the same flags a run carries). Claude Code: `-p PROMPT --no-session-persistence` (the
+    fallback call of `CLAUDE_FALLBACK`). Muse: `muse exec` with one model step and the shell, write and web tools off. OpenCode:
+    `opencode run --standalone -m MODEL PROMPT`. Note: umwayi itself starts OpenCode only as `opencode acp` and Claude Code with
+    `--permission-mode default --settings ...`; this probe tests the sign in and one answer, not the gate."""
+    if name == "claude":
+        return [found, CLAUDE_FALLBACK[0], prompt, CLAUDE_FALLBACK[2]]
+    if name == "muse":
+        return muse_route.exec_argv(1, prompt, found)
+    if name == "opencode":
+        return [found, "run", "--standalone", "-m", OPENCODE_PROBE_MODEL, prompt]
+    raise ValueError("not a probe platform")
+
+
+def platform_env(name, home, cwd, environ) -> dict:
+    """The environment of one platform probe: PATH, LANG, TERM, HOME and TMPDIR only. Claude Code alone also gets the one
+    subscription token variable of `HELPER_VARS`, so the token is never in the environment of another CLI."""
+    env = {k: environ[k] for k in ENV_BASE if environ.get(k)}
+    env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
+    env["HOME"] = home
+    env["TMPDIR"] = cwd
+    if name == "claude":
+        for var in HELPER_VARS:
+            if environ.get(var) and not muse_route.is_key_variable(var):
+                env[var] = environ[var]
+    return env
+
+
+def probe_platforms(home, cwd, installed, run, out, environ, which=None) -> dict:
+    """G-0328: one turn of Claude Code, Muse and OpenCode as the probe user, after the route sweep, in the same home. A platform
+    is `ok` when the exit code is 0, nothing timed out and the word `ready` is in what it printed. Prints
+    `probe_platforms: NAME: ok` or `failed` and, after a failure, the attempt and up to three masked lines of its output
+    (the same allowlist as the routes). Muse needs its login file in the home; OpenCode needs its export file, which is loaded
+    with `import_opencode` first and deleted; Claude Code needs the token variable in `environ`. Returns
+    `{name: {"ok": bool}}` for the platforms that ran; a platform with no sign in is skipped with one fixed line."""
+    import shutil
+    from types import SimpleNamespace
+    from umwayi import routeprobe
+
+    which = which or shutil.which
+    present = installed.get("present", []) if isinstance(installed, dict) else []
+    fake = SimpleNamespace(id="probe", home=home, user=PROBE_USER)
+    results = {}
+
+    def run_as_probe(argv, env, **kw):
+        return run(["runuser", "-u", PROBE_USER, "--", *argv], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=PLATFORM_S, **kw)
+
+    def capture(argv, **kw):
+        kw = {k: v for k, v in kw.items() if k not in ("stdout", "stderr")}
+        done = run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw)
+        raw = getattr(done, "stdout", b"") or b""
+        return getattr(done, "returncode", done), raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+
+    for name in PROBE_PLATFORMS:
+        found = which(name)
+        if not found:
+            out(f"probe_platforms: {name}: the command is not in the image, skipped")
+            continue
+        if name == "claude" and not environ.get(HELPER_VARS[0]):
+            out(f"probe_platforms: {name}: no {HELPER_VARS[0]} in this container, skipped")
+            continue
+        if name == "muse" and "muse" not in present:
+            out(f"probe_platforms: {name}: no login in the owner's folder, skipped")
+            continue
+        if name == "opencode":
+            code = import_opencode(fake, run, capture, lambda text: out("probe_platforms: " + text), which=which)
+            if code is None:
+                out(f"probe_platforms: {name}: no export file in the owner's folder, skipped")
+                continue
+        started = time.monotonic()
+        code, text, timed_out = None, "", False
+        try:
+            done = run_as_probe(platform_argv(name, found, routeprobe.PROMPT), platform_env(name, home, cwd, environ))
+            code = getattr(done, "returncode", None)
+            raw = getattr(done, "stdout", b"") or b""
+            text = (raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw))[:routeprobe.MAX_OUT]
+        except subprocess.TimeoutExpired as e:
+            timed_out = True
+            raw = e.stdout if isinstance(e.stdout, (bytes, bytearray)) else b""
+            text = raw.decode("utf-8", "replace")[:routeprobe.MAX_OUT]
+        except (OSError, subprocess.SubprocessError, ValueError):
+            code = None
+        seconds = round(time.monotonic() - started, 1)
+        ok = code == 0 and not timed_out and "ready" in text.lower()
+        results[name] = {"ok": ok}
+        out(f"probe_platforms: {name}: {'ok' if ok else 'failed'}")
+        if not ok:
+            out(f"probe_platforms: {name}: attempt exit={code} timed_out={timed_out} seconds={seconds}")
+            for n, head in enumerate(scrub_lines(text), 1):
+                out(f'probe_platforms: {name}: output line {n}: "{head}"')
     return results
 
 
@@ -724,7 +854,11 @@ def _empty_folder(folder, parent="/home", passwd=None) -> None:
         if passwd is None:
             import pwd
             passwd = pwd.getpwall
-        for entry in passwd():
+        try:
+            entries = list(passwd())
+        except (OSError, KeyError, ValueError, TypeError):
+            return  # a passwd database that cannot be read cannot show whose home this is: do nothing (G-0328)
+        for entry in entries:
             if getattr(entry, "pw_name", None) != PROBE_USER and os.path.realpath(getattr(entry, "pw_dir", "") or "/nonexistent-home") == resolved:
                 return
         names = os.listdir(folder)
@@ -750,7 +884,7 @@ def route_help(run=subprocess.run, ensure=None, out=print) -> None:
     """G-0327 (the guide on PR 503): print, from INSIDE the image, the lines of `CLI --help` that show the options a route
     passes (`--model`, `-p`, `--prompt`, `-x`, `--effort`, `--reasoning-effort`, `-r`, `exec`), so a flag that drifted shows at once.
     Each help runs as the throw away user with a built from nothing environment and no login. Only lines that start with a
-    dash or with `exec` and hold one of those words as a whole word are printed, cut to 140 characters, at most
+    dash or with `exec` and hold one of those words as a whole word are printed, each through `scrub_head` (G-0328), at most
     ROUTE_HELP_LINES per CLI. A CLI that is missing or does not answer prints one fixed line."""
     import shutil
     from umwayi import routetable
@@ -777,7 +911,8 @@ def route_help(run=subprocess.run, ensure=None, out=print) -> None:
         for ln in text.splitlines():
             stripped = ln.strip()
             if (stripped.startswith("-") or stripped.startswith("exec")) and words.search(stripped):
-                out(f"route_help: {cli}: {''.join(c for c in stripped if c.isprintable())[:140]}")
+                head = scrub_head(stripped)  # G-0328: the one function that guards every printed CLI line
+                out(f"route_help: {cli}: {head}" if head else f"route_help: {cli}: a line was hidden by the scrub")
                 shown += 1
                 if shown >= ROUTE_HELP_LINES:
                     break

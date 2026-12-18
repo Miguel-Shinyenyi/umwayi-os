@@ -55,13 +55,13 @@ class SharedScrubTests(unittest.TestCase):
         for secret in (LONG, JWT):
             lines = self.probe({"kimi": line(secret).encode() + b"\n"})
             text = "\n".join(lines)
-            self.assertIn('probe_routes: kimi: first line: "the request to the service was rejected for <redacted> because the sign in has expired, so please sign in again"', text)
+            self.assertIn('probe_routes: kimi: output line 1: "the request to the service was rejected for <redacted> because the sign in has expired, so please sign in again"', text)
             self.assertNotIn(secret, text)
 
     def test_the_probe_failure_line_calls_the_one_function(self):
         src = (REPO / "deploy" / "container.py").read_text(encoding="utf-8")
         body = src[src.index("def probe_routes"):src.index("def _empty_folder")]
-        self.assertIn("scrub_head(", body)
+        self.assertIn("scrub_lines(", body)
         self.assertNotIn("re.sub(", body, "no pattern code of its own in the probe: the one function is shared")
 
     def probe(self, outputs, home=None, run_override=None, parent=None):
@@ -133,6 +133,15 @@ class EmptyFolderTests(unittest.TestCase):
         self.call(self.home, passwd=lambda: [own])
         self.assertEqual(os.listdir(self.home), [])
 
+    def test_a_passwd_database_that_cannot_be_read_refuses_the_delete(self):
+        """G-0328, the guide on PR 505 point 4: no passwd layout to check against means no rmtree."""
+        for error in (KeyError("getpwall"), OSError("no passwd"), ValueError("bad"), PermissionError("denied")):
+            def broken(error=error):
+                raise error
+            self.call(self.home, passwd=broken)
+            self.assertTrue(os.path.exists(os.path.join(self.home, "a.txt")), repr(error))
+            self.assertTrue(os.path.exists(os.path.join(self.home, "sub", "b.txt")), repr(error))
+
     def test_a_folder_with_another_name_is_refused(self):
         odd = os.path.join(self.parent, "not-the-probe-user")
         os.makedirs(odd)
@@ -180,8 +189,8 @@ class RouteHelpTests(unittest.TestCase):
     def test_it_prints_only_the_flag_lines_of_the_route_options(self):
         lines, calls = self.run_help()
         text = "\n".join(lines)
-        self.assertIn("route_help: kimi: -p, --prompt <text>", text)
-        self.assertIn("route_help: amp: --model <id>", text)
+        self.assertIn("route_help: kimi: -p, --prompt text", text)
+        self.assertIn("route_help: amp: --model id", text)
         for word in ("--secret-dump", "--unrelated", "Usage:"):
             self.assertNotIn(word, text)
 
@@ -199,6 +208,28 @@ class RouteHelpTests(unittest.TestCase):
             container.route_help(run=lambda argv, **kw: Done(0, many), ensure=lambda run: True, out=lines.append)
         self.assertLessEqual(sum(1 for ln in lines if ln.startswith("route_help: kimi:")), 6)
 
+    def test_a_flag_line_goes_through_the_same_scrub_as_every_other_printed_line(self):
+        """G-0328, the guide on PR 505 point 3: one function guards every printed CLI line."""
+        for secret in (LONG, JWT):
+            help_text = ("  --model <id>   choose the model the request will use, the default is " + secret
+                         + " and then many more plain words follow here so the line is not mostly secret\n").encode()
+            lines = []
+            with mock.patch.object(routeprobe.shutil, "which", side_effect=lambda c: "/usr/bin/" + c):
+                container.route_help(run=lambda argv, h=help_text, **kw: Done(0, h), ensure=lambda run: True, out=lines.append)
+            text = "\n".join(lines)
+            self.assertIn("<redacted>", text)
+            self.assertNotIn(secret, text)
+            self.assertNotIn(secret[:20], text)
+
+    def test_a_flag_line_that_is_mostly_secret_is_replaced_by_a_fixed_line(self):
+        help_text = ("  --model " + LONG + LONG + "\n").encode()
+        lines = []
+        with mock.patch.object(routeprobe.shutil, "which", side_effect=lambda c: "/usr/bin/" + c):
+            container.route_help(run=lambda argv, **kw: Done(0, help_text), ensure=lambda run: True, out=lines.append)
+        text = "\n".join(lines)
+        self.assertNotIn(LONG[:12], text)
+        self.assertIn("route_help: kimi: a line was hidden by the scrub", text)
+
     def test_the_entrypoint_is_in_the_modal_file_and_names_only_plain_values(self):
         src = (REPO / "deploy" / "modal_projects.py").read_text(encoding="utf-8")
         self.assertIn("def route_help_container", src)
@@ -210,10 +241,6 @@ class RouteHelpTests(unittest.TestCase):
             self.assertNotIn(secret_word, body.split("def route_help_container")[0][-400:])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class DeployWorkflowRouteFlagsTests(unittest.TestCase):
     """Owner yes 2026-12-18: the deploy prints the flag lines of the route CLIs' help, and never fails because of it. It runs in
     the one step that reads the Modal token (tests/test_g0304_deploy.py pins that)."""
@@ -223,13 +250,24 @@ class DeployWorkflowRouteFlagsTests(unittest.TestCase):
         start = self.text.index("- name: Deploy to Modal")
         self.step = self.text[start:self.text.index("- name: The deployed commit", start)]
 
-    def test_the_deploy_step_runs_route_help_after_the_deploy_and_never_fails_on_it(self):
+    def test_the_deploy_step_keeps_the_modal_exit_code_and_warns_without_failing(self):
+        """G-0328, the guide on PR 505 point 1: the exit code of `modal run`, not of `tee`, decides the warning."""
         self.assertIn("python -m modal run deploy/modal_projects.py::route_help", self.step)
-        self.assertIn('tee -a "$GITHUB_STEP_SUMMARY"', self.step)
-        line = [ln for ln in self.step.splitlines() if "::route_help" in ln][0]
-        self.assertIn("||", line)
+        run_line = [ln for ln in self.step.splitlines() if "::route_help" in ln][0]
+        self.assertTrue(run_line.rstrip().endswith("|| code=$?"), run_line)  # the shell runs with -e: the code must be caught
+        self.assertNotIn("| tee", run_line)
+        self.assertIn("code=0", self.step)
+        self.assertIn('> "$RUNNER_TEMP/route_help.txt"', run_line)
+        self.assertIn('cat "$RUNNER_TEMP/route_help.txt" | tee -a "$GITHUB_STEP_SUMMARY"', self.step)
+        self.assertIn('::warning::route_help exited with code $code, the deploy above is not affected', self.step)
+        self.assertLess(self.step.index("::route_help"), self.step.index("::warning::route_help"))
         self.assertLess(self.step.index("python -m modal deploy deploy/modal_projects.py"), self.step.index("::route_help"))
         self.assertLess(self.step.index('UMWAYI_DEPLOYED=yes'), self.step.index("::route_help"))
+
+    def test_the_step_does_not_end_on_the_route_help_exit_code(self):
+        tail = self.step[self.step.index("::warning::route_help"):]
+        self.assertNotIn("exit $code", tail)
+        self.assertNotIn("exit 1", tail)
 
     def test_the_token_is_still_read_in_one_step_only(self):
         self.assertEqual(self.text.count("secrets.MODAL_TOKEN_ID"), 1)
@@ -238,3 +276,7 @@ class DeployWorkflowRouteFlagsTests(unittest.TestCase):
     def test_a_deploy_that_did_not_happen_runs_no_route_help(self):
         exit_at = self.step.index("exit 0")
         self.assertLess(exit_at, self.step.index("::route_help"))
+
+
+if __name__ == "__main__":
+    unittest.main()

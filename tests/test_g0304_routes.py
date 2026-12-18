@@ -238,7 +238,7 @@ class SweepTests(Case):
         self.assertEqual(routetable.command_argv(r["amp"], "a", "m1", "P"),
                          ["a", "--model", "m1", "--effort", "medium", "-x", "P"])
         self.assertEqual(routetable.command_argv(r["codex"], "c", "m1", "P"),
-                         ["c", "exec", "-m", "m1", "-c", "model_reasoning_effort=medium", "P"])
+                         ["c", "exec", "-m", "m1", "-c", "model_reasoning_effort=medium", "--skip-git-repo-check", "P"])
         self.assertEqual(routetable.command_argv(r["droid"], "d", "m1", "P"), ["d", "exec", "-m", "m1", "-r", "medium", "P"])
         self.assertEqual(routetable.command_argv(r["hermes"], "h", None, "P"), ["h", "chat", "--reasoning", "medium", "-q", "P"])
         self.assertEqual(routetable.command_argv(r["kimi"], "k", None, "P"), ["k", "-p", "P"])

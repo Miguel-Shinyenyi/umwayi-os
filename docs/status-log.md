@@ -22,6 +22,8 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-18 | 506 | the tests job installs the pinned Modal client on the plan's quick Python version, so the serializer test runs in CI | tests/test_g0329_ci_modal.py |
+| 2026-12-18 | 506 | probe fixes for codex, copilot and vibe, three masked output lines, and a platform probe for claude, muse and opencode | python3 -m unittest tests.test_g0328_probe_platforms tests.test_g0304_routes tests.test_g0324_probe_setup tests.test_g0327_probe_points |
 | 2026-12-18 | 505 | one scrub for every printed CLI line, a safe _empty_folder, route_help on every deploy, Vibe listed as open | python3 -m unittest tests.test_g0327_probe_points tests.test_g0324_probe_setup tests.test_g0322_pickle tests.test_modal_projects |
 | 2026-12-18 | 504 | the login folder limits are raised to the owner's numbers, the merge step runs its helper as code, the sign in head is cut by an allowlist, the Claude fallback call runs once per slice, and the guide's points on PRs 500, 501 and 502 are answered | python3 -m unittest tests.test_g0325_followups tests.test_g0323_login_copy tests.test_g0324_probe_setup tests.test_g0304_logins tests.test_panelstep |
 | 2026-12-18 | 503 | the probe user has a real home and a reachable scratch folder, the image has libsecret, kimi and amp get the flags their CLIs have, and a failed route prints why | python3 -m unittest tests.test_g0324_probe_setup tests.test_g0315_probe_routes tests.test_g0304_routes tests.test_g0304_switch |

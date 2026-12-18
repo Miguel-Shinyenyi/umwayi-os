@@ -104,13 +104,13 @@ class ProbeFolderTests(unittest.TestCase):
         self.run_probe(pw_dir=other)
         self.assertTrue(os.path.exists(keep))
 
-    def test_a_failed_route_prints_each_attempt_and_one_masked_line(self):
+    def test_a_failed_route_prints_each_attempt_and_masked_lines(self):
         out = self.run_probe(outputs={"kimi": b"error: unknown option '--print'\nsecond line must not show\n"})
         text = "\n".join(self.lines)
         self.assertIn("probe_routes: kimi: failed", text)
         self.assertIn("probe_routes: kimi: attempt model=default exit=1 timed_out=False", text)
-        self.assertIn("probe_routes: kimi: first line: \"error: unknown option '--print'\"", text)
-        self.assertNotIn("second line must not show", text)
+        self.assertIn("probe_routes: kimi: output line 1: \"error: unknown option '--print'\"", text)
+        self.assertIn('probe_routes: kimi: output line 2: "second line must not show"', text)  # G-0328: up to three lines now
         self.assertFalse(out["kimi"]["ok"])
 
     def test_the_one_line_is_masked_and_dropped_when_it_is_mostly_a_secret(self):
@@ -121,16 +121,16 @@ class ProbeFolderTests(unittest.TestCase):
         self.assertNotIn(secret.decode(), text)
         self.lines.clear()
         self.run_probe(outputs={"kimi": secret + b"\n"})
-        self.assertNotIn("probe_routes: kimi: first line", "\n".join(self.lines))
+        self.assertNotIn("probe_routes: kimi: output line", "\n".join(self.lines))
         self.assertIn("probe_routes: kimi: attempt", "\n".join(self.lines))
         self.assertTrue(out_masked)
 
-    def test_at_most_one_line_of_output_per_cli_is_printed(self):
-        self.run_probe(outputs={"kimi": b"one\ntwo\nthree\n", "copilot": b"alpha\nbeta\n"})
+    def test_at_most_three_lines_of_output_per_cli_are_printed(self):
+        self.run_probe(outputs={"kimi": b"one\ntwo\nthree\nfour\nfive\n", "copilot": b"alpha\nbeta\n"})
         text = "\n".join(self.lines)
-        self.assertEqual(sum(1 for ln in self.lines if "kimi: first line" in ln), 1)
-        self.assertEqual(sum(1 for ln in self.lines if "copilot: first line" in ln), 1)
-        for word in ("two", "three", "beta"):
+        self.assertEqual(sum(1 for ln in self.lines if "kimi: output line" in ln), 3)
+        self.assertEqual(sum(1 for ln in self.lines if "copilot: output line" in ln), 2)
+        for word in ("four", "five"):
             self.assertNotIn(word, text)
 
     def test_a_refused_folder_says_why_and_is_skipped(self):
