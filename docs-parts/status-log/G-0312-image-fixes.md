@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 495
 what: G-0312 image fixes found by the first Modal image build
 tests: python3 -m unittest tests.test_g0304_deploy tests.test_g0304_logins tests.test_modal_projects
 
