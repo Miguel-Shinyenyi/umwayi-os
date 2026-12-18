@@ -107,3 +107,13 @@ test("client id comes from the meta tag", () => {
   assert.equal(app.clientIdOf(doc), "abc123");
   assert.equal(app.clientIdOf({ querySelector: () => null }), "");
 });
+
+test("renderSwitches escapes every field and offers only the two fixed answers", () => {
+  const evil = [{ n: EVIL, seat: EVIL, from: EVIL, to: EVIL_ATTR, kind: EVIL, when: 1 }];
+  const out = app.renderSwitches(evil);
+  assert.ok(!out.includes("<script>") && !out.includes("<img"), "evil must be escaped");
+  const answers = (out.match(/data-answer="[^"]*"/g) || []).sort();
+  assert.deepEqual(answers, ['data-answer="agree"', 'data-answer="disagree"']);
+  assert.ok(app.renderSwitches([]).includes("No route switch is waiting"));
+  assert.ok(app.renderSwitches([{ n: 2, seat: 1, from: "a", to: null, kind: "known", when: 1 }]).includes("no helper"));
+});

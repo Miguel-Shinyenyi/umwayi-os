@@ -47,6 +47,8 @@ Cross site rule (G-0306). Every POST, PUT and DELETE under `/api/` must carry `C
 | GET /api/projects/{pid}/stories | accountstory.stories | | {"stories": [...]} |
 | GET /api/projects/{pid}/stories/{goal}/{task} | accountstory.story | | {"story": ...} |
 | GET /api/projects/{pid}/bible | accountstory.bible | | {"bible": "text"} |
+| GET /api/projects/{pid}/switches | accountswitches.list_waiting | | {"switches": [{"n", "seat", "from", "to", "kind", "when"}]}: the route switches of your own project that you have not answered (an admin: of any project) |
+| POST /api/projects/{pid}/switches/{n}/answer | accountswitches.answer | {"answer": "agree" or "disagree"} | {"ok": true}: one word only, 20 a minute per user; your own project only (an admin: any project, audited) |
 | GET /api/tools | accounttools.list_tools | | {"tools": [...]} |
 | POST /api/tools | accounttools.link | {"tool","label","secret_ref","name"?} | {"tool": ...} |
 | POST /api/tools/verify | accounttools.verify | {"tool","label"} | {"tool": ...} |
@@ -56,6 +58,8 @@ Cross site rule (G-0306). Every POST, PUT and DELETE under `/api/` must carry `C
 | GET /api/admin/users | accountadmin.all_users | | {"users": [...]} |
 | GET /api/admin/projects | accountadmin.all_projects | | {"projects": [...]} |
 | GET /api/admin/reports?state=S | accountadmin.all_reports | | {"reports": [...]} |
+| GET /api/admin/switches | accountswitches.list_root | | {"switches": [...]}: the switches of the self project, admin only; empty when no folder is wired |
+| POST /api/admin/switches/{n}/answer | accountswitches.answer_root | {"answer": "agree" or "disagree"} | {"ok": true}: admin only, 20 a minute |
 | POST /api/admin/reports/{n}/handoff | accountadmin.hand_off | {"uid"} | {"report": ...} |
 | GET / and GET /{page}.html and GET /static/{file} | none | | the pages of part 11 from ctx.static |
 
