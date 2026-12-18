@@ -1,6 +1,6 @@
 section: Helpers
 title: The helper seats are built and tested, but nothing in the driver calls them yet (G-0316)
-number: 528
+number: 530
 
 `umwayi/seats.py` is the one place where a run asks for a helper and tells the switch how the run ended. `deploy/seatwire.py` gives it a real runner and the data rule. Both are tested with fake helpers only: no real CLI was started and no helper was swapped on a real limit message.
 
