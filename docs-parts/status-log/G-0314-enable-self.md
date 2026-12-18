@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 496
 what: the self project is enabled, so a deploy schedules a slice of it every six hours
 tests: python3 -m unittest tests.test_modal_projects tests.test_deploy_projects tests.test_g0304_deploy
 
