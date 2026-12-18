@@ -106,6 +106,45 @@ def _write_record(root, agent_name: str, record: dict) -> bool:
         return False
 
 
+def _stale_path(root, agent_name: str) -> Path:
+    return _dir(root) / (str(agent_name) + ".stale")
+
+
+def mark_stale(root, agent_name: str) -> bool:
+    """Say that the helper's session no longer holds the latest orientation (a main goal update could not reach it). A marker
+    file, so a run that is busy at the time and rewrites the record afterwards cannot bring the old state back. The next real
+    start of the helper then gets the full orientation. Names nothing but the date. False when it could not be written."""
+    try:
+        _dir(root).mkdir(parents=True, exist_ok=True)
+        _stale_path(root, agent_name).write_text(time.strftime("%Y-%m-%d", time.gmtime()), encoding="utf-8")
+        return True
+    except OSError:
+        return False
+
+
+def is_stale(root, agent_name: str) -> bool:
+    try:
+        return _stale_path(root, agent_name).is_file()
+    except OSError:
+        return False
+
+
+def set_oriented(root, agent_name: str, size: int) -> bool:
+    """Write `oriented` (the date and the size, nothing else) into the record and clear the stale marker. False when there is no
+    record to write into or it could not be written."""
+    record = read_record(root, agent_name)
+    if record is None:
+        return False
+    record["oriented"] = {"date": time.strftime("%Y-%m-%d", time.gmtime()), "bytes": int(size)}
+    done = _write_record(root, agent_name, record)
+    if done:
+        try:
+            _stale_path(root, agent_name).unlink()
+        except OSError:
+            pass
+    return done
+
+
 def claude_session_exists(session_id: str, home) -> bool:
     """Whether Claude Code's own store holds this session: a file named ID.jsonl under HOME/.claude/projects/*/. Only the
     name is looked at, never a content. A lost store reads as no session."""
@@ -154,18 +193,14 @@ class Session:
 
     def oriented(self) -> bool:
         """Whether the record says this session was given the orientation (`umwayi/orient.py`) and still exists."""
-        return bool(self.resume and isinstance((self.record or {}).get("oriented"), dict))
+        return bool(self.resume and isinstance((self.record or {}).get("oriented"), dict) and not is_stale(self.root, self.agent_name))
 
     def note_oriented(self, size: int) -> bool:
         """Add `oriented` (the date and the size of the text, nothing else) to the record. Only the lock holder writes, and only
         after note_start wrote the record of a run that started."""
         if not self.locked:
             return False
-        record = read_record(self.root, self.agent_name)
-        if record is None:
-            return False
-        record["oriented"] = {"date": time.strftime("%Y-%m-%d", time.gmtime()), "bytes": int(size)}
-        return _write_record(self.root, self.agent_name, record)
+        return set_oriented(self.root, self.agent_name, size)
 
 
 class use:

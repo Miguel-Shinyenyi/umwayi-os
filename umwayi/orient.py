@@ -14,7 +14,8 @@ What this file does, with no subprocess, no network and no model call of its own
     run that shows it cannot resume), and a start with no session held by umwayi (`session: false`, or a platform with no
     session flag, such as OpenCode over ACP), where nothing remembers.
   * `wrap(prompt, text)`: the fenced block `<orientation>` before the task prompt.
-  * `warm`: the owner's own command (`python3 -m umwayi.orient warm`), a dry run unless `--go`.
+  * `warm` and `on_main_goal`: one short context update turn per helper in use. The hook runs when the main goal is written or
+    changed (the owner, 2026-12-18); `python3 -m umwayi.orient warm` is the manual form, a dry run unless `--go`.
 
 The code map comes from the record the map build wrote (`.umwayi/code-map.json`) or from `build_map(root)`, which the caller
 passes in (this file never starts a process). A fault anywhere gives the prompt unchanged and one fixed line, never a stop.
@@ -47,7 +48,6 @@ MAX_QUEUE_ROWS = 40
 MAX_DOCS = 80
 MAX_AREAS = 40
 TOP_FILES = 5
-INSTRUCTION = "Read this, then reply with the single word ready."
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
@@ -220,6 +220,8 @@ def for_start(root, agent, session, prompt, build_map=None, environ=None):
     if env.get(ENV_OFF) == "0":
         return prompt, None, 0, None
     try:
+        if prompt.startswith("<orientation"):  # a warm turn carries its own text
+            return prompt, None, 0, None
         mode = plan(agent.platform, session)
         if mode is None:
             return prompt, None, 0, None
@@ -234,36 +236,112 @@ def for_start(root, agent, session, prompt, build_map=None, environ=None):
         return prompt, LINE_FAILED, 0, None
 
 
-def warm(root, helpers, run, go=False, build_map=None, environ=None, out=print):
-    """The owner's warm up. Each helper in use once. A helper whose session does not hold the orientation yet gets one short turn
-    through `run(agent_name, INSTRUCTION)` (the same `agents.run_agent` path, which adds the orientation ahead of the
-    instruction and writes it in the record). A dry run prints names and sizes only. Returns how many it ran or would run."""
-    count, seen = 0, set()
-    for agent in helpers:
-        if agent.name in seen:
-            continue
-        seen.add(agent.name)
-        try:
-            with helpersession.use(root, agent.name, agent.platform, session=getattr(agent, "session", None), wait_s=0,
-                                   environ=environ) as sess:
-                mode = plan(agent.platform, sess)
-        except Exception:
-            mode = None
-        if mode != "full":
-            out("orient %s: skipped, %s" % (agent.name, "its session holds it" if mode is None else "it repeats at every start"))
-            continue
-        size = len(compose(root, agent.name, agent.model, reads_user_text(root, agent.name), build_map=build_map,
-                           environ=environ).encode("utf-8"))
-        count += 1
+UPDATE_OPEN = '<orientation kind="update">'
+LINE_REFRESH = "Update: the main goal changed, read the new text below."
+UPDATE_ASK = ("This is a context update only. No action is required. Do not change any file, do not start any task, "
+              "do not run any command. Reply with the single word ready.")
+LINE_WARM_FAILED = "Orientation: warm up failed for %s, it will be tried at its next start."
+LINE_WARM_BUSY = "Orientation: %s is busy, skipped. It gets the update at its next start."
+LINE_WARM_LIMIT = "Orientation: %s is at its usage limit, skipped. It gets the update at its next start."
+LINE_WARM_NONE = "Orientation: %s holds no session here, so it gets the short text at every start."
+
+
+def update_text(root, helper, refresh, build_map=None, environ=None) -> str:
+    """The warm turn: the updated context in a fixed fenced block of kind update, then the fixed instruction that nothing is to be
+    done. The data rule decides, for this helper, whether the main goal text is in it (`compose`)."""
+    body = compose(root, helper.name, helper.model, reads_user_text(root, helper.name), build_map=build_map, environ=environ)
+    head = [UPDATE_OPEN] + ([LINE_REFRESH] if refresh else [])
+    return "\n".join(head) + "\n" + body + "\n" + CLOSE + "\n\n" + UPDATE_ASK
+
+
+def limited(root, helper, now) -> bool:
+    """Whether the helper is at a usage limit now: marked used up in the route state, or (OpenCode) every model used up today.
+    Reads only. A state that cannot be read counts as not limited."""
+    try:
+        from umwayi import modelturn, routeswitch as rsw
+        state = rsw.read_state(root)
+        if helper.platform != rsw.CONSTANT and state.get("ok") and not rsw.is_fresh(state, helper.platform, int(now)):
+            return True
+        return helper.platform == "opencode" and modelturn.all_used_up(root, helper, time.strftime("%Y-%m-%d", time.gmtime(now)))
+    except Exception:
+        return False
+
+
+def _one(root, helper, run, go, out, build_map, environ, now):
+    """One helper, once. Returns a word: ran, failed, skipped, dry, none."""
+    name = helper.name
+    try:
+        with helpersession.use(root, name, helper.platform, session=getattr(helper, "session", None), wait_s=0,
+                               environ=environ) as sess:
+            if sess is None or helper.platform in helpersession.NO_RESUME:
+                out(LINE_WARM_NONE % name)
+                return "none"
+            busy, refresh = sess.busy, sess.oriented()
+        if busy or limited(root, helper, now):
+            if go:
+                helpersession.mark_stale(root, name)
+            out((LINE_WARM_BUSY if busy else LINE_WARM_LIMIT) % name)
+            return "skipped"
+        text = update_text(root, helper, refresh, build_map=build_map, environ=environ)
+        size = len(text.encode("utf-8"))
         if not go:
-            out("orient %s: dry run, would send %d bytes" % (agent.name, size))
+            out("orient %s: dry run, would send %d bytes%s" % (name, size, " (refresh)" if refresh else ""))
+            return "dry"
+        done = getattr(run(name, text), "code", 1) == 0
+        if done:
+            helpersession.set_oriented(root, name, size)  # no record to write into: the next start is a new session and gets it all
+        if not done:
+            helpersession.mark_stale(root, name)
+            out(LINE_WARM_FAILED % name)
+            return "failed"
+        out("orient %s: ok, %d bytes sent%s" % (name, size, " (refresh)" if refresh else ""))
+        return "ran"
+    except Exception:
+        if go:
+            helpersession.mark_stale(root, name)
+        out(LINE_WARM_FAILED % name)
+        return "failed"
+
+
+def warm(root, helpers, run, go=False, build_map=None, environ=None, out=print, now=None):
+    """Warm every helper in use, ONE turn each and never a loop (the owner, 2026-12-18). The turn goes through `run(name, text)`
+    (`agents.run_agent` with `bounded`, so it uses the helper's one session, never waits and never goes to another helper).
+    A helper that is busy or at its usage limit is skipped with a line and gets the full orientation at its next start (the
+    stale marker). A fault of one helper is one line and the next helper goes on. Costs helper allowance only, no umwayi units.
+    A dry run (no `go`) prints names and sizes and changes nothing. Returns the list of words, one per helper."""
+    stamp = time.time() if now is None else now
+    words, seen = [], set()
+    for helper in helpers:
+        if helper.name in seen:
             continue
+        seen.add(helper.name)
+        words.append(_one(root, helper, run, go, out, build_map, environ, stamp))
+    return words
+
+
+def on_main_goal(root, run=None, out=print, helpers=None, build_map=None, environ=None, now=None) -> list:
+    """THE hook of the owner's rule: called where the main goal is written or updated (`deploy/maingoal.py`, the panel talk and the
+    agreed tree). Warms every helper in use once. It never fails the main goal change: any fault is one fixed line and an
+    empty list. `UMWAYI_ORIENT=0` turns it off."""
+    env = os.environ if environ is None else environ
+    if env.get(ENV_OFF) == "0":
+        return []
+    try:
+        from umwayi import agents
+        found = agents.load(root) if helpers is None else helpers
+        if run is None:
+            def clock():
+                return time.strftime("%Y-%m-%d", time.gmtime())
+
+            def run(name, text):
+                return agents.run_agent(root, name, text, clock, bounded=True)
+        return warm(root, found, run, go=True, build_map=build_map or codemap.build, environ=environ, out=out, now=now)
+    except Exception:
         try:
-            ok = getattr(run(agent.name, INSTRUCTION), "code", 1) == 0
+            out(LINE_WARM_FAILED % "its helpers")
         except Exception:
-            ok = False
-        out("orient %s: %s, %d bytes sent" % (agent.name, "ok" if ok else "failed", size))
-    return count
+            pass
+        return []
 
 
 def main(argv=None) -> int:
@@ -286,7 +364,8 @@ def main(argv=None) -> int:
     def clock():
         return time.strftime("%Y-%m-%d", time.gmtime())
 
-    warm(where, helpers, lambda name, prompt: agents.run_agent(where, name, prompt, clock), go=go, build_map=codemap.build)
+    warm(where, helpers, lambda name, text: agents.run_agent(where, name, text, clock, bounded=True), go=go,
+         build_map=codemap.build)
     if not go:
         print("orient: that was a dry run. Add --go to run it. It uses a little of each helper's allowance.")
     return 0

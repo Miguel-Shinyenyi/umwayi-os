@@ -3826,11 +3826,14 @@ class _NoRun:
 
 def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap_uu: str | None = None,
               model: str | None = None, effort: str | None = None, workdir: str | None = None,
-              scope_file: str | None = None, task_id: str | None = None) -> Result:
+              scope_file: str | None = None, task_id: str | None = None, bounded: bool = False) -> Result:
     """`umwayi agent run NAME`, for Claude Code (part 3) and Kiro (part 4). The same steps for both.
 
     scope_file (W9.16) is the scope file of a goal task: a Claude Code run only; its hook then answers No to a file write outside it.
     task_id (try 7) names the goal task of the run: with `session: true` the argv carries its stable id.
+
+    bounded (G-0338) is for a context update only: a busy helper is never waited for and the role never goes to another helper, the
+    run is not started (exit 2, one line).
 
     cap_uu, model and effort (W9.6) are the text of the options; none given means the run is as it was before.
     workdir (W9.6b) is a worktree umwayi made; the helper then works in it in place of the workdir of agents.yaml."""
@@ -3891,6 +3894,8 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
         got = start(a, text, 0)
         if got is not None:
             return got
+        if bounded:
+            return _NoRun(), Result(2, [helpersession.LINE_SKIPPED + " (exit 2)"])
         if os.environ.get(helpersession.ENV_SEATS) == "1":
             try:
                 names = helpersession.redirect_names(root, load(root, given), a, int(time.time()))

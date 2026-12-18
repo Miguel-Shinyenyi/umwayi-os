@@ -318,6 +318,13 @@ class RunAgentTests(Base):
         self.assertEqual(result.lines.count(orient.LINE_FAILED), 1)
         self.assertEqual(result.code, 0)
 
+    def test_a_warm_turn_is_not_wrapped_a_second_time(self):
+        text = orient.update_text(self.root, agent(name="c"), False, build_map=fake_map, environ=self.env)
+        agents.run_agent(self.root, "c", text, lambda: "2026-12-18", bounded=True)
+        self.assertEqual(self.prompts[0], text)
+        self.assertEqual(self.prompts[0].count("<orientation"), 1)
+        self.assertEqual(hs.read_record(self.root, "c")["count"], 1)  # one session of the helper, started once
+
     def test_the_environment_word_turns_it_off(self):
         with m.patch.dict(os.environ, {orient.ENV_OFF: "0"}):
             self.run_c("first")
@@ -325,43 +332,175 @@ class RunAgentTests(Base):
 
 
 class WarmTests(Base):
+    """The warm turn and the hook (owner, 2026-12-18): one update turn per helper in use, never a second session."""
+
+    def setUp(self):
+        super().setUp()
+        self.ran, self.lines = [], []
+        self.codes = {}
+        p = m.patch.object(orient, "reads_user_text", lambda root, name: name != "m")
+        p.start()
+        self.addCleanup(p.stop)
+        q = m.patch.dict(os.environ, {"HOME": str(self.root)})
+        q.start()
+        self.addCleanup(q.stop)
+
     def helpers(self):
         return [agent(name="c"), agent(name="c"), agent(name="m", platform="muse"), agent(name="o", platform="opencode")]
 
-    def test_a_dry_run_prints_names_and_sizes_and_runs_nothing(self):
-        lines, ran = [], []
-        with m.patch.object(orient, "reads_user_text", lambda root, name: True):
-            n = orient.warm(self.root, self.helpers(), lambda *a: ran.append(a), build_map=fake_map, environ=self.env, out=lines.append)
-        self.assertEqual(ran, [])
-        self.assertEqual(n, 2)
-        self.assertEqual(sum(1 for x in lines if x.startswith("orient c:")), 1)  # each helper once
-        self.assertTrue(all("dry run, would send" in x for x in lines if "skipped" not in x))
-        self.assertTrue(any("o: skipped, it repeats at every start" in x for x in lines))
+    def fake(self, name, text):
+        self.ran.append((name, text))
+        return agents.Result(self.codes.get(name, 0), [])
 
-    def test_go_runs_one_short_turn_per_new_session_and_prints_ok_or_failed(self):
-        lines, ran = [], []
-        codes = {"c": 0, "m": 1}
+    def go(self, helpers=None, go=True, **kw):
+        return orient.warm(self.root, helpers or self.helpers(), self.fake, go=go, build_map=fake_map, environ=self.env,
+                           out=self.lines.append, now=1000, **kw)
 
-        def run(name, prompt):
-            ran.append((name, prompt))
-            return agents.Result(codes[name], [])
-        with m.patch.object(orient, "reads_user_text", lambda root, name: True):
-            orient.warm(self.root, self.helpers(), run, go=True, build_map=fake_map, environ=self.env, out=lines.append)
-        self.assertEqual(ran, [("c", orient.INSTRUCTION), ("m", orient.INSTRUCTION)])
-        self.assertTrue(any(x.startswith("orient c: ok, ") for x in lines))
-        self.assertTrue(any(x.startswith("orient m: failed, ") for x in lines))
-
-    def test_a_session_that_holds_it_is_skipped(self):
-        with hs.use(self.root, "c", "claude-code", environ=self.env, home=self.root) as s:
+    def start(self, name="c", platform="claude-code", oriented=False):
+        with hs.use(self.root, name, platform, environ=self.env, home=self.root) as s:
             s.note_start()
-            s.note_oriented(10)
-        lines = []
+            if oriented:
+                s.note_oriented(10)
+
+    def test_the_text_carries_the_fixed_block_and_the_no_action_sentence_exactly(self):
+        self.go()
+        text = dict(self.ran)["c"]
+        self.assertTrue(text.startswith('<orientation kind="update">\n'))
+        self.assertTrue(text.endswith("\n</orientation>\n\nThis is a context update only. No action is required. Do not change "
+                                      "any file, do not start any task, do not run any command. Reply with the single word ready."))
+        self.assertNotIn(orient.LINE_REFRESH, text)  # the first warm up is not a refresh
+
+    def test_a_refresh_says_so_on_its_first_line(self):
+        self.start(oriented=True)
+        (self.root / ".claude" / "projects" / "f").mkdir(parents=True)
+        (self.root / ".claude" / "projects" / "f" / (hs.helper_session_id("proj-a", "c") + ".jsonl")).write_text("{}", encoding="utf-8")
+        self.go([agent(name="c")])
+        text = dict(self.ran)["c"]
+        self.assertEqual(text.splitlines()[:2], ['<orientation kind="update">', "Update: the main goal changed, read the new text below."])
+
+    def test_each_helper_gets_one_turn_and_a_helper_with_no_session_none(self):
+        words = self.go()
+        self.assertEqual([n for n, _ in self.ran], ["c", "m"])  # c once, though listed twice; opencode holds no session
+        self.assertEqual(words, ["ran", "ran", "none"])
+        self.assertTrue(any(x == orient.LINE_WARM_NONE % "o" for x in self.lines))
+
+    def test_the_data_rule_decides_the_main_goal_text_per_helper(self):
+        self.go()
+        got = dict(self.ran)
+        self.assertIn("average person", got["c"])
+        self.assertNotIn("average person", got["m"])
+        self.assertIn(orient.LINE_NO_PERSONAL, got["m"])
+
+    def test_a_dry_run_changes_nothing_and_runs_nothing(self):
+        words = self.go(go=False)
+        self.assertEqual(self.ran, [])
+        self.assertEqual(words, ["dry", "dry", "none"])
+        self.assertTrue(all("would send" in x or "no session" in x for x in self.lines))
+        self.assertIsNone(hs.read_record(self.root, "c"))
+
+    def test_a_good_turn_records_oriented_and_a_failed_one_marks_the_helper_stale(self):
+        self.start("c")
+        self.start("m", "muse")
+        self.codes["m"] = 1
+        self.go([agent(name="c"), agent(name="m", platform="muse")])
+        self.assertIn("oriented", hs.read_record(self.root, "c"))
+        self.assertFalse(hs.is_stale(self.root, "c"))
+        self.assertTrue(hs.is_stale(self.root, "m"))
+        self.assertIn(orient.LINE_WARM_FAILED % "m", self.lines)
+
+    def test_a_busy_helper_is_skipped_and_marked_and_never_redirected(self):
+        with hs.use(self.root, "c", "claude-code", environ=self.env, home=self.root):
+            words = self.go([agent(name="c"), agent(name="d")])
+        self.assertEqual([n for n, _ in self.ran], ["d"])  # d is its own helper; c was not given to anyone else
+        self.assertEqual(words, ["skipped", "ran"])
+        self.assertTrue(hs.is_stale(self.root, "c"))
+        self.assertIn(orient.LINE_WARM_BUSY % "c", self.lines)
+
+    def test_a_helper_at_its_usage_limit_is_skipped_and_marked(self):
+        with m.patch.object(orient, "limited", lambda root, helper, now: helper.name == "m"):
+            words = self.go([agent(name="c"), agent(name="m", platform="muse")])
+        self.assertEqual(words, ["ran", "skipped"])
+        self.assertEqual([n for n, _ in self.ran], ["c"])
+        self.assertTrue(hs.is_stale(self.root, "m"))
+        self.assertIn(orient.LINE_WARM_LIMIT % "m", self.lines)
+
+    def test_a_stale_session_gets_the_full_orientation_at_its_next_start_and_is_cleared(self):
+        self.start(oriented=True)
+        hs.mark_stale(self.root, "c")
         sid = hs.helper_session_id("proj-a", "c")
         (self.root / ".claude" / "projects" / "f").mkdir(parents=True)
         (self.root / ".claude" / "projects" / "f" / (sid + ".jsonl")).write_text("{}", encoding="utf-8")
-        with m.patch.dict(os.environ, {"HOME": str(self.root)}):
-            orient.warm(self.root, [agent(name="c")], lambda *a: self.fail("ran"), build_map=fake_map, environ=self.env, out=lines.append)
-        self.assertEqual(lines, ["orient c: skipped, its session holds it"])
+        with hs.use(self.root, "c", "claude-code", environ=self.env, home=self.root) as s:
+            self.assertEqual(orient.plan("claude-code", s), "full")
+            s.note_start()
+            s.note_oriented(5)
+        self.assertFalse(hs.is_stale(self.root, "c"))
+        with hs.use(self.root, "c", "claude-code", environ=self.env, home=self.root) as s:
+            self.assertIsNone(orient.plan("claude-code", s))
+
+    def test_one_helper_faulting_does_not_stop_the_next(self):
+        def run(name, text):
+            if name == "c":
+                raise RuntimeError("x")
+            return agents.Result(0, [])
+        words = orient.warm(self.root, [agent(name="c"), agent(name="d")], run, go=True, build_map=fake_map, environ=self.env,
+                            out=self.lines.append, now=1000)
+        self.assertEqual(words, ["failed", "ran"])
+        self.assertIn(orient.LINE_WARM_FAILED % "c", self.lines)
+
+    def test_the_warm_run_is_bounded_so_no_wait_and_no_other_helper(self):
+        with m.patch.object(agents, "load", lambda root, given=None: [agent(name="c"), agent(name="d")]), \
+                m.patch.object(agents, "_Run", self.fake_run_class()), \
+                m.patch.object(agents, "with_workdir", lambda root, ag, wd: ag), \
+                m.patch.object(hs, "project_key", lambda root, environ=None: "proj-a"), \
+                m.patch.object(hs, "redirect_names", lambda *a, **k: self.fail("redirected")), \
+                m.patch.dict(os.environ, {hs.ENV_SEATS: "1"}), \
+                hs.use(self.root, "c", "claude-code", environ=self.env, home=self.root):
+            result = agents.run_agent(self.root, "c", "x", lambda: "2026-12-18", bounded=True)
+        self.assertEqual(result.code, 2)
+        self.assertIn(hs.LINE_SKIPPED + " (exit 2)", result.lines)
+        self.assertEqual(self.started, [])
+
+    def fake_run_class(self):
+        self.started = []
+        owner = self
+
+        class FakeRun:
+            model_gone_name = None
+            model_used_up = False
+
+            def __init__(s, root, ag, prompt, clock, **kw):
+                s.agent = ag
+
+            def go(s):
+                owner.started.append(s.agent.name)
+                return agents.Result(0, [])
+        return FakeRun
+
+    def test_the_hook_runs_on_a_main_goal_write_and_never_fails_it(self):
+        ran = []
+        words = orient.on_main_goal(self.root, run=lambda n, t: ran.append(n) or agents.Result(0, []), out=self.lines.append,
+                                    helpers=[agent(name="c")], build_map=fake_map, environ={hs.ENV_PROJECT: "proj-a"})
+        self.assertEqual((words, ran), (["ran"], ["c"]))
+        with m.patch.object(orient, "warm", side_effect=RuntimeError("x")):
+            self.assertEqual(orient.on_main_goal(self.root, helpers=[agent(name="c")], out=self.lines.append, environ={}), [])
+        self.assertIn(orient.LINE_WARM_FAILED % "its helpers", self.lines)
+
+    def test_the_hook_is_off_with_the_environment_word(self):
+        words = orient.on_main_goal(self.root, run=lambda *a: self.fail("ran"), helpers=[agent(name="c")], out=self.lines.append,
+                                    environ={orient.ENV_OFF: "0"})
+        self.assertEqual(words, [])
+
+    def test_the_hook_is_called_where_the_main_goal_is_written_and_swallows_a_fault(self):
+        import deploy.maingoal as mg
+        text = (REPO / "deploy" / "maingoal.py").read_text(encoding="utf-8")
+        self.assertEqual([x.strip() for x in text.splitlines()].count("_warm_helpers(root, out)"), 2)  # the panel talk and the agreed tree
+        with m.patch.object(orient, "on_main_goal", side_effect=RuntimeError("x")):
+            mg._warm_helpers(self.root, self.lines.append)  # does not raise
+        called = []
+        with m.patch.object(orient, "on_main_goal", lambda root, out=print, **k: called.append(root)):
+            mg._warm_helpers(self.root, self.lines.append)
+        self.assertEqual(called, [self.root])
 
     def test_the_command_is_a_dry_run_unless_go(self):
         import contextlib

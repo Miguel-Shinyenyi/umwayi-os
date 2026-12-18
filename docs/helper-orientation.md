@@ -34,9 +34,25 @@ Every helper is assumed to resume until a real run shows it cannot (owner, 2026-
 
 ### Cost
 
-By default no extra call is made and nothing is stored. The text adds up to 48 KiB to the first prompt of each new session, which uses a little of that helper's allowance once.
+By default no extra call is made at a start and nothing is stored. The text adds up to 48 KiB to the first prompt of each new session, which uses a little of that helper's allowance once.
 
-`python3 -m umwayi.orient warm [--root PATH]` is the only extra call and is the owner's choice. It lists the helpers of agents.yaml once each. For a helper whose session does not hold the orientation it runs one short turn through the same `agents.run_agent` path with the instruction `Read this, then reply with the single word ready.` The orientation goes ahead of it by the normal rule, and the record is marked. It prints one line per helper: name, ok or failed, bytes sent. Without `--go` it is a dry run that prints names and sizes only. A helper that repeats at every start, or whose session holds it, is skipped. The `umwayi` command line has no `orient` word yet: its command map under `ui/` is generated and needs npm, so the module entry is used. The seed script (`docs/umwayi-seed.sh`) prints a closing line about it and does not call it.
+### The warm up: when the main goal is set or changes (owner, 2026-12-18)
+
+Sessions lose context over time or start to slip, so every helper in use gets one context update turn when the project's main goal is written the first time and every time it is updated.
+
+The hook is `_warm_helpers` in `deploy/maingoal.py`. It is called at the two places where the panel talk writes the main goal: `talk` (the file is created after the owner types agree) and `_tree_talk` (the agreed tree adds its dated part). It calls `orient.on_main_goal(root)`.
+
+Per helper, once each and never a loop (at most as many turns as helpers in use):
+
+1. The turn text is the fixed block `<orientation kind="update">`, then (on a refresh, when the session already held an orientation) the line `Update: the main goal changed, read the new text below.`, then the updated overall context, the code map and, only if the data rule allows this helper, the main goal text, then `</orientation>`, then the fixed instruction: `This is a context update only. No action is required. Do not change any file, do not start any task, do not run any command. Reply with the single word ready.`
+2. It goes through the same `agents.run_agent` path with `bounded=True`: the helper's one session (resumed, never a second one), no wait, and never another helper. A text that starts with `<orientation` is not wrapped a second time.
+3. A helper that is busy, or at a usage limit (`orient.limited`: marked used up in the route state, or every model used up for an OpenCode agent), is skipped with a line and is not swapped. A fault or a failed turn gives `Orientation: warm up failed for NAME, it will be tried at its next start.` In all three cases a marker file `.umwayi/sessions/NAME.stale` is written, so the next real start of that helper gets the full orientation. A file is used in place of clearing the record key, because a busy helper rewrites the record when its run ends and would bring the old key back.
+4. A helper with no session held by umwayi (`session: false`, OpenCode over ACP) is skipped with a line: it gets the short text at every start.
+5. A turn costs helper allowance only and no umwayi units. A fault in the whole hook is one line and never fails the main goal change. `UMWAYI_ORIENT=0` turns the hook and the first prompt text off.
+
+The manual form is `python3 -m umwayi.orient warm [--root PATH]`: a dry run that prints names and sizes, and `--go` runs the same turns. The `umwayi` command line has no `orient` word yet: its command map under `ui/` is generated and needs npm, so the module entry is used. The seed script (`docs/umwayi-seed.sh`) prints a closing line about it and does not call it.
+
+Not hooked: a main goal written by `umwayi/projectstart.py` into a new project's folder, and one the owner edits by hand. The first real start of a helper there gets the full orientation anyway, because its session is new.
 
 ### Independence
 
@@ -50,4 +66,5 @@ A judge or tester in the builder's session can remember the builder's reasoning.
 ## Open questions
 
 - Is a start with no session held (`session: false`, OpenCode over ACP) better served by the short text at every start, as built, or by none?
+- Should a hand edit of `main-goal.md` also warm the helpers (the driver could compare a hash of the file)? Not built.
 - Does Kiro `--resume` find the conversation when the task runs in a worktree, which is a new directory?
