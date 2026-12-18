@@ -56,7 +56,7 @@ Copy newer files in each direction.
 
 Use **B for the queue and the logbook**, and **A for the three whole files** (`main-goal.md`, `agents.yaml`, `autonomy.yaml`): your machine is the primary for them, Modal receives them, and Modal never writes them. Do not use C except for the first copy, which is the seed.
 
-This is a recommendation, not a decision. It needs the owner's yes before anything is built, because it changes how the queue file is written (stamps and a side name), and the queue file is the owner's.
+This was a recommendation and the owner said yes on 2026-12-18. It was written before anything was built, because it changes how the queue file is written (stamps and a side name), and the queue file is the owner's.
 
 ## Not verified
 
@@ -66,11 +66,9 @@ None of the seed has run on Modal. The tests use fake folders and a fake `modal`
 
 - 2026-12-18, owner: the files are personal and stay out of git. They are copied to Modal through the terminal. A seed and migrate step is added. Both copies stay and sync.
 - 2026-12-18, built: the seed (one way, once, never overwriting).
-- Not decided: the sync. Option B for the queue and logbook plus option A for the three whole files is recommended.
+- 2026-12-18, owner (chat): yes to all four recommendations. The shape is B for the queue and the logbook, A for the three whole files (`main-goal.md`, `agents.yaml`, `autonomy.yaml`). A task added on the machine during a slice is picked up by the next slice. Modal never writes the three whole files; they are edited on the machine. The machine pulls the Modal copy only when the owner asks at first, and after each slice once that is proven.
+- Status: the sync is decided and NOT BUILT. It is the task Q-0884.
 
 ## Open questions
 
-1. Is B for the queue and logbook, and A for the three whole files, the shape you want?
-2. Should a task you add on your machine while a slice runs be picked up in that slice, or by the next one? The cheaper one is the next slice.
-3. Does Modal ever write `main-goal.md`, `agents.yaml` or `autonomy.yaml`? This design says no.
-4. How often should the machine pull the Modal copy: after each slice, or when you ask?
+None open. The four questions were answered on 2026-12-18 (see the decisions log).
