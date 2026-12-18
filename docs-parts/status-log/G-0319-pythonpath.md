@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 499
 what: the Modal image has the repo folder on its Python path, so a serialized project function can load
 tests: python3 -m unittest tests.test_g0319_pythonpath tests.test_modal_projects tests.test_g0304_deploy
 
