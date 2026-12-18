@@ -193,8 +193,11 @@ class ScrubTests(unittest.TestCase):
         self.assertNotIn("abc.def", head)
         self.assertIn("Not signed in", head)
 
-    def test_a_long_plain_word_run_is_not_taken_for_a_key(self):
-        self.assertIn("installed_binary_is_missing", container.scrub_head("error: installed_binary_is_missing here"))
+    def test_a_long_plain_word_run_is_redacted_too_because_the_rule_is_by_shape_only(self):
+        # G-0321: the head is an allowlist, so any run of 20 or more token characters becomes `<redacted>`
+        head = container.scrub_head("error: installed_binary_is_missing here, please run the installer once more")
+        self.assertIn("<redacted>", head)
+        self.assertNotIn("installed_binary_is_missing", head)
 
     def test_after_a_colon_that_follows_token_key_or_secret_is_removed(self):
         for word in ("token", "API key", "Secret"):

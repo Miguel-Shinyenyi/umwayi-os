@@ -164,7 +164,7 @@ def shell_project() -> str:
 @app.function(timeout=300, volumes={LOGINS: logins_volume})
 def save_logins(owner: str, payload: dict) -> dict:
     """Keep refreshed sign in files in one user's folder of the private Volume (`owner` is a user id, checked here). Each
-    file is checked again: a safe path under a login path, already in that folder as a regular file, at most 1 MiB, no
+    file is checked again: a safe path under a login path, already in that folder as a regular file, at most 8 MiB, no
     symlink. The answer is two counts, never a name."""
     import sys
 

@@ -12,9 +12,11 @@ This page copies the design, not the code. The mapping was written from the desi
 
 What already follows the Linux model:
 
-- An account id is 16 hex characters and names a folder, as a uid names a home (`umwayi/accounts.py`, `deploy/logins.py`).
-- A slice runs as a project user created by `useradd` and `runuser` (`deploy/container.py`).
-- A login folder is copied in mode 0700 and owned by that user, and deleted before a snapshot.
+- An account id is 16 hex characters and names a folder, as a uid names a home. The id format is `_ID_RE` in `umwayi/accounts.py` (line 77, checked at lines 97 and 103). The login code has the same format as `USER_ID` in `deploy/logins.py` (line 35, a test keeps the two equal), and `owner_base` (line 52) refuses any other value before a folder is read.
+- A slice runs as a project user created by `useradd --create-home --home-dir ... ` (`ensure_user`, `deploy/container.py` line 62, home mode 0700 at line 69) and every helper command runs through `runuser -u USER --` (`as_user`, `deploy/container.py` line 370).
+- A login folder is copied in with folders mode 0700 (`deploy/logins.py` lines 219 and 220) and files mode 0600 owned by that user (`_put`, lines 224 to 230), and the copies are deleted before a snapshot (`remove`, `deploy/logins.py` line 236, called at `deploy/container.py` line 517).
+
+The line numbers are of the branch this page was changed on (2026-12-18). They move when the files change. The names (`_ID_RE`, `USER_ID`, `owner_base`, `ensure_user`, `as_user`, `_put`, `remove`) are what to search for.
 
 What does not follow it is listed in the table below, with the queue task for each. The queue rows are Q-0818 to Q-0837. This design task is Q-0838.
 
@@ -40,16 +42,73 @@ What does not follow it is listed in the table below, with the queue task for ea
 
 ## Decisions log
 
-- 2026-12-18: the owner said again that Linux, which is open source, already solves users and accounts, and umwayi-os must copy it. This page is the answer for the multi user tasks.
-- 2026-12-18: Q-0818 to Q-0837 are not built one by one. They are built as parts of one design: a per user record that holds a uid, groups, a home, a skeleton, a notification target and a set of Secret names.
-- 2026-12-18: the order of the first three parts is the project record (Q-0818), the Secret set per owner (Q-0819) and the notification target (Q-0820). They are the shortest path to one extra user.
+- 2026-12-18 (owner, chat): the owner said again that Linux, which is open source, already solves users and accounts, and umwayi-os must copy it. This page is the answer for the multi user tasks. The same instruction is in the memory note `feedback_emulate-proven-systems`.
+- 2026-12-18 (owner, chat, "yes to all recommendations"): Q-0818 to Q-0837 are not built one by one. They are built as parts of one design: a per user record that holds a uid, groups, a home, a skeleton, a notification target and a set of Secret names.
+- 2026-12-18 (owner, chat, "order: Q-0818, Q-0819, Q-0820 first, then Q-0840 and Q-0861"): the order of the first three parts is the project record (Q-0818), the Secret set per owner (Q-0819) and the notification target (Q-0820). They are the shortest path to one extra user.
 
-- 2026-12-18, owner yes to every recommendation on this page:
+- 2026-12-18 (owner, chat, "yes to all recommendations"), owner yes to every recommendation on this page. There is no written link: the place of each approval is the chat of that day, and this list is its record:
   - The per user record lives in the accounts Volume, which plays the passwd file. A project's own Volume is that user's home.
   - A slice sees only its owner's logins. The way to get there is one login Volume per user, mounted only into that user's slices (Q-0864). This matches a 0700 home.
   - A project record is created only after the admin approves it, until per user quotas exist (Q-0827). Then a user creates one within their quota, and the admin can suspend a project (Q-0865).
   - The first parts to build are Q-0818, Q-0819 and Q-0820, then Q-0840 and Q-0861.
 
+## Where tokens live
+
+**This is a design, not built (task Q-0879).** The owner decided on 2026-12-18 (chat): tokens live in an encrypted store, and the key comes from the user's own Google sign in. The owner then added that slices must run without the user's constant attention, so the key cannot be one that exists only while the user is signed in.
+
+The design that meets both:
+
+- Each user has their own key. The user's Google sign in unwraps it once. After that the key is kept **sealed** for slices, so a scheduled slice can open the store with nobody present. The user can revoke the sealed key at any time, and their slices then stop until they sign in again.
+- A slice gets only its owner's key (Q-0819) and runs as its own project user (see Current state), so one user's slice cannot read another user's tokens.
+- This is the same shape as a Linux login keyring plus a separate non interactive credential for cron jobs.
+
+| Threat | Covered |
+|---|---|
+| Someone who copies a Volume but not the Secrets | Covered. The Volume holds only encrypted tokens. |
+| One user's slice reading another user's tokens | Covered by the per owner key and the separate project user. |
+| A slice that can read both the Volume and the Secret | **Not covered.** It can read the tokens. A cron job that runs as you can read what you can read, and this is the same limit. Nobody can remove it while slices run unattended. |
+| A key that has leaked | Covered by rotation and revocation, below. |
+
+Who rotates: the user rotates their own key (a new Google sign in wraps a new key, and the store is re written under it). The admin rotates the master Secret that seals the user keys. Revoking a sealed key is the user's, and the admin can revoke any.
+
+## Quotas
+
+Each per user quota is **open**. The owner sets the numbers. Until then there is no cap, and a project needs the admin's approval (Q-0865).
+
+| Quota | Number |
+|---|---|
+| Units a day, across all of a user's projects | open |
+| Slices a day | open |
+| Projects per user | open |
+| Size of all of a user's Volumes | open |
+| Slice length, cpu and memory (Q-0836) | open |
+
+## Which rows have a task
+
+All 17 rows of the table have a queue task. None needs a new one. Read from the queue on 2026-12-18.
+
+| Row | Task |
+|---|---|
+| A project is a hand edit | Q-0818, Q-0828 |
+| Every slice gets every Secret | Q-0819 |
+| One notification topic | Q-0820 |
+| Hard coded repo, logo and git identity | Q-0821 |
+| Other users' login folders visible in a slice | Q-0822, Q-0834 (Q-0864 for the Volume per user) |
+| `owner` is one key | Q-0823 |
+| Stop, status, logs and queue are CLI only | Q-0824, Q-0825 |
+| `admins.txt` | Q-0826 |
+| No quota per user | Q-0827, Q-0836 (Q-0865 for approval until quotas) |
+| Sign in status for three CLIs | Q-0829 |
+| A project cannot choose helpers | Q-0830 |
+| No per user defaults | Q-0831 |
+| No account deletion or export | Q-0832 |
+| The web app and the runner share no store | Q-0833 |
+| The blocklist is one global list | Q-0835 |
+| The pins follow the admin's Mac | Q-0837 |
+| Onboarding and sign in for non admins | Q-0822 |
+
+The token store (this page, "Where tokens live") is Q-0879. This page is Q-0838.
+
 ## Open questions
 
-None open. The four questions of 2026-12-18 are answered in the decisions log above.
+The quota numbers above are open, and the owner sets them. The four questions of 2026-12-18 are answered in the decisions log above.

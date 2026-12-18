@@ -313,7 +313,7 @@ def carry_vote(root, votes_file, number: int, head, builder: str, names, draw=No
     return False
 
 
-def merge(root, number: int, builder: str, names, goal: str, task: str, *, shadow_file=shadow.RESULTS, run=shadow._agent_run,
+def merge(root, number: int, builder: str, names, goal: str, task: str, *, shadow_file=shadow.RESULTS, run=shadow._code_run,
           gh=shadow._gh, head_of=_gh_head, do_merge=_gh_merge, sleep=time.sleep, veto_s=panel.VETO_MINUTES * 60,
           when=None, out=print, environ=None, post=None, seed=None, start_fix=False, run_fix=None, goal_fix=None,
           needed=panel.SHADOW_NEEDED, defer=False, fix_waits=False, votes_file=None, draw=None, day_left=None) -> tuple:
