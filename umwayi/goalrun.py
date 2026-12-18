@@ -2265,7 +2265,11 @@ class _Run:
                 by_platform.setdefault(agents.find(all_agents, other).platform, other)
             now = int(self.env.now()) if hasattr(self.env, "now") else int(time.time())
             got = seats.builder_choice(self.root, name, platform, by_platform, now)
-        except Exception:  # a fault in the seat code never stops a builder: it runs as named
+        except Exception:  # a fault in the seat code never stops a builder: it runs as named, and says so (G-0327 point 2)
+            try:
+                self.say(seats.LINE_BUILDER_FAULT)
+            except Exception:  # noqa: BLE001
+                pass
             return name
         if got["line"]:
             self.say(got["line"])
@@ -2282,7 +2286,11 @@ class _Run:
             platform = agents.find(agents.load(self.root), agent).platform
             now = int(self.env.now()) if hasattr(self.env, "now") else int(time.time())
             got = seats.builder_limited(self.root, platform, now)
-        except Exception:
+        except Exception:  # said, not silent (G-0327 point 2)
+            try:
+                self.say(seats.LINE_BUILDER_LIMIT_FAULT)
+            except Exception:  # noqa: BLE001
+                pass
             return
         if got.get("line"):
             self.say(got["line"])

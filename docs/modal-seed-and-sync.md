@@ -24,6 +24,18 @@ Why two steps: the driver clones into `<home>/root` only when `root/.git` is abs
 
 Failure behaviour: a seed that cannot be staged or placed prints one line and the slice goes on. A root that does not exist yet keeps the staging for the next start.
 
+## Who can read the project Volume
+
+The seed lives in `/seed/` on the project's own Volume, so the question is who can read that Volume. This follows the rules of `docs/multi-user-linux-model.md`: a home is a user's, and a slice sees only its owner's files.
+
+- **The project's own container.** `deploy/modal_projects.py` (line 105) mounts a project's Volume, `volumes[project.id]`, into that project's function only, with the login Volume read only. A project's function never mounts another project's Volume. I verified this by reading the code.
+- **Another user's project.** It never mounts this Volume, because its function mounts its own. This holds while every project has its own Volume and its own function, which is how `_make` builds them.
+- **The owner's own commands.** `modal volume put` and `modal volume ls` use the token in the owner's `~/.modal.toml`, so they reach whatever that Modal workspace admits.
+- **Workspace members.** A Modal Volume is an object of the Modal workspace. Anyone the workspace admits can read it with the Modal tools; the code cannot narrow that. Who the workspace admits is a setting of the Modal account, and I did not and could not read it from here. With one owner this is the owner. It is a limit once a second person joins the workspace, and it is the same limit that `docs/multi-user-linux-model.md` lists for the login Volume (Q-0864).
+- **Two owner functions mount every project's Volume.** `set_flag` and `shell_project` mount all of them (lines 143 and 160), and `shell_project` has the Secrets too. They are the owner's own terminal and flag tools. They are fine with one owner. With a second user's project they would show that user's Volume to the owner's shell, and they must change to take one project before that happens.
+
+Do not seed employer or customer data. The seed holds the queue, the logbook, the memory folder and three whole files; the dry run of `docs/umwayi-seed.sh` lists every file name and size before anything is copied.
+
 ## The sync, proposed
 
 The problem: the queue and the logbook change on both sides. Modal appends rows and log lines while a slice runs. You add tasks, answer questions and edit `main-goal.md` on your machine. Three ways are known from systems that already solve this.
