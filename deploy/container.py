@@ -92,6 +92,21 @@ SIGNIN_REPAIR = {
 }
 
 
+CLAUDE_FALLBACK = ("-p", "reply ok", "--no-session-persistence")  # flags read from `claude --help` (2026-12-18); --max-turns is
+# NOT in that help text, so it is not used. One short call, as the project user, bounded by FALLBACK_S.
+FALLBACK_S = 90
+
+
+def status_env(name, environ, project) -> dict:
+    """The environment of a status command: a path, the home and, for Claude, the subscription token variable if it is set."""
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user,
+           "LOGNAME": project.user, "LANG": "C.UTF-8"}
+    for var in HELPER_VARS if name == "claude" else ():
+        if environ.get(var) and not muse_route.is_key_variable(var):
+            env[var] = environ[var]
+    return env
+
+
 STATUS_HEAD_MAX = 120  # characters of a redacted status head
 _EMAIL = re.compile(r"[^\s@:;,<>()\"']+@[^\s@:;,<>()\"']+")
 _BEARER = re.compile(r"(?i)\bbearer\s+\S+")
@@ -141,11 +156,7 @@ def status_head(name, environ, project, which=None, capture=_capture) -> str | N
     found = (which or shutil.which)(name)
     if not found:
         return None
-    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user,
-           "LOGNAME": project.user, "LANG": "C.UTF-8"}
-    for var in HELPER_VARS if name == "claude" else ():
-        if environ.get(var) and not muse_route.is_key_variable(var):
-            env[var] = environ[var]
+    env = status_env(name, environ, project)
     try:
         code, text = capture(as_user(project, [found, *tail]), env=env, cwd=project.home if os.path.isdir(project.home) else None,
                              timeout=20, stdin=subprocess.DEVNULL)
@@ -155,7 +166,7 @@ def status_head(name, environ, project, which=None, capture=_capture) -> str | N
     return f'exit {code}, status_head: "{head}"' if head else f"exit {code}"
 
 
-def _signed_in(name, environ, project=None, which=None, run=_run) -> bool | None:
+def _signed_in(name, environ, project=None, which=None, run=_run, notes=None) -> bool | None:
     """Whether helper `name` is signed in, by its own status command. None for a helper with no status command
     (`sign_in_unchecked`). True or False otherwise; only the exit code is read, never any output or value.
 
@@ -172,15 +183,18 @@ def _signed_in(name, environ, project=None, which=None, run=_run) -> bool | None
     found = (which or shutil.which)(name)
     if not found:
         return False
-    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user,
-           "LOGNAME": project.user, "LANG": "C.UTF-8"}
-    for var in HELPER_VARS if name == "claude" else ():
-        if environ.get(var) and not muse_route.is_key_variable(var):
-            env[var] = environ[var]
+    env = status_env(name, environ, project)
+    cwd = project.home if os.path.isdir(project.home) else None
     try:
-        return run(as_user(project, [found, *tail]), env=env, cwd=project.home if os.path.isdir(project.home) else None,
-                   timeout=STATUS_S, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL) == 0
+        if run(as_user(project, [found, *tail]), env=env, cwd=cwd, timeout=STATUS_S, stdin=subprocess.DEVNULL,
+               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0:
+            return True
+        if name == "claude" and HELPER_VARS[0] in env:  # the token is there but `auth status` failed: one bounded call
+            if notes is not None:
+                notes[name] = "auth status failed with the token variable set; one fallback call was tried"
+            return run(as_user(project, [found, *CLAUDE_FALLBACK]), env=env, cwd=cwd, timeout=FALLBACK_S,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
+        return False
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -197,7 +211,14 @@ def signin_report(project, environ, which=None, run=_run, capture=None) -> dict:
         if not which(name):
             continue
         installed = True
-        state = _signed_in(name, environ, project, which, run)
+        notes = {}
+        state = _signed_in(name, environ, project, which, run, notes)
+        if name in STATUS_COMMANDS and project is not None and run is not None:  # names only, never a value
+            lines.append(f"project {project.id}: helper {name}: status command was given the variables: "
+                         + ", ".join(sorted(status_env(name, environ, project))) + ".")
+        if name in notes:
+            lines.append(f"project {project.id}: helper {name}: {notes[name]}"
+                         + (" and it worked." if state else " and it failed too."))
         if state is None:
             lines.append(f"project {project.id}: helper {name}: installed, {UNCHECKED} (it has no status command).")
         elif state:

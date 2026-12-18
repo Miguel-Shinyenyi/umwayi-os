@@ -190,7 +190,7 @@ class ScrubTests(unittest.TestCase):
         self.assertEqual(container.STATUS_HEAD_MAX, 120)
 
 
-class StatusHeadTests(Base):
+class FakeBase(Base):
     def setUp(self):
         super().setUp()
         self.bin = self.base / "bin"
@@ -218,12 +218,18 @@ class StatusHeadTests(Base):
         r = subprocess.run(argv, check=False, capture_output=True, text=True, env=kw.get("env"), timeout=kw.get("timeout"))
         return r.returncode, r.stdout + r.stderr
 
+    def pick(self, lines, name):
+        return next(ln for ln in lines if f"helper {name}" in ln and "variables" not in ln)
+
     def report(self, capture="default"):
         return container.signin_report(self.p, {}, self.which, self.run_as_self, self.capture if capture == "default" else capture)
 
+
+
+class StatusHeadTests(FakeBase):
     def test_a_failed_status_check_prints_the_exit_code_and_a_redacted_head(self):
         self.fake("muse", f"echo 'Not signed in, please run the login command again for this account, id someone@example.test {FAKE_KEY}'; echo second >&2; exit 3")
-        line = next(ln for ln in self.report()["lines"] if "helper muse" in ln)
+        line = self.pick(self.report()["lines"], "muse")
         self.assertIn("not signed in", line)
         self.assertIn('exit 3, status_head: "Not signed in', line)
         self.assertNotIn("@", line)
@@ -232,18 +238,18 @@ class StatusHeadTests(Base):
 
     def test_a_status_head_that_is_mostly_a_secret_prints_only_the_exit_code(self):
         self.fake("codex", f"echo {FAKE_KEY}{FAKE_KEY}; exit 1")
-        line = next(ln for ln in self.report()["lines"] if "helper codex" in ln)
+        line = self.pick(self.report()["lines"], "codex")
         self.assertIn("(exit 1)", line)
         self.assertNotIn("status_head", line)
 
     def test_a_signed_in_helper_prints_no_head_and_runs_nothing_more(self):
         self.fake("claude", "echo 'logged in'; exit 0")
-        line = next(ln for ln in self.report()["lines"] if "helper claude" in ln)
+        line = self.pick(self.report()["lines"], "claude")
         self.assertEqual(line, "project toy: helper claude: signed in.")
 
     def test_without_a_capture_function_the_line_is_the_old_line(self):
         self.fake("muse", "echo nope; exit 1")
-        line = next(ln for ln in self.report(None)["lines"] if "helper muse" in ln)
+        line = self.pick(self.report(None)["lines"], "muse")
         self.assertNotIn("status_head", line)
         self.assertTrue(line.startswith("project toy: helper muse: not signed in (repair:"))
 
@@ -252,8 +258,49 @@ class StatusHeadTests(Base):
 
         def broken(argv, **kw):
             raise OSError("no")
-        line = next(ln for ln in self.report(broken)["lines"] if "helper muse" in ln)
+        line = self.pick(self.report(broken)["lines"], "muse")
         self.assertNotIn("status_head", line)
+
+
+class FallbackTests(FakeBase):
+    TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
+
+    def claude(self, status_exit, fallback_exit):
+        self.fake("claude", f'case "$1" in auth) exit {status_exit};; -p) echo "$@" > "{self.base}/fallback_args"; exit {fallback_exit};; esac; exit 9')
+
+    def lines(self, environ):
+        return container.signin_report(self.p, environ, self.which, self.run_as_self, None)["lines"]
+
+    def test_the_fallback_runs_only_with_the_token_set_and_counts_exit_0_as_signed_in(self):
+        self.claude(1, 0)
+        lines = self.lines({self.TOKEN: FAKE_KEY})
+        self.assertIn("project toy: helper claude: signed in.", lines)
+        self.assertTrue(any("one fallback call was tried and it worked" in ln for ln in lines))
+        args = (self.base / "fallback_args").read_text().split()
+        self.assertEqual(args, ["-p", "reply", "ok", "--no-session-persistence"])
+        self.assertNotIn("--max-turns", container.CLAUDE_FALLBACK, "that flag is not in the claude help text")
+
+    def test_a_failed_fallback_is_not_signed_in(self):
+        self.claude(1, 1)
+        lines = self.lines({self.TOKEN: FAKE_KEY})
+        self.assertTrue(any("and it failed too" in ln for ln in lines))
+        self.assertTrue(any("helper claude: not signed in" in ln for ln in lines))
+
+    def test_without_the_token_no_fallback_is_tried(self):
+        self.claude(1, 0)
+        lines = self.lines({})
+        self.assertFalse((self.base / "fallback_args").exists())
+        self.assertTrue(any("helper claude: not signed in" in ln for ln in lines))
+
+    def test_the_status_command_line_names_the_variables_and_never_a_value(self):
+        self.claude(0, 0)
+        text = "\n".join(self.lines({self.TOKEN: FAKE_KEY}))
+        self.assertIn("status command was given the variables: " + ", ".join(sorted(
+            ["HOME", "LANG", "LOGNAME", "PATH", "USER", self.TOKEN])), text)
+        self.assertNotIn(FAKE_KEY, text)
+        self.assertNotIn(self.TOKEN + "=", text)
+        lines = self.lines({})
+        self.assertNotIn(self.TOKEN, "\n".join(ln for ln in lines if "variables" in ln))
 
 
 class VersionTests(Base):
