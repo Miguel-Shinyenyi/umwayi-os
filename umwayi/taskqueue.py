@@ -52,7 +52,10 @@ LEGACY_MESSAGE = (
     "Run 'umwayi queue migrate' once to convert it. Nothing was changed."
 )
 
-_ID = re.compile(r"^Q-(\d{4,})$")
+_ID = re.compile(r"^Q-([A-Z]?)(\d{4,})$")
+# G-0351: a queue that lives in two places (the owner's Mac and the Modal container) numbers its rows on each side. The Modal
+# side sets this word to one capital letter (`M`): its rows read Q-M0969 and can never collide with the Mac's Q-0969.
+SIDE_ENV = "UMWAYI_QUEUE_SIDE"
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SEP = re.compile(r"^:?-{3,}:?$")
 
@@ -150,7 +153,7 @@ def _parse_row(cells: list[str], n: int, legacy: bool) -> Row:
     else:
         rid, kind, title, status, rec, answer, answered = cells
     if not _ID.match(rid):
-        raise UmwayiError(f"queue.md line {n}: id must look like Q-0001")
+        raise UmwayiError(f"queue.md line {n}: id must look like Q-0001 or Q-M0001")
     if kind not in KINDS:
         raise UmwayiError(f"queue.md line {n}: kind must be one of: {', '.join(KINDS)}")
     if status not in STATUSES:
@@ -230,13 +233,29 @@ def format_row(row: Row) -> str:
 
 
 def _id_number(row_id: str) -> int:
-    return int(_ID.match(row_id).group(1))
+    return int(_ID.match(row_id).group(2))
 
 
-def next_id(doc: Doc, logged: set[int] = frozenset()) -> str:
-    """One more than the highest id found in queue.md or in the logbook."""
-    highest = max([_id_number(r.id) for r in doc.rows] + list(logged), default=0)
-    return f"Q-{highest + 1:04d}"
+def _id_side(row_id: str) -> str:
+    return _ID.match(row_id).group(1)
+
+
+def _id_key(row_id: str) -> tuple:
+    """Sort key: the number first, then the side, so Q-0969 and Q-M0969 keep a fixed order."""
+    return (_id_number(row_id), _id_side(row_id))
+
+
+def side_letter(environ=None) -> str:
+    """The side word of this process: one capital letter, or "" (the owner's own queue). Anything else is "" too."""
+    word = (os.environ if environ is None else environ).get(SIDE_ENV, "")
+    return word if re.fullmatch(r"[A-Z]", word or "") else ""
+
+
+def next_id(doc: Doc, logged: set[int] = frozenset(), side: str = "") -> str:
+    """One more than the highest id of this side found in queue.md or in the logbook. A side counts only its own rows:
+    the Mac sees no Q-M rows and Modal sees no Q-NNNN rows in its counter."""
+    highest = max([_id_number(r.id) for r in doc.rows if _id_side(r.id) == side] + list(logged), default=0)
+    return f"Q-{side}{highest + 1:04d}"
 
 
 # ---------------------------------------------------------------- file io
@@ -363,7 +382,7 @@ def _require_date(when: str) -> str:
 
 def _check_id(row_id: str) -> str:
     if not isinstance(row_id, str) or not _ID.match(row_id):
-        raise UsageError("id must look like Q-0001")
+        raise UsageError("id must look like Q-0001 or Q-M0001")
     return row_id
 
 
@@ -452,13 +471,14 @@ def _plan_add(root: Path, kind: str, title: str, recommendation: str, when: str)
 
     # Ids are never reused: look at the logbook too. If it cannot be read, refuse.
     try:
-        logged = logbook.logged_ids(root)
+        side = side_letter()
+        logged = logbook.logged_ids(root, side=side)
     except UmwayiError as e:
         raise UmwayiError(
             f"cannot add: {e}. The logbook is needed to make sure an id is never reused. Nothing was changed."
         ) from None
 
-    row = Row(next_id(doc, logged), kind, title, "open", recommendation, "", "")
+    row = Row(next_id(doc, logged, side), kind, title, "open", recommendation, "", "")
     insert_at = doc.table_end
     new_lines = doc.lines[:insert_at] + [format_row(row)] + doc.lines[insert_at:]
     new_doc = Doc(new_lines, True if created else doc.trailing_newline or insert_at == len(doc.lines), [], [], 0, 0)
@@ -547,7 +567,7 @@ def first_ids(root: Path) -> list:
 def _order(root: Path):
     """The sort key of open task rows: the rows put first, in their order, then the rest oldest first."""
     first = {i: n for n, i in enumerate(first_ids(root))}
-    return lambda r: (0, first[r.id]) if r.id in first else (1, _id_number(r.id))
+    return lambda r: (0, first[r.id]) if r.id in first else (1, _id_key(r.id))
 
 
 @_one_writer
@@ -623,7 +643,7 @@ def kept_no(root: Path, title: str, when: str) -> Row | None:
             m = decisions._REOPEN.fullmatch(e.added)
             if m:
                 reopened.add(m.group(2))
-    newest = max(rows, key=lambda r: (r.answered, answers.get(r.id, (-1, ""))[0], _id_number(r.id)))
+    newest = max(rows, key=lambda r: (r.answered, answers.get(r.id, (-1, ""))[0], _id_key(r.id)))
     if not _NO_ANSWER_TEXT.fullmatch(newest.answer) or newest.id in reopened or newest.id not in answers:
         return None
     dates = [d for d in _DATE_IN_TEXT.findall(answers[newest.id][1]) if is_valid_date(d)]

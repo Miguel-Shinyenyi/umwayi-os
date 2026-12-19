@@ -1,5 +1,5 @@
 date: 2026-12-19
-pr: none
+pr: 519
 what: A goal is claimed on the remote before it starts, so the Mac and Modal never run the same goal
 tests: tests.test_g0352_goal_claim, tests.test_deploy_container, tests.test_goalpush, tests.test_modal_projects, tests.test_g0304_deploy
 

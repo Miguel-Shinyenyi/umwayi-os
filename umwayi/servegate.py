@@ -56,7 +56,7 @@ _HEX64 = re.compile(r"[0-9a-f]{64}")
 _TOKEN = re.compile(r"umt1_[A-Za-z0-9_-]{43}")
 _LENGTH = re.compile(r"[1-9][0-9]*")
 _QUERY_VALUE = re.compile(r"[a-z0-9_-]{0,%d}" % MAX_QUERY_VALUE)
-_ID = re.compile(r"Q-[0-9]{4,}")
+_ID = re.compile(r"Q-[A-Z]?[0-9]{4,}")
 _NAME_PARAM = re.compile(r"[a-z0-9_-]{1,40}")
 _PARAM = {"id": _ID, "name": _NAME_PARAM}
 _JSON_TYPES = ("application/json", "application/json; charset=utf-8")

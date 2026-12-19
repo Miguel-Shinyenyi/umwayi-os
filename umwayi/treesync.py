@@ -22,7 +22,7 @@ from umwayi import goalstate
 from umwayi import goaltree
 from umwayi import taskqueue
 
-ROW_OF = re.compile(r"Plan the queue task (Q-\d{4,}):")
+ROW_OF = re.compile(r"Plan the queue task (Q-[A-Z]?\d{4,}):")
 
 
 def row_of_goal(goal) -> str | None:
