@@ -120,8 +120,7 @@ Four of the five tools use a browser sign in (OAuth) by the notes. A Modal worke
 lane is the owner's machine, with the sign in typed by the owner. Whether a copied login folder keeps a design tool signed in
 on Modal is **unverified** for every tool.
 
-Stitch uses an API key by the notes. A key could only ever be a Modal Secret that the owner creates, and no code of ours
-would read it. That is not planned.
+Stitch is the first lane and the one tool that signs in with an API key: the owner creates the key and keeps it in their own shell (the Keychain on the Mac, a private file in the Modal shell), we never read it, no Secret holds it, and builders and the panel do not get it. The other four sign in through the browser. The "no API key by default" rule means no key is read or passed on by our code, and that holds for Stitch too.
 
 ### Limited credits
 
@@ -183,10 +182,20 @@ Each CLI's own help (read 2026-12-19, help text only) shows how it adds a remote
 | kimi | none | `kimi mcp` answers `unknown command 'mcp'`, so no design tool |
 
 Not built: no real tool call, no goal runner that uses a design tool, no write of any helper's config, no check script for
-screenshots or accessibility. The `add` argument lists are from help text and have not been run.
+screenshots or accessibility. The `add` argument lists are from help text and have not been run. **Nothing calls this code yet.**
+
+The two next parts, in this order. First the **local check runner**: Playwright screenshots at 360, 768 and 1280 pixels and an
+accessibility scan, whose output is data the judges read (the judges need it before anything else). Then the step that **wires
+goal creation to the acceptance list**: a goal whose text starts with `UI:` gets the list written at creation. Neither is built.
 
 ## Decisions log
 
+- 2026-12-19, owner: the Stitch key stays in the owner's own shell (the Keychain on the Mac, a private file in the Modal shell), not
+  in a Modal Secret, and builders and the panel do not get it. Stitch is the first lane. The guide's G-0333 point on this wording
+  is answered by the one sentence under Sign in.
+- 2026-12-19, guide (G-0333): the publish check matches whole words, so `link` and `public` pass and `publish_site`, `deploy`
+  and `share_link` refuse; the text gate is tested with the real blocklist and the real data rule; the check runner comes
+  first, then the wiring of the `UI:` start.
 - 2026-12-19, builder: the code is a library with fakes only. A UI goal is marked by the `UI:` start of its text because a goal
   has no kind field. Every helper whose own help shows a way to add a remote server gets `add`; kimi gets none and is never guessed.
 - 2026-12-19, guide (G-0329): design a UI workflow on the goal creation path and the shadow mode path, with five free design
@@ -208,6 +217,4 @@ screenshots or accessibility. The `add` argument lists are from help text and ha
 - Which of our helpers can take a remote MCP server, and how is each told to use it for design only? Read from each CLI's help.
 - A tool's own credit limit is an error inside the helper's run, not a model usage limit. Does the helper print a line that `usagepause.seen` recognises? Only a real call shows it.
 - Every vendor number on this page comes from the owner's file and is to be checked against the vendor page before use.
-- The guide recommends starting with Stitch alone as one lane (an API key and no browser sign in), then adding v0 on the
-  owner's machine once Stitch works end to end. The owner's rule is no API key by default, so which lane goes first is for the
-  owner.
+- Stitch is the first lane (decided 2026-12-19, owner): its key stays in the owner's own shell. Which OAuth tool goes second, on the owner's machine, is for the owner.

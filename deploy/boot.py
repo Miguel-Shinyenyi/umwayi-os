@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from deploy import first_goal
+from deploy import first_goal, maingoal
 
 ENV = "UMWAYI_BOOT"
 BOOT_TEXT = ("Read the open queue of this project and make a plan for the next small tasks, one task each. "
@@ -124,7 +124,7 @@ def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, to
             return False
         if not (no_goal or no_goal_in_play)(root):
             return False
-        if (plannable or __import__("deploy.maingoal", fromlist=["x"]).plannable)(root) <= 0:
+        if (plannable or maingoal.plannable)(root) <= 0:
             return False
         if spent_uu is None or spent_uu + first_goal.TOTAL_UU > daily_cap_uu:
             return False
