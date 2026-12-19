@@ -137,7 +137,7 @@ class ScrubShapeTests(unittest.TestCase):  # G-0343 point 3
         # a short token with a known prefix is under the 20 character run and has no Bearer word before it: it is NOT covered
         short = "s" + "k-" + "abcd1234"
         self.assertIn(short, scribe.scrub_message("key " + short))
-        doc = (ROOT / "docs-parts" / "known-limits" / "G-0369-guide-points.md").read_text(encoding="utf-8")
+        doc = (ROOT / "docs-parts" / "known-limits" / "G-0367-seed-main-goal.md").read_text(encoding="utf-8")
         self.assertIn("Not covered:", doc)
 
 
