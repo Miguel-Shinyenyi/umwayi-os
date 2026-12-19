@@ -1089,12 +1089,120 @@
    "shard": 5
   },
   "tests/test_g0319_pythonpath.py": {
-   "seconds": 19.4,
+   "seconds": 0.1,
    "shard": 6
   },
   "tests/test_g0321_aliases.py": {
-   "seconds": 19.4,
+   "seconds": 0.3,
+   "shard": 4
+  },
+  "tests/test_g0322_pickle.py": {
+   "seconds": 0.1,
+   "shard": 1
+  },
+  "tests/test_g0323_login_copy.py": {
+   "seconds": 3.5,
    "shard": 2
+  },
+  "tests/test_g0324_probe_setup.py": {
+   "seconds": 0.2,
+   "shard": 4
+  },
+  "tests/test_g0325_followups.py": {
+   "seconds": 1.9,
+   "shard": 6
+  },
+  "tests/test_g0326_seed.py": {
+   "seconds": 19.1,
+   "shard": 6
+  },
+  "tests/test_g0327_probe_points.py": {
+   "seconds": 0.2,
+   "shard": 6
+  },
+  "tests/test_g0328_probe_platforms.py": {
+   "seconds": 0.1,
+   "shard": 6
+  },
+  "tests/test_g0329_ci_modal.py": {
+   "seconds": 0.1,
+   "shard": 6
+  },
+  "tests/test_g0330_slice_reasons.py": {
+   "seconds": 0.5,
+   "shard": 6
+  },
+  "tests/test_g0331_import_path_probe_rule.py": {
+   "seconds": 0.2,
+   "shard": 2
+  },
+  "tests/test_g0332_builder_seats.py": {
+   "seconds": 0.2,
+   "shard": 2
+  },
+  "tests/test_g0333_helper_sessions.py": {
+   "seconds": 0.6,
+   "shard": 2
+  },
+  "tests/test_g0334_scribe.py": {
+   "seconds": 0.6,
+   "shard": 1
+  },
+  "tests/test_g0335_builder_handover.py": {
+   "seconds": 0.3,
+   "shard": 5
+  },
+  "tests/test_g0336_guide_points_508.py": {
+   "seconds": 0.3,
+   "shard": 4
+  },
+  "tests/test_g0338_orient.py": {
+   "seconds": 0.3,
+   "shard": 2
+  },
+  "tests/test_g0339_guard_ask.py": {
+   "seconds": 18.8,
+   "shard": 2
+  },
+  "tests/test_g0341_guide_points_509.py": {
+   "seconds": 0.3,
+   "shard": 4
+  },
+  "tests/test_g0342_ui_workflow.py": {
+   "seconds": 0.3,
+   "shard": 4
+  },
+  "tests/test_g0343_first_goal_bootstrap.py": {
+   "seconds": 0.3,
+   "shard": 1
+  },
+  "tests/test_g0344_guide_points_510.py": {
+   "seconds": 0.3,
+   "shard": 1
+  },
+  "tests/test_g0344b_guide_points_511_512.py": {
+   "seconds": 0.3,
+   "shard": 4
+  },
+  "tests/test_g0345_helper_capabilities.py": {
+   "seconds": 0.3,
+   "shard": 1
+  },
+  "tests/test_g0346_cursor_grok_logins.py": {
+   "seconds": 0.3,
+   "shard": 4
+  },
+  "tests/test_g0347_ten_tasks_boot.py": {
+   "seconds": 0.3,
+   "shard": 1
+  },
+  "tests/test_g0347b_seed_replace.py": {
+   "seconds": 0.3,
+   "shard": 4
+  },
+  "tests/test_g0347c_seed_workdir.py": {
+   "seconds": 0.3,
+   "shard": 1
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,

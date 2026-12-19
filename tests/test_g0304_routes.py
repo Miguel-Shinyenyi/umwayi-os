@@ -17,7 +17,8 @@ sys.path.insert(0, str(REPO))
 from umwayi import agents, routeprobe, routetable  # noqa: E402
 
 KEY = "sk-" + "planted" + "-" + "z" * 24
-NEW = ("gemini", "antigravity", "codex", "copilot", "vibe", "kimi", "hermes", "amp", "droid", "ollama", "ollama-modal")
+NEW = ("gemini", "antigravity", "codex", "copilot", "vibe", "kimi", "hermes", "amp", "droid", "ollama", "ollama-modal",
+       "cursor", "grok", "auggie", "qwen")
 
 
 def fake(folder: Path, command: str, body: str) -> None:
@@ -51,7 +52,7 @@ class TableTests(unittest.TestCase):
     def test_no_route_is_verified_and_none_names_an_existing_platform(self):
         for r in routetable.ROUTES.values():
             self.assertFalse(r.verified, r.name)
-        for gone in ("qwen", "kiro", "opencode", "claude-code", "muse"):
+        for gone in ("kiro", "opencode", "claude-code", "muse"):
             self.assertNotIn(gone, routetable.ROUTES)
 
     def test_a_broken_entry_fails_closed(self):
@@ -221,7 +222,7 @@ class SweepTests(Case):
         flags = {n: (r[n].model_flag, r[n].effort_flag) for n in r}
         self.assertEqual(flags["gemini"], ("-m", ()))
         self.assertEqual(flags["antigravity"], ("--model", ("--effort", "{effort}")))
-        self.assertEqual(flags["amp"], ("-m", ("--effort", "{effort}")))
+        self.assertEqual(flags["amp"], ("--model", ("--effort", "{effort}")))
         self.assertEqual(flags["droid"], ("-m", ("-r", "{effort}")))
         self.assertEqual(flags["codex"], ("-m", ("-c", "model_reasoning_effort={effort}")))
         self.assertEqual(flags["copilot"], ("--model", ("--reasoning-effort", "{effort}")))
@@ -236,12 +237,12 @@ class SweepTests(Case):
         r = routetable.ROUTES
         self.assertEqual(routetable.command_argv(r["gemini"], "g", "m1", "P"), ["g", "-m", "m1", "-p", "P"])
         self.assertEqual(routetable.command_argv(r["amp"], "a", "m1", "P"),
-                         ["a", "-m", "m1", "--effort", "medium", "-x", "P"])
+                         ["a", "--model", "m1", "--effort", "medium", "-x", "P"])
         self.assertEqual(routetable.command_argv(r["codex"], "c", "m1", "P"),
-                         ["c", "exec", "-m", "m1", "-c", "model_reasoning_effort=medium", "P"])
+                         ["c", "exec", "-m", "m1", "-c", "model_reasoning_effort=medium", "--skip-git-repo-check", "P"])
         self.assertEqual(routetable.command_argv(r["droid"], "d", "m1", "P"), ["d", "exec", "-m", "m1", "-r", "medium", "P"])
         self.assertEqual(routetable.command_argv(r["hermes"], "h", None, "P"), ["h", "chat", "--reasoning", "medium", "-q", "P"])
-        self.assertEqual(routetable.command_argv(r["kimi"], "k", None, "P"), ["k", "--print", "-p", "P"])
+        self.assertEqual(routetable.command_argv(r["kimi"], "k", None, "P"), ["k", "-p", "P"])
 
     def test_agy_name_carries_the_effort_so_no_effort_flag(self):
         r = routetable.ROUTES["antigravity"]
@@ -281,7 +282,7 @@ class SweepTests(Case):
     def test_no_effort_flag_route_sends_none_and_one_default_try(self):
         self.argv_logger("kimi", "echo ready")
         routeprobe.sweep(self.root, "kimi")
-        self.assertEqual(self.argv_lines(), ["--print -p Reply with the single word: ready"])
+        self.assertEqual(self.argv_lines(), ["-p Reply with the single word: ready"])
         sw = rec_of(self.root, "kimi")["sweep"]
         self.assertEqual((sw["working_model"], sw["attempts"][0]["effort"]), ("default", "none"))
 
@@ -299,7 +300,7 @@ class SweepTests(Case):
     def test_effort_is_medium_where_a_flag_exists(self):
         self.argv_logger("amp", "echo ready")
         routeprobe.sweep(self.root, "amp")
-        self.assertEqual(self.argv_lines(), ["-m openai/gpt-6-luna --effort medium -x Reply with the single word: ready"])
+        self.assertEqual(self.argv_lines(), ["--model openai/gpt-6-luna --effort medium -x Reply with the single word: ready"])
         self.assertEqual(rec_of(self.root, "amp")["sweep"]["attempts"][0]["effort"], "medium")
 
     def test_a_planted_key_never_reaches_a_line_or_a_file(self):

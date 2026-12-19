@@ -18,7 +18,10 @@ No key, no run text and no notes are ever written by this module.
 """
 from __future__ import annotations
 
+import re
+
 from umwayi import routeswitch as rsw
+from umwayi.datarule import reads_user_text  # noqa: F401  the one data rule (G-0332); the name is kept for patching in tests
 
 CONSTANT = rsw.CONSTANT
 LINE_NO_HELPER = "Seat %d: no helper is free for this task, so nothing was started."
@@ -41,6 +44,27 @@ def _extra(user_text: bool, may_see) -> dict:
 
 # G-0318: the seat a named helper works in when nothing was swapped: the base pool in its fixed order, one per seat.
 HOME = {name: i + 1 for i, name in enumerate(rsw.BASE_POOL)}
+
+
+def redirect_row(root, now) -> list:
+    """The helpers a busy role may be sent to, as platform names in the fixed order: Claude Code first, then the pool, each
+    pool helper only while it is not at a usage limit. The busy helper redirect (`umwayi/helpersession.py`) takes this row
+    from the goal loop (`UMWAYI_ROW`), so that module never reads the routes file itself. A bad or absent routes file gives
+    Claude Code only, a fault gives an empty row. Never raises. `redirect_row_checked` also says the fault."""
+    return redirect_row_checked(root, now)[0]
+
+
+def redirect_row_checked(root, now):
+    """`(row, line)`: the row of `redirect_row` and, when a real fault made it empty, one fixed line naming the class of the
+    exception (G-0328 point 3); None otherwise. Never raises."""
+    try:
+        state = rsw.read_state(root)
+        row = [CONSTANT]
+        if state.get("ok"):
+            row += [h for h in rsw.pool(root) if isinstance(h, str) and rsw.is_fresh(state, h, int(now))]
+        return row, None
+    except Exception as exc:  # noqa: BLE001 - the row is a help for a busy helper, a fault gives no other helper
+        return [], fault_line(LINE_ROW_FAULT, "all", exc)
 
 
 def state_ok(root) -> bool:
@@ -169,3 +193,116 @@ def waiting(root, by: str) -> list:
 def answer(root, n: int, by: str, agree: bool, now: int) -> dict:
     """The user's or the admin's answer to switch n, stored as fixed words by the switch."""
     return rsw.answer(root, n, by, agree, now)
+
+
+# ----------------------------------------------------------------------------------------- the builders (G-0332)
+# The owner, 2026-12-18: seat the builders at the `umwayi agent run NAME` launch of `umwayi/goalrun.py`. The goal loop calls
+# the two functions below only when the environment word `UMWAYI_SEATS=1` is set (the container sets it, `deploy/container.py`
+# `child_environ`); with no word nothing here is called and a builder starts exactly as before. A swap is a different AGENT of
+# agents.yaml (its own platform, gate and budget follow), chosen from the builders some approved goal of the root already
+# names; a helper of another platform is only seated when the data rule allows it to see a user's text.
+LINE_BUILDER_STATE = "Seat %d: the routes file cannot be read, so the builder ran as named and no switch was made."
+LINE_BUILDER_NONE = "Seat %d: no other helper is free, so the builder ran as named."
+LINE_BUILDER_NO_AGENT = "Seat %d: helper %s holds the seat but no known builder uses it, so the builder ran as named."
+LINE_BUILDER_DATA = "Seat %d: helper %s may not be sent a user's text, so the builder ran as named."
+LINE_BUILDER_SEATED = "Seat %d: platform %s is at its limit, so builder %s takes over (helper %s)."
+# G-0328 points 3 and 4: a fault line names the seat (its number, else the platform, `?` only when unknown) and the CLASS of the
+# exception, never its text (the text may hold a path or a value). `fault_line` fills a template; the class is always last.
+LINE_BUILDER_FAULT = "Seat %s: the seat state could not be used, so the builder ran as named and no switch was made (%s)."
+LINE_BUILDER_LIMIT_FAULT = "Seat %s: a usage limit could not be recorded, so nothing was changed and the seats stay as they were (%s)."
+LINE_ROW_FAULT = "Seat %s: the free helpers could not be read, so no other helper is offered to a busy role (%s)."
+LIMIT_TEXT = "usage limit reached"  # one fixed phrase that the switch reads as a limit; nothing else is ever passed
+
+
+_WORD = re.compile(r"[A-Za-z0-9_.-]{1,40}")
+
+
+def seat_label(root, platform) -> str:
+    """The name of a seat for a fault line: its number when it is known, else the platform name, else `?`. Never raises."""
+    try:
+        seat = seat_for(root, platform)
+        if isinstance(seat, int) and not isinstance(seat, bool):
+            return str(seat)
+    except Exception:  # noqa: BLE001
+        pass
+    return platform if isinstance(platform, str) and _WORD.fullmatch(platform) else "?"
+
+
+def fault_line(template, label, exc) -> str:
+    """`template` with the seat `label` and the class name of `exc` (a plain word, never the message). Never raises."""
+    name = type(exc).__name__ if exc is not None else "Error"
+    return template % (label if isinstance(label, str) and (label == "?" or _WORD.fullmatch(label)) else "?",
+                       name if _WORD.fullmatch(name) else "Error")
+
+
+def builder_choice(root, agent, platform, by_platform, now, may_see=None) -> dict:
+    """The guide on PR 508 (G-0327 point 1): any fault in the choice, such as a state file that parses but holds the wrong
+    shape, gives the builder as named with one fixed line, and never raises into the goal loop. The rules are in
+    `_builder_choice` below."""
+    try:
+        return _builder_choice(root, agent, platform, by_platform, now, may_see)
+    except Exception as exc:  # noqa: BLE001  the seat code never stops a builder
+        return {"agent": agent, "line": fault_line(LINE_BUILDER_FAULT, seat_label(root, platform), exc)}
+
+
+def _builder_choice(root, agent, platform, by_platform, now, may_see=None) -> dict:
+    """Which agent builds, when the named builder `agent` (of `platform`) is asked for: {"agent", "line"}.
+
+    `by_platform` maps a platform to the known builder agent of that platform. The answer is `agent` itself (no line) for
+    Claude Code, for a platform that holds no seat, and when the seat still holds the same helper; it is `agent` with one fixed
+    line when nothing can be swapped (the routes file cannot be read, no helper is free, no known builder uses the helper, or
+    the data rule says the helper may not see a user's text: fail closed to the builder as named, which is what ran before). Only
+    when another helper holds the seat and a known builder of its platform may see the text is that builder returned, with
+    a line. The text of a builder's task is project text, so the data rule is always asked (`may_see(agent_name)`, default
+    `reads_user_text`). Never raises on a bad state: the routes file is read through the switch."""
+    as_named = {"agent": agent, "line": None}
+    seat = seat_for(root, platform)
+    if seat is None or seat == 0:
+        return as_named
+    if not state_ok(root):
+        return {"agent": agent, "line": LINE_BUILDER_STATE % seat}
+    got = helper_for(root, seat, now)
+    helper = got["helper"]
+    if helper is None:
+        return {"agent": agent, "line": LINE_BUILDER_NONE % seat}
+    if helper == platform:
+        return as_named
+    target = by_platform.get(helper)
+    if not target:
+        return {"agent": agent, "line": LINE_BUILDER_NO_AGENT % (seat, helper)}
+    ask = may_see or (lambda name: reads_user_text(root, name))
+    try:
+        allowed = bool(ask(target))
+    except Exception:
+        allowed = False
+    if not allowed:
+        return {"agent": agent, "line": LINE_BUILDER_DATA % (seat, helper)}
+    return {"agent": target, "line": LINE_BUILDER_SEATED % (seat, platform, target, helper)}
+
+
+def builder_limited(root, platform, now, reset_s: int = rsw.DEFAULT_RESET_S) -> dict:
+    """The guide on PR 508 (G-0327 point 1): the whole body is guarded. A malformed state, a seat that cannot be indexed or any
+    other fault gives `{"line": LINE_BUILDER_LIMIT_FAULT}` and never raises into the goal loop. The rules are in
+    `_builder_limited` below."""
+    try:
+        return _builder_limited(root, platform, now, reset_s)
+    except Exception as exc:  # noqa: BLE001  the seat code never stops a builder
+        return {"line": fault_line(LINE_BUILDER_LIMIT_FAULT, seat_label(root, platform), exc)}
+
+
+def _builder_limited(root, platform, now, reset_s: int = rsw.DEFAULT_RESET_S) -> dict:
+    """A builder of `platform` stopped at its usage limit (the goal loop saw the limit line, `umwayi/usagepause.py`). Mark
+    the helper that holds that platform's seat as used up, so the NEXT builder start gets a fresh one. Returns {"line"}: a
+    fixed line or None. Seat 0 and a platform with no seat change nothing. The run that stopped is paused and started again
+    by the loop as before; the swap shows at its next start. Only the fixed phrase is read; no run text is passed in."""
+    seat = seat_for(root, platform)
+    if seat is None or seat == 0:
+        return {"line": None}
+    state = rsw.read_state(root)
+    if not state["ok"] or state["seats"][seat] != platform:  # the seat already holds another helper: nothing of it ran
+        return {"line": None}
+    try:
+        got = rsw.on_run_end(root, seat, 1, LIMIT_TEXT, int(now), reset_s)
+    except (OSError, ValueError):
+        return {"line": LINE_NOT_WRITTEN}
+    return {"line": got.get("line")}

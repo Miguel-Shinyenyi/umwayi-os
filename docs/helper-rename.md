@@ -47,10 +47,12 @@ The order of the owner's edits (the rename is made only after the code of G-0321
 4. `rules.yaml`: in the two rules `goal-agents-run` and `goal-agents-start`, replace the `agent:` list with the new names followed by the old ones, so that both match for one release:
 
 ```
-agent: [claude-guide2, claude-builder, claude-tester, muse, muse2, opencode, muse-build, opencode-build, u-guide2, u-builder, u-tester, u-muse, u-muse2, u-opencode, u-muse-build, u-opencode-build]
+agent: [claude-guide, claude-guide2, claude-builder, claude-tester, muse, muse2, opencode, muse-build, opencode-build, u-guide, u-guide2, u-builder, u-tester, u-muse, u-muse2, u-opencode, u-muse-build, u-opencode-build]
 ```
 
-   The `text:` lines of the two rules list the same eight names in words. Change them to the new names and add "(the old names with the u- prefix still match)". Run `python3 -m umwayi rules validate` if it exists (else the rule check of `umwayi agent check NAME`).
+   `claude-guide` and `u-guide` are in the list on purpose. The first goal the driver starts on Modal (`deploy/boot.py`, `pick_guide`) takes the first `claude-code` agent of `agents.yaml` as its guide, which is `u-guide` today and `claude-guide` after the rename. Neither name was in the `goal-agents-start` list, so the planning run of the first Modal goal, G-0001 on 2026-12-19, ended with `rules_said_ask` and nothing was planned.
+
+   The `text:` lines of the two rules list the same eight names in words, now ten with the guide. Change them to the new names and add "(the old names with the u- prefix still match)". Run `python3 -m umwayi rules validate` if it exists (else the rule check of `umwayi agent check NAME`).
 5. Run `python3 -m umwayi agent check claude-builder` and the same for one agent of each CLI. They must be gated as before.
 6. After one release with no goal naming an old name, remove the old names from the two `agent:` lists. The `aliases:` lines stay as long as any goal file, queue row or environment names an old name.
 

@@ -22,6 +22,32 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-19 | 516 | Ten queue tasks and the Modal boot fault message in one pull request | tests.test_g0347c_seed_workdir, tests.test_g0347b_seed_replace, tests.test_g0347_ten_tasks_boot, tests.test_g0326_seed, tests.test_modal_projects |
+| 2026-12-19 | 515 | Cursor and Grok Build sign in folders join the login paths | tests.test_g0346_cursor_grok_logins, tests.test_g0304_logins, tests.test_g0315_probe_routes |
+| 2026-12-19 | 514 | part 1 of the helper capability goal, so the shuffle knows its new CLIs and can tell which helpers work and which have design tools | tests/test_g0345_helper_capabilities.py, tests/test_g0304_routes.py |
+| 2026-12-19 | 513 | the guide's four points on PR 510, built as one change | tests/test_g0344_guide_points_510.py, tests/test_g0344b_guide_points_511_512.py |
+| 2026-12-19 | 512 | a design page for a UI workflow with five free design tools as helpers, no code | none (a docs page), the docs guards pass |
+| 2026-12-19 | 512 | the UI workflow code, a registry rendered for every helper, a publish refusal, an acceptance list and a run record | tests.test_g0342_ui_workflow (28 tests), the docs guards |
+| 2026-12-19 | 511 | the first goal starts by itself (Q-0940), and the root excludes `.umwayi/` (Q-0939) | tests/test_g0343_first_goal_bootstrap.py; tests/test_deploy_driver.py run once. UNVERIFIED on Modal. |
+| 2026-12-19 | 510 | the guide's nine points on PR 509, built as one change | tests/test_g0341_guide_points_509.py |
+| 2026-12-18 | 509 | a helper keeps one session per helper and per project, for every role, and resumes it | tests/test_g0333_helper_sessions.py |
+| 2026-12-18 | 509 | a change to a guarded file asks the panel first, and the owner is told only when the panel says no | tests/test_g0339_guard_ask.py |
+| 2026-12-18 | 509 | each helper in use gets the overall context and the code map once, in its one session, with no extra model call | tests/test_g0338_orient.py |
+| 2026-12-18 | 509 | the guide's eight points on the seed and the builder seats, built after PR 508 merged | tests/test_g0336_guide_points_508.py |
+| 2026-12-18 | 509 | a builder that takes a task over after a usage limit gets the notes, the code map slice, the diff so far and the task | tests/test_g0335_builder_handover.py |
+| 2026-12-18 | 509 | a background scribe beside each task builder maps the build and writes handover notes with no model call | tests/test_g0334_scribe.py |
+| 2026-12-18 | 509 | the OpenCode import finds runuser by path and never fails silently, the probe pass rule accepts the answer line anywhere, the ok lines name the model | tests/test_g0331_import_path_probe_rule.py |
+| 2026-12-18 | 508 | the builders are seated at the agent run launch of the goal loop, default neutral, swap at the next start after a usage limit | tests/test_g0332_builder_seats.py |
+| 2026-12-18 | 508 | the seed step that copies the personal root files to a project's Volume once, plus the onboarding page and the sync design | python3 -m unittest tests.test_g0326_seed tests.test_g0304_deploy tests.test_deploy_container tests.test_deploy_driver |
+| 2026-12-18 | 507 | runuser is found by path in every runner and probe call, and a helper command that could not start is named in the slice log and in route_help | tests/test_g0330_slice_reasons.py |
+| 2026-12-18 | 506 | the tests job installs the pinned Modal client on the plan's quick Python version, so the serializer test runs in CI | tests/test_g0329_ci_modal.py |
+| 2026-12-18 | 506 | probe fixes for codex, copilot and vibe, three masked output lines, and a platform probe for claude, muse and opencode | python3 -m unittest tests.test_g0328_probe_platforms tests.test_g0304_routes tests.test_g0324_probe_setup tests.test_g0327_probe_points |
+| 2026-12-18 | 505 | one scrub for every printed CLI line, a safe _empty_folder, route_help on every deploy, Vibe listed as open | python3 -m unittest tests.test_g0327_probe_points tests.test_g0324_probe_setup tests.test_g0322_pickle tests.test_modal_projects |
+| 2026-12-18 | 504 | the login folder limits are raised to the owner's numbers, the merge step runs its helper as code, the sign in head is cut by an allowlist, the Claude fallback call runs once per slice, and the guide's points on PRs 500, 501 and 502 are answered | python3 -m unittest tests.test_g0325_followups tests.test_g0323_login_copy tests.test_g0324_probe_setup tests.test_g0304_logins tests.test_panelstep |
+| 2026-12-18 | 503 | the probe user has a real home and a reachable scratch folder, the image has libsecret, kimi and amp get the flags their CLIs have, and a failed route prints why | python3 -m unittest tests.test_g0324_probe_setup tests.test_g0315_probe_routes tests.test_g0304_routes tests.test_g0304_switch |
+| 2026-12-18 | 502 | a slice copies only the known credential file of Codex, Muse and OpenCode (an export, loaded with auth import), says why a CLI folder was refused, and shows a redacted status head | python3 -m unittest tests.test_g0323_login_copy tests.test_g0304_logins tests.test_deploy_snapshot tests.test_deploy_container |
+| 2026-12-18 | 501 | the project function no longer names a function of its own module, so the container can load it | python3 -m unittest tests.test_g0322_pickle tests.test_modal_projects tests.test_g0304_deploy |
+| 2026-12-18 | 500 | a design page that maps the 20 multi user gaps of umwayi-os to the Linux mechanism that solves each | python3 -m unittest tests.test_docs tests.test_generated_files |
 | 2026-12-18 | 499 | the Modal image has the repo folder on its Python path, so a serialized project function can load | python3 -m unittest tests.test_g0319_pythonpath tests.test_modal_projects tests.test_g0304_deploy |
 | 2026-12-18 | 498 | the seats are wired into the one helper run, and a user answers the route switches of their own projects | python3 -m unittest tests.test_g0318_seat_wiring tests.test_g0316_seats tests.test_muse_try_08_routes |
 | 2026-12-18 | 497 | the self project names its owner, agy keeps its login under .gemini, and a Modal function probes each signed in route | python3 -m unittest tests.test_g0315_probe_routes tests.test_g0304_logins tests.test_modal_projects tests.test_deploy_projects |

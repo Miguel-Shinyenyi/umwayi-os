@@ -9,13 +9,18 @@ that has the Volume (docs/modal-deploy.md). A slice then does this:
     install     copy only the folders named in `snapshot.LOGIN_PATHS` from the Volume into the project user's home
                 (folders mode 0700, files mode 0600, owned by that user), before the sign in check;
     collect     when the slice ends, read the files that a CLI refreshed (a file that already exists on the Volume
-                and now differs), up to 1 MiB each and 64 files per folder;
+                and now differs), up to 8 MiB each and 256 files per folder;
     write_back  keep them on the Volume, one file at a time under a temporary name, then a rename;
     remove      delete every copy from the home, before the snapshot is written and again on any way out.
 
+For the CLIs whose credential file is known (`snapshot.LOGIN_FILES`: codex, muse, and opencode's export file) only that one file is copied,
+read back and written back, not the folder around it: those folders also hold sessions, logs and caches, which made a
+whole folder look too big. For every other CLI the whole folder rule stays. A refusal carries one word of a closed set
+(`symlink`, `too_big`, `too_many`, `kind`), and the report names it per CLI; it never shows a file name or content.
+
 A symlink is never followed and never written. A path with `..`, an absolute path or a name outside the list is
 refused. Nothing here prints, logs or returns what a file holds, and no file name is returned: a report says only which
-CLI folders were present, absent or refused. This is cooperative: the helper runs as the project's user and can read its
+CLI folders were present, absent or refused, and the fixed reason word of each refusal. This is cooperative: the helper runs as the project's user and can read its
 own copy while the slice runs (docs/modal-deploy.md says so). Standard library only; no `modal` here.
 """
 from __future__ import annotations
@@ -28,13 +33,20 @@ import stat
 from deploy import snapshot
 
 USER_ID = re.compile(r"[0-9a-f]{16}")  # the id format of umwayi/accounts.py (_ID_RE); a test keeps the two equal
-MAX_FILE = 1 << 20  # bytes in one file
-MAX_FILES = 64  # files in one login folder
+MAX_FILE = 8 << 20  # bytes in one file (owner, 2026-12-18: was 1 MiB; a CLI folder holds more than its login)
+MAX_FILES = 256  # files in one login folder (was 64)
+MAX_TOTAL = 64 << 20  # bytes in all the files of one folder: the copy goes into a home and through one Modal call
 REFUSED = "login_refused"  # the one fixed word of every refusal here
+REASONS = ("symlink", "too_big", "too_many", "kind", "missing_file")  # why a CLI was refused: a closed set of fixed words
 
 
 class LoginRefused(Exception):
-    """A path, a symlink or a size that may not be copied. The message is a fixed word, never a name or a value."""
+    """A path, a symlink or a size that may not be copied. The message is a fixed word, never a name or a value.
+    `reason` is one of REASONS."""
+
+    def __init__(self, message=REFUSED, reason="kind"):
+        super().__init__(message)
+        self.reason = reason if reason in REASONS else "kind"
 
 
 def owner_base(mount, owner) -> str | None:
@@ -66,6 +78,23 @@ def _top_of(rel: str) -> str | None:
     return None
 
 
+def _cli_of(top: str) -> str | None:
+    for cli, paths in snapshot.LOGIN_PATHS.items():
+        if top in paths:
+            return cli
+    return None
+
+
+def allowed(rel: str) -> bool:
+    """True when `rel` may be kept or written back: it lies under a login path and, for a CLI with a known credential
+    file (`snapshot.LOGIN_FILES`), is exactly one of those files."""
+    top = _top_of(rel)
+    if top is None:
+        return False
+    cli = _cli_of(top)
+    return rel in snapshot.LOGIN_FILES[cli] if cli in snapshot.LOGIN_FILES else True
+
+
 def _lstat(path):
     try:
         return os.lstat(path)
@@ -91,51 +120,85 @@ def present(mount) -> dict:
     not count. Names of CLIs only."""
     out = {}
     for cli, paths in snapshot.LOGIN_PATHS.items():
+        paths = snapshot.LOGIN_FILES.get(cli, paths)
         out[cli] = mount is not None and any((st := _lstat(os.path.join(mount, path))) is not None and not stat.S_ISLNK(st.st_mode)
                        for path in paths)
     return out
 
 
+def _file_of(base: str, rel: str) -> list:
+    """`[rel]` when `base/rel` is a plain regular file of at most MAX_FILE bytes with no symlink on the way, `[]` when it
+    is missing. Raises LoginRefused with a reason otherwise. Used for the known credential files."""
+    if not _no_link_on_the_way(base, rel):
+        raise LoginRefused(REFUSED, "symlink")
+    st = _lstat(os.path.join(base, rel))
+    if st is None:
+        return []
+    if not stat.S_ISREG(st.st_mode):
+        raise LoginRefused(REFUSED, "kind")
+    if st.st_size > MAX_FILE:
+        raise LoginRefused(REFUSED, "too_big")
+    return [rel]
+
+
 def _files_of(base: str, path: str) -> list:
     """The relative paths of the regular files under `base/path` (the path itself when it is a file). Raises
-    LoginRefused for a symlink anywhere, a file over MAX_FILE, a kind that is not file or folder, or more than MAX_FILES."""
+    LoginRefused for a symlink anywhere, a file over MAX_FILE or files that add up to more than MAX_TOTAL, a kind that is
+    not file or folder, or more than MAX_FILES, with the reason `symlink`, `too_big`, `kind` or `too_many`."""
     top = os.path.join(base, path)
     st = _lstat(top)
     if st is None:
         return []
     if stat.S_ISLNK(st.st_mode):
-        raise LoginRefused(REFUSED)
+        raise LoginRefused(REFUSED, "symlink")
     if stat.S_ISREG(st.st_mode):
         if st.st_size > MAX_FILE:
-            raise LoginRefused(REFUSED)
+            raise LoginRefused(REFUSED, "too_big")
         return [path]
     if not stat.S_ISDIR(st.st_mode):
-        raise LoginRefused(REFUSED)
+        raise LoginRefused(REFUSED, "kind")
     found = []
+    total = 0
     for folder, dirs, files in os.walk(top, followlinks=False):
         for name in list(dirs) + list(files):
             full = os.path.join(folder, name)
             info = _lstat(full)
             if info is None or stat.S_ISLNK(info.st_mode):
-                raise LoginRefused(REFUSED)
+                raise LoginRefused(REFUSED, "symlink")
             if stat.S_ISDIR(info.st_mode):
                 continue
-            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE:
-                raise LoginRefused(REFUSED)
+            if not stat.S_ISREG(info.st_mode):
+                raise LoginRefused(REFUSED, "kind")
+            total += info.st_size
+            if info.st_size > MAX_FILE or total > MAX_TOTAL:
+                raise LoginRefused(REFUSED, "too_big")
             rel = os.path.relpath(full, base).replace(os.sep, "/")
             if not safe_rel(rel):
-                raise LoginRefused(REFUSED)
+                raise LoginRefused(REFUSED, "kind")
             found.append(rel)
             if len(found) > MAX_FILES:
-                raise LoginRefused(REFUSED)
+                raise LoginRefused(REFUSED, "too_many")
     return found
+
+
+def _plan(base: str, cli: str, paths) -> list:
+    """What to copy or collect for one CLI: the known credential files, or the files of its whole folders. A CLI whose
+    allowlist names several files and has only some of them is refused with `missing_file`: copying one half of a login
+    would read as not signed in with no reason (G-0321). None of them present is simply absent."""
+    if cli in snapshot.LOGIN_FILES:
+        wanted = snapshot.LOGIN_FILES[cli]
+        found = [item for rel in wanted for item in _file_of(base, rel)]
+        if found and len(found) < len(wanted):
+            raise LoginRefused(REFUSED, "missing_file")
+        return found
+    return [rel for path in paths for rel in _files_of(base, path)]
 
 
 def _read(path: str) -> bytes:
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise LoginRefused(REFUSED)
+            raise LoginRefused(REFUSED, "kind")
         with os.fdopen(fd, "rb", closefd=False) as f:
             return f.read(MAX_FILE + 1)
     finally:
@@ -196,16 +259,17 @@ def install(mount, home, owner=None, chown=os.chown) -> dict:
     `{"present": [...], "absent": [...], "refused": [...]}` of CLI names."""
     home = str(home)
     remove(home)  # nothing from an earlier unpack stays, whatever put it there
-    report = {"present": [], "absent": [], "refused": []}
+    report = {"present": [], "absent": [], "refused": [], "reasons": {}}
     if mount is None:  # no folder for this project's owner: nothing is copied, from anyone
         report["absent"] = list(snapshot.LOGIN_PATHS)
         return report
     mount = str(mount)
     for cli, paths in snapshot.LOGIN_PATHS.items():
         try:
-            planned = [(rel, os.path.join(mount, rel)) for path in paths for rel in _files_of(mount, path)]
-        except LoginRefused:
+            planned = [(rel, os.path.join(mount, rel)) for rel in _plan(mount, cli, paths)]
+        except LoginRefused as e:
             report["refused"].append(cli)
+            report["reasons"][cli] = e.reason
             continue
         if not planned:
             report["absent"].append(cli)
@@ -213,10 +277,10 @@ def install(mount, home, owner=None, chown=os.chown) -> dict:
         try:
             payload = [(rel, _read(src)) for rel, src in planned]
             if any(len(data) > MAX_FILE for _, data in payload):
-                raise LoginRefused(REFUSED)
+                raise LoginRefused(REFUSED, "too_big")
             for rel, data in payload:
                 _put(home, rel, data, owner, chown)
-        except (LoginRefused, OSError):
+        except (LoginRefused, OSError) as e:
             for path in paths:
                 target = os.path.join(home, path)
                 if os.path.isdir(target) and not os.path.islink(target):
@@ -227,6 +291,7 @@ def install(mount, home, owner=None, chown=os.chown) -> dict:
                     except OSError:
                         pass
             report["refused"].append(cli)
+            report["reasons"][cli] = getattr(e, "reason", "kind")
             continue
         report["present"].append(cli)
     return report
@@ -238,13 +303,13 @@ def collect(mount, home) -> dict:
     sign in is the user's step, done by hand. A symlink, an oversize file or a path that is not safe is skipped."""
     mount, home = str(mount), str(home)
     changed = {}
-    for path in snapshot.LOGIN_EXCLUDES:
+    for cli, paths in snapshot.LOGIN_PATHS.items():
         try:
-            rels = _files_of(home, path)
+            rels = _plan(home, cli, paths)
         except LoginRefused:
             continue
         for rel in rels:
-            if not safe_rel(rel) or _top_of(rel) is None:
+            if not safe_rel(rel) or not allowed(rel):
                 continue
             old = os.path.join(mount, rel)
             old_st = _lstat(old)
@@ -269,7 +334,7 @@ def write_back(mount, payload) -> tuple:
     per_top = {}
     items = payload.items() if isinstance(payload, dict) else ()
     for rel, data in items:
-        top = _top_of(rel) if safe_rel(rel) else None
+        top = _top_of(rel) if safe_rel(rel) and allowed(rel) else None
         ok = (top is not None and isinstance(data, (bytes, bytearray)) and len(data) <= MAX_FILE
               and per_top.get(top, 0) < MAX_FILES and _no_link_on_the_way(mount, rel))
         dest = os.path.join(mount, rel) if ok else None
@@ -300,5 +365,7 @@ def write_back(mount, payload) -> tuple:
 
 def line(project_id, report) -> str:
     """One line for the slice's output: CLI names only."""
-    parts = [f"{cli} {state}" for state in ("present", "absent", "refused") for cli in report.get(state, ())]
+    reasons = report.get("reasons") or {}
+    parts = [f"{cli} {state}" + (f" ({reasons[cli]})" if state == "refused" and reasons.get(cli) in REASONS else "")
+             for state in ("present", "absent", "refused") for cli in report.get(state, ())]
     return f"project {project_id}: sign ins on the private Volume: {', '.join(parts) or 'none'}."

@@ -1551,10 +1551,21 @@ def talk(root, draft, names, when: str, run=None, read_line=input, out=print, tt
             except Exception:  # noqa: BLE001  the file is written; a logbook that cannot be written does not undo it
                 pass
             out(f"{FILE} is written. Verdict: {verdict}. The driver asks the guide about it when the queue runs low.")
+            _warm_helpers(root, out)
             return True
         said.append(f"the owner (round {round_n}): {line}")
     out(f"The talk reached {MAX_ROUNDS} rounds with no agreement. {FILE} was not written.")
     return False
+
+
+def _warm_helpers(root, out) -> None:
+    """The one hook of the orientation (G-0338, owner 2026-12-18): when the main goal is written or updated, every helper in use gets
+    one context update turn in its one session (`umwayi/orient.py`, `on_main_goal`). It never fails the main goal change."""
+    try:
+        from umwayi import orient
+        orient.on_main_goal(root, out=out)
+    except Exception:  # noqa: BLE001  the main goal is written; a warm up that cannot start is tried at the next start
+        pass
 
 
 def _tree_talk(root, draft, names, when: str, run=None, read_line=input, out=print, tty=None,
@@ -1631,6 +1642,7 @@ def _tree_talk(root, draft, names, when: str, run=None, read_line=input, out=pri
         out(f"No: {error}. {FILE} was not updated.")
         return False
     out(f"{FILE} carries the dated part for {when}.")
+    _warm_helpers(root, out)
     return True
 
 

@@ -42,8 +42,8 @@ class OwnerAndPathsTests(unittest.TestCase):
     def test_agy_signs_in_under_the_gemini_folder_and_nothing_else_changed(self):
         self.assertEqual(snapshot.LOGIN_PATHS["agy"], (".gemini",))
         self.assertIn(".gemini", snapshot.LOGIN_EXCLUDES)  # a snapshot leaves it out, like every login path
-        self.assertEqual(sorted(snapshot.LOGIN_PATHS), ["agy", "amp", "claude", "codex", "copilot", "droid", "kimi", "muse",
-                                                       "opencode", "vibe"])
+        self.assertEqual(sorted(snapshot.LOGIN_PATHS), ["agy", "amp", "claude", "codex", "copilot", "cursor", "droid", "grok",
+                                                       "kimi", "muse", "opencode", "vibe"])
 
     def test_every_probed_cli_has_a_login_path_and_a_route(self):
         for cli, route in container.PROBE_ROUTES.items():
@@ -94,7 +94,7 @@ class ProbeRoutesTests(unittest.TestCase):
         self.assertNotIn("SECRET-LOGIN-TEXT", text)
         self.assertNotIn("auth.json", text)
         for argv, _kw in self.calls:
-            self.assertEqual(argv[:4], ["runuser", "-u", container.PROBE_USER, "--"])
+            self.assertEqual([os.path.basename(argv[0]), *argv[1:4]], ["runuser", "-u", container.PROBE_USER, "--"])
 
     def test_a_cli_without_a_login_is_skipped_and_never_run(self):
         self.run_probe()
@@ -138,10 +138,13 @@ class ModalSourceTests(unittest.TestCase):
     def function(self, name):
         return next(n for n in ast.walk(ast.parse(MODAL)) if isinstance(n, ast.FunctionDef) and n.name == name)
 
-    def test_the_function_mounts_the_login_volume_read_only_and_takes_no_secret(self):
+    def test_the_function_mounts_the_login_volume_read_only_and_takes_only_the_signin_secret(self):
+        # G-0328: the platform probe needs the Claude Code token, so this function has the one Secret `umwayi-cli-signin`
+        # (taken from the list of tests/test_modal_projects.py's single `Secret.from_name`), and no other.
         deco = ast.unparse(self.function("probe_routes_container").decorator_list[0])
         self.assertIn("with_mount_options(read_only=True)", deco)
-        self.assertNotIn("secrets", deco)
+        self.assertIn("secrets=signin_secret", deco)
+        self.assertIn('signin_secret = [secrets[SECRET_NAMES.index("umwayi-cli-signin")]]', MODAL)
 
     def test_the_entrypoint_takes_the_owner_from_the_project(self):
         body = ast.unparse(self.function("probe_routes"))

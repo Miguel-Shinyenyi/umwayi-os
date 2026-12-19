@@ -4544,9 +4544,174 @@ These are facts of the code of this change. The first real run is `modal run dep
 - The admin's read of another user's project is audited with the existing `get_project` entry, not a new one. The answer stores the party (user or admin), the word as a boolean and the time, nothing else.
 - At most 20 answers a minute per user. The count lives in a file next to the user's chat count.
 
+### 532. A slice copies only the known credential file of Codex, Muse and OpenCode, and the file names are partly unverified (G-0323)
+
+`deploy/snapshot.py` has a list, `LOGIN_FILES`, of the one credential file of three CLIs. A slice copies, reads back and writes back only those files for those CLIs. It does not copy the folder around them.
+
+- The names come from four places. Droid: the owner's own listing of `.factory` on 2026-12-18 showed `auth.v2.file` and `auth.v2.key`, and `droid doctor` passed its four Authentication checks with them there. Both files are copied, because the key opens the file. Codex: its docs say `.codex/auth.json`. Nobody has run it on the image, so this is unverified. Muse: the owner's own login output said "Credential saved to .../.config/muse/auth.json". OpenCode: its public docs said `.local/share/opencode/auth.json`, and the owner's listing of 2026-12-18 showed that is wrong: the login is inside `opencode.db`, which also holds session history and is never copied. OpenCode's file is an export the owner makes with `opencode auth export` (`.config/opencode/export.json`), loaded with `opencode auth import --standalone` as the project user and then deleted. That route is **unverified** on the image until a slice prints `opencode credentials imported (exit 0)`.
+- A CLI that keeps a second file it needs to start, such as a config or a device id, will read as not signed in even with its credential file in place. The new `status_head` on the sign-in line shows the first line of what the status command said, so the next run tells which.
+- A CLI that refreshes its token by writing a different file than the listed one keeps no refresh on the Volume. Only the listed file is written back.
+- Every other CLI keeps the whole-folder rule: a symlink, a file over 8 MiB (the owner raised it from 1 MiB on 2026-12-18), files that add up to more than 64 MiB, a kind that is not a file or a folder, or more than 256 files (it was 64) refuses the folder whole. The refusal now carries one word, `symlink`, `too_big`, `too_many` or `kind`.
+- The status head is a redacted first line, at most 120 characters. The scrub is by pattern: an email address, a `Bearer` value, a key shaped run of 20 or more characters, and the text after a colon that follows the word token, key or secret. A secret in another shape would not be removed. When the scrub removes more than half of the line, only the exit code is shown.
+- The version of OpenCode and Amp was `unknown` for two reasons found in the code, not on the image: OpenCode makes a log folder under the home before it prints and the version call gave it a home that does not exist, and Amp's third number has ten digits, which the pattern did not accept. Both are fixed; whether they read right on the image is unverified until the next run.
+- Claude Code reads as not signed in when `claude auth status` fails, even with the token variable set. The cause is not found: the code passes the variable to the `runuser` call, and whether `auth status` exits non zero with only that variable, or `runuser -u` drops it, is unverified. One fallback call (`claude -p "reply ok" --no-session-persistence`, 90 seconds) now counts exit 0 as signed in. It spends one short model call per failed status check. The names line shows the variables the status command was given, not what `claude` received.
+
+### 533. The probe fixes are tested against fakes only, and Vibe's app server permission is unexplained (G-0324)
+
+The probe user now has a real home, its scratch folder is mode 0711, the image has `libsecret-1-0`, Kimi runs with `-p` and Amp takes the model with `--model`. None of it ran on Modal. The owner's next probe is the only proof.
+
+- Vibe failed with `failed to spawn /usr/local/bin/vibe-app-server: Permission denied`. The closed scratch folder is the likely cause, but it is a guess. The image installs Vibe with `pip`, and no test here can read the file modes of the built image.
+- The flags were checked against the local `--help` text of Kimi 2.10.1 and Amp 0.0.1797508834-gd564a8, the versions the image pins. Copilot, Vibe, Droid and Antigravity (local 1.5.32, image 1.6.0) matched their routes by the same read; the run on Modal still decides.
+- The probe user's home is emptied after the run, including the state a CLI wrote there. A probe runs in a fresh container, so nothing is kept either way.
+- `libsecret-1-0` lets Amp, Droid and Vibe load their keyring module. There is no keyring service in the container, so each falls back to a file. Whether each does is unverified.
+- Who can run in the container during a probe (G-0327). The code starts the Modal function as root and runs each CLI as the probe user through `runuser`, and nothing else. What I verified: `deploy/container.py` has no other process start in `probe_routes`. What I could not verify: the processes of Modal's own runtime in the container, which this repo does not start and cannot list from here.
+- Mode 0711 on the scratch folder lets any user that knows a name inside it enter the folder, and does not let anyone list it. The login folders themselves stay mode 0700 and their files 0600 (`deploy/logins.py`), so another user cannot walk into them.
+- The probe home is emptied only when it is the folder `/home/umwayi-probe`, is not a symlink and is not the home of another user in the passwd database; otherwise nothing is deleted (`_empty_folder`, G-0327) It also deletes nothing when the passwd database cannot be read (G-0328, a test with a fake that raises). It assumes the Linux layout: the parent is `/home`, and the passwd database is the one `pwd.getpwall` reads. The Modal runtime is Linux on a Debian slim image (`modal.Image.debian_slim` in `deploy/modal_projects.py`), so that holds there. What I verified: the code only reads the passwd entries and compares resolved paths. What I could not verify: how Modal's own runtime lays out users or homes inside the container, and whether it adds passwd entries that point at `/home/umwayi-probe`; the real run is the check.
+- This part may need a new number when the open pull requests merge: the numbers must have no gap.
+
+### 534. The raised login limits, the allowlist scrub and the once per slice fallback are tested on fakes only (G-0325)
+
+The login folder rule is 8 MiB per file, 256 files and 64 MiB per folder, and the status head is cut by an allowlist. Neither ran on Modal. The owner's next slice shows whether a folder that was refused before now copies.
+
+- The total cap of 64 MiB per folder is mine, not the owner's. It is a safety bound and can be raised by one number (`MAX_TOTAL` in `deploy/logins.py`).
+- The allowlist scrub redacts any run of 20 or more letters, digits, `_` or `-`, so a long plain word is hidden too. That is a choice for safety: a hidden word costs a clue, a shown secret costs a key.
+- The Claude fallback is counted once per slice. A slice that needs a second answer later gets the first one again.
+- The test that pickles the project function with Modal's serializer is skipped where `modal` is not installed, and the tests workflow does not install it.
+
+### 535. The platform probe and the probe fixes of G-0328 are tested against fakes only
+
+`probe_routes` now also runs one turn of Claude Code, Muse and OpenCode as the throw away probe user, and four route faults of the first probe are changed. None of it ran on Modal. The owner's next `probe_routes` is the only proof.
+
+- Codex gets `--skip-git-repo-check` (listed by `codex exec --help`: "Allow running Codex outside a Git repository"). That the missing check was the cause of the exit 1 is a reading of the help, not a fact: the first probe showed only its first line ("Reading additional input from stdin").
+- Copilot sends no `--reasoning-effort` when no model is named. `copilot --help` says the levels depend on the model, and the default `auto` refused `medium`. Whether a named model accepts `medium` is unverified; the route table names none, so the sweep never sends one.
+- Kimi is NOT changed. `kimi --help` lists `-p, --prompt <prompt>` as "Run one prompt non-interactively", which is what the route sends. Its cause is read from the three output lines of the next probe.
+- A route run counts as answered when it exits 0 and the last non empty line, after a line that starts with `Reading API keys`, is at most 80 characters and holds `ready`. A route that answers with another word or with an error text that has the word `ready` in it and exit 0 is a false pass; the exit code is the only guard.
+- A failed route or platform shows up to three masked lines (the allowlist of `scrub_head`). A line that was mostly secret is skipped, so a failing CLI can still print nothing.
+- The platform probe is not the gate. umwayi starts OpenCode only as `opencode acp` and Claude Code with `--permission-mode default --settings ...`; the probe runs `opencode run --standalone -m opencode/big-pickle` and `claude -p ... --no-session-persistence`, so it proves the sign in and one answer, not the run path. OpenCode's model is the free one of `agents.example.yaml`, so it may answer without the owner's login being used.
+- The probe function now has the Secret `umwayi-cli-signin`. The same Secret holds `UMWAYI_ADMIN_OWNER`. The code passes the one token variable to Claude Code alone and builds every other environment from nothing, and a test pins that, but a Secret in the container is a wider reach than the probe had before.
+- This part may need a new number when the open pull requests merge: the numbers must have no gap.
+
+### 536. The runuser lookup fix and the could not run words of G-0330 are tested against fakes only
+
+A slice now names why a helper command could not be started (`could not run: KIND`, the error class and its number, never the message) and finds `runuser` by a path that includes /usr/sbin and /sbin. The cause was read from the owner's real slice log and from how Python's subprocess finds a program with the PATH of the `env` it is given; it was not seen on Modal. The tests plant a fake `runuser` and fake commands. What is not proven: that `runuser` on the Modal image really sits in one of the four folders searched (/usr/sbin, /sbin, /usr/bin, /bin), that this was the only reason Claude, Muse and Codex read as not signed in, and that a login copied to the project home works for them once the commands run. The probe code (`probe_routes`, `probe_platforms`, `route_help`, the proof probe) and `route_help`'s failure line use the same lookup (`runuser_argv`). The first real `route_help` on Modal (deploy of b8a503cf) answered nothing for all seven CLIs, which fits the same cause, but it is not proven until a run prints flag lines. `as_user` still builds the plain name because a guard test pins it.
+
+### 538. The builder seats are tested against fakes only and swap at the next start, not during a pause (G-0332)
+
+A builder is seated only when `UMWAYI_SEATS=1`, which the driver sets. The swap shows at the next builder start after a usage
+limit: the run that stopped is paused and started again with the same helper, as before. The reset window of a used up helper is
+the default of the switch, which is unverified. A swap needs another helper in the seat and a known builder of its platform (an
+agent some approved goal of the root already names as a builder); without both the builder runs as named. The data rule keeps a
+free route and a free credits provider from every swap, so on routes like the owner's own few swaps are made. No hand over of notes
+is made for a builder. Nothing here has run on Modal.
+
+### 539. The import path fix and the new probe pass rule of G-0331 are tested against fakes only
+
+A probe run on Modal is the only proof. The OpenCode import now builds its `runuser` command with the found path, but it has not run on Modal, so it is not known that the import then exits 0, or that OpenCode then answers with the owner's login and not on its free tier. The pass rule accepts a line that is the word `ready` anywhere in the output, so a CLI that prints that word in some other meaning with exit 0 would count as answered. The `ok` line names the model asked for, which for Claude Code and Muse is `default`, not a model that was read from the answer. Kimi's failure after a sign in (`Prompt turn ended with reason: failed`) has no known cause.
+
+### 541. The scribe is tested against fakes only and has not run beside a real builder (G-0334)
+
+The scribe writes `.umwayi/handover/<goal>-<task>/notes.md` and `slice.json` every 15 seconds while a task builder runs, and once more
+when it stops. It records names only: files, statuses, function and class names, the tests the code map names, the commit and the
+last filtered lines the builder printed. A change to a file that is not under git status is not seen, and the symbol names are read
+with simple patterns, so a language other than Python, JavaScript and TypeScript gets file names only. The code map is rebuilt at most
+once a minute. A fault in the scribe is counted and one line is printed; the build goes on. Nothing here has run on Modal or beside a
+real builder, and nothing reads the files yet until the hand over (G-0335) is built.
+
+### 542. The builder hand over is tested with fixture files only; it has never run on Modal or with a real usage limit (G-0335)
+
+These are facts of the code of this change. No slice ran with it on Modal.
+
+The hand over text (`umwayi/handover.py`) reads the notes and the code map slice that the scribe writes under `.umwayi/handover/<goal>-<task>/`; until the scribe runs, a swapped builder gets `no notes were kept` and only the diff and the task. The diff is read from the builder's worktree since BASE. After a usage limit the loop goes on in the worktree the first helper left (G-0256, `kept_tree` in `umwayi/goalrun.py`), so the new helper's diff holds the first helper's files; the diff part says `no diff` only when no worktree was kept. This is read from the code, not shown by a real run (Q-0928). The usage limit line is read by `usagepause.seen`; a helper that stops without printing it is not swapped. The size of the text is capped at 64 KiB; a helper with a smaller context window may not use all of it.
+
+### 543. The seat fault lines and the seed reason counts are tested against fakes only (G-0336)
+
+A fault in the seat code gives the builder as named and a fixed line, never a stop. The slice summary counts seat lines by their text and keeps at most twenty different ones. The seed output names reason words and counts, never a file name. A state folder name that holds token, auth, secret, key, credential or password is left out of a `--with-state` seed by its name alone, so an ordinary file with such a word in its name is also left out and counted. Nothing here has run on Modal. The swap during a usage pause is not decided (Q-0905).
+
+### 544. The helper orientation is tested against fakes only (G-0338)
+
+The overall context and the code map go ahead of the first prompt of a new helper session, once. The text is at most 48 KiB, cut at a line, and a helper the data rule does not allow gets the public parts only. A start where umwayi holds no session (session false, OpenCode over ACP) repeats a short text of 12 KiB that reads the recorded code map and never builds one. Whether a session really remembers the text is shown only by a real run: nothing here has run on Modal or with a real helper. Kiro `--resume` resumes the most recent conversation of its directory, so a task worktree may not find it. A context update turn goes to every helper in use when the main goal is written by the panel talk; a main goal written by a project start or edited by hand does not trigger it. The manual command is a dry run unless `--go`.
+
+### 545. A guarded file goes to the panel first, tested against fakes only, with no real judges wired (G-0339)
+
+The gate in `umwayi/guardask.py` asks the panel before the owner when a plan lists a protected file, and tells the owner once when the panel says no. It is tested against fakes. No real judge is supplied yet: `_PlanRun.guard_judge` is `None`, because the panel's judges run in `deploy/panelstep.py`, which only the owner edits. Until a caller supplies them, every ask is undecided and the owner is told. The panel's never list stays as it was, so owner files, workflows, budgets and the panel's own files always go to the owner. A file that a guard test pins but no list names is stopped by CI, not by this gate.
+
+### 546. Two owner functions mount every project's Volume, and session resume is unverified for every CLI (G-0341)
+
+Two functions in `deploy/modal_projects.py` mount the Volume of every project: `set_flag`, which sets or clears the stop flag, and `shell_project`, the container for a person's terminal. That is safe only while there is one owner, who is allowed to see every project, and `python3 -m deploy.projects check` now fails with more than one owner (G-0330 point 4). With a second owner each project needs its own function or its own token. Session resume is assumed for every CLI and verified for none (`docs/helper-sessions.md`, table "Which resumes are verified"): a row flips only after a real run. The decision whether a swap also happens during a usage pause (Q-0905) is still open; swaps are triggered only by a model's usage limit being reached.
+
+### 547. The first goal starts by itself, and its approval path is unverified on Modal (G-0343)
+
+When a slice finds no approved goal, the driver now starts one planning goal itself (`deploy/boot.py`). It has run only against fakes. No real helper, no real `goal approve` and no Modal slice has run it.
+
+- The driver asks `goal approve` for the plan of that one goal only when the plan lists no file for any task. The command still asks the owner's rules for `panel_approve`. If the rules answer No, or no agent pair of agents.yaml qualifies, the plan waits and the owner's line is printed.
+- A claude-code agent needs both `model` and `effort` in agents.yaml to be a builder or tester here. The driver never invents them.
+- A project whose panel approves leaves the plan to the panel. The panel's own limits apply to it.
+- The driver starts the goal at most once a day, from a marker in the root's `.umwayi/`. A start that fails is not tried again the same day.
+- The planning goal is bound to the cap of 300 UU in all. A day with 100 UU already spent starts nothing.
+
+### 548. The UI workflow with design tools is a design page only; no real tool was called and every vendor number is unverified (G-0342)
+
+The page `docs/ui-workflow.md` designs a goal of kind `ui` that uses the goal creation path and the shadow mode path with five free design tools as extra helpers. Nothing is built: there is no kind `ui`, no acceptance list parser, no helper wrapper and no check script. No real tool has been called.
+
+The credit numbers and endpoints come from the owner's notes and were not checked against a vendor page. Four of the five tools use a browser sign in that a Modal worker cannot do, so the first lane is the owner's machine, and whether a copied login folder keeps a tool signed in on Modal is unverified. Whether each tool prints a usage limit line that `umwayi/usagepause.py` recognises is unknown, so a tool that runs out of credits may look like a failed run. A design tool makes screens and never judges them: the panel judges stay the existing CLI helpers.
+
+### 549. The design tool code only builds text and checks it; no helper config is written, no goal uses a tool and no add command has been run (G-0342)
+
+`umwayi/designtools.py` builds the argument list that adds a design tool to a helper, but nothing runs it and nothing writes a config file, so a helper has no tool until the owner says go and a later change does it. Every list comes from the helper's own help text, read once on 2026-12-19, and none has been run; a flag may differ in another version. Kimi has no way to add a server, so it gets no design tool. A UI goal is marked only by a `UI:` start of its text, and no planner or runner reads the mark yet. The acceptance list is parsed but nothing checks a screen against it. The vendor numbers and endpoints are the owner's notes, not checked against a vendor page.
+
+### 550. The new CLI routes and the design record are data and fakes only; no real probe has run and no agents.yaml row exists (G-0345)
+
+These are facts of the code of this change. No real CLI ran with it, and nothing ran on Modal.
+
+- The routes `cursor`, `grok`, `auggie` and `qwen` use flags read from each CLI's own help on 2026-12-19. All are `verified=False`. Grok's `--output-format json` may not print the plain `ready` line the probe needs.
+- A route takes a run only with an agent of that platform in `agents.yaml`, an owner file. None was added, so the new routes can enter the pool but no role can be redirected to them yet.
+- The lock group `agent-host` keeps `cursor` and `grok` from running at once inside one root. Two roots on one machine do not share the lock file.
+- The design record comes from `NAME mcp list` parsed in memory. Only Claude Code, Codex and OpenCode have a recognised format. Every other helper reads as no design tool. A Codex row with an env var name counts as signed in without a call to the tool.
+- `umwayi agent caps` shows the last record. A tool signed out later still reads as signed in until the next `--probe-design`.
+
+## Deploy
+
+### 537. The seed step has never run on Modal, and the two way sync is a design only (G-0326)
+
+These are facts of the code of this change. No slice ran with it on Modal.
+
+- The seed step (`deploy/seed.py`, `docs/umwayi-seed.sh`) is tested with fake folders and a fake `modal` program. A real `modal volume put` into `/seed/`, a real first slice that stages it and the driver that places it are unproven.
+- The seed copies a file only where none exists. A file the clone already made is skipped, and a file changed on your machine after the first seed does not reach Modal unless you seed again with `--again`.
+- Only counts are printed. When a file is skipped you cannot see which one from the slice output. The dry run of the script names files on your own terminal only.
+- The seed leaves locks, pids, sockets, tokens and a `backup/` folder out of `.umwayi/` and counts them. Whether anything else in `.umwayi/` is tied to the machine it was made on is not known.
+- Nothing syncs back. A change made on Modal does not reach your machine, and a change made on your machine after the seed does not reach Modal. `docs/modal-seed-and-sync.md` is a design with three options and a recommendation, waiting for the owner's decision.
+- The onboarding page (`docs/onboard-existing-project.md`) was read from the code and not run on a project that is not umwayi-os.
+
+## Helper sessions (Q-0901), found while building it
+
+### 540. a helper resumes one session per project, and only Claude Code is known to resume
+
+These are facts of the code of this change. No real helper ran with it.
+
+- Every helper is assumed to resume until a real run shows it cannot. Claude Code resumes with `--resume UUID`, Muse `exec` carries the same `--session-id UUID` and Kiro passes `--resume` (the most recent conversation of its directory); none of these has run on Modal. OpenCode (over ACP) has no session flag and starts as before. The platform list of `helpersession.NO_RESUME` is empty.
+- A session shared by all roles of a helper means a judge or tester can remember the builder's reasoning. The opt out is `session: false` on the agent in `agents.yaml`, an owner file not edited here.
+- A busy helper sends the role to the next free helper of the row (seats on), or waits up to 600 seconds, then the run is not started (exit 2). No second session is ever made, so a long build can make a judge or tester skip a run.
+- No compaction and no new generation when a session is full are built.
+
+The busy helper redirect gets its row of helpers from the goal loop (`UMWAYI_ROW`, made by `seats.redirect_row`). A run started outside the goal loop has no row, so it lists no other helper: the role waits for the lock and is then skipped.
+
+## Modal deploy
+
+### 551. Cursor and Grok sign ins are login paths, unproven on Modal (G-0346)
+
+The folders `.cursor` and `.grok` are in `snapshot.LOGIN_PATHS`, so a snapshot leaves them out and a slice copies them from the owner's folder on the logins Volume. Not proven: that either CLI keeps its sign in token in that folder, that a slice can use the copied files, or that `agent login` is the right Cursor command (Cursor's docs could not be read). The whole folder rule applies, so `.cursor/mcp.json` and `.grok/config.toml` also come from the Volume and not from the project home. The image does not install Cursor or Grok: that needs checksummed downloads, and the project home snapshot keeps the installs for now. Cursor and Grok share one program, so the lock group `agent-host` from G-0345 still keeps them from running together.
+
+### 552. The boot fault line now shows a short redacted message; the cause of the Modal ConfigError is unproven (G-0347)
+
+On Modal 2026-12-19 the first goal start printed only `Boot: it failed (ConfigError)`. The line now also shows the first line of the message (at most 120 characters, home paths and key shaped runs replaced). The cause is not proven: the likely one is that `agents.load` reads the root's `agents.yaml`, which came from the 2026-12-18 seed, and `seed.place` never overwrites a file that exists. Not proven on Modal: the deferred sign in check (the report waits when the project user is not in the passwd file yet), the `configured` word for Codex and agy, and the `old` mark after 24 hours. The qwen sign in field is `unknown`. A Grok JSON shaped answer does not pass the probe's `ready` check today, by design of that check.
+
+Owner said yes 2026-12-19: a seed staged with `.again` now replaces `main-goal.md`, `agents.yaml` and `autonomy.yaml` in the root (deploy/seed.py). Other files are still never overwritten. Unverified on Modal: the first repeat seed there. `.cursor` and `.grok` stay whole folder login paths, so their tool settings come from the logins Volume.
+
+Confirmed on Modal 2026-12-19: the seeded agents.yaml held the owner's own folder in every workdir, so `agent validate` listed nine problems and the boot failed. The seed (deploy/seed.py) now rewrites a missing absolute workdir to `<home>/agentwork` when it places or replaces agents.yaml. Unverified on Modal: the next seed and slice. A workdir on another machine that happens to exist here is kept as it is.
+
 ## Agent aliases (G-0321), found while building it
 
-### 532. an alias finds an agent by an old name, and only the readers listed here resolve it
+### 553. an alias finds an agent by an old name, and only the readers listed here resolve it
 
 These are facts of the code of this change. No real goal run used an alias.
 

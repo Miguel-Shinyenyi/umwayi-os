@@ -1,6 +1,6 @@
 section: Agent aliases (G-0321), found while building it
 title: an alias finds an agent by an old name, and only the readers listed here resolve it
-number: 532
+number: 553
 
 These are facts of the code of this change. No real goal run used an alias.
 

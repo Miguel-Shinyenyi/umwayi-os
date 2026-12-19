@@ -40,6 +40,28 @@ LOGIN_PATHS = {
     "droid": (".factory",),
     "vibe": (".vibe",),
     "agy": (".gemini",),  # the owner confirmed on 2026-12-18 that Antigravity signs in under this folder in the container
+    # G-0346: Cursor and Grok Build. Names from the owner's installs on Modal 2026-12-19 (`~/.cursor/mcp.json` was seen; `.grok` comes
+    # from `~/.grok/config.toml` in Grok's own docs). UNVERIFIED as the folders where either keeps its sign in token. Whole folder
+    # rule (no single credential file is known, so neither is in LOGIN_FILES). The cost: `.cursor/mcp.json` and `.grok/config.toml`
+    # leave the snapshot and come from the Volume.
+    "cursor": (".cursor",),
+    "grok": (".grok",),
+}
+# The one credential file of a CLI, where it is known: only these files are copied into a slice and written back, never the
+# folder around them (sessions, logs and caches). Names only. Sources: codex from its docs (UNVERIFIED on the image), muse
+# from the owner's own login output ("Credential saved to .../.config/muse/auth.json"). OpenCode keeps its login inside a
+# database (`.local/share/opencode/opencode.db`, which also holds the session history and is never copied: the owner's
+# listing of 2026-12-18 showed there is no auth.json), so its file is an EXPORT the owner makes once with
+# `opencode auth export` and the slice loads with `opencode auth import` (deploy/container.py, `import_opencode`).
+# Every path here lies under a path of LOGIN_PATHS, and LOGIN_EXCLUDES still keeps the whole folders out of a snapshot. A CLI
+# not listed keeps the whole-folder rule of deploy/logins.py.
+LOGIN_FILES = {
+    "codex": (".codex/auth.json",),
+    "muse": (".config/muse/auth.json",),
+    "opencode": (".config/opencode/export.json",),
+    # droid: the two files that its own `droid doctor` read as the stored credential, from the owner's listing of
+    # `.factory` on 2026-12-18 (no system keychain in a container, so the key sits beside the file). Both are needed.
+    "droid": (".factory/auth.v2.file", ".factory/auth.v2.key"),
 }
 LOGIN_EXCLUDES = tuple(path for paths in LOGIN_PATHS.values() for path in paths)
 LEASE = "LEASE"

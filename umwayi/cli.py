@@ -492,6 +492,9 @@ def build_parser() -> argparse.ArgumentParser:
     agp = agsub.add_parser("probe", help="try one free CLI route once with a tiny read-only prompt and record the result; "
                                          "0, 3 or 64. A probe never enables a route")
     agp.add_argument("name", help="the route name (gemini, codex, copilot, ...)")
+    agcaps = agsub.add_parser("caps", help="read only: the working helpers and the helpers with a signed in design tool; "
+                                           "with --probe-design NAME, record that helper's design tools first; 0, 3 or 64")
+    agcaps.add_argument("--probe-design", metavar="NAME", help="run `NAME mcp list` and record which design tools are signed in")
     agp.add_argument("--sweep", action="store_true",
                      help="try the route's candidate models in order, cheapest first, at medium effort, and record the first that answers")
     for sp in (agv, agl, agc, agr, agch, aglog):
@@ -1632,6 +1635,15 @@ def _cmd_agent(args, out) -> int:
             if getattr(args, "sweep", False):
                 return _cmd_helper(routeprobe.sweep(Path(args.root), args.name, _today()), out)
             return _cmd_helper(routeprobe.probe(Path(args.root), args.name, _today()), out)
+        if args.agent_command == "caps":
+            from umwayi import helpercaps, routeprobe
+            lines = []
+            if getattr(args, "probe_design", None):
+                got = routeprobe.design_probe(Path(args.root), args.probe_design, _today())
+                lines += got.lines
+                if got.code != 0:
+                    return _cmd_helper(got, out)
+            return _cmd_helper(routeprobe.Out(0, lines + helpercaps.report(Path(args.root))), out)
         if args.agent_command == "login":
             return _cmd_helper(agents.login_agent(Path(args.root), args.name, _today, args.agents), out)
         return _cmd_helper(agents.check_agent(Path(args.root), args.name, args.agents,

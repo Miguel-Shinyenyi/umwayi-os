@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 
-from deploy import driver, logins as login_store, snapshot
+from deploy import driver, logins as login_store, seed, snapshot
 from umwayi import muse as muse_route
 
 TOOL = driver.TOOL
@@ -46,8 +48,58 @@ LIVE_SNAPSHOT_S = 1800  # while a slice runs: a container that dies loses at mos
 GIT_IDENTITY = (("user.name", "umwayi-os"), ("user.email", "umwayi-os@users.noreply.github.com"), ("init.defaultBranch", "main"))
 
 
+RUNUSER_DIRS = ("/usr/sbin", "/sbin", "/usr/bin", "/bin")
+
+
+def runuser_path() -> str:
+    """Where `runuser` is, looked up at the time of the call, or the plain name. Python finds a bare program name on the
+    PATH of the `env` it is given, and the narrow environments of a status command and a helper start (`PATH=/usr/local/bin:
+    /usr/bin:/bin`) do not hold /usr/sbin, where Debian keeps `runuser`: a bare name raised FileNotFoundError for every call
+    (the owner's slice of 2026-12-18, G-0330)."""
+    for folder in RUNUSER_DIRS:  # a plain file check, so a test that replaces `shutil.which` does not reach this
+        candidate = os.path.join(folder, "runuser")
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    _note_runuser_missing()
+    return "runuser"
+
+
+_RUNUSER_NOTE = []  # one fixed line per process when the plain name is the fallback (G-0326 point 1 of the guide)
+
+
+def _note_runuser_missing(out=None) -> None:
+    """One fixed line, once per process, when `runuser` is in none of `RUNUSER_DIRS`: the plain name then fails the old way
+    for a narrow PATH, and the line says why."""
+    if not _RUNUSER_NOTE:
+        _RUNUSER_NOTE.append(True)
+        (out or (lambda text: print(text, file=sys.stderr, flush=True)))("runuser not found in known folders")
+
+
+def _found(argv):
+    """`argv` with a leading plain `runuser` replaced by its found path. `as_user` still builds the plain name; the two
+    runners below (`_run`, `_capture`) are the only places a program is started, so the path is put in front there."""
+    if argv and argv[0] == "runuser":
+        return [runuser_path(), *list(argv)[1:]]
+    return argv
+
+
+def runuser_argv(user, argv) -> list:
+    """`[runuser path, "-u", user, "--", *argv]`: the probe code starts programs with `subprocess.run` itself, which does not
+    pass through `_run`, so it builds its argv with the found path here (G-0330). `as_user` keeps the plain name because
+    tests pin its shape, and `_run`/`_capture` put the path in front for it."""
+    return [runuser_path(), "-u", user, "--", *argv]
+
+
+def fault_words(exc) -> str:
+    """Why a program could not be started, as fixed words: the class name of the exception and, for an OSError, its errno
+    number. Never the message text (a message can hold a path or a value)."""
+    name = type(exc).__name__
+    errno = getattr(exc, "errno", None) if isinstance(exc, OSError) else None
+    return f"{name} errno {errno}" if errno is not None else name
+
+
 def _run(argv, **kw):
-    return subprocess.run(argv, check=False, **kw).returncode
+    return subprocess.run(_found(argv), check=False, **kw).returncode
 
 
 def user_exists(name: str) -> bool:
@@ -92,14 +144,177 @@ SIGNIN_REPAIR = {
 }
 
 
-def _signed_in(name, environ, project=None, which=None, run=_run) -> bool | None:
+CLAUDE_FALLBACK = ("-p", "reply ok", "--no-session-persistence")  # flags read from `claude --help` (2026-12-18); --max-turns is
+# NOT in that help text, so it is not used. One short call, as the project user, bounded by FALLBACK_S.
+FALLBACK_S = 90
+
+
+def status_env(name, environ, project) -> dict:
+    """The environment of a status command: a path, the home and, for Claude, the subscription token variable if it is set."""
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user,
+           "LOGNAME": project.user, "LANG": "C.UTF-8"}
+    for var in HELPER_VARS if name == "claude" else ():
+        if environ.get(var) and not muse_route.is_key_variable(var):
+            env[var] = environ[var]
+    return env
+
+
+STATUS_HEAD_MAX = 120  # characters of a redacted status head
+_EMAIL = re.compile(r"[^\s@:;,<>()\"']+@[^\s@:;,<>()\"']+")
+_BEARER = re.compile(r"(?i)\bbearer\s+\S+")
+_AFTER_WORD = re.compile(r"(?i)(\b(?:token|key|secret)\b[^:=\n]*)[:=].*$")
+_RUN = re.compile(r"[A-Za-z0-9_\-]{20,}")
+# G-0321: the head is built from an ALLOWLIST. Only these characters survive, so a secret in a shape that no pattern knew
+# cannot pass: any other character is dropped, and any run of 20 or more token characters becomes `<redacted>` whatever
+# it looks like (a key, a JWT part, a long word). Three runs joined by dots (a JWT) become one placeholder.
+_KEEP = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;-_/()'\"!?=+")
+_MARK = "\x00"
+PLACEHOLDER = "<redacted>"
+
+
+def scrub_head(text) -> str | None:
+    """The first non empty line of a status command's output, cut down to the allowlist, at most STATUS_HEAD_MAX
+    characters, or None when nothing is left to show. Kept: ASCII letters, digits, spaces and the punctuation of `_KEEP`.
+    Removed: every other character, email addresses, `Bearer ...`, anything after a colon or equals sign that follows the
+    word token, key or secret, and every run of 20 or more token characters (replaced by `<redacted>`). When the scrub
+    removed more than half of the line, nothing is shown (the line was mostly a secret)."""
+    if not isinstance(text, str):
+        return None
+    first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+    first = "".join(c for c in first if c.isprintable())
+    if not first:
+        return None
+    cleaned = _AFTER_WORD.sub(r"\1", first)  # the patterns see the line whole, before any character is dropped
+    cleaned = _BEARER.sub("", _EMAIL.sub("", cleaned))
+    cleaned = "".join(c for c in cleaned if c in _KEEP)
+    cleaned = _RUN.sub(_MARK, cleaned)
+    cleaned = re.sub(_MARK + r"(?:\." + _MARK + r")+", _MARK, cleaned)
+    cleaned = " ".join(cleaned.split())
+    kept = len(cleaned.replace(_MARK, ""))
+    if not kept or (len(first) - kept) * 2 > len(first):
+        return None
+    return cleaned.replace(_MARK, PLACEHOLDER)[:STATUS_HEAD_MAX]
+
+
+OUTPUT_LINES = 3  # lines of a failed run's output that are shown, each through `scrub_head`
+OUTPUT_SCAN = 8   # raw non empty lines looked at to find them (a line that was mostly a secret is skipped)
+
+
+def scrub_lines(text, count=OUTPUT_LINES) -> list:
+    """G-0328: up to `count` lines of `text`, each one cut down by `scrub_head` (the allowlist, at most STATUS_HEAD_MAX
+    characters, nothing when the scrub removed more than half). The first OUTPUT_SCAN non empty lines are looked at in order;
+    a line that has nothing left to show is skipped. A text that is not a string gives an empty list."""
+    if not isinstance(text, str):
+        return []
+    found = []
+    seen = 0
+    for raw in text.splitlines():
+        if not raw.strip():
+            continue
+        seen += 1
+        if seen > OUTPUT_SCAN:
+            break
+        head = scrub_head(raw)
+        if head:
+            found.append(head)
+            if len(found) >= count:
+                break
+    return found
+
+
+def _capture(argv, **kw):
+    """Run a status command again with its output kept: `(exit code, text)`. Used only after a failed check, to show a
+    redacted head of the first line (G-0323)."""
+    r = subprocess.run(_found(argv), check=False, capture_output=True, text=True, errors="replace", **kw)
+    return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+
+def status_head(name, environ, project, which=None, capture=_capture) -> str | None:
+    """`exit N, status_head: "..."` for helper `name` after a failed status check, or None. Runs the same read only command
+    with the same environment as `_signed_in`; a failure to run reads as nothing to show."""
+    tail = STATUS_COMMANDS.get(name)
+    if tail is None or project is None or capture is None:
+        return None
+    import shutil
+    found = (which or shutil.which)(name)
+    if not found:
+        return None
+    env = status_env(name, environ, project)
+    try:
+        code, text = capture(as_user(project, [found, *tail]), env=env, cwd=project.home if os.path.isdir(project.home) else None,
+                             timeout=20, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:  # a run that could not start: the kind, names only
+        return f"could not run: {fault_words(exc)}"
+    head = scrub_head(text)
+    return f'exit {code}, status_head: "{head}"' if head else f"exit {code}"
+
+
+OPENCODE_EXPORT = ".config/opencode/export.json"  # made once by the owner: `opencode auth export` (snapshot.LOGIN_FILES)
+IMPORT_S = 60
+
+
+def import_opencode(project, run, capture, out, which=None):
+    """Load the owner's exported OpenCode credentials into the project user's own OpenCode database, then delete the copy.
+
+    OpenCode keeps its login in a database that also holds session history, so the database is never copied; the owner's
+    export file is (`snapshot.LOGIN_FILES`). Returns None when the file is not in the home, else the exit code of
+    `opencode auth import --standalone FILE` (-1 when it could not run or ran out of time). The command runs as the project
+    user with a built from nothing environment. One fixed line is printed with the exit code; on a failure also the
+    scrubbed first line of its output, never the output. The copy of the export is removed in every case."""
+    import shutil
+    path = os.path.join(project.home, OPENCODE_EXPORT)
+    if not os.path.isfile(path):
+        return None
+    found = (which or shutil.which)("opencode") or "opencode"
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user, "LOGNAME": project.user,
+           "LANG": "C.UTF-8"}
+    argv = runuser_argv(project.user, [found, "auth", "import", "--standalone", path])  # G-0331: works with any runner
+    head = fault = None
+    try:
+        if capture is not None:
+            code, text = capture(argv, env=env, cwd=project.home, timeout=IMPORT_S, stdin=subprocess.DEVNULL)
+            head = scrub_head(text) if code != 0 else None
+        else:
+            code = run(argv, env=env, cwd=project.home, timeout=IMPORT_S, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        code, fault = -1, fault_words(exc)
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    out(f"project {project.id}: opencode credentials imported (exit {code})")
+    if fault:
+        out(f"project {project.id}: opencode import could not run: {fault}")
+    elif isinstance(code, int) and code < 0:  # G-0331: a negative exit code is a signal, never silent
+        out(f"project {project.id}: opencode import was stopped by signal {-code}")
+    if code != 0 and head:
+        out(f'project {project.id}: opencode import status_head: "{head}"')
+    return code
+
+
+def _user_exists(project) -> bool:
+    """Whether the project's user is in the passwd file. The first sign in report of a slice runs before `ensure_user`, so on a
+    new container the user is not there yet and `runuser` fails for that reason alone (Q-0900)."""
+    import pwd
+    try:
+        pwd.getpwnam(project.user)
+        return True
+    except KeyError:
+        return False
+
+
+def _signed_in(name, environ, project=None, which=None, run=_run, notes=None, fallback=None) -> bool | None:
     """Whether helper `name` is signed in, by its own status command. None for a helper with no status command
     (`sign_in_unchecked`). True or False otherwise; only the exit code is read, never any output or value.
 
     The command runs as the project's user with an environment built from nothing: a path, the home and, for Claude,
     the subscription token variable if it is set. It never gets a key variable. Without a project and a runner (older
     callers, tests) the check runs nothing and the helper counts as not signed in. A missing command, a missing home,
-    a refused run and a late answer all read as not signed in, never as an error."""
+    a refused run and a late answer all read as not signed in, never as an error.
+
+    `fallback` is a dict held by one slice: the Claude fallback call (a real model call) runs at most once there, and a
+    later check in the same slice gets the answer of the first (G-0321). With None there is no cap."""
     tail = STATUS_COMMANDS.get(name)
     if tail is None:
         return None
@@ -109,20 +324,35 @@ def _signed_in(name, environ, project=None, which=None, run=_run) -> bool | None
     found = (which or shutil.which)(name)
     if not found:
         return False
-    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user,
-           "LOGNAME": project.user, "LANG": "C.UTF-8"}
-    for var in HELPER_VARS if name == "claude" else ():
-        if environ.get(var) and not muse_route.is_key_variable(var):
-            env[var] = environ[var]
+    if run is _run and not _user_exists(project):  # a real run before the user exists: no false answer, no fallback call
+        if notes is not None:
+            notes[f"{name}_deferred"] = True
+        return False
+    env = status_env(name, environ, project)
+    cwd = project.home if os.path.isdir(project.home) else None
     try:
-        return run(as_user(project, [found, *tail]), env=env, cwd=project.home if os.path.isdir(project.home) else None,
-                   timeout=STATUS_S, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL) == 0
-    except (OSError, subprocess.SubprocessError):
+        if run(as_user(project, [found, *tail]), env=env, cwd=cwd, timeout=STATUS_S, stdin=subprocess.DEVNULL,
+               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0:
+            return True
+        if name == "claude" and HELPER_VARS[0] in env:  # the token is there but `auth status` failed: one bounded call
+            if fallback is not None and "ok" in fallback:  # already asked in this slice: the same answer, no second call
+                return fallback["ok"]
+            code = run(as_user(project, [found, *CLAUDE_FALLBACK]), env=env, cwd=cwd, timeout=FALLBACK_S,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if notes is not None:
+                notes[name] = "auth status failed with the token variable set; one fallback call was tried"
+                notes["claude_exit"] = code
+            if fallback is not None:
+                fallback["ok"] = code == 0
+            return code == 0
+        return False
+    except (OSError, subprocess.SubprocessError) as exc:  # the command could not start or ran out of time: say which kind
+        if notes is not None:
+            notes[f"{name}_fault"] = fault_words(exc)
         return False
 
 
-def signin_report(project, environ, which=None, run=_run) -> dict:
+def signin_report(project, environ, which=None, run=_run, capture=None, fallback=None) -> dict:
     """One line per installed helper command, and how many of the three panel platforms are signed in.
 
     `{"lines", "signed", "installed"}`: `installed` is whether any helper command is on the path; `signed`
@@ -134,7 +364,19 @@ def signin_report(project, environ, which=None, run=_run) -> dict:
         if not which(name):
             continue
         installed = True
-        state = _signed_in(name, environ, project, which, run)
+        notes = {}
+        state = _signed_in(name, environ, project, which, run, notes, fallback)
+        if notes.get(f"{name}_deferred"):
+            lines.append(f"project {project.id}: helper {name}: sign in check deferred, the project user does not exist yet "
+                         "(it runs again after the login files are installed).")
+            continue
+        if name in STATUS_COMMANDS and project is not None and run is not None:  # names only, never a value
+            lines.append(f"project {project.id}: helper {name}: status command was given the variables: "
+                         + ", ".join(sorted(status_env(name, environ, project))) + ".")
+        if name in notes:
+            lines.append(f"project {project.id}: helper {name}: {notes[name]}"
+                         + (" and it worked." if state else " and it failed too."))
+            lines.append(f"project {project.id}: claude fallback call ran (exit {notes.get('claude_exit')})")
         if state is None:
             lines.append(f"project {project.id}: helper {name}: installed, {UNCHECKED} (it has no status command).")
         elif state:
@@ -142,7 +384,11 @@ def signin_report(project, environ, which=None, run=_run) -> dict:
             if name in PANEL_HELPERS:
                 signed += 1
         else:
-            lines.append(f"project {project.id}: helper {name}: not signed in (repair: {SIGNIN_REPAIR[name]}).")
+            seen = status_head(name, environ, project, which, capture) if capture is not None else None
+            if not seen and notes.get(f"{name}_fault"):  # the first check could not start: the same fault, names only
+                seen = f"could not run: {notes[f'{name}_fault']}"
+            lines.append(f"project {project.id}: helper {name}: not signed in" + (f" ({seen})" if seen else "")
+                         + f" (repair: {SIGNIN_REPAIR[name]}).")
     return {"lines": lines, "signed": signed, "installed": installed}
 
 
@@ -176,14 +422,16 @@ def helper_problem(environ, which=None, project=None, run=None) -> str | None:
 
 UNPINNED, CHANGED = "helper_unpinned", "helper_version_changed"
 PIN_ENV, VERSIONS_ENV = "UMWAYI_HELPER_PIN", "UMWAYI_HELPER_VERSIONS"
-_VERSION = re.compile(r"\b(\d{1,6}\.\d{1,6}\.\d{1,6})\b")
+_VERSION = re.compile(r"\b(\d{1,6}\.\d{1,6}\.\d{1,12})\b")  # Amp's third number has ten digits
 
 
 def _version_of(path: str) -> str:
     """What `PATH --version` prints as three numbers, or `unknown`. No model is started by a version flag."""
-    try:
-        r = subprocess.run([path, "--version"], capture_output=True, text=True, errors="replace", timeout=30, check=False,
-                           env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/nonexistent", "LANG": "C.UTF-8"})
+    import tempfile
+    try:  # OpenCode makes a log folder under HOME before it prints anything, so HOME must be writable: a throw away folder
+        with tempfile.TemporaryDirectory() as scratch:
+            r = subprocess.run([path, "--version"], capture_output=True, text=True, errors="replace", timeout=30, check=False,
+                               env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": scratch, "LANG": "C.UTF-8"})
     except (OSError, subprocess.SubprocessError):
         return "unknown"
     m = _VERSION.search(r.stdout or "")
@@ -242,15 +490,17 @@ def mirror_flag(project, store) -> None:
 
 def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, environ=None, commit=lambda: None,
               reload=None, now=time.time, out=print, which=None, pin="", version_of=_version_of, logins=None,
-              save_logins=None, logins_commit=lambda: None, owner_of=None, chown=os.chown) -> dict:
+              save_logins=None, logins_commit=lambda: None, owner_of=None, chown=os.chown, capture=None) -> dict:
     """One slice. `logins` is the folder where the private Volume of sign ins is mounted (None: no sign in files, only
     the token variable). Only the folder of the project's owner is read (`project.owner`, a user id); with no owner, or
     no folder for it, no sign in file is copied and a CLI that needs one is not signed in. There is no fallback. `save_logins(payload)` keeps refreshed sign in files (default: write them into `logins`)."""
     environ = os.environ if environ is None else environ
+    capture = _capture if capture is None and run is _run else capture  # a fake runner never gets the real capture
     result = {"project": project.id, "label": LABEL, "exit": None, "restored": None, "saved": None, "why": None}
     if not project.enabled:
         return dict(result, exit=3, why="not_enabled")
-    report = signin_report(project, environ, which, run)
+    fallback = {}  # the Claude fallback call is a real model call: at most one per slice, both reports share this
+    report = signin_report(project, environ, which, run, capture, fallback=fallback)
     for line in report["lines"]:  # one line per helper, names only, before anything is restored or started
         out(line)
     if report["installed"] and report["signed"] < 3:
@@ -287,10 +537,16 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             result["restored"] = snapshot.restore(store, project.home)
         if not ensure_user(project, run, exists):
             return dict(result, exit=2, why="user_not_made")
+        staged = seed.apply(store, project.home, (owner_of or _owner_of)(project), chown, out, project.id)
+        if staged is not None:
+            result["seed"] = staged
         if logins:
             installed = login_store.install(login_base, project.home, (owner_of or _owner_of)(project), chown)
             out(login_store.line(project.id, installed))
-            again = signin_report(project, environ, which, run)
+            imported = import_opencode(project, run, capture, out, which)
+            if imported is not None:
+                result["opencode_import"] = imported
+            again = signin_report(project, environ, which, run, capture, fallback=fallback)
             for text in again["lines"]:
                 out(text)
             if again["signed"] < 1:
@@ -455,11 +711,14 @@ PROBE_ROUTES = {"codex": "codex", "copilot": "copilot", "kimi": "kimi", "amp": "
                 "agy": "antigravity"}
 
 
-def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out=print) -> dict:
+def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out=print, home_parent="/home",
+                 environ=None) -> dict:
     """Q-0816: run the route sweep of `umwayi/routeprobe.py` inside this container for each route CLI whose sign in is
     in the owner's folder of the login Volume. The Volume is only read: the whitelisted folders are copied into a
     scratch home owned by a throw away user, the sweep runs as that user, and the copies are deleted before this returns.
     Prints one line per CLI (its name, ok or failed, the first working model name). Never prints a file name or content.
+    After the routes it probes the three agent platforms the same way (`probe_platforms`: claude, muse, opencode), as the same
+    user, in the same home. `environ` (default: this process's) is read for the one Claude Code token variable and nothing else.
     Returns `{"cli": {"ok": bool, "model": name or None}, ...}` or `{"error": fixed word}`."""
     import json
     import shutil
@@ -471,12 +730,17 @@ def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out
         out("probe_routes: the project has no valid owner key (16 hex characters), so no login folder was read")
         return {"error": "no_owner"}
     scratch = tempfile.mkdtemp(prefix="probe-routes-", dir=work)
-    home = os.path.join(scratch, "home")
+    # G-0324: `mkdtemp` makes it 0700 and root's, and the probe user's cwd lies inside it, so the user could not even walk to
+    # it (droid: `stat failed with EACCES` on `.../cwd/.factory`). `x` for everyone lets it reach the folder it owns and
+    # nothing else: nobody can list or read the scratch folder itself.
+    os.chmod(scratch, 0o711)
     cwd = os.path.join(scratch, "cwd")
+    home = None
     results = {}
     saved = {name: os.environ.get(name) for name in ("HOME", "TMPDIR")}
+    heads = {}
+    current = [None]
     try:
-        os.makedirs(home, mode=0o700)
         os.makedirs(cwd, mode=0o700)
         if not (ensure or ensure_probe_user)(run):
             out("probe_routes: the probe user could not be made, nothing was run")
@@ -484,46 +748,270 @@ def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out
         import pwd
         entry = pwd.getpwnam(PROBE_USER)
         owner_ids = (entry.pw_uid, entry.pw_gid)
+        # The logins go into the real home of the passwd entry, so HOME and the passwd home are the same folder whatever
+        # `runuser` does with the environment. It is emptied again below. A record that does not name the probe user's own
+        # folder falls back to a folder inside the scratch one.
+        entry_home = getattr(entry, "pw_dir", None)
+        if isinstance(entry_home, str) and os.path.basename(entry_home) == PROBE_USER:
+            home = entry_home
+        else:
+            home = os.path.join(scratch, "home")
+        os.makedirs(home, mode=0o700, exist_ok=True)
         for folder in (home, cwd):
             os.chown(folder, *owner_ids)
         installed = login_store.install(base, home, owner_ids, os.chown)
+        reasons = installed.get("reasons", {})
         os.environ["HOME"] = home
         os.environ["TMPDIR"] = cwd
 
         def as_probe_user(argv, **kw):
-            kw["cwd"] = cwd  # the sweep's own scratch folder is root's and closed; this one belongs to the probe user
-            return run(["runuser", "-u", PROBE_USER, "--", *argv], **kw)
+            kw["cwd"] = cwd  # the sweep's own scratch folder is root's; this one belongs to the probe user
+            done = run(runuser_argv(PROBE_USER, argv), **kw)
+            if current[0] not in heads:
+                raw = getattr(done, "stdout", b"") or b""
+                heads[current[0]] = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+            return done
 
         for cli, route in PROBE_ROUTES.items():
             if cli not in installed["present"]:
-                out(f"probe_routes: {cli}: no login in the owner's folder, skipped")
+                if cli in reasons:
+                    out(f"probe_routes: {cli}: login folder refused ({reasons[cli]}), skipped")
+                else:
+                    out(f"probe_routes: {cli}: no login in the owner's folder, skipped")
                 continue
+            current[0] = cli
             reply = routeprobe.sweep(scratch, route, run=as_probe_user)
             model = None
+            attempts = []
             try:
                 with open(os.path.join(scratch, ".umwayi", "probes.json"), encoding="utf-8") as f:
-                    model = json.load(f)["probes"][route]["sweep"]["working_model"]
+                    sweep_record = json.load(f)["probes"][route]["sweep"]
+                model = sweep_record["working_model"]
+                attempts = sweep_record["attempts"]
             except (OSError, ValueError, KeyError, TypeError):
                 model = None
             ok = reply.code == 0 and model is not None
             results[cli] = {"ok": ok, "model": model if ok else None}
             out(f"probe_routes: {cli}: {'ok' if ok else 'failed'}" + (f", working model {model}" if ok else ""))
+            if not ok:
+                # Why it failed (Q-0880): each try as the sweep recorded it (never an answer), and up to THREE masked lines of
+                # what the first try printed (G-0328). A key shaped run and an e-mail address are removed, and a line that
+                # was mostly secret is not shown.
+                for at in attempts if isinstance(attempts, list) else []:
+                    if isinstance(at, dict):
+                        out(f"probe_routes: {cli}: attempt model={at.get('model')} exit={at.get('exit_code')} "
+                            f"timed_out={at.get('timed_out')} shape={at.get('output_shape')} "
+                            f"limit_signal={at.get('limit_signal_seen')} seconds={at.get('seconds')}")
+                for n, head in enumerate(scrub_lines(heads.get(cli)), 1):
+                    out(f'probe_routes: {cli}: output line {n}: "{head}"')
+        results.update(probe_platforms(home, cwd, installed, run, out, environ if environ is not None else os.environ))
     finally:
         for name, value in saved.items():
             if value is None:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
-        login_store.remove(home)
+        if home is not None:
+            login_store.remove(home)
+            if os.path.basename(home) == PROBE_USER:
+                _empty_folder(home, parent=home_parent)  # the CLIs' own state too: this user is throw away, and the folder is its real home
         shutil.rmtree(scratch, ignore_errors=True)
     return results
+
+
+PLATFORM_S = 90  # seconds for one platform turn
+PROBE_PLATFORMS = ("claude", "muse", "opencode")  # the agent platforms of `agents.PLATFORMS` that are signed in CLIs, not routes
+OPENCODE_PROBE_MODEL = "opencode/big-pickle"  # the free model of agents.example.yaml (route 1, the signed out free tier)
+ENV_BASE = ("PATH", "LANG", "TERM")
+
+
+def platform_argv(name, found, prompt):
+    """The one turn command of a platform probe, from each CLI's own `--help` on 2026-12-18 and, for Muse, from
+    `umwayi/muse.py` (`exec_argv`, the same flags a run carries). Claude Code: `-p PROMPT --no-session-persistence` (the
+    fallback call of `CLAUDE_FALLBACK`). Muse: `muse exec` with one model step and the shell, write and web tools off. OpenCode:
+    `opencode run --standalone -m MODEL PROMPT`. Note: umwayi itself starts OpenCode only as `opencode acp` and Claude Code with
+    `--permission-mode default --settings ...`; this probe tests the sign in and one answer, not the gate."""
+    if name == "claude":
+        return [found, CLAUDE_FALLBACK[0], prompt, CLAUDE_FALLBACK[2]]
+    if name == "muse":
+        return muse_route.exec_argv(1, prompt, found)
+    if name == "opencode":
+        return [found, "run", "--standalone", "-m", OPENCODE_PROBE_MODEL, prompt]
+    raise ValueError("not a probe platform")
+
+
+def platform_env(name, home, cwd, environ) -> dict:
+    """The environment of one platform probe: PATH, LANG, TERM, HOME and TMPDIR only. Claude Code alone also gets the one
+    subscription token variable of `HELPER_VARS`, so the token is never in the environment of another CLI."""
+    env = {k: environ[k] for k in ENV_BASE if environ.get(k)}
+    env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
+    env["HOME"] = home
+    env["TMPDIR"] = cwd
+    if name == "claude":
+        for var in HELPER_VARS:
+            if environ.get(var) and not muse_route.is_key_variable(var):
+                env[var] = environ[var]
+    return env
+
+
+def probe_platforms(home, cwd, installed, run, out, environ, which=None) -> dict:
+    """G-0328: one turn of Claude Code, Muse and OpenCode as the probe user, after the route sweep, in the same home. A platform
+    is `ok` when the exit code is 0, nothing timed out and the word `ready` is in what it printed. Prints
+    `probe_platforms: NAME: ok` or `failed` and, after a failure, the attempt and up to three masked lines of its output
+    (the same allowlist as the routes). Muse needs its login file in the home; OpenCode needs its export file, which is loaded
+    with `import_opencode` first and deleted; Claude Code needs the token variable in `environ`. Returns
+    `{name: {"ok": bool}}` for the platforms that ran; a platform with no sign in is skipped with one fixed line."""
+    import shutil
+    from types import SimpleNamespace
+    from umwayi import routeprobe
+
+    which = which or shutil.which
+    present = installed.get("present", []) if isinstance(installed, dict) else []
+    fake = SimpleNamespace(id="probe", home=home, user=PROBE_USER)
+    results = {}
+
+    def run_as_probe(argv, env, **kw):
+        return run(runuser_argv(PROBE_USER, argv), cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=PLATFORM_S, **kw)
+
+    def capture(argv, **kw):
+        kw = {k: v for k, v in kw.items() if k not in ("stdout", "stderr")}
+        done = run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw)
+        raw = getattr(done, "stdout", b"") or b""
+        return getattr(done, "returncode", done), raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+
+    for name in PROBE_PLATFORMS:
+        found = which(name)
+        if not found:
+            out(f"probe_platforms: {name}: the command is not in the image, skipped")
+            continue
+        if name == "claude" and not environ.get(HELPER_VARS[0]):
+            out(f"probe_platforms: {name}: no {HELPER_VARS[0]} in this container, skipped")
+            continue
+        if name == "muse" and "muse" not in present:
+            out(f"probe_platforms: {name}: no login in the owner's folder, skipped")
+            continue
+        if name == "opencode":
+            code = import_opencode(fake, run, capture, lambda text: out("probe_platforms: " + text), which=which)
+            if code is None:
+                out(f"probe_platforms: {name}: no export file in the owner's folder, skipped")
+                continue
+        started = time.monotonic()
+        code, text, timed_out = None, "", False
+        try:
+            done = run_as_probe(platform_argv(name, found, routeprobe.PROMPT), platform_env(name, home, cwd, environ))
+            code = getattr(done, "returncode", None)
+            raw = getattr(done, "stdout", b"") or b""
+            text = (raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw))[:routeprobe.MAX_OUT]
+        except subprocess.TimeoutExpired as e:
+            timed_out = True
+            raw = e.stdout if isinstance(e.stdout, (bytes, bytearray)) else b""
+            text = raw.decode("utf-8", "replace")[:routeprobe.MAX_OUT]
+        except (OSError, subprocess.SubprocessError, ValueError):
+            code = None
+        seconds = round(time.monotonic() - started, 1)
+        ok = routeprobe.answered(code, timed_out, text)
+        model = OPENCODE_PROBE_MODEL if name == "opencode" else "default"
+        results[name] = {"ok": ok}
+        out(f"probe_platforms: {name}: " + (f"ok, model {model}" if ok else "failed"))
+        if not ok:
+            out(f"probe_platforms: {name}: attempt exit={code} timed_out={timed_out} seconds={seconds}")
+            for n, head in enumerate(scrub_lines(text), 1):
+                out(f'probe_platforms: {name}: output line {n}: "{head}"')
+    return results
+
+
+def _empty_folder(folder, parent="/home", passwd=None) -> None:
+    """Delete what is inside the probe user's home and keep the folder. A symlink inside is unlinked, never followed.
+
+    It does nothing at all (G-0327, the guide on PR 503) when the folder is itself a symlink, when its resolved path is not
+    `parent/PROBE_USER`, or when it is the home of any other user in the passwd database. `rmtree` is the one call here that
+    can do harm, so the three checks come before it."""
+    import shutil
+    try:
+        if os.path.islink(folder):
+            return
+        resolved = os.path.realpath(folder)
+        if resolved != os.path.join(os.path.realpath(parent), PROBE_USER):
+            return
+        if passwd is None:
+            import pwd
+            passwd = pwd.getpwall
+        try:
+            entries = list(passwd())
+        except (OSError, KeyError, ValueError, TypeError):
+            return  # a passwd database that cannot be read cannot show whose home this is: do nothing (G-0328)
+        for entry in entries:
+            if getattr(entry, "pw_name", None) != PROBE_USER and os.path.realpath(getattr(entry, "pw_dir", "") or "/nonexistent-home") == resolved:
+                return
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        path = os.path.join(folder, name)
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                os.unlink(path)
+        except OSError:
+            pass
+
+
+ROUTE_HELP_WORDS = ("--model", "-p", "--prompt", "-x", "--effort", "--reasoning-effort", "-r", "exec")
+ROUTE_HELP_LINES = 6  # per CLI
+HELP_S = 30
+
+
+def route_help(run=subprocess.run, ensure=None, out=print) -> None:
+    """G-0327 (the guide on PR 503): print, from INSIDE the image, the lines of `CLI --help` that show the options a route
+    passes (`--model`, `-p`, `--prompt`, `-x`, `--effort`, `--reasoning-effort`, `-r`, `exec`), so a flag that drifted shows at once.
+    Each help runs as the throw away user with a built from nothing environment and no login. Only lines that start with a
+    dash or with `exec` and hold one of those words as a whole word are printed, each through `scrub_head` (G-0328), at most
+    ROUTE_HELP_LINES per CLI. A CLI that is missing or does not answer prints one fixed line."""
+    import shutil
+    from umwayi import routetable
+    found_runuser = runuser_path()
+    out("route_help: runuser at " + (found_runuser if found_runuser != "runuser" else "not found"))  # G-0331: shown on every deploy
+    if not (ensure or ensure_probe_user)(run):
+        out("route_help: the probe user could not be made, nothing was run")
+        return
+    words = re.compile(r"(?<![\w-])(?:" + "|".join(re.escape(w) for w in ROUTE_HELP_WORDS) + r")(?![\w-])")
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp", "LANG": "C.UTF-8", "NO_COLOR": "1"}
+    for cli, name in PROBE_ROUTES.items():
+        command = routetable.get(name).command
+        found = shutil.which(command)
+        if not found:
+            out(f"route_help: {cli}: the command is not in the image")
+            continue
+        try:
+            done = run(runuser_argv(PROBE_USER, [found, "--help"]), env=env, cwd="/tmp", timeout=HELP_S,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        except (OSError, subprocess.SubprocessError) as exc:  # the kind of fault, names only (G-0330)
+            out(f"route_help: {cli}: the help did not answer: could not run: {fault_words(exc)}")
+            continue
+        raw = getattr(done, "stdout", b"") or b""
+        text = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+        shown = 0
+        for ln in text.splitlines():
+            stripped = ln.strip()
+            if (stripped.startswith("-") or stripped.startswith("exec")) and words.search(stripped):
+                head = scrub_head(stripped)  # G-0328: the one function that guards every printed CLI line
+                out(f"route_help: {cli}: {head}" if head else f"route_help: {cli}: a line was hidden by the scrub")
+                shown += 1
+                if shown >= ROUTE_HELP_LINES:
+                    break
+        if not shown:
+            out(f"route_help: {cli}: no line of the help names a route option")
 
 
 def ensure_probe_user(run=subprocess.run) -> bool:
     """The throw away user of `probe_routes`, made when it is missing. A fixed argument list."""
     if user_exists(PROBE_USER):
         return True
-    done = run(["useradd", "--no-create-home", "--shell", "/bin/sh", PROBE_USER], check=False)
+    # A real home it owns (G-0324): copilot and agy use the home of the passwd entry, and the first probe on Modal failed with
+    # `mkdir '/home/umwayi-probe'` because `--no-create-home` left none.
+    done = run(["useradd", "--create-home", "--shell", "/bin/sh", PROBE_USER], check=False)
     return getattr(done, "returncode", done) == 0
 
 
@@ -532,7 +1020,7 @@ def probe(volume_dir: str, run=_run) -> dict:
     import fcntl
     out = {"kernel": os.uname().release, "uid": os.getuid()}
     out["useradd"] = run(["useradd", "--create-home", "umwayi-probe"]) == 0
-    out["runuser"] = run(["runuser", "-u", "umwayi-probe", "--", "true"]) == 0
+    out["runuser"] = run(runuser_argv("umwayi-probe", ["true"])) == 0
     for name, folder in (("flock_disk", "/tmp"), ("flock_volume", volume_dir)):
         path = os.path.join(folder, ".probe.lock")
         try:

@@ -42,7 +42,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from deploy import notify, projects as pj, rootstate, safety, shadow
+from deploy import notify, projects as pj, rootstate, safety, seed, shadow
 from umwayi import budget, fsutil, logbook, trouble
 from umwayi.errors import UmwayiError
 
@@ -78,6 +78,12 @@ TERM_GRACE_S = 30
 WAIT_SECONDS = "60"
 RESTART_MARK = "Start it with: umwayi goal loop"  # the line `goal loop` prints when main moved (umwayi/goal.py)
 KEPT_LINES = 200
+# G-0327 point 2: a line of the seat code ("Seat 2: ...", "Seat ?: ..."): fixed words, numbers and helper names only. The slice
+# summary counts them so a misconfigured seat is seen at the end of a slice and not lost in the output of the loops.
+SEAT_LINE = re.compile(r"(?:^|\s)(Seat (?:[A-Za-z0-9_.-]{1,40}|\?): .{1,200})$")
+SEAT_FAULT = re.compile(r"\([A-Za-z_]\w*\)\.$")  # a fault line ends with the class of the exception (G-0328 point 3)
+MAX_SEAT_LINES = 20  # different lines kept
+SEAT_SHOWN = 5
 STALE_DAYS = 14  # a goal with a stopped or failed task and no logbook event for this long is stale
 MAX_STOPS = 20  # goals stopped in one slice
 READING_FILE = "credits.yaml"  # the one tracked file the owner changes in the root between slices
@@ -181,6 +187,7 @@ class Driver:
         self.environ = dict(os.environ if environ is None else environ)
         self.post, self.fetch = post, fetch
         self.tail = collections.deque(maxlen=KEPT_LINES)
+        self.seat_counts = collections.Counter()  # G-0327 point 2: the seat lines of the loops, by their fixed text
         self.now = time.time  # the wall clock of a veto window; it is kept in a file, so it outlives a restart
         self.code_root = Path(__file__).resolve().parent.parent  # where this driver's own code was loaded from
         self.restart, self.started_head = _restart, None
@@ -210,6 +217,10 @@ class Driver:
                 return "home_not_made"
             if not self.clone(self.p.repo, str(self.root)):
                 return "clone_failed"
+        try:  # the personal files of the seed (deploy/seed.py): absent ones only, never over a file that is there
+            seed.place(self.home, self.root, self.out, self.p.id)
+        except OSError:
+            self.out(f"project {self.p.id}: the seed could not be placed. The slice goes on.")
         if not safety.install_hook(self.root, self.p.kind, TOOL, repo=self.p.repo):
             return "hook_not_installed"
         return None
@@ -286,6 +297,9 @@ class Driver:
         that says why, and never stops the slice. The second slice in a row behind is escalated to the trouble log.
         True when the root is at the main of origin after the step."""
         try:
+            # Q-0939: the driver's own state folder is never a change of the root. Written to the root's own
+            # `.git/info/exclude`, so it is local and never committed; a root with no `.git` is left alone.
+            seed._exclude(self.root, [".umwayi/"])
             from umwayi import goalsync
             if goalsync.helper_run_going(str(self.root)):  # Q-0505: a run the goal locks miss moves no file under the helper
                 self.out(f"Project {self.p.id}: the root was not fast forwarded: another umwayi run holds the run lock.")
@@ -521,6 +535,9 @@ class Driver:
             line = line.rstrip("\n")
             tail.append(line)
             self.tail.append(line)
+            seat = SEAT_LINE.search(line)
+            if seat and (seat.group(1) in self.seat_counts or len(self.seat_counts) < MAX_SEAT_LINES):
+                self.seat_counts[seat.group(1)] += 1
             self.out(f"[{self.p.id}] {line}")
 
     def _end(self, proc):
@@ -563,6 +580,7 @@ class Driver:
         asked for a drain. (the worst exit code, the fixed word of why it was drained or cut or None, restarts)."""
         env = dict(self.environ, PYTHONPATH=TOOL, PYTHONDONTWRITEBYTECODE="1")
         env["UMWAYI_PROJECT_KIND"] = self.p.kind  # umwayi/blocklist.py: a hackathon project with no blocklist pushes nothing
+        env["UMWAYI_SEATS"] = "1"  # G-0332: umwayi/goalrun.py seats the builders (a word, never a value; docs/builder-seats.md)
         env.pop("UMWAYI_GUIDES", None)  # only the project's own list reaches the loop
         if getattr(self.p, "guides", ()):
             env["UMWAYI_GUIDES"] = ",".join(self.p.guides)  # umwayi/goalloop.py: the guides take turns
@@ -654,6 +672,18 @@ class Driver:
         worst = 2 if any(c not in (0, 3) for c in codes) else (3 if 3 in codes else 0)
         return worst, why, restarts
 
+    def seat_summary(self) -> None:
+        """The seat lines of this slice, counted, at the end of the slice (G-0327 point 2). Nothing when there were none."""
+        if not self.seat_counts:
+            return
+        total = sum(self.seat_counts.values())
+        self.out(f"Project {self.p.id}: {total} seat lines in this slice, {len(self.seat_counts)} different:")
+        for text, count in self.seat_counts.most_common(SEAT_SHOWN):
+            self.out(f"Project {self.p.id}:   x{count} {text}")
+        faults = sum(count for text, count in self.seat_counts.items() if SEAT_FAULT.search(text))
+        if faults:
+            self.out(f"Project {self.p.id}: Seat faults: {faults}")
+
     def run(self) -> Result:
         if not self.p.enabled:
             self.out(f"Ask me first: project {self.p.id} is not enabled in the projects file. Nothing was started.")
@@ -672,11 +702,13 @@ class Driver:
         self.record_merged()
         self.care_goals()
         self.stop_old_plans()
+        self.boot_first_goal()
         self.ask_main_goal()
         self.log_helpers()
         before = rootstate.read(self.root, self.today())
         shadow.BESIDE = getattr(self.p, "lanes", False) is True  # a judge of the review lane runs beside a build
         result = self.slice()
+        self.seat_summary()
         self.review_wait()  # the review lane of this slice ends before the steps after it: never two at once
         self.tell(before)
         self.make_clip()
@@ -791,6 +823,32 @@ class Driver:
             self.out(f"Project {self.p.id}: slice {n} of at most {slices} starts.")
             before, result = after, self.run()
         return result
+
+    def boot_first_goal(self, **seams) -> bool:
+        """G-0343 (Q-0940): a slice with no approved goal starts the first planning goal itself (`deploy/boot.py` says how
+        and what it never does). True when a goal was started. A failure here never stops the slice."""
+        try:
+            from deploy import boot, first_goal
+            from umwayi import kill
+
+            def start(argv) -> int:  # this file is one of the files that start processes; boot.py starts none
+                try:
+                    return subprocess.run(argv, cwd=first_goal.TOOL, stdin=subprocess.DEVNULL, check=False, timeout=boot.START_TIMEOUT_S,
+                                          env={**os.environ, "PYTHONPATH": first_goal.TOOL}).returncode
+                except (OSError, subprocess.SubprocessError):
+                    return -1
+            seams.setdefault("run", start)
+            return boot.step(root=self.root, project_id=self.p.id, guides=getattr(self.p, "guides", ()),
+                             panel_approves=bool(getattr(self.p, "panel_approves", False)),
+                             daily_cap_uu=self.p.daily_cap_uu, spent_uu=rootstate.spent_today_uu(self.root, self.today()),
+                             today=self.today(), environ=self.environ, kill_stopped=kill.stopped(kill.state(self.root)),
+                             stop_asked=self.stop_asked(), out=lambda line: self.out(f"[{self.p.id}] {line}"),
+                             log=lambda added, checked, not_done: logbook.append(self.root, logbook.Entry(
+                                 shadow.log_today(self.root, self.today()), "umwayi deploy", added, checked, not_done)),
+                             **seams)
+        except Exception as e:  # noqa: BLE001
+            self.out(f"[{self.p.id}] Boot: it failed ({type(e).__name__}), the slice goes on.")
+            return False
 
     def ask_main_goal(self, run=None) -> bool:
         """The owner, 2026-12-12: a project has a main goal, and the queue is fed from it. Before a slice, when the root

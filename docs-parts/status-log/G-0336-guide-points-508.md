@@ -1,0 +1,6 @@
+date: 2026-12-18
+pr: 509
+what: the guide's eight points on the seed and the builder seats, built after PR 508 merged
+tests: tests/test_g0336_guide_points_508.py
+
+The guide reviewed PR 508 and left eight points. This change builds them. The seat code now guards its whole body. A state file that parses but holds the wrong shape no longer raises out of `seats.builder_choice` or `seats.builder_limited`. Both give the builder as named, with one fixed line. The goal loop prints that line, where before it stayed silent, and the driver counts the seat lines of a slice and prints the counts in the slice summary. The seed now says why it skipped something, by reason word and count, never by name. The state folder of a `--with-state` seed leaves out any name that holds token, auth, secret, key, credential or password, in any case, and counts it. Two docs gained sections: who can read the project Volume, and a refused swap with the real line pasted from a run with fakes. The swap during a usage pause is an open decision for the owner, task Q-0905. All of it is UNVERIFIED on Modal: only fakes ran. The parent renumbers the limits part of this change at merge, so the number in it is a placeholder until then.

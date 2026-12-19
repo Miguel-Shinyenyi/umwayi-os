@@ -1,0 +1,6 @@
+date: 2026-12-19
+pr: 514
+what: part 1 of the helper capability goal, so the shuffle knows its new CLIs and can tell which helpers work and which have design tools
+tests: tests/test_g0345_helper_capabilities.py, tests/test_g0304_routes.py
+
+The owner asked that umwayi-os know the CLIs it now has for the usage limit shuffle, and tell its working CLIs from the ones with signed in UI design tools. This change is the first of three parts. The route table gets cursor, grok, auggie and qwen, all unverified, with new fields for a lock group, a paid plan flag and a browser only sign in flag. Warp and freebuff are recorded as known but not routes, because neither has a print mode. Cursor and grok share one lock group named agent-host, so the helper session lock never lets both run at once; any other helper is unaffected. A new read only command, umwayi agent caps, lists the working helpers and the helpers with a design tool, and with a flag it runs the helper's own mcp list once and records only true or false per tool. The new CLIs enter the shuffle through the existing gate, a recorded probe plus the owner's acceptance line, so BASE_POOL is unchanged. Nothing ran against a real CLI. UNVERIFIED on Modal.

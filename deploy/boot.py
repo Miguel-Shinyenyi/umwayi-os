@@ -1,0 +1,172 @@
+"""The first goal of a slice that has none (G-0343, Q-0940): the driver starts it, for any project.
+
+Before this, a slice on a root with no approved goal ended at once ("Every task of every approved goal ... is merged"),
+because nothing started the first goal: that was the owner's command (`deploy/first_goal.py`). Now the driver starts one
+planning goal itself, with the fixed text below, and then asks the gate as it always does.
+
+What stays as it was: the goal command and its rules decide everything. The driver never writes an approval into a
+file. A project whose panel approves leaves the plan to the panel. Any other project gets one thing from the driver: it
+asks `goal approve` for the plan of this one planning goal, and only when the plan lists no file at all. When the plan
+cannot be shown to change no file, nothing is approved: the owner's line is printed and the plan waits.
+
+Limits: once a day and once a slice (a marker in the root's `.umwayi/`), never while a goal waits or runs, never with the
+kill flag, the stop flag or the daily cap against it, off with UMWAYI_BOOT=0. A fault names its class and nothing else
+and never stops the slice. Standard library plus the project's own modules.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+from deploy import first_goal, maingoal
+
+ENV = "UMWAYI_BOOT"
+BOOT_TEXT = ("Read the open queue of this project and make a plan for the next small tasks, one task each. "
+             "Change no file in this goal.")
+START_TIMEOUT_S = 1800
+MARKER_DIR = ".umwayi"
+LINE_START = "Boot: no approved goal, starting the first planning goal (plan {plan} UU, goal {goal} UU)."
+LINE_WAITS = "Boot: the plan waits for approval (it could not be shown to change no file)."
+LINE_NO_GUIDE = "Boot: the project names no guide and the root has no claude-code agent, so no goal was started."
+LINE_FAILED = "Boot: it failed ({name}: {why}), the slice goes on."
+WHY_MAX = 120
+
+
+def _why(exc) -> str:
+    """The first line of the message of a fault, short and safe to print: no home path, nothing key shaped (a run of 20 or more
+    letters, digits, dashes or underscores), at most WHY_MAX characters. Empty text gives `no message`."""
+    import re
+    text = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
+    text = re.sub(r"/(?:home|root|Users)/[^\s:;,)\"']*", "<path>", text)
+    text = re.sub(r"[A-Za-z0-9_\-]{20,}", "<redacted>", text)
+    return text[:WHY_MAX] if text else "no message"
+
+
+def start_argv(root: str, guide: str) -> list:
+    """Same call as `first_goal.start_argv`, with the planning text of the driver."""
+    argv = first_goal.start_argv(root, guide)
+    return [BOOT_TEXT if a == first_goal.TEXT else a for a in argv]
+
+
+def pick_guide(root, listed) -> str | None:
+    """The first guide the project names, else the first claude-code agent of the root's agents.yaml."""
+    for name in listed or ():
+        if first_goal._NAME.fullmatch(str(name)):
+            return str(name)
+    from umwayi import agents
+    for a in agents.load(Path(root)):
+        if a.platform == "claude-code" and first_goal._NAME.fullmatch(a.name):
+            return a.name
+    return None
+
+
+def no_goal_in_play(root) -> bool:
+    """True when no goal is approved and not stopped (the condition of `goalloop._recorded_planner`, used as it is), and
+    no goal that is not stopped and not refused waits for a plan or an approval, or runs."""
+    from umwayi import goalloop, goalstate as gs
+    if goalloop._recorded_planner(SimpleNamespace(root=Path(root)), goalloop.ALL) is not None:
+        return False
+    for name in gs.list_goals(Path(root)):
+        g = gs.read_goal(Path(root), name)
+        if not g.get("stopped") and not g.get("refused"):
+            return False
+    return True
+
+
+def _words(agent):
+    """(model, effort) of an agent as the approval takes them, or None. Never invented: a helper that picks its own model
+    takes none; any other takes the model and the effort its own agents.yaml entry names."""
+    from umwayi import goal as gl
+    if agent.platform in gl.OWN_MODEL:
+        return (None, None)
+    if agent.model and agent.effort:
+        return (agent.model, agent.effort)
+    return None
+
+
+def _pairs(root, guide):
+    """The builder and tester pairs the driver may try, from the root's agents.yaml, without the guide."""
+    from umwayi import agents
+    usable = [(a.name, _words(a)) for a in agents.load(Path(root)) if a.name != guide and _words(a) is not None]
+    return [(b, t) for b in usable for t in usable if t[0] != b[0]][:3]
+
+
+def approve_planning(root, goal, guide, out) -> bool:
+    """Ask `goal approve` as the panel does, with the roles of agents.yaml. The command asks the rules and refuses without
+    their Yes. True when the goal is approved afterwards."""
+    from deploy import panelstep
+    from umwayi import goal as gl, goalstate as gs
+    for (bname, (bmodel, beffort)), (tname, (tmodel, teffort)) in _pairs(root, guide):
+        plan_uu = int(gs.read_goal(Path(root), goal)["plan_budget_uu"])
+        ctx = panelstep._panel_ctx(root, lambda *a: None, "panel_approve")
+        gl.dispatch(ctx, panelstep._Args(goal_command="approve", goal=goal, builder=bname, tester=tname, model=bmodel,
+                                         effort=beffort, task_budget_uu=first_goal.TASK_UU,
+                                         goal_budget_uu=first_goal.GOAL_UU if plan_uu <= first_goal.PLAN_UU else plan_uu,
+                                         budget=(), keep=None, tester_model=tmodel or "", tester_effort=teffort or "",
+                                         plan_hours=None, wait_hours=None, accept_proposed=None, turns=[]))
+        if gs.read_goal(Path(root), goal).get("approved"):
+            return True
+    return False
+
+
+def _plan_changes_no_file(root, goal) -> bool:
+    """True only when the plan exists, has at least one task and lists no file for any task. Anything unclear is False."""
+    from deploy import panelstep
+    from umwayi import goal as gl, goalstate as gs
+    if gs.read_goal(Path(root), goal).get("plan") is None:
+        return False
+    try:
+        if not gl._packets(gl.make_ctx(root), goal):
+            return False
+        return panelstep._plan_files(root, goal) == []
+    except Exception:  # noqa: BLE001  not shown is not approved
+        return False
+
+
+def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, today, environ, kill_stopped, stop_asked,
+         out, log, run, approve=None, plan_ok=None, plannable=None, no_goal=None, guide_of=None, goals_of=None) -> bool:
+    """One try at the first goal. True when a goal was started. Every seam has a real default; a test passes fakes."""
+    try:
+        if str(environ.get(ENV, "")).strip() == "0" or kill_stopped or stop_asked:
+            return False
+        marker = Path(root) / MARKER_DIR / f"boot-{today}"
+        if marker.exists():
+            return False
+        if not (no_goal or no_goal_in_play)(root):
+            return False
+        if (plannable or maingoal.plannable)(root) <= 0:
+            return False
+        if spent_uu is None or spent_uu + first_goal.TOTAL_UU > daily_cap_uu:
+            return False
+        guide = (guide_of or pick_guide)(root, guides)
+        if guide is None:
+            out(LINE_NO_GUIDE)
+            return False
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(today + "\n", encoding="utf-8")
+        out(LINE_START.format(plan=first_goal.PLAN_UU, goal=first_goal.GOAL_UU))
+        before = set((goals_of or _goals)(root))
+        code = run(start_argv(str(root), guide))
+        added = [g for g in (goals_of or _goals)(root) if g not in before]
+        goal = added[-1] if added else None
+        out(f"Boot: the goal command ended with code {code}" + (f", goal {goal}." if goal else "."))
+        if goal is None or panel_approves:
+            return goal is not None  # the panel approves, as it does for every plan of this project
+        if (plan_ok or _plan_changes_no_file)(root, goal) and (approve or approve_planning)(root, goal, guide, out):
+            log(f"Boot: goal {goal} approved by the driver, planning only, no file changed",
+                "the plan listed no file for any task and `goal approve` answered through the owner's rules",
+                "Nothing else was changed by this entry.")
+            out(f"Boot: goal {goal} approved by the driver, planning only, no file changed.")
+        else:
+            out(LINE_WAITS)
+            out(f"Boot: approve it yourself: {first_goal.approve_line(goal)}")
+        return True
+    except Exception as e:  # noqa: BLE001  the first goal never stops a slice
+        out(LINE_FAILED.format(name=type(e).__name__, why=_why(e)))
+        return False
+
+
+def _goals(root):
+    from umwayi import goalstate as gs
+    return list(gs.list_goals(Path(root)))

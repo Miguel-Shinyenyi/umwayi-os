@@ -59,6 +59,27 @@ def _shape(text: str) -> str:
     return "one line" if "\n" not in s else "many lines"
 
 
+PREAMBLES = ("Reading API keys",)  # lines a CLI prints before its answer (Vibe, 2026-12-18); they do not count as the answer
+
+
+def answered(code, timed_out, text) -> bool:
+    """The run gave the answer the probe asked for (G-0331, made strict by G-0328 point 2). Exit code 0, no time out, and at
+    least one output line that is the word `ready` alone (case aside, a trailing `.` or `!` allowed). A line that only ENDS with
+    the word, such as `model says ready`, is not the answer. Lines before and after do not matter: Vibe prints a key reading
+    notice first and Copilot a `Changes` and `AI Credits` footer after its answer, and both exited 0 with the exact line. The
+    shape of the whole output is still recorded as measured."""
+    if code != 0 or timed_out or not isinstance(text, str):
+        return False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(PREAMBLES):
+            continue
+        low = line.lower().rstrip(".! ")
+        if low == "ready":
+            return True
+    return False
+
+
 def _limit(route, code, text) -> bool:
     if code in route.limit_exit_codes:
         return True
@@ -75,6 +96,9 @@ def _write(root, name, rec):
             data = old
     except (OSError, ValueError):
         pass
+    old_rec = data["probes"].get(name)
+    if isinstance(old_rec, dict) and "design" in old_rec and "design" not in rec:
+        rec = dict(rec, design=old_rec["design"])  # a route probe keeps the design record beside it (G-0345)
     data["probes"][name] = rec
     tmp = path.with_suffix(".tmp")
     fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -169,7 +193,7 @@ MAX_ATTEMPTS = 4
 
 def sweep(root, name, now=None, run=subprocess.run) -> Out:
     """Try the route's candidate models in order, cheapest first, at medium effort, and stop at the first that exits 0
-    with a one line answer: that is the working model. All attempts are recorded (model, effort, exit code, shape,
+    with the one word answer (`answered`): that is the working model. All attempts are recorded (model, effort, exit code, shape,
     limit signal, seconds), never any output text. `free` is always `unknown`: a probe cannot know a price."""
     route, exe, stop = _precheck(name)
     if stop is not None:
@@ -183,12 +207,12 @@ def sweep(root, name, now=None, run=subprocess.run) -> Out:
             return Out(3, [FIXED_MISSING % (name, route.command)])
         rec = _record_of(route, code, text, timed_out, seconds, now)
         last = rec
-        effort = route.effort if route.effort_flag and not (route.effort_in_name and model is not None) else (
-            "in the model name" if route.effort_in_name and model is not None else "none")
+        sent = bool(route.effort_flag) and not (route.effort_needs_model and model is None)  # as `routetable.extra_args` decides
+        effort = "in the model name" if route.effort_in_name and model is not None else (route.effort if sent else "none")
         attempts.append({"model": model if model is not None else "default", "effort": effort,
                          "exit_code": code, "timed_out": timed_out, "output_shape": rec["output_shape"],
                          "limit_signal_seen": rec["limit_signal_seen"], "seconds": seconds})
-        if code == 0 and not timed_out and rec["output_shape"] == "one line":
+        if answered(code, timed_out, text):
             working = attempts[-1]["model"]
             break
     rec = dict(last)
@@ -205,3 +229,84 @@ def sweep(root, name, now=None, run=subprocess.run) -> Out:
 
 def NAME_OK(word) -> bool:
     return bool(routetable.NAME_RE.fullmatch(word))
+
+
+# G-0345: the design tools a helper can use, read from the helper's own `mcp list`. Booleans only: the output is never stored.
+DESIGN_TOOLS = ("lovable", "canva", "v0", "stitch")
+PLATFORM_COMMANDS = {"claude-code": "claude", "opencode": "opencode", "muse": "muse"}  # seats that are not routes
+DESIGN_TIMEOUT_S = 30
+_ENVVAR = re.compile(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b")
+
+
+def _row(lines, tool):
+    """The first line of `mcp list` that names the tool as an entry (its first word, ignoring a mark and a colon)."""
+    for ln in lines:
+        words = re.sub(r"^[^A-Za-z0-9]+", "", ln).replace(":", " ").split()
+        if words and words[0].lower() == tool:
+            return ln
+    return None
+
+
+def _state(helper, tool, lines) -> str:
+    """One tool of one helper, from that helper's own list format: `connected` (the helper says it is signed in),
+    `configured` (listed with a way to sign in but not proven: a bearer env var name, or `enabled` only) or `no`. Anything not
+    recognised is `no`, never a guess."""
+    ln = _row(lines, tool)
+    if ln is None:
+        return "no"
+    low = ln.lower()
+    if helper == "claude-code":  # `lovable: URL (HTTP) - ✔ Connected`
+        return "connected" if "\u2714" in ln and "connected" in low and "not connected" not in low else "no"
+    if helper == "opencode":  # `✓ lovable  connected`
+        ok = ("\u2713" in ln or "\u2714" in ln) and "connected" in low and "not connected" not in low and "disconnected" not in low
+        return "connected" if ok else "no"
+    if helper == "codex":  # a table: connected only when the Auth column says OAuth; a bearer env var name is only configured
+        if "not logged in" in low:
+            return "no"
+        if re.search(r"\boauth\b", low):
+            return "connected"
+        return "configured" if _ENVVAR.search(ln) else "no"
+    if helper == "antigravity" or "enabled" in low:  # agy shows `enabled` only, which is not a sign in
+        return "configured" if "enabled" in low and "not logged in" not in low else "no"
+    return "no"  # the other helpers have no recognised format
+
+
+def _connected(helper, tool, lines) -> bool:
+    return _state(helper, tool, lines) == "connected"
+
+
+def design_probe(root, name, now=None, run=subprocess.run) -> Out:
+    """Run `<command> mcp list` of one helper and record, per design tool, whether it is signed in: `design` of the helper in
+    `.umwayi/probes.json` with `at`. Read only: the helper's output is parsed in memory and never stored. Code 0 recorded,
+    3 nothing recorded, 64 not a helper name."""
+    command = PLATFORM_COMMANDS.get(name)
+    if command is None:
+        r = routetable.get(name) if isinstance(name, str) and NAME_OK(name) else None
+        command = r.command if r is not None else None
+    if command is None:
+        return Out(64, ["agent probe: design: %s is not a helper name. Nothing was run." % (name if isinstance(name, str) and NAME_OK(name) else "that word")])
+    exe = shutil.which(command)
+    if exe is None:
+        return Out(3, ["agent probe: design: %s: the program %s was not found on this machine. Nothing was run." % (name, command)])
+    env = {k: os.environ[k] for k in ENV_KEEP if k in os.environ}
+    try:
+        cp = run([exe, "mcp", "list"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                 timeout=DESIGN_TIMEOUT_S)
+    except (subprocess.TimeoutExpired, OSError):
+        return Out(3, ["agent probe: design: %s: `%s mcp list` did not finish. Nothing was recorded." % (name, command)])
+    if cp.returncode != 0:
+        return Out(3, ["agent probe: design: %s: `%s mcp list` exited %s. Nothing was recorded." % (name, command, cp.returncode)])
+    lines = (cp.stdout or b"")[:MAX_OUT].decode("utf-8", "replace").splitlines()
+    states = {t: _state(name, t, lines) for t in DESIGN_TOOLS}
+    got = {t: states[t] == "connected" for t in DESIGN_TOOLS}
+    got["configured"] = {t: states[t] == "configured" for t in DESIGN_TOOLS}  # listed, not proven signed in (G-0335 p2)
+    got["at"] = now if isinstance(now, str) else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    path = Path(root) / routetable.PROBES_FILE
+    data = routetable._read_json(path) or {}
+    probes = data.get("probes") if isinstance(data.get("probes"), dict) else {}
+    rec = dict(probes.get(name)) if isinstance(probes.get(name), dict) else {}
+    rec["design"] = got
+    _write(root, name, rec)
+    yes = [t for t in DESIGN_TOOLS if got[t]]
+    return Out(0, ["agent probe: design: %s: signed in to %s." % (name, ", ".join(yes) if yes else "no design tool"),
+                   "Recorded in .umwayi/probes.json (booleans only, the output was not kept)."])
