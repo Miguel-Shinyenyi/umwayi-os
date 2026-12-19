@@ -1252,6 +1252,10 @@
    "seconds": 1.0,
    "shard": 6
   },
+  "tests/test_g0361_gate_reason.py": {
+   "seconds": 0.3,
+   "shard": 3
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

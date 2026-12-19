@@ -568,6 +568,27 @@ def _gate(root, name, workdir=None):
     return agents.check_agent(root, name, workdir=workdir)
 
 
+GATE_TEXT_MAX = 200  # G-0361: characters of a gate reason in the one line that says why a start was refused
+
+
+def _gate_text(value) -> str:
+    """One scrubbed line of a gate message: secrets, emails and home paths replaced by the feedback filter, at most
+    GATE_TEXT_MAX characters. Names a reason and never a value."""
+    from umwayi import feedback
+    first = (str(value).strip().splitlines() or [""])[0]
+    return feedback.redact(first)[0][:GATE_TEXT_MAX]
+
+
+def _gate_refusal(agent, result) -> str:
+    """The line before `agent_cannot_be_gated` when the gate said no: the first failed check of `agent check`, or the code."""
+    for line in getattr(result, "lines", None) or []:
+        if isinstance(line, str) and line.startswith("no: "):
+            name, _, detail = line[4:].partition(": ")
+            return f'Gate: agent {agent} refused at check "{name}": {_gate_text(detail)}'
+    return (f"Gate: agent {agent} refused (code {getattr(result, 'code', '?')}); "
+            f"run umwayi agent check {agent} for the failed check")
+
+
 class StopFlag:
     """Set by SIGTERM, SIGHUP or Ctrl-C (W9.R16.3), or by a test. The watch reads it every second."""
 
@@ -2606,7 +2627,8 @@ class _Run:
         agents file that cannot be read or does not hold the name is a config problem (needs owner), never a Yes."""
         try:
             return agents.find(agents.load(self.root), agent).platform
-        except (UsageError, ConfigError):
+        except (UsageError, ConfigError) as e:
+            self.say(f"Gate: agent {agent} is not in agents.yaml or the file cannot be read: {_gate_text(e)}")  # G-0361
             self.finish("agent_cannot_be_gated")
 
     def goal_stopped(self):
@@ -2665,9 +2687,11 @@ class _Run:
     def step_gate(self, agent, workdir=None):  # 4 and, for the folder of the task, 8
         try:
             result = self.env.gate(self.root, agent, workdir)
-        except (UsageError, ConfigError):
+        except (UsageError, ConfigError) as e:
+            self.say(f"Gate: {agent} could not be checked: {_gate_text(e)}")  # G-0361: name the reason, then refuse as before
             self.finish("agent_cannot_be_gated")
         if getattr(result, "code", 2) != 0:
+            self.say(_gate_refusal(agent, result))
             self.finish("agent_cannot_be_gated")
 
     def step_roles(self):  # 5
