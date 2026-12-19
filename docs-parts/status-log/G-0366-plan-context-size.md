@@ -1,5 +1,5 @@
 date: 2026-12-20
-pr: none
+pr: 523
 what: a task context over 200 KB is trimmed once before the guide is asked again (G-0366)
 tests: tests/test_g0366_plan_context_size.py
 
