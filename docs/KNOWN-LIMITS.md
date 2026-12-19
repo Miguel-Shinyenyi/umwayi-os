@@ -4805,3 +4805,15 @@ These are facts of the code of this change. No real goal run used an alias.
 - The publisher starts only when the variable `UMWAYI_SELF_STATE_DIR` is set on the self project's slice, and the Volume `umwayi-self-state` must be mounted in both the web app and that slice. The web app mounts it; the mount and the variable on the slice function in `deploy/modal_projects.py` are an owner step, because that file is being changed by the Modal deploy pull request.
 - The chat of the self project follows the panel's data rule: a helper on a free route never receives the text. The page sends only the chat text and the goal text to the panel, never queue rows.
 - The pull request list on the page comes from the extras file or a provider the wiring passes, never from a program the publisher starts: a guard allows only ten files to start programs and the owner's token names three. Until the wiring passes a provider, the field reads `gh not available` on Modal.
+
+## Goal runs on Modal (G-0361)
+
+### 563. a refused agent gate names the failed check in one Gate line, and the exit and the cause stay the same
+
+These are facts of the code of this change. No real helper ran with it.
+
+- The start of a goal step that is refused with `agent_cannot_be_gated` now prints one line first: `Gate: agent NAME refused at check "CHECK": DETAIL`. CHECK and DETAIL are the first failed line of `umwayi agent check NAME`.
+- The detail is the first line of the check text, passed through the feedback filter (secrets, emails and home paths replaced) and cut at 200 characters. A check that carries a long or private value shows a shortened, scrubbed text.
+- A gate that cannot run at all (an agents file that cannot be read, a name that is not in it) prints `Gate: ... could not be checked: REASON` or `Gate: agent NAME is not in agents.yaml ...`.
+- A result with no failed line gives the code and says to run `umwayi agent check NAME`.
+- The exit code, the cause word and the records are unchanged. Only the printed text is new.
