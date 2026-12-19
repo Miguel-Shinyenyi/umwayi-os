@@ -4649,6 +4649,16 @@ When a slice finds no approved goal, the driver now starts one planning goal its
 - The driver starts the goal at most once a day, from a marker in the root's `.umwayi/`. A start that fails is not tried again the same day.
 - The planning goal is bound to the cap of 300 UU in all. A day with 100 UU already spent starts nothing.
 
+### 548. The UI workflow with design tools is a design page only; no real tool was called and every vendor number is unverified (G-0342)
+
+The page `docs/ui-workflow.md` designs a goal of kind `ui` that uses the goal creation path and the shadow mode path with five free design tools as extra helpers. Nothing is built: there is no kind `ui`, no acceptance list parser, no helper wrapper and no check script. No real tool has been called.
+
+The credit numbers and endpoints come from the owner's notes and were not checked against a vendor page. Four of the five tools use a browser sign in that a Modal worker cannot do, so the first lane is the owner's machine, and whether a copied login folder keeps a tool signed in on Modal is unverified. Whether each tool prints a usage limit line that `umwayi/usagepause.py` recognises is unknown, so a tool that runs out of credits may look like a failed run. A design tool makes screens and never judges them: the panel judges stay the existing CLI helpers.
+
+### 549. The design tool code only builds text and checks it; no helper config is written, no goal uses a tool and no add command has been run (G-0342)
+
+`umwayi/designtools.py` builds the argument list that adds a design tool to a helper, but nothing runs it and nothing writes a config file, so a helper has no tool until the owner says go and a later change does it. Every list comes from the helper's own help text, read once on 2026-12-19, and none has been run; a flag may differ in another version. Kimi has no way to add a server, so it gets no design tool. A UI goal is marked only by a `UI:` start of its text, and no planner or runner reads the mark yet. The acceptance list is parsed but nothing checks a screen against it. The vendor numbers and endpoints are the owner's notes, not checked against a vendor page.
+
 ## Deploy
 
 ### 537. The seed step has never run on Modal, and the two way sync is a design only (G-0326)
