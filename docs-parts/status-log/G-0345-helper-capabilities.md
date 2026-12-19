@@ -1,5 +1,5 @@
 date: 2026-12-19
-pr: none
+pr: 514
 what: part 1 of the helper capability goal, so the shuffle knows its new CLIs and can tell which helpers work and which have design tools
 tests: tests/test_g0345_helper_capabilities.py, tests/test_g0304_routes.py
 
