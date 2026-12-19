@@ -33,6 +33,8 @@ from umwayi import fsutil
 
 __all__ = [
     "SIGNIN_MAX",
+    "SIGNIN_RESET_LINE",
+    "SIGNIN_UNKNOWN_MAX",
     "SIGNIN_WINDOW_S",
     "check_signin_rate",
     "AuthRefused",
@@ -48,6 +50,8 @@ __all__ = [
 AUTH_REFUSED = "The sign in could not be verified."
 SIGNIN_MAX = 10  # attempts per source in the window, counted whether they succeed or not (G-0306 point 6)
 SIGNIN_WINDOW_S = 600
+SIGNIN_UNKNOWN_MAX = 100  # the shared bucket of callers with no known source: ten times a known source (G-0307 point 5)
+SIGNIN_RESET_LINE = "The sign in rate record could not be read and was reset."
 SIGNIN_SOURCES_MAX = 2000  # sources kept in the record; the oldest go first
 SESSION_TTL_S = 86400
 _IAT_SKEW_S = 60
@@ -326,14 +330,23 @@ def sign_in(store, admin_emails, identity, now):
     raise AuthRefused(AUTH_REFUSED)
 
 
-def check_signin_rate(store, source, now) -> None:
+def check_signin_rate(store, source, now):
     """Count one sign in attempt for this source and refuse the 11th within ten minutes with RATE_LIMITED.
 
     The source is hashed before it is stored, so the record holds no address. A source that is not a non blank
-    string shares one bucket. A record that cannot be read refuses (fail closed). Stamps older than the window and
-    the oldest sources past SIGNIN_SOURCES_MAX are dropped on every write."""
+    string shares one bucket, which allows SIGNIN_UNKNOWN_MAX attempts so that one anonymous caller cannot lock out
+    every other (G-0307 point 5). A record that cannot be read or has a bad shape is dropped, one fixed line is
+    written to stderr, and the count starts again: it fails open per source, because a corrupt file must not lock
+    out every sign in. Stamps older than the window and the oldest sources past SIGNIN_SOURCES_MAX are dropped on
+    every write.
+
+    It returns SIGNIN_RESET_LINE when it reset an unreadable record and None otherwise. The caller logs the line; this
+    module has no output of its own. The line holds no source, hash or record text."""
     tick = int(now)
-    key = hashlib.sha256(str(source if isinstance(source, str) and source.strip() else "unknown").encode("utf-8")).hexdigest()[:16]
+    known = isinstance(source, str) and bool(source.strip())
+    key = hashlib.sha256(str(source if known else "unknown").encode("utf-8")).hexdigest()[:16]
+    limit = SIGNIN_MAX if known else SIGNIN_UNKNOWN_MAX
+    reset = False
     path = store.counter_path("signin-rate")
     with store.locked():
         try:
@@ -342,15 +355,18 @@ def check_signin_rate(store, source, now) -> None:
         except FileNotFoundError:
             record = {}
         except (OSError, ValueError):
-            raise accounts.AccountsError(accounts.RATE_LIMITED)
-        if not isinstance(record, dict) or any(
+            record = None
+        if record is not None and (not isinstance(record, dict) or any(
                 not isinstance(v, list) or any(isinstance(x, bool) or not isinstance(x, int) for x in v)
-                for v in record.values()):
-            raise accounts.AccountsError(accounts.RATE_LIMITED)
+                for v in record.values())):
+            record = None
+        if record is None:
+            reset = True
+            record = {}
         live = {k: [x for x in v if tick - SIGNIN_WINDOW_S < x <= tick] for k, v in record.items()}
         live = {k: v for k, v in live.items() if v}
         stamps = live.get(key, [])
-        if len(stamps) >= SIGNIN_MAX:
+        if len(stamps) >= limit:
             raise accounts.AccountsError(accounts.RATE_LIMITED)
         live[key] = stamps + [tick]
         if len(live) > SIGNIN_SOURCES_MAX:
@@ -358,3 +374,4 @@ def check_signin_rate(store, source, now) -> None:
             live = {k: live[k] for k in keep}
         path.parent.mkdir(parents=True, exist_ok=True)
         fsutil.atomic_write(path, (json.dumps(live, sort_keys=True) + "\n").encode("utf-8"))
+    return SIGNIN_RESET_LINE if reset else None

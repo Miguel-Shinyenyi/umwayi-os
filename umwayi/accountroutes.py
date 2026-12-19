@@ -555,7 +555,9 @@ def _run(ctx, method, text, args, headers, body_bytes, now, parts) -> tuple:
 def _signin(ctx, body_bytes, now, headers=None) -> tuple:
     # the attempt is counted before the token is read, so a flood of bad tokens is limited too. The source header is
     # set by the web entry from the connection (it replaces any value a client sends); without it all share one bucket
-    accountauth.check_signin_rate(ctx.store, _headers_of(headers or {}).get("x-umwayi-source"), now)
+    line = accountauth.check_signin_rate(ctx.store, _headers_of(headers or {}).get("x-umwayi-source"), now)
+    if line is not None and callable(getattr(ctx, "log", None)):
+        ctx.log(line)  # G-0307 point 5: one fixed line, no source and no record text; the web entry sets ctx.log
     (id_token,) = _need(_body_of(body_bytes), "id_token")
     if not isinstance(id_token, str):
         raise _BadInput
@@ -581,8 +583,10 @@ def _static(ctx, text) -> tuple:
         key = "index.html"
     elif len(text.split("/")) == 3 and text.startswith("/static/"):
         key = text[len("/static/"):]  # the static mapping is keyed by bare file name, as deploy/modal_web.py loads it
-    else:
+    elif len(text.split("/")) == 2 and text.endswith(".html"):
         key = text.lstrip("/")
+    else:
+        return _refused(404)  # G-0307 point 3: a bare /app.js or /style.css is never a key, only a page or /static/NAME
     if not key or ".." in key.split("/") or "\\" in key or not key.strip("/"):
         return _refused(404)
     if key.startswith("/") or "\x00" in key:

@@ -106,6 +106,14 @@ def platform_names() -> tuple:
     return tuple(PLATFORMS) + tuple(routetable.names())
 
 
+def _route_note(pname) -> str:
+    """G-0308 point 7: the refusal names every platform word the table knows (platform_names()), so a route name is
+    answered with where it can be used instead of a list that leaves it out."""
+    if isinstance(pname, str) and pname in platform_names() and pname not in PLATFORMS:
+        return f". {pname} is a free route, not an agent platform yet: it runs only through `agent probe`"
+    return ". The free routes (" + ", ".join(routetable.names()) + ") are not agent platforms yet"
+
+
 PLATFORMS = {
     "claude-code": Platform("claude-code", ("claude",), ("cli", "acp"), "adapters/claude_code/hook.py",
                             (2, 1, 295), "-v", "onFailure: block needs Claude Code 2.1.295 or later"),
@@ -587,7 +595,7 @@ def check_text(text: str, root: Path) -> tuple:
         pname = item.get("platform")
         plat = PLATFORMS.get(pname) if isinstance(pname, str) else None
         if "platform" in item and plat is None:
-            problem(f"{label}: platform must be one of: {', '.join(PLATFORMS)}", "agents", i, "platform")
+            problem(f"{label}: platform must be one of: {', '.join(PLATFORMS)}" + _route_note(pname), "agents", i, "platform")
         cmd = item.get("command")
         if "command" in item and plat is not None and not (isinstance(cmd, str) and cmd in plat.commands):
             problem(f"{label}: command must be one word from the allow list for {plat.name}: "

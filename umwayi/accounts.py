@@ -75,6 +75,7 @@ REFUSED = "The account request was refused."
 TOO_MANY_PROJECTS = "A user has up to 10 projects for now."
 
 _ID_RE = re.compile(r"[0-9a-f]{16}")
+_AUDIT_FILE = re.compile(r"audit-([0-9]{6})\.jsonl")
 _AUDIT_WHAT = ("get_user", "list_users", "get_projects", "get_project", "reports")
 _NAME_LIMIT = 80
 
@@ -382,18 +383,34 @@ class FileStore(Store):
         self._write_json(self._accounts / uid / "projects.json", projects)
 
     def _audit_rotations(self) -> int:
-        """How often the audit log was rotated. A missing or unreadable count reads as 0."""
+        """How often the audit log was rotated: the larger of the stored count and the highest rotated file on disk.
+        The files are the truth (G-0307 point 1): a missing, unreadable or low count never makes a later rotation land
+        on a file that already holds history."""
+        stored = 0
         try:
             obj = json.loads(fsutil.read_regular(self._accounts / "audit-count.json", 1024).decode("utf-8"))
             n = obj.get("rotations") if isinstance(obj, dict) else None
-            return n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else 0
+            if isinstance(n, int) and not isinstance(n, bool) and n >= 0:
+                stored = n
         except (OSError, ValueError):
-            return 0
+            stored = 0
+        on_disk = 0
+        try:
+            for entry in os.listdir(str(self._accounts)):
+                m = _AUDIT_FILE.fullmatch(entry)
+                if m:
+                    on_disk = max(on_disk, int(m.group(1)))
+        except OSError:
+            pass
+        return max(stored, on_disk)
 
     def _rotate_audit(self) -> None:
-        """Move the full audit log to audit-NNNNNN.jsonl and count the rotation. Callers hold the lock."""
+        """Move the full audit log to audit-NNNNNN.jsonl and count the rotation. Callers hold the lock. A rotated file
+        is never overwritten: the number goes up until the name is free."""
         current = self._accounts / "audit.jsonl"
         n = self._audit_rotations() + 1
+        while (self._accounts / ("audit-%06d.jsonl" % n)).exists():
+            n += 1
         os.replace(str(current), str(self._accounts / ("audit-%06d.jsonl" % n)))
         fsutil.atomic_write(self._accounts / "audit-count.json", (json.dumps({"rotations": n}) + "\n").encode("utf-8"))
 

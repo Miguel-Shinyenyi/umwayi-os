@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 import re
 import subprocess
 import sys
@@ -30,7 +31,9 @@ def accept(root, *names):
     folder = root / ".umwayi"
     folder.mkdir(exist_ok=True)
     (folder / "routes-accepted.txt").write_text("".join("accept %s\n" % n for n in names), encoding="utf-8")
-    probes = {n: {"ran": True, "timed_out": False, "exit_code": 0} for n in names}
+    today = time.strftime("%Y-%m-%d", time.gmtime())  # a probe record is stamped and fresh (G-0308 point 4)
+    probes = {n: routetable.stamp({"ran": True, "timed_out": False, "exit_code": 0, "when": today}, routetable.get(n))
+              for n in names}
     (folder / "probes.json").write_text(json.dumps({"probes": probes}), encoding="utf-8")
 
 
