@@ -11,7 +11,9 @@ then does two small steps, in the way a new user's home is filled from /etc/skel
     place  (`place`)  in the driver's `prepare`, after the clone: each staged file that is absent from the project's root
                       is copied there (folders mode 0700, files 0600), and the root's own `.git/info/exclude` gets a line
                       for each name, so a builder cannot commit a personal file into the public repo. The staging is
-                      removed. No file is ever overwritten, except the three whole files of rule A on a seed staged with `.again` (G-0347).
+                      removed. No file is ever overwritten, except the three whole files of rule A on a seed staged with `.again` (G-0347) and the
+                      two TRACKED personal files (`rules.yaml`, `units.yaml`), which replace the generic committed copy whenever
+                      they are staged (G-0350a).
 
 Only counts are printed. No file name and no content is ever printed or returned except by `plan`, which is names and
 sizes for the owner's own terminal. Standard library only; nothing here uses the network or starts a process.
@@ -34,6 +36,14 @@ APPLIED, AGAIN = ".applied", ".again"
 # G-0347: the whole files of rule A (the owner's machine is the primary, Modal receives them). A seed staged with the
 # `.again` marker replaces these three in the root; every other file is still never overwritten.
 REPLACE_NAMES = ("main-goal.md", "agents.yaml", "autonomy.yaml")
+# G-0350a: `rules.yaml` and `units.yaml` are TRACKED in the public repo (a generic version the clone already has), and the
+# owner's live files differ (rules: the goal agent rules; units: the open budget). The clone always has them, so "absent" never
+# holds: a staged copy REPLACES the generic one, on a first seed too. Each is then hidden from git with `skip-worktree` (as on the
+# owner's machine), or the root would count as changed and the fast forward of the next slice would be refused.
+REPLACE_TRACKED = ("rules.yaml", "units.yaml")
+WORKTREES_SUFFIX = "-worktrees"  # umwayi/goalgit.py SUFFIX: the goal worktrees live in `<root real path>-worktrees`
+# `cwd__prefix: /abs/...-worktrees[/more]` (also `path__prefix`, `input_path__prefix`); group 3 is the worktree root part.
+PREFIX_LINE = re.compile(r"""^(\s*(?:-\s+)?(?:cwd|path|input_path)__prefix:\s*)(["']?)(/[^"'#\r\n]*?-worktrees)([^"'#\r\n]*?)(\2)(\s*(?:#.*)?)$""")
 WORKDIR_FOLDER = "agentwork"  # G-0347: in the project's home; where a `workdir:` of another machine is moved to
 # `workdir: /abs/path` (list dash, quotes and a trailing comment allowed); group 3 is the path, groups 1, 2, 4 and 5 stay as they are.
 WORKDIR_LINE = re.compile(r"""^(\s*(?:-\s+)?workdir:\s*)(["']?)(/[^"'#\r\n]*?)(\2)(\s*(?:#.*)?)$""")
@@ -41,7 +51,7 @@ REPLACE_MARK = ".seed-replace"  # next to STAGE_DIR in the home, so the staged f
 MAX_FILE = 64 << 20  # bytes in one file
 MAX_TOTAL = 1 << 30  # bytes in the whole seed
 MAX_FILES = 20000
-NAMES = ("agents.yaml", "autonomy.yaml", "main-goal.md", "LOGBOOK.md", "LOGBOOK.record")  # the queue file is added
+NAMES = ("agents.yaml", "autonomy.yaml", "main-goal.md", "LOGBOOK.md", "LOGBOOK.record", *REPLACE_TRACKED)  # the queue file is added
 FOLDERS = ("memory",)
 STATE_FOLDERS = (".umwayi",)  # only with `--with-state`: it can be large
 # Inside a state folder: a lock or a pid says that a process runs on the machine it was made on, so it must not travel; a
@@ -313,15 +323,56 @@ def _rewrite_workdirs(home, target, why: dict) -> int:
     return len(hits)
 
 
-def place(home, root, out, project_id: str):
+def _hide(git, rel: str) -> bool:
+    """`git update-index --skip-worktree rel` through the driver's seam; True when git accepted it. A fault is False, never raised."""
+    try:
+        return getattr(git("update-index", "--skip-worktree", rel), "returncode", 1) == 0
+    except Exception:  # noqa: BLE001  a root that cannot hide a file is left as it is; the slice goes on
+        return False
+
+
+def _rewrite_prefixes(root, target, why: dict) -> int:
+    """G-0350a: in the placed rules.yaml, every `cwd__prefix`, `path__prefix` and `input_path__prefix` whose value is a worktree
+    root of another machine (`/abs/path-worktrees`) names this root's worktree root instead (`<root real path>-worktrees`, the
+    one `umwayi/goalgit.py` makes). Without it no rule that names a goal worktree matches on Modal, and every tool call there asks.
+    Lines are edited one by one, by KEY; the part after `-worktrees` (a sub folder) and every other byte stay. Returns how many
+    lines were rewritten; a value that already names this root's worktree root is left alone."""
+    try:
+        text = Path(target).read_text(encoding="utf-8")
+        wt = os.path.realpath(root) + WORKTREES_SUFFIX
+    except (OSError, UnicodeDecodeError):
+        return 0
+    lines = text.splitlines(keepends=True)
+    n = 0
+    for i, raw in enumerate(lines):
+        body = raw.rstrip("\r\n")
+        m = PREFIX_LINE.match(body)
+        if m and m.group(3) != wt:
+            lines[i] = f"{m.group(1)}{m.group(2)}{wt}{m.group(4)}{m.group(5)}{m.group(6)}{raw[len(body):]}"
+            n += 1
+    if not n:
+        return 0
+    temp = Path(target).with_name(Path(target).name + ".seed-new")
+    try:
+        temp.write_text("".join(lines), encoding="utf-8")
+        temp.chmod(0o600)
+        os.replace(temp, target)
+    except OSError:
+        why["kind"] = why.get("kind", 0) + 1
+        return 0
+    return n
+
+
+def place(home, root, out, project_id: str, git=None):
     """Copy each staged file that is absent from `root` into it (step two of two, above). None when nothing is staged or
     the root does not exist yet (the staging stays for the next start). Otherwise `{"placed": n, "skipped": m}` and one
-    line of counts. A file or a symlink that is there is never touched."""
+    line of counts. A file or a symlink that is there is never touched, except as the module doc says. `git(*args)` (the driver's
+    own git seam, run in the root; this module starts no process) hides a replaced tracked file with `skip-worktree`."""
     stage = Path(home) / STAGE_DIR
     root = Path(root)
     if not stage.is_dir() or not root.is_dir():
         return None
-    placed = skipped = replaced = workdirs = 0
+    placed = skipped = replaced = workdirs = prefixes = hidden = 0
     mark = Path(home) / REPLACE_MARK
     replace_on = mark.is_file() and not mark.is_symlink()
     why = {}
@@ -332,7 +383,7 @@ def place(home, root, out, project_id: str):
             why["kind"] = why.get("kind", 0) + 1
             continue
         target = root / rel
-        if os.path.lexists(target) and replace_on and rel in REPLACE_NAMES:
+        if os.path.lexists(target) and (rel in REPLACE_TRACKED or (replace_on and rel in REPLACE_NAMES)):
             if target.is_symlink() or not target.is_file():
                 skipped += 1
                 why["symlink"] = why.get("symlink", 0) + 1
@@ -344,6 +395,10 @@ def place(home, root, out, project_id: str):
                 replaced += 1
                 if rel == "agents.yaml":
                     workdirs += _rewrite_workdirs(home, target, why)
+                if rel == "rules.yaml":
+                    prefixes += _rewrite_prefixes(root, target, why)
+                if rel in REPLACE_TRACKED and git is not None and _hide(git, rel):
+                    hidden += 1
         elif os.path.lexists(target):
             skipped += 1
             why["exists"] = why.get("exists", 0) + 1
@@ -361,6 +416,12 @@ def place(home, root, out, project_id: str):
             placed += 1
             if rel == "agents.yaml":
                 workdirs += _rewrite_workdirs(home, target, why)
+            if rel == "rules.yaml":
+                prefixes += _rewrite_prefixes(root, target, why)
+            if rel in REPLACE_TRACKED and git is not None and _hide(git, rel):
+                hidden += 1
+        if rel in REPLACE_TRACKED:
+            continue  # a tracked file needs no line in `.git/info/exclude`
         top = rel.split("/")[0]
         line = f"/{top}/" if "/" in rel else f"/{top}"
         if line not in tops:
@@ -371,10 +432,12 @@ def place(home, root, out, project_id: str):
         mark.unlink()
     except OSError:
         pass
-    said = (f", replaced {replaced}" if replaced else "") + (f", workdirs rewritten {workdirs}" if workdirs else "")
+    said = ((f", replaced {replaced}" if replaced else "") + (f", workdirs rewritten {workdirs}" if workdirs else "")
+            + (f", rule paths rewritten {prefixes}" if prefixes else "") + (f", hidden from git {hidden}" if hidden else ""))
     out(f"project {project_id}: seeded {placed} files{said}, skipped {skipped} that already exist.{by_reason(why)}")
     return {"placed": placed, "skipped": skipped, **({"replaced": replaced} if replaced else {}),
-            **({"workdirs": workdirs} if workdirs else {})}
+            **({"workdirs": workdirs} if workdirs else {}), **({"prefixes": prefixes} if prefixes else {}),
+            **({"hidden": hidden} if hidden else {})}
 
 
 def main(argv=None, out=print) -> int:
