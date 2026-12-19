@@ -2935,7 +2935,10 @@ class Q0595MuseSigninTests(Q0595Case):
         self.assertEqual(argv, ["runuser", "-u", "umwayi-toy", "--", "/usr/bin/claude", "auth", "status"])
         self.assertNotIn("ANTHROPIC_API_KEY", kw["env"])
         self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", kw["env"])
-        self.assertTrue(slice_container._signed_in("claude", {"CLAUDE_CODE_OAUTH_TOKEN": "c"}, self.p, self.which, self.fake_run))
+        # G-0310 point 5: the token reaches the admin's project only, so the project's owner is the named admin here
+        self.p.owner = "0123456789abcdef"
+        admin = {"CLAUDE_CODE_OAUTH_TOKEN": "c", slice_container.ADMIN_OWNER_ENV: self.p.owner}
+        self.assertTrue(slice_container._signed_in("claude", admin, self.p, self.which, self.fake_run))
         self.assertEqual(self.calls[-1][1]["env"]["CLAUDE_CODE_OAUTH_TOKEN"], "c")
         self.claude_exit = 1
         self.assertFalse(slice_container._signed_in("claude", {}, self.p, self.which, self.fake_run))
@@ -2983,7 +2986,7 @@ class Q0595SliceLinesTests(Q0595Case):
         self.assertEqual(r["exit"], 0)
         self.assertTrue(any("helper muse: not signed in" in ln for ln in out))
         self.assertTrue(any("helper opencode: installed, sign_in_unchecked" in ln for ln in out))
-        self.assertTrue(any("1 of 3 panel platforms signed in" in ln and "will do nothing" in ln for ln in out))
+        self.assertTrue(any("1 of 3 panel platforms signed in" in ln and "1 not checkable" in ln for ln in out))  # G-0350: OpenCode has no status command
         self.assertNotIn(secret, "\n".join(out))
         self.assertNotIn(secret, "\n".join(self.usage_envs[0].values()))
 

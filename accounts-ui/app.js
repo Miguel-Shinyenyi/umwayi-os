@@ -696,6 +696,158 @@ function initAdmin() {
   });
 }
 
+function renderSelfStrip(self) {
+  if (!self) {
+    return "<p>" + esc("No state yet.") + "</p>";
+  }
+  const driver = self.driver || "unknown";
+  let out = '<p><span class="badge">' + esc("driver " + driver) + "</span>";
+  if (self.running === false) {
+    out += '<span class="badge">' + esc(self.message || "The self build is not running.") + "</span>";
+  }
+  if (self.age_s !== null && self.age_s !== undefined) {
+    out += '<span class="badge">' + esc("state " + self.age_s + " s old") + "</span>";
+  }
+  if (self.calls_today !== null && self.calls_today !== undefined) {
+    out += '<span class="badge">' + esc("calls today " + self.calls_today + " of " + (self.calls_limit === null || self.calls_limit === undefined ? "?" : self.calls_limit)) + "</span>";
+  }
+  out += "</p>";
+  const prs = self.prs;
+  if (Array.isArray(prs)) {
+    out += prs.length === 0 ? "<p>" + esc("No pull requests.") + "</p>" : "<ul>";
+    for (const pr of prs) {
+      out += "<li>" + esc("PR " + pr.n + " " + (pr.state || "") + ": " + (pr.title || "")) + "</li>";
+    }
+    out += prs.length === 0 ? "" : "</ul>";
+  } else if (typeof prs === "string" && prs) {
+    out += '<p class="muted">' + esc("Pull requests: " + prs) + "</p>";
+  }
+  for (const line of self.budget_lines || []) {
+    out += '<p class="muted">' + esc(line) + "</p>";
+  }
+  if (self.goal) {
+    out += '<details><summary>' + esc("Main goal") + "</summary><pre>" + esc(self.goal) + "</pre></details>";
+  }
+  return out;
+}
+
+function renderSelfQueue(queue) {
+  const rows = queue || [];
+  if (rows.length === 0) {
+    return "<p>" + esc("The queue is empty.") + "</p>";
+  }
+  let out = "<ul>";
+  for (const row of rows) {
+    out += '<li><span class="badge">' + esc(row.id) + '</span><span class="badge">' + esc(row.kind) + '</span><span class="badge">'
+      + esc(row.status) + "</span> " + esc(row.title);
+    if (row.recommendation) {
+      out += '<p class="muted">' + esc(row.recommendation) + "</p>";
+    }
+    if (row.answer) {
+      out += '<p class="muted">' + esc("Answer: " + row.answer) + "</p>";
+    }
+    out += "</li>";
+  }
+  return out + "</ul>";
+}
+
+let selfTimer = null;
+let selfVisibilityBound = false;
+
+function selfRefused(err) {
+  if (isUnauthorized(err)) {
+    goLogin();
+    return;
+  }
+  if (err && (err.status === 403)) {
+    showError("self-error", { message: ADMIN_REFUSED });
+    return;
+  }
+  showError("self-error", err);
+}
+
+function selfTick() {
+  api("GET", "/api/self/state").then(function (data) {
+    document.getElementById("self-error").textContent = "";
+    document.getElementById("self-strip").innerHTML = renderSelfStrip(data.self);
+    document.getElementById("self-queue").innerHTML = renderSelfQueue(data.self.queue);
+    document.getElementById("self-chat").innerHTML = renderChat(data.self.chat);
+  }).catch(selfRefused);
+  api("GET", "/api/self/board").then(function (data) {
+    document.getElementById("self-board").innerHTML = renderBoard(data);
+  }).catch(function (err) { if (err && err.status !== 404 && err.status !== 503) { selfRefused(err); } });
+  api("GET", "/api/self/mindmap").then(function (data) {
+    document.getElementById("self-tree").innerHTML = renderMindmap(data);
+  }).catch(function (err) { if (err && err.status !== 404 && err.status !== 503) { selfRefused(err); } });
+}
+
+function stopSelfPoll() {
+  if (selfTimer !== null) {
+    clearInterval(selfTimer);
+    selfTimer = null;
+  }
+}
+
+function startSelfPoll() {
+  stopSelfPoll();
+  selfTick();
+  selfTimer = setInterval(selfTick, POLL_MS);
+  if (!selfVisibilityBound && typeof document !== "undefined" && document.addEventListener) {
+    selfVisibilityBound = true;  // one listener however often the poll restarts
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) {
+        stopSelfPoll();
+      } else {
+        startSelfPoll();
+      }
+    });
+  }
+}
+
+function initSelf() {
+  onPage("self", function () {
+    startSelfPoll();
+    const queueForm = document.getElementById("self-queue-form");
+    if (queueForm) {
+      queueForm.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        const input = document.getElementById("self-queue-title");
+        document.getElementById("self-queue-error").textContent = "";
+        document.getElementById("self-queue-done").textContent = "";
+        api("POST", "/api/self/queue", { title: input.value }).then(function (data) {
+          input.value = "";
+          document.getElementById("self-queue-done").textContent = "Task sent: " + data.task.result + ".";
+          selfTick();
+        }).catch(function (err) {
+          if (isUnauthorized(err)) {
+            goLogin();
+            return;
+          }
+          showError("self-queue-error", err);
+        });
+      });
+    }
+    const chatForm = document.getElementById("self-chat-form");
+    if (chatForm) {
+      chatForm.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        const box = document.getElementById("self-chat-text");
+        document.getElementById("self-chat-error").textContent = "";
+        api("POST", "/api/self/chat", { text: box.value }).then(function () {
+          box.value = "";
+          selfTick();
+        }).catch(function (err) {
+          if (isUnauthorized(err)) {
+            goLogin();
+            return;
+          }
+          showError("self-chat-error", err);
+        });
+      });
+    }
+  });
+}
+
 if (typeof document !== "undefined" && document.addEventListener) {
   document.addEventListener("DOMContentLoaded", function () {
     initIndex();
@@ -704,6 +856,7 @@ if (typeof document !== "undefined" && document.addEventListener) {
     initTools();
     initReport();
     initAdmin();
+    initSelf();
   });
 }
 
@@ -725,6 +878,8 @@ if (typeof module !== "undefined" && module.exports) {
     renderAdminUsers: renderAdminUsers,
     renderAdminProjects: renderAdminProjects,
     renderAdminReports: renderAdminReports,
+    renderSelfStrip: renderSelfStrip,
+    renderSelfQueue: renderSelfQueue,
     clientIdOf: clientIdOf,
     isUnauthorized: isUnauthorized,
     POLL_MS: POLL_MS,

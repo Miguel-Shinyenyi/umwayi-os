@@ -55,6 +55,12 @@ Cross site rule (G-0306). Every POST, PUT and DELETE under `/api/` must carry `C
 | DELETE /api/tools | accounttools.unlink | {"tool","label"} | {} |
 | GET /api/reports | accountreports.my_reports | | {"reports": [...]} |
 | POST /api/reports | accountreports.report | {"kind","text","project"?} | {"report": ...} |
+| GET /api/self/state | selfview.state | | {"self": {...}} (admin only, private items) |
+| GET /api/self/board | selfview.board | | the board of the self root (admin only) |
+| GET /api/self/mindmap | selfview.mindmap | | the mind map of the self root (admin only) |
+| POST /api/self/queue | selfview.add_task | {"title"} | {"task": {title, result, by}} (admin only) |
+| GET /api/self/chat | selfview.chat_history | | {"messages": [...], "last_n"} (admin only) |
+| POST /api/self/chat | selfview.chat_send | {"text"} | {"messages": [...]} (admin only) |
 | GET /api/admin/users | accountadmin.all_users | | {"users": [...]} |
 | GET /api/admin/projects | accountadmin.all_projects | | {"projects": [...]} |
 | GET /api/admin/reports?state=S | accountadmin.all_reports | | {"reports": [...]} |
@@ -69,6 +75,14 @@ Rules for the routes: no account logic of their own; every path parameter is che
 
 Pages: `index.html` (sign in with Google through the Google sign-in script URL as a constant, then redirect), `projects.html` (list and start a project), `project.html?pid=` (tabs: goal and chat, board, map, stories, bible), `tools.html` (link and verify tools), `report.html` (report an issue), `admin.html` (the three admin lists, hand off). All logic is in `accounts-ui/app.js` as pure functions `render*(data) -> html string` plus one `api(method, path, body)` that is the only caller of `fetch` and is injected in tests. A page never shows another user's data (it only shows what the routes return), escapes every value it puts in HTML, and holds no secret or token (the Google client id is read from a `<meta name="client-id">` that the server fills from its environment; the repository file holds the word `CLIENT_ID_HERE`). Tests: Node's own `node --test` with a fake `api`, and Python tests that read the files: every `api(` path used in the pages exists in the table above; no `innerHTML` assignment with an unescaped value; no secret shape; no `http://` URL; every page file named above exists.
 
+
+## The self project (Q-0806)
+
+The admin sees umwayi-os itself as a project that builds itself: `self.html`, linked from `admin.html` only. The six `/api/self/...` rows above serve it. They are admin only: the admin check runs first, so a user who is not the admin gets the one fixed refusal and learns nothing, not even whether the self project is connected. A connected self project not yet read answers 404 with `The self project is not connected.`; a state file that cannot be read answers 503.
+
+The wiring puts two optional fields on `ctx`: `self_root` (a folder, read live; a local run) or `self_state` (the file `selfstate.json` that `deploy/selfstate.py` rewrites every 10 seconds from inside the running slice; the web app cannot read a running container's disk), plus `self_queue_add(title)` (on Modal it appends to an inbox file that the publisher runs, so the answer is `waiting`) and `self_reload()` (a Volume reload). A state file older than 60 seconds reads as `The self build is not running.` with its age, and the last data stays visible. Every successful call is one audit entry with the word `self_view`.
+
+The page can add a queue task (`queue add --kind task --if-not-open`) and talk with the panel. It has no route to approve a goal, mark one merged, stop or run one, answer a queue row, seal the logbook or merge a pull request: those stay in the command line, and a test pins that no such path is routable.
 
 ## Decisions log
 

@@ -6,6 +6,7 @@ import os
 import stat
 import sys
 import tempfile
+import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -16,6 +17,7 @@ sys.path.insert(0, str(REPO))
 
 from umwayi import agents, routeprobe, routetable  # noqa: E402
 
+TODAY = time.strftime("%Y-%m-%d", time.gmtime())  # a fixed date goes stale: a probe older than 30 days no longer counts
 KEY = "sk-" + "planted" + "-" + "z" * 24
 NEW = ("gemini", "antigravity", "codex", "copilot", "vibe", "kimi", "hermes", "amp", "droid", "ollama", "ollama-modal",
        "cursor", "grok", "auggie", "qwen")
@@ -96,7 +98,7 @@ class ProbeTests(Case):
 
     def test_a_good_cli_is_recorded_and_still_disabled(self):
         fake(self.bin, "gemini", "echo ready")
-        out = routeprobe.probe(self.root, "gemini", now="2026-12-17")
+        out = routeprobe.probe(self.root, "gemini", now=TODAY)
         self.assertEqual(out.code, 0)
         rec = json.loads((self.root / routetable.PROBES_FILE).read_text())["probes"]["gemini"]
         self.assertEqual((rec["exit_code"], rec["output_shape"], rec["signin_enough"], rec["needs_terminal"]),
@@ -252,7 +254,7 @@ class SweepTests(Case):
 
     def test_first_model_not_found_second_works(self):
         self.argv_logger("gemini", 'case "$*" in *flash-lite*) echo "model not found" >&2; exit 1;; *) echo ready;; esac')
-        out = routeprobe.sweep(self.root, "gemini", now="2026-12-17")
+        out = routeprobe.sweep(self.root, "gemini", now=TODAY)
         self.assertEqual(out.code, 0)
         lines = self.argv_lines()
         self.assertEqual(len(lines), 2)

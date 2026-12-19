@@ -32,6 +32,10 @@ LABEL = "cooperative"
 # any name `muse.is_key_variable` calls a key variable, so a later addition cannot leak one.
 PASSED_ON = ("GH_TOKEN", "NTFY_TOPIC", "NTFY_SERVER", "UMWAYI_BLOCKLIST", "CLAUDE_CODE_OAUTH_TOKEN")
 HELPER_VARS = ("CLAUDE_CODE_OAUTH_TOKEN",)  # the one sign-in variable a CLI takes for a subscription, by name
+# G-0310 point 5: the subscription token is the admin's only. A project whose owner is not the admin gets no such variable,
+# in its environment or in its status command. The admin's user id is not in this repo: the owner puts it in the Secret
+# umwayi-cli-signin under this name. With the name unset, or an owner that differs, or no owner, no project gets the token.
+ADMIN_OWNER_ENV = "UMWAYI_ADMIN_OWNER"
 HELPER_COMMANDS = ("claude", "muse", "opencode", "codex", "copilot", "kimi", "amp", "droid", "vibe", "agy")
 # A helper's own read only status command, a fixed argument list from the help of the installed CLI. It exits 0 when
 # signed in. Its output is thrown away: only the exit code is read. A helper not named here has no status command
@@ -124,10 +128,18 @@ def ensure_user(project, run=_run, exists=user_exists) -> bool:
     return run(["chown", "-R", f"{project.user}:{project.user}", project.home]) == 0
 
 
+def token_allowed(project, environ) -> bool:
+    """True only when the project's owner is the admin named in `UMWAYI_ADMIN_OWNER`. Fails closed."""
+    admin, owner = (environ or {}).get(ADMIN_OWNER_ENV), getattr(project, "owner", None)
+    return bool(admin) and isinstance(owner, str) and owner == admin
+
+
 def child_environ(project, environ) -> dict:
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "LANG": "C.UTF-8", "PYTHONPATH": TOOL,
            "USER": project.user, "LOGNAME": project.user}
     for name in PASSED_ON:
+        if name in HELPER_VARS and not token_allowed(project, environ):
+            continue
         if environ.get(name) and not muse_route.is_key_variable(name):
             env[name] = environ[name]
     return env
@@ -153,7 +165,7 @@ def status_env(name, environ, project) -> dict:
     """The environment of a status command: a path, the home and, for Claude, the subscription token variable if it is set."""
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user,
            "LOGNAME": project.user, "LANG": "C.UTF-8"}
-    for var in HELPER_VARS if name == "claude" else ():
+    for var in HELPER_VARS if name == "claude" and token_allowed(project, environ) else ():  # G-0310: the admin's project only
         if environ.get(var) and not muse_route.is_key_variable(var):
             env[var] = environ[var]
     return env
@@ -359,7 +371,7 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
     counts the `PANEL_HELPERS` with a working sign-in. Every line holds names only, never a value."""
     import shutil
     which = which or shutil.which
-    lines, signed, installed = [], 0, False
+    lines, signed, installed, unchecked, deferred = [], 0, False, 0, False
     for name in HELPER_COMMANDS:
         if not which(name):
             continue
@@ -367,6 +379,7 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
         notes = {}
         state = _signed_in(name, environ, project, which, run, notes, fallback)
         if notes.get(f"{name}_deferred"):
+            deferred = True
             lines.append(f"project {project.id}: helper {name}: sign in check deferred, the project user does not exist yet "
                          "(it runs again after the login files are installed).")
             continue
@@ -378,6 +391,8 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
                          + (" and it worked." if state else " and it failed too."))
             lines.append(f"project {project.id}: claude fallback call ran (exit {notes.get('claude_exit')})")
         if state is None:
+            if name in PANEL_HELPERS:
+                unchecked += 1
             lines.append(f"project {project.id}: helper {name}: installed, {UNCHECKED} (it has no status command).")
         elif state:
             lines.append(f"project {project.id}: helper {name}: signed in.")
@@ -389,10 +404,32 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
                 seen = f"could not run: {notes[f'{name}_fault']}"
             lines.append(f"project {project.id}: helper {name}: not signed in" + (f" ({seen})" if seen else "")
                          + f" (repair: {SIGNIN_REPAIR[name]}).")
-    return {"lines": lines, "signed": signed, "installed": installed}
+    return {"lines": lines, "signed": signed, "installed": installed, "unchecked": unchecked, "deferred": deferred}
 
 
-def panel_short_line(project_id, signed: int) -> str:
+def sign_in_problem(report, files_on_volume=None) -> str | None:
+    """The one rule for both sign-in gates (G-0310 point 7): the answer comes from the helpers' own status commands
+    (`report["signed"]`), never from a login file being present. `files_on_volume` (None at the second gate) is only used
+    by the first gate, before any file is copied, to skip the restore when nothing could change the answer: with no file to
+    copy and no status success, the second gate would say the same. A file that is present but whose status fails is
+    refused at the second gate."""
+    if not report["installed"]:
+        return HELPER_MISSING
+    if report["signed"] >= 1:
+        return None
+    if files_on_volume:  # the status commands cannot be run on a file that is not in the home yet
+        return None
+    return NO_SIGN_IN
+
+
+
+def panel_short_line(project_id, signed: int, unchecked: int = 0) -> str:
+    """The panel needs one helper each of claude, muse and opencode. A panel helper with no status command (OpenCode)
+    is named as not checked: it is neither counted as signed in nor said to be out."""
+    if unchecked:
+        return (f"project {project_id}: {signed} of 3 panel platforms signed in, {unchecked} not checkable (no status "
+                "command, so it is judged by its login files and by use): the panel needs one helper each of claude, muse "
+                "and opencode.")
     return (f"project {project_id}: {signed} of 3 panel platforms signed in: the panel needs one helper each of "
             "claude, muse and opencode and will do nothing in this container.")
 
@@ -422,7 +459,8 @@ def helper_problem(environ, which=None, project=None, run=None) -> str | None:
 
 UNPINNED, CHANGED = "helper_unpinned", "helper_version_changed"
 PIN_ENV, VERSIONS_ENV = "UMWAYI_HELPER_PIN", "UMWAYI_HELPER_VERSIONS"
-_VERSION = re.compile(r"\b(\d{1,6}\.\d{1,6}\.\d{1,12})\b")  # Amp's third number has ten digits
+# Amp's third number has ten digits. No \b: OpenCode prints "v2.3.0", and a word edge does not sit between "v" and "2".
+_VERSION = re.compile(r"(?<![\d.])(\d{1,6}\.\d{1,6}\.\d{1,12})(?![\d.])")
 
 
 def _version_of(path: str) -> str:
@@ -431,10 +469,11 @@ def _version_of(path: str) -> str:
     try:  # OpenCode makes a log folder under HOME before it prints anything, so HOME must be writable: a throw away folder
         with tempfile.TemporaryDirectory() as scratch:
             r = subprocess.run([path, "--version"], capture_output=True, text=True, errors="replace", timeout=30, check=False,
-                               env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": scratch, "LANG": "C.UTF-8"})
+                               env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": scratch, "LANG": "C.UTF-8", "TMPDIR": scratch,
+                                "XDG_CONFIG_HOME": scratch, "XDG_DATA_HOME": scratch, "XDG_CACHE_HOME": scratch, "XDG_STATE_HOME": scratch})
     except (OSError, subprocess.SubprocessError):
         return "unknown"
-    m = _VERSION.search(r.stdout or "")
+    m = _VERSION.search(r.stdout or "") or _VERSION.search(r.stderr or "")  # some CLIs print the version on stderr
     return m.group(1) if r.returncode == 0 and m else "unknown"
 
 
@@ -503,8 +542,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     report = signin_report(project, environ, which, run, capture, fallback=fallback)
     for line in report["lines"]:  # one line per helper, names only, before anything is restored or started
         out(line)
-    if report["installed"] and report["signed"] < 3:
-        out(panel_short_line(project.id, report["signed"]))
+    if report["installed"] and report["signed"] < 3 and not report["deferred"]:  # a deferred check says nothing yet
+        out(panel_short_line(project.id, report["signed"], report["unchecked"]))
     # the owner's own folder, or none: a project never reads another user's folder, and has no fallback to the admin's
     login_base = login_store.owner_base(logins, getattr(project, "owner", None)) if logins else None
     on_volume = login_store.present(login_base) if logins else {}
@@ -515,8 +554,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             out(f"project {project.id}: no owner is set for this project (the key `owner` of its entry in deploy/projects.json "
                 "is missing, empty or not 16 lowercase hex characters), so no sign in file is copied from anyone.")
     # a sign in file is only in the home after the restore, so the check is repeated then (below)
-    problem = (HELPER_MISSING if not report["installed"]
-               else (None if report["signed"] >= 1 or any(on_volume.values()) else NO_SIGN_IN))
+    problem = sign_in_problem(report, any(on_volume.values()))
     if problem:  # said plainly, before anything is restored or started
         out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[problem]}. Nothing was started.")
         return dict(result, exit=3, why=problem)
@@ -549,7 +587,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             again = signin_report(project, environ, which, run, capture, fallback=fallback)
             for text in again["lines"]:
                 out(text)
-            if again["signed"] < 1:
+            if report["deferred"] and again["signed"] < 3:  # the line that was held back, now with real counts
+                out(panel_short_line(project.id, again["signed"], again["unchecked"]))
+            if sign_in_problem(again) is not None:
                 out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[NO_SIGN_IN]}. Nothing was started.")
                 return dict(result, exit=3, why=NO_SIGN_IN)
         mirror_flag(project, store)
@@ -709,6 +749,33 @@ PROBE_USER = "umwayi-probe"
 # `umwayi/routetable.py`. Muse, OpenCode and Claude Code are seats of the switch, not free routes, so they are not here.
 PROBE_ROUTES = {"codex": "codex", "copilot": "copilot", "kimi": "kimi", "amp": "amp", "droid": "droid", "vibe": "vibe",
                 "agy": "antigravity"}
+PROBE_SCRATCH_PREFIX = "probe-routes-"
+# G-0315 point 7: a probe uses the owner's subscription requests and the budget governor does not count them. The cap is
+# fixed by the sweep itself: at most MAX_ATTEMPTS models per route, each for at most TIMEOUT_S seconds. This line says so
+# before anything is run, with those three numbers.
+PROBE_NOT_COUNTED_LINE = ("probe_routes: this probe is NOT counted by the budget governor. It uses your subscription "
+                          "requests: at most %d CLIs, each at most %d model tries of %d seconds")
+
+
+def remove_old_scratch(work) -> int:
+    """Delete every scratch folder of an earlier probe run in `work` (its copied logins first). Returns how many."""
+    import shutil
+
+    count = 0
+    try:
+        names = sorted(os.listdir(work))
+    except OSError:
+        return 0
+    for name in names:
+        if not name.startswith(PROBE_SCRATCH_PREFIX):
+            continue
+        path = os.path.join(work, name)
+        if os.path.islink(path) or not os.path.isdir(path):
+            continue
+        login_store.remove(os.path.join(path, "home"))
+        shutil.rmtree(path, ignore_errors=True)
+        count += 1
+    return count
 
 
 def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out=print, home_parent="/home",
@@ -729,7 +796,11 @@ def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out
     if base is None:
         out("probe_routes: the project has no valid owner key (16 hex characters), so no login folder was read")
         return {"error": "no_owner"}
-    scratch = tempfile.mkdtemp(prefix="probe-routes-", dir=work)
+    removed = remove_old_scratch(work)  # G-0315 point 6: a killed run leaves its copies behind; the first step clears them
+    if removed:
+        out(f"probe_routes: removed {removed} old scratch folder(s) of an earlier run")
+    out(PROBE_NOT_COUNTED_LINE % (len(PROBE_ROUTES), routeprobe.MAX_ATTEMPTS, int(routeprobe.TIMEOUT_S)))
+    scratch = tempfile.mkdtemp(prefix=PROBE_SCRATCH_PREFIX, dir=work)
     # G-0324: `mkdtemp` makes it 0700 and root's, and the probe user's cwd lies inside it, so the user could not even walk to
     # it (droid: `stat failed with EACCES` on `.../cwd/.factory`). `x` for everyone lets it reach the folder it owns and
     # nothing else: nobody can list or read the scratch folder itself.

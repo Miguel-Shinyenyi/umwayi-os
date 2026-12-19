@@ -71,6 +71,10 @@
 #   permission_profile
 #                    muse only, optional: a named Muse permission profile id
 #                    (`--permission-profile`)
+#   aliases          optional, any platform: 1 to 4 old names of this agent, same shape as name. A goal
+#                    file, queue row or rule that still says an old name finds this agent, and the
+#                    agent's runs are recorded under name. A rename keeps the old name here for one
+#                    release. An alias is never another agent's name or alias (docs/helper-rename.md)
 #
 # Before a start, umwayi refuses an agent it cannot gate. For Claude Code it adds the
 # layer 9 hook itself with --settings. For Kiro you add the hook file from
@@ -88,6 +92,7 @@ agents:
     command: claude
     workdir: /home/me/projects/site
     max_turns: 20
+    aliases: [old-reviewer]
     # model: claude-sonnet-4-5
     # effort: high (the default when a run names none; low, medium, high, xhigh or max)
     # session: false (true carries --session-id built from the goal task; false carries

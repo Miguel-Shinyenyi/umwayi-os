@@ -1,7 +1,7 @@
 #!/bin/bash
 # umwayi-seed.sh: copy the personal files of an umwayi root to a project's Volume on Modal, through the terminal.
 #
-# The files that stay out of git (the queue, agents.yaml, autonomy.yaml, main-goal.md, memory/, the logbook files) are
+# The files that stay out of git (the queue, agents.yaml, autonomy.yaml, rules.yaml, units.yaml, main-goal.md, memory/, the logbook files) are
 # copied into the folder /seed/ of the project's Volume with `modal volume put`. The next slice puts them in the project's
 # root once, and never over a file that is there (deploy/seed.py, docs/modal-seed-and-sync.md).
 #

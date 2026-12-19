@@ -208,10 +208,13 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0304_logins.py` | `docs`, `docs-parts` |
 | `tests/test_g0305_fixes.py` | `tools` |
 | `tests/test_g0306_fixes.py` | `docs` |
+| `tests/test_g0307_fixes.py` | `docs` |
+| `tests/test_g0310_deploy_fixes.py` | `.github`, `docs`, `docs-parts` |
 | `tests/test_g0311_node_hang.py` | `.github`, `ui` |
 | `tests/test_g0313_g0314.py` | `.github`, `docs`, `docs-parts` |
 | `tests/test_g0315_probe_routes.py` | `docs` |
 | `tests/test_g0318_seat_wiring.py` | `docs` |
+| `tests/test_g0321_aliases.py` | `agents.example.yaml` |
 | `tests/test_g0323_login_copy.py` | `docs` |
 | `tests/test_g0325_followups.py` | `docs` |
 | `tests/test_g0326_seed.py` | `docs` |
@@ -287,6 +290,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_q0232_slice_cleanup.py` | `umwayi.json` |
 | `tests/test_q0232_stop_cleanup.py` | `umwayi.json` |
 | `tests/test_q0272_veto_head.py` | `umwayi.json` |
+| `tests/test_q0806_self_view.py` | `docs` |
 | `tests/test_quick_before_publish.py` | `umwayi.json` |
 | `tests/test_quickstart.py` | `README.md`, `docs`, `rules.yaml` |
 | `tests/test_reopen.py` | `adapters`, `rules.yaml` |

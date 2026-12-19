@@ -244,6 +244,11 @@ def pick_agent(agents, blocked):
 NO_SAFE_HELPER_LINE = "The panel cannot answer here: no helper is allowed to see a user's text."
 
 
+# The agent platforms whose data rule the owner decided before units.yaml listed providers. Every other platform or
+# route needs a `providers` entry in units.yaml, or no helper on it sees a user's text (fail closed).
+from umwayi.datarule import DATA_RULE_DECIDED  # noqa: E402  (G-0307 point 2: the rule lives in umwayi/datarule.py since G-0332)
+
+
 def reads_user_text(root, name, today=None) -> bool:
     """True when the helper may be sent a user's chat or project text. HARD RULE (G-0306 point 3): a helper over a route on
     which the provider may train on or use what it is sent never receives it. The rule itself lives in one place,

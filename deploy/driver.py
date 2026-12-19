@@ -197,6 +197,19 @@ class Driver:
     def stop_asked(self) -> bool:
         return (self.home / STOP_FLAG).exists()
 
+    def start_self_state(self):
+        """Q-0806: when UMWAYI_SELF_STATE_DIR is set (the owner sets it on the self project's slice only), a thread
+        publishes the live state of this root for the admin page every 10 seconds (deploy/selfstate.py). Without the
+        variable nothing starts. A failure to start never stops the driver."""
+        if not self.environ.get("UMWAYI_SELF_STATE_DIR"):
+            return None
+        try:
+            from deploy import selfstate
+
+            return selfstate.start(self.root, self.home, self.environ, self.stop_asked, self.today)
+        except Exception:  # noqa: BLE001  the page is an extra; the build goes on without it
+            return None
+
     def over_cap(self) -> bool:
         """True when the day's spend is at or over the project's cap, or cannot be read: closed. Muse try 6,
         step 19: open mode (`limits.mode` in units.yaml) lifts the day cap, so the judges still vote over the day
@@ -218,7 +231,7 @@ class Driver:
             if not self.clone(self.p.repo, str(self.root)):
                 return "clone_failed"
         try:  # the personal files of the seed (deploy/seed.py): absent ones only, never over a file that is there
-            seed.place(self.home, self.root, self.out, self.p.id)
+            seed.place(self.home, self.root, self.out, self.p.id, git=lambda *a: self.git(str(self.root), *a))
         except OSError:
             self.out(f"project {self.p.id}: the seed could not be placed. The slice goes on.")
         if not safety.install_hook(self.root, self.p.kind, TOOL, repo=self.p.repo):
@@ -919,6 +932,7 @@ class Driver:
         check ends the round early."""
         fails, n = 0, 0
         self.started_head = self.code_head()
+        self.start_self_state()
         self.out(f"Project {self.p.id}: the goal tree grows on its own: start the grow runner with "
                  "python3 -m deploy.maingoal keep in the root.")
         while True:

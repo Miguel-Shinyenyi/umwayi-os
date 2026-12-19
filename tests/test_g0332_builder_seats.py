@@ -24,6 +24,7 @@ def fake_run(builder="u-muse-build", tester="u-tester", guide="u-guide"):
     run = SimpleNamespace(g={"builder": builder, "tester": tester, "guide": guide}, root="/nowhere", goal="g-1",
                           env=SimpleNamespace(now=lambda: 1_000_000), say=said.append)
     run.__dict__["said"] = said
+    run.__dict__["canon"] = lambda name: name  # G-0321: no alias in these tests
     for name in ("seated", "_pick_seated", "seat_limited"):  # the methods under test, bound to the stand in
         setattr(run, name, types.MethodType(getattr(goalrun._Run, name), run))
     return run

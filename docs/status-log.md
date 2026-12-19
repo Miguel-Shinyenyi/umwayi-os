@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-19 | 517 | Modal audit fixes: rules.yaml and units.yaml seeded, log line fixes, GitHub token for goal pushes | tests.test_g0350a_personal_files, tests.test_g0350b_modal_logs, tests.test_g0350c_goal_path, tests.test_g0326_seed, tests.test_modal_projects |
 | 2026-12-19 | 516 | Ten queue tasks and the Modal boot fault message in one pull request | tests.test_g0347c_seed_workdir, tests.test_g0347b_seed_replace, tests.test_g0347_ten_tasks_boot, tests.test_g0326_seed, tests.test_modal_projects |
 | 2026-12-19 | 515 | Cursor and Grok Build sign in folders join the login paths | tests.test_g0346_cursor_grok_logins, tests.test_g0304_logins, tests.test_g0315_probe_routes |
 | 2026-12-19 | 514 | part 1 of the helper capability goal, so the shuffle knows its new CLIs and can tell which helpers work and which have design tools | tests/test_g0345_helper_capabilities.py, tests/test_g0304_routes.py |
@@ -30,6 +31,9 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-19 | 512 | the UI workflow code, a registry rendered for every helper, a publish refusal, an acceptance list and a run record | tests.test_g0342_ui_workflow (28 tests), the docs guards |
 | 2026-12-19 | 511 | the first goal starts by itself (Q-0940), and the root excludes `.umwayi/` (Q-0939) | tests/test_g0343_first_goal_bootstrap.py; tests/test_deploy_driver.py run once. UNVERIFIED on Modal. |
 | 2026-12-19 | 510 | the guide's nine points on PR 509, built as one change | tests/test_g0341_guide_points_509.py |
+| 2026-12-18 | 517 | an agent in agents.yaml may list `aliases`, old names that still find it, so the helpers can be renamed by their CLI without breaking old goal files, queue rows or rules. New `canonical` in `umwayi/agents.py`; `docs/helper-rename.md` holds the exact edits. | python3 -m unittest tests.test_g0321_aliases tests.test_docs tests.test_generated_files tests.test_merge_main |
+| 2026-12-18 | 517 | the guide's follow up points on pull requests 497, 498 and 499 (G-0315, G-0316, G-0317) that need no owner file | python3 -m unittest tests.test_g0319_pythonpath tests.test_g0318_seat_wiring tests.test_g0316_seats tests.test_g0315_probe_routes tests.test_g0313_g0314 |
+| 2026-12-18 | 517 | G-0309 and G-0310: fixes to the helper switch and the Modal deploy | python3 -m unittest tests.test_g0309_switch tests.test_g0310_deploy_fixes |
 | 2026-12-18 | 509 | a helper keeps one session per helper and per project, for every role, and resumes it | tests/test_g0333_helper_sessions.py |
 | 2026-12-18 | 509 | a change to a guarded file asks the panel first, and the owner is told only when the panel says no | tests/test_g0339_guard_ask.py |
 | 2026-12-18 | 509 | each helper in use gets the overall context and the code map once, in its one session, with no extra model call | tests/test_g0338_orient.py |
@@ -56,6 +60,8 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-18 | 496 | the self project is enabled, so a deploy schedules a slice of it every six hours | python3 -m unittest tests.test_modal_projects tests.test_deploy_projects tests.test_g0304_deploy |
 | 2026-12-18 | 495 | G-0312 image fixes found by the first Modal image build | python3 -m unittest tests.test_g0304_deploy tests.test_g0304_logins tests.test_modal_projects |
 | 2026-12-18 | 494 | G-0311 the node job hang of run a36c5da: a browser that is slow to start is killed, a cancelled job is named in one line, a skipped deploy says so | python3 -m unittest tests.test_g0311_node_hang tests.test_ci_shards tests.test_ci_workflow tests.test_g0304_deploy; node --test ui/test/browserstart.test.mjs |
+| 2026-12-17 | 517 | Q-0806, the admin sees umwayi-os itself as a live, interactive self building project with private items | python3 -m unittest tests.test_q0806_self_view |
+| 2026-12-17 | 517 | G-0307, G-0308 and G-0301 points 6 to 8, the guide's points on pull requests 490, 491 and 478 | python3 -m unittest tests.test_g0307_fixes |
 | 2026-12-17 | 493 | G-0304 part 4: the Modal deploy pipeline, and helper sign-in by each CLI's own status command, no API key | tests.test_g0304_deploy tests.test_deploy_container tests.test_modal_projects tests.test_muse_try_06 |
 | 2026-12-17 | 492 | G-0304 part 2: three helper seats and the swap when one reaches its limit | python3 -m unittest tests.test_g0304_switch |
 | 2026-12-17 | 491 | G-0304 part 1, the free CLI route table and the probe command | python3 -m unittest tests.test_g0304_routes |

@@ -11,6 +11,10 @@ The four existing platforms (claude-code, kiro, opencode, muse) stay in `agents.
 """
 from __future__ import annotations
 
+import calendar
+import dataclasses
+import hashlib
+import time
 import json
 import re
 from dataclasses import dataclass
@@ -208,11 +212,48 @@ def _read_json(path: Path):
         return None
 
 
+PROBE_MAX_AGE_DAYS = 30
+
+
+def table_hash(route) -> str:
+    """A short hash of one route's table entry. A probe taken before the entry changed (a new flag, a new command) is
+    stale: it says nothing about the route as it is now."""
+    return hashlib.sha256(json.dumps(dataclasses.asdict(route), sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
+
+
+def record_sum(rec) -> str:
+    """A hash of a probe record without its own `sum` field. It catches a hand edit or a copied record. It is not a
+    signature (there is no secret): anyone who can write .umwayi can still recompute it. Cooperative, as stated in the
+    known limits."""
+    body = {k: v for k, v in rec.items() if k != "sum"}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
+
+
+def stamp(rec, route) -> dict:
+    """The record with the table hash and the sum added. The probe code writes only stamped records."""
+    out = dict(rec)
+    out["table"] = table_hash(route)
+    out["sum"] = record_sum(out)
+    return out
+
+
+def _fresh(when) -> bool:
+    try:
+        then = calendar.timegm(time.strptime(when, "%Y-%m-%d"))
+    except (TypeError, ValueError):
+        return False
+    return 0 <= time.time() - then <= PROBE_MAX_AGE_DAYS * 86400 + 86400
+
+
 def probe_ok(root, name) -> bool:
-    """A probe is recorded for this route and the program ran (not missing, not timed out)."""
+    """A fresh, whole probe is recorded for this route as it is in the table now, and the program ran (not missing,
+    not timed out). A record with no sum or a wrong sum (hand edited), taken against an older table entry (stale) or
+    older than PROBE_MAX_AGE_DAYS counts as no probe (G-0308 point 4)."""
+    route = get(name)
     data = _read_json(Path(root) / PROBES_FILE)
     rec = (data or {}).get("probes", {}).get(name) if data else None
-    return isinstance(rec, dict) and rec.get("ran") is True and rec.get("timed_out") is False
+    return (route is not None and isinstance(rec, dict) and rec.get("ran") is True and rec.get("timed_out") is False
+            and rec.get("table") == table_hash(route) and rec.get("sum") == record_sum(rec) and _fresh(rec.get("when")))
 
 
 def accepted(root, name) -> bool:
