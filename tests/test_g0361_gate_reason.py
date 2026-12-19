@@ -80,7 +80,7 @@ class GateReasonTests(unittest.TestCase):
         line = run.said[0]
         self.assertNotIn(key, line)
         self.assertNotIn("someone@example.test", line)
-        self.assertLessEqual(len(line.split(": ", 1)[1]), 60 + goalrun.GATE_TEXT_MAX)
+        self.assertEqual(len(line.split('": ', 1)[1]), goalrun.GATE_TEXT_MAX)  # G-0342 point 3: the exact cut, no slack
 
     def test_a_usage_error_is_scrubbed_too(self):
         key = "sk" + "-" + "a1b2c3d4e5f6a7b8c9d0e1f2a3b4"

@@ -587,9 +587,9 @@ def _run(ctx, method, text, args, headers, body_bytes, now, parts) -> tuple:
 def _signin(ctx, body_bytes, now, headers=None) -> tuple:
     # the attempt is counted before the token is read, so a flood of bad tokens is limited too. The source header is
     # set by the web entry from the connection (it replaces any value a client sends); without it all share one bucket
-    line = accountauth.check_signin_rate(ctx.store, _headers_of(headers or {}).get("x-umwayi-source"), now)
-    if line is not None and callable(getattr(ctx, "log", None)):
-        ctx.log(line)  # G-0307 point 5: one fixed line, no source and no record text; the web entry sets ctx.log
+    # G-0338 point 1: a corrupt record locks every sign in for SIGNIN_LOCK_S and ctx.log gets one fixed line (no source, no record)
+    accountauth.check_signin_rate(ctx.store, _headers_of(headers or {}).get("x-umwayi-source"), now,
+                                  getattr(ctx, "log", None))
     (id_token,) = _need(_body_of(body_bytes), "id_token")
     if not isinstance(id_token, str):
         raise _BadInput

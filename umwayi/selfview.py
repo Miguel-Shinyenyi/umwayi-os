@@ -182,7 +182,7 @@ def _read_json(path, limit):
 
 def _queue_view(work) -> list:
     """Every queue row, newest first, the private ones too (the admin sees all)."""
-    rows_by_id, _unreadable = accountboard._read_rows(work)
+    rows_by_id, _unreadable = accountboard.read_rows(work)
     ordered = sorted(rows_by_id.values(), key=lambda row: row.id, reverse=True)[:MAX_QUEUE]
     return [
         {
@@ -211,7 +211,7 @@ def _goal_text(work):
 def _modules_of(work, goal) -> list:
     """One module: the tree's own module name when a tree exists, else the plain project module."""
     try:
-        tree = accountboard._read_tree(work)
+        tree = accountboard.read_tree(work)
     except accounts.AccountsError:
         tree = None
     name = tree["module"] if tree is not None else SELF_MODULE
@@ -370,7 +370,7 @@ def _check_title(title) -> str:
     for char in clean:
         if ord(char) < 0x20 or ord(char) == 0x7F:
             _refuse()
-    accountchat._check_secret(clean)
+    accountchat.check_secret(clean)
     return clean
 
 
@@ -401,7 +401,7 @@ def add_task(ctx, store, actor, title, now) -> dict:
 def _chat_tail(store, uid) -> list:
     with store.locked():
         try:
-            messages = accountchat._read_chat(store, uid, SELF_PID)
+            messages = accountchat.read_chat(store, uid, SELF_PID)
         except accounts.AccountsError:
             return []
     return messages[-CHAT_SHOWN:]
@@ -413,7 +413,7 @@ def chat_history(ctx, store, actor, now, after=0, limit=50) -> dict:
         _refuse()
     shown = max(0, min(limit, accountchat.MAX_HISTORY))
     with store.locked():
-        messages = accountchat._read_chat(store, me["id"], SELF_PID)
+        messages = accountchat.read_chat(store, me["id"], SELF_PID)
     picked = [found for found in messages if found["n"] > after][:shown]
     return {"messages": picked, "last_n": messages[-1]["n"] if messages else 0}
 
@@ -426,23 +426,23 @@ def chat_send(ctx, store, actor, text, now) -> dict:
     this text. A reply goal is ignored here: the self project's goal is `main-goal.md`, which only the owner changes.
     """
     me = _gate(ctx, store, actor, now)
-    tick = accountchat._clock(now)
-    accountchat._check_text(text)
-    accountchat._check_secret(text)
+    tick = accountchat.clock(now)
+    accountchat.check_text(text)
+    accountchat.check_secret(text)
     uid = me["id"]
     with store.locked():
-        messages = accountchat._read_chat(store, uid, SELF_PID)
-        stamps = [entry for entry in accountchat._read_rate(store, uid)
+        messages = accountchat.read_chat(store, uid, SELF_PID)
+        stamps = [entry for entry in accountchat.read_rate(store, uid)
                   if tick - accountchat.RATE_WINDOW_S < entry <= tick]
         if len(stamps) >= accountchat.RATE_MAX:
             raise accounts.AccountsError(accounts.RATE_LIMITED)
         if len(messages) >= accountchat.MAX_MESSAGES:
             raise accounts.AccountsError(accountchat.CHAT_FULL)
-        accountchat._append_message(
+        accountchat.append_message(
             store, uid, SELF_PID, {"n": len(messages) + 1, "role": "user", "text": text, "when": now}
         )
-        accountchat._write_rate(store, uid, [*stamps, tick])
-        fresh = accountchat._read_chat(store, uid, SELF_PID)
+        accountchat.write_rate(store, uid, [*stamps, tick])
+        fresh = accountchat.read_chat(store, uid, SELF_PID)
     found, _live, _age, _running, _message = _bundle(ctx, now)
     goal = found["state"]["goal"] if found is not None else None
     context = {
@@ -456,7 +456,7 @@ def chat_send(ctx, store, actor, text, now) -> dict:
         reply = ctx.panel_reply(context)
     except Exception:
         reply = None
-    checked = accountchat._check_reply(reply)
+    checked = accountchat.check_reply(reply)
     if checked is None:
-        return accountchat._store_reply(store, uid, SELF_PID, "system", accountchat.PANEL_FAILED, now)
-    return accountchat._store_reply(store, uid, SELF_PID, "panel", checked[0], now)
+        return accountchat.store_reply(store, uid, SELF_PID, "system", accountchat.PANEL_FAILED, now)
+    return accountchat.store_reply(store, uid, SELF_PID, "panel", checked[0], now)
