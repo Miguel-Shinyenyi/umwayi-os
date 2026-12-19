@@ -49,7 +49,7 @@ class Base(unittest.TestCase):
 
 class SnapshotTests(Base):
     def test_the_list_names_each_cli_and_holds_names_only(self):
-        self.assertEqual(sorted(snapshot.LOGIN_PATHS), ["agy", "amp", "claude", "codex", "copilot", "droid", "kimi", "muse", "opencode", "vibe"])
+        self.assertEqual(sorted(snapshot.LOGIN_PATHS), ["agy", "amp", "claude", "codex", "copilot", "cursor", "droid", "grok", "kimi", "muse", "opencode", "vibe"])
         for path in snapshot.LOGIN_EXCLUDES:
             self.assertTrue(logins.safe_rel(path), path)
 
@@ -110,7 +110,7 @@ class InstallTests(Base):
         owned = []
         report = logins.install(self.mount, self.home, (4242, 4343), lambda path, uid, gid: owned.append((path, uid, gid)))
         self.assertEqual(sorted(report["present"]), ["claude", "codex", "kimi"])
-        self.assertEqual(sorted(report["absent"]), ["agy", "amp", "copilot", "droid", "muse", "opencode", "vibe"])
+        self.assertEqual(sorted(report["absent"]), ["agy", "amp", "copilot", "cursor", "droid", "grok", "muse", "opencode", "vibe"])
         self.assertEqual(report["refused"], [])
         self.assertFalse((self.home / "not-a-login").exists())
         self.assertFalse((self.home / "root").exists())
