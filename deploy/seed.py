@@ -284,11 +284,12 @@ def _exclude(root: Path, tops: list) -> None:
             f.write("\n".join(add) + "\n")
 
 
-def _rewrite_workdirs(home, target, why: dict) -> int:
+def _rewrite_workdirs(home, target, why: dict, notes: list | None = None) -> int:
     """G-0347: in the placed agents.yaml, every `workdir:` that is an absolute path which is not a folder in this container
     (a folder of the owner's own machine) becomes `<home>/agentwork`, which is made (0700). Lines are edited one by one; no
     other byte of the file changes. A link or a file where the folder should be refuses the whole rewrite (counted in `why`).
-    Returns how many lines were rewritten. A workdir that exists is never touched."""
+    Returns how many lines were rewritten. A workdir that exists is never touched. G-0363 (guide G-0337 p2): with `notes` given,
+    each rewritten line adds the NAME of its agent (never a path value) so the caller prints one line per rewrite."""
     try:
         text = Path(target).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
@@ -316,12 +317,26 @@ def _rewrite_workdirs(home, target, why: dict) -> int:
         why["kind"] = why.get("kind", 0) + 1
         return 0
     for i, m, eol in hits:
+        if notes is not None:
+            notes.append(_agent_of(lines, i))
         lines[i] = f"{m.group(1)}{m.group(2)}{folder}{m.group(4)}{m.group(5)}{eol}"
     temp = Path(target).with_name(Path(target).name + ".seed-new")
     temp.write_text("".join(lines), encoding="utf-8")
     temp.chmod(0o600)
     os.replace(temp, target)
     return len(hits)
+
+
+_AGENT_NAME = re.compile(r"^\s*(?:-\s+)?name:\s*[\"']?([A-Za-z0-9][A-Za-z0-9._-]{0,63})[\"']?\s*(?:#.*)?$")
+
+
+def _agent_of(lines, i) -> str:
+    """The `name:` of the agent entry that holds line `i`: the nearest `name:` line at or above it, or `(unnamed)`."""
+    for j in range(i, -1, -1):
+        m = _AGENT_NAME.match(lines[j].rstrip("\r\n"))
+        if m:
+            return m.group(1)
+    return "(unnamed)"
 
 
 def _hide(git, rel: str) -> bool:
@@ -395,6 +410,7 @@ def place(home, root, out, project_id: str, git=None, today=None):
     if not stage.is_dir() or not root.is_dir():
         return None
     placed = skipped = replaced = workdirs = prefixes = hidden = 0
+    rewrites: list = []  # G-0363: the agent name of each rewritten workdir line
     today = today or __import__("datetime").date.today().isoformat()
     changed = []  # the files that replaced a different file, named in one line
     mark = Path(home) / REPLACE_MARK
@@ -421,7 +437,7 @@ def place(home, root, out, project_id: str, git=None, today=None):
                 os.replace(temp, target)
                 replaced += 1
                 if rel == "agents.yaml":
-                    workdirs += _rewrite_workdirs(home, target, why)
+                    workdirs += _rewrite_workdirs(home, target, why, rewrites)
                 if rel == "rules.yaml":
                     prefixes += _rewrite_prefixes(root, target, why)
                 if rel in REPLACE_TRACKED and git is not None and _hide(git, rel):
@@ -442,7 +458,7 @@ def place(home, root, out, project_id: str, git=None, today=None):
             target.chmod(0o600)
             placed += 1
             if rel == "agents.yaml":
-                workdirs += _rewrite_workdirs(home, target, why)
+                workdirs += _rewrite_workdirs(home, target, why, rewrites)
             if rel == "rules.yaml":
                 prefixes += _rewrite_prefixes(root, target, why)
             if rel in REPLACE_TRACKED and git is not None and _hide(git, rel):
@@ -461,6 +477,8 @@ def place(home, root, out, project_id: str, git=None, today=None):
         pass
     said = ((f", replaced {replaced}" if replaced else "") + (f", workdirs rewritten {workdirs}" if workdirs else "")
             + (f", rule paths rewritten {prefixes}" if prefixes else "") + (f", hidden from git {hidden}" if hidden else ""))
+    for name in rewrites:  # one line per rewrite: the key and the agent, never the path value
+        out(f"project {project_id}: agents.yaml key workdir was rewritten for agent {name}.")
     if changed:  # before the counts line, which stays the last line of the seed report
         out(f"project {project_id}: the seed replaced {', '.join(changed)}; the old copies are in {BACKUP_DIR}/{today}/ of the home.")
     out(f"project {project_id}: seeded {placed} files{said}, skipped {skipped} that already exist.{by_reason(why)}")

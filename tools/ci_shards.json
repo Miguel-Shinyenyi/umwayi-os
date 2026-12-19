@@ -1256,8 +1256,13 @@
    "seconds": 0.3,
    "shard": 3
   },
+<<<<<<< HEAD
   "tests/test_g0362_security_a.py": {
    "seconds": 0.5,
+=======
+  "tests/test_g0363_security_b.py": {
+   "seconds": 0.3,
+>>>>>>> 1389fc06 (Security lane B: workdir rewrite lines, scribe scrub for Boot failures, owner claims marked open (G-0363))
    "shard": 4
   },
   "tests/test_generated_files.py": {

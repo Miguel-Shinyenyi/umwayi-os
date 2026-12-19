@@ -45,13 +45,13 @@ WHY_MAX = 120
 
 
 def _why(exc) -> str:
-    """The first line of the message of a fault, short and safe to print: no home path, nothing key shaped (a run of 20 or more
-    letters, digits, dashes or underscores), at most WHY_MAX characters. Empty text gives `no message`."""
-    import re
+    """The first line of the message of a fault, short and safe to print. G-0363 (guide G-0337 p3): it goes through the scribe
+    filter (`umwayi.scribe.scrub_message`: key shaped runs, Bearer words, emails, secret-like names, foreign paths), so the slice
+    log and the builder's lines scrub the same way; at most WHY_MAX characters. Empty text gives `no message`."""
+    from umwayi import scribe
     text = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
-    text = re.sub(r"/(?:home|root|Users)/[^\s:;,)\"']*", "<path>", text)
-    text = re.sub(r"[A-Za-z0-9_\-]{20,}", "<redacted>", text)
-    return text[:WHY_MAX] if text else "no message"
+    text = scribe.scrub_message(text, WHY_MAX)
+    return text if text else "no message"
 
 
 def start_argv(root: str, guide: str) -> list:

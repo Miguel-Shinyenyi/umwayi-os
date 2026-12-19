@@ -154,6 +154,31 @@ def clean_line(line, worktree=None):
     return text[:LINE_MAX]
 
 
+def scrub_message(text, limit=LINE_MAX, worktree=None) -> str:
+    """G-0363 (guide G-0337 p3): the same filter as `clean_line`, for a message that must be shown rather than dropped: each
+    token-like run, Bearer word, email, secret-like name and foreign absolute path is replaced by a placeholder, the rest is kept,
+    cut to `limit`. `clean_line` stays the rule for the builder's lines; both use the same patterns. Empty text gives \"\"."""
+    if not isinstance(text, str):
+        return ""
+    out = "".join(c for c in text if c.isprintable()).strip()
+    out = _EMAIL.sub("<email>", out)
+    out = _BEARER.sub("<redacted>", out)
+    out = re.sub(_WORDISH.pattern + r"\s*\S*", "<redacted>", out)  # the secret-like name and the word after it
+    base = os.path.abspath(worktree) if worktree else None
+
+    def _path(m):
+        token = m.group(1)
+        if token in ("/", ""):
+            return token
+        if not token.startswith("~/") and base is not None and (token == base or token.startswith(base + os.sep)):
+            return token
+        return "<path>"
+
+    out = _ABS.sub(_path, out)
+    out = re.sub(_KEYISH.pattern, "<redacted>", out)
+    return out[:limit]
+
+
 def symbols_of(path, text):
     """The names of the functions and classes a file or a patch defines, in order, without repeats. Only the names."""
     if not isinstance(text, str):
