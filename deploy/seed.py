@@ -47,6 +47,7 @@ PREFIX_LINE = re.compile(r"""^(\s*(?:-\s+)?(?:cwd|path|input_path)__prefix:\s*)(
 WORKDIR_FOLDER = "agentwork"  # G-0347: in the project's home; where a `workdir:` of another machine is moved to
 # `workdir: /abs/path` (list dash, quotes and a trailing comment allowed); group 3 is the path, groups 1, 2, 4 and 5 stay as they are.
 WORKDIR_LINE = re.compile(r"""^(\s*(?:-\s+)?workdir:\s*)(["']?)(/[^"'#\r\n]*?)(\2)(\s*(?:#.*)?)$""")
+BACKUP_DIR = ".seed-backup"  # G-0351: in the project's home (not in the root's git tree): `<home>/.seed-backup/YYYY-MM-DD/<name>`
 REPLACE_MARK = ".seed-replace"  # next to STAGE_DIR in the home, so the staged files stay only seed files
 MAX_FILE = 64 << 20  # bytes in one file
 MAX_TOTAL = 1 << 30  # bytes in the whole seed
@@ -363,7 +364,28 @@ def _rewrite_prefixes(root, target, why: dict) -> int:
     return n
 
 
-def place(home, root, out, project_id: str, git=None):
+def _same(a, b) -> bool:
+    try:
+        with open(a, "rb") as x, open(b, "rb") as y:
+            return x.read() == y.read()
+    except OSError:
+        return False
+
+
+def _keep_copy(home, target, rel, today) -> bool:
+    """G-0351 (the guide's point on PR 517): before a staged file replaces a different one, the old file is copied to
+    `<home>/.seed-backup/<today>/<rel>`. A fault leaves the replace to go on without the copy. True when a copy was made."""
+    try:
+        keep = Path(home) / BACKUP_DIR / today / rel
+        keep.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(target, keep)
+        keep.chmod(0o600)
+        return True
+    except OSError:
+        return False
+
+
+def place(home, root, out, project_id: str, git=None, today=None):
     """Copy each staged file that is absent from `root` into it (step two of two, above). None when nothing is staged or
     the root does not exist yet (the staging stays for the next start). Otherwise `{"placed": n, "skipped": m}` and one
     line of counts. A file or a symlink that is there is never touched, except as the module doc says. `git(*args)` (the driver's
@@ -373,6 +395,8 @@ def place(home, root, out, project_id: str, git=None):
     if not stage.is_dir() or not root.is_dir():
         return None
     placed = skipped = replaced = workdirs = prefixes = hidden = 0
+    today = today or __import__("datetime").date.today().isoformat()
+    changed = []  # the files that replaced a different file, named in one line
     mark = Path(home) / REPLACE_MARK
     replace_on = mark.is_file() and not mark.is_symlink()
     why = {}
@@ -388,6 +412,9 @@ def place(home, root, out, project_id: str, git=None):
                 skipped += 1
                 why["symlink"] = why.get("symlink", 0) + 1
             else:
+                if not _same(path, target):
+                    _keep_copy(home, target, rel, today)
+                    changed.append(rel)
                 temp = target.with_name(target.name + ".seed-new")
                 shutil.copyfile(path, temp)
                 temp.chmod(0o600)
@@ -434,6 +461,8 @@ def place(home, root, out, project_id: str, git=None):
         pass
     said = ((f", replaced {replaced}" if replaced else "") + (f", workdirs rewritten {workdirs}" if workdirs else "")
             + (f", rule paths rewritten {prefixes}" if prefixes else "") + (f", hidden from git {hidden}" if hidden else ""))
+    if changed:  # before the counts line, which stays the last line of the seed report
+        out(f"project {project_id}: the seed replaced {', '.join(changed)}; the old copies are in {BACKUP_DIR}/{today}/ of the home.")
     out(f"project {project_id}: seeded {placed} files{said}, skipped {skipped} that already exist.{by_reason(why)}")
     return {"placed": placed, "skipped": skipped, **({"replaced": replaced} if replaced else {}),
             **({"workdirs": workdirs} if workdirs else {}), **({"prefixes": prefixes} if prefixes else {}),
