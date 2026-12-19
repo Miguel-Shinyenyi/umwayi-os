@@ -188,6 +188,8 @@ The two next parts, in this order. First the **local check runner**: Playwright 
 accessibility scan, whose output is data the judges read (the judges need it before anything else). Then the step that **wires
 goal creation to the acceptance list**: a goal whose text starts with `UI:` gets the list written at creation. Neither is built.
 
+Which helpers have a signed in design tool is recorded and read by `umwayi agent caps`: see [helper capabilities](helper-capabilities.md).
+
 ## Decisions log
 
 - 2026-12-19, owner: the Stitch key stays in the owner's own shell (the Keychain on the Mac, a private file in the Modal shell), not

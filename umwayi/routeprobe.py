@@ -96,6 +96,9 @@ def _write(root, name, rec):
             data = old
     except (OSError, ValueError):
         pass
+    old_rec = data["probes"].get(name)
+    if isinstance(old_rec, dict) and "design" in old_rec and "design" not in rec:
+        rec = dict(rec, design=old_rec["design"])  # a route probe keeps the design record beside it (G-0345)
     data["probes"][name] = rec
     tmp = path.with_suffix(".tmp")
     fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -226,3 +229,71 @@ def sweep(root, name, now=None, run=subprocess.run) -> Out:
 
 def NAME_OK(word) -> bool:
     return bool(routetable.NAME_RE.fullmatch(word))
+
+
+# G-0345: the design tools a helper can use, read from the helper's own `mcp list`. Booleans only: the output is never stored.
+DESIGN_TOOLS = ("lovable", "canva", "v0", "stitch")
+PLATFORM_COMMANDS = {"claude-code": "claude", "opencode": "opencode", "muse": "muse"}  # seats that are not routes
+DESIGN_TIMEOUT_S = 30
+_ENVVAR = re.compile(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b")
+
+
+def _row(lines, tool):
+    """The first line of `mcp list` that names the tool as an entry (its first word, ignoring a mark and a colon)."""
+    for ln in lines:
+        words = re.sub(r"^[^A-Za-z0-9]+", "", ln).replace(":", " ").split()
+        if words and words[0].lower() == tool:
+            return ln
+    return None
+
+
+def _connected(helper, tool, lines) -> bool:
+    """One tool of one helper, from that helper's own list format. Anything not recognised is False, never a guess."""
+    ln = _row(lines, tool)
+    if ln is None:
+        return False
+    low = ln.lower()
+    if helper == "claude-code":  # `lovable: URL (HTTP) - ✔ Connected`
+        return "\u2714" in ln and "connected" in low and "not connected" not in low
+    if helper == "opencode":  # `✓ lovable  connected`
+        return ("\u2713" in ln or "\u2714" in ln) and "connected" in low and "not connected" not in low and "disconnected" not in low
+    if helper == "codex":  # a table: true only when the Auth column says OAuth or a bearer env var is shown
+        if "not logged in" in low:
+            return False
+        return bool(re.search(r"\boauth\b", low)) or bool(_ENVVAR.search(ln))
+    return False  # agy shows `enabled` only, which is not a sign in; the other helpers have no recognised format
+
+
+def design_probe(root, name, now=None, run=subprocess.run) -> Out:
+    """Run `<command> mcp list` of one helper and record, per design tool, whether it is signed in: `design` of the helper in
+    `.umwayi/probes.json` with `at`. Read only: the helper's output is parsed in memory and never stored. Code 0 recorded,
+    3 nothing recorded, 64 not a helper name."""
+    command = PLATFORM_COMMANDS.get(name)
+    if command is None:
+        r = routetable.get(name) if isinstance(name, str) and NAME_OK(name) else None
+        command = r.command if r is not None else None
+    if command is None:
+        return Out(64, ["agent probe: design: %s is not a helper name. Nothing was run." % (name if isinstance(name, str) and NAME_OK(name) else "that word")])
+    exe = shutil.which(command)
+    if exe is None:
+        return Out(3, ["agent probe: design: %s: the program %s was not found on this machine. Nothing was run." % (name, command)])
+    env = {k: os.environ[k] for k in ENV_KEEP if k in os.environ}
+    try:
+        cp = run([exe, "mcp", "list"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                 timeout=DESIGN_TIMEOUT_S)
+    except (subprocess.TimeoutExpired, OSError):
+        return Out(3, ["agent probe: design: %s: `%s mcp list` did not finish. Nothing was recorded." % (name, command)])
+    if cp.returncode != 0:
+        return Out(3, ["agent probe: design: %s: `%s mcp list` exited %s. Nothing was recorded." % (name, command, cp.returncode)])
+    lines = (cp.stdout or b"")[:MAX_OUT].decode("utf-8", "replace").splitlines()
+    got = {t: _connected(name, t, lines) for t in DESIGN_TOOLS}
+    got["at"] = now if isinstance(now, str) else time.strftime("%Y-%m-%d", time.gmtime())
+    path = Path(root) / routetable.PROBES_FILE
+    data = routetable._read_json(path) or {}
+    probes = data.get("probes") if isinstance(data.get("probes"), dict) else {}
+    rec = dict(probes.get(name)) if isinstance(probes.get(name), dict) else {}
+    rec["design"] = got
+    _write(root, name, rec)
+    yes = [t for t in DESIGN_TOOLS if got[t]]
+    return Out(0, ["agent probe: design: %s: signed in to %s." % (name, ", ".join(yes) if yes else "no design tool"),
+                   "Recorded in .umwayi/probes.json (booleans only, the output was not kept)."])

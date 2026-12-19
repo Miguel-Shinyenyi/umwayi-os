@@ -1180,6 +1180,10 @@
    "seconds": 0.3,
    "shard": 4
   },
+  "tests/test_g0345_helper_capabilities.py": {
+   "seconds": 0.3,
+   "shard": 1
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

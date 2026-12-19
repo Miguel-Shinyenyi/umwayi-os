@@ -17,7 +17,8 @@ sys.path.insert(0, str(REPO))
 from umwayi import agents, routeprobe, routetable  # noqa: E402
 
 KEY = "sk-" + "planted" + "-" + "z" * 24
-NEW = ("gemini", "antigravity", "codex", "copilot", "vibe", "kimi", "hermes", "amp", "droid", "ollama", "ollama-modal")
+NEW = ("gemini", "antigravity", "codex", "copilot", "vibe", "kimi", "hermes", "amp", "droid", "ollama", "ollama-modal",
+       "cursor", "grok", "auggie", "qwen")
 
 
 def fake(folder: Path, command: str, body: str) -> None:
@@ -51,7 +52,7 @@ class TableTests(unittest.TestCase):
     def test_no_route_is_verified_and_none_names_an_existing_platform(self):
         for r in routetable.ROUTES.values():
             self.assertFalse(r.verified, r.name)
-        for gone in ("qwen", "kiro", "opencode", "claude-code", "muse"):
+        for gone in ("kiro", "opencode", "claude-code", "muse"):
             self.assertNotIn(gone, routetable.ROUTES)
 
     def test_a_broken_entry_fails_closed(self):

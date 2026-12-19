@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-19 | 514 | part 1 of the helper capability goal, so the shuffle knows its new CLIs and can tell which helpers work and which have design tools | tests/test_g0345_helper_capabilities.py, tests/test_g0304_routes.py |
 | 2026-12-19 | 513 | the guide's four points on PR 510, built as one change | tests/test_g0344_guide_points_510.py, tests/test_g0344b_guide_points_511_512.py |
 | 2026-12-19 | 512 | a design page for a UI workflow with five free design tools as helpers, no code | none (a docs page), the docs guards pass |
 | 2026-12-19 | 512 | the UI workflow code, a registry rendered for every helper, a publish refusal, an acceptance list and a run record | tests.test_g0342_ui_workflow (28 tests), the docs guards |

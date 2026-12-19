@@ -326,6 +326,7 @@
   "tests/test_g0343_first_goal_bootstrap.py": [],
   "tests/test_g0344_guide_points_510.py": ["docs"],
   "tests/test_g0344b_guide_points_511_512.py": ["docs"],
+  "tests/test_g0345_helper_capabilities.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

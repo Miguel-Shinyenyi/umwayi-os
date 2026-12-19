@@ -45,13 +45,19 @@ class Route:
     prefix_len: int = 0        # leading words of `noninteractive` that stay BEFORE the model and effort flags
     effort_in_name: bool = False  # the model name carries its effort (agy): no effort flag is sent with such a name
     effort_needs_model: bool = False  # the effort flag is sent only with a named model (copilot: the default `auto` refuses it)
+    # G-0345: what the shuffle must know about a CLI.
+    lock_group: str = ""       # routes of one group share one program and never run at once ("" means no group)
+    free: bool = True          # False: the CLI needs a paid plan (it can still be probed, the owner decides)
+    headless_signin: bool = True  # False: the sign in needs a browser on the same machine, so it cannot be done on Modal
+    signin: str = ""           # the CLI's own sign in command words, for the owner (never run by umwayi)
 
 
 def _r(name, label, command, flags, roles, patterns, reset, data="unverified", codes=(), modal=False,
-       model_flag="", effort_flag=(), candidates=(None,), prefix_len=0, effort_in_name=False, effort_needs_model=False):
+       model_flag="", effort_flag=(), candidates=(None,), prefix_len=0, effort_in_name=False, effort_needs_model=False,
+       lock_group="", free=True, headless_signin=True, signin=""):
     return Route(name, label, command, tuple(flags), tuple(roles), tuple(codes), tuple(patterns), reset, data,
                  False, modal, model_flag, tuple(effort_flag), "medium", tuple(candidates), prefix_len, effort_in_name,
-                 effort_needs_model)
+                 effort_needs_model, lock_group, free, headless_signin, signin)
 
 
 _ALL = ("builder", "reviewer", "guide", "tester")
@@ -80,11 +86,37 @@ ROUTES = {
                 effort_flag=("--effort", "{effort}"),
                 candidates=("openai/gpt-6-luna", "anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-5", None)),
     "droid": _r("droid", "Droid", "droid", ("exec",), _ALL, _RATE, "unverified", model_flag="-m", effort_flag=("-r", "{effort}"), prefix_len=1),
+    # G-0345 (owner, 2026-12-19): Cursor and Grok are both kept and never run at once. Since 2026-12-19 the x.ai installer links
+    # `grok`, `agent`, `gork` and `cursor-agent` to one shared program, so `agent-host` is one lock group. Every flag below is
+    # from the CLI's own help read on 2026-12-19, not from a run: `verified` stays False until a probe answers.
+    "cursor": _r("cursor", "Cursor CLI", "agent", ("-p",), _ALL, _RATE + (r"(?i)usage limit",), "unverified", lock_group="agent-host",
+                 signin="agent login"),
+    "grok": _r("grok", "Grok CLI", "grok", ("--output-format", "json", "--always-approve", "-p"), _ALL, _RATE, "unverified",
+               lock_group="agent-host", signin="grok login --device-auth"),
+    # Auggie needs a paid plan (Business, 2026-12-19): flagged `free: False`, probe only when the owner chooses.
+    "auggie": _r("auggie", "Auggie CLI", "auggie", ("--mode", "json", "--print"), _ALL, _RATE, "unverified", free=False,
+                 signin="auggie auth login --headless"),
+    # Qwen's sign in is browser only and its OAuth needs a paid plan: not usable on Modal.
+    "qwen": _r("qwen", "Qwen Code", "qwen", ("-p",), _ALL, _RATE, "unverified", free=False, headless_signin=False,
+               signin="qwen"),
     "ollama": _r("ollama", "Ollama (laptop)", "ollama", ("run", "qwen2.5-coder:7b"), ("reviewer", "tester"),
                  (r"(?i)out of memory", r"(?i)model.*not found"), "never: runs on this machine", data="local"),
     "ollama-modal": _r("ollama-modal", "Ollama on Modal", "ollama", ("run", "qwen2.5-coder:7b"), ("reviewer", "tester"),
                        _RATE, "hard cap on container hours (PR 4)", modal=True),
 }
+
+
+# CLIs that are known and are NOT routes: no print mode is documented, so they cannot take a run. Data only.
+NOT_ROUTES = {
+    "warp": "no print mode and no mcp add (device code sign in only), 2026-12-19",
+    "freebuff": "no print mode documented, MCP only in the web app, 2026-12-19",
+}
+
+
+def lock_group_of(name) -> str:
+    """The lock group of a route name ("" when it has none or the name is not a route). Never raises."""
+    r = ROUTES.get(name) if isinstance(name, str) else None
+    return r.lock_group if r is not None else ""
 
 
 def validate(routes=None) -> list:
@@ -127,8 +159,15 @@ def validate(routes=None) -> list:
             bad.append("%s: effort is medium" % where)
         if not isinstance(r.prefix_len, int) or not 0 <= r.prefix_len <= len(r.noninteractive):
             bad.append("%s: prefix_len is out of range" % where)
+        if not isinstance(r.lock_group, str) or (r.lock_group and not NAME_RE.fullmatch(r.lock_group)):
+            bad.append("%s: lock_group must be empty or a plain word" % where)
+        if not isinstance(r.free, bool) or not isinstance(r.headless_signin, bool) or not isinstance(r.signin, str):
+            bad.append("%s: free and headless_signin are true or false, signin is text" % where)
         if r.verified and r.data_use == "unverified":
             bad.append("%s: verified cannot be true while data use is unverified" % where)
+    for k in NOT_ROUTES:
+        if k in routes:
+            bad.append("%r is in NOT_ROUTES and in the table" % (k,))
     return bad
 
 
