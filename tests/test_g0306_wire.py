@@ -186,9 +186,20 @@ def modal_stub():
             return self
 
     class Volume:
+        """The two calls the web wiring makes on a Volume (Q-0806): reload before a read, commit after a write."""
+
+        def __init__(self, name):
+            self.name = name
+
         @staticmethod
         def from_name(name, **kwargs):
-            return ("volume", name)
+            return Volume(name)
+
+        def reload(self):
+            return None
+
+        def commit(self):
+            return None
 
     class Secret:
         @staticmethod

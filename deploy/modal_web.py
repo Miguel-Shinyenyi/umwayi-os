@@ -34,6 +34,10 @@ APP_NAME = "umwayi-os-web"
 TOOL = "/opt/umwayi-os"
 STORE_MOUNT = "/vol/accounts"
 VOLUME_NAME = "umwayi-accounts"
+SELF_VOLUME_NAME = "umwayi-self-state"  # Q-0806: the folder the self build publishes its live state to
+SELF_MOUNT = "/vol/selfstate"
+SELF_STATE_ENV = "UMWAYI_SELF_STATE"  # a state file path; the default is selfstate.json in SELF_MOUNT
+SELF_ROOT_ENV = "UMWAYI_SELF_ROOT"  # a work folder the page reads live (a local run); unset on Modal
 SECRET_NAMES = ("umwayi-accounts",)
 CLIENT_ID_ENV = "UMWAYI_GOOGLE_CLIENT_ID"
 SESSION_KEY_ENV = "UMWAYI_SESSION_KEY"
@@ -49,6 +53,7 @@ image = modal.Image.debian_slim(python_version="3.12").add_local_dir(
     ignore=[".git", "**/.git", "**/node_modules", "**/__pycache__", ".umwayi", "memory/private"],
 )
 volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
+self_volume = modal.Volume.from_name(SELF_VOLUME_NAME, create_if_missing=True)
 secrets = [modal.Secret.from_name(name) for name in SECRET_NAMES]
 
 
@@ -140,10 +145,30 @@ def build_ctx(root=None):
     ctx.panel_reply = accountwire.panel_reply_from_env()
     ctx.prove = accountwire.prove
     ctx.queue_add = accountwire.queue_add
+    _wire_self(ctx)
     ctx.static = _load_static()
     ctx.log = _log
     ctx.admin = None  # the routes import accountadmin lazily per admin call
     return ctx
+
+
+def _wire_self(ctx):
+    """Q-0806: the self project's source and its queue inbox. Nothing is set when neither is configured."""
+    from deploy import selfstate
+
+    ctx.self_root = os.environ.get(SELF_ROOT_ENV) or None
+    ctx.self_state = os.environ.get(SELF_STATE_ENV) or os.path.join(SELF_MOUNT, selfstate.STATE_FILE)
+    ctx.self_reload = self_volume.reload
+
+    def self_queue_add(title):
+        result = selfstate.append_inbox(SELF_MOUNT, title, time.time())
+        try:
+            self_volume.commit()
+        except Exception:  # noqa: BLE001  the next write commits it
+            pass
+        return result
+
+    ctx.self_queue_add = self_queue_add
 
 
 _CTXS = {}
@@ -155,7 +180,7 @@ def _ctx_once():
     return _CTXS["ctx"]
 
 
-@app.function(image=image, volumes={STORE_MOUNT: volume}, secrets=secrets, timeout=60)
+@app.function(image=image, volumes={STORE_MOUNT: volume, SELF_MOUNT: self_volume}, secrets=secrets, timeout=60)
 @modal.asgi_app()
 def web():
     """Serve the accounts routes as an ASGI app."""

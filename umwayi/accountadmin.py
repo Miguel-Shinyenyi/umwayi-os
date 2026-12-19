@@ -33,6 +33,7 @@ __all__ = [
     "all_reports",
     "all_users",
     "hand_off",
+    "require_admin",
 ]
 
 REFUSED = accounts.REFUSED
@@ -61,6 +62,11 @@ def _admin_me(store: accounts.Store, session_user, admin_emails, now) -> dict:
     if me["role"] != "admin" or me["email"] not in admin_emails:
         _refuse()
     return me
+
+
+def require_admin(store: accounts.Store, session_user, admin_emails, now) -> dict:
+    """The admin record of the session user, else the part 1 refusal (Q-0806: the self project routes use this)."""
+    return _admin_me(store, session_user, admin_emails, now)
 
 
 def all_users(store: accounts.Store, session_user, admin_emails, now) -> list:

@@ -40,6 +40,7 @@ from umwayi import accountchat
 from umwayi import accountprojects
 from umwayi import accountreports
 from umwayi import accounts
+from umwayi import selfview
 from umwayi import accountstory
 from umwayi import accountswitches
 from umwayi import accounttools
@@ -86,6 +87,12 @@ ROUTES = (
     ("DELETE", "/api/tools"),
     ("GET", "/api/reports"),
     ("POST", "/api/reports"),
+    ("GET", "/api/self/state"),
+    ("GET", "/api/self/board"),
+    ("GET", "/api/self/mindmap"),
+    ("POST", "/api/self/queue"),
+    ("GET", "/api/self/chat"),
+    ("POST", "/api/self/chat"),
     ("GET", "/api/admin/users"),
     ("GET", "/api/admin/projects"),
     ("GET", "/api/admin/reports"),
@@ -123,6 +130,10 @@ def _status_of(exc) -> tuple:
         line = str(exc) or REFUSED
         if line == accounts.RATE_LIMITED:
             return 429, line
+        if line == selfview.NOT_CONNECTED:
+            return 404, line  # Q-0806: only the admin gets this far, so the line leaks nothing
+        if line == selfview.UNREADABLE:
+            return 503, line
         if line in _CONTENT_LINES:
             return 400, line
         return 403, line
@@ -520,6 +531,27 @@ def _run(ctx, method, text, args, headers, body_bytes, now, parts) -> tuple:
             raise accounts.AccountsError(REFUSED)
         accountswitches.check_rate(ctx.store, actor["id"], now)
         return _json(200, accountswitches.answer_root(root, number, word, "admin", now))
+    if text == "/api/self/state" and method == "GET":
+        return _json(200, {"self": selfview.state(ctx, ctx.store, actor, now)})
+    if text == "/api/self/board" and method == "GET":
+        return _json(200, selfview.board(ctx, ctx.store, actor, now))
+    if text == "/api/self/mindmap" and method == "GET":
+        return _json(200, selfview.mindmap(ctx, ctx.store, actor, now))
+    if text == "/api/self/queue" and method == "POST":
+        (title,) = _need(_body_of(body_bytes), "title")
+        return _json(200, {"task": selfview.add_task(ctx, ctx.store, actor, title, now)})
+    if text == "/api/self/chat" and method == "GET":
+        after = 0
+        if "after" in args:
+            if _N_RE.fullmatch(args["after"] or "") is None:
+                raise _BadInput
+            after = int(args["after"], 10)
+        return _json(200, selfview.chat_history(ctx, ctx.store, actor, now, after=after))
+    if text == "/api/self/chat" and method == "POST":
+        (chat_text,) = _need(_body_of(body_bytes), "text")
+        if not isinstance(chat_text, str):
+            raise _BadInput
+        return _json(200, {"messages": [selfview.chat_send(ctx, ctx.store, actor, chat_text, now)]})
     admin = _admin_module(ctx)
     if text == "/api/admin/users" and method == "GET":
         return _json(

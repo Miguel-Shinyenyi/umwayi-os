@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="client-id" content="CLIENT_ID_HERE">
+<title>umwayi-os self - umwayi-os accounts</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-page="self">
+<header class="bar">
+<p class="mark">umwayi-os</p>
+<nav aria-label="Account"><a href="projects.html">Projects</a><a href="tools.html">Tools</a><a href="report.html">Report</a><a href="admin.html">Admin</a></nav>
+</header>
+<main>
+<h1>umwayi-os builds itself</h1>
+<p class="muted">Admin only. This page shows private items. It reads the self build about every 5 seconds. It cannot approve, merge, stop or run anything: those stay in the command line.</p>
+<p id="self-error" class="error" role="alert"></p>
+<section aria-label="State">
+<h2>State</h2>
+<div id="self-strip"></div>
+</section>
+<section aria-label="Board">
+<h2>Board</h2>
+<div id="self-board"></div>
+</section>
+<section aria-label="Goal tree">
+<h2>Goal tree</h2>
+<div id="self-tree"></div>
+</section>
+<section aria-label="Queue">
+<h2>Queue</h2>
+<form id="self-queue-form">
+<label for="self-queue-title">Add a task</label>
+<input id="self-queue-title" name="title" type="text" maxlength="200" required>
+<button type="submit">Add</button>
+</form>
+<p id="self-queue-error" class="error" role="alert"></p>
+<p id="self-queue-done" class="muted"></p>
+<div id="self-queue"></div>
+</section>
+<section aria-label="Chat">
+<h2>Talk with the panel</h2>
+<div id="self-chat"></div>
+<form id="self-chat-form">
+<label for="self-chat-text">Message</label>
+<textarea id="self-chat-text" name="text" rows="3" required></textarea>
+<button type="submit">Send</button>
+</form>
+<p id="self-chat-error" class="error" role="alert"></p>
+</section>
+</main>
+<script src="/static/app.js" defer></script>
+</body>
+</html>

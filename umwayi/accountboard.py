@@ -281,6 +281,12 @@ def board(store: accounts.Store, session_user, pid) -> dict:
     """
     record = projects.get_project(store, session_user, pid, None)
     work = projects.project_root(store, session_user, pid)
+    return board_of_root(work, record["name"])
+
+
+def board_of_root(work, name) -> dict:
+    """The board of a plain umwayi work folder (Q-0806 reuses this for the self project): the same read model as
+    `board`, with no store and no owner check, which the caller has already made."""
     rows_by_id, queue_unreadable = _read_rows(work)
     tasks, tasks_unreadable = _goal_tasks(work, rows_by_id)
     mapped_rows = set()
@@ -301,7 +307,7 @@ def board(store: accounts.Store, session_user, pid) -> dict:
             counts[entry["step_name"]] += 1
     counts["unreadable"] = queue_unreadable + tasks_unreadable
     return {
-        "project": record["name"],
+        "project": name,
         "steps": list(STEPS),
         "tasks": combined,
         "counts": counts,
@@ -417,10 +423,16 @@ def mindmap(store: accounts.Store, session_user, pid) -> dict:
     """
     outline = projects.project_outline(store, session_user, pid, None)
     work = projects.project_root(store, session_user, pid)
+    return mindmap_of_root(work, outline["project"], outline["modules"])
+
+
+def mindmap_of_root(work, name, outline_modules) -> dict:
+    """The mind map of a plain umwayi work folder for the given outline modules (Q-0806 reuses this): the same read
+    model as `mindmap`, with no store and no owner check, which the caller has already made."""
     tree = _read_tree(work)
     rows_by_id, _ignored = _read_rows(work)
     modules = []
-    for module in outline["modules"]:
+    for module in outline_modules:
         nodes = []
         if tree is not None and tree["module"] in (module["id"], module["name"]):
             roots, made = _nest(tree["nodes"])
@@ -435,4 +447,4 @@ def mindmap(store: accounts.Store, session_user, pid) -> dict:
                 "nodes": nodes,
             }
         )
-    return {"project": outline["project"], "modules": modules}
+    return {"project": name, "modules": modules}
