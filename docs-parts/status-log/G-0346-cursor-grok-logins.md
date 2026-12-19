@@ -1,5 +1,5 @@
 date: 2026-12-19
-pr: none
+pr: 515
 what: Cursor and Grok Build sign in folders join the login paths
 tests: tests.test_g0346_cursor_grok_logins, tests.test_g0304_logins, tests.test_g0315_probe_routes
 
