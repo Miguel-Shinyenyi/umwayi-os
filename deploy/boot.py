@@ -9,7 +9,8 @@ file. A project whose panel approves leaves the plan to the panel. Any other pro
 asks `goal approve` for the plan of this one planning goal, and only when the plan lists no file at all. When the plan
 cannot be shown to change no file, nothing is approved: the owner's line is printed and the plan waits.
 
-Limits: once a day and once a slice (a marker in the root's `.umwayi/`), never while a goal waits or runs, never with the
+Limits: once a day and once a slice (a marker in the root's `.umwayi/`, removed again when the try made a goal but no
+plan, so a fixed cause can be tried the same day), every skip says why in one line (a switch of the owner stays silent), never while a goal waits or runs, never with the
 kill flag, the stop flag or the daily cap against it, off with UMWAYI_BOOT=0. A fault names its class and nothing else
 and never stops the slice. Standard library plus the project's own modules.
 """
@@ -31,6 +32,14 @@ LINE_WAITS = "Boot: the plan waits for approval (it could not be shown to change
 LINE_NO_GUIDE = "Boot: the project names no guide and the root has no claude-code agent, so no goal was started."
 LINE_NO_PLAN = ("Boot: no plan was made (the goal command ended with code {code}), so nothing waits for approval. "
                 "Read the reason above, then plan the goal again.")
+LINE_SKIP_MARKER = "Boot: skipped, a try was already made today (marker {marker} in .umwayi/); remove it to try again."
+LINE_SKIP_PLAY = ("Boot: skipped, {what} is still in play (not stopped, not refused). Plan it, approve its plan, or stop it "
+                  "with `goal stop {first}`.")
+LINE_SKIP_PLAIN = "Boot: skipped, a goal is still in play (not stopped, not refused)."
+LINE_SKIP_NOTHING = "Boot: skipped, the main goal has no plannable queue row."
+LINE_SKIP_CAP = "Boot: skipped, the daily cap leaves no room for the first goal (or the spend could not be read)."
+LINE_UNPLANNED = ("Boot: goal {goal} was made but has no plan, so it is left unplanned and today's marker is removed: "
+                  "fix the cause above, run `goal stop {goal}`, and the next slice starts a new first goal.")
 LINE_FAILED = "Boot: it failed ({name}: {why}), the slice goes on."
 WHY_MAX = 120
 
@@ -126,6 +135,25 @@ def _plan_changes_no_file(root, goal) -> bool:
         return False
 
 
+def in_play_describe(root) -> str | None:
+    """A short phrase naming the goals that are not stopped and not refused, and whether each has a plan or an approval, or
+    None when none can be read. Names only. Used for the skip line."""
+    try:
+        from umwayi import goalstate as gs
+        parts, first = [], None
+        for name in gs.list_goals(Path(root)):
+            g = gs.read_goal(Path(root), name)
+            if g.get("stopped") or g.get("refused"):
+                continue
+            first = first or name
+            state = "approved" if g.get("approved") else ("has a plan that waits for approval" if g.get("plan") is not None
+                                                          else "has no plan")
+            parts.append(f"goal {name} ({state})")
+        return (", ".join(parts[:3]), first) if parts else None
+    except Exception:  # noqa: BLE001  a line about a skip never breaks a skip
+        return None
+
+
 def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, today, environ, kill_stopped, stop_asked,
          out, log, run, approve=None, plan_ok=None, plannable=None, no_goal=None, guide_of=None, goals_of=None) -> bool:
     """One try at the first goal. True when a goal was started. Every seam has a real default; a test passes fakes."""
@@ -134,12 +162,17 @@ def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, to
             return False
         marker = Path(root) / MARKER_DIR / f"boot-{today}"
         if marker.exists():
+            out(LINE_SKIP_MARKER.format(marker=marker.name))
             return False
         if not (no_goal or no_goal_in_play)(root):
+            seen = in_play_describe(root)
+            out(LINE_SKIP_PLAY.format(what=seen[0], first=seen[1]) if seen else LINE_SKIP_PLAIN)
             return False
         if (plannable or maingoal.plannable)(root) <= 0:
+            out(LINE_SKIP_NOTHING)
             return False
         if spent_uu is None or spent_uu + first_goal.TOTAL_UU > daily_cap_uu:
+            out(LINE_SKIP_CAP)
             return False
         guide = (guide_of or pick_guide)(root, guides)
         if guide is None:
@@ -155,6 +188,11 @@ def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, to
         out(f"Boot: the goal command ended with code {code}" + (f", goal {goal}." if goal else "."))
         if goal is not None and code != 0:  # the planning run did not start or ended early: there is no plan to approve
             out(LINE_NO_PLAN.format(code=code))
+            try:  # the try failed before a plan: it must not block a retry the same day, once the cause is fixed
+                marker.unlink()
+            except OSError:
+                pass
+            out(LINE_UNPLANNED.format(goal=goal))
             return True
         if goal is None or panel_approves:
             return goal is not None  # the panel approves, as it does for every plan of this project

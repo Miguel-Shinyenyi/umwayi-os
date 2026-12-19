@@ -367,7 +367,7 @@ def _signed_in(name, environ, project=None, which=None, run=_run, notes=None, fa
         return False
 
 
-def signin_report(project, environ, which=None, run=_run, capture=None, fallback=None) -> dict:
+def signin_report(project, environ, which=None, run=_run, capture=None, fallback=None, opencode_ok=False) -> dict:
     """One line per installed helper command, and how many of the three panel platforms are signed in.
 
     `{"lines", "signed", "installed"}`: `installed` is whether any helper command is on the path; `signed`
@@ -393,7 +393,12 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
             lines.append(f"project {project.id}: helper {name}: {notes[name]}"
                          + (" and it worked." if state else " and it failed too."))
             lines.append(f"project {project.id}: claude fallback call ran (exit {notes.get('claude_exit')})")
-        if state is None:
+        if state is None and name == "opencode" and opencode_ok:
+            # G-0354 (Q-0995): OpenCode has no status command. Its login files are on the Volume and its credentials import
+            # worked in this slice, so it is signed in for the panel, as the owner put it back in work.
+            lines.append(f"project {project.id}: helper {name}: signed in (login files present, credentials import ok).")
+            signed += 1
+        elif state is None:
             if name in PANEL_HELPERS:
                 unchecked += 1
             lines.append(f"project {project.id}: helper {name}: installed, {UNCHECKED} (it has no status command).")
@@ -545,7 +550,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     report = signin_report(project, environ, which, run, capture, fallback=fallback)
     for line in report["lines"]:  # one line per helper, names only, before anything is restored or started
         out(line)
-    if report["installed"] and report["signed"] < 3 and not report["deferred"]:  # a deferred check says nothing yet
+    # a deferred check says nothing yet, and with sign in files to install the OpenCode answer comes after the import
+    held = report["deferred"] or bool(logins and report["unchecked"])
+    if report["installed"] and report["signed"] < 3 and not held:
         out(panel_short_line(project.id, report["signed"], report["unchecked"]))
     # the owner's own folder, or none: a project never reads another user's folder, and has no fallback to the admin's
     login_base = login_store.owner_base(logins, getattr(project, "owner", None)) if logins else None
@@ -587,10 +594,11 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             imported = import_opencode(project, run, capture, out, which)
             if imported is not None:
                 result["opencode_import"] = imported
-            again = signin_report(project, environ, which, run, capture, fallback=fallback)
+            again = signin_report(project, environ, which, run, capture, fallback=fallback,
+                                  opencode_ok=imported == 0 and bool(on_volume.get("opencode")))
             for text in again["lines"]:
                 out(text)
-            if report["deferred"] and again["signed"] < 3:  # the line that was held back, now with real counts
+            if held and again["signed"] < 3:  # the line that was held back, now with real counts
                 out(panel_short_line(project.id, again["signed"], again["unchecked"]))
             if sign_in_problem(again) is not None:
                 out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[NO_SIGN_IN]}. Nothing was started.")

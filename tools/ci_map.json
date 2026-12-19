@@ -342,6 +342,7 @@
   "tests/test_g0351b_seed_everything.py": [],
   "tests/test_g0352_goal_claim.py": [],
   "tests/test_g0353_goal_side.py": [],
+  "tests/test_g0354_boot_opencode.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
