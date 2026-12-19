@@ -317,6 +317,10 @@ def spawn_env(home: bool = False, environ=None) -> dict:
             value = environ.get(name)
             if isinstance(value, str) and value and "\n" not in value and "\x00" not in value:
                 env[name] = value
+        if any(name in env for name in _TOKEN_NAMES):
+            # G-0338 point 2: a hook could read the token, so git gets no hooks folder whatever the argument list says: the
+            # same setting as the `-c core.hooksPath=/dev/null` of `_PREFIX`, now also in the environment of git itself.
+            env.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": "/dev/null"})
     return env
 
 

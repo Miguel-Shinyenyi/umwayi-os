@@ -111,7 +111,7 @@ def _is_stamp(value) -> bool:
     return (isinstance(value, (int, float)) and not isinstance(value, bool))
 
 
-def _clock(now) -> float:
+def clock(now) -> float:
     """The passed `now` as seconds. Anything else is refused fail closed."""
     if not _is_stamp(now):
         _refuse()
@@ -125,7 +125,7 @@ def _check_pid(pid) -> str:
     return pid
 
 
-def _check_text(text) -> str:
+def check_text(text) -> str:
     """The message text when its shape holds, else a refusal.
 
     The text is a str with at least one non blank char, at most 8 KiB, and no
@@ -145,7 +145,7 @@ def _check_text(text) -> str:
     return text
 
 
-def _check_secret(text: str) -> None:
+def check_secret(text: str) -> None:
     """Refuse text that looks like a secret. Such text is never stored."""
     for shaped in _SECRET_RES:
         if shaped.search(text):
@@ -173,7 +173,7 @@ def _check_message(obj, n: int) -> dict:
         or "when" not in obj
     ):
         _refuse()
-    _check_text(obj["text"])
+    check_text(obj["text"])
     version = obj.get("goal_version")
     if version is not None and (not _is_int(version) or version < 1):
         _refuse()
@@ -182,7 +182,7 @@ def _check_message(obj, n: int) -> dict:
     return obj
 
 
-def _read_chat(store: accounts.Store, uid: str, pid: str) -> list:
+def read_chat(store: accounts.Store, uid: str, pid: str) -> list:
     """Every validated message, oldest first. Callers hold the lock."""
     try:
         data = fsutil.read_regular(
@@ -208,7 +208,7 @@ def _read_chat(store: accounts.Store, uid: str, pid: str) -> list:
     return messages
 
 
-def _append_message(store: accounts.Store, uid: str, pid: str, message: dict) -> None:
+def append_message(store: accounts.Store, uid: str, pid: str, message: dict) -> None:
     """Append one message line under the store lock. Callers hold the lock."""
     folder = store.project_dir(uid, pid)
     folder.mkdir(parents=True, exist_ok=True)
@@ -224,7 +224,7 @@ def _user_dir(store: accounts.Store, uid: str):
     return store.project_dir(uid, uid).parent.parent
 
 
-def _read_rate(store: accounts.Store, uid: str) -> list:
+def read_rate(store: accounts.Store, uid: str) -> list:
     """The stored rate stamps. A missing file reads as no stamps.
 
     Callers hold the lock. A corrupt file fails closed: the limit cannot be
@@ -248,7 +248,7 @@ def _read_rate(store: accounts.Store, uid: str) -> list:
     return [float(entry) for entry in obj]
 
 
-def _write_rate(store: accounts.Store, uid: str, stamps: list) -> None:
+def write_rate(store: accounts.Store, uid: str, stamps: list) -> None:
     """Write the rate stamps atomically. Callers hold the lock."""
     path = _user_dir(store, uid) / "chat-rate.json"
     try:
@@ -260,7 +260,7 @@ def _write_rate(store: accounts.Store, uid: str, stamps: list) -> None:
     fsutil.atomic_write(path, data)
 
 
-def _check_reply(reply):
+def check_reply(reply):
     """The (text, goal) of a panel reply, or None for a bad shape.
 
     A good reply is a dict with a message shaped `text` and a `goal` that is
@@ -269,7 +269,7 @@ def _check_reply(reply):
     if not isinstance(reply, dict):
         return None
     try:
-        _check_text(reply.get("text"))
+        check_text(reply.get("text"))
     except accounts.AccountsError:
         return None
     goal = reply.get("goal", None)
@@ -280,18 +280,18 @@ def _check_reply(reply):
     return reply["text"], goal
 
 
-def _store_reply(store: accounts.Store, uid: str, pid: str, role, text, now,
+def store_reply(store: accounts.Store, uid: str, pid: str, role, text, now,
                  goal_version=None) -> dict:
     """Append one panel or system message and return it. Callers hold no lock."""
     with store.locked():
-        messages = _read_chat(store, uid, pid)
+        messages = read_chat(store, uid, pid)
         if len(messages) >= MAX_MESSAGES:
             raise accounts.AccountsError(CHAT_FULL)
         message = {"n": len(messages) + 1, "role": role, "text": text, "when": now}
         if goal_version is not None:
             message["goal_version"] = goal_version
         _check_message(message, len(messages) + 1)
-        _append_message(store, uid, pid, message)
+        append_message(store, uid, pid, message)
         return message
 
 
@@ -312,7 +312,7 @@ def history(store: accounts.Store, session_user, pid, after=0, limit=50) -> dict
     _check_pid(pid)
     record = projects.get_project(store, session_user, pid, None)
     with store.locked():
-        messages = _read_chat(store, record["owner"], pid)
+        messages = read_chat(store, record["owner"], pid)
     picked = [found for found in messages if found["n"] > after][:shown]
     last_n = messages[-1]["n"] if messages else 0
     return {"messages": picked, "last_n": last_n}
@@ -337,17 +337,17 @@ def send(store: accounts.Store, session_user, pid, text, now, panel_reply) -> di
     and one system message with the fixed refusal line follows it; the call
     returns the system message and the goal is unchanged.
     """
-    tick = _clock(now)
+    tick = clock(now)
     _check_pid(pid)
     me = _me(store, session_user, now)
-    _check_text(text)
-    _check_secret(text)
+    check_text(text)
+    check_secret(text)
     with store.locked():
         own = store.get_projects(me["id"])
         if not any(entry["id"] == pid for entry in own):
             _refuse()
-        messages = _read_chat(store, me["id"], pid)
-        stamps = [entry for entry in _read_rate(store, me["id"])
+        messages = read_chat(store, me["id"], pid)
+        stamps = [entry for entry in read_rate(store, me["id"])
                   if tick - RATE_WINDOW_S < entry <= tick]
         if len(stamps) >= RATE_MAX:
             raise accounts.AccountsError(accounts.RATE_LIMITED)
@@ -359,12 +359,12 @@ def send(store: accounts.Store, session_user, pid, text, now, panel_reply) -> di
             "text": text,
             "when": now,
         }
-        _append_message(store, me["id"], pid, user_message)
-        _write_rate(store, me["id"], [*stamps, tick])
+        append_message(store, me["id"], pid, user_message)
+        write_rate(store, me["id"], [*stamps, tick])
     record = projects.get_project(store, session_user, pid, now)
     outline = projects.project_outline(store, session_user, pid, now)
     with store.locked():
-        fresh = _read_chat(store, me["id"], pid)
+        fresh = read_chat(store, me["id"], pid)
     context = {
         "project": record["name"],
         "outline": outline,
@@ -376,17 +376,17 @@ def send(store: accounts.Store, session_user, pid, text, now, panel_reply) -> di
         reply = panel_reply(context)
     except Exception:
         reply = None
-    checked = _check_reply(reply)
+    checked = check_reply(reply)
     if checked is None:
-        return _store_reply(store, me["id"], pid, "system", PANEL_FAILED, now)
+        return store_reply(store, me["id"], pid, "system", PANEL_FAILED, now)
     reply_text, goal = checked
     if goal is None or goal == record["goal"]:
-        return _store_reply(store, me["id"], pid, "panel", reply_text, now)
+        return store_reply(store, me["id"], pid, "panel", reply_text, now)
     try:
         version = projects.save_goal(store, session_user, pid, goal, now)
     except accounts.AccountsError:
-        _store_reply(store, me["id"], pid, "panel", reply_text, now)
-        return _store_reply(store, me["id"], pid, "system", REFUSED, now)
-    return _store_reply(
+        store_reply(store, me["id"], pid, "panel", reply_text, now)
+        return store_reply(store, me["id"], pid, "system", REFUSED, now)
+    return store_reply(
         store, me["id"], pid, "panel", reply_text, now, goal_version=version
     )

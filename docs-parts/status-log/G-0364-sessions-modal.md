@@ -1,5 +1,5 @@
 date: 2026-12-20
-pr: none
+pr: 523
 what: helper sessions survive a Modal slice, and each start says what it did about its session
 tests: tests.test_g0364_sessions_modal
 

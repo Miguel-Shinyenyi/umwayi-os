@@ -328,6 +328,18 @@ def unrunnable_check(check):
     return _LIVE_RUN.match(check) is not None
 
 
+# G-M0004 T-01: the shape rules of one guide task, by the fixed word of the refusal. A refused plan keeps the task number and
+# this word (never the plan's text); `goal show` and `goal status` print both with the rule in plain words. `size` (the
+# minutes of a task) is left out on purpose: its plain word `refused (size)` is pinned by tests/goal/test_goal_words.py.
+SHAPE_RULES = {
+    "type": "each task is an object",
+    "field": "each task has exactly the keys goal, context, checks, size and files",
+    "goal": f"the goal is one sentence of {TEXT_MIN} to {TEXT_MAX} characters",
+    "checks": f"1 to {MAX_CHECKS} checks, each one sentence of {TEXT_MIN} to {TEXT_MAX} characters",
+    "files": f"1 to {MAX_FILES} files",
+}
+
+
 class PlanError(ValueError):
     """A plan or packet that is refused. `word` is a fixed word, `index` the packet number (1 based) or 0. For a
     context entry that was refused (W55b), `entry` is its place in the packet's context list (1 based) and `why` one
@@ -475,11 +487,13 @@ def _depth(v, d=0):
     return d
 
 
-def parse_plan(data, file_size=None, is_private=None, kind=None, allow=()):
+def parse_plan(data, file_size=None, is_private=None, kind=None, allow=(), trimmed=None):
     """The guide's plan object as bytes -> a tuple of Packets (T-01 ...), or a PlanError (W9.R4.2, W9.R5.3).
 
     `file_size(path)` gives the size of a regular, non-link file or None; `is_private(path)` is True for a private
     path. They are passed in so this module stays pure; with `file_size` left out the context files are not looked up.
+    `trimmed` (G-0366), a list, turns on the one deterministic trim of a context over the size limit and receives one
+    dict per trimmed task; left out, an over-limit context is refused as before.
     `kind(path)` gives `file`, `dir` or None for a path of the repo; with it each task is also checked by
     `layout_problem` (a PlanError with a word of LAYOUT_WORDS). Left out, as for a repo with no folders yet, it is not.
     """
@@ -518,7 +532,7 @@ def parse_plan(data, file_size=None, is_private=None, kind=None, allow=()):
         raise PlanError("count")
     packets, total = [], 0
     for i, t in enumerate(tasks, 1):
-        packets.append(_guide_task(t, i, file_size, is_private, allow))
+        packets.append(_guide_task(t, i, file_size, is_private, allow, trimmed))
         total += packets[-1].size
         word = layout_problem(packets[-1].files, packets[-1].context, kind, packets[-1].goal) if kind is not None else None
         if word:
@@ -528,7 +542,31 @@ def parse_plan(data, file_size=None, is_private=None, kind=None, allow=()):
     return tuple(packets)
 
 
-def _guide_task(t, i, file_size, is_private, allow=()):
+def _trim_context(t, i, context, sizes, total, trimmed):
+    """G-0366: a context over MAX_CONTEXT_BYTES loses the entries that the task also lists in its own `files`, largest
+    first, only while it is over, and never down to nothing (a code task with no context is refused by the layout rule).
+    The builder reads the files it changes anyway. Nothing else is left out, the limit does not move, and a total that
+    still does not fit is refused as before with the first total. Without a `trimmed` list nothing is trimmed."""
+    if trimmed is None or len(sizes) != len(context):
+        raise PlanError("context", i, total=total)
+    files = t.get("files")
+    listed = set(f for f in files if isinstance(f, str)) if isinstance(files, list) else set()
+    order = sorted((k for k, c in enumerate(context) if c in listed), key=lambda k: (-sizes[k], k))
+    keep, left, drop = set(range(len(context))), total, []
+    for k in order:
+        if left <= MAX_CONTEXT_BYTES or len(keep) <= 1:
+            break
+        keep.discard(k)
+        left -= sizes[k]
+        drop.append(k)
+    if left > MAX_CONTEXT_BYTES:
+        raise PlanError("context", i, total=total)
+    trimmed.append({"task": i, "before_kb": (total + 1023) // 1024, "after_kb": (left + 1023) // 1024,
+                    "dropped": len(drop)})
+    return [c for k, c in enumerate(context) if k in keep], left
+
+
+def _guide_task(t, i, file_size, is_private, allow=(), trimmed=None):
     if not isinstance(t, dict):
         raise PlanError("type", i)
     if set(t) - set(GUIDE_KEYS):
@@ -542,6 +580,7 @@ def _guide_task(t, i, file_size, is_private, allow=()):
     if not isinstance(context, list) or len(context) > MAX_CONTEXT_FILES:
         raise PlanError("context", i)
     total = 0
+    sizes = []
     for j, c in enumerate(context, 1):
         parts = _norm_parts(c)
         if parts is None:
@@ -553,8 +592,9 @@ def _guide_task(t, i, file_size, is_private, allow=()):
             if not _int(size) or size < 0:
                 raise PlanError("context", i, j, "missing")
             total += size
+            sizes.append(size)
     if total > MAX_CONTEXT_BYTES:
-        raise PlanError("context", i, total=total)
+        context, total = _trim_context(t, i, context, sizes, total, trimmed)
     checks = t["checks"]
     if not isinstance(checks, list) or not 1 <= len(checks) <= MAX_CHECKS or not all(_text_ok(c) for c in checks):
         raise PlanError("checks", i)

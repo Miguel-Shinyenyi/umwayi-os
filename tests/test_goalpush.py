@@ -398,6 +398,8 @@ class SignInTests(unittest.TestCase):
         self.assertNotIn("HOME", plain)
         self.assertEqual(with_home.pop("HOME"), "/Users/someone")
         self.assertEqual(with_home.pop("GH_TOKEN"), "x")  # G-0350: the helper of the push reads the token from here
+        for word in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):  # G-0338 p2: a token never runs a hook
+            with_home.pop(word)
         self.assertEqual(with_home, plain)
         self.assertNotIn("GH_TOKEN", plain)
         self.assertNotIn("HOME", gg.spawn_env(True, {"PATH": "/usr/bin", "HOME": "relative"}))

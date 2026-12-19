@@ -4769,18 +4769,22 @@ OpenCode has no status command. It is counted as signed in for the panel only wh
 
 Inside a Modal container (`MODAL_IS_REMOTE=1`, or `UMWAYI_PROBE=1`) each slice probes the signed in route CLIs that have no fresh record: at most 3 per slice, none when under 300 seconds are left, together at most a third of the slice, each at most 4 model tries of 60 seconds (deploy/container.py `probe_slice`, umwayi/probecount.py). A probe uses the owner's subscription requests and the budget governor does not count it. A helper counts as in use from a probe only until its record is 7 days old, then the next slice probes it again. A probe can run past its third by one CLI, because the check is made between CLIs. The word `UMWAYI_PROBE=0` turns it off. A working helper joins the shuffle only after the owner gives it an agent row in agents.yaml and the line `accept NAME`; the slice says which helpers still lack one. Seat helpers (Claude Code, Muse, OpenCode) count as working when signed in, not from a probe. `MODAL_IS_REMOTE` is read from the environment of a Modal container and is not verified there. Unverified on Modal.
 
-### 564. Claude Code's session history is kept between slices without its credentials; other CLIs still start a new session each slice
+### 566. Claude Code's session history is kept between slices without its credentials; other CLIs still start a new session each slice
 
 Only `.claude/projects` is kept (`snapshot.SESSION_PATHS`), because the repo names that store itself. The session folders of Muse, Codex and the other CLIs are not known from a source here, so their whole login folder stays out of a snapshot (unverified: Muse takes `--session-id`, but where it keeps the history is not known). A kept session holds conversation text, never a credential, and a file over 50 MiB or a link is left out. Not run on Modal: a real resume of a Claude session in the next slice is the proof. The `Session:` line of each start shows whether it resumed. A seed does not warm the helpers: the line says so and they get the update at their next start.
 
-### 565. A seeded main goal goes through a grow pass, and the queue rows through goal next (G-0368)
+### 568. The self project seats a panel, which votes on plans
+
+The `self` row of `deploy/projects.json` now names a panel (`u-guide`, `u-muse`, `u-opencode`, one judge per platform), `panel_approves: true`, `panel_after: 3` (the owner's number, 2026-12-20: three agreeing shadow rows before the panel acts alone), and rotating `guides`, `builders` and `testers` from `agents.yaml`. Before this, `driver.vote_waiting` returned at its first line, so every plan of a file changing goal waited for the owner. The never-panel list (security controls, the panel's own rules, money, public posting, destructive acts) still goes to the owner. Unverified on Modal: no panel vote has run there yet, and each vote costs helper allowance. This closes queue row Q-0941.
+
+### 570. A seeded main goal goes through a grow pass, and the queue rows through goal next (G-0368)
 
 - A changed `main-goal.md` written by the seed is marked and pushed by the next slice: the helpers are warmed (context and code map, one session each), then one grow pass makes the vetted tree. This is the grow step of main goal creation. The talk with the panel stays the owner's step on their machine, and its result is what the seed carries.
 - The open task rows of a seeded queue are pushed by the next step (G-0368, `deploy/seedqueue.py`), through `goal next`, after this one.
 - It needs a guide and two judges seated for the project. `self` has no `panel` in `deploy/projects.json` (Q-0941), so the seat falls back to `agents.yaml`. A project that seats none prints one line and keeps the marker.
 - The grow pass costs helper allowance (the guide and two judges), not umwayi units. Unverified on Modal.
 
-### 566. The open task rows of a seeded queue go through goal next, ten a slice
+### 571. The open task rows of a seeded queue go through goal next, ten a slice
 
 - After the main goal push, the next slice starts `goal next` up to ten times, oldest open task row first, each a planning goal made from one row. This is the one path that already turns a queue row into a goal. No tree grow runs for rows and no `agree` of the owner is waited on: the plans wait for the panel as every plan does. Rows that ask the owner to decide, rows of another module and rows already in work are passed over by `goal next` itself.
 - `goal next` chooses the row. The record `.umwayi/queue-pushed.json` (row id and the sha256 of the title) counts what was pushed and decides what remains. A changed title counts as remaining again, but `goal next` may still pass the row over, because a goal of it is in work or was refused; the slice stops at the first row it already pushed.
@@ -4805,7 +4809,7 @@ These are facts of the code of this change. No real goal run used an alias.
 ### 554. What the G-0307, G-0308 and G-0301 fixes do not cover
 
 - The audit log keeps rotated files on disk without end, and a read looks back through the newest eight only. Lines older than that are still on disk and are not returned by `read_audit` or `audit_for`. The rotation count is now the larger of the stored count and the highest rotated file on disk, and a rotation never lands on a file that exists.
-- The sign in limiter fails open per source: a record that cannot be read or has a bad shape is dropped, one fixed line goes to the web entry's log (stderr on Modal), and counting starts again. A corrupt file therefore lets attempts through until the next write. Callers with no known source share one bucket of 100 attempts in ten minutes, ten times a known source, so one anonymous caller cannot lock out the rest by itself and can still lock out other anonymous callers.
+- The sign in limiter fails closed (G-0338 point 1, G-0362): a record that cannot be read or has a bad shape is replaced by an empty one, every sign in is refused for five minutes (`SIGNIN_LOCK_S`), and one fixed line goes to the web entry's log (stderr on Modal). Callers with no known source share one bucket of 30 attempts in ten minutes, three times a known source, so one anonymous caller cannot lock out the rest by itself and can still lock out other anonymous callers.
 - The last `x-forwarded-for` entry is client controlled when no proxy sits in front of the app. Behind Modal's proxy it is the entry the proxy appended. The first deploy must send one request with a forged header and one without and confirm which value the app reads as the source. That is an owner step, and its result goes in the channel.
 - The data rule fails closed for a platform that `units.yaml` does not describe: only claude-code, kiro and opencode (decided before the file listed providers) and platforms with a `providers` entry are let through, and a `free_credits` provider is out. The eleven free routes have no entry. `units.yaml` is the owner's file, so the entries are a proposal in `tests/test_g0307_fixes.py` (`PROPOSED_UNITS`, proved to load). Until the owner adds them, no free route sees a user's text, and the allow list `STILL_WITHOUT_UNITS_ENTRY` in that test names them. When an entry is added, its name comes off the list.
 - The owner's decision of 2026-12-17 is that every helper signs in to its own command line tool on a free tier subscription, and no API key is used for any helper. The keyed group of free keys in G-0304 is not used and not built.
@@ -4836,3 +4840,36 @@ These are facts of the code of this change. No real helper ran with it.
 - A gate that cannot run at all (an agents file that cannot be read, a name that is not in it) prints `Gate: ... could not be checked: REASON` or `Gate: agent NAME is not in agents.yaml ...`.
 - A result with no failed line gives the code and says to run `umwayi agent check NAME`.
 - The exit code, the cause word and the records are unchanged. Only the printed text is new.
+
+## Security
+
+### 564. Sign in fails closed, tokens carry no git hooks, self view tests
+
+- A corrupt sign in rate record now refuses every sign in for five minutes (`SIGNIN_LOCK_S`, chosen over refusing for as long as the file stays corrupt, because the file is replaced at once and the lock is the only cost). The lock is one small file `signin-lock` next to the record. An unreadable lock file counts as locked. The shared bucket of callers with no known source is 30 attempts in ten minutes, three times a known source, down from 100: one anonymous caller can still lock out the other anonymous callers, and a known source is never touched by it. Behind Modal's proxy every caller has a source, so the bucket is a fallback.
+- Git calls that carry `GH_TOKEN` or `GITHUB_TOKEN` also carry `GIT_CONFIG_COUNT=1` with `core.hooksPath=/dev/null` in the environment. The same setting was already in the argument list of every call (`-c core.hooksPath=/dev/null`); the environment copy holds for a caller that builds its own list. Unverified on Modal.
+- The self view tests now prove a missing cookie is a 401 and a non admin a 403 on all six routes, each admin read is exactly one audit entry, and a panel helper with no data rule (unset, false or not exactly true) never receives the goal or the chat. The functions of `accountboard` and `accountchat` that `selfview` calls are public (`read_chat`, `check_text` and the rest), so a refactor of either module fails an import, not a silent call.
+
+## Modal deploy security (G-0363)
+
+### 565. the workdir rewrite and the boot failure line say what happened without private values; two owner claims in the docs are marked open
+
+These are facts of the code and docs of this change. Nothing ran on Modal with it.
+
+- The seed prints one line per rewritten `workdir:` of `agents.yaml`: `agents.yaml key workdir was rewritten for agent NAME`. It names the key and the agent, never the path value. An entry with no `name:` line above it shows `(unnamed)`.
+- The Boot failure line now scrubs through `umwayi.scribe.scrub_message`, which uses the same patterns as the builder's lines (`clean_line`): key shaped runs, Bearer words, emails, secret-like names with the word after them, and absolute paths. A foreign absolute path (any path, not only `/home`, `/root`, `/Users`) now shows as `<path>`. `clean_line` still drops a line whole; `scrub_message` keeps the rest of the message so the cause stays readable.
+- Already built before this change: a dated copy of each replaced seed file under `<home>/.seed-backup/YYYY-MM-DD/` with one line naming the files (PR 518), and the command that undoes the hiding of a replaced file (`git update-index --no-skip-worktree`) in `docs/modal-seed-and-sync.md`. This change adds a test that both stay.
+- The docs no longer show a vendor install script piped into a shell. The owner downloads the script, reads it, then runs the vendor's documented command. The Cursor and Grok install lines stay unverified.
+- `docs/modal-deploy.md` and `docs/ui-workflow.md` no longer call the Boot first plan self approval (Q-m6) or the Stitch first lane an owner decision. No queue row records the owner's yes, so both read `recommended by the guide, owner decision open`. The queue row Q-0940 records the owner's yes to starting the first goal by itself with approval by the panel, not to the driver approving the plan.
+- The owner check test in `tests/test_g0344_guide_points_510.py` builds its rows from the smallest valid row and asserts the line names `2 different owners` and no id.
+
+## Goal run
+
+### 567. A plan context over the size limit is trimmed once before the guide is asked again
+
+- The 200 KB limit is on the files the guide names in a task's context, and it is checked after the plan is read. It was never an assembled prompt of umwayi. The `defines:` lines and the note "a file the task does not list" that `goal show` prints are facts for the judges. They do not count toward the limit, and the note never sends a plan back by itself.
+- A context over the limit now loses the entries that the task also lists in its own files, largest first, only while it is over, and never down to nothing. The line `Context: task N was cut from A KB to B KB before the guide was asked (K files left out, the task lists them itself).` says so. A total that still does not fit is refused as before and the guide is asked once more. The limit does not move and no refusal is weakened.
+- Unverified: that a builder always reads the files it lists to change, which is the reason a listed file can leave the context. Not run on Modal. A plan that names large files nobody lists to change is still refused and asked again.
+
+### 569. A plan refused for one task's shape names the task and the rule
+
+A plan that is refused because one task broke a shape rule (`type`, `field`, `goal`, `checks` or `files` of `goalpacket.SHAPE_RULES`) now keeps `{"task": N, "rule": WORD}` in the goal file, and `goal show`, `goal status` and the refusal line print `WORD: task N, rule WORD (the rule in plain words)`. The plan's text is never stored. A refusal from a plan with no task number (the whole plan: count, total minutes, depth) still shows only its word, and so does a wrong task `size`, whose plain word `refused (size)` is pinned by `tests/goal/test_goal_words.py`. The rule text says "one sentence" for a goal or check, which is the second sentence test of the packet reader and not a grammar check. This task was planned by umwayi itself on Modal (goal G-M0004) and built by a fork at the owner's word; unverified on Modal.

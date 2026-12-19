@@ -4,7 +4,7 @@ import re
 import unittest
 from pathlib import Path
 
-from umwayi.accountchat import _check_secret
+from umwayi.accountchat import check_secret
 
 ROOT = Path(__file__).resolve().parent.parent
 UI = ROOT / "accounts-ui"
@@ -65,7 +65,7 @@ class PagesTests(unittest.TestCase):
         for name in PAGES + ["app.js", "style.css"]:
             src = (UI / name).read_text(encoding="utf-8")
             try:
-                _check_secret(src)
+                check_secret(src)
             except Exception as err:
                 self.fail("%s: %s" % (name, err))
 
