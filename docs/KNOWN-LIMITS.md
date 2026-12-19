@@ -4769,6 +4769,10 @@ OpenCode has no status command. It is counted as signed in for the panel only wh
 
 Inside a Modal container (`MODAL_IS_REMOTE=1`, or `UMWAYI_PROBE=1`) each slice probes the signed in route CLIs that have no fresh record: at most 3 per slice, none when under 300 seconds are left, together at most a third of the slice, each at most 4 model tries of 60 seconds (deploy/container.py `probe_slice`, umwayi/probecount.py). A probe uses the owner's subscription requests and the budget governor does not count it. A helper counts as in use from a probe only until its record is 7 days old, then the next slice probes it again. A probe can run past its third by one CLI, because the check is made between CLIs. The word `UMWAYI_PROBE=0` turns it off. A working helper joins the shuffle only after the owner gives it an agent row in agents.yaml and the line `accept NAME`; the slice says which helpers still lack one. Seat helpers (Claude Code, Muse, OpenCode) count as working when signed in, not from a probe. `MODAL_IS_REMOTE` is read from the environment of a Modal container and is not verified there. Unverified on Modal.
 
+### 564. Claude Code's session history is kept between slices without its credentials; other CLIs still start a new session each slice
+
+Only `.claude/projects` is kept (`snapshot.SESSION_PATHS`), because the repo names that store itself. The session folders of Muse, Codex and the other CLIs are not known from a source here, so their whole login folder stays out of a snapshot (unverified: Muse takes `--session-id`, but where it keeps the history is not known). A kept session holds conversation text, never a credential, and a file over 50 MiB or a link is left out. Not run on Modal: a real resume of a Claude session in the next slice is the proof. The `Session:` line of each start shows whether it resumed. A seed does not warm the helpers: the line says so and they get the update at their next start.
+
 ## Agent aliases (G-0321), found while building it
 
 ### 553. an alias finds an agent by an old name, and only the readers listed here resolve it

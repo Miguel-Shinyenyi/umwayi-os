@@ -89,7 +89,7 @@ def allowed(rel: str) -> bool:
     """True when `rel` may be kept or written back: it lies under a login path and, for a CLI with a known credential
     file (`snapshot.LOGIN_FILES`), is exactly one of those files."""
     top = _top_of(rel)
-    if top is None:
+    if top is None or snapshot.is_session_path(rel):  # G-0364: a session is kept in the snapshot, never on the sign in Volume
         return False
     cli = _cli_of(top)
     return rel in snapshot.LOGIN_FILES[cli] if cli in snapshot.LOGIN_FILES else True
@@ -160,6 +160,9 @@ def _files_of(base: str, path: str) -> list:
     found = []
     total = 0
     for folder, dirs, files in os.walk(top, followlinks=False):
+        # G-0364: a session path is not a sign in. It is not read, copied or counted here.
+        dirs[:] = [d for d in dirs if not snapshot.is_session_path(os.path.relpath(os.path.join(folder, d), base))]
+        files = [f for f in files if not snapshot.is_session_path(os.path.relpath(os.path.join(folder, f), base))]
         for name in list(dirs) + list(files):
             full = os.path.join(folder, name)
             info = _lstat(full)
@@ -243,13 +246,42 @@ def remove(home) -> int:
             continue
         try:
             if stat.S_ISDIR(st.st_mode):
-                shutil.rmtree(target, ignore_errors=True)
+                if path in snapshot.session_parents():
+                    _remove_but_sessions(target, path)  # G-0364: the session history of a helper stays in the home
+                    try:
+                        os.rmdir(target)  # an empty folder (no session was there) goes too, as before
+                    except OSError:
+                        pass
+                else:
+                    shutil.rmtree(target, ignore_errors=True)
             else:
                 os.unlink(target)
             removed += 1
         except OSError:
             pass
     return removed
+
+
+def _remove_but_sessions(target: str, rel: str) -> None:
+    """Delete what is under `target` (the home's `rel`) except the folders that lead to a session path and the session paths
+    themselves. A symlink is unlinked, never followed."""
+    try:
+        names = os.listdir(target)
+    except OSError:
+        return
+    for name in names:
+        child, child_rel = os.path.join(target, name), rel + "/" + name
+        if snapshot.is_session_path(child_rel):
+            continue
+        st = _lstat(child)
+        if st is None:
+            continue
+        if stat.S_ISDIR(st.st_mode) and child_rel in snapshot.session_parents():
+            _remove_but_sessions(child, child_rel)
+        elif stat.S_ISDIR(st.st_mode):
+            shutil.rmtree(child, ignore_errors=True)
+        else:
+            os.unlink(child)
 
 
 def install(mount, home, owner=None, chown=os.chown) -> dict:

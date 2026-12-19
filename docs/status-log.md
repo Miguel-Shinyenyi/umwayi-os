@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-20 | see the pull request | helper sessions survive a Modal slice, and each start says what it did about its session | tests.test_g0364_sessions_modal |
 | 2026-12-19 | 521 | a refused agent gate names the failed check | tests.test_g0361_gate_reason |
 | 2026-12-19 | 521 | CI shards rebalanced from measured seconds | tests.test_ci_shards |
 | 2026-12-19 | 520 | The slice probes signed in route CLIs without a fresh record and counts the helpers in use | tests.test_g0355_probe_count, tests.test_deploy_container, tests.test_g0315_probe_routes, tests.test_g0345_helper_capabilities |

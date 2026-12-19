@@ -40,6 +40,27 @@ ENV_PROJECT = "UMWAYI_PROJECT"
 WAIT_S = 600  # how long a start waits for the helper's session when another process holds it
 POLL_S = 1.0
 LINE_LOST = "Session: not found, started a new one."
+LINE_SESSION_NEW = "Session: %s new, orientation full (%.1f KB)"
+LINE_SESSION_RESUMED = "Session: %s resumed, no orientation needed"
+LINE_SESSION_NONE = "Session: %s has no session here, short orientation"
+LINE_SESSION_NEW_BARE = "Session: %s new, orientation not given"
+
+
+def start_line(agent_name, sess, omode, osize):
+    """G-0364: the one fixed line that says what a start did about its session and orientation, so a slice log shows it
+    (a successful orientation printed nothing before). Names and a size in KB only. Never raises."""
+    try:
+        if sess is None or omode == "short":
+            return LINE_SESSION_NONE % agent_name
+        if omode == "full":
+            return LINE_SESSION_NEW % (agent_name, osize / 1024.0)
+        if getattr(sess, "resume", False):
+            return LINE_SESSION_RESUMED % agent_name
+        return LINE_SESSION_NEW_BARE % agent_name
+    except Exception:
+        return None
+
+
 LINE_SKIPPED = "Session: helper busy and no other helper free, the run was not started."
 LINE_LOCK_FAULT = "Session: the lock could not be taken, the run was not started."
 LINE_REDIRECT = "Session: helper %s is busy with another role, so helper %s took this run."

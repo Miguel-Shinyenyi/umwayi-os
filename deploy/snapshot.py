@@ -25,7 +25,7 @@ KEEP = 3
 # them. A snapshot never holds one (`save` leaves them out, `restore` does not unpack them from an older snapshot): the
 # sign-ins live on their own private Volume (`deploy/logins.py`). Every folder of a CLI is left out whole, because the
 # names of the files inside differ by version; the cost is that a CLI's own history in these folders is not kept
-# between slices. Where each folder comes from: Muse Code from its own launcher script (`~/.config/muse/auth.json`), Codex
+# between slices (except the session paths of `SESSION_PATHS`, G-0364). Where each folder comes from: Muse Code from its own launcher script (`~/.config/muse/auth.json`), Codex
 # from its docs (`~/.codex/auth.json`), OpenCode (v2 keeps a database in its data folder) from public docs and third party pages, Claude Code from its docs, and
 # Copilot, Kimi, Amp, Droid and Vibe from the folder names that exist on the owner's Mac (names only, no file opened). None of
 # these was read from a CLI on a container; the paths are unverified there.
@@ -64,6 +64,13 @@ LOGIN_FILES = {
     "droid": (".factory/auth.v2.file", ".factory/auth.v2.key"),
 }
 LOGIN_EXCLUDES = tuple(path for paths in LOGIN_PATHS.values() for path in paths)
+# G-0364 (the owner, 2026-12-18: one session per helper and project, kept for the whole build): the SESSION history of a CLI is
+# not a sign in, so it stays in the snapshot while its credentials stay out. Only a path that the repo itself names is listed:
+# Claude Code keeps one `ID.jsonl` per session under `.claude/projects/*/` (`umwayi/helpersession.py`,
+# `docs/helper-sessions.md`). The session store of every other CLI is NOT known from a source in this repo, so its whole folder
+# stays out (unverified: Muse takes `--session-id` but where it keeps the history is not known here). Names only.
+SESSION_PATHS = (".claude/projects",)
+SESSION_MAX_FILE = 50 * 1024 * 1024  # a session file over this is left out, so one runaway transcript cannot fill the Volume
 LEASE = "LEASE"
 STOP = "STOP"  # next to the snapshots: the owner's stop flag for the project, copied into its home before a slice
 _NAME = re.compile(r"snap-([0-9]{8})\.tar")
@@ -81,15 +88,69 @@ def _sha256(path) -> str:
 def is_login_path(name: str) -> bool:
     """True when a path inside a home (as a tar names it: `./.codex/x`, `.codex/x` or `.codex`) is one of the sign in
     paths or lies under one."""
+    rel = _rel(name)
+    if is_session_path(rel):
+        return False
+    return any(rel == path or rel.startswith(path + "/") for path in LOGIN_EXCLUDES)
+
+
+def _rel(name: str) -> str:
     rel = str(name)
     while rel.startswith("./"):
         rel = rel[2:]
-    rel = rel.strip("/")
-    return any(rel == path or rel.startswith(path + "/") for path in LOGIN_EXCLUDES)
+    return rel.strip("/")
+
+
+def is_session_path(name: str) -> bool:
+    """True when a path inside a home is a kept session path (`SESSION_PATHS`) or lies under one."""
+    rel = _rel(name)
+    return any(rel == path or rel.startswith(path + "/") for path in SESSION_PATHS)
+
+
+def session_parents() -> tuple:
+    """The folders above the session paths (`.claude`): a snapshot keeps the folder entry itself, never what else is in it."""
+    out = []
+    for path in SESSION_PATHS:
+        parts = path.split("/")
+        for i in range(1, len(parts)):
+            parent = "/".join(parts[:i])
+            if parent not in out:
+                out.append(parent)
+    return tuple(out)
 
 
 def _without_logins(info: tarfile.TarInfo):
     return None if is_login_path(info.name) else info
+
+
+def _session_filter(info: tarfile.TarInfo):
+    """Plain folders and files only, each at most SESSION_MAX_FILE: a link, a device or a huge file is left out."""
+    if info.isdir():
+        return info
+    if info.isreg() and info.size <= SESSION_MAX_FILE:
+        return info
+    return None
+
+
+def _add_sessions(t, home) -> int:
+    """Add the session paths that exist in `home` (the folder entry above them, not what else is in it). Returns how many
+    paths were added. A path that is a link or not a folder is skipped."""
+    added = 0
+    for path in SESSION_PATHS:
+        folder = Path(home) / path
+        try:
+            if folder.is_symlink() or not folder.is_dir():
+                continue
+            if any((Path(home) / parent).is_symlink() for parent in session_parents()):
+                continue
+            for parent in session_parents():
+                if path == parent or path.startswith(parent + "/"):
+                    t.add(Path(home) / parent, arcname="./" + parent, recursive=False)
+            t.add(folder, arcname="./" + path, recursive=True, filter=_session_filter)
+            added += 1
+        except OSError:
+            continue
+    return added
 
 
 def numbers(store) -> list:
@@ -119,6 +180,7 @@ def save(home, store, keep: int = KEEP) -> int | None:
         with open(tmp, "wb") as f:
             with tarfile.open(fileobj=f, mode="w", format=tarfile.PAX_FORMAT) as t:
                 t.add(home, arcname=".", recursive=True, filter=_without_logins)
+                _add_sessions(t, home)
             f.flush()
             os.fsync(f.fileno())
         digest = _sha256(tmp)
@@ -181,7 +243,8 @@ def restore(store, home) -> int | None:
                 if not all(_inside(m) for m in members):
                     continue
                 # a snapshot written before the sign ins moved off it may hold one: it is not unpacked
-                members = [m for m in members if not is_login_path(m.name)
+                # (G-0364: the plain folder entry above a session path, `.claude`, is kept; what else is in it is not)
+                members = [m for m in members if (not is_login_path(m.name) or (m.isdir() and _rel(m.name) in session_parents()))
                            and not (m.islnk() and is_login_path(m.linkname))]
                 # G-0310 point 6: no symbolic link is unpacked. A link in a snapshot could point out of the home, and a
                 # later member could then be written through it. Hard links are refused by `_inside` when they leave the
