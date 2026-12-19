@@ -163,7 +163,7 @@ Each line is in `deploy/imagecmds.py`. Each one downloads to a file, checks the 
 
 The Antigravity wrapper bakes in the path found at build time. A new release that moves the program inside the archive fails the build at the `find` step, which is the point.
 
-**A scheduled slice has two hard limits** (read by `tests/test_g0313_g0314.py`): the container time limit is `TIMEOUT_S = 19800` seconds, which is the slice length `SLICE_S = 18000` (5 hours) plus 1800 seconds, and the day cap of the self project is `daily_cap_uu = 300` UU in `deploy/projects.json`. The schedule `0 */6 * * *` starts at most 4 slices a day, so a day holds at most 4 slices of 5 hours. The deploy run summary does not print these values yet. That needs an edit of `.github/workflows/deploy.yml`, which waits for the owner's yes.
+**A scheduled slice has two hard limits** (read by `tests/test_g0313_g0314.py`): the container time limit is `TIMEOUT_S = 19800` seconds, which is the slice length `SLICE_S = 18000` (5 hours) plus 1800 seconds, and the day cap of the self project is `daily_cap_uu = 300` UU in `deploy/projects.json`. The schedule `0 */6 * * *` starts at most 4 slices a day, so a day holds at most 4 slices of 5 hours. The deploy run summary prints these values on every deploy: the step `The cost stops` of `.github/workflows/deploy.yml` writes the container time limit (the slice length from `deploy/modal_projects.py` plus 1800 seconds) and, for each enabled project, its schedule and daily cap, read from the files of the deployed commit (`tests/test_g0313_g0314.py` reads the step as text).
 
 #### Sign-in of each helper (G-0304 PR 4)
 

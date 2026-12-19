@@ -3717,7 +3717,7 @@ The self project is enabled in `deploy/projects.json` (the owner, 2026-12-18). F
 
 - The schedule is live from the next deploy after the merge of the enable change. A slice with no helper signed in, or with an `owner` key that is empty or not 16 lowercase hex characters, starts nothing and prints one fixed line that names the key. The two cases are tests in `tests/test_g0313_g0314.py`. Whether a real slice with a real login folder works is not proven.
 - Who can switch it off: the owner sets `"enabled": false` for the project in `deploy/projects.json` through a pull request (the next deploy removes the schedule), or stops the app `umwayi-os-projects` in the Modal dashboard at once. A flag file (`modal run deploy/modal_projects.py::flag --project ID`) ends the loop after the work in hand.
-- The cost limits are a container time limit of 19800 seconds per slice and the day cap of 300 UU of AI helpers per project. At most 4 slices start a day. What Modal itself charges is not counted by the budget governor. The deploy run summary does not print the limits yet.
+- The cost limits are a container time limit of 19800 seconds per slice and the day cap of 300 UU of AI helpers per project. At most 4 slices start a day. What Modal itself charges is not counted by the budget governor. The deploy run summary prints both limits and each enabled project's schedule and daily cap on every deploy (the step `The cost stops`).
 - The Modal client on the owner's Mac is installed with `pip install modal==1.7.1`, which is pinned by version only. There are no hashes, so a changed file under the same version on the package index would be installed. The same is true of the npm and pip packages in the image (one exact version each, no hashes).
 - The Antigravity step accepts the program under either name, `antigravity` or `agy`, and fails the build when none or two match. No archive of that release was listed, so which name it carries is unverified until a real build. The wrapper bakes in the path found at build.
 - The end of build check is each program's own `--version`. For Antigravity that flag is unverified. If it does not exist, the build fails at that step and the line names it.
@@ -3740,6 +3740,16 @@ The self project is enabled in `deploy/projects.json` (the owner, 2026-12-18). F
 - Both sign in gates read the helpers' status commands. The check before the copy of login files only skips the restore when no file could change the answer; a file that is present but whose status fails is refused after the copy.
 - The deploy workflow, with no Modal tokens, writes one NOTICE line to the run summary and ends green. It is a text change in `.github/workflows/deploy.yml`; it was read by a test and not run on GitHub.
 - The test of the install rule fails on an unpinned install line. Its run is in the report of this change.
+
+### 557. A run nobody marked is treated as carrying a user's text, and a probe is not counted by the budget governor (G-0320)
+
+A helper run through `shadow._agent_run` that does not say whether its prompt carries a user's text is treated as if it did: no free route is seated for it. The judges of a pull request are marked as code and may be seated on a free route. The merge step of `deploy/panelstep.py` still passes `shadow._agent_run`, so it counts as unmarked until that default is changed to `shadow._code_run`, an owner file. If the seat code fails, a run with a user's text starts nothing and prints one fixed line; a run marked as code runs the named helper as before.
+
+`modal run deploy/modal_projects.py::probe_routes` uses the owner's subscription requests and the budget governor does not count them. Its worst case is 7 CLIs, 4 model tries each, 60 seconds each, 28 minutes. It prints that before it starts. It deletes the scratch homes of any earlier run first, but a container that is killed keeps its copies of the logins until its disk goes.
+
+The `PYTHONPATH` layer of the Modal image is read as data in tests, but only a real slice on Modal shows that a container can load the project function. The `sys.path.insert` lines in the functions of `deploy/modal_projects.py` stay until that slice has run.
+
+The shard seconds of seven test files are local wall times of three runs, not times from the CI shard reports.
 
 ## Concurrency step 3 (two goal helpers and two task runs at once)
 

@@ -134,6 +134,53 @@ class ProbeRoutesTests(unittest.TestCase):
         self.assertNotIn("copilot", result)
 
 
+class ScratchAndCapTests(ProbeRoutesTests):
+    """G-0315 points 5 to 7: old scratch homes are cleared first, the probe says it is not counted, and Gemini CLI is not in the image."""
+
+    def test_an_old_scratch_home_of_a_killed_run_is_removed_first_and_other_folders_stay(self):
+        old = os.path.join(self.work, container.PROBE_SCRATCH_PREFIX + "oldrun", "home", ".codex")
+        os.makedirs(old)
+        with open(os.path.join(old, "auth.json"), "w") as f:
+            f.write("OLD-LOGIN")
+        keep = os.path.join(self.work, "someone-else")
+        os.makedirs(keep)
+        outside = os.path.join(self.tmp.name, "outside")
+        os.makedirs(outside)
+        link = os.path.join(self.work, container.PROBE_SCRATCH_PREFIX + "link")
+        os.symlink(outside, link)
+        self.run_probe()
+        self.assertFalse(os.path.exists(os.path.join(self.work, container.PROBE_SCRATCH_PREFIX + "oldrun")))
+        self.assertTrue(os.path.isdir(keep))
+        self.assertTrue(os.path.isdir(outside))  # a symlink is never followed
+        self.assertIn("probe_routes: removed 1 old scratch folder(s) of an earlier run", self.lines)
+
+    def test_a_run_with_no_old_scratch_prints_no_removed_line(self):
+        self.run_probe()
+        self.assertFalse([ln for ln in self.lines if "removed" in ln])
+
+    def test_the_first_line_says_the_probe_is_not_counted_and_gives_the_caps(self):
+        self.run_probe()
+        self.assertEqual(self.lines[0], "probe_routes: this probe is NOT counted by the budget governor. It uses your "
+                         "subscription requests: at most 7 CLIs, each at most 4 model tries of 60 seconds")
+
+    def test_the_caps_in_the_line_are_the_real_ones(self):
+        self.assertEqual(len(container.PROBE_ROUTES), 7)
+        self.assertEqual((routeprobe.MAX_ATTEMPTS, int(routeprobe.TIMEOUT_S)), (4, 60))
+
+    def test_no_owner_means_no_scratch_is_touched(self):
+        os.makedirs(os.path.join(self.work, container.PROBE_SCRATCH_PREFIX + "oldrun"))
+        self.run_probe(owner="")
+        self.assertTrue(os.path.isdir(os.path.join(self.work, container.PROBE_SCRATCH_PREFIX + "oldrun")))
+
+    def test_gemini_cli_is_not_installed_in_the_image_so_the_gemini_folder_holds_antigravity_only(self):
+        for name in ("imagecmds.py", "modal_projects.py", "container.py"):
+            text = (REPO / "deploy" / name).read_text(encoding="utf-8")
+            self.assertNotIn("gemini-cli", text, name)
+            self.assertNotIn("@google/gemini", text, name)
+        self.assertEqual(snapshot.LOGIN_PATHS["agy"], (".gemini",))
+        self.assertFalse([k for k, v in snapshot.LOGIN_PATHS.items() if ".gemini" in v and k != "agy"])
+
+
 class ModalSourceTests(unittest.TestCase):
     def function(self, name):
         return next(n for n in ast.walk(ast.parse(MODAL)) if isinstance(n, ast.FunctionDef) and n.name == name)

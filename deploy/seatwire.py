@@ -17,6 +17,7 @@ from deploy import accountwire, shadow
 from umwayi import seats
 
 RUN_TIMEOUT_S = 1800
+LINE_OUTCOME_LOST = "seats: how the run in seat %d ended could not be recorded, so the switch did not hear of it"
 
 
 def may_see_for(root):
@@ -59,6 +60,7 @@ def finish(root, seat: int, code, text, now=None, out=print, user_text: bool = F
     try:
         ended = seats.after_run(root, seat, code, text, stamp, user_text=user_text, may_see=may_see_for(root))
     except Exception:
+        out(LINE_OUTCOME_LOST % seat)  # G-0316 point 5: a lost outcome is never silent
         return None
     if ended.get("line"):
         out(ended["line"])

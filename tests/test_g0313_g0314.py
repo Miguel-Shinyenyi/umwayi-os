@@ -351,9 +351,20 @@ class ScheduleLimitTests(unittest.TestCase):
                      "pinned by version only"):
             self.assertIn(text, LIMITS)
 
-    def test_the_deploy_summary_does_not_print_the_limits_yet_and_the_docs_say_so(self):
-        self.assertNotIn("TIMEOUT_S", DEPLOY_YML)
-        self.assertIn("does not print these values yet", DOC)
+    def test_the_deploy_summary_prints_the_limit_the_schedule_and_the_daily_cap(self):
+        # G-0315 point 2: the step reads SLICE_S from deploy/modal_projects.py (the limit is that plus 1800 s) and each
+        # enabled project's schedule and daily_cap_uu from deploy/projects.json, and writes them to the run summary.
+        step = DEPLOY_YML[DEPLOY_YML.index("- name: The cost stops"):]
+        step = step[: step.index("\n\n")]
+        self.assertIn("SLICE_S", step)
+        self.assertIn("container time limit of one slice", step)
+        self.assertIn("$((slice + 1800))", step)  # the same sum as TIMEOUT_S = SLICE_S + 1800
+        for word in ('p["schedule"]', 'p["daily_cap_uu"]', 'p["enabled"]', "deploy/projects.json"):
+            self.assertIn(word, step)
+        self.assertEqual(step.count("$GITHUB_STEP_SUMMARY"), 2)  # both lines reach the summary
+        self.assertNotIn("does not print", DOC)  # the docs no longer say the summary lacks the values
+        self.assertNotIn("does not print", LIMITS)
+        self.assertIn("The cost stops", DOC)
 
 
 class InstallStepListTests(unittest.TestCase):

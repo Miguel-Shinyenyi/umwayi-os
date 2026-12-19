@@ -204,17 +204,34 @@ def log_today(root, when: str | None = None) -> str:
     return rules.logbook_today(None if root is None else Path(root), when)
 
 
-def _agent_run(root: str, agent: str, prompt: str, user_text: bool = False) -> str:
+# G-0316 point 1: which prompts can carry a user's text. `_agent_run` takes the safe answer when a caller says nothing:
+# `user_text` defaults to True, so a caller that was never marked can never seat a free route. Every caller is one of:
+#   marked yes  - deploy/maingoal.py (the main goal talk: the user's words are in the prompt), deploy/amendvote.py (the
+#                 amendment text is the owner's), deploy/accountwire.py (the panel reply to a user, passes True itself)
+#                 and the plan and answer steps of deploy/panelstep.py (the plan and the user's answers). These call
+#                 `run(root, agent, prompt)` with three arguments, so they take the default, True.
+#   marked no   - the judges of a pull request (`vote_at`, `judge_early`, `vote`, `judge`, `judge_outside` here): their
+#                 prompt is the diff and the builder's plan, never a user's chat text. They use `_code_run`.
+#   unmarked    - the merge step of deploy/panelstep.py still passes `_agent_run`, so it takes the default, True (an owner
+#                 file; the line to change is named in the status part).
+SEAT_FAULT_LINE = "seats: the seat code failed, so a run that carries a user's text was not started"
+
+
+def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> str:
     """One helper run, answered as text ("" when it failed). G-0318: the named helper runs as whatever holds its seat
     now (`deploy/seatwire.py`), and how the run ended is told to the switch, so a helper that reached its limit is
-    replaced for the next run. Claude Code never moves. A fault in the seat code runs the named helper as before.
-    `user_text` marks a run whose prompt carries a user's text: no free route may then be seated."""
+    replaced for the next run. Claude Code never moves. A fault in the seat code runs the named helper as before,
+    unless the run carries a user's text: then nothing starts and one fixed line says so (G-0316 point 3).
+    `user_text` marks a run whose prompt carries a user's text: no free route may then be seated. It defaults to True."""
     helper, seat = agent, None
     try:
         from deploy import seatwire  # lazy: the seat wire imports this module
         picked = seatwire.pick(root, agent, user_text)
     except Exception:
         seatwire, picked = None, None
+        if user_text:
+            print(SEAT_FAULT_LINE)
+            return ""
     if picked is not None:
         for line in picked["lines"]:
             print(line)
@@ -867,7 +884,7 @@ def _vote_retry(root, number, votes_file, head, roles, seed, silent, run, diff, 
     return roles, first, second, round_n, seed, False
 
 
-def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, votes_file=None, run=_agent_run, seed=None,
+def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, votes_file=None, run=_code_run, seed=None,
             draw=None, day_left=None, diff_paths=None, plan_files=None):
     """(roles, first, second, round, seed, kept): the vote on this pull request at this head. With a votes file and a
     head, a vote kept at that head is read and no judge runs (`kept` is True); else both judges are asked and what they
@@ -918,7 +935,7 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
     return roles, first, second, round_n, seed, False
 
 
-def judge_early(root: str, number: int, builder: str, names, votes_file, run=_agent_run, gh=_gh, out=print,
+def judge_early(root: str, number: int, builder: str, names, votes_file, run=_code_run, gh=_gh, out=print,
                 day_left=None, plan_files=None) -> str | None:
     """Read a pull request while its checks still run: both judges vote on the diff at the head it has now and the vote
     is kept. Nothing is merged, no shadow row is written and the owner is not told: the usual steps do that when the
@@ -959,7 +976,7 @@ def judge_early(root: str, number: int, builder: str, names, votes_file, run=_ag
     return what
 
 
-def vote(root: str, number: int, roles: panel.Roles, run=_agent_run, nonce=lambda: secrets.token_hex(8), diff=None,
+def vote(root: str, number: int, roles: panel.Roles, run=_code_run, nonce=lambda: secrets.token_hex(8), diff=None,
          goals=None, diff_paths=None, plan_files=None) -> tuple:
     """Both judges once, each before it could see the other's answer; on a split, one more round with the other's codes.
     (first, second, round). With `goals` (fixed lines of the root's open goals, read here when None) the judges see the
@@ -988,7 +1005,7 @@ def vote(root: str, number: int, roles: panel.Roles, run=_agent_run, nonce=lambd
     return again_first, again_second, 2
 
 
-def judge(root: str, number: int, builder: str, names, file=RESULTS, seed=None, run=_agent_run, gh=_gh, out=print,
+def judge(root: str, number: int, builder: str, names, file=RESULTS, seed=None, run=_code_run, gh=_gh, out=print,
           environ=None, post=None, votes_file=None, day_left=None) -> dict | None:
     facts = gh(root, number)
     if facts is None:
@@ -1120,7 +1137,7 @@ def judges_for_outside(author, names, seed: str, key: str, root) -> panel.Roles:
     raise panel.PanelError("a panel of one helper judges nothing")
 
 
-def judge_outside(root, number: int, names, file=RESULTS, seed=None, run=_agent_run, gh=_gh, out=print,
+def judge_outside(root, number: int, names, file=RESULTS, seed=None, run=_code_run, gh=_gh, out=print,
                   environ=None, post=None, votes_file=None, who=None, day_left=None) -> dict | None:
     """One shadow vote on a pull request that is not of a task. The vote and the `would merge` line go to the shadow
     file; nothing is merged here, ever (merging one is the driver's merge lane, behind the owner's switch). A pull

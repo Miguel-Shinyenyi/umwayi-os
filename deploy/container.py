@@ -735,6 +735,33 @@ PROBE_USER = "umwayi-probe"
 # `umwayi/routetable.py`. Muse, OpenCode and Claude Code are seats of the switch, not free routes, so they are not here.
 PROBE_ROUTES = {"codex": "codex", "copilot": "copilot", "kimi": "kimi", "amp": "amp", "droid": "droid", "vibe": "vibe",
                 "agy": "antigravity"}
+PROBE_SCRATCH_PREFIX = "probe-routes-"
+# G-0315 point 7: a probe uses the owner's subscription requests and the budget governor does not count them. The cap is
+# fixed by the sweep itself: at most MAX_ATTEMPTS models per route, each for at most TIMEOUT_S seconds. This line says so
+# before anything is run, with those three numbers.
+PROBE_NOT_COUNTED_LINE = ("probe_routes: this probe is NOT counted by the budget governor. It uses your subscription "
+                          "requests: at most %d CLIs, each at most %d model tries of %d seconds")
+
+
+def remove_old_scratch(work) -> int:
+    """Delete every scratch folder of an earlier probe run in `work` (its copied logins first). Returns how many."""
+    import shutil
+
+    count = 0
+    try:
+        names = sorted(os.listdir(work))
+    except OSError:
+        return 0
+    for name in names:
+        if not name.startswith(PROBE_SCRATCH_PREFIX):
+            continue
+        path = os.path.join(work, name)
+        if os.path.islink(path) or not os.path.isdir(path):
+            continue
+        login_store.remove(os.path.join(path, "home"))
+        shutil.rmtree(path, ignore_errors=True)
+        count += 1
+    return count
 
 
 def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out=print, home_parent="/home",
@@ -755,7 +782,11 @@ def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out
     if base is None:
         out("probe_routes: the project has no valid owner key (16 hex characters), so no login folder was read")
         return {"error": "no_owner"}
-    scratch = tempfile.mkdtemp(prefix="probe-routes-", dir=work)
+    removed = remove_old_scratch(work)  # G-0315 point 6: a killed run leaves its copies behind; the first step clears them
+    if removed:
+        out(f"probe_routes: removed {removed} old scratch folder(s) of an earlier run")
+    out(PROBE_NOT_COUNTED_LINE % (len(PROBE_ROUTES), routeprobe.MAX_ATTEMPTS, int(routeprobe.TIMEOUT_S)))
+    scratch = tempfile.mkdtemp(prefix=PROBE_SCRATCH_PREFIX, dir=work)
     # G-0324: `mkdtemp` makes it 0700 and root's, and the probe user's cwd lies inside it, so the user could not even walk to
     # it (droid: `stat failed with EACCES` on `.../cwd/.factory`). `x` for everyone lets it reach the folder it owns and
     # nothing else: nobody can list or read the scratch folder itself.
