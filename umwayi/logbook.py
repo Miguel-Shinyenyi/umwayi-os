@@ -1397,7 +1397,7 @@ def _read_intact(root: Path) -> tuple:
 # --------------------------------------------------------------- id reader
 
 
-def logged_ids(root: Path, prefix: str = "Q") -> set[int]:
+def logged_ids(root: Path, prefix: str = "Q", side: str = "") -> set[int]:
     """Numbers of the ids with this prefix (Q-0001 is 1, A-0001 is 1) named in logbook entries.
 
     A missing LOGBOOK.md means no ids. A logbook that exists but cannot be
@@ -1408,17 +1408,19 @@ def logged_ids(root: Path, prefix: str = "Q") -> set[int]:
     """
     if not re.fullmatch(r"[A-Z]", prefix):
         raise UmwayiError("logbook: id prefix must be one capital letter")
-    pattern = re.compile(rf"^- Added: {prefix}-(\d{{4,}}) ", re.MULTILINE)
+    if side and not re.fullmatch(r"[A-Z]", side):
+        raise UmwayiError("logbook: id side must be one capital letter")
+    pattern = re.compile(rf"^- Added: {prefix}-{side}(\d{{4,}}) ", re.MULTILINE)  # G-0351: a side counts only its own ids
     data = _read_logbook(root)
     if data is None:
         return set()
     text = _decode(data)
     found = {int(m.group(1)) for m in pattern.finditer(text)}
-    if prefix == "Q":
+    if prefix == "Q" and not side:
         found |= {int(m.group(1)) for m in _REOPENED_ID.finditer(text)}
     return found
 
 
 # the id of the row a reopen opened (umwayi decision reopen, layer 13), from the fixed start of its Added line
-_REOPENED_ID = re.compile(r"^- Added: Reopen of entry [0-9a-f]{64} \(Q-\d{4,} (?:answered|closed) on "
+_REOPENED_ID = re.compile(r"^- Added: Reopen of entry [0-9a-f]{64} \(Q-[A-Z]?\d{4,} (?:answered|closed) on "
                           r"\d{4}-\d{2}-\d{2}\); new decision Q-(\d{4,}) opened by ", re.MULTILINE)

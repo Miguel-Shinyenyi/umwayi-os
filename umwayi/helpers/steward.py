@@ -25,7 +25,7 @@ from umwayi.helpers.base import Helper, Outcome, Result, run as run_helper
 DEFAULT_WAITING_DAYS = 7
 MAX_WAITING_DAYS = 365
 MAX_SUGGESTIONS = 20
-_ADDED = re.compile(r"^(Q-\d{4,}) \((task|decision)\) as open: ")
+_ADDED = re.compile(r"^(Q-[A-Z]?\d{4,}) \((task|decision)\) as open: ")
 
 
 @dataclass(frozen=True)

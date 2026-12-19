@@ -73,9 +73,9 @@ SETTINGS_NOT_DONE = "Only the setting names and numbers are logged. Nothing was 
 REMOVED = "autonomy.yaml removed"
 
 _CLASS = re.compile(r"[a-z][a-z0-9_-]{0,39}")
-_REF = re.compile(r"Q-\d{4,}")
+_REF = re.compile(r"Q-[A-Z]?\d{4,}")
 _RECORD = re.compile(r"outcome (approved|edited|rejected|reverted) for class ([a-z][a-z0-9_-]{0,39}) recorded by "
-                     r"([^;|]{1,40})(?:; ref (Q-\d{4,}))?")
+                     r"([^;|]{1,40})(?:; ref (Q-[A-Z]?\d{4,}))?")
 _VALUE = r"(?:\d{1,7}|true|false)"
 _SETTING = rf"[a-z_]{{1,20}} {_VALUE}"
 _SET_FIRST = re.compile(r"autonomy\.yaml first logged \(sha256 ([0-9a-f]{64})\)")

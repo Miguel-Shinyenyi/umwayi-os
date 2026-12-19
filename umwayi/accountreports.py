@@ -80,7 +80,7 @@ EMPTY_REFUSED = "The report had no text after redaction."
 HANDOFF_FAILED = "The report could not be handed off. It is still new."
 
 _UID_RE = re.compile(r"[0-9a-f]{16}")
-_QUEUE_ID_RE = re.compile(r"Q-[0-9]{4,}")
+_QUEUE_ID_RE = re.compile(r"Q-[A-Z]?[0-9]{4,}")
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _LONG_RUN_RE = re.compile(r"[A-Za-z0-9+/=_-]{24,}")
 _PATH_RE = re.compile(r"/(?:Users|home)/\S*")

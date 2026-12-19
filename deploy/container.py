@@ -31,6 +31,7 @@ LABEL = "cooperative"
 # subscription token that `claude setup-token` prints, set from the Secret umwayi-cli-signin. `child_environ` also drops
 # any name `muse.is_key_variable` calls a key variable, so a later addition cannot leak one.
 PASSED_ON = ("GH_TOKEN", "NTFY_TOPIC", "NTFY_SERVER", "UMWAYI_BLOCKLIST", "CLAUDE_CODE_OAUTH_TOKEN")
+QUEUE_SIDE_ENV, QUEUE_SIDE = "UMWAYI_QUEUE_SIDE", "M"  # a word, never a secret (umwayi/taskqueue.py side_letter)
 HELPER_VARS = ("CLAUDE_CODE_OAUTH_TOKEN",)  # the one sign-in variable a CLI takes for a subscription, by name
 # G-0310 point 5: the subscription token is the admin's only. A project whose owner is not the admin gets no such variable,
 # in its environment or in its status command. The admin's user id is not in this repo: the owner puts it in the Secret
@@ -136,7 +137,8 @@ def token_allowed(project, environ) -> bool:
 
 def child_environ(project, environ) -> dict:
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "LANG": "C.UTF-8", "PYTHONPATH": TOOL,
-           "USER": project.user, "LOGNAME": project.user}
+           "USER": project.user, "LOGNAME": project.user,
+           QUEUE_SIDE_ENV: QUEUE_SIDE}  # G-0351: queue rows made in a container read Q-M0969, never the Mac's Q-0969
     for name in PASSED_ON:
         if name in HELPER_VARS and not token_allowed(project, environ):
             continue
