@@ -1,5 +1,5 @@
 date: 2026-12-19
-pr: none
+pr: 512
 what: the UI workflow code, a registry rendered for every helper, a publish refusal, an acceptance list and a run record
 tests: tests.test_g0342_ui_workflow (28 tests), the docs guards
 
