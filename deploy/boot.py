@@ -15,7 +15,6 @@ and never stops the slice. Standard library plus the project's own modules.
 """
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,14 +36,6 @@ def start_argv(root: str, guide: str) -> list:
     """Same call as `first_goal.start_argv`, with the planning text of the driver."""
     argv = first_goal.start_argv(root, guide)
     return [BOOT_TEXT if a == first_goal.TEXT else a for a in argv]
-
-
-def _run_start(argv) -> int:
-    try:
-        return subprocess.run(argv, cwd=first_goal.TOOL, check=False, timeout=START_TIMEOUT_S,
-                              env={**__import__("os").environ, "PYTHONPATH": first_goal.TOOL}).returncode
-    except (OSError, subprocess.SubprocessError):
-        return -1
 
 
 def pick_guide(root, listed) -> str | None:
@@ -123,7 +114,7 @@ def _plan_changes_no_file(root, goal) -> bool:
 
 
 def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, today, environ, kill_stopped, stop_asked,
-         out, log, run=None, approve=None, plan_ok=None, plannable=None, no_goal=None, guide_of=None, goals_of=None) -> bool:
+         out, log, run, approve=None, plan_ok=None, plannable=None, no_goal=None, guide_of=None, goals_of=None) -> bool:
     """One try at the first goal. True when a goal was started. Every seam has a real default; a test passes fakes."""
     try:
         if str(environ.get(ENV, "")).strip() == "0" or kill_stopped or stop_asked:
@@ -145,7 +136,7 @@ def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, to
         marker.write_text(today + "\n", encoding="utf-8")
         out(LINE_START.format(plan=first_goal.PLAN_UU, goal=first_goal.GOAL_UU))
         before = set((goals_of or _goals)(root))
-        code = (run or _run_start)(start_argv(str(root), guide))
+        code = run(start_argv(str(root), guide))
         added = [g for g in (goals_of or _goals)(root) if g not in before]
         goal = added[-1] if added else None
         out(f"Boot: the goal command ended with code {code}" + (f", goal {goal}." if goal else "."))

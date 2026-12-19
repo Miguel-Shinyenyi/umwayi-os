@@ -828,8 +828,16 @@ class Driver:
         """G-0343 (Q-0940): a slice with no approved goal starts the first planning goal itself (`deploy/boot.py` says how
         and what it never does). True when a goal was started. A failure here never stops the slice."""
         try:
-            from deploy import boot
+            from deploy import boot, first_goal
             from umwayi import kill
+
+            def start(argv) -> int:  # this file is one of the files that start processes; boot.py starts none
+                try:
+                    return subprocess.run(argv, cwd=first_goal.TOOL, stdin=subprocess.DEVNULL, check=False, timeout=boot.START_TIMEOUT_S,
+                                          env={**os.environ, "PYTHONPATH": first_goal.TOOL}).returncode
+                except (OSError, subprocess.SubprocessError):
+                    return -1
+            seams.setdefault("run", start)
             return boot.step(root=self.root, project_id=self.p.id, guides=getattr(self.p, "guides", ()),
                              panel_approves=bool(getattr(self.p, "panel_approves", False)),
                              daily_cap_uu=self.p.daily_cap_uu, spent_uu=rootstate.spent_today_uu(self.root, self.today()),
