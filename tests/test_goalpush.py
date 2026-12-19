@@ -397,6 +397,7 @@ class SignInTests(unittest.TestCase):
         plain, with_home = gg.spawn_env(False, environ), gg.spawn_env(True, environ)
         self.assertNotIn("HOME", plain)
         self.assertEqual(with_home.pop("HOME"), "/Users/someone")
+        self.assertEqual(with_home.pop("GH_TOKEN"), "x")  # G-0350: the helper of the push reads the token from here
         self.assertEqual(with_home, plain)
         self.assertNotIn("GH_TOKEN", plain)
         self.assertNotIn("HOME", gg.spawn_env(True, {"PATH": "/usr/bin", "HOME": "relative"}))

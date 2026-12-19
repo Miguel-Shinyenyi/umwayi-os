@@ -299,6 +299,9 @@ def git_env(environ=None) -> dict:
             "GIT_ATTR_NOSYSTEM": "1"}
 
 
+_TOKEN_NAMES = ("GH_TOKEN", "GITHUB_TOKEN")
+
+
 def spawn_env(home: bool = False, environ=None) -> dict:
     """`git_env`, plus `HOME` when `home` is True. Only the push of `goal publish` asks for it, so that the one credential helper
     it names (`gh auth git-credential`) finds the owner's own `gh` config. No other name of the caller's environment is added."""
@@ -306,6 +309,14 @@ def spawn_env(home: bool = False, environ=None) -> dict:
     env = git_env(environ)
     if home and environ.get("HOME", "").startswith("/"):
         env["HOME"] = environ["HOME"]
+    if home:
+        # G-0350: on Modal the owner's sign-in is the GH_TOKEN of the Secret `umwayi-github`, not a `gh` config file. The
+        # credential helper (`gh auth git-credential`) reads it from the environment of git, so the push and the fetch
+        # that use `home` pass the two names `gh` reads, and nothing else. A value is passed as it is, never read or logged.
+        for name in _TOKEN_NAMES:
+            value = environ.get(name)
+            if isinstance(value, str) and value and "\n" not in value and "\x00" not in value:
+                env[name] = value
     return env
 
 
