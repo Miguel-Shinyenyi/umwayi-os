@@ -4639,13 +4639,23 @@ The gate in `umwayi/guardask.py` asks the panel before the owner when a plan lis
 
 Two functions in `deploy/modal_projects.py` mount the Volume of every project: `set_flag`, which sets or clears the stop flag, and `shell_project`, the container for a person's terminal. That is safe only while there is one owner, who is allowed to see every project. With a second owner each project needs its own function or its own token. Session resume is assumed for every CLI and verified for none (`docs/helper-sessions.md`, table "Which resumes are verified"): a row flips only after a real run. The decision whether a swap also happens during a usage pause (Q-0905) is still open; swaps are triggered only by a model's usage limit being reached.
 
-### 547. The UI workflow with design tools is a design page only; no real tool was called and every vendor number is unverified (G-0342)
+### 547. The first goal starts by itself, and its approval path is unverified on Modal (G-0343)
+
+When a slice finds no approved goal, the driver now starts one planning goal itself (`deploy/boot.py`). It has run only against fakes. No real helper, no real `goal approve` and no Modal slice has run it.
+
+- The driver asks `goal approve` for the plan of that one goal only when the plan lists no file for any task. The command still asks the owner's rules for `panel_approve`. If the rules answer No, or no agent pair of agents.yaml qualifies, the plan waits and the owner's line is printed.
+- A claude-code agent needs both `model` and `effort` in agents.yaml to be a builder or tester here. The driver never invents them.
+- A project whose panel approves leaves the plan to the panel. The panel's own limits apply to it.
+- The driver starts the goal at most once a day, from a marker in the root's `.umwayi/`. A start that fails is not tried again the same day.
+- The planning goal is bound to the cap of 300 UU in all. A day with 100 UU already spent starts nothing.
+
+### 548. The UI workflow with design tools is a design page only; no real tool was called and every vendor number is unverified (G-0342)
 
 The page `docs/ui-workflow.md` designs a goal of kind `ui` that uses the goal creation path and the shadow mode path with five free design tools as extra helpers. Nothing is built: there is no kind `ui`, no acceptance list parser, no helper wrapper and no check script. No real tool has been called.
 
 The credit numbers and endpoints come from the owner's notes and were not checked against a vendor page. Four of the five tools use a browser sign in that a Modal worker cannot do, so the first lane is the owner's machine, and whether a copied login folder keeps a tool signed in on Modal is unverified. Whether each tool prints a usage limit line that `umwayi/usagepause.py` recognises is unknown, so a tool that runs out of credits may look like a failed run. A design tool makes screens and never judges them: the panel judges stay the existing CLI helpers.
 
-### 548. The design tool code only builds text and checks it; no helper config is written, no goal uses a tool and no add command has been run (G-0342)
+### 549. The design tool code only builds text and checks it; no helper config is written, no goal uses a tool and no add command has been run (G-0342)
 
 `umwayi/designtools.py` builds the argument list that adds a design tool to a helper, but nothing runs it and nothing writes a config file, so a helper has no tool until the owner says go and a later change does it. Every list comes from the helper's own help text, read once on 2026-12-19, and none has been run; a flag may differ in another version. Kimi has no way to add a server, so it gets no design tool. A UI goal is marked only by a `UI:` start of its text, and no planner or runner reads the mark yet. The acceptance list is parsed but nothing checks a screen against it. The vendor numbers and endpoints are the owner's notes, not checked against a vendor page.
 
