@@ -127,7 +127,7 @@ class DataRuleFailsClosedTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         (Path(tmp.name) / "units.yaml").write_text(text + PROPOSED_UNITS, encoding="utf-8")
         loaded = units.load(Path(tmp.name), TODAY)
-        self.assertEqual(loaded.problems if hasattr(loaded, "problems") else [], [])
+        self.assertEqual(units.check_text(text + PROPOSED_UNITS, TODAY)[1], [])  # G-0338 point 7: a direct call, no hasattr fallback
         for name in routetable.names():
             self.assertEqual(loaded.providers[name].cost_kind, "free_credits", name)
 
@@ -145,18 +145,23 @@ class StaticGuardTests(unittest.TestCase):
 
 
 class SigninRateFailsOpenTests(unittest.TestCase):
-    """G-0307 point 5."""
+    """G-0307 point 5, changed by G-0338 point 1: a corrupt record now fails CLOSED for a short lock (see
+    tests/test_g0362_security_a.py). What stays here: the line holds no secret, the record is replaced, and every
+    source counts again after the lock."""
 
-    def test_a_corrupt_record_is_reset_and_the_line_is_returned_with_no_secret(self):
+    def test_a_corrupt_record_is_replaced_and_the_line_holds_no_secret(self):
         ctx, store, *_ = make_ctx(self)
         store.counter_path("signin-rate").write_text("not json 203.0.113.9", encoding="utf-8")
-        line = accountauth.check_signin_rate(store, "203.0.113.9", NOW)
-        self.assertEqual(line, accountauth.SIGNIN_RESET_LINE)
-        self.assertNotIn("203.0.113", line)
-        self.assertNotIn("not json", line)
-        record = json.loads(store.counter_path("signin-rate").read_text())
-        self.assertEqual(sum(len(v) for v in record.values()), 1)
-        self.assertIsNone(accountauth.check_signin_rate(store, "203.0.113.9", NOW))  # a good record returns nothing
+        logged = []
+        with self.assertRaises(accounts.AccountsError):
+            accountauth.check_signin_rate(store, "203.0.113.9", NOW, logged.append)
+        self.assertEqual(logged, [accountauth.SIGNIN_RESET_LINE])
+        self.assertNotIn("203.0.113", logged[0])
+        self.assertNotIn("not json", logged[0])
+        self.assertEqual(json.loads(store.counter_path("signin-rate").read_text()), {})
+        later = NOW + accountauth.SIGNIN_LOCK_S
+        self.assertIsNone(accountauth.check_signin_rate(store, "203.0.113.9", later))
+        self.assertIsNone(accountauth.check_signin_rate(store, "203.0.113.9", later))  # a good record returns nothing
 
     def test_the_routes_layer_records_the_line_through_ctx_log(self):
         ctx, store, *_ = make_ctx(self)
@@ -166,28 +171,31 @@ class SigninRateFailsOpenTests(unittest.TestCase):
         with mock.patch.object(accountauth, "verify_id_token", side_effect=accountauth.AuthRefused("bad")):
             status = call(ctx, "POST", "/api/signin", body={"id_token": "t"},
                           headers={"x-umwayi-source": "203.0.113.9"})[0]
-        self.assertEqual(status, 401)  # the attempt was counted and refused on its token, not locked out
+        self.assertEqual(status, 429)  # fail closed: the corrupt record locks sign in for a short time
         self.assertEqual(logged, [accountauth.SIGNIN_RESET_LINE])
         self.assertNotIn("203.0.113", logged[0])
 
-    def test_a_context_without_a_log_still_resets_and_counts(self):
+    def test_a_context_without_a_log_still_fails_closed(self):
         ctx, store, *_ = make_ctx(self)
         self.assertFalse(hasattr(ctx, "log"))
         store.counter_path("signin-rate").write_text("not json", encoding="utf-8")
         with mock.patch.object(accountauth, "verify_id_token", side_effect=accountauth.AuthRefused("bad")):
             status = call(ctx, "POST", "/api/signin", body={"id_token": "t"},
                           headers={"x-umwayi-source": "203.0.113.9"})[0]
-        self.assertEqual(status, 401)
+        self.assertEqual(status, 429)
 
-    def test_a_bad_shape_is_reset_too_and_other_sources_keep_counting(self):
+    def test_a_bad_shape_is_reset_too_and_every_source_counts_again_after_the_lock(self):
         ctx, store, *_ = make_ctx(self)
         store.counter_path("signin-rate").write_text(json.dumps({"abc": "nope"}), encoding="utf-8")
-        self.assertEqual(accountauth.check_signin_rate(store, "198.51.100.1", NOW), accountauth.SIGNIN_RESET_LINE)
-        for _ in range(accountauth.SIGNIN_MAX - 1):
-            accountauth.check_signin_rate(store, "198.51.100.1", NOW)
         with self.assertRaises(accounts.AccountsError):
             accountauth.check_signin_rate(store, "198.51.100.1", NOW)
-        accountauth.check_signin_rate(store, "198.51.100.2", NOW)  # a second source is not locked out
+        later = NOW + accountauth.SIGNIN_LOCK_S
+        for _ in range(accountauth.SIGNIN_MAX):
+            accountauth.check_signin_rate(store, "198.51.100.1", later)
+        with self.assertRaises(accounts.AccountsError):
+            accountauth.check_signin_rate(store, "198.51.100.1", later)
+        accountauth.check_signin_rate(store, "198.51.100.2", later)  # a second source is not locked out
+        accountauth.check_signin_rate(store, "198.51.100.1", later + accountauth.SIGNIN_WINDOW_S + 1)
 
     def test_callers_with_no_known_source_cannot_lock_out_a_known_source(self):
         ctx, store, *_ = make_ctx(self)

@@ -1,0 +1,7 @@
+section: Security
+title: Sign in fails closed, tokens carry no git hooks, self view tests
+number: 564
+
+- A corrupt sign in rate record now refuses every sign in for five minutes (`SIGNIN_LOCK_S`, chosen over refusing for as long as the file stays corrupt, because the file is replaced at once and the lock is the only cost). The lock is one small file `signin-lock` next to the record. An unreadable lock file counts as locked. The shared bucket of callers with no known source is 30 attempts in ten minutes, three times a known source, down from 100: one anonymous caller can still lock out the other anonymous callers, and a known source is never touched by it. Behind Modal's proxy every caller has a source, so the bucket is a fallback.
+- Git calls that carry `GH_TOKEN` or `GITHUB_TOKEN` also carry `GIT_CONFIG_COUNT=1` with `core.hooksPath=/dev/null` in the environment. The same setting was already in the argument list of every call (`-c core.hooksPath=/dev/null`); the environment copy holds for a caller that builds its own list. Unverified on Modal.
+- The self view tests now prove a missing cookie is a 401 and a non admin a 403 on all six routes, each admin read is exactly one audit entry, and a panel helper with no data rule (unset, false or not exactly true) never receives the goal or the chat. The functions of `accountboard` and `accountchat` that `selfview` calls are public (`read_chat`, `check_text` and the rest), so a refactor of either module fails an import, not a silent call.

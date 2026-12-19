@@ -98,31 +98,30 @@ class SingleOwnerTests(unittest.TestCase):
                          (True, ""))
 
     def test_two_owners_give_a_line_with_the_count_and_no_id(self):
-        ok, line = pj.single_owner([SimpleNamespace(owner="alice-id"), SimpleNamespace(owner="bob-id")])
+        ok, line = pj.single_owner([SimpleNamespace(owner="a1b2c3d4e5f60718"), SimpleNamespace(owner="0918273645fedcba")])
         self.assertFalse(ok)
         self.assertIn("2 different owners", line)
-        self.assertNotIn("alice-id", line)
+        self.assertNotIn("a1b2c3d4e5f60718", line)
 
     def test_the_real_file_passes(self):
         self.assertTrue(pj.single_owner(pj.load())[0])
 
     def test_check_refuses_two_owners(self):
+        """G-0363 (guide G-0334 p3): the rows are built from the smallest valid row, so only the owner count can fail."""
+        small = {"id": "one", "kind": "hackathon", "repo": "https://github.com/someone/one", "branch_prefix": "umwayi/",
+                 "volume": "umwayi-project-one", "queue_file": "queue.md", "daily_cap_uu": 100, "schedule": "0 */6 * * *",
+                 "enabled": False, "licence": "MIT"}
+        rows = [dict(small, id="self", kind="self", volume="umwayi-project-self", owner="a1b2c3d4e5f60718"), dict(small, id="two", repo="https://github.com/someone/two", volume="umwayi-project-two", owner="0918273645fedcba")]
         with tempfile.TemporaryDirectory() as tmp:
-            data = json.loads((REPO / "deploy" / "projects.json").read_text())
-            rows = data if isinstance(data, list) else data["projects"]
-            second = dict(rows[0], id="other", owner="someone-else")
-            for k in ("user", "volume"):
-                if k in second:
-                    second[k] = second[k] + "x"
-            rows.append(second)
             f = Path(tmp) / "projects.json"
-            f.write_text(json.dumps(data))
+            f.write_text(json.dumps({"version": 1, "projects": rows}))
             out = []
-            try:
-                code = pj.main(["check", str(f)], out=out.append)
-            except pj.ProjectsError:
-                code = 2
-            self.assertEqual(code, 2)
+            code = pj.main(["check", str(f)], out=out.append)
+        self.assertEqual(code, 2)
+        self.assertEqual(len(out), 1)
+        self.assertIn("2 different owners", out[0])
+        self.assertNotIn("a1b2c3d4e5f60718", out[0])
+        self.assertNotIn("0918273645fedcba", out[0])
 
 
 if __name__ == "__main__":

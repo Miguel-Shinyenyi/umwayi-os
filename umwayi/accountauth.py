@@ -35,6 +35,7 @@ __all__ = [
     "SIGNIN_MAX",
     "SIGNIN_RESET_LINE",
     "SIGNIN_UNKNOWN_MAX",
+    "SIGNIN_LOCK_S",
     "SIGNIN_WINDOW_S",
     "check_signin_rate",
     "AuthRefused",
@@ -50,8 +51,9 @@ __all__ = [
 AUTH_REFUSED = "The sign in could not be verified."
 SIGNIN_MAX = 10  # attempts per source in the window, counted whether they succeed or not (G-0306 point 6)
 SIGNIN_WINDOW_S = 600
-SIGNIN_UNKNOWN_MAX = 100  # the shared bucket of callers with no known source: ten times a known source (G-0307 point 5)
+SIGNIN_UNKNOWN_MAX = 30  # the shared bucket of callers with no known source: three times a known source (G-0338 point 1)
 SIGNIN_RESET_LINE = "The sign in rate record could not be read and was reset."
+SIGNIN_LOCK_S = 300  # a corrupt rate record locks every sign in for five minutes (fail closed, G-0338 point 1)
 SIGNIN_SOURCES_MAX = 2000  # sources kept in the record; the oldest go first
 SESSION_TTL_S = 86400
 _IAT_SKEW_S = 60
@@ -330,25 +332,38 @@ def sign_in(store, admin_emails, identity, now):
     raise AuthRefused(AUTH_REFUSED)
 
 
-def check_signin_rate(store, source, now):
+def _signin_locked(store, tick) -> bool:
+    """True while the short lock written after a corrupt rate record is on. An unreadable lock file counts as locked."""
+    path = store.counter_path("signin-lock")
+    try:
+        until = json.loads(fsutil.read_regular(path, 1024).decode("utf-8"))
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    if isinstance(until, bool) or not isinstance(until, int):
+        return True
+    return tick < until
+
+
+def check_signin_rate(store, source, now, log=None):
     """Count one sign in attempt for this source and refuse the 11th within ten minutes with RATE_LIMITED.
 
     The source is hashed before it is stored, so the record holds no address. A source that is not a non blank
     string shares one bucket, which allows SIGNIN_UNKNOWN_MAX attempts so that one anonymous caller cannot lock out
-    every other (G-0307 point 5). A record that cannot be read or has a bad shape is dropped, one fixed line is
-    written to stderr, and the count starts again: it fails open per source, because a corrupt file must not lock
-    out every sign in. Stamps older than the window and the oldest sources past SIGNIN_SOURCES_MAX are dropped on
-    every write.
-
-    It returns SIGNIN_RESET_LINE when it reset an unreadable record and None otherwise. The caller logs the line; this
-    module has no output of its own. The line holds no source, hash or record text."""
+    every other (G-0307 point 5). A record that cannot be read or has a bad shape fails CLOSED (G-0338 point 1): the
+    record is replaced by an empty one, every sign in is refused with RATE_LIMITED for SIGNIN_LOCK_S seconds, and `log`
+    (when callable) gets one fixed line, SIGNIN_RESET_LINE, with no source, hash or record text. Stamps older than the
+    window and the oldest sources past SIGNIN_SOURCES_MAX are dropped on every write. It returns None."""
     tick = int(now)
     known = isinstance(source, str) and bool(source.strip())
     key = hashlib.sha256(str(source if known else "unknown").encode("utf-8")).hexdigest()[:16]
     limit = SIGNIN_MAX if known else SIGNIN_UNKNOWN_MAX
-    reset = False
+    corrupt = False
     path = store.counter_path("signin-rate")
     with store.locked():
+        if _signin_locked(store, tick):
+            raise accounts.AccountsError(accounts.RATE_LIMITED)
         try:
             data = fsutil.read_regular(path, 256 * 1024)
             record = json.loads(data.decode("utf-8"))
@@ -361,17 +376,26 @@ def check_signin_rate(store, source, now):
                 for v in record.values())):
             record = None
         if record is None:
-            reset = True
+            corrupt = True
             record = {}
-        live = {k: [x for x in v if tick - SIGNIN_WINDOW_S < x <= tick] for k, v in record.items()}
-        live = {k: v for k, v in live.items() if v}
-        stamps = live.get(key, [])
-        if len(stamps) >= limit:
-            raise accounts.AccountsError(accounts.RATE_LIMITED)
-        live[key] = stamps + [tick]
-        if len(live) > SIGNIN_SOURCES_MAX:
-            keep = sorted(live, key=lambda k: live[k][-1], reverse=True)[:SIGNIN_SOURCES_MAX]
-            live = {k: live[k] for k in keep}
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fsutil.atomic_write(path, (json.dumps(live, sort_keys=True) + "\n").encode("utf-8"))
-    return SIGNIN_RESET_LINE if reset else None
+        if corrupt:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fsutil.atomic_write(path, b"{}\n")
+            fsutil.atomic_write(store.counter_path("signin-lock"), (json.dumps(tick + SIGNIN_LOCK_S) + "\n").encode("utf-8"))
+        else:
+            live = {k: [x for x in v if tick - SIGNIN_WINDOW_S < x <= tick] for k, v in record.items()}
+            live = {k: v for k, v in live.items() if v}
+            stamps = live.get(key, [])
+            if len(stamps) >= limit:
+                raise accounts.AccountsError(accounts.RATE_LIMITED)
+            live[key] = stamps + [tick]
+            if len(live) > SIGNIN_SOURCES_MAX:
+                keep = sorted(live, key=lambda k: live[k][-1], reverse=True)[:SIGNIN_SOURCES_MAX]
+                live = {k: live[k] for k in keep}
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fsutil.atomic_write(path, (json.dumps(live, sort_keys=True) + "\n").encode("utf-8"))
+    if corrupt:
+        if callable(log):
+            log(SIGNIN_RESET_LINE)
+        raise accounts.AccountsError(accounts.RATE_LIMITED)
+    return None

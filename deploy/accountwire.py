@@ -116,7 +116,7 @@ def prove(tool, secret_ref) -> dict:
             return {"ok": False, "account": None}
         try:
             accounttools._check_account_name(account)  # noqa: SLF001  same shape rule as verify
-            accountchat._check_secret(account)  # noqa: SLF001  token shaped answers refuse, like verify
+            accountchat.check_secret(account)  # noqa: SLF001  token shaped answers refuse, like verify
         except Exception:  # noqa: BLE001  a shaped answer is a failed proof
             return {"ok": False, "account": None}
         return {"ok": True, "account": account}

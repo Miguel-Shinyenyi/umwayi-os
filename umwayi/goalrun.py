@@ -584,9 +584,9 @@ def _gate_refusal(agent, result) -> str:
     for line in getattr(result, "lines", None) or []:
         if isinstance(line, str) and line.startswith("no: "):
             name, _, detail = line[4:].partition(": ")
-            return f'Gate: agent {agent} refused at check "{name}": {_gate_text(detail)}'
-    return (f"Gate: agent {agent} refused (code {getattr(result, 'code', '?')}); "
-            f"run umwayi agent check {agent} for the failed check")
+            return f'Gate: agent {_gate_text(agent)} refused at check "{name}": {_gate_text(detail)}'
+    return (f"Gate: agent {_gate_text(agent)} refused (code {getattr(result, 'code', '?')}); "
+            f"run umwayi agent check {_gate_text(agent)} for the failed check")
 
 
 class StopFlag:
@@ -2628,7 +2628,7 @@ class _Run:
         try:
             return agents.find(agents.load(self.root), agent).platform
         except (UsageError, ConfigError) as e:
-            self.say(f"Gate: agent {agent} is not in agents.yaml or the file cannot be read: {_gate_text(e)}")  # G-0361
+            self.say(f"Gate: agent {_gate_text(agent)} is not in agents.yaml or the file cannot be read: {_gate_text(e)}")  # G-0361
             self.finish("agent_cannot_be_gated")
 
     def goal_stopped(self):
