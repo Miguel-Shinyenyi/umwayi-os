@@ -371,7 +371,7 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
     counts the `PANEL_HELPERS` with a working sign-in. Every line holds names only, never a value."""
     import shutil
     which = which or shutil.which
-    lines, signed, installed = [], 0, False
+    lines, signed, installed, unchecked, deferred = [], 0, False, 0, False
     for name in HELPER_COMMANDS:
         if not which(name):
             continue
@@ -379,6 +379,7 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
         notes = {}
         state = _signed_in(name, environ, project, which, run, notes, fallback)
         if notes.get(f"{name}_deferred"):
+            deferred = True
             lines.append(f"project {project.id}: helper {name}: sign in check deferred, the project user does not exist yet "
                          "(it runs again after the login files are installed).")
             continue
@@ -390,6 +391,8 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
                          + (" and it worked." if state else " and it failed too."))
             lines.append(f"project {project.id}: claude fallback call ran (exit {notes.get('claude_exit')})")
         if state is None:
+            if name in PANEL_HELPERS:
+                unchecked += 1
             lines.append(f"project {project.id}: helper {name}: installed, {UNCHECKED} (it has no status command).")
         elif state:
             lines.append(f"project {project.id}: helper {name}: signed in.")
@@ -401,7 +404,7 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
                 seen = f"could not run: {notes[f'{name}_fault']}"
             lines.append(f"project {project.id}: helper {name}: not signed in" + (f" ({seen})" if seen else "")
                          + f" (repair: {SIGNIN_REPAIR[name]}).")
-    return {"lines": lines, "signed": signed, "installed": installed}
+    return {"lines": lines, "signed": signed, "installed": installed, "unchecked": unchecked, "deferred": deferred}
 
 
 def sign_in_problem(report, files_on_volume=None) -> str | None:
@@ -419,7 +422,14 @@ def sign_in_problem(report, files_on_volume=None) -> str | None:
     return NO_SIGN_IN
 
 
-def panel_short_line(project_id, signed: int) -> str:
+
+def panel_short_line(project_id, signed: int, unchecked: int = 0) -> str:
+    """The panel needs one helper each of claude, muse and opencode. A panel helper with no status command (OpenCode)
+    is named as not checked: it is neither counted as signed in nor said to be out."""
+    if unchecked:
+        return (f"project {project_id}: {signed} of 3 panel platforms signed in, {unchecked} not checkable (no status "
+                "command, so it is judged by its login files and by use): the panel needs one helper each of claude, muse "
+                "and opencode.")
     return (f"project {project_id}: {signed} of 3 panel platforms signed in: the panel needs one helper each of "
             "claude, muse and opencode and will do nothing in this container.")
 
@@ -449,7 +459,8 @@ def helper_problem(environ, which=None, project=None, run=None) -> str | None:
 
 UNPINNED, CHANGED = "helper_unpinned", "helper_version_changed"
 PIN_ENV, VERSIONS_ENV = "UMWAYI_HELPER_PIN", "UMWAYI_HELPER_VERSIONS"
-_VERSION = re.compile(r"\b(\d{1,6}\.\d{1,6}\.\d{1,12})\b")  # Amp's third number has ten digits
+# Amp's third number has ten digits. No \b: OpenCode prints "v2.3.0", and a word edge does not sit between "v" and "2".
+_VERSION = re.compile(r"(?<![\d.])(\d{1,6}\.\d{1,6}\.\d{1,12})(?![\d.])")
 
 
 def _version_of(path: str) -> str:
@@ -458,10 +469,11 @@ def _version_of(path: str) -> str:
     try:  # OpenCode makes a log folder under HOME before it prints anything, so HOME must be writable: a throw away folder
         with tempfile.TemporaryDirectory() as scratch:
             r = subprocess.run([path, "--version"], capture_output=True, text=True, errors="replace", timeout=30, check=False,
-                               env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": scratch, "LANG": "C.UTF-8"})
+                               env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": scratch, "LANG": "C.UTF-8", "TMPDIR": scratch,
+                                "XDG_CONFIG_HOME": scratch, "XDG_DATA_HOME": scratch, "XDG_CACHE_HOME": scratch, "XDG_STATE_HOME": scratch})
     except (OSError, subprocess.SubprocessError):
         return "unknown"
-    m = _VERSION.search(r.stdout or "")
+    m = _VERSION.search(r.stdout or "") or _VERSION.search(r.stderr or "")  # some CLIs print the version on stderr
     return m.group(1) if r.returncode == 0 and m else "unknown"
 
 
@@ -530,8 +542,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     report = signin_report(project, environ, which, run, capture, fallback=fallback)
     for line in report["lines"]:  # one line per helper, names only, before anything is restored or started
         out(line)
-    if report["installed"] and report["signed"] < 3:
-        out(panel_short_line(project.id, report["signed"]))
+    if report["installed"] and report["signed"] < 3 and not report["deferred"]:  # a deferred check says nothing yet
+        out(panel_short_line(project.id, report["signed"], report["unchecked"]))
     # the owner's own folder, or none: a project never reads another user's folder, and has no fallback to the admin's
     login_base = login_store.owner_base(logins, getattr(project, "owner", None)) if logins else None
     on_volume = login_store.present(login_base) if logins else {}
@@ -575,6 +587,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             again = signin_report(project, environ, which, run, capture, fallback=fallback)
             for text in again["lines"]:
                 out(text)
+            if report["deferred"] and again["signed"] < 3:  # the line that was held back, now with real counts
+                out(panel_short_line(project.id, again["signed"], again["unchecked"]))
             if sign_in_problem(again) is not None:
                 out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[NO_SIGN_IN]}. Nothing was started.")
                 return dict(result, exit=3, why=NO_SIGN_IN)
