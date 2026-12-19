@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 517
 what: the guide's follow up points on pull requests 497, 498 and 499 (G-0315, G-0316, G-0317) that need no owner file
 tests: python3 -m unittest tests.test_g0319_pythonpath tests.test_g0318_seat_wiring tests.test_g0316_seats tests.test_g0315_probe_routes tests.test_g0313_g0314
 

@@ -1,5 +1,5 @@
 date: 2026-12-18
-pr: none
+pr: 517
 what: an agent in agents.yaml may list `aliases`, old names that still find it, so the helpers can be renamed by their CLI without breaking old goal files, queue rows or rules. New `canonical` in `umwayi/agents.py`; `docs/helper-rename.md` holds the exact edits.
 tests: python3 -m unittest tests.test_g0321_aliases tests.test_docs tests.test_generated_files tests.test_merge_main
 

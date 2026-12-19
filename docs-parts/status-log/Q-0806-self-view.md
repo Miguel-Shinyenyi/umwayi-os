@@ -1,5 +1,5 @@
 date: 2026-12-17
-pr: none
+pr: 517
 what: Q-0806, the admin sees umwayi-os itself as a live, interactive self building project with private items
 tests: python3 -m unittest tests.test_q0806_self_view
 

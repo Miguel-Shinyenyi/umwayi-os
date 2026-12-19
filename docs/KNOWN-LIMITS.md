@@ -4737,6 +4737,14 @@ Owner said yes 2026-12-19: a seed staged with `.again` now replaces `main-goal.m
 
 Confirmed on Modal 2026-12-19: the seeded agents.yaml held the owner's own folder in every workdir, so `agent validate` listed nine problems and the boot failed. The seed (deploy/seed.py) now rewrites a missing absolute workdir to `<home>/agentwork` when it places or replaces agents.yaml. Unverified on Modal: the next seed and slice. A workdir on another machine that happens to exist here is kept as it is.
 
+### 558. Why umwayi-os did not run properly on Modal, found 2026-12-19: personal rules and budget files, log lines, the GitHub token (G-0350)
+
+The owner's live `rules.yaml` (1010 lines, hidden from git on the Mac) and `units.yaml` never reached Modal: the root there is a clone of the repo, which holds the generic copies, so the first planning run ended with `rules_said_ask`. The seed (deploy/seed.py) now carries both, replaces the staged copy on any seed, rewrites the three worktree prefix keys of `rules.yaml` by key, and hides each replaced tracked file from git through the driver's git seam so a fast forward is not refused. Anything edited in those two files directly on Modal is lost at the next seed. Only those three keys are rewritten: any other Mac path in a rule stays. The seed ships `units.yaml` as the Mac copy (open budget mode), which the owner must confirm. Unverified on Modal.
+
+Log lines fixed (deploy/container.py, deploy/boot.py, umwayi/goalloop.py): `opencode unknown` came from a version pattern that did not match `v2.3.0`; the panel short line was printed before the project user existed and left OpenCode out, and is now held and printed again with real counts (OpenCode has no status command, so it is judged by its login files and by use); Boot no longer says a plan waits for approval when no plan was made; the loop says no goal is approved when none is. The queue id collision between Modal and the Mac (Q-0969 on both) is NOT fixed: rule B names no id range, so it is an owner decision (side letter, a high range, or no numbered row on Modal).
+
+Pushes and fetches of a goal (umwayi/goalgit.py) passed no GitHub token to git, so every push would have failed on Modal. `spawn_env(home=True)` now passes `GH_TOKEN` and `GITHUB_TOKEN` when set, and only then. The Secret `umwayi-github` must hold a fine grained token for the project repo (contents and pull requests): unverified. The goal run path after the push step, and whether a goal made with no plan is planned again, were not traced.
+
 ## Agent aliases (G-0321), found while building it
 
 ### 553. an alias finds an agent by an old name, and only the readers listed here resolve it

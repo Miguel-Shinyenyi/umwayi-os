@@ -1,5 +1,5 @@
 date: 2026-12-17
-pr: none
+pr: 517
 what: G-0307, G-0308 and G-0301 points 6 to 8, the guide's points on pull requests 490, 491 and 478
 tests: python3 -m unittest tests.test_g0307_fixes
 
