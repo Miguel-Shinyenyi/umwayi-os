@@ -33,7 +33,8 @@ class SigninLockTests(unittest.TestCase):  # G-0343 point 1
 
     def test_the_lock_line_names_the_owner_command(self):
         self.assertIn(accountauth.SIGNIN_CLEAR_COMMAND, accountauth.SIGNIN_RESET_LINE)
-        self.assertIn("python3 -m umwayi.accountauth clear-lock", accountauth.SIGNIN_RESET_LINE)
+        self.assertIn("accountauth.main(sys.argv[1:])", accountauth.SIGNIN_RESET_LINE)
+        self.assertIn("clear-lock --store DIR", accountauth.SIGNIN_RESET_LINE)
 
     def test_the_lock_expires_after_300_seconds_and_not_before(self):
         store, _ = _store(self)

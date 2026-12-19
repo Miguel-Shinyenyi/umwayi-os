@@ -54,7 +54,8 @@ AUTH_REFUSED = "The sign in could not be verified."
 SIGNIN_MAX = 10  # attempts per source in the window, counted whether they succeed or not (G-0306 point 6)
 SIGNIN_WINDOW_S = 600
 SIGNIN_UNKNOWN_MAX = 30  # the shared bucket of callers with no known source: three times a known source (G-0338 point 1)
-SIGNIN_CLEAR_COMMAND = "python3 -m umwayi.accountauth clear-lock --store DIR"  # the owner command, G-0343 point 1 (DIR holds `accounts/`)
+SIGNIN_CLEAR_COMMAND = ("python3 -c 'import sys; from umwayi import accountauth; sys.exit(accountauth.main(sys.argv[1:]))' "
+                        "clear-lock --store DIR")  # the owner command, G-0343 point 1 (DIR holds `accounts/`)
 SIGNIN_RESET_LINE = ("The sign in rate record could not be read and was reset. Every sign in is refused for 5 minutes; "
                      "the owner clears this now with: " + SIGNIN_CLEAR_COMMAND)
 SIGNIN_LOCK_S = 300  # a corrupt rate record locks every sign in for five minutes (fail closed, G-0338 point 1)
@@ -419,28 +420,24 @@ def clear_signin_lock(store) -> bool:
     return True
 
 
-def main(argv=None, out=None) -> int:
-    """`python3 -m umwayi.accountauth clear-lock --store DIR`: the owner command that clears the sign in lock. It opens the
-    file store under DIR (the folder that holds `accounts/`, `/vol/accounts` on Modal), needs no web route and no account.
-    Exit 0 after it cleared a lock or found none, 2 for a usage fault."""
-    import sys
+def main(argv, out=None) -> int:
+    """The owner command that clears the sign in lock, run as `SIGNIN_CLEAR_COMMAND` (the shell line passes `sys.argv[1:]`; this
+    module imports no `sys`). It opens the file store under DIR (the folder that holds `accounts/`, `/vol/accounts` on Modal),
+    needs no web route and no account. `out` is a file like object, the standard output when left out. Exit 0 after it cleared
+    a lock or found none, 2 for a usage fault."""
 
-    out = sys.stdout if out is None else out
-    args = list(sys.argv[1:] if argv is None else argv)
+    def say(text):
+        print(text, file=out)
+
+    args = list(argv)
     if len(args) != 3 or args[0] != "clear-lock" or args[1] != "--store" or not args[2]:
-        out.write("usage: python3 -m umwayi.accountauth clear-lock --store DIR\n")
+        say("usage: " + SIGNIN_CLEAR_COMMAND)
         return 2
     try:
         store = accounts.FileStore.open(args[2])
         cleared = clear_signin_lock(store)
     except (accounts.AccountsError, OSError):
-        out.write("The sign in lock could not be cleared.\n")
+        say("The sign in lock could not be cleared.")
         return 2
-    out.write("The sign in lock was cleared.\n" if cleared else "There was no sign in lock.\n")
+    say("The sign in lock was cleared." if cleared else "There was no sign in lock.")
     return 0
-
-
-if __name__ == "__main__":  # pragma: no cover
-    import sys
-
-    sys.exit(main())
