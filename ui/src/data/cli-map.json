@@ -777,6 +777,16 @@
           "help": "try one free CLI route once with a tiny read-only prompt and record the result; 0, 3 or 64. A probe never enables a route",
           "line": "try one free CLI route once with a tiny read-only prompt and record the result",
           "children": []
+        },
+        {
+          "name": "caps",
+          "path": [
+            "agent",
+            "caps"
+          ],
+          "help": "read only: the working helpers and the helpers with a signed in design tool; with --probe-design NAME, record that helper's design tools first; 0, 3 or 64",
+          "line": "read only: the working helpers and the helpers with a signed in design tool",
+          "children": []
         }
       ]
     },
