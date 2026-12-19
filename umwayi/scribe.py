@@ -160,9 +160,11 @@ def scrub_message(text, limit=LINE_MAX, worktree=None) -> str:
     cut to `limit`. `clean_line` stays the rule for the builder's lines; both use the same patterns. Empty text gives \"\"."""
     if not isinstance(text, str):
         return ""
-    out = "".join(c for c in text if c.isprintable()).strip()
+    # G-0343 point 3: a newline or a tab between the words is a space, not nothing, or `Bearer` and the token after it run together
+    # and the word is no longer found; and the word after Bearer goes with it, whatever its length.
+    out = "".join(" " if c in "\r\n\t" else c for c in text if c.isprintable() or c in "\r\n\t").strip()
     out = _EMAIL.sub("<email>", out)
-    out = _BEARER.sub("<redacted>", out)
+    out = re.sub(_BEARER.pattern + r"\s*\S*", "<redacted>", out)
     out = re.sub(_WORDISH.pattern + r"\s*\S*", "<redacted>", out)  # the secret-like name and the word after it
     base = os.path.abspath(worktree) if worktree else None
 

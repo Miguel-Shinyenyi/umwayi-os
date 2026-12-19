@@ -1,0 +1,6 @@
+date: 2026-12-20
+pr: none
+what: the small guide points of G-0343 and G-0344 (Q-1017 to Q-1020, Q-1022 to Q-1025, Q-1027)
+tests: tests.test_g0369_guide_points_343_344 and the related deploy, scribe and goal modules pass
+
+This change answers the guide's reviews of pull requests 522 and 523. The sign in lock gets an owner command that clears it, named in the lock line, and a test that it expires after 300 seconds (Q-1017). A real git test shows a repo hook does not run when the token is present (Q-1018). The scrub gets tests for the known token prefixes and a JWT, a leak of a Bearer word followed by a newline or tab is fixed, and the limits part says which shapes are not covered (Q-1019). The docs and the queue were checked: Q-m6 and the Stitch lane say owner decision open and a test keeps it (Q-1020). The sessions limits part says who can read the session files, a session file over 50 MiB prints one line when it is left out of the snapshot, and a test shows a restore brings the session file back without the credentials beside it (Q-1027). The plan context trim never drops a file the task text names (Q-1022). The status bullet of docs/goals.md that stood twice is one bullet (Q-1023). The slice prints how many votes the panel took (Q-1024). The docs say which plans never go to the panel (Q-1025). Nothing ran on Modal.

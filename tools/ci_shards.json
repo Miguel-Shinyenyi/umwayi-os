@@ -1284,6 +1284,10 @@
    "seconds": 0.5,
    "shard": 6
   },
+  "tests/test_g0369_guide_points_343_344.py": {
+   "seconds": 2.0,
+   "shard": 3
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

@@ -1212,6 +1212,7 @@ class Driver:
                     self.clear_task(goal, task)
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel could not vote on what waits.")
+        self.out(f"Panel: {done} votes this slice")  # G-0344 point 4: each vote spends helper allowance, so the count is said
         return done
 
     def clear_task(self, goal, task) -> bool:

@@ -840,6 +840,26 @@ class ShadowTests(Case):
         self.assertEqual(go(dataclasses.replace(with_panel, panel_approves=True)), 1)  # the plan has its row; the answer again
         self.assertEqual(votes, [("answer", "G-0001", "T-01", True)])
 
+    def test_the_slice_says_how_many_votes_the_panel_took(self):
+        # G-0344 point 4: each vote spends helper allowance, so the count is printed after the votes
+        def plan(root, goal, guide, names, **kw):
+            from deploy import shadow as sh
+            from umwayi import panel
+            sh.append_row(kw["shadow_file"], panel.vote_row("plan", goal, None, "merge", None))
+
+        d = self.driver(dataclasses.replace(PROJECT, panel=("a", "b", "c")))
+        self.home.mkdir(parents=True, exist_ok=True)
+        state = rootstate.RootState(False, 0, (), {}, ("G-0007",), {})
+        from umwayi import goalstate as gs
+        with mock.patch.object(rootstate, "read", return_value=state), \
+                mock.patch.object(gs, "read_goal", return_value={"guide": "a", "builder": "b"}):
+            self.assertEqual(d.vote_waiting(plan=plan, answer=lambda *a, **kw: None), 1)
+        self.assertIn("Panel: 1 votes this slice", self.out)
+        self.out.clear()
+        d = self.driver(PROJECT)  # no panel: nothing is voted and no count is printed
+        self.assertEqual(d.vote_waiting(), 0)
+        self.assertFalse([line for line in self.out if line.startswith("Panel:")])
+
     def test_an_accepted_plan_that_still_waits_is_approved_again_with_no_new_vote_a_few_times(self):
         from deploy import panelstep, shadow as sh
         from umwayi import goalstate as gs, panel

@@ -642,6 +642,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         done.set()
         if logins:  # the sign ins leave the home before the snapshot is written
             _end_logins(project, login_base, save_logins, logins_commit, out)
+        skipped = snapshot.sessions_over_cap(project.home)  # G-0344 point 1: a session file over the cap is left out, and said
+        if skipped:
+            out(snapshot.SESSION_CAP_LINE % skipped)
         result["saved"] = snapshot.save(project.home, store)
         if result["saved"] is None:
             result["why"] = result["why"] or "snapshot_not_saved"

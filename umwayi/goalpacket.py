@@ -545,13 +545,16 @@ def parse_plan(data, file_size=None, is_private=None, kind=None, allow=(), trimm
 def _trim_context(t, i, context, sizes, total, trimmed):
     """G-0366: a context over MAX_CONTEXT_BYTES loses the entries that the task also lists in its own `files`, largest
     first, only while it is over, and never down to nothing (a code task with no context is refused by the layout rule).
-    The builder reads the files it changes anyway. Nothing else is left out, the limit does not move, and a total that
+    The builder reads the files it changes anyway. An entry that the task's goal or a check names in its text is kept (G-0344
+    point 2). Nothing else is left out, the limit does not move, and a total that
     still does not fit is refused as before with the first total. Without a `trimmed` list nothing is trimmed."""
     if trimmed is None or len(sizes) != len(context):
         raise PlanError("context", i, total=total)
     files = t.get("files")
     listed = set(f for f in files if isinstance(f, str)) if isinstance(files, list) else set()
-    order = sorted((k for k, c in enumerate(context) if c in listed), key=lambda k: (-sizes[k], k))
+    # G-0344 point 2: a file the task's own goal or check text names is never dropped, whatever the files list says.
+    words = " ".join(x for x in [t.get("goal")] + (t.get("checks") if isinstance(t.get("checks"), list) else []) if isinstance(x, str))
+    order = sorted((k for k, c in enumerate(context) if c in listed and c not in words), key=lambda k: (-sizes[k], k))
     keep, left, drop = set(range(len(context))), total, []
     for k in order:
         if left <= MAX_CONTEXT_BYTES or len(keep) <= 1:

@@ -26,6 +26,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-20 | 523 | the self project seats a panel so plans are approved by the panel, not the owner (Q-0941) | tests.test_modal_projects, tests.test_g0304_deploy, tests.test_g0316_seats, tests.test_deploy_container pass; the project row loads with the new fields |
 | 2026-12-20 | 523 | a task context over 200 KB is trimmed once before the guide is asked again (G-0366) | tests/test_g0366_plan_context_size.py |
 | 2026-12-20 | 523 | helper sessions survive a Modal slice, and each start says what it did about its session | tests.test_g0364_sessions_modal |
+| 2026-12-20 | see the pull request | the small guide points of G-0343 and G-0344 (Q-1017 to Q-1020, Q-1022 to Q-1025, Q-1027) | tests.test_g0369_guide_points_343_344 and the related deploy, scribe and goal modules pass |
 | 2026-12-20 | see the pull request | The open task rows of a seeded queue go through goal next, ten a slice, after the main goal and before Boot. | tests/test_g0368_seed_queue.py |
 | 2026-12-20 | see the pull request | A seeded main goal is pushed through main goal creation by the next slice, after the helpers got the context and the code map. | tests/test_g0367_seed_main_goal.py |
 | 2026-12-19 | 522 | the seed names each workdir rewrite, the Boot failure line scrubs like the builder's lines, and the docs stop claiming owner decisions that no queue row records | tests.test_g0363_security_b, tests.test_g0344_guide_points_510 |
