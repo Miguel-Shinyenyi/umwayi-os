@@ -55,7 +55,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from umwayi import agents, anyproject, budget, enforce, fsutil, goalbudget, goaldocs, goalgit as gg, goallog
-from umwayi import goalpacket as gp, goalrun as gr, goalstate as gs
+from umwayi import goalclaim, goalpacket as gp, goalrun as gr, goalstate as gs
 from umwayi import goalfix, goalpropose as gpr
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
 from umwayi import goalwhy, goalworktree
@@ -1305,6 +1305,7 @@ def stop(ctx, goal):
     _tamper_check(ctx)
     changed = gs.stop_goal(ctx.root, goal, "owner", when=ctx.when, now=ctx.now, queued_too=True)
     gr.remove_plan_worktree(ctx.env(), goal)
+    goalclaim.release(ctx.root, goal)  # G-0352: a stopped goal gives its claim back (a failed delete is ignored)
     if gs.lock_free(ctx.root) and gr.run_free(ctx.root):
         gs.mark_lost(ctx.root, when=ctx.when, now=ctx.now)
     ctx.say(f"Goal {goal} is stopped." if changed else f"Goal {goal} was already stopped. Nothing changed.")
