@@ -348,6 +348,7 @@
   "tests/test_g0362_security_a.py": ["docs"],
   "tests/test_g0363_security_b.py": ["docs"],
   "tests/test_g0364_sessions_modal.py": [],
+  "tests/test_g0366_plan_context_size.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

@@ -4842,3 +4842,11 @@ These are facts of the code and docs of this change. Nothing ran on Modal with i
 - The docs no longer show a vendor install script piped into a shell. The owner downloads the script, reads it, then runs the vendor's documented command. The Cursor and Grok install lines stay unverified.
 - `docs/modal-deploy.md` and `docs/ui-workflow.md` no longer call the Boot first plan self approval (Q-m6) or the Stitch first lane an owner decision. No queue row records the owner's yes, so both read `recommended by the guide, owner decision open`. The queue row Q-0940 records the owner's yes to starting the first goal by itself with approval by the panel, not to the driver approving the plan.
 - The owner check test in `tests/test_g0344_guide_points_510.py` builds its rows from the smallest valid row and asserts the line names `2 different owners` and no id.
+
+## Goal run
+
+### 567. A plan context over the size limit is trimmed once before the guide is asked again
+
+- The 200 KB limit is on the files the guide names in a task's context, and it is checked after the plan is read. It was never an assembled prompt of umwayi. The `defines:` lines and the note "a file the task does not list" that `goal show` prints are facts for the judges. They do not count toward the limit, and the note never sends a plan back by itself.
+- A context over the limit now loses the entries that the task also lists in its own files, largest first, only while it is over, and never down to nothing. The line `Context: task N was cut from A KB to B KB before the guide was asked (K files left out, the task lists them itself).` says so. A total that still does not fit is refused as before and the guide is asked once more. The limit does not move and no refusal is weakened.
+- Unverified: that a builder always reads the files it lists to change, which is the reason a listed file can leave the context. Not run on Modal. A plan that names large files nobody lists to change is still refused and asked again.

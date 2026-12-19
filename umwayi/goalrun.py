@@ -989,6 +989,12 @@ def plan_fault_lines(worktree, packets):
     return out
 
 
+def trim_line(item):
+    """The one fixed line for a task whose context was cut to fit the size limit (G-0366): numbers only, no path."""
+    return (f"Context: task {item['task']} was cut from {item['before_kb']} KB to {item['after_kb']} KB before the guide "
+            f"was asked ({item['dropped']} files left out, the task lists them itself).")
+
+
 SIZE_BLOCK_MAX = 3000  # characters of the size replan block; past it the later context files are left out
 
 SIZE_REPLAN_HEAD = ("The context of task {task} is too large: {total} KB of context, limit {limit} KB. Split the "
@@ -5645,9 +5651,13 @@ class _PlanRun(_Run):
             return "unclear"
         allow = ()
         while True:
+            trimmed = []  # G-0366: one trim of a context over the size limit, before the guide is asked again
             try:
                 self.packets = gp.parse_plan(parsed.raw, file_size=self.file_size, is_private=self.is_private,
-                                             kind=self.path_kind if repo_map(str(self.worktree)) else None, allow=allow)
+                                             kind=self.path_kind if repo_map(str(self.worktree)) else None, allow=allow,
+                                             trimmed=trimmed)
+                for item in trimmed:
+                    self.say(trim_line(item))
                 break
             except gp.PlanError as err:
                 if err.word == "protected" and not allow:  # G-0339: ask the panel before the owner (UMWAYI_GUARD_ASK=0: no)
