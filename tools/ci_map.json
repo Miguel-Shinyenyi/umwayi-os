@@ -322,11 +322,8 @@
   "tests/test_g0338_orient.py": ["docs"],
   "tests/test_g0339_guard_ask.py": [],
   "tests/test_g0341_guide_points_509.py": ["docs", "docs-parts"],
-<<<<<<< HEAD
   "tests/test_g0342_ui_workflow.py": [],
-=======
   "tests/test_g0343_first_goal_bootstrap.py": [],
->>>>>>> origin/main
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
