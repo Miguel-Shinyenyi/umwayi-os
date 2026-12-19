@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-19 | 521 | CI shards rebalanced from measured seconds | tests.test_ci_shards |
 | 2026-12-19 | 520 | The slice probes signed in route CLIs without a fresh record and counts the helpers in use | tests.test_g0355_probe_count, tests.test_deploy_container, tests.test_g0315_probe_routes, tests.test_g0345_helper_capabilities |
 | 2026-12-19 | 520 | Boot skip lines, the day marker freed after a try with no plan, and OpenCode counted as signed in | tests.test_g0354_boot_opencode, tests.test_g0343_first_goal_bootstrap, tests.test_g0347_ten_tasks_boot, tests.test_g0350b_modal_logs, tests.test_deploy_container |
 | 2026-12-19 | 519 | A goal is claimed on the remote before it starts, so the Mac and Modal never run the same goal | tests.test_g0352_goal_claim, tests.test_deploy_container, tests.test_goalpush, tests.test_modal_projects, tests.test_g0304_deploy |
@@ -35,7 +36,6 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-19 | 512 | the UI workflow code, a registry rendered for every helper, a publish refusal, an acceptance list and a run record | tests.test_g0342_ui_workflow (28 tests), the docs guards |
 | 2026-12-19 | 511 | the first goal starts by itself (Q-0940), and the root excludes `.umwayi/` (Q-0939) | tests/test_g0343_first_goal_bootstrap.py; tests/test_deploy_driver.py run once. UNVERIFIED on Modal. |
 | 2026-12-19 | 510 | the guide's nine points on PR 509, built as one change | tests/test_g0341_guide_points_509.py |
-| 2026-12-19 | see the pull request | CI shards rebalanced from measured seconds | tests.test_ci_shards |
 | 2026-12-18 | 517 | an agent in agents.yaml may list `aliases`, old names that still find it, so the helpers can be renamed by their CLI without breaking old goal files, queue rows or rules. New `canonical` in `umwayi/agents.py`; `docs/helper-rename.md` holds the exact edits. | python3 -m unittest tests.test_g0321_aliases tests.test_docs tests.test_generated_files tests.test_merge_main |
 | 2026-12-18 | 517 | the guide's follow up points on pull requests 497, 498 and 499 (G-0315, G-0316, G-0317) that need no owner file | python3 -m unittest tests.test_g0319_pythonpath tests.test_g0318_seat_wiring tests.test_g0316_seats tests.test_g0315_probe_routes tests.test_g0313_g0314 |
 | 2026-12-18 | 517 | G-0309 and G-0310: fixes to the helper switch and the Modal deploy | python3 -m unittest tests.test_g0309_switch tests.test_g0310_deploy_fixes |

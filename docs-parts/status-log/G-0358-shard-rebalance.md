@@ -1,5 +1,5 @@
 date: 2026-12-19
-pr: none
+pr: 521
 what: CI shards rebalanced from measured seconds
 tests: tests.test_ci_shards
 
