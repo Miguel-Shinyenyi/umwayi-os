@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-19 | 521 | CI shards rebalanced from measured seconds | tests.test_ci_shards |
 | 2026-12-19 | 520 | The slice probes signed in route CLIs without a fresh record and counts the helpers in use | tests.test_g0355_probe_count, tests.test_deploy_container, tests.test_g0315_probe_routes, tests.test_g0345_helper_capabilities |
 | 2026-12-19 | 520 | Boot skip lines, the day marker freed after a try with no plan, and OpenCode counted as signed in | tests.test_g0354_boot_opencode, tests.test_g0343_first_goal_bootstrap, tests.test_g0347_ten_tasks_boot, tests.test_g0350b_modal_logs, tests.test_deploy_container |
 | 2026-12-19 | 519 | A goal is claimed on the remote before it starts, so the Mac and Modal never run the same goal | tests.test_g0352_goal_claim, tests.test_deploy_container, tests.test_goalpush, tests.test_modal_projects, tests.test_g0304_deploy |
