@@ -4769,6 +4769,14 @@ OpenCode has no status command. It is counted as signed in for the panel only wh
 
 Inside a Modal container (`MODAL_IS_REMOTE=1`, or `UMWAYI_PROBE=1`) each slice probes the signed in route CLIs that have no fresh record: at most 3 per slice, none when under 300 seconds are left, together at most a third of the slice, each at most 4 model tries of 60 seconds (deploy/container.py `probe_slice`, umwayi/probecount.py). A probe uses the owner's subscription requests and the budget governor does not count it. A helper counts as in use from a probe only until its record is 7 days old, then the next slice probes it again. A probe can run past its third by one CLI, because the check is made between CLIs. The word `UMWAYI_PROBE=0` turns it off. A working helper joins the shuffle only after the owner gives it an agent row in agents.yaml and the line `accept NAME`; the slice says which helpers still lack one. Seat helpers (Claude Code, Muse, OpenCode) count as working when signed in, not from a probe. `MODAL_IS_REMOTE` is read from the environment of a Modal container and is not verified there. Unverified on Modal.
 
+### 566. Claude Code's session history is kept between slices without its credentials; other CLIs still start a new session each slice
+
+Only `.claude/projects` is kept (`snapshot.SESSION_PATHS`), because the repo names that store itself. The session folders of Muse, Codex and the other CLIs are not known from a source here, so their whole login folder stays out of a snapshot (unverified: Muse takes `--session-id`, but where it keeps the history is not known). A kept session holds conversation text, never a credential, and a file over 50 MiB or a link is left out. Not run on Modal: a real resume of a Claude session in the next slice is the proof. The `Session:` line of each start shows whether it resumed. A seed does not warm the helpers: the line says so and they get the update at their next start.
+
+### 568. The self project seats a panel, which votes on plans
+
+The `self` row of `deploy/projects.json` now names a panel (`u-guide`, `u-muse`, `u-opencode`, one judge per platform), `panel_approves: true`, `panel_after: 3` (the owner's number, 2026-12-20: three agreeing shadow rows before the panel acts alone), and rotating `guides`, `builders` and `testers` from `agents.yaml`. Before this, `driver.vote_waiting` returned at its first line, so every plan of a file changing goal waited for the owner. The never-panel list (security controls, the panel's own rules, money, public posting, destructive acts) still goes to the owner. Unverified on Modal: no panel vote has run there yet, and each vote costs helper allowance. This closes queue row Q-0941.
+
 ## Agent aliases (G-0321), found while building it
 
 ### 553. an alias finds an agent by an old name, and only the readers listed here resolve it
@@ -4838,3 +4846,15 @@ These are facts of the code and docs of this change. Nothing ran on Modal with i
 - The docs no longer show a vendor install script piped into a shell. The owner downloads the script, reads it, then runs the vendor's documented command. The Cursor and Grok install lines stay unverified.
 - `docs/modal-deploy.md` and `docs/ui-workflow.md` no longer call the Boot first plan self approval (Q-m6) or the Stitch first lane an owner decision. No queue row records the owner's yes, so both read `recommended by the guide, owner decision open`. The queue row Q-0940 records the owner's yes to starting the first goal by itself with approval by the panel, not to the driver approving the plan.
 - The owner check test in `tests/test_g0344_guide_points_510.py` builds its rows from the smallest valid row and asserts the line names `2 different owners` and no id.
+
+## Goal run
+
+### 567. A plan context over the size limit is trimmed once before the guide is asked again
+
+- The 200 KB limit is on the files the guide names in a task's context, and it is checked after the plan is read. It was never an assembled prompt of umwayi. The `defines:` lines and the note "a file the task does not list" that `goal show` prints are facts for the judges. They do not count toward the limit, and the note never sends a plan back by itself.
+- A context over the limit now loses the entries that the task also lists in its own files, largest first, only while it is over, and never down to nothing. The line `Context: task N was cut from A KB to B KB before the guide was asked (K files left out, the task lists them itself).` says so. A total that still does not fit is refused as before and the guide is asked once more. The limit does not move and no refusal is weakened.
+- Unverified: that a builder always reads the files it lists to change, which is the reason a listed file can leave the context. Not run on Modal. A plan that names large files nobody lists to change is still refused and asked again.
+
+### 569. A plan refused for one task's shape names the task and the rule
+
+A plan that is refused because one task broke a shape rule (`type`, `field`, `goal`, `checks` or `files` of `goalpacket.SHAPE_RULES`) now keeps `{"task": N, "rule": WORD}` in the goal file, and `goal show`, `goal status` and the refusal line print `WORD: task N, rule WORD (the rule in plain words)`. The plan's text is never stored. A refusal from a plan with no task number (the whole plan: count, total minutes, depth) still shows only its word, and so does a wrong task `size`, whose plain word `refused (size)` is pinned by `tests/goal/test_goal_words.py`. The rule text says "one sentence" for a goal or check, which is the second sentence test of the packet reader and not a grammar check. This task was planned by umwayi itself on Modal (goal G-M0004) and built by a fork at the owner's word; unverified on Modal.

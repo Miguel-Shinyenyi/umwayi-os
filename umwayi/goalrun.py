@@ -989,6 +989,12 @@ def plan_fault_lines(worktree, packets):
     return out
 
 
+def trim_line(item):
+    """The one fixed line for a task whose context was cut to fit the size limit (G-0366): numbers only, no path."""
+    return (f"Context: task {item['task']} was cut from {item['before_kb']} KB to {item['after_kb']} KB before the guide "
+            f"was asked ({item['dropped']} files left out, the task lists them itself).")
+
+
 SIZE_BLOCK_MAX = 3000  # characters of the size replan block; past it the later context files are left out
 
 SIZE_REPLAN_HEAD = ("The context of task {task} is too large: {total} KB of context, limit {limit} KB. Split the "
@@ -5427,6 +5433,7 @@ class _PlanRun(_Run):
                 gs.refuse_plan(self.root, self.goal, agent, word, when=e.when(), now=e.now(), plan_spent_uu=res.spent_uu,
                                context=getattr(self, "refused_context", None),
                                protected=getattr(self, "refused_protected", None), ask=getattr(self, "refused_ask", None),
+                               shape=getattr(self, "refused_shape", None),
                                kept=getattr(self, "packets", None) if word == "budget" else None,
                                size=getattr(self, "refused_size", None),
                                exit_code=getattr(self, "refused_exit", None),
@@ -5470,7 +5477,7 @@ class _PlanRun(_Run):
         if word == "context" and getattr(self, "refused_size", None) is not None:
             self.say("The guide's second plan is still too large, so the plan is refused.")
             return dataclasses.replace(res, spent_uu=spent), word
-        for name in ("refused_context", "refused_protected", "refused_ask", "refused_exit", "refused_requests",
+        for name in ("refused_context", "refused_protected", "refused_shape", "refused_ask", "refused_exit", "refused_requests",
                      "refused_max_turns"):
             try:
                 delattr(self, name)
@@ -5528,7 +5535,7 @@ class _PlanRun(_Run):
                                    own=_planning_own_display(self.root), test_command=_project_command(self.root))
         res = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
         kept = {name: getattr(self, name, None) for name in
-                ("refused_context", "refused_protected", "refused_ask", "refused_size", "refused_exit",
+                ("refused_context", "refused_protected", "refused_shape", "refused_ask", "refused_size", "refused_exit",
                  "refused_requests", "refused_max_turns")}
         word = self.plan_word(res, nonce)
         if word is not None:
@@ -5645,9 +5652,13 @@ class _PlanRun(_Run):
             return "unclear"
         allow = ()
         while True:
+            trimmed = []  # G-0366: one trim of a context over the size limit, before the guide is asked again
             try:
                 self.packets = gp.parse_plan(parsed.raw, file_size=self.file_size, is_private=self.is_private,
-                                             kind=self.path_kind if repo_map(str(self.worktree)) else None, allow=allow)
+                                             kind=self.path_kind if repo_map(str(self.worktree)) else None, allow=allow,
+                                             trimmed=trimmed)
+                for item in trimmed:
+                    self.say(trim_line(item))
                 break
             except gp.PlanError as err:
                 if err.word == "protected" and not allow:  # G-0339: ask the panel before the owner (UMWAYI_GUARD_ASK=0: no)
@@ -5661,6 +5672,8 @@ class _PlanRun(_Run):
                                          "limit_kb": gp.MAX_CONTEXT_BYTES // 1024}
                 if err.word == "protected" and err.protected:  # the protected list's own entry that matched, not the path
                     self.refused_protected = {"task": err.index, "entry": err.protected}
+                if err.index and err.word in gp.SHAPE_RULES:  # G-M0004 T-01: the task and the shape rule, never the plan text
+                    self.refused_shape = {"task": err.index, "rule": err.word}
                 return err.word
         # Q-0399: a task with a file that the rules refuse every builder to write is turned away here, before any
         # build spend. The guide is told why at its next plan for the same text (REFUSAL_HINTS).

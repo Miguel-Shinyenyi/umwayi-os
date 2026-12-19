@@ -636,6 +636,10 @@
    "seconds": 3.7,
    "shard": 2
   },
+  "tests/goal/test_plan_refused_shape.py": {
+   "seconds": 0.5,
+   "shard": 2
+  },
   "tests/goal/test_plan_unrunnable_check.py": {
    "seconds": 0.0,
    "shard": 4
@@ -1263,6 +1267,14 @@
   "tests/test_g0363_security_b.py": {
    "seconds": 0.3,
    "shard": 4
+  },
+  "tests/test_g0364_sessions_modal.py": {
+   "seconds": 0.3,
+   "shard": 6
+  },
+  "tests/test_g0366_plan_context_size.py": {
+   "seconds": 0.5,
+   "shard": 1
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,

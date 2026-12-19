@@ -3950,6 +3950,12 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
                         result = Result(result.code, [sess.line] + list(result.lines))
             if oline is not None:
                 result = Result(result.code, [oline] + list(result.lines))
+            # G-0364: one fixed line on what this start did about its session and orientation (names and a size only), for a start
+            # that really began: a run refused before any program started (2, 3, 64) says nothing about a session.
+            if (sess is not None or omode is not None) and (result.code not in (2, 3, 64) or getattr(run, "started", None) is not None):
+                sline = helpersession.start_line(a.name, sess, omode, osize)
+                if sline is not None:
+                    result = Result(result.code, [sline] + list(result.lines))
         return run, result
 
     def once(a, text=None):

@@ -104,3 +104,18 @@ pins that), so the goal loop makes the row with `seats.redirect_row(root, now)` 
 in the environment word `UMWAYI_ROW` (platform names, comma separated, Claude Code first), only with `UMWAYI_SEATS=1`
 (`_Run.put_row` in `umwayi/goalrun.py`). `helpersession.redirect_names` reads that word, or a `row` argument. With no row
 nobody is listed: the role waits for the lock and is then skipped, as before. A fault leaves the word unset.
+
+## On Modal: the session survives the end of a slice (G-0364)
+
+The one session of a helper is only one if its history is still there in the next slice. A snapshot of a project's home left
+out every sign in folder whole, and `deploy/logins.py` deleted them at the end of a slice, so Claude Code's `.claude/projects`
+went with its credentials and no session could be resumed. Now the paths in `snapshot.SESSION_PATHS` (today only
+`.claude/projects`, the store that `claude_session_exists` already reads) are kept in the snapshot and are not deleted at the end
+of a slice. The credentials stay out: `.claude/.credentials.json`, `.claude.json` and every other file of the folder. Links and
+files over 50 MiB are left out, and a session never goes to the private sign in Volume.
+
+The session store of every other CLI is not named by a source in this repo, so its whole folder is still left out and its
+session starts again each slice. Add a path to `SESSION_PATHS` only with a source. Each start prints one line: `Session: NAME
+new, orientation full (N KB)`, `Session: NAME resumed, no orientation needed`, `Session: NAME has no session here, short
+orientation` or `Session: NAME new, orientation not given`. A seed that writes `main-goal.md` prints that the helpers get the
+update at their next start (the seed does not warm them).
