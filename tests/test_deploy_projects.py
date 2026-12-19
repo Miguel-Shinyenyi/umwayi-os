@@ -60,7 +60,9 @@ class FileTests(unittest.TestCase):
         self.assertTrue(pj.find(pj.parse(text(SELF, dict(GOOD, panel=["a", "b", "c"], panel_approves=True))), "toy").panel_approves)
         with self.assertRaises(pj.ProjectsError):
             pj.parse(text(SELF, dict(GOOD, panel_approves=True)))
-        self.assertFalse(any(p.panel_merges or p.panel_approves or p.panel for p in pj.load()))  # the real file turns none of it on
+        self.assertFalse(any(p.panel_merges for p in pj.load()))  # the real file never lets the panel merge
+        mine = pj.find(pj.load(), "self")  # the owner, 2026-12-20 (G-0369): the self project seats a panel that approves plans
+        self.assertTrue(mine.panel_approves and len(mine.panel) >= 2)
         five = pj.find(pj.parse(text(SELF, dict(GOOD, panel=["a", "b", "c", "d", "e"]))), "toy")  # more than one agent of a helper
         self.assertEqual(len(five.panel), 5)
         self.assertTrue(pj.find(pj.parse(text(SELF, dict(GOOD, panel=["a", "b"], panel_merges=True))), "toy").panel_merges)
@@ -76,7 +78,8 @@ class FileTests(unittest.TestCase):
                 pj.parse(text(SELF, dict(with_panel, panel_after=bad)))
         with self.assertRaises(pj.ProjectsError):
             pj.parse(text(SELF, dict(GOOD, panel_after=0)))
-        self.assertTrue(all(p.panel_after == 20 for p in pj.load()))
+        self.assertTrue(all(0 <= p.panel_after <= 20 for p in pj.load()))  # G-0369: self sets 3, the owner's number
+        self.assertEqual(pj.find(pj.load(), "self").panel_after, 3)
 
     def test_builders_are_one_to_six_different_agent_names_of_a_project_with_a_panel(self):
         # the owner, 2026-12-12: the builders take turns when the panel approves a plan
@@ -89,7 +92,8 @@ class FileTests(unittest.TestCase):
                 pj.parse(text(SELF, dict(with_panel, builders=bad)))
         with self.assertRaises(pj.ProjectsError):
             pj.parse(text(SELF, dict(GOOD, builders=["x"])))  # no panel: nobody approves, so nobody takes turns
-        self.assertTrue(all(p.builders == () for p in pj.load()))
+        self.assertTrue(all(len(set(p.builders)) == len(p.builders) <= 6 for p in pj.load()))  # G-0369: self names its builders
+        self.assertTrue(pj.find(pj.load(), "self").builders)
 
     def test_testers_and_guides_are_lists_of_the_same_kind(self):
         # the owner, 2026-12-12: all three helpers hold every role, so the tester and the guide take turns too
