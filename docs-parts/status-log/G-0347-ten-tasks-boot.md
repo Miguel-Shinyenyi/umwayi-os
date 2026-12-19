@@ -1,5 +1,5 @@
 date: 2026-12-19
-pr: none
+pr: 516
 what: Ten queue tasks and the Modal boot fault message in one pull request
 tests: tests.test_g0347_ten_tasks_boot, tests.test_g0345_helper_capabilities, tests.test_g0346_cursor_grok_logins, tests.test_g0343_first_goal_bootstrap
 
