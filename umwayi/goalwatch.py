@@ -22,7 +22,7 @@ _MARKERS = ("error", "fatal", "traceback (most recent call last)", "exception", 
 _QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'")
 _HEXWORD = re.compile(r"\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{6,}\b")
 _DIGITS = re.compile(r"\d+")
-_GOAL = re.compile(r"^G-\d{4,}$")
+_GOAL = re.compile(r"^G-[A-Z]?\d{4,}$")
 _TASK = re.compile(r"^T-\d{2}$")
 
 

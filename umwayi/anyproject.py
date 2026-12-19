@@ -91,7 +91,7 @@ TOOL_NAMES = ("merge_main", "pr_number", "generated_files")
 DEFAULT_TOOLS = {"merge_main": True, "pr_number": True,
                  "generated_files": True}
 DEFAULT_COMMIT_AUTHOR = ("umwayi-os supervisor", "umwayi-os@invalid")
-_GOAL = re.compile(r"G-[0-9]{4,}$")
+_GOAL = re.compile(r"G-[A-Z]?[0-9]{4,}$")
 _TASK = re.compile(r"T-[0-9]{2}$")
 
 

@@ -304,7 +304,7 @@ def _log(ctx, goal, task, what, counts, not_done="Nothing was merged or pushed."
     return True
 
 
-_TASK_BRANCH = re.compile(r"umwayi/g-[0-9]{4,}-t-[0-9]{2}")
+_TASK_BRANCH = re.compile(r"umwayi/g-[a-z]?[0-9]{4,}-t-[0-9]{2}")
 # Fixed words to start git where the branch is checked out: no hooks, no shell, the caller's environment only.
 _LOCAL_GIT = ("git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
 

@@ -52,7 +52,7 @@ SESSION_TTL_S = 86400
 
 REFUSED = accounts.REFUSED
 _PID_RE = re.compile(r"[0-9a-f]{16}")
-_GOAL_RE = re.compile(r"G-[0-9]{4}")
+_GOAL_RE = re.compile(r"G-[A-Z]?[0-9]{4}")
 _TASK_RE = re.compile(r"T-[0-9]{2}")
 _N_RE = re.compile(r"[0-9]+")
 

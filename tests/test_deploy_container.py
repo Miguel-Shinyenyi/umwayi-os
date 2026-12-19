@@ -135,7 +135,8 @@ class SliceTests(Case):
         env = [kw for a, kw in self.calls if "deploy.driver" in a][0]["env"]
         # no Muse or Meta key variable is passed on, ever; G-0263: versions, no secret
         self.assertEqual(sorted(env), ["GH_TOKEN", "HOME", "LANG", "LOGNAME", "NTFY_SERVER", "NTFY_TOPIC", "PATH",
-                                       "PYTHONPATH", "UMWAYI_HELPER_PIN", "UMWAYI_HELPER_VERSIONS", "UMWAYI_QUEUE_SIDE", "USER"])
+                                       "PYTHONPATH", "UMWAYI_CLAIM", "UMWAYI_HELPER_PIN", "UMWAYI_HELPER_VERSIONS", "UMWAYI_QUEUE_SIDE",
+                                       "USER"])
         self.assertEqual((env["HOME"], env["USER"], env["PYTHONPATH"]), (self.p.home, "umwayi-toy", container.TOOL))
         self.assertNotIn(secret, "\n".join(self.out))
 

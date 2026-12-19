@@ -55,7 +55,7 @@ REFUSALS = {
     "declined": "the owner did not type yes, so nothing was signed",
 }
 _FP = re.compile(r"^SHA256:[A-Za-z0-9+/]{43}$")
-_SIGNED = re.compile(r"record (G-\d{4,}) (T-\d{2,}) signed \(record sha256 ([0-9a-f]{64}); signature sha256 ([0-9a-f]{64}); key (SHA256:[A-Za-z0-9+/]{43})\)")
+_SIGNED = re.compile(r"record (G-[A-Z]?\d{4,}) (T-\d{2,}) signed \(record sha256 ([0-9a-f]{64}); signature sha256 ([0-9a-f]{64}); key (SHA256:[A-Za-z0-9+/]{43})\)")
 
 
 class SignError(UmwayiError):

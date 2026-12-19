@@ -60,7 +60,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from umwayi import agents, anyproject, budget, fsutil, goalbudget, goaldocs, goalfix as gf, goalgit as gg, goallog
-from umwayi import goalci
+from umwayi import goalci, goalclaim
 from umwayi import goalpacket as gp
 from umwayi import goalstate as gs, goalwatch as gw, goalwhy, goalworktree
 from umwayi import enforce, guardask, handover, kill, logbook, panel, rules, runlock, scribe, seats, taskqueue, units, usagepause, watched
@@ -829,7 +829,7 @@ def refusal_lines(word=None, codes=()):
     return lines
 
 
-_PLAN_VOTE = re.compile(r"^Panel vote on the plan of goal (G-\d{4,}): (.*); round \d; result (\w+)$")
+_PLAN_VOTE = re.compile(r"^Panel vote on the plan of goal (G-[A-Z]?\d{4,}): (.*); round \d; result (\w+)$")
 _VOTE_CODES = re.compile(r"reject \(([a-z_, ]+)\)")
 
 
@@ -2650,6 +2650,17 @@ class _Run:
         # `goal_start` joins NEVER_AUTONOMY in W9.8. Until then no autonomy may turn Ask me first into Yes here.
         if decision.answer != rules.YES or decision.autonomy is not None:
             self.finish("rules_said_ask")
+        self.step_claim(self.t["state"])
+
+    def step_claim(self, state):  # 3, after the rules (G-0352): with UMWAYI_CLAIM=1 the repo says who runs this goal
+        """With `UMWAYI_CLAIM=1` the goal must be claimed on the remote first. A goal another side holds is not an error
+        and moves no state: this run ends with exit 2 and the cause `claim_held`. A claim that could not be made ends the same
+        way with `claim_failed` (fail closed). With the word unset nothing happens."""
+        result = goalclaim.claim(self.root, self.goal, run_id=secrets.token_hex(4))
+        if result.line:
+            self.say(result.line)
+        if not result.proceed:
+            raise _Done(Outcome(2, state, "", "claim_held" if result.state == goalclaim.HELD else "claim_failed"))
 
     def step_gate(self, agent, workdir=None):  # 4 and, for the folder of the task, 8
         try:
@@ -4706,6 +4717,7 @@ class _FixRun(_Run):
             self.finish("rules_said_no")
         if decision.answer != rules.YES or decision.autonomy is not None:
             self.finish("rules_said_ask")
+        self.step_claim(self.t["state"])
 
     def step_worktree_preconditions(self):
         """The worktree of the task branch: the task's own one when it is still there, clean and at the recorded tip (or,
@@ -5282,6 +5294,7 @@ class _PlanRun(_Run):
             raise _Done(Outcome(2, "stopped", "owner", "rules_said_no"))
         if decision.answer != rules.YES or decision.autonomy is not None:
             self.finish("rules_said_ask")
+        self.step_claim("plan")
 
     def step_roles(self):
         return

@@ -209,7 +209,7 @@ ADDED_KINDS = {
 }
 
 
-_ERROR_LINE = re.compile(r"docs-parts/(?:status-log|known-limits)/G-\d{4,}-T-\d{2}\.md: [ -~]{1,200}")
+_ERROR_LINE = re.compile(r"docs-parts/(?:status-log|known-limits)/G-[A-Z]?\d{4,}-T-\d{2}\.md: [ -~]{1,200}")
 
 
 def error_line(v):

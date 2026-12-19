@@ -60,7 +60,7 @@ MAX_NODES = goaltree.MAX_NODES
 MAX_TITLE_CHARS = 120
 MAX_PART_BYTES = 64 * 1024
 
-_GOAL_RE = re.compile(r"^G-\d{4,}$")
+_GOAL_RE = re.compile(r"^G-[A-Z]?\d{4,}$")
 
 
 def _refuse():

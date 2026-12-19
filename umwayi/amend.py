@@ -352,7 +352,7 @@ def _logbook_harms(root: Path, rid: str, today: str) -> list:
         if m:
             day, task, goal = m.group(1), None, None
             continue
-        mg = re.search(r"\bG-[0-9]{4}\b", line)
+        mg = re.search(r"\bG-[A-Z]?[0-9]{4}\b", line)
         if mg:
             goal = mg.group(0)
         mt = re.search(r"\bT-[0-9]{2}\b", line)

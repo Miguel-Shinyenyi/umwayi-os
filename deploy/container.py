@@ -144,6 +144,7 @@ def child_environ(project, environ) -> dict:
             continue
         if environ.get(name) and not muse_route.is_key_variable(name):
             env[name] = environ[name]
+    env["UMWAYI_CLAIM"] = "1"  # G-0352: a goal is claimed on the remote before it starts (umwayi/goalclaim.py); a word, never a value
     return env
 
 

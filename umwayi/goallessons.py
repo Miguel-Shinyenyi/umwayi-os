@@ -117,7 +117,7 @@ def _files_causes(root) -> set:
     if not isinstance(goals, list):
         return found
     for gid in goals:
-        if not (isinstance(gid, str) and re.fullmatch(r"G-\d{4,}", gid)):
+        if not (isinstance(gid, str) and re.fullmatch(r"G-[A-Z]?\d{4,}", gid)):
             continue
         try:
             goal = goalstate.read_goal(root, gid)

@@ -99,7 +99,7 @@ import sys
 import threading
 import time
 
-from umwayi import budget, fsutil, goal as gl, goalci, goalcombine, goalconflict, goaldraw, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, treedraw, treesync
+from umwayi import budget, fsutil, goal as gl, goalci, goalclaim, goalcombine, goalconflict, goaldraw, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, treedraw, treesync
 from umwayi import goalbranch, goalsync, guidance, kill, rules, taskqueue, trouble, units
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
@@ -1430,6 +1430,7 @@ def _end(ctx, goal):
             return NO, (f"No: goal {goal} task {t['id']} is {t['state']} ({t['reason']}). {_halt_why(ctx, goal, kept)} "
                         f"The goal loop ends and starts nothing more. Read it with: umwayi goal report {goal}")
     if kept and all(t["state"] == "merged" for t in kept):
+        goalclaim.release(ctx.root, goal)  # G-0352: the claim ends with the goal (a failed delete is ignored)
         return OK, f"Goal {goal} is done: every task is merged. The goal loop ends."
     return None
 
@@ -1462,6 +1463,8 @@ def _end_all(ctx, st):
                     halted[goal] = (bad, kept)
             if any(t["state"] == "needs owner" for t in kept) or (bad is None and any(t["state"] != "merged" for t in kept)):
                 remains = True
+            elif kept and bad is None:
+                goalclaim.release(ctx.root, goal)  # G-0352: every task is merged, so the claim of this goal ends
     except UmwayiError:
         return (NO, "No: the records of a goal cannot be read. The goal loop ends."), set()
     for goal, (t, kept) in halted.items():

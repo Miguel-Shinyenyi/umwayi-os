@@ -64,7 +64,7 @@ class EntryError(UmwayiError):
 
 # ------------------------------------------------------------------------------------------------ files
 
-_GOAL_ID = re.compile(r"^G-\d{4,}$")
+_GOAL_ID = re.compile(r"^G-[A-Z]?\d{4,}$")
 _TASK_ID = re.compile(r"^T-\d{2}$")
 _NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 GOAL_KEYS = ("version", "goal", "text", "length", "text_sha256", "created", "guide", "guide_model", "guide_effort",
@@ -516,13 +516,41 @@ def _logged_goal_ids(root):
     ids = set()
     for e in logbook.read_checked(root):
         if e.source == SOURCE:
-            ids |= {m for m in re.findall(r"G-\d{4,}", e.added)}
+            ids |= {m for m in re.findall(r"G-[A-Z]?\d{4,}", e.added)}
     return ids
 
 
-def next_goal_id(root):
-    nums = [int(g[2:]) for g in list_goals(root)] + [int(g[2:]) for g in _logged_goal_ids(root)]
-    return f"G-{max(nums, default=0) + 1:04d}"
+SIDE_ENV = "UMWAYI_QUEUE_SIDE"  # the one word for queue rows and goals (umwayi/taskqueue.py side_letter)
+
+
+def goal_side(goal) -> str:
+    """`M` for `G-M0007`, "" for `G-0007` (the owner's own machine). Pure."""
+    return goal[2] if len(goal) > 2 and goal[2].isalpha() else ""
+
+
+def goal_number(goal) -> int:
+    """7 for `G-0007` and for `G-M0007`. Pure."""
+    return int(goal[3:] if goal_side(goal) else goal[2:])
+
+
+def goal_key(goal) -> tuple:
+    """Sort key: the number first, then the side, so G-0007 and G-M0007 keep a fixed order."""
+    return (goal_number(goal), goal_side(goal))
+
+
+def goal_side_word(environ=None) -> str:
+    """The side word of this process: one capital letter, or "". Anything else is "" too."""
+    word = (os.environ if environ is None else environ).get(SIDE_ENV, "")
+    return word if re.fullmatch(r"[A-Z]", word or "") else ""
+
+
+def next_goal_id(root, side=None):
+    """One more than the highest goal of this side. A side counts only its own goals: Modal's `G-M0001` and the Mac's
+    `G-0001` never meet in a counter, so they never share a claim name, a branch or a folder."""
+    side = goal_side_word() if side is None else side
+    ids = list(list_goals(root)) + list(_logged_goal_ids(root))
+    nums = [goal_number(g) for g in ids if goal_side(g) == side]
+    return f"G-{side}{max(nums, default=0) + 1:04d}"
 
 
 # ------------------------------------------------------------------------------------------------ the lock
@@ -569,7 +597,7 @@ def task_lock(root, goal, task):
     supervisor, whatever else runs. Never waited for: held means `GoalLockBusy`. The kernel frees it when its holder dies."""
     if fcntl is None:
         raise GoalError("file locking is not available here, so nothing was done")
-    if not (isinstance(goal, str) and re.fullmatch(r"G-\d{4,}", goal) and isinstance(task, str) and re.fullmatch(r"T-\d{2}", task)):
+    if not (isinstance(goal, str) and re.fullmatch(r"G-[A-Z]?\d{4,}", goal) and isinstance(task, str) and re.fullmatch(r"T-\d{2}", task)):
         raise GoalError("a task lock needs a goal id and a task id")
     _real_dir(Path(root) / ".umwayi", True)
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
@@ -621,11 +649,11 @@ def lock_free(root):
 
 # ------------------------------------------------------------------------------------------------ entry shapes
 
-_ID = {"g": r"G-\d{4,}", "t": r"T-\d{2}"}
+_ID = {"g": r"G-[A-Z]?\d{4,}", "t": r"T-\d{2}"}
 _NAME_RX = r"[a-z][a-z0-9-]{0,31}"
 _HEX_RX = r"[0-9a-f]{8,64}"
 _H8_RX = r"[0-9a-f]{8}"
-_BRANCH_RX = r"umwayi/g-\d{4,}-t-\d{2}"
+_BRANCH_RX = r"umwayi/g-[a-z]?\d{4,}-t-\d{2}"
 _DT_RX = r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}"
 _STATE_RX = "|".join(re.escape(s) for s in gp.STATES)
 _REASON_RX = "|".join(sorted({re.escape(r) for rs in gp.REASONS.values() for r in rs}))

@@ -55,7 +55,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from umwayi import agents, anyproject, budget, enforce, fsutil, goalbudget, goaldocs, goalgit as gg, goallog
-from umwayi import goalpacket as gp, goalrun as gr, goalstate as gs
+from umwayi import goalclaim, goalpacket as gp, goalrun as gr, goalstate as gs
 from umwayi import goalfix, goalpropose as gpr
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
 from umwayi import goalwhy, goalworktree
@@ -65,7 +65,7 @@ OK, NO, ASK, USAGE = 0, 2, 3, 64
 NOT_A_TERMINAL = ("This is an owner command: it needs a terminal on standard input and output, so it was refused "
                   "and nothing changed (exit 2).")
 QUIET_S = 5 * 60
-_GOAL = re.compile(r"^G-\d{4,}$")
+_GOAL = re.compile(r"^G-[A-Z]?\d{4,}$")
 _TASK = re.compile(r"^T-\d{2}$")
 _BUDGET_ARG = re.compile(r"^(T-\d{2})=(\d{1,9})$")
 _SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
@@ -958,7 +958,7 @@ def _next_runnable(ctx, first, skipped, halted=()):
     return None
 
 
-_PUBLISHED_ADDED = re.compile(r"Goal (G-[0-9]{4,6}) task (T-[0-9]{2,4}): draft pull request attempt ended")
+_PUBLISHED_ADDED = re.compile(r"Goal (G-[A-Z]?[0-9]{4,6}) task (T-[0-9]{2,4}): draft pull request attempt ended")
 
 
 def _published_set(ctx):
@@ -1305,6 +1305,7 @@ def stop(ctx, goal):
     _tamper_check(ctx)
     changed = gs.stop_goal(ctx.root, goal, "owner", when=ctx.when, now=ctx.now, queued_too=True)
     gr.remove_plan_worktree(ctx.env(), goal)
+    goalclaim.release(ctx.root, goal)  # G-0352: a stopped goal gives its claim back (a failed delete is ignored)
     if gs.lock_free(ctx.root) and gr.run_free(ctx.root):
         gs.mark_lost(ctx.root, when=ctx.when, now=ctx.now)
     ctx.say(f"Goal {goal} is stopped." if changed else f"Goal {goal} was already stopped. Nothing changed.")
@@ -2444,7 +2445,7 @@ def map_data(root, now):
         return doc
     if not goals:
         return doc
-    goal = max(goals, key=lambda g: int(g[2:]))
+    goal = max(goals, key=gs.goal_key)
     try:
         g = gs.read_goal(root, goal)
     except UmwayiError:

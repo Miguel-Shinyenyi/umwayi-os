@@ -51,10 +51,10 @@ MAX_PATH = 4096
 SUFFIX = "-worktrees"
 ROOT_MODE = 0o700
 
-_GOAL = re.compile(r"G-[0-9]{4,}")
+_GOAL = re.compile(r"G-[A-Z]?[0-9]{4,}")
 _TASK = re.compile(r"T-[0-9]{2}")
-_NAME = re.compile(r"g-[0-9]{4,}-(?:t-[0-9]{2}|plan)")
-_BRANCH = re.compile(r"umwayi/g-[0-9]{4,}-t-[0-9]{2}")
+_NAME = re.compile(r"g-[a-z]?[0-9]{4,}-(?:t-[0-9]{2}|plan)")
+_BRANCH = re.compile(r"umwayi/g-[a-z]?[0-9]{4,}-t-[0-9]{2}")
 _SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
 # What a refusal says. Fixed sentences: they never hold a path or text of an answer, and never a branch, except
@@ -226,8 +226,8 @@ KEPT_COMMANDS = {
     "kept_undo": ("root", ("update-ref", "-d", "refs/heads/{KEPT}", "{TIP}"), True),
 }
 _PREFIX = ("git", "-c","core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C")
-_GOALBRANCH = re.compile(r"umwayi/g-[0-9]{4,6}")
-_KEPT = re.compile(r"umwayi/kept/g-[0-9]{4,}-t-[0-9]{2}-[1-9][0-9]*")
+_GOALBRANCH = re.compile(r"umwayi/g-[a-z]?[0-9]{4,6}")
+_KEPT = re.compile(r"umwayi/kept/g-[a-z]?[0-9]{4,}-t-[0-9]{2}-[1-9][0-9]*")
 _PATTERNS = {"BRANCH": _BRANCH, "BASE": _SHA, "TIP": _SHA, "SHA": _SHA, "GOALBRANCH": _GOALBRANCH,
              "GOAL": _GOAL, "TASK": _TASK, "KEPT": _KEPT}
 
@@ -262,22 +262,22 @@ def _substitute(words, remote: str, base: str) -> tuple:
 
 def _branch_re(prefix="umwayi/"):
     """The task branch pattern for a prefix. Pure."""
-    return re.compile(re.escape(prefix) + r"g-[0-9]{4,}-t-[0-9]{2}")
+    return re.compile(re.escape(prefix) + r"g-[a-z]?[0-9]{4,}-t-[0-9]{2}")
 
 
 def _goalbranch_re(prefix="umwayi/"):
     """The goal branch pattern for a prefix. Pure."""
-    return re.compile(re.escape(prefix) + r"g-[0-9]{4,6}")
+    return re.compile(re.escape(prefix) + r"g-[a-z]?[0-9]{4,6}")
 
 
 def _kept_re(prefix="umwayi/"):
     """The kept branch pattern for a prefix. Pure."""
-    return re.compile(re.escape(prefix) + r"kept/g-[0-9]{4,}-t-[0-9]{2}-[1-9][0-9]*")
+    return re.compile(re.escape(prefix) + r"kept/g-[a-z]?[0-9]{4,}-t-[0-9]{2}-[1-9][0-9]*")
 
 
 def _fix_branch_re(prefix="umwayi/"):
     """The task branch pattern with its groups, for a prefix. Pure."""
-    return re.compile(re.escape(prefix) + r"g-([0-9]{4,})-t-([0-9]{2})")
+    return re.compile(re.escape(prefix) + r"g-([a-z]?[0-9]{4,})-t-([0-9]{2})")
 
 
 def _patterns_for(root=None) -> dict:
@@ -1032,7 +1032,7 @@ def make_plan(root, goal: str, base: str) -> Made:
     return _make(root, goal, None, base)
 
 
-_FIX_BRANCH = re.compile(r"umwayi/g-([0-9]{4,})-t-([0-9]{2})")
+_FIX_BRANCH = re.compile(r"umwayi/g-([a-z]?[0-9]{4,})-t-([0-9]{2})")
 
 
 def fix_ids(branch, prefix="umwayi/") -> tuple:
@@ -1043,7 +1043,7 @@ def fix_ids(branch, prefix="umwayi/") -> tuple:
     m = _fix_branch_re(prefix).fullmatch(branch) if isinstance(branch, str) else None
     if m is None:
         raise ValueError("bad task branch")
-    goal, task = "G-" + m.group(1), "T-" + m.group(2)
+    goal, task = "G-" + m.group(1).upper(), "T-" + m.group(2)
     if task_branch(goal, task, prefix) != branch:
         raise ValueError("bad task branch")
     return goal, task

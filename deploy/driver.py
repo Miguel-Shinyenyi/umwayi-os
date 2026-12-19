@@ -95,7 +95,7 @@ GIVES_UP = ("not_enabled", "deadline_passed")  # only a person changes these: `k
 ENDED = ("loop_ended", "loop_asked", "loop_failed", "cut", "panel_work", "watchdog")  # how a slice ends when a further one may follow
 MAX_OLD_PLANS = 40  # old plans that were never approved, stopped in one slice
 ROOT_BEHIND_FILE = "root-behind.json"  # how many slices in a row the root care step left the root behind
-_GOAL_ID = re.compile(r"(?<![\w-])(G-\d{4,})(?!\d)")
+_GOAL_ID = re.compile(r"(?<![\w-])(G-[A-Z]?\d{4,})(?!\d)")
 
 
 @dataclass(frozen=True)
@@ -593,6 +593,7 @@ class Driver:
         asked for a drain. (the worst exit code, the fixed word of why it was drained or cut or None, restarts)."""
         env = dict(self.environ, PYTHONPATH=TOOL, PYTHONDONTWRITEBYTECODE="1")
         env["UMWAYI_PROJECT_KIND"] = self.p.kind  # umwayi/blocklist.py: a hackathon project with no blocklist pushes nothing
+        env["UMWAYI_CLAIM"] = "1"  # G-0352: umwayi/goalclaim.py claims a goal on the remote first (a word, never a value)
         env["UMWAYI_QUEUE_SIDE"] = "M"  # G-0351: rows made on Modal read Q-M0969 (umwayi/taskqueue.py side_letter)
         env["UMWAYI_SEATS"] = "1"  # G-0332: umwayi/goalrun.py seats the builders (a word, never a value; docs/builder-seats.md)
         env.pop("UMWAYI_GUIDES", None)  # only the project's own list reaches the loop

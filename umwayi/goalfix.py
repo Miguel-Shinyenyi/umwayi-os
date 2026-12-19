@@ -58,13 +58,13 @@ REPEAT_CAUSES = ("fix_scope", "tool_blocked_by_rule")
 CAP_CAUSE = "fix_cap"
 FINISH_TEXT = "No check failed, so the work of the task is not finished: finish it on the task branch."
 COUNTED = object()  # the default try: read from the task's fix try events
-_BRANCH = re.compile(r"^umwayi/g-\d{4,}-t-\d{2}$")
+_BRANCH = re.compile(r"^umwayi/g-[a-z]?\d{4,}-t-\d{2}$")
 _TIP = re.compile(r"^[0-9a-f]{8,64}$")
 
 
 def fix_sentence(goal, task):
     """`Fix the failing checks of task T-01 of goal G-0012.`: the one goal sentence of every fix packet."""
-    if not (isinstance(goal, str) and re.fullmatch(r"G-\d{4,}", goal) and isinstance(task, str)
+    if not (isinstance(goal, str) and re.fullmatch(r"G-[A-Z]?\d{4,}", goal) and isinstance(task, str)
             and re.fullmatch(r"T-\d{2}", task)):
         raise ValueError("bad goal or task id")
     return f"Fix the failing checks of task {task} of goal {goal}."
