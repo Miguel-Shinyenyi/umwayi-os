@@ -218,7 +218,7 @@ class Driver:
             if not self.clone(self.p.repo, str(self.root)):
                 return "clone_failed"
         try:  # the personal files of the seed (deploy/seed.py): absent ones only, never over a file that is there
-            seed.place(self.home, self.root, self.out, self.p.id)
+            seed.place(self.home, self.root, self.out, self.p.id, git=lambda *a: self.git(str(self.root), *a))
         except OSError:
             self.out(f"project {self.p.id}: the seed could not be placed. The slice goes on.")
         if not safety.install_hook(self.root, self.p.kind, TOOL, repo=self.p.repo):
