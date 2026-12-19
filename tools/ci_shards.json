@@ -1229,8 +1229,12 @@
    "shard": 4
   },
   "tests/test_g0351a_queue_side.py": {
-   "seconds": 0.3,
+   "seconds": 18.1,
    "shard": 4
+  },
+  "tests/test_g0351b_seed_everything.py": {
+   "seconds": 18.1,
+   "shard": 1
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
