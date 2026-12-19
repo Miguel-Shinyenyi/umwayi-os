@@ -4773,6 +4773,13 @@ Inside a Modal container (`MODAL_IS_REMOTE=1`, or `UMWAYI_PROBE=1`) each slice p
 
 Only `.claude/projects` is kept (`snapshot.SESSION_PATHS`), because the repo names that store itself. The session folders of Muse, Codex and the other CLIs are not known from a source here, so their whole login folder stays out of a snapshot (unverified: Muse takes `--session-id`, but where it keeps the history is not known). A kept session holds conversation text, never a credential, and a file over 50 MiB or a link is left out. Not run on Modal: a real resume of a Claude session in the next slice is the proof. The `Session:` line of each start shows whether it resumed. A seed does not warm the helpers: the line says so and they get the update at their next start.
 
+### 565. A seeded main goal goes through a grow pass, the queue rows do not yet
+
+- A changed `main-goal.md` written by the seed is marked and pushed by the next slice: the helpers are warmed (context and code map, one session each), then one grow pass makes the vetted tree. This is the grow step of main goal creation. The talk with the panel stays the owner's step on their machine, and its result is what the seed carries.
+- The open task rows of a seeded `queue.md` are NOT pushed through goal creation yet. Today the driver still feeds rows through `ask_main_goal` and the plans of `goal next`.
+- It needs a guide and two judges seated for the project. `self` has no `panel` in `deploy/projects.json` (Q-0941), so the seat falls back to `agents.yaml`. A project that seats none prints one line and keeps the marker.
+- The grow pass costs helper allowance (the guide and two judges), not umwayi units. Unverified on Modal.
+
 ## Agent aliases (G-0321), found while building it
 
 ### 553. an alias finds an agent by an old name, and only the readers listed here resolve it

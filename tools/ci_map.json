@@ -346,6 +346,7 @@
   "tests/test_g0355_probe_count.py": [],
   "tests/test_g0361_gate_reason.py": [],
   "tests/test_g0364_sessions_modal.py": [],
+  "tests/test_g0367_seed_main_goal.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

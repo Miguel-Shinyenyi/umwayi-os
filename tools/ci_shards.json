@@ -1260,6 +1260,10 @@
    "seconds": 0.3,
    "shard": 4
   },
+  "tests/test_g0367_seed_main_goal.py": {
+   "seconds": 0.3,
+   "shard": 6
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

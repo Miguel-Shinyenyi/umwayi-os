@@ -117,5 +117,5 @@ files over 50 MiB are left out, and a session never goes to the private sign in 
 The session store of every other CLI is not named by a source in this repo, so its whole folder is still left out and its
 session starts again each slice. Add a path to `SESSION_PATHS` only with a source. Each start prints one line: `Session: NAME
 new, orientation full (N KB)`, `Session: NAME resumed, no orientation needed`, `Session: NAME has no session here, short
-orientation` or `Session: NAME new, orientation not given`. A seed that writes `main-goal.md` prints that the helpers get the
-update at their next start (the seed does not warm them).
+orientation` or `Session: NAME new, orientation not given`. A seed that writes a changed `main-goal.md` leaves a marker; the next slice warms the helpers and pushes the main goal through
+main goal creation (`deploy/seedgoal.py`, see `docs/modal-seed-and-sync.md`).

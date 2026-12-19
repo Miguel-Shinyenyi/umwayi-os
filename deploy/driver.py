@@ -717,6 +717,7 @@ class Driver:
         self.record_merged()
         self.care_goals()
         self.stop_old_plans()
+        self.push_seeded_main_goal()
         self.boot_first_goal()
         self.ask_main_goal()
         self.log_helpers()
@@ -838,6 +839,17 @@ class Driver:
             self.out(f"Project {self.p.id}: slice {n} of at most {slices} starts.")
             before, result = after, self.run()
         return result
+
+    def push_seeded_main_goal(self, **seams) -> str:
+        """G-0367 (owner 2026-12-20): a main goal the seed wrote goes through main goal creation before Boot starts the first
+        goal: the helpers get the context and the code map in their one session, then one grow pass makes the vetted tree
+        (`deploy/seedgoal.py`). A fault is one line and never stops the slice."""
+        try:
+            from deploy import seedgoal
+            return seedgoal.step(self.root, out=lambda line: self.out(f"Project {self.p.id}: {line}"), today=self.today(), **seams)
+        except Exception as e:  # noqa: BLE001
+            self.out(f"[{self.p.id}] Main goal: the seeded main goal could not be pushed ({type(e).__name__}), the slice goes on.")
+            return "failed"
 
     def boot_first_goal(self, **seams) -> bool:
         """G-0343 (Q-0940): a slice with no approved goal starts the first planning goal itself (`deploy/boot.py` says how
