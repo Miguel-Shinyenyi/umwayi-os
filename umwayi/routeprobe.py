@@ -159,7 +159,8 @@ def _write(root, name, rec):
     old_rec = data["probes"].get(name)
     if isinstance(old_rec, dict) and "design" in old_rec and "design" not in rec:
         rec = dict(rec, design=old_rec["design"])  # a route probe keeps the design record beside it (G-0345)
-    data["probes"][name] = routetable.stamp(rec, routetable.get(name))
+    route = routetable.get(name)
+    data["probes"][name] = routetable.stamp(rec, route) if route is not None else rec  # a platform has no route entry
     tmp = path.with_suffix(".tmp")
     fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
