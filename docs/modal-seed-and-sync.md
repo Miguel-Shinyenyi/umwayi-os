@@ -89,6 +89,7 @@ None of the seed has run on Modal. The tests use fake folders and a fake `modal`
 - 2026-12-18, owner: the files are personal and stay out of git. They are copied to Modal through the terminal. A seed and migrate step is added. Both copies stay and sync.
 - 2026-12-18, built: the seed (one way, once, never overwriting).
 - 2026-12-18, owner (chat): yes to all four recommendations. The shape is B for the queue and the logbook, A for the three whole files (`main-goal.md`, `agents.yaml`, `autonomy.yaml`). A task added on the machine during a slice is picked up by the next slice. Modal never writes the three whole files; they are edited on the machine. The machine pulls the Modal copy only when the owner asks at first, and after each slice once that is proven.
+- 2026-12-19, owner said yes (G-0347): rule A is built for a repeat seed. A seed staged with the `.again` marker REPLACES `main-goal.md`, `agents.yaml` and `autonomy.yaml` in the root (the owner's machine is the primary), written under a temporary name and then renamed, never through a link. Every other file stays skip if it exists. A first seed overwrites nothing. Cause: a stale `agents.yaml` from the 2026-12-18 seed stayed on Modal for ever and the first goal start failed on it (unconfirmed until the owner runs `agent validate` there).
 - Status: the sync is decided and NOT BUILT. It is the task Q-0884.
 
 ## Open questions
