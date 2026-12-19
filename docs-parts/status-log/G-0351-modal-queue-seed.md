@@ -1,5 +1,5 @@
 date: 2026-12-19
-pr: none
+pr: 518
 what: Modal queue ids get a side letter, and the seed keeps dated copies of the files it replaces
 tests: tests.test_g0351a_queue_side, tests.test_g0351b_seed_everything, tests.test_g0326_seed, tests.test_modal_projects, tests.test_deploy_container
 
