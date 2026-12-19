@@ -1,6 +1,6 @@
 section: Security
 title: Guide points of G-0343 and G-0344: the sign in lock command, hook and scrub tests, session store facts, the trim keeps named files
-number: 572
+number: 571
 
 - **Sign in lock (G-0343 point 1).** `python3 -m umwayi.accountauth clear-lock --store DIR` removes the lock file (`DIR` holds `accounts/`, `/vol/accounts` on Modal), in a shell that mounts that Volume. The lock line names it. It clears the lock only, never the rate record, and anyone who can write the Volume can already do the same by hand. The 300 second expiry has a test.
 - **Hooks (G-0343 point 2).** A test with real git and a hook that writes a marker shows the hook does not run with the token present, by the argument prefix and by the environment alone, and does run in the control. It runs only where `git` is installed.

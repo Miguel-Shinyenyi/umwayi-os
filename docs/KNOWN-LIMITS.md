@@ -4777,20 +4777,17 @@ Only `.claude/projects` is kept (`snapshot.SESSION_PATHS`), because the repo nam
 
 The `self` row of `deploy/projects.json` now names a panel (`u-guide`, `u-muse`, `u-opencode`, one judge per platform), `panel_approves: true`, `panel_after: 3` (the owner's number, 2026-12-20: three agreeing shadow rows before the panel acts alone), and rotating `guides`, `builders` and `testers` from `agents.yaml`. Before this, `driver.vote_waiting` returned at its first line, so every plan of a file changing goal waited for the owner. The never-panel list (security controls, the panel's own rules, money, public posting, destructive acts) still goes to the owner. Unverified on Modal: no panel vote has run there yet, and each vote costs helper allowance. This closes queue row Q-0941.
 
-### 570. A seeded main goal goes through a grow pass, and the queue rows through goal next (G-0368)
+### 570. A seeded main goal goes through a grow pass, and the queue rows through goal next (G-0367, G-0368)
 
 - A changed `main-goal.md` written by the seed is marked and pushed by the next slice: the helpers are warmed (context and code map, one session each), then one grow pass makes the vetted tree. This is the grow step of main goal creation. The talk with the panel stays the owner's step on their machine, and its result is what the seed carries.
-- The open task rows of a seeded queue are pushed by the next step (G-0368, `deploy/seedqueue.py`), through `goal next`, after this one.
-- It needs a guide and two judges seated for the project. `self` has no `panel` in `deploy/projects.json` (Q-0941), so the seat falls back to `agents.yaml`. A project that seats none prints one line and keeps the marker.
+- It needs a guide and two judges seated for the project. `self` now has a `panel` in `deploy/projects.json` (PR 523, Q-0941). A project that seats none prints one line and keeps the marker.
 - The grow pass costs helper allowance (the guide and two judges), not umwayi units. Unverified on Modal.
-
-### 571. The open task rows of a seeded queue go through goal next, ten a slice
 
 - After the main goal push, the next slice starts `goal next` up to ten times, oldest open task row first, each a planning goal made from one row. This is the one path that already turns a queue row into a goal. No tree grow runs for rows and no `agree` of the owner is waited on: the plans wait for the panel as every plan does. Rows that ask the owner to decide, rows of another module and rows already in work are passed over by `goal next` itself.
 - `goal next` chooses the row. The record `.umwayi/queue-pushed.json` (row id and the sha256 of the title) counts what was pushed and decides what remains. A changed title counts as remaining again, but `goal next` may still pass the row over, because a goal of it is in work or was refused; the slice stops at the first row it already pushed.
 - The starts are bounded by the day's cap (20 UU of plan budget each, none when the spent amount is unknown), by a third of the slice and by ten. The marker stays while rows remain. Each start spends helper allowance and plan budget. Unverified on Modal.
 - The seed asks for the push when it placed `queue.md` or a changed main goal. A queue that was already on the project and a main goal that did not change ask for nothing.
-- `self` has no panel in `deploy/projects.json` (Q-0941), so the plans these starts make wait until the panel is seated.
+- `self` now seats a panel in `deploy/projects.json` (PR 523, Q-0941), with `panel_after 3`, so these plans are voted on as shadow rows first.
 
 ## Agent aliases (G-0321), found while building it
 
@@ -4849,7 +4846,7 @@ These are facts of the code of this change. No real helper ran with it.
 - Git calls that carry `GH_TOKEN` or `GITHUB_TOKEN` also carry `GIT_CONFIG_COUNT=1` with `core.hooksPath=/dev/null` in the environment. The same setting was already in the argument list of every call (`-c core.hooksPath=/dev/null`); the environment copy holds for a caller that builds its own list. Unverified on Modal.
 - The self view tests now prove a missing cookie is a 401 and a non admin a 403 on all six routes, each admin read is exactly one audit entry, and a panel helper with no data rule (unset, false or not exactly true) never receives the goal or the chat. The functions of `accountboard` and `accountchat` that `selfview` calls are public (`read_chat`, `check_text` and the rest), so a refactor of either module fails an import, not a silent call.
 
-### 572. Guide points of G-0343 and G-0344: the sign in lock command, hook and scrub tests, session store facts, the trim keeps named files
+### 571. Guide points of G-0343 and G-0344: the sign in lock command, hook and scrub tests, session store facts, the trim keeps named files
 
 - **Sign in lock (G-0343 point 1).** `python3 -m umwayi.accountauth clear-lock --store DIR` removes the lock file (`DIR` holds `accounts/`, `/vol/accounts` on Modal), in a shell that mounts that Volume. The lock line names it. It clears the lock only, never the rate record, and anyone who can write the Volume can already do the same by hand. The 300 second expiry has a test.
 - **Hooks (G-0343 point 2).** A test with real git and a hook that writes a marker shows the hook does not run with the token present, by the argument prefix and by the environment alone, and does run in the control. It runs only where `git` is installed.
