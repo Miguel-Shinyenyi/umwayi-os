@@ -345,6 +345,17 @@ The owner, 2026-12-12. The driver fast forwards the root to the main of origin a
 - **Limits.** A plain `run` does not start itself again. If starting again fails, one line says so and the driver goes on with the code it has. The run script does not pull before the first start; `keep` does it in its first seconds.
 - **The merge tool is always the newest too (Q-0542, 2026-12-14).** A task branch cut before the merge-tool fix ran its own old copy in its worktree and stopped on the `number:` line again, while main's copy passed. Every task-worktree merge (the tester merge, `goal publish`, the merge of an open pull request) now runs the copy of the root that umwayi itself runs from, with the task's worktree as the folder it works in. The argument list stays fixed: no word of a packet, a goal or a helper is in it.
 
+## Probes in the slice
+
+A helper counts as in use only when something shows it works. The slice does not wait for the owner to run a probe by hand (G-0355).
+
+- **When.** After the sign ins are installed and before the goal loop, a slice probes each signed in route CLI (codex, copilot, kimi, amp, droid, vibe, agy, and cursor and grok when installed) that has no FRESH record in the project's `.umwayi/probes.json`. Fresh means younger than 7 days (`PROBE_FRESH_S`). The probe is the same real one the owner's `probe_routes` command runs (`umwayi/routeprobe.py`), run as the project user in its own home.
+- **Caps.** At most 3 CLIs per slice (`PROBES_PER_SLICE`), none when under 300 seconds of the slice are left (`MIN_LEFT_S`), and together at most a third of the slice. The driver gets the seconds that are left. Each CLI gets at most 4 model tries of 60 seconds.
+- **Cost.** A probe uses the owner's subscription requests. The budget governor does not count it. One line says so before the first probe.
+- **The word.** `UMWAYI_PROBE=0` turns it off, `UMWAYI_PROBE=1` turns it on. With no word it is on inside a Modal container (`MODAL_IS_REMOTE=1`) and off anywhere else.
+- **Lines.** `probe NAME: works (model M)` or `probe NAME: did not work (WORD)` with one fixed word: `missing`, `timed_out`, `not_signed_in`, `limit` or `no_answer`. Then one line `helpers in use: N working (...), M signed in and not probed (...), K not signed in (...)`. A CLI with no status command (Antigravity, Droid) counts as working once its probe worked. `umwayi agent caps` shows the helpers whose fresh probe got an answer.
+- **What the owner still does.** A working helper joins the shuffle only with the owner's gate: its agent row in `agents.yaml` and the line `accept NAME` in `.umwayi/routes-accepted.txt`. The slice prints one line for each working helper that lacks one of them.
+
 ## The story as a video
 
 The owner's switch (2026-12-12) is the `video` line of the root's `units.yaml`, with a cap per video and a cap per day, in UU:

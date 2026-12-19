@@ -14,7 +14,7 @@ import calendar
 import time
 from pathlib import Path
 
-from umwayi import routetable, seats
+from umwayi import probecount, routetable, seats
 
 DESIGN_TOOLS = ("lovable", "canva", "v0", "stitch")
 SEAT_HELPERS = ("claude-code",) + tuple(sorted(seats.HOME, key=seats.HOME.get))
@@ -87,6 +87,11 @@ def report(root, now=None) -> list:
     lines = []
     w = working(root)
     lines.append("Working helpers (%d): %s." % (len(w), ", ".join(w)))
+    answering = tuple(n for n in routetable.names() if probecount.worked(root, n, now))  # G-0355: a fresh probe got an answer
+    if answering:
+        waiting = [n for n in answering if n not in w]
+        lines.append("Probed and answering (%d): %s.%s" % (len(answering), ", ".join(answering),
+                     " Not yet in the shuffle (accept it and give it an agent row): %s." % ", ".join(waiting) if waiting else ""))
     for t in DESIGN_TOOLS:
         got = design_capable(root, t)
         names = ["%s (old)" % h if is_old(root, h, now) else h for h in got]

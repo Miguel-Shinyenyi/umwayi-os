@@ -367,7 +367,7 @@ def _signed_in(name, environ, project=None, which=None, run=_run, notes=None, fa
         return False
 
 
-def signin_report(project, environ, which=None, run=_run, capture=None, fallback=None) -> dict:
+def signin_report(project, environ, which=None, run=_run, capture=None, fallback=None, opencode_ok=False) -> dict:
     """One line per installed helper command, and how many of the three panel platforms are signed in.
 
     `{"lines", "signed", "installed"}`: `installed` is whether any helper command is on the path; `signed`
@@ -393,7 +393,12 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
             lines.append(f"project {project.id}: helper {name}: {notes[name]}"
                          + (" and it worked." if state else " and it failed too."))
             lines.append(f"project {project.id}: claude fallback call ran (exit {notes.get('claude_exit')})")
-        if state is None:
+        if state is None and name == "opencode" and opencode_ok:
+            # G-0354 (Q-0995): OpenCode has no status command. Its login files are on the Volume and its credentials import
+            # worked in this slice, so it is signed in for the panel, as the owner put it back in work.
+            lines.append(f"project {project.id}: helper {name}: signed in (login files present, credentials import ok).")
+            signed += 1
+        elif state is None:
             if name in PANEL_HELPERS:
                 unchecked += 1
             lines.append(f"project {project.id}: helper {name}: installed, {UNCHECKED} (it has no status command).")
@@ -532,7 +537,8 @@ def mirror_flag(project, store) -> None:
 
 def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, environ=None, commit=lambda: None,
               reload=None, now=time.time, out=print, which=None, pin="", version_of=_version_of, logins=None,
-              save_logins=None, logins_commit=lambda: None, owner_of=None, chown=os.chown, capture=None) -> dict:
+              save_logins=None, logins_commit=lambda: None, owner_of=None, chown=os.chown, capture=None,
+              probe=None) -> dict:
     """One slice. `logins` is the folder where the private Volume of sign ins is mounted (None: no sign in files, only
     the token variable). Only the folder of the project's owner is read (`project.owner`, a user id); with no owner, or
     no folder for it, no sign in file is copied and a CLI that needs one is not signed in. There is no fallback. `save_logins(payload)` keeps refreshed sign in files (default: write them into `logins`)."""
@@ -545,7 +551,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     report = signin_report(project, environ, which, run, capture, fallback=fallback)
     for line in report["lines"]:  # one line per helper, names only, before anything is restored or started
         out(line)
-    if report["installed"] and report["signed"] < 3 and not report["deferred"]:  # a deferred check says nothing yet
+    # a deferred check says nothing yet, and with sign in files to install the OpenCode answer comes after the import
+    held = report["deferred"] or bool(logins and report["unchecked"])
+    if report["installed"] and report["signed"] < 3 and not held:
         out(panel_short_line(project.id, report["signed"], report["unchecked"]))
     # the owner's own folder, or none: a project never reads another user's folder, and has no fallback to the admin's
     login_base = login_store.owner_base(logins, getattr(project, "owner", None)) if logins else None
@@ -587,10 +595,11 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             imported = import_opencode(project, run, capture, out, which)
             if imported is not None:
                 result["opencode_import"] = imported
-            again = signin_report(project, environ, which, run, capture, fallback=fallback)
+            again = signin_report(project, environ, which, run, capture, fallback=fallback,
+                                  opencode_ok=imported == 0 and bool(on_volume.get("opencode")))
             for text in again["lines"]:
                 out(text)
-            if report["deferred"] and again["signed"] < 3:  # the line that was held back, now with real counts
+            if held and again["signed"] < 3:  # the line that was held back, now with real counts
                 out(panel_short_line(project.id, again["signed"], again["unchecked"]))
             if sign_in_problem(again) is not None:
                 out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[NO_SIGN_IN]}. Nothing was started.")
@@ -600,6 +609,11 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         env[VERSIONS_ENV], env[PIN_ENV] = result["helpers"], pin or "none"  # the driver writes them into the logbook
         for key, value in GIT_IDENTITY:
             run(as_user(project, ["git", "config", "--global", key, value]), env=env)
+        driver_s = slice_s
+        if logins and probing_on(environ):  # G-0355: probes of the signed in CLIs without a fresh record, then the count
+            used = probe_step(project, on_volume, which or shutil.which, environ, out, slice_s, now=now,
+                              owner=(owner_of or _owner_of)(project), probe=probe)
+            driver_s = max(60, slice_s - int(used))  # the driver gets the slice that is left
 
         def keep_flag():
             waited = 0
@@ -620,7 +634,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
                         pass
 
         threading.Thread(target=keep_flag, daemon=True).start()
-        argv = as_user(project, ["python3", "-B", "-m", "deploy.driver", "run", project.id, "--slice-seconds", str(slice_s)])
+        argv = as_user(project, ["python3", "-B", "-m", "deploy.driver", "run", project.id, "--slice-seconds", str(driver_s)])
         try:
             result["exit"] = run(argv, cwd=TOOL, env=env, timeout=slice_s + MARGIN_S)
         except subprocess.TimeoutExpired:
@@ -891,6 +905,123 @@ def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out
                 _empty_folder(home, parent=home_parent)  # the CLIs' own state too: this user is throw away, and the folder is its real home
         shutil.rmtree(scratch, ignore_errors=True)
     return results
+
+
+# G-0355: the slice probes the signed in route CLIs that have no fresh probe record, and counts the helpers in use. The word
+# `UMWAYI_PROBE` turns it off (`0`) or on (`1`); with no word it is on inside a Modal container (`MODAL_IS_REMOTE=1`) and off
+# anywhere else, so a test or a Mac run never starts a probe by accident. A word, never a value.
+PROBE_ENV = "UMWAYI_PROBE"
+SLICE_PROBE_ROUTES = dict(PROBE_ROUTES, cursor="cursor", grok="grok")  # CLI name -> route; only those in the route table are used
+PROBE_CWD = ".probe-cwd"  # a folder of the project user inside its home: a probe's working folder
+COUNT_CLIS = tuple(dict.fromkeys(HELPER_COMMANDS + ("cursor", "grok")))
+
+
+def probing_on(environ) -> bool:
+    word = (environ or {}).get(PROBE_ENV)
+    if word is not None:
+        return word == "1"
+    return (environ or {}).get("MODAL_IS_REMOTE") == "1"
+
+
+def probe_slice(project, on_volume, which, out, slice_s, now=time.time, runner=None, sweep=None, chown=os.chown,
+                owner=None) -> int:
+    """G-0355: probe, as the project user and in its home (where the sign ins are installed for this slice), each signed in
+    route CLI that has no fresh record in the project's `.umwayi/probes.json`. At most PROBES_PER_SLICE of them, only while
+    the slice has MIN_LEFT_S seconds left, and together at most a third of the slice. A probe uses the owner's subscription
+    requests and the budget governor does not count it (said in one line before). One line per CLI: names and fixed words
+    only, never an output text. A fault in one probe never stops the others or the slice. Returns the seconds used."""
+    from umwayi import probecount, routeprobe, routetable
+
+    root = os.path.join(project.home, "root")
+    begun = now()
+    if slice_s < probecount.MIN_LEFT_S:
+        out(f"project {project.id}: probe skipped, under {probecount.MIN_LEFT_S} seconds of the slice are left.")
+        return 0
+    routes = {cli: route for cli, route in SLICE_PROBE_ROUTES.items()
+              if routetable.get(route) is not None and on_volume.get(cli) and which(cli)}
+    todo = probecount.due(root, list(routes.values()), now())
+    if not todo:
+        return 0
+    cli_of = {route: cli for cli, route in routes.items()}
+    out(PROBE_NOT_COUNTED_LINE % (len(todo), routeprobe.MAX_ATTEMPTS, int(routeprobe.TIMEOUT_S)))
+    cwd = os.path.join(project.home, PROBE_CWD)
+    os.makedirs(cwd, mode=0o700, exist_ok=True)
+    if owner:
+        chown(cwd, *owner)
+    run_capped = runner or routeprobe.run_capped
+    use_sweep = sweep or routeprobe.sweep
+
+    def as_project(argv, **kw):
+        env = dict(kw.get("env") or {}, HOME=project.home, USER=project.user, LOGNAME=project.user, TMPDIR=cwd)
+        kw.update(cwd=cwd, env=env)
+        return run_capped(as_user(project, argv), **kw)
+
+    budget = slice_s // probecount.PROBE_SHARE
+    try:
+        for route in todo:
+            if now() - begun >= budget:
+                out(f"project {project.id}: probe stopped, a third of the slice is used.")
+                break
+            cli = cli_of[route]
+            try:
+                use_sweep(root, route, run=as_project)
+                model = probecount.model_of(root, route, now())
+                out(f"project {project.id}: probe {cli}: works (model {model})" if model is not None
+                    else f"project {project.id}: probe {cli}: did not work ({probecount.why_not(root, route)})")
+            except Exception:  # noqa: BLE001  one probe never stops the others
+                out(f"project {project.id}: probe {cli}: did not work (fault)")
+    finally:
+        shutil.rmtree(cwd, ignore_errors=True)
+        if owner:  # the records were written as root: the project user keeps them
+            for path in (os.path.join(root, ".umwayi"), os.path.join(root, ".umwayi", "probes.json")):
+                try:
+                    chown(path, *owner)
+                except OSError:
+                    pass
+    return max(0, int(now() - begun))
+
+
+def helpers_in_use(project, on_volume, which, environ, out, now=None) -> None:
+    """G-0355: one line grouping the helpers of this container into working (a recorded probe worked, or a seat helper that is
+    signed in), signed in and not probed, and not signed in. A CLI with no status command (Antigravity, Droid) counts as
+    working once its probe worked. Then, for each working route CLI the shuffle cannot use yet, one line saying what the
+    owner still does. Names only."""
+    from umwayi import probecount, routetable
+
+    root = os.path.join(project.home, "root")
+    installed = [cli for cli in COUNT_CLIS if which(cli)]
+    signed = {cli for cli in installed if on_volume.get(cli)}
+    if "claude" in installed and (environ or {}).get("CLAUDE_CODE_OAUTH_TOKEN") and token_allowed(project, environ):
+        signed.add("claude")
+    route_of = {cli: route for cli, route in SLICE_PROBE_ROUTES.items() if routetable.get(route) is not None}
+    working, unprobed, out_ = probecount.groups(root, installed, route_of, signed, now)
+    out(probecount.line(project.id, working, unprobed, out_))
+    try:
+        from umwayi import agents
+        rows = {a.platform for a in agents.load(root)}
+    except Exception:  # noqa: BLE001  an agents file that cannot be read says nothing about rows
+        rows = None
+    for cli in working:
+        route = route_of.get(cli)
+        if route is None:
+            continue
+        if not routetable.accepted(root, route) or (rows is not None and route not in rows and cli not in rows):
+            out(f"project {project.id}: to use {cli} in the shuffle, add its agent row to agents.yaml and accept it "
+                "(docs/modal-deploy.md).")
+
+
+def probe_step(project, on_volume, which, environ, out, slice_s, now=time.time, owner=None, probe=None) -> int:
+    """The slice's probe and count. Returns the seconds the probes used. Never raises."""
+    try:
+        used = (probe or probe_slice)(project, on_volume, which, out, slice_s, now=now, owner=owner) or 0
+    except Exception:  # noqa: BLE001  a probe step that fails leaves the slice as it was
+        out(f"project {project.id}: probe step failed, the slice goes on.")
+        used = 0
+    try:
+        helpers_in_use(project, on_volume, which, environ, out)
+    except Exception:  # noqa: BLE001
+        out(f"project {project.id}: the helper count could not be made.")
+    return used
 
 
 PLATFORM_S = 90  # seconds for one platform turn
