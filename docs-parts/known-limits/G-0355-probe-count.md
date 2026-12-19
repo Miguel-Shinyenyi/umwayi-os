@@ -1,0 +1,5 @@
+section: Modal deploy
+title: The slice probes signed in route CLIs and counts the helpers in use (G-0355)
+number: 561
+
+Inside a Modal container (`MODAL_IS_REMOTE=1`, or `UMWAYI_PROBE=1`) each slice probes the signed in route CLIs that have no fresh record: at most 3 per slice, none when under 300 seconds are left, together at most a third of the slice, each at most 4 model tries of 60 seconds (deploy/container.py `probe_slice`, umwayi/probecount.py). A probe uses the owner's subscription requests and the budget governor does not count it. A helper counts as in use from a probe only until its record is 7 days old, then the next slice probes it again. A probe can run past its third by one CLI, because the check is made between CLIs. The word `UMWAYI_PROBE=0` turns it off. A working helper joins the shuffle only after the owner gives it an agent row in agents.yaml and the line `accept NAME`; the slice says which helpers still lack one. Seat helpers (Claude Code, Muse, OpenCode) count as working when signed in, not from a probe. `MODAL_IS_REMOTE` is read from the environment of a Modal container and is not verified there. Unverified on Modal.
