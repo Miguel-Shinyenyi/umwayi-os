@@ -40,6 +40,12 @@ LOGIN_PATHS = {
     "droid": (".factory",),
     "vibe": (".vibe",),
     "agy": (".gemini",),  # the owner confirmed on 2026-12-18 that Antigravity signs in under this folder in the container
+    # G-0346: Cursor and Grok Build. Names from the owner's installs on Modal 2026-12-19 (`~/.cursor/mcp.json` was seen; `.grok` comes
+    # from `~/.grok/config.toml` in Grok's own docs). UNVERIFIED as the folders where either keeps its sign in token. Whole folder
+    # rule (no single credential file is known, so neither is in LOGIN_FILES). The cost: `.cursor/mcp.json` and `.grok/config.toml`
+    # leave the snapshot and come from the Volume.
+    "cursor": (".cursor",),
+    "grok": (".grok",),
 }
 # The one credential file of a CLI, where it is known: only these files are copied into a slice and written back, never the
 # folder around them (sessions, logs and caches). Names only. Sources: codex from its docs (UNVERIFIED on the image), muse
