@@ -183,6 +183,10 @@ def restore(store, home) -> int | None:
                 # a snapshot written before the sign ins moved off it may hold one: it is not unpacked
                 members = [m for m in members if not is_login_path(m.name)
                            and not (m.islnk() and is_login_path(m.linkname))]
+                # G-0310 point 6: no symbolic link is unpacked. A link in a snapshot could point out of the home, and a
+                # later member could then be written through it. Hard links are refused by `_inside` when they leave the
+                # home. The cost: a link a project made (a `node_modules/.bin` entry, say) is not restored.
+                members = [m for m in members if not m.issym()]
                 kw = {"filter": "tar"} if hasattr(tarfile, "tar_filter") else {}  # newer Pythons check once more
                 t.extractall(home, members=members, numeric_owner=True, **kw)  # noqa: S202  every member was checked above
             clear_git_locks(home)

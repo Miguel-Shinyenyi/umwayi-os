@@ -118,7 +118,7 @@ def _make(project):
         def keep_logins(payload: dict):
             """Hand refreshed sign in files to `save_logins`, the one function that has the Volume writable. Only the
             files that already exist on the Volume are kept, and the answer is two counts."""
-            result = modal.Function.from_name(APP_NAME, "save_logins").remote(project.owner, payload)
+            result = modal.Function.from_name(APP_NAME, "save_logins").remote(project.id, payload)
             return result["written"], result["refused"]
 
         return container.run_slice(project, slice_s, f"{VOLUMES}/{project.id}", commit=volume.commit,
@@ -166,16 +166,18 @@ def shell_project() -> str:
 
 
 @app.function(timeout=300, volumes={LOGINS: logins_volume})
-def save_logins(owner: str, payload: dict) -> dict:
-    """Keep refreshed sign in files in one user's folder of the private Volume (`owner` is a user id, checked here). Each
-    file is checked again: a safe path under a login path, already in that folder as a regular file, at most 8 MiB, no
+def save_logins(project_id: str, payload: dict) -> dict:
+    """Keep refreshed sign in files in the folder of the owner of project `project_id` on the private Volume. The owner is
+    never an argument: it is looked up here from projects.json (G-0310 point 2), so a slice cannot name another user's
+    folder. A slice could still name another project's id (docs-parts/known-limits/G-0309-10-fixes.md). Each file is
+    checked again: a safe path under a login path, already in that folder as a regular file, at most 8 MiB, no
     symlink. The answer is two counts, never a name."""
     import sys
 
     sys.path.insert(0, TOOL)
     from deploy import logins
 
-    base = logins.owner_base(LOGINS, owner)
+    base = logins.bound_base(LOGINS, PROJECTS, project_id)
     written, refused = logins.write_back(base, payload) if base is not None else (0, len(payload or ()))
     logins_volume.commit()
     return {"written": written, "refused": refused}

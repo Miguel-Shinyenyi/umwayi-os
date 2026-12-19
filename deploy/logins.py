@@ -369,3 +369,25 @@ def line(project_id, report) -> str:
     parts = [f"{cli} {state}" + (f" ({reasons[cli]})" if state == "refused" and reasons.get(cli) in REASONS else "")
              for state in ("present", "absent", "refused") for cli in report.get(state, ())]
     return f"project {project_id}: sign ins on the private Volume: {', '.join(parts) or 'none'}."
+
+
+def owner_for_project(projects, project_id) -> str | None:
+    """The owner id of the project named `project_id`, from the projects list (`projects.json`), or None. `save_logins`
+    uses it so the owner is never taken from the caller: the slice names its project and the function looks the owner up
+    here (G-0310 point 2). None for an unknown project, a project with no owner and a project id that is not a string."""
+    if not isinstance(project_id, str):
+        return None
+    for project in projects:
+        if getattr(project, "id", None) == project_id:
+            owner = getattr(project, "owner", None)
+            return owner if isinstance(owner, str) and USER_ID.fullmatch(owner) else None
+    return None
+
+
+def bound_base(mount, projects, project_id, claimed_owner=None):
+    """The owner's login folder for a save, bound to the calling project. `claimed_owner` (what a caller says) is never
+    used to choose a folder: when it is given and differs from the project's real owner the save is refused (None)."""
+    owner = owner_for_project(projects, project_id)
+    if owner is None or (claimed_owner is not None and claimed_owner != owner):
+        return None
+    return owner_base(mount, owner)

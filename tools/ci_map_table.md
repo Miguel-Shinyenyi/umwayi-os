@@ -209,6 +209,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0305_fixes.py` | `tools` |
 | `tests/test_g0306_fixes.py` | `docs` |
 | `tests/test_g0307_fixes.py` | `docs` |
+| `tests/test_g0310_deploy_fixes.py` | `.github`, `docs`, `docs-parts` |
 | `tests/test_g0311_node_hang.py` | `.github`, `ui` |
 | `tests/test_g0313_g0314.py` | `.github`, `docs`, `docs-parts` |
 | `tests/test_g0315_probe_routes.py` | `docs` |

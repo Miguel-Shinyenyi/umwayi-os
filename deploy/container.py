@@ -32,6 +32,10 @@ LABEL = "cooperative"
 # any name `muse.is_key_variable` calls a key variable, so a later addition cannot leak one.
 PASSED_ON = ("GH_TOKEN", "NTFY_TOPIC", "NTFY_SERVER", "UMWAYI_BLOCKLIST", "CLAUDE_CODE_OAUTH_TOKEN")
 HELPER_VARS = ("CLAUDE_CODE_OAUTH_TOKEN",)  # the one sign-in variable a CLI takes for a subscription, by name
+# G-0310 point 5: the subscription token is the admin's only. A project whose owner is not the admin gets no such variable,
+# in its environment or in its status command. The admin's user id is not in this repo: the owner puts it in the Secret
+# umwayi-cli-signin under this name. With the name unset, or an owner that differs, or no owner, no project gets the token.
+ADMIN_OWNER_ENV = "UMWAYI_ADMIN_OWNER"
 HELPER_COMMANDS = ("claude", "muse", "opencode", "codex", "copilot", "kimi", "amp", "droid", "vibe", "agy")
 # A helper's own read only status command, a fixed argument list from the help of the installed CLI. It exits 0 when
 # signed in. Its output is thrown away: only the exit code is read. A helper not named here has no status command
@@ -124,10 +128,18 @@ def ensure_user(project, run=_run, exists=user_exists) -> bool:
     return run(["chown", "-R", f"{project.user}:{project.user}", project.home]) == 0
 
 
+def token_allowed(project, environ) -> bool:
+    """True only when the project's owner is the admin named in `UMWAYI_ADMIN_OWNER`. Fails closed."""
+    admin, owner = (environ or {}).get(ADMIN_OWNER_ENV), getattr(project, "owner", None)
+    return bool(admin) and isinstance(owner, str) and owner == admin
+
+
 def child_environ(project, environ) -> dict:
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "LANG": "C.UTF-8", "PYTHONPATH": TOOL,
            "USER": project.user, "LOGNAME": project.user}
     for name in PASSED_ON:
+        if name in HELPER_VARS and not token_allowed(project, environ):
+            continue
         if environ.get(name) and not muse_route.is_key_variable(name):
             env[name] = environ[name]
     return env
@@ -153,7 +165,7 @@ def status_env(name, environ, project) -> dict:
     """The environment of a status command: a path, the home and, for Claude, the subscription token variable if it is set."""
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user,
            "LOGNAME": project.user, "LANG": "C.UTF-8"}
-    for var in HELPER_VARS if name == "claude" else ():
+    for var in HELPER_VARS if name == "claude" and token_allowed(project, environ) else ():  # G-0310: the admin's project only
         if environ.get(var) and not muse_route.is_key_variable(var):
             env[var] = environ[var]
     return env
@@ -392,6 +404,21 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
     return {"lines": lines, "signed": signed, "installed": installed}
 
 
+def sign_in_problem(report, files_on_volume=None) -> str | None:
+    """The one rule for both sign-in gates (G-0310 point 7): the answer comes from the helpers' own status commands
+    (`report["signed"]`), never from a login file being present. `files_on_volume` (None at the second gate) is only used
+    by the first gate, before any file is copied, to skip the restore when nothing could change the answer: with no file to
+    copy and no status success, the second gate would say the same. A file that is present but whose status fails is
+    refused at the second gate."""
+    if not report["installed"]:
+        return HELPER_MISSING
+    if report["signed"] >= 1:
+        return None
+    if files_on_volume:  # the status commands cannot be run on a file that is not in the home yet
+        return None
+    return NO_SIGN_IN
+
+
 def panel_short_line(project_id, signed: int) -> str:
     return (f"project {project_id}: {signed} of 3 panel platforms signed in: the panel needs one helper each of "
             "claude, muse and opencode and will do nothing in this container.")
@@ -515,8 +542,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             out(f"project {project.id}: no owner is set for this project (the key `owner` of its entry in deploy/projects.json "
                 "is missing, empty or not 16 lowercase hex characters), so no sign in file is copied from anyone.")
     # a sign in file is only in the home after the restore, so the check is repeated then (below)
-    problem = (HELPER_MISSING if not report["installed"]
-               else (None if report["signed"] >= 1 or any(on_volume.values()) else NO_SIGN_IN))
+    problem = sign_in_problem(report, any(on_volume.values()))
     if problem:  # said plainly, before anything is restored or started
         out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[problem]}. Nothing was started.")
         return dict(result, exit=3, why=problem)
@@ -549,7 +575,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             again = signin_report(project, environ, which, run, capture, fallback=fallback)
             for text in again["lines"]:
                 out(text)
-            if again["signed"] < 1:
+            if sign_in_problem(again) is not None:
                 out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[NO_SIGN_IN]}. Nothing was started.")
                 return dict(result, exit=3, why=NO_SIGN_IN)
         mirror_flag(project, store)

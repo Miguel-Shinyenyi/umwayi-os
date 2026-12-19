@@ -135,7 +135,9 @@ class SignInCheckTests(unittest.TestCase):
 
     def test_the_status_command_runs_with_an_environment_built_from_nothing(self):
         fake_cli(self.dir, "claude", 0)
-        env_in = {"GH_TOKEN": "g", "ANTHROPIC_API_KEY": "a", "OPENAI_API_KEY": "o", "CLAUDE_CODE_OAUTH_TOKEN": "tok"}
+        self.p.owner = "0123456789abcdef"  # G-0310 point 5: the token reaches the admin's project only
+        env_in = {"GH_TOKEN": "g", "ANTHROPIC_API_KEY": "a", "OPENAI_API_KEY": "o", "CLAUDE_CODE_OAUTH_TOKEN": "tok",
+                  container.ADMIN_OWNER_ENV: self.p.owner}
         self.report(env_in)
         argv, kw = self.seen[-1]
         self.assertEqual(argv[:4], ["runuser", "-u", "umwayi-toy", "--"])

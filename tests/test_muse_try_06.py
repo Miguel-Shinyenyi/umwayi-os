@@ -2935,7 +2935,10 @@ class Q0595MuseSigninTests(Q0595Case):
         self.assertEqual(argv, ["runuser", "-u", "umwayi-toy", "--", "/usr/bin/claude", "auth", "status"])
         self.assertNotIn("ANTHROPIC_API_KEY", kw["env"])
         self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", kw["env"])
-        self.assertTrue(slice_container._signed_in("claude", {"CLAUDE_CODE_OAUTH_TOKEN": "c"}, self.p, self.which, self.fake_run))
+        # G-0310 point 5: the token reaches the admin's project only, so the project's owner is the named admin here
+        self.p.owner = "0123456789abcdef"
+        admin = {"CLAUDE_CODE_OAUTH_TOKEN": "c", slice_container.ADMIN_OWNER_ENV: self.p.owner}
+        self.assertTrue(slice_container._signed_in("claude", admin, self.p, self.which, self.fake_run))
         self.assertEqual(self.calls[-1][1]["env"]["CLAUDE_CODE_OAUTH_TOKEN"], "c")
         self.claude_exit = 1
         self.assertFalse(slice_container._signed_in("claude", {}, self.p, self.which, self.fake_run))

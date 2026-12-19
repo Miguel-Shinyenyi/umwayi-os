@@ -1072,6 +1072,14 @@
    "seconds": 18.4,
    "shard": 4
   },
+  "tests/test_g0309_switch.py": {
+   "seconds": 18.4,
+   "shard": 1
+  },
+  "tests/test_g0310_deploy_fixes.py": {
+   "seconds": 18.4,
+   "shard": 3
+  },
   "tests/test_g0311_node_hang.py": {
    "seconds": 19.4,
    "shard": 5
@@ -1098,7 +1106,7 @@
   },
   "tests/test_g0321_aliases.py": {
    "seconds": 18.4,
-   "shard": 1
+   "shard": 5
   },
   "tests/test_g0322_pickle.py": {
    "seconds": 0.1,
@@ -1805,7 +1813,7 @@
    "shard": 6
   },
   "tests/test_q0806_self_view.py": {
-   "seconds": 9.3,
+   "seconds": 18.4,
    "shard": 6
   },
   "tests/test_queue.py": {
