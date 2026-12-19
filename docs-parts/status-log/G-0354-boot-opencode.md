@@ -1,5 +1,5 @@
 date: 2026-12-19
-pr: none
+pr: 520
 what: Boot skip lines, the day marker freed after a try with no plan, and OpenCode counted as signed in
 tests: tests.test_g0354_boot_opencode, tests.test_g0343_first_goal_bootstrap, tests.test_g0347_ten_tasks_boot, tests.test_g0350b_modal_logs, tests.test_deploy_container
 

@@ -1,5 +1,5 @@
 date: 2026-12-19
-pr: none
+pr: 520
 what: The slice probes signed in route CLIs without a fresh record and counts the helpers in use
 tests: tests.test_g0355_probe_count, tests.test_deploy_container, tests.test_g0315_probe_routes, tests.test_g0345_helper_capabilities
 
