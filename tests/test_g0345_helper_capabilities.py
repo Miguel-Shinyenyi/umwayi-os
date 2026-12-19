@@ -135,7 +135,8 @@ class DesignProbeTests(Base):
         self.assertEqual(out.code, 0)
         self.assertEqual(calls[0][0][1:], ["mcp", "list"])
         d = self.probes()["claude-code"]["design"]
-        self.assertEqual(d, {"lovable": True, "canva": False, "v0": True, "stitch": False, "at": "2026-12-19"})
+        self.assertEqual(d, {"lovable": True, "canva": False, "v0": True, "stitch": False, "at": "2026-12-19",
+                             "configured": {"lovable": False, "canva": False, "v0": False, "stitch": False}})
 
     def test_codex_table(self):
         self.run_probe("codex", CODEX)
@@ -143,7 +144,8 @@ class DesignProbeTests(Base):
         self.assertTrue(d["lovable"])
         self.assertFalse(d["stitch"])  # Not logged in
         self.assertFalse(d["v0"])
-        self.assertTrue(d["canva"])  # a bearer env var is shown
+        self.assertFalse(d["canva"])  # a bearer env var is shown: configured, not signed in (G-0335 p2)
+        self.assertTrue(d["configured"]["canva"])
 
     def test_opencode_marks(self):
         self.run_probe("opencode", OPENCODE)
@@ -162,7 +164,10 @@ class DesignProbeTests(Base):
         self.assertNotIn("mcp.lovable.dev", raw)
         d = self.probes()["claude-code"]["design"]
         for k, v in d.items():
-            self.assertTrue(isinstance(v, bool) or k == "at")
+            if k == "configured":
+                self.assertTrue(all(isinstance(x, bool) for x in v.values()))
+            else:
+                self.assertTrue(isinstance(v, bool) or k == "at")
 
     def test_a_failed_list_records_nothing(self):
         out, _ = self.run_probe("codex", "boom", code=2)
@@ -182,12 +187,13 @@ class DesignProbeTests(Base):
 
     def test_a_route_probe_keeps_the_design_record(self):
         self.run_probe("codex", CODEX)
+        self.design_before = dict(self.probes()["codex"]["design"])
         route = routetable.get("codex")
         rec = routeprobe._record_of(route, 0, "ready\n", False, 1.0, "2026-12-19")
         routeprobe._write(self.root, "codex", rec)
         got = self.probes()["codex"]
-        self.assertIn("design", got)
-        self.assertTrue(got["ran"] if "ran" in got else True)
+        self.assertEqual(got["design"], self.design_before)
+        self.assertIn("exit_code", got)
 
 
 class CapsTests(Base):
@@ -240,9 +246,7 @@ class CapsTests(Base):
         import io
         from umwayi import cli
         buf = io.StringIO()
-        code = cli.main(["--root", str(self.root), "agent", "caps"], out=buf) if "out" in cli.main.__code__.co_varnames else None
-        if code is None:
-            self.skipTest("cli.main has another shape")
+        code = cli.main(["--root", str(self.root), "agent", "caps"], out=buf)  # fails, never skips, when it cannot run
         self.assertEqual(code, 0)
         self.assertIn("Working helpers", buf.getvalue())
         self.assertFalse((self.root / ".umwayi").exists())

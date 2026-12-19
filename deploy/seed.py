@@ -11,7 +11,7 @@ then does two small steps, in the way a new user's home is filled from /etc/skel
     place  (`place`)  in the driver's `prepare`, after the clone: each staged file that is absent from the project's root
                       is copied there (folders mode 0700, files 0600), and the root's own `.git/info/exclude` gets a line
                       for each name, so a builder cannot commit a personal file into the public repo. The staging is
-                      removed. No file is ever overwritten.
+                      removed. No file is ever overwritten, except the three whole files of rule A on a seed staged with `.again` (G-0347).
 
 Only counts are printed. No file name and no content is ever printed or returned except by `plan`, which is names and
 sizes for the owner's own terminal. Standard library only; nothing here uses the network or starts a process.
@@ -31,6 +31,13 @@ from pathlib import Path
 SEED_DIR = "seed"  # inside a project's Volume store
 STAGE_DIR = ".seed"  # inside a project's home
 APPLIED, AGAIN = ".applied", ".again"
+# G-0347: the whole files of rule A (the owner's machine is the primary, Modal receives them). A seed staged with the
+# `.again` marker replaces these three in the root; every other file is still never overwritten.
+REPLACE_NAMES = ("main-goal.md", "agents.yaml", "autonomy.yaml")
+WORKDIR_FOLDER = "agentwork"  # G-0347: in the project's home; where a `workdir:` of another machine is moved to
+# `workdir: /abs/path` (list dash, quotes and a trailing comment allowed); group 3 is the path, groups 1, 2, 4 and 5 stay as they are.
+WORKDIR_LINE = re.compile(r"""^(\s*(?:-\s+)?workdir:\s*)(["']?)(/[^"'#\r\n]*?)(\2)(\s*(?:#.*)?)$""")
+REPLACE_MARK = ".seed-replace"  # next to STAGE_DIR in the home, so the staged files stay only seed files
 MAX_FILE = 64 << 20  # bytes in one file
 MAX_TOTAL = 1 << 30  # bytes in the whole seed
 MAX_FILES = 20000
@@ -194,6 +201,7 @@ def apply(store, home, owner_ids, chown, out, project_id: str):
     applied, again = seed_dir / APPLIED, seed_dir / AGAIN
     if applied.exists() and not again.exists():
         return None
+    replace_asked = again.exists()
     stage = Path(home) / STAGE_DIR
     staged = 0
     reasons = _refused_by_reason(seed_dir)
@@ -224,6 +232,17 @@ def apply(store, home, owner_ids, chown, out, project_id: str):
                 chown(target, *owner_ids)
             staged += 1
         applied.write_text(f"{staged}\n", encoding="ascii")
+        mark = Path(home) / REPLACE_MARK
+        if replace_asked:
+            mark.write_text("1\n", encoding="ascii")
+            mark.chmod(0o600)
+            if owner_ids is not None:
+                chown(mark, *owner_ids)
+        else:
+            try:
+                mark.unlink()
+            except OSError:
+                pass
         try:
             again.unlink()
         except OSError:
@@ -254,6 +273,46 @@ def _exclude(root: Path, tops: list) -> None:
             f.write("\n".join(add) + "\n")
 
 
+def _rewrite_workdirs(home, target, why: dict) -> int:
+    """G-0347: in the placed agents.yaml, every `workdir:` that is an absolute path which is not a folder in this container
+    (a folder of the owner's own machine) becomes `<home>/agentwork`, which is made (0700). Lines are edited one by one; no
+    other byte of the file changes. A link or a file where the folder should be refuses the whole rewrite (counted in `why`).
+    Returns how many lines were rewritten. A workdir that exists is never touched."""
+    try:
+        text = Path(target).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return 0
+    lines = text.splitlines(keepends=True)
+    hits = []
+    for i, raw in enumerate(lines):
+        body = raw.rstrip("\r\n")
+        m = WORKDIR_LINE.match(body)
+        if m and not os.path.isdir(m.group(3)):
+            hits.append((i, m, raw[len(body):]))
+    if not hits:
+        return 0
+    folder = Path(home) / WORKDIR_FOLDER
+    if folder.is_symlink():
+        why["symlink"] = why.get("symlink", 0) + 1
+        return 0
+    if folder.exists() and not folder.is_dir():
+        why["kind"] = why.get("kind", 0) + 1
+        return 0
+    try:
+        folder.mkdir(mode=0o700, exist_ok=True)
+        folder.chmod(0o700)
+    except OSError:
+        why["kind"] = why.get("kind", 0) + 1
+        return 0
+    for i, m, eol in hits:
+        lines[i] = f"{m.group(1)}{m.group(2)}{folder}{m.group(4)}{m.group(5)}{eol}"
+    temp = Path(target).with_name(Path(target).name + ".seed-new")
+    temp.write_text("".join(lines), encoding="utf-8")
+    temp.chmod(0o600)
+    os.replace(temp, target)
+    return len(hits)
+
+
 def place(home, root, out, project_id: str):
     """Copy each staged file that is absent from `root` into it (step two of two, above). None when nothing is staged or
     the root does not exist yet (the staging stays for the next start). Otherwise `{"placed": n, "skipped": m}` and one
@@ -262,7 +321,9 @@ def place(home, root, out, project_id: str):
     root = Path(root)
     if not stage.is_dir() or not root.is_dir():
         return None
-    placed = skipped = 0
+    placed = skipped = replaced = workdirs = 0
+    mark = Path(home) / REPLACE_MARK
+    replace_on = mark.is_file() and not mark.is_symlink()
     why = {}
     tops = []
     for rel, path in _walk(stage):
@@ -271,7 +332,19 @@ def place(home, root, out, project_id: str):
             why["kind"] = why.get("kind", 0) + 1
             continue
         target = root / rel
-        if os.path.lexists(target):
+        if os.path.lexists(target) and replace_on and rel in REPLACE_NAMES:
+            if target.is_symlink() or not target.is_file():
+                skipped += 1
+                why["symlink"] = why.get("symlink", 0) + 1
+            else:
+                temp = target.with_name(target.name + ".seed-new")
+                shutil.copyfile(path, temp)
+                temp.chmod(0o600)
+                os.replace(temp, target)
+                replaced += 1
+                if rel == "agents.yaml":
+                    workdirs += _rewrite_workdirs(home, target, why)
+        elif os.path.lexists(target):
             skipped += 1
             why["exists"] = why.get("exists", 0) + 1
         else:
@@ -286,14 +359,22 @@ def place(home, root, out, project_id: str):
             shutil.copyfile(path, target)
             target.chmod(0o600)
             placed += 1
+            if rel == "agents.yaml":
+                workdirs += _rewrite_workdirs(home, target, why)
         top = rel.split("/")[0]
         line = f"/{top}/" if "/" in rel else f"/{top}"
         if line not in tops:
             tops.append(line)
     _exclude(root, tops)
     shutil.rmtree(stage, ignore_errors=True)
-    out(f"project {project_id}: seeded {placed} files, skipped {skipped} that already exist.{by_reason(why)}")
-    return {"placed": placed, "skipped": skipped}
+    try:
+        mark.unlink()
+    except OSError:
+        pass
+    said = (f", replaced {replaced}" if replaced else "") + (f", workdirs rewritten {workdirs}" if workdirs else "")
+    out(f"project {project_id}: seeded {placed} files{said}, skipped {skipped} that already exist.{by_reason(why)}")
+    return {"placed": placed, "skipped": skipped, **({"replaced": replaced} if replaced else {}),
+            **({"workdirs": workdirs} if workdirs else {})}
 
 
 def main(argv=None, out=print) -> int:

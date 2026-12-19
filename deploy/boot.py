@@ -29,7 +29,18 @@ MARKER_DIR = ".umwayi"
 LINE_START = "Boot: no approved goal, starting the first planning goal (plan {plan} UU, goal {goal} UU)."
 LINE_WAITS = "Boot: the plan waits for approval (it could not be shown to change no file)."
 LINE_NO_GUIDE = "Boot: the project names no guide and the root has no claude-code agent, so no goal was started."
-LINE_FAILED = "Boot: it failed ({name}), the slice goes on."
+LINE_FAILED = "Boot: it failed ({name}: {why}), the slice goes on."
+WHY_MAX = 120
+
+
+def _why(exc) -> str:
+    """The first line of the message of a fault, short and safe to print: no home path, nothing key shaped (a run of 20 or more
+    letters, digits, dashes or underscores), at most WHY_MAX characters. Empty text gives `no message`."""
+    import re
+    text = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
+    text = re.sub(r"/(?:home|root|Users)/[^\s:;,)\"']*", "<path>", text)
+    text = re.sub(r"[A-Za-z0-9_\-]{20,}", "<redacted>", text)
+    return text[:WHY_MAX] if text else "no message"
 
 
 def start_argv(root: str, guide: str) -> list:
@@ -152,7 +163,7 @@ def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, to
             out(f"Boot: approve it yourself: {first_goal.approve_line(goal)}")
         return True
     except Exception as e:  # noqa: BLE001  the first goal never stops a slice
-        out(LINE_FAILED.format(name=type(e).__name__))
+        out(LINE_FAILED.format(name=type(e).__name__, why=_why(e)))
         return False
 
 

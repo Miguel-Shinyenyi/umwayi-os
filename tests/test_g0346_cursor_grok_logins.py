@@ -22,9 +22,8 @@ class CursorGrokLoginTests(unittest.TestCase):
 
     def test_a_snapshot_leaves_both_folders_out(self):
         for rel in (".cursor/mcp.json", ".grok/config.toml"):
-            self.assertTrue(snapshot.is_login_path(rel) if hasattr(snapshot, "is_login_path") else
-                            any(rel == p or rel.startswith(p + "/") for p in snapshot.LOGIN_EXCLUDES), rel)
-        self.assertFalse(any(".cursorrules" == p or ".cursorrules".startswith(p + "/") for p in snapshot.LOGIN_EXCLUDES))
+            self.assertTrue(snapshot.is_login_path(rel), rel)
+        self.assertFalse(snapshot.is_login_path(".cursorrules"))
 
     def test_the_report_lists_both_as_absent_without_a_folder(self):
         self.assertFalse(logins.present(None)["cursor"])

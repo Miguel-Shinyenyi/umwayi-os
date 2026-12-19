@@ -247,21 +247,32 @@ def _row(lines, tool):
     return None
 
 
-def _connected(helper, tool, lines) -> bool:
-    """One tool of one helper, from that helper's own list format. Anything not recognised is False, never a guess."""
+def _state(helper, tool, lines) -> str:
+    """One tool of one helper, from that helper's own list format: `connected` (the helper says it is signed in),
+    `configured` (listed with a way to sign in but not proven: a bearer env var name, or `enabled` only) or `no`. Anything not
+    recognised is `no`, never a guess."""
     ln = _row(lines, tool)
     if ln is None:
-        return False
+        return "no"
     low = ln.lower()
     if helper == "claude-code":  # `lovable: URL (HTTP) - ✔ Connected`
-        return "\u2714" in ln and "connected" in low and "not connected" not in low
+        return "connected" if "\u2714" in ln and "connected" in low and "not connected" not in low else "no"
     if helper == "opencode":  # `✓ lovable  connected`
-        return ("\u2713" in ln or "\u2714" in ln) and "connected" in low and "not connected" not in low and "disconnected" not in low
-    if helper == "codex":  # a table: true only when the Auth column says OAuth or a bearer env var is shown
+        ok = ("\u2713" in ln or "\u2714" in ln) and "connected" in low and "not connected" not in low and "disconnected" not in low
+        return "connected" if ok else "no"
+    if helper == "codex":  # a table: connected only when the Auth column says OAuth; a bearer env var name is only configured
         if "not logged in" in low:
-            return False
-        return bool(re.search(r"\boauth\b", low)) or bool(_ENVVAR.search(ln))
-    return False  # agy shows `enabled` only, which is not a sign in; the other helpers have no recognised format
+            return "no"
+        if re.search(r"\boauth\b", low):
+            return "connected"
+        return "configured" if _ENVVAR.search(ln) else "no"
+    if helper == "antigravity" or "enabled" in low:  # agy shows `enabled` only, which is not a sign in
+        return "configured" if "enabled" in low and "not logged in" not in low else "no"
+    return "no"  # the other helpers have no recognised format
+
+
+def _connected(helper, tool, lines) -> bool:
+    return _state(helper, tool, lines) == "connected"
 
 
 def design_probe(root, name, now=None, run=subprocess.run) -> Out:
@@ -286,8 +297,10 @@ def design_probe(root, name, now=None, run=subprocess.run) -> Out:
     if cp.returncode != 0:
         return Out(3, ["agent probe: design: %s: `%s mcp list` exited %s. Nothing was recorded." % (name, command, cp.returncode)])
     lines = (cp.stdout or b"")[:MAX_OUT].decode("utf-8", "replace").splitlines()
-    got = {t: _connected(name, t, lines) for t in DESIGN_TOOLS}
-    got["at"] = now if isinstance(now, str) else time.strftime("%Y-%m-%d", time.gmtime())
+    states = {t: _state(name, t, lines) for t in DESIGN_TOOLS}
+    got = {t: states[t] == "connected" for t in DESIGN_TOOLS}
+    got["configured"] = {t: states[t] == "configured" for t in DESIGN_TOOLS}  # listed, not proven signed in (G-0335 p2)
+    got["at"] = now if isinstance(now, str) else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     path = Path(root) / routetable.PROBES_FILE
     data = routetable._read_json(path) or {}
     probes = data.get("probes") if isinstance(data.get("probes"), dict) else {}
