@@ -717,7 +717,8 @@ class Driver:
         self.record_merged()
         self.care_goals()
         self.stop_old_plans()
-        self.push_seeded_main_goal()
+        main_word = self.push_seeded_main_goal()
+        self.push_seeded_queue(main_word=main_word)
         self.boot_first_goal()
         self.ask_main_goal()
         self.log_helpers()
@@ -849,6 +850,32 @@ class Driver:
             return seedgoal.step(self.root, out=lambda line: self.out(f"Project {self.p.id}: {line}"), today=self.today(), **seams)
         except Exception as e:  # noqa: BLE001
             self.out(f"[{self.p.id}] Main goal: the seeded main goal could not be pushed ({type(e).__name__}), the slice goes on.")
+            return "failed"
+
+    def push_seeded_queue(self, main_word="none", **seams) -> str:
+        """G-0368 (owner 2026-12-20): the open task rows of a seeded queue go through goal creation after the main goal, before
+        Boot starts the first goal: `goal next` is started up to ten times, oldest row first, within the day's cap and a third of
+        the slice (`deploy/seedqueue.py` says how and what it records). This file starts the commands; the module starts none.
+        A fault is one line and never stops the slice."""
+        try:
+            from deploy import boot, first_goal, seedqueue
+            from umwayi import kill
+
+            def start(argv, timeout_s) -> tuple:  # this file is one of the files that start processes
+                try:
+                    done = subprocess.run(argv, cwd=first_goal.TOOL, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                          check=False, timeout=timeout_s, env={**os.environ, "PYTHONPATH": first_goal.TOOL})
+                    return done.returncode, (done.stdout or "") + (done.stderr or "")
+                except (OSError, subprocess.SubprocessError):
+                    return -1, ""
+            seams.setdefault("run", start)
+            seams.setdefault("guide_of", lambda root: boot.pick_guide(root, getattr(self.p, "guides", ())))
+            return seedqueue.step(self.root, out=lambda line: self.out(f"Project {self.p.id}: {line}"), cap_uu=self.p.daily_cap_uu,
+                                  spent_uu=rootstate.spent_today_uu(self.root, self.today()), main_word=main_word,
+                                  kill_stopped=kill.stopped(kill.state(self.root)), stop_asked=self.stop_asked(),
+                                  budget_s=self.slice_s // 3, mono=self.mono, environ=self.environ, today=self.today(), **seams)
+        except Exception as e:  # noqa: BLE001
+            self.out(f"[{self.p.id}] Queue: the seeded rows could not be pushed ({type(e).__name__}), the slice goes on.")
             return "failed"
 
     def boot_first_goal(self, **seams) -> bool:

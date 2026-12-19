@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-20 | see the pull request | The open task rows of a seeded queue go through goal next, ten a slice, after the main goal and before Boot. | tests/test_g0368_seed_queue.py |
 | 2026-12-20 | see the pull request | A seeded main goal is pushed through main goal creation by the next slice, after the helpers got the context and the code map. | tests/test_g0367_seed_main_goal.py |
 | 2026-12-20 | see the pull request | helper sessions survive a Modal slice, and each start says what it did about its session | tests.test_g0364_sessions_modal |
 | 2026-12-19 | 521 | a refused agent gate names the failed check | tests.test_g0361_gate_reason |

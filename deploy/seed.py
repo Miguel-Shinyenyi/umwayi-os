@@ -399,6 +399,7 @@ def place(home, root, out, project_id: str, git=None, today=None):
     today = today or __import__("datetime").date.today().isoformat()
     changed = []  # the files that replaced a different file, named in one line
     goal_written = False  # G-0364: main-goal.md was written by this seed (the main goal hook did not run)
+    queue_written = False  # G-0368: the queue file was placed by this seed
     mark = Path(home) / REPLACE_MARK
     replace_on = mark.is_file() and not mark.is_symlink()
     why = {}
@@ -445,6 +446,7 @@ def place(home, root, out, project_id: str, git=None, today=None):
             target.chmod(0o600)
             placed += 1
             goal_written = goal_written or rel == "main-goal.md"
+            queue_written = queue_written or rel == "queue.md"
             if rel == "agents.yaml":
                 workdirs += _rewrite_workdirs(home, target, why)
             if rel == "rules.yaml":
@@ -472,6 +474,10 @@ def place(home, root, out, project_id: str, git=None, today=None):
         sha = seedgoal.mark(root)
         if sha is not None:
             out(f"project {project_id}: {MAIN_GOAL_LINE % sha[:8]}")
+            queue_written = True  # G-0368: a new main goal also puts the open rows through goal creation, after the main goal
+    if queue_written:
+        from deploy import seedqueue
+        seedqueue.mark(root, today)  # silent: the seed report stays one counts line; the next slice prints its own Queue lines
     out(f"project {project_id}: seeded {placed} files{said}, skipped {skipped} that already exist.{by_reason(why)}")
     return {"placed": placed, "skipped": skipped, **({"replaced": replaced} if replaced else {}),
             **({"workdirs": workdirs} if workdirs else {}), **({"prefixes": prefixes} if prefixes else {}),
