@@ -10,6 +10,7 @@ The facts come from the owner's reference file `free-design-mcp-cli-guide.md` an
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 # name -> the public facts of one tool. `publishes` marks a tool whose hosting or preview link counts as publishing.
@@ -116,16 +117,22 @@ def config_target(platform: str, home):
     return None if parts is None else Path(home).joinpath(*parts)
 
 
+def _words(action: str) -> set:
+    """The lower case words of an action name: split on `_`, `-`, space and any other mark, and at a capital letter."""
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", action)
+    return {w for w in re.split(r"[^A-Za-z0-9]+", spaced.lower()) if w}
+
+
 def check_publish(action, tool=None):
-    """None when the action may go. Otherwise the fixed refusal line. An action whose name holds a word of PUBLISH_WORDS is
-    refused (case aside). For a tool whose registry `publishes` flag is true, the words of PUBLISH_TOOL_WORDS are refused too.
-    Anything that is not plain text is refused. Never a publish action: the owner's rule, with no way round it."""
+    """None when the action may go. Otherwise the fixed refusal line. An action whose name holds a WORD of PUBLISH_WORDS is
+    refused (by words, each taken as it begins: `published`, `hosting` and `domains` refuse, `republic`, `ghost` and `list_projects`
+    pass, and so do `link` and `public` for a tool that does not publish). For a tool whose registry `publishes` flag is true, the words of PUBLISH_TOOL_WORDS are refused too. Anything that is
+    not plain text is refused, and so is an unknown tool's `link` or `public`. Never a publish action: the owner's rule."""
     if not isinstance(action, str) or not action.strip():
         return LINE_PUBLISH % "unnamed"
-    low = action.lower()
     words = PUBLISH_WORDS
     if tool is not None and REGISTRY.get(tool, {}).get("publishes", True):  # an unknown tool counts as one that publishes
         words = PUBLISH_WORDS + PUBLISH_TOOL_WORDS
-    if any(w in low for w in words):
+    if any(w.startswith(stem) for w in _words(action) for stem in words):  # a word that begins with a stem: publishing, hosted
         return LINE_PUBLISH % action.strip()[:60]
     return None

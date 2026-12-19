@@ -372,6 +372,7 @@ Turn it on and off as you see fit; the next pull request and the next slice read
 - 2026-12-11 (owner, G-0256): built as one pull request outside the goal loop, because the runner the loop would need did not exist. Projects are Linux users. Secrets are created by the owner and named here only. The working files stay on the container's disk and the Volume holds snapshots, which answers Q-m1.
 - 2026-12-11 (owner): the goal loop keeps its rule of starting no process. The starter is `deploy/driver.py`, outside the goal system.
 - 2026-12-19 (owner, Q-0940): automation first: the driver starts the first planning goal itself. It never writes an approval. The root also excludes `.umwayi/` in its own `.git/info/exclude` (Q-0939).
+- 2026-12-19 (owner, G-0332): the first plan of a project with no approving panel is approved by the driver when no task lists a file; the switch is `UMWAYI_BOOT=0` (Q-m6). The marker of the day is lost with a rebuilt Volume, so the start can run twice in a day, inside the cap.
 
 ## Open questions
 
@@ -380,6 +381,7 @@ Turn it on and off as you see fit; the next pull request and the next slice read
 - **Q-m3.** `probe` reports whether `useradd` and `runuser` work in the container, whether `flock` works on its disk and on a Volume, and whether a Volume keeps a file's owner and mode. If `useradd` fails, projects cannot be separate users there and the design needs the owner's word.
 - **Q-m4.** Which AI helper signs in headless on Modal, and with which variable? Recommendation: try the one the self project already uses, with one small goal capped at about 300 UU.
 - **Q-m5 (answered, built).** A person's terminal session in a project's root is `deploy/container.py shell`, inside `modal shell ...::shell_project`. Not proven on Modal: that the Volume is committed when that container ends, which is what makes the session's snapshot last.
+- **Q-m6 (owner decision, G-0332).** The driver approves the first plan itself when the project has no approving panel and no task of the plan lists a file (plan 20 UU, goal 280 UU, once a day). The plan is a planning goal that changes no file, and the approval goes through `goal approve` and the owner's rules, with one logbook row. Recommendation: keep it, because a stuck first slice costs a day and the goal changes nothing. The one switch is `UMWAYI_BOOT=0` in the driver's environment: with it set, the driver starts no first goal at all. If the Volume is rebuilt, the `boot-DATE` marker in `.umwayi/` is lost (the folder is excluded from git and lives only on the Volume), so the start can run twice in one day. The second start is still inside the day cap, because the cap counts spent UU in the logbook, not the marker.
 
 The personal root files reach a project through the seed step: see [seed and sync](modal-seed-and-sync.md) and [bring an existing project](onboard-existing-project.md).
 
