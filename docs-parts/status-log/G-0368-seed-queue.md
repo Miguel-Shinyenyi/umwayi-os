@@ -1,5 +1,5 @@
 date: 2026-12-20
-pr: none
+pr: 524
 what: The open task rows of a seeded queue go through goal next, ten a slice, after the main goal and before Boot.
 tests: tests/test_g0368_seed_queue.py
 

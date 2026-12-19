@@ -1,5 +1,5 @@
 date: 2026-12-20
-pr: none
+pr: 524
 what: the small guide points of G-0343 and G-0344 (Q-1017 to Q-1020, Q-1022 to Q-1025, Q-1027)
 tests: tests.test_g0369_guide_points_343_344 and the related deploy, scribe and goal modules pass
 

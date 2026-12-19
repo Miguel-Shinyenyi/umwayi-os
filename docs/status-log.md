@@ -22,13 +22,13 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-20 | 524 | the small guide points of G-0343 and G-0344 (Q-1017 to Q-1020, Q-1022 to Q-1025, Q-1027) | tests.test_g0369_guide_points_343_344 and the related deploy, scribe and goal modules pass |
+| 2026-12-20 | 524 | The open task rows of a seeded queue go through goal next, ten a slice, after the main goal and before Boot. | tests/test_g0368_seed_queue.py |
+| 2026-12-20 | 524 | A seeded main goal is pushed through main goal creation by the next slice, after the helpers got the context and the code map. | tests/test_g0367_seed_main_goal.py |
 | 2026-12-20 | 523 | a plan refused for the shape of one task names the task and the rule in goal show and goal status (goal G-M0004, task T-01) | tests.goal.test_plan_refused_shape passes; tests.goal.test_goal_words, test_plan_refused_ask and test_plan_context_refusal pass |
 | 2026-12-20 | 523 | the self project seats a panel so plans are approved by the panel, not the owner (Q-0941) | tests.test_modal_projects, tests.test_g0304_deploy, tests.test_g0316_seats, tests.test_deploy_container pass; the project row loads with the new fields |
 | 2026-12-20 | 523 | a task context over 200 KB is trimmed once before the guide is asked again (G-0366) | tests/test_g0366_plan_context_size.py |
 | 2026-12-20 | 523 | helper sessions survive a Modal slice, and each start says what it did about its session | tests.test_g0364_sessions_modal |
-| 2026-12-20 | see the pull request | the small guide points of G-0343 and G-0344 (Q-1017 to Q-1020, Q-1022 to Q-1025, Q-1027) | tests.test_g0369_guide_points_343_344 and the related deploy, scribe and goal modules pass |
-| 2026-12-20 | see the pull request | The open task rows of a seeded queue go through goal next, ten a slice, after the main goal and before Boot. | tests/test_g0368_seed_queue.py |
-| 2026-12-20 | see the pull request | A seeded main goal is pushed through main goal creation by the next slice, after the helpers got the context and the code map. | tests/test_g0367_seed_main_goal.py |
 | 2026-12-19 | 522 | the seed names each workdir rewrite, the Boot failure line scrubs like the builder's lines, and the docs stop claiming owner decisions that no queue row records | tests.test_g0363_security_b, tests.test_g0344_guide_points_510 |
 | 2026-12-19 | 522 | Security lane A of guide rows G-0338 and G-0342: sign in fails closed, git tokens carry an empty hooks path, self view tests, public helper names, scrub of the agent name. | tests/test_g0362_security_a.py (new), tests/test_g0307_fixes.py, tests/test_g0306_fixes.py, tests/test_g0361_gate_reason.py |
 | 2026-12-19 | 521 | a refused agent gate names the failed check | tests.test_g0361_gate_reason |

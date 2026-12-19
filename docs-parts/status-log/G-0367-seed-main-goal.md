@@ -1,5 +1,5 @@
 date: 2026-12-20
-pr: none
+pr: 524
 what: A seeded main goal is pushed through main goal creation by the next slice, after the helpers got the context and the code map.
 tests: tests/test_g0367_seed_main_goal.py
 
