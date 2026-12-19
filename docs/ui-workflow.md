@@ -192,7 +192,7 @@ Which helpers have a signed in design tool is recorded and read by `umwayi agent
 
 ## Decisions log
 
-- 2026-12-19, owner: the Stitch key stays in the owner's own shell (the Keychain on the Mac, a private file in the Modal shell), not
+- 2026-12-19, recommended by the guide, owner decision open (no queue row records a yes; the owner did decline a guarded `STITCH_ACCESS` Secret): the Stitch key stays in the owner's own shell (the Keychain on the Mac, a private file in the Modal shell), not
   in a Modal Secret, and builders and the panel do not get it. Stitch is the first lane. The guide's G-0333 point on this wording
   is answered by the one sentence under Sign in.
 - 2026-12-19, guide (G-0333): the publish check matches whole words, so `link` and `public` pass and `publish_site`, `deploy`
@@ -219,4 +219,4 @@ Which helpers have a signed in design tool is recorded and read by `umwayi agent
 - Which of our helpers can take a remote MCP server, and how is each told to use it for design only? Read from each CLI's help.
 - A tool's own credit limit is an error inside the helper's run, not a model usage limit. Does the helper print a line that `usagepause.seen` recognises? Only a real call shows it.
 - Every vendor number on this page comes from the owner's file and is to be checked against the vendor page before use.
-- Stitch is the first lane (decided 2026-12-19, owner): its key stays in the owner's own shell. Which OAuth tool goes second, on the owner's machine, is for the owner.
+- Stitch is the first lane (recommended by the guide, owner decision open): its key stays in the owner's own shell. Which OAuth tool goes second, on the owner's machine, is for the owner.

@@ -1,0 +1,6 @@
+date: 2026-12-19
+pr: 522
+what: the seed names each workdir rewrite, the Boot failure line scrubs like the builder's lines, and the docs stop claiming owner decisions that no queue row records
+tests: tests.test_g0363_security_b, tests.test_g0344_guide_points_510
+
+This change takes the second lane of the guide's open security points (G-0337 points 2, 3 and 4, G-0334 points 1, 2 and 3, and G-0338 point 4). The seed now prints one line for every `workdir:` it rewrites in `agents.yaml`, naming the key and the agent and never the path (G-0337 point 2). The Boot failure line goes through a new `scribe.scrub_message`, which uses the same patterns as the builder's lines, so an email, a Bearer word, a secret-like name or a foreign path no longer reaches the slice log (G-0337 point 3). The docs no longer pipe a vendor install script into a shell (G-0337 point 4). The older sentence that said no step approves now names the one exception, the Q-m6 first plan (G-0334 point 1), and Q-m6 and the Stitch first lane read recommended by the guide, owner decision open, because no queue row records a yes (G-0334 point 2). The owner check test builds its rows from the smallest valid row (G-0334 point 3). G-0337 point 1 and G-0338 point 4, the dated copy of a replaced file and the undo of the hiding, were already built in PR 518; a test now keeps them.

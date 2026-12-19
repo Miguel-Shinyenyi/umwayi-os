@@ -1256,9 +1256,17 @@
    "seconds": 0.3,
    "shard": 3
   },
-  "tests/test_g0364_sessions_modal.py": {
+  "tests/test_g0362_security_a.py": {
+   "seconds": 0.5,
+   "shard": 4
+  },
+  "tests/test_g0363_security_b.py": {
    "seconds": 0.3,
    "shard": 4
+  },
+  "tests/test_g0364_sessions_modal.py": {
+   "seconds": 0.3,
+   "shard": 6
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,

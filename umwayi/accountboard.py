@@ -91,7 +91,7 @@ def _task_title(goal_text, task, rows_by_id) -> str:
     return _short(goal)
 
 
-def _read_rows(work):
+def read_rows(work):
     """(rows by id, unreadable count) for the work folder's queue.
 
     A missing queue is no rows yet. A link at its place or a file that does
@@ -287,7 +287,7 @@ def board(store: accounts.Store, session_user, pid) -> dict:
 def board_of_root(work, name) -> dict:
     """The board of a plain umwayi work folder (Q-0806 reuses this for the self project): the same read model as
     `board`, with no store and no owner check, which the caller has already made."""
-    rows_by_id, queue_unreadable = _read_rows(work)
+    rows_by_id, queue_unreadable = read_rows(work)
     tasks, tasks_unreadable = _goal_tasks(work, rows_by_id)
     mapped_rows = set()
     for goal in sorted({entry["goal"] for entry in tasks}):
@@ -314,7 +314,7 @@ def board_of_root(work, name) -> dict:
     }
 
 
-def _read_tree(work):
+def read_tree(work):
     """The validated goal tree, or None when no tree file exists yet.
 
     A link at the file's place or a file that does not validate fails
@@ -429,8 +429,8 @@ def mindmap(store: accounts.Store, session_user, pid) -> dict:
 def mindmap_of_root(work, name, outline_modules) -> dict:
     """The mind map of a plain umwayi work folder for the given outline modules (Q-0806 reuses this): the same read
     model as `mindmap`, with no store and no owner check, which the caller has already made."""
-    tree = _read_tree(work)
-    rows_by_id, _ignored = _read_rows(work)
+    tree = read_tree(work)
+    rows_by_id, _ignored = read_rows(work)
     modules = []
     for module in outline_modules:
         nodes = []

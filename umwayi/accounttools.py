@@ -258,8 +258,8 @@ def link(store, session_user, tool, label, secret_ref, now, name=None) -> dict:
     _check_tool(tool)
     _check_label(label)
     _check_secret_ref(secret_ref)
-    accountchat._check_secret(label)
-    accountchat._check_secret(secret_ref)
+    accountchat.check_secret(label)
+    accountchat.check_secret(secret_ref)
     if tool == "other":
         _check_name(name)
     elif name is not None:
@@ -386,7 +386,7 @@ def verify(store, session_user, tool, label, now, prove) -> dict:
         if isinstance(proof, dict) and proof.get("ok") is True:
             try:
                 account = _check_account_name(proof.get("account"))
-                accountchat._check_secret(account)
+                accountchat.check_secret(account)
             except accounts.AccountsError:
                 account = None
         if account is None:
