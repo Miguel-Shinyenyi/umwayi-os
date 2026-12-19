@@ -10,6 +10,8 @@ every route that is enabled (a recorded probe that ran AND the owner's acceptanc
 A helper with no design record is not design capable: unknown counts as no."""
 from __future__ import annotations
 
+import calendar
+import time
 from pathlib import Path
 
 from umwayi import routetable, seats
@@ -38,6 +40,34 @@ def design(root, helper) -> dict:
     return {t: d.get(t) is True for t in DESIGN_TOOLS}
 
 
+def configured(root, helper) -> dict:
+    """The recorded `configured` booleans of one helper (listed with a way to sign in, not proven): {tool: bool}."""
+    rec = _probes(root).get(helper)
+    d = rec.get("design") if isinstance(rec, dict) else None
+    c = d.get("configured") if isinstance(d, dict) else None
+    c = c if isinstance(c, dict) else {}
+    return {t: c.get(t) is True for t in DESIGN_TOOLS}
+
+
+OLD_AFTER_S = 24 * 3600
+
+
+def is_old(root, helper, now=None) -> bool:
+    """True when the helper has a design record whose `at` is older than 24 hours or cannot be read (a sign out after the
+    probe is not seen until the next probe, so an old record is shown as old). No record: False (there is nothing to age)."""
+    rec = _probes(root).get(helper)
+    d = rec.get("design") if isinstance(rec, dict) else None
+    if not isinstance(d, dict):
+        return False
+    at = d.get("at")
+    try:
+        fmt = "%Y-%m-%dT%H:%M:%SZ" if isinstance(at, str) and "T" in at else "%Y-%m-%d"
+        then = calendar.timegm(time.strptime(at, fmt))
+    except (TypeError, ValueError):
+        return True
+    return (time.time() if now is None else now) - then > OLD_AFTER_S
+
+
 def design_capable(root, tool=None) -> tuple:
     """Working helpers with a signed in design tool: `tool` when given (one of DESIGN_TOOLS), else any of them. An unknown
     tool word gives no helper."""
@@ -51,7 +81,7 @@ def design_capable(root, tool=None) -> tuple:
     return tuple(out)
 
 
-def report(root) -> list:
+def report(root, now=None) -> list:
     """Lines for the owner: working helpers, design capable helpers, and what is known but not usable."""
     root = Path(root)
     lines = []
@@ -59,7 +89,11 @@ def report(root) -> list:
     lines.append("Working helpers (%d): %s." % (len(w), ", ".join(w)))
     for t in DESIGN_TOOLS:
         got = design_capable(root, t)
-        lines.append("Design tool %s signed in on: %s." % (t, ", ".join(got) if got else "none"))
+        names = ["%s (old)" % h if is_old(root, h, now) else h for h in got]
+        lines.append("Design tool %s signed in on: %s." % (t, ", ".join(names) if names else "none"))
+        conf = [h for h in working(root) if configured(root, h)[t] and not design(root, h)[t]]
+        if conf:
+            lines.append("Design tool %s configured, not proven signed in, on: %s." % (t, ", ".join(conf)))
     any_ = design_capable(root)
     lines.append("Design capable helpers (%d): %s." % (len(any_), ", ".join(any_) if any_ else "none"))
     probes = _probes(root)

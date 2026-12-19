@@ -328,6 +328,7 @@
   "tests/test_g0344b_guide_points_511_512.py": ["docs"],
   "tests/test_g0345_helper_capabilities.py": [],
   "tests/test_g0346_cursor_grok_logins.py": [],
+  "tests/test_g0347_ten_tasks_boot.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

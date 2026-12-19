@@ -150,12 +150,14 @@ class BootTests(unittest.TestCase):
         self.assertTrue(boot.step(**self.f.kwargs(panel_approves=True)))
         self.assertFalse([c for c in self.f.calls if c[0] == "approve"])
 
-    def test_a_fault_names_its_class_only_and_never_raises(self):
+    def test_a_fault_names_its_class_and_a_short_redacted_message_and_never_raises(self):
         def boom(argv):
-            raise ValueError("secret text that must not be printed")
+            raise ValueError("bad thing at /home/umwayi-self/root/x with abcdefghijklmnopqrstuvwxyz0123456789 inside\nsecond line")
         self.assertFalse(boot.step(**self.f.kwargs(run=boom)))
-        self.assertIn("Boot: it failed (ValueError), the slice goes on.", self.f.out)
-        self.assertFalse(any("secret" in line for line in self.f.out))
+        line = [x for x in self.f.out if x.startswith("Boot: it failed")][0]
+        self.assertIn("ValueError: bad thing at <path> with <redacted> inside", line)
+        self.assertNotIn("second line", line)
+        self.assertNotIn("/home/", line)
 
     def test_it_works_for_a_project_that_is_not_self(self):
         kw = self.f.kwargs(project_id="other", guides=())

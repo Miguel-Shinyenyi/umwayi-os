@@ -98,7 +98,7 @@ ROUTES = {
                  signin="auggie auth login --headless"),
     # Qwen's sign in is browser only and its OAuth needs a paid plan: not usable on Modal.
     "qwen": _r("qwen", "Qwen Code", "qwen", ("-p",), _ALL, _RATE, "unverified", free=False, headless_signin=False,
-               signin="qwen"),
+               signin="unknown"),
     "ollama": _r("ollama", "Ollama (laptop)", "ollama", ("run", "qwen2.5-coder:7b"), ("reviewer", "tester"),
                  (r"(?i)out of memory", r"(?i)model.*not found"), "never: runs on this machine", data="local"),
     "ollama-modal": _r("ollama-modal", "Ollama on Modal", "ollama", ("run", "qwen2.5-coder:7b"), ("reviewer", "tester"),

@@ -293,6 +293,17 @@ def import_opencode(project, run, capture, out, which=None):
     return code
 
 
+def _user_exists(project) -> bool:
+    """Whether the project's user is in the passwd file. The first sign in report of a slice runs before `ensure_user`, so on a
+    new container the user is not there yet and `runuser` fails for that reason alone (Q-0900)."""
+    import pwd
+    try:
+        pwd.getpwnam(project.user)
+        return True
+    except KeyError:
+        return False
+
+
 def _signed_in(name, environ, project=None, which=None, run=_run, notes=None, fallback=None) -> bool | None:
     """Whether helper `name` is signed in, by its own status command. None for a helper with no status command
     (`sign_in_unchecked`). True or False otherwise; only the exit code is read, never any output or value.
@@ -312,6 +323,10 @@ def _signed_in(name, environ, project=None, which=None, run=_run, notes=None, fa
     import shutil
     found = (which or shutil.which)(name)
     if not found:
+        return False
+    if run is _run and not _user_exists(project):  # a real run before the user exists: no false answer, no fallback call
+        if notes is not None:
+            notes[f"{name}_deferred"] = True
         return False
     env = status_env(name, environ, project)
     cwd = project.home if os.path.isdir(project.home) else None
@@ -351,6 +366,10 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
         installed = True
         notes = {}
         state = _signed_in(name, environ, project, which, run, notes, fallback)
+        if notes.get(f"{name}_deferred"):
+            lines.append(f"project {project.id}: helper {name}: sign in check deferred, the project user does not exist yet "
+                         "(it runs again after the login files are installed).")
+            continue
         if name in STATUS_COMMANDS and project is not None and run is not None:  # names only, never a value
             lines.append(f"project {project.id}: helper {name}: status command was given the variables: "
                          + ", ".join(sorted(status_env(name, environ, project))) + ".")

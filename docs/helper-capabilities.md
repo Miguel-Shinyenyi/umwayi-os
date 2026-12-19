@@ -25,7 +25,7 @@ record of that knowledge. It is read only: nothing here starts a helper, signs i
 - **Working.** `umwayi agent caps` (and `umwayi/helpercaps.py`, `working(root)`) lists the seat helpers (Claude Code, OpenCode,
   Muse) plus every route that is enabled, meaning a recorded probe that ran AND the owner's `accept NAME` line.
 - **Design capable.** `umwayi agent probe` is for models. The design record is separate: `umwayi agent caps --probe-design NAME`
-  runs `NAME mcp list` once and records, per tool (lovable, canva, v0, stitch), only a true or false, with the date `at`, under
+  runs `NAME mcp list` once and records, per tool (lovable, canva, v0, stitch), only a true or false (plus a `configured` map: listed with a way to sign in but not proven, such as a Codex bearer env var name or an agy `enabled`), with the time `at`, under
   `design` of that helper in `.umwayi/probes.json`. The output is parsed in memory and never kept. The parse rules, from real
   runs on 2026-12-19:
   - Claude Code: `lovable: URL (HTTP) - ✔ Connected` is true.
@@ -59,3 +59,16 @@ is the owner's to add.
 - Is the Grok free tier enough for builder work? The docs show a limited Free plan with no numbers.
 - Does Codex show `Not logged in` for Stitch because its key is a header and not OAuth? Unconfirmed.
 - Should an `agents.yaml` row for `cursor` and `grok` be added now, or after each has a recorded probe?
+
+## The process that runs the design probe (G-0335 p5)
+
+The design probe runs `NAME mcp list` through `umwayi/routeprobe.py`, one of the listed starter files of the pinned list in
+`tests/test_automation.py` (agents.py, goalgit.py, goalpr.py, goalrun.py, provsign.py, report.py, routeprobe.py). The argument
+list is fixed: `[program, "mcp", "list"]`, with no word taken from the helper's output or from a user. The environment is the short
+list `ENV_KEEP`, stdin is closed, the time cap is 30 seconds and the output is cut at `MAX_OUT`.
+
+## Old records and the word configured (G-0335 p2, p3)
+
+A helper's design record shows as `(old)` in `umwayi agent caps` when its `at` is more than 24 hours old or cannot be read: a sign
+out after the probe is not seen until the next probe. `configured` is not `signed in`: a bearer env var name in the Codex table, or
+`enabled` in the agy list, says a tool is set up, not that a call works. Both are shown on their own lines.
