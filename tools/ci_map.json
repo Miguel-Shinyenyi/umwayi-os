@@ -332,6 +332,7 @@
   "tests/test_g0347_ten_tasks_boot.py": [],
   "tests/test_g0347b_seed_replace.py": [],
   "tests/test_g0347c_seed_workdir.py": [],
+  "tests/test_g0350b_modal_logs.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

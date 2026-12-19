@@ -29,6 +29,8 @@ MARKER_DIR = ".umwayi"
 LINE_START = "Boot: no approved goal, starting the first planning goal (plan {plan} UU, goal {goal} UU)."
 LINE_WAITS = "Boot: the plan waits for approval (it could not be shown to change no file)."
 LINE_NO_GUIDE = "Boot: the project names no guide and the root has no claude-code agent, so no goal was started."
+LINE_NO_PLAN = ("Boot: no plan was made (the goal command ended with code {code}), so nothing waits for approval. "
+                "Read the reason above, then plan the goal again.")
 LINE_FAILED = "Boot: it failed ({name}: {why}), the slice goes on."
 WHY_MAX = 120
 
@@ -151,6 +153,9 @@ def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, to
         added = [g for g in (goals_of or _goals)(root) if g not in before]
         goal = added[-1] if added else None
         out(f"Boot: the goal command ended with code {code}" + (f", goal {goal}." if goal else "."))
+        if goal is not None and code != 0:  # the planning run did not start or ended early: there is no plan to approve
+            out(LINE_NO_PLAN.format(code=code))
+            return True
         if goal is None or panel_approves:
             return goal is not None  # the panel approves, as it does for every plan of this project
         if (plan_ok or _plan_changes_no_file)(root, goal) and (approve or approve_planning)(root, goal, guide, out):

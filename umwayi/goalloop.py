@@ -1445,12 +1445,13 @@ def _tasks_of_open_goal(ctx, goal):
 def _end_all(ctx, st):
     """Step 5 of `loop all`: (end, halted). `end` is None or (exit code, line). `halted` holds the goals with a failed or stopped
     task, of which nothing more starts. A halted goal with a task that needs the owner still remains: the gate waits for it."""
-    remains, halted = False, {}
+    remains, halted, open_goals = False, {}, 0
     try:
         for goal in gs.list_goals(ctx.root):
             kept = _tasks_of_open_goal(ctx, goal)
             if kept is None:
                 continue
+            open_goals += 1
             bad = next((t for t in kept if t["state"] in ("failed", "stopped")), None)
             if bad is not None:
                 # Muse try 6, step 2 (Q-0553): a later queued task that shares no plan file with any stopped task
@@ -1471,6 +1472,8 @@ def _end_all(ctx, st):
         return None, set(halted)
     if halted:
         return (NO, f"No: only halted goals remain ({', '.join(halted)}). The goal loop ends."), set(halted)
+    if not open_goals:  # nothing was approved: "every task is merged" would say that work was done
+        return (OK, "No goal is approved and not stopped, so there is no task to run. The goal loop ends."), set()
     return (OK, "Every task of every approved goal that is not stopped is merged. The goal loop ends."), set()
 
 
