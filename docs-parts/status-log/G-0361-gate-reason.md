@@ -1,5 +1,5 @@
 date: 2026-12-19
-pr: none
+pr: 521
 what: a refused agent gate names the failed check
 tests: tests.test_g0361_gate_reason
 
