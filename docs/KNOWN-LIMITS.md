@@ -4797,6 +4797,7 @@ The `self` row of `deploy/projects.json` now names a panel (`u-guide`, `u-muse`,
 - **Context trim (G-0344 point 2).** A file the task's goal or a check names in its text is never dropped. A plan that fits only by dropping such a file is refused as before and the guide is asked once more. The test matches the path as text, so a path written in another form is not seen as named.
 - **Panel votes (G-0344 point 4).** `Panel: N votes this slice` is printed after every vote step of a project with a seated panel, also when N is 0. The vote step can run twice in a slice, so the line can appear twice.
 - **Never to the panel (G-0344 point 5).** `docs/modal-deploy.md` lists what always goes to the owner. The list is copied from `umwayi/panel.py` and `deploy/panelstep.py`, and a test fails when a word of those lists is missing from the doc.
+- **Session probe (G-0370).** Not run on Modal yet. Only Claude Code and Muse have a session flag in this repo, so every other CLI is probed in a fresh turn and keeps no session. Each CLI's real behaviour with a session flag is unverified. The turns cost subscription requests the budget governor does not count. The step sends no notice.
 
 ## Agent aliases (G-0321), found while building it
 

@@ -73,6 +73,7 @@ LOGIN_EXCLUDES = tuple(path for paths in LOGIN_PATHS.values() for path in paths)
 SESSION_PATHS = (".claude/projects",)
 SESSION_MAX_FILE = 50 * 1024 * 1024  # a session file over this is left out, so one runaway transcript cannot fill the Volume
 LEASE = "LEASE"
+SESSION_PROBE_ONLY = "SESSION_PROBE_ONLY"  # next to the snapshots: the next slice runs the session probe and ends (G-0370)
 STOP = "STOP"  # next to the snapshots: the owner's stop flag for the project, copied into its home before a slice
 _NAME = re.compile(r"snap-([0-9]{8})\.tar")
 CHUNK = 1 << 20
@@ -341,3 +342,22 @@ def release(store) -> None:
 
 def stop_asked(store) -> bool:
     return (Path(store) / STOP).exists()
+
+
+def session_probe_only_asked(store) -> bool:
+    """True when `session-probe-now` put the SESSION_PROBE_ONLY flag next to the snapshots (G-0370)."""
+    return store is not None and (Path(store) / SESSION_PROBE_ONLY).exists()
+
+
+def set_session_probe_only(store, on: bool) -> bool:
+    """Put the flag, or take it away. False when the folder cannot be written."""
+    path = Path(store) / SESSION_PROBE_ONLY
+    try:
+        if on:
+            Path(store).mkdir(parents=True, exist_ok=True)
+            path.write_text("session probe only\n", encoding="ascii")
+        elif path.exists():
+            path.unlink()
+        return True
+    except OSError:
+        return False

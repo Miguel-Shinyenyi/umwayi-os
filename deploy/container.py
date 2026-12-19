@@ -538,7 +538,7 @@ def mirror_flag(project, store) -> None:
 def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, environ=None, commit=lambda: None,
               reload=None, now=time.time, out=print, which=None, pin="", version_of=_version_of, logins=None,
               save_logins=None, logins_commit=lambda: None, owner_of=None, chown=os.chown, capture=None,
-              probe=None) -> dict:
+              probe=None, session_runner=None) -> dict:
     """One slice. `logins` is the folder where the private Volume of sign ins is mounted (None: no sign in files, only
     the token variable). Only the folder of the project's owner is read (`project.owner`, a user id); with no owner, or
     no folder for it, no sign in file is copied and a CLI that needs one is not signed in. There is no fallback. `save_logins(payload)` keeps refreshed sign in files (default: write them into `logins`)."""
@@ -579,6 +579,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         out(f"project {project.id}: another container holds the lease. Nothing was done.")
         return dict(result, exit=0, why="lease_held")
     commit()
+    started = now()
     done = threading.Event()
     previous = _on_term()
     try:
@@ -610,6 +611,27 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         for key, value in GIT_IDENTITY:
             run(as_user(project, ["git", "config", "--global", key, value]), env=env)
         driver_s = slice_s
+        only = snapshot.session_probe_only_asked(store)
+        if (logins or only) and (sessionprobe_on(environ) or only):  # G-0370: before the seed pushes and Boot (the driver)
+            try:
+                got = session_probe_step(project, on_volume, which or shutil.which, environ, out, slice_s, now=now,
+                                         owner=(owner_of or _owner_of)(project), runner=session_runner, only=only)
+                used = max(0, int(now() - started))
+            except Exception:  # noqa: BLE001
+                out(f"project {project.id}: session probe step failed, the slice goes on.")
+                got, used = {}, 0
+            driver_s = max(60, slice_s - used)
+        if only:
+            snapshot.set_session_probe_only(store, False)
+            out(sessionprobe_only_line())
+            result["exit"] = 0
+            done.set()
+            if logins:
+                _end_logins(project, login_base, save_logins, logins_commit, out)
+            result["saved"] = snapshot.save(project.home, store)
+            if result["saved"] is None:
+                result["why"], result["exit"] = "snapshot_not_saved", 2
+            return result
         if logins and probing_on(environ):  # G-0355: probes of the signed in CLIs without a fresh record, then the count
             used = probe_step(project, on_volume, which or shutil.which, environ, out, slice_s, now=now,
                               owner=(owner_of or _owner_of)(project), probe=probe)
@@ -750,6 +772,20 @@ def main(argv=None, out=print, **kw) -> int:
     import sys
     from deploy import projects as pj
     argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] == "session-probe-now":
+        dry = "--dry-run" in argv
+        rest = [a for a in argv if a != "--dry-run"]
+        try:
+            if len(rest) < 2 or len(rest) % 2:
+                raise ValueError
+            options = dict(zip(rest[2::2], rest[3::2]))
+            if set(options) - {"--projects", "--store"}:
+                raise ValueError
+            project = pj.find(pj.load(options.get("--projects", pj.FILE)), rest[1])
+        except (ValueError, pj.ProjectsError):
+            out("usage: python3 -m deploy.container session-probe-now PROJECT [--dry-run] [--projects FILE] [--store DIR]")
+            return 64
+        return session_probe_now(project, options.get("--store", f"/vol/{project.id}"), dry_run=dry, out=out, **kw)["exit"]
     try:
         if len(argv) < 2 or argv[0] != "shell" or len(argv) % 2:
             raise ValueError
@@ -926,6 +962,16 @@ def probing_on(environ) -> bool:
     return (environ or {}).get("MODAL_IS_REMOTE") == "1"
 
 
+def sessionprobe_on(environ) -> bool:
+    from umwayi import sessionprobe
+    return sessionprobe.on(environ)
+
+
+def sessionprobe_only_line() -> str:
+    from umwayi import sessionprobe
+    return sessionprobe.ONLY_LINE
+
+
 def probe_slice(project, on_volume, which, out, slice_s, now=time.time, runner=None, sweep=None, chown=os.chown,
                 owner=None) -> int:
     """G-0355: probe, as the project user and in its home (where the sign ins are installed for this slice), each signed in
@@ -1025,6 +1071,183 @@ def probe_step(project, on_volume, which, environ, out, slice_s, now=time.time, 
     except Exception:  # noqa: BLE001
         out(f"project {project.id}: the helper count could not be made.")
     return used
+
+
+# G-0370: the session probe. Every installed helper opens its ONE project session (resumes it when the project holds an id,
+# creates it when not) and answers the probe prompt as that session's turn; the answer decides which helpers are used. Each
+# newly created session that answered then gets the context and the code map as its next turn (`umwayi/orient.py`). A
+# resumed session holds them already. Only Claude Code and Muse have a session flag in this repo (`helpersession.flags`);
+# every other CLI is probed in a fresh turn and the line says so. The turns cost subscription requests the budget governor
+# does not count.
+SESSION_PLATFORM = {"claude": "claude-code", "muse": "muse"}  # CLI -> platform of helpersession; the others have no flag here
+SESSION_CLIS = tuple(dict.fromkeys(HELPER_COMMANDS + ("cursor", "grok")))
+
+
+def _session_argv(cli, found, prompt, sess):
+    """The one turn command of a helper that has a session flag: Claude `-p PROMPT` with --session-id (create) or --resume,
+    Muse `exec` with `--session-id ID` (muse_route.exec_argv)."""
+    if cli == "claude":
+        return [found, "-p", prompt] + list(sess.flags)
+    return muse_route.exec_argv(1, prompt, found, session_id=sess.id)
+
+
+def _agent_names(root, platform, cli):
+    """The helper names (agents.yaml rows) of the platform, or the CLI word when the file names none."""
+    try:
+        from umwayi import agents
+        names = list(dict.fromkeys(a.name for a in agents.load(root) if a.platform == platform))
+    except Exception:  # noqa: BLE001
+        names = []
+    return names or [cli]
+
+
+def session_probe_step(project, on_volume, which, environ, out, slice_s, now=time.time, owner=None, runner=None,
+                       only=False, sweep=None, chown=os.chown) -> dict:
+    """G-0370: see the block comment above. Covers EVERY installed, signed in helper (the three probes of a slice do not cap
+    it): at most SESSION tries per helper and UTC day (`umwayi/sessionprobe.py`), at most a third of the slice in all. Names,
+    fixed words and one size only in the lines. A fault in one helper never stops the others. Returns the counts."""
+    import tempfile
+    from types import SimpleNamespace
+    from umwayi import codemap, helpersession, orient, probecount, routeprobe, routetable, sessionprobe
+    from umwayi.datarule import reads_user_text
+
+    root = os.path.join(project.home, "root")
+    begun, day = now(), sessionprobe.today(now())
+    counts = {"created": 0, "resumed": 0, "failed": 0, "no_flag": 0, "given": 0, "worked": []}
+    cwd = os.path.join(project.home, PROBE_CWD)
+    os.makedirs(cwd, mode=0o700, exist_ok=True)
+    if owner:
+        chown(cwd, *owner)
+    run_capped = runner or routeprobe.run_capped
+    env = child_environ(project, environ)
+    token = bool((environ or {}).get("CLAUDE_CODE_OAUTH_TOKEN")) and token_allowed(project, environ)
+    budget = slice_s // probecount.PROBE_SHARE
+
+    def turn(cli, argv):
+        """(ok, word) of one turn as the project user. The word is a fixed one, never an output text."""
+        penv = dict(platform_env(cli if cli in PROBE_PLATFORMS else "", project.home, cwd, environ or {}), USER=project.user,
+                    LOGNAME=project.user)
+        code, text, timed = None, "", False
+        try:
+            done = run_capped(as_user(project, argv), cwd=cwd, env=penv, stdin=subprocess.DEVNULL, timeout=PLATFORM_S)
+            code = getattr(done, "returncode", None)
+            raw = getattr(done, "stdout", b"") or b""
+            text = (raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw))[:routeprobe.MAX_OUT]
+        except subprocess.TimeoutExpired:
+            timed = True
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return False, "fault"
+        if routeprobe.answered(code, timed, text):
+            return True, "ready"
+        return False, "timed_out" if timed else ("not_signed_in" if routeprobe.SIGNIN.search(text) else "no_answer")
+
+    try:
+        for cli in SESSION_CLIS:
+            found = which(cli)
+            if not found:
+                continue
+            if not (on_volume.get(cli) or (cli == "claude" and token)):
+                continue
+            platform = SESSION_PLATFORM.get(cli)
+            for name in (_agent_names(root, platform, cli) if platform else [cli]):
+                if now() - begun >= budget:
+                    out(f"project {project.id}: session probe stopped, a third of the slice is used.")
+                    return counts
+                why = sessionprobe.due(sessionprobe.load(root), name, day, only)
+                if why:
+                    out(sessionprobe.SKIP_LINE % (name, why))
+                    continue
+                try:
+                    if platform is None:
+                        counts["no_flag"] += 1
+                        route = SLICE_PROBE_ROUTES.get(cli)
+                        if cli == "opencode":
+                            ok, word = turn(cli, platform_argv("opencode", found, routeprobe.PROMPT))
+                        elif route is not None and routetable.get(route) is not None:
+                            (sweep or routeprobe.sweep)(root, route, run=lambda argv, **kw: run_capped(
+                                as_user(project, argv), **dict(kw, cwd=cwd, env=dict(kw.get("env") or {}, HOME=project.home,
+                                                                                    USER=project.user, TMPDIR=cwd))))
+                            ok = probecount.worked(root, route, now())
+                            word = "ready" if ok else probecount.why_not(root, route)
+                        else:
+                            counts["no_flag"] -= 1
+                            continue
+                        sessionprobe.note(root, name, day, ok)
+                        out(sessionprobe.NO_FLAG_LINE % (name, "works" if ok else word))
+                        if ok:
+                            counts["worked"].append(cli)
+                        else:
+                            counts["failed"] += 1
+                        continue
+                    with helpersession.use(root, name, platform, wait_s=0, environ=env, home=project.home) as sess:
+                        if sess is None or sess.busy or sess.fault:
+                            out(sessionprobe.SKIP_LINE % (name, "busy"))
+                            continue
+                        resumed = bool(sess.resume)
+                        ok, word = turn(cli, _session_argv(cli, found, routeprobe.PROMPT, sess))
+                        sessionprobe.note(root, name, day, ok)
+                        if not ok:
+                            counts["failed"] += 1
+                            out(sessionprobe.FAILED_LINE % (name, word))
+                            continue
+                        sess.note_start()
+                        counts["worked"].append(cli)
+                        if resumed:
+                            counts["resumed"] += 1
+                            out(sessionprobe.RESUMED_LINE % name)
+                            continue
+                        counts["created"] += 1
+                        if env.get(orient.ENV_OFF) == "0":
+                            out(sessionprobe.CREATED_BARE_LINE % (name, "orientation is off"))
+                            continue
+                        helper = SimpleNamespace(name=name, model=None)
+                        text = orient.update_text(root, helper, False, build_map=codemap.build, environ=env)
+                        again = SimpleNamespace(flags=helpersession.flags(platform, sess.id, True), id=sess.id)
+                        given, _ = turn(cli, _session_argv(cli, found, text, again))
+                        if given and sess.note_oriented(len(text.encode("utf-8"))):
+                            counts["given"] += 1
+                            out(sessionprobe.CREATED_LINE % (name, len(text.encode("utf-8")) / 1024.0))
+                        else:
+                            out(sessionprobe.CREATED_BARE_LINE % (name, "the turn failed" if not given else "not recorded"))
+                except Exception:  # noqa: BLE001  one helper never stops the others
+                    counts["failed"] += 1
+                    out(sessionprobe.FAILED_LINE % (name, "fault"))
+        return counts
+    finally:
+        out(sessionprobe.summary(counts["created"], counts["resumed"], counts["failed"], counts["no_flag"], counts["given"]))
+        shutil.rmtree(cwd, ignore_errors=True)
+        if owner:  # the records were written as root: the project user keeps them
+            for base, _dirs, files in os.walk(os.path.join(root, ".umwayi")):
+                for path in [base] + [os.path.join(base, f) for f in files]:
+                    try:
+                        chown(path, *owner)
+                    except OSError:
+                        pass
+
+
+SESSION_PROBE_NEXT = ("project %s: the next slice runs the session probe alone: every helper resumes or creates its one "
+                      "session and answers the probe, new sessions get the context and the code map, then the slice saves "
+                      "and ends before the seed pushes, Boot and the goal loop. Leave this shell (exit), then run on your "
+                      "machine: modal run deploy/modal_projects.py::once --project %s --slice-seconds 600")
+
+
+def session_probe_now(project, store, *, dry_run=False, environ=None, out=print) -> dict:
+    """G-0370: the only-this flag. Puts SESSION_PROBE_ONLY next to the snapshots (the same place as the owner's STOP flag).
+    The next slice does the session probe, clears the flag, saves and ends. Refuses when the session probe is off."""
+    environ = os.environ if environ is None else environ
+    if environ.get("UMWAYI_SESSION_PROBE") == "0":
+        out(f"project {project.id}: the session probe is off here (UMWAYI_SESSION_PROBE=0), so nothing was asked for.")
+        return {"exit": 3, "why": "probe_off"}
+    if dry_run:
+        flag = "already set" if snapshot.session_probe_only_asked(store) else "not set"
+        out(f"project {project.id}: dry run, the SESSION_PROBE_ONLY flag is {flag}, nothing was changed. "
+            + SESSION_PROBE_NEXT % (project.id, project.id))
+        return {"exit": 0, "why": None, "dry_run": True}
+    if not snapshot.set_session_probe_only(store, True):
+        out(f"project {project.id}: the SESSION_PROBE_ONLY flag could not be written next to the snapshots.")
+        return {"exit": 2, "why": "flag_not_written"}
+    out(SESSION_PROBE_NEXT % (project.id, project.id))
+    return {"exit": 0, "why": None}
 
 
 PLATFORM_S = 90  # seconds for one platform turn

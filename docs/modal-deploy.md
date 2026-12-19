@@ -365,6 +365,29 @@ A helper counts as in use only when something shows it works. The slice does not
 - **Lines.** `probe NAME: works (model M)` or `probe NAME: did not work (WORD)` with one fixed word: `missing`, `timed_out`, `not_signed_in`, `limit` or `no_answer`. Then one line `helpers in use: N working (...), M signed in and not probed (...), K not signed in (...)`. A CLI with no status command (Antigravity, Droid) counts as working once its probe worked. `umwayi agent caps` shows the helpers whose fresh probe got an answer.
 - **What the owner still does.** A working helper joins the shuffle only with the owner's gate: its agent row in `agents.yaml` and the line `accept NAME` in `.umwayi/routes-accepted.txt`. The slice prints one line for each working helper that lacks one of them.
 
+## Session probe (G-0370)
+
+Before the seed pushes, Boot and the goal loop, a slice runs the session probe. Every installed, signed in helper (all of them,
+not three) resumes its one project session when the project holds an id, or creates it. It answers the probe prompt as that
+session's turn, and the answer decides which helpers are used. A newly created session that answered then gets the context and
+the code map as its next turn. A resumed session already holds them. A helper that did not answer gets nothing.
+
+Only Claude Code and Muse have a session flag in this repo. Every other CLI is probed in a fresh turn, and its line says
+`no session flag in its CLI`. Each helper is tried at most twice a UTC day, and once a day when it worked. The turns use the
+owner's subscription requests, which the budget governor does not count. `UMWAYI_SESSION_PROBE=0` turns the step off.
+
+To test only this on Modal, open the project shell, set the flag, leave, and run one slice:
+
+```
+modal shell deploy/modal_projects.py::shell_project
+python3 -m deploy.container session-probe-now self
+exit
+modal run deploy/modal_projects.py::once --project self --slice-seconds 600
+```
+
+That slice does the session probe, saves the snapshot and ends with `Session probe only: the seed pushes, Boot and the goal
+loop were not started`. The flag is cleared by that slice. Read the `Session probe:` lines and the `Session probes:` summary.
+
 ## The story as a video
 
 The owner's switch (2026-12-12) is the `video` line of the root's `units.yaml`, with a cap per video and a cap per day, in UU:
