@@ -4659,6 +4659,16 @@ The credit numbers and endpoints come from the owner's notes and were not checke
 
 `umwayi/designtools.py` builds the argument list that adds a design tool to a helper, but nothing runs it and nothing writes a config file, so a helper has no tool until the owner says go and a later change does it. Every list comes from the helper's own help text, read once on 2026-12-19, and none has been run; a flag may differ in another version. Kimi has no way to add a server, so it gets no design tool. A UI goal is marked only by a `UI:` start of its text, and no planner or runner reads the mark yet. The acceptance list is parsed but nothing checks a screen against it. The vendor numbers and endpoints are the owner's notes, not checked against a vendor page.
 
+### 550. The new CLI routes and the design record are data and fakes only; no real probe has run and no agents.yaml row exists (G-0345)
+
+These are facts of the code of this change. No real CLI ran with it, and nothing ran on Modal.
+
+- The routes `cursor`, `grok`, `auggie` and `qwen` use flags read from each CLI's own help on 2026-12-19. All are `verified=False`. Grok's `--output-format json` may not print the plain `ready` line the probe needs.
+- A route takes a run only with an agent of that platform in `agents.yaml`, an owner file. None was added, so the new routes can enter the pool but no role can be redirected to them yet.
+- The lock group `agent-host` keeps `cursor` and `grok` from running at once inside one root. Two roots on one machine do not share the lock file.
+- The design record comes from `NAME mcp list` parsed in memory. Only Claude Code, Codex and OpenCode have a recognised format. Every other helper reads as no design tool. A Codex row with an env var name counts as signed in without a call to the tool.
+- `umwayi agent caps` shows the last record. A tool signed out later still reads as signed in until the next `--probe-design`.
+
 ## Deploy
 
 ### 537. The seed step has never run on Modal, and the two way sync is a design only (G-0326)

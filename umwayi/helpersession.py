@@ -32,6 +32,7 @@ import time
 import uuid
 from pathlib import Path
 
+from umwayi import routetable
 from umwayi.datarule import reads_user_text
 
 STATE_DIR = ".umwayi/sessions"
@@ -222,6 +223,9 @@ class use:
 
     def __enter__(self):
         root, name, platform, session, environ, home, wait_s, poll_s, sleep, clock = self.args
+        group = routetable.lock_group_of(platform)
+        if group and os.environ.get(ENV_OFF) != "0" and session is not False:
+            return self._group_only(root, group, name, platform, environ, wait_s, poll_s, sleep, clock)
         if platform not in PLATFORMS or not applies(platform, session):
             return None
         project = project_key(root, environ)
@@ -244,6 +248,15 @@ class use:
             else:
                 resume = True
         return Session(root, name, platform, project, generation, sid, resume, line, record, True)
+
+    def _group_only(self, root, group, name, platform, environ, wait_s, poll_s, sleep, clock):
+        """G-0345: a route of a lock group (cursor and grok share `agent-host`) takes the group's one lock and no session
+        words: it holds no session record, so it adds no flags. A second member of the group is busy while one runs."""
+        locked = self._lock(root, "group-" + group, wait_s, poll_s, sleep, clock)
+        project = project_key(root, environ)
+        sess = Session(root, name, platform, project, 0, helper_session_id(project, name, 0), False, None, None, locked)
+        sess.fault = self.fault
+        return sess
 
     def _lock(self, root, name, wait_s, poll_s, sleep, clock) -> bool:
         try:

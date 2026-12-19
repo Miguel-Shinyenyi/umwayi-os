@@ -27,6 +27,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 | 2026-12-19 | 512 | the UI workflow code, a registry rendered for every helper, a publish refusal, an acceptance list and a run record | tests.test_g0342_ui_workflow (28 tests), the docs guards |
 | 2026-12-19 | 511 | the first goal starts by itself (Q-0940), and the root excludes `.umwayi/` (Q-0939) | tests/test_g0343_first_goal_bootstrap.py; tests/test_deploy_driver.py run once. UNVERIFIED on Modal. |
 | 2026-12-19 | 510 | the guide's nine points on PR 509, built as one change | tests/test_g0341_guide_points_509.py |
+| 2026-12-19 | see the pull request | part 1 of the helper capability goal, so the shuffle knows its new CLIs and can tell which helpers work and which have design tools | tests/test_g0345_helper_capabilities.py, tests/test_g0304_routes.py |
 | 2026-12-18 | 509 | a helper keeps one session per helper and per project, for every role, and resumes it | tests/test_g0333_helper_sessions.py |
 | 2026-12-18 | 509 | a change to a guarded file asks the panel first, and the owner is told only when the panel says no | tests/test_g0339_guard_ask.py |
 | 2026-12-18 | 509 | each helper in use gets the overall context and the code map once, in its one session, with no extra model call | tests/test_g0338_orient.py |
