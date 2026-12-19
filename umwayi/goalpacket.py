@@ -328,6 +328,18 @@ def unrunnable_check(check):
     return _LIVE_RUN.match(check) is not None
 
 
+# G-M0004 T-01: the shape rules of one guide task, by the fixed word of the refusal. A refused plan keeps the task number and
+# this word (never the plan's text); `goal show` and `goal status` print both with the rule in plain words. `size` (the
+# minutes of a task) is left out on purpose: its plain word `refused (size)` is pinned by tests/goal/test_goal_words.py.
+SHAPE_RULES = {
+    "type": "each task is an object",
+    "field": "each task has exactly the keys goal, context, checks, size and files",
+    "goal": f"the goal is one sentence of {TEXT_MIN} to {TEXT_MAX} characters",
+    "checks": f"1 to {MAX_CHECKS} checks, each one sentence of {TEXT_MIN} to {TEXT_MAX} characters",
+    "files": f"1 to {MAX_FILES} files",
+}
+
+
 class PlanError(ValueError):
     """A plan or packet that is refused. `word` is a fixed word, `index` the packet number (1 based) or 0. For a
     context entry that was refused (W55b), `entry` is its place in the packet's context list (1 based) and `why` one

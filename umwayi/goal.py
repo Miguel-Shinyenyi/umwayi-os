@@ -1426,6 +1426,9 @@ def _refused_words(g, ctx=None):
     s = g.get(gs.REFUSED_SIZE_KEY)
     if s:
         return f"{g['refused']}: {gs.refused_size_words(s)}"
+    h = g.get(gs.REFUSED_SHAPE_KEY)
+    if h:
+        return f"{g['refused']}: {gs.refused_shape_words(h)}"
     p = g.get(gs.REFUSED_PROTECTED_KEY)
     return f"{g['refused']}: {gs.refused_protected_words(p)}" if p else g["refused"]
 

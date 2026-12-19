@@ -133,6 +133,9 @@ REFUSED_SIZE_KEY = "refused_size"
 # The first protected path of a plan refused as `protected` ({"task": N, "entry": ENTRY}). ENTRY is the text of the
 # protected list (goalpacket.PROTECTED) that matched, never the plan's own path. Optional.
 REFUSED_PROTECTED_KEY = "refused_protected"
+# G-M0004 T-01: the task and the shape rule of a plan refused for one task's shape ({"task": N, "rule": WORD}, WORD one of
+# goalpacket.SHAPE_RULES), never the plan's text. Optional.
+REFUSED_SHAPE_KEY = "refused_shape"
 # G-0095: the last Ask me first of the guide run of a plan refused as `builder` ({"type": ACTION_TYPE} and, for a shell
 # call, "command": its first word), in the fixed words of block_words. Never the rest of the command. Optional.
 REFUSED_ASK_KEY = "refused_ask"
@@ -235,6 +238,19 @@ def refused_protected_words(c):
     return f"task {c['task']}, {c['entry']}"
 
 
+def _check_refused_shape(c):
+    if not (isinstance(c, dict) and set(c) == {"task", "rule"} and c["rule"] in gp.SHAPE_RULES
+            and isinstance(c["task"], int) and not isinstance(c["task"], bool) and 1 <= c["task"] <= 999):
+        raise GoalError("the goal file has the wrong shape")
+    return c
+
+
+def refused_shape_words(c):
+    """`task 2, rule checks (1 to 8 checks, each one sentence of 10 to 200 characters)`: the task and the shape rule that
+    refused it, never the plan's text."""
+    return f"task {c['task']}, rule {c['rule']} ({gp.SHAPE_RULES[c['rule']]})"
+
+
 def refused_context_words(c):
     """`task 1, entry 2, private`: the place of the refused context entry and why, never its path."""
     return f"task {c['task']}, entry {c['entry']}, {c['why']}"
@@ -257,7 +273,7 @@ def _check_allowances(v):
 
 
 def _check_goal(obj, goal):
-    keys = set(obj) - {PLAN_SPENT_KEY, REFUSED_CONTEXT_KEY, REFUSED_SIZE_KEY, REFUSED_PROTECTED_KEY, REFUSED_ASK_KEY,
+    keys = set(obj) - {PLAN_SPENT_KEY, REFUSED_CONTEXT_KEY, REFUSED_SIZE_KEY, REFUSED_PROTECTED_KEY, REFUSED_SHAPE_KEY, REFUSED_ASK_KEY,
                        REFUSED_EXIT_KEY, REFUSED_REQUESTS_KEY, REFUSED_MAX_TURNS_KEY, PR_MODE_KEY, ALLOWANCES_KEY}
     if keys != set(GOAL_KEYS) or obj["goal"] != goal or obj["version"] != 1:
         raise GoalError("the goal file has the wrong shape")
@@ -277,6 +293,8 @@ def _check_goal(obj, goal):
         _check_refused_size(obj[REFUSED_SIZE_KEY])
     if REFUSED_PROTECTED_KEY in obj:
         _check_refused_protected(obj[REFUSED_PROTECTED_KEY])
+    if REFUSED_SHAPE_KEY in obj:
+        _check_refused_shape(obj[REFUSED_SHAPE_KEY])
     if PLAN_SPENT_KEY in obj:
         v = obj[PLAN_SPENT_KEY]
         if not (isinstance(v, int) and not isinstance(v, bool) and v >= 0):
@@ -1345,7 +1363,7 @@ def record_plan(root, goal, packets, agent, *, when, now, plan_spent_uu=None):
 
 
 def refuse_plan(root, goal, agent, word, *, when, now, plan_spent_uu=None, context=None, protected=None, ask=None,
-               kept=None, size=None, exit_code=None, requests=None, max_turns=None):
+               kept=None, size=None, shape=None, exit_code=None, requests=None, max_turns=None):
     """A plan that failed a check: the goal stays in `plan` with no packets and the word is recorded (W9.R5.2). For a
     refused context entry, `context` ({"task", "entry", "why"}, W55b) says where and why, never the path. For a plan
     refused as builder, `ask` ({"type"} and maybe "command", G-0095) names the last Ask me first of the guide run,
@@ -1369,6 +1387,10 @@ def refuse_plan(root, goal, agent, word, *, when, now, plan_spent_uu=None, conte
         if word != "protected":
             raise GoalError("only a plan refused as protected names one")
         new[REFUSED_PROTECTED_KEY] = dict(_check_refused_protected(protected))
+    if shape is not None:
+        if word != shape.get("rule"):
+            raise GoalError("only a plan refused for a task's shape names the rule")
+        new[REFUSED_SHAPE_KEY] = dict(_check_refused_shape(shape))
     if ask is not None:
         if word != "builder":
             raise GoalError("only a plan refused as builder names an Ask me first")
