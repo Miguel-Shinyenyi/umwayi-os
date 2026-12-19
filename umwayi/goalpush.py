@@ -54,10 +54,10 @@ TEST_OK = (0, 5)  # unittest's exit codes for "passed" and "no tests ran" (Pytho
 _MODULE = re.compile(r"tests(?:\.[A-Za-z_][A-Za-z0-9_]{0,99}){1,10}")
 SOURCE = "umwayi goal publish"  # not "umwayi goal": those entries have the strict shapes of goalstate
 PUSHED = "pushed"
-_GOAL = re.compile(r"G-[0-9]{4,6}")
+_GOAL = re.compile(r"G-[A-Z]?[0-9]{4,6}")
 _TASK = re.compile(r"T-[0-9]{2}")
 _REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
-_BRANCH = re.compile(r"umwayi/g-[0-9]{4,6}-t-[0-9]{2}")
+_BRANCH = re.compile(r"umwayi/g-[a-z]?[0-9]{4,6}-t-[0-9]{2}")
 _TIP = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 def _tool_on(root, name) -> bool:
     """True when the project at root uses the named repo tool. Any
@@ -104,7 +104,7 @@ def credential_args(gh) -> tuple:
 
 def _branch_re(prefix="umwayi/"):
     """The task branch pattern for a prefix. Pure."""
-    return re.compile(re.escape(prefix) + r"g-[0-9]{4,6}-t-[0-9]{2}")
+    return re.compile(re.escape(prefix) + r"g-[a-z]?[0-9]{4,6}-t-[0-9]{2}")
 
 
 def push_argv(directory: str, tip: str, branch: str, gh=None, remote="origin", prefix="umwayi/") -> list:

@@ -37,10 +37,10 @@ STALE_CLAIM_S = 21600  # six hours: the interval of the Modal schedule
 REF_PREFIX = "umwayi/claim/"
 LOCAL_CLAIMS = "refs/umwayi-claims/"  # where a fetched claim is read, never pushed
 
-_GOAL = re.compile(r"G-[0-9]{4,6}")
+_GOAL = re.compile(r"G-[A-Z]?[0-9]{4,6}")
 _RUN = re.compile(r"[a-z0-9-]{1,40}")
 _SIDE = re.compile(r"M|mac|[A-Z]")
-_MESSAGE = re.compile(r"umwayi claim (G-[0-9]{4,6}) side=(mac|[A-Z]) at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z) "
+_MESSAGE = re.compile(r"umwayi claim (G-[A-Z]?[0-9]{4,6}) side=(mac|[A-Z]) at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z) "
                       r"run=([a-z0-9-]{1,40})")
 _SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 _IDENT = ("-c", "user.name=umwayi-os claim", "-c", "user.email=umwayi-os@invalid")

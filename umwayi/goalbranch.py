@@ -31,7 +31,7 @@ from umwayi import config, goalgit as gg, goalpacket as gp, goalpr, goalpublish,
 from umwayi.errors import UmwayiError
 
 TASK, GOAL = "task", "goal"
-_BRANCH = re.compile(r"umwayi/g-[0-9]{4,6}")
+_BRANCH = re.compile(r"umwayi/g-[a-z]?[0-9]{4,6}")
 PUSHED, READY_WHAT = "pushed", "goal pull request marked ready"
 
 

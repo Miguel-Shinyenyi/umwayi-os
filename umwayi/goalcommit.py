@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 from umwayi import anyproject, goalgit as gg
 
-_BRANCH = re.compile(r"umwayi/g-[0-9]{4,6}-t-[0-9]{2}")
+_BRANCH = re.compile(r"umwayi/g-[a-z]?[0-9]{4,6}-t-[0-9]{2}")
 _PREFIX = ("git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgSign=false",
            "-c", "user.name=umwayi-os supervisor", "-c", "user.email=umwayi-os@invalid", "-C")
 _STAGE = ("add", "--all", "--", ".")

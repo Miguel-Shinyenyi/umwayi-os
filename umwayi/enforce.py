@@ -71,7 +71,7 @@ STEPS = {
     "agents": "fix agents.yaml (see `umwayi agent validate`), then run this again",
     "none": "nothing; this is a fact of this machine",
 }
-GOAL_ID = re.compile(r"^G-\d{4,}$")
+GOAL_ID = re.compile(r"^G-[A-Z]?\d{4,}$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 

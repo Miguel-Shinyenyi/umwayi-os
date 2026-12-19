@@ -59,11 +59,11 @@ def _host_refuses(root) -> str | None:
     return NO_HOST if anyproject.host(root) == "none" else None
 HEADER = ('<img src="https://raw.githubusercontent.com/Miguel-Shinyenyi/umwayi-os/main/ui/assets/amwayi-logo-512.png" '
           'alt="umwayi-os logo" width="20" height="20"> Made with umwayi-os')
-_GOAL = re.compile(r"G-[0-9]{4,6}")
+_GOAL = re.compile(r"G-[A-Z]?[0-9]{4,6}")
 _TASK = re.compile(r"T-[0-9]{2}")
 _REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
 _TIP = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
-_BRANCH = re.compile(r"umwayi/g-[0-9]{4,6}-t-[0-9]{2}")
+_BRANCH = re.compile(r"umwayi/g-[a-z]?[0-9]{4,6}-t-[0-9]{2}")
 _GH_ENV = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "XDG_CONFIG_HOME", "GH_CONFIG_DIR", "GH_HOST", "GH_TOKEN", "GITHUB_TOKEN")
 
 
@@ -283,7 +283,7 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
 
 def _branch_re(prefix="umwayi/"):
     """The task branch pattern for a prefix. Pure."""
-    return re.compile(re.escape(prefix) + r"g-[0-9]{4,6}-t-[0-9]{2}")
+    return re.compile(re.escape(prefix) + r"g-[a-z]?[0-9]{4,6}-t-[0-9]{2}")
 
 
 def create_argv(gh: str, repo: str, branch: str, title: str, body_file: str, base="main",
@@ -394,7 +394,7 @@ def memo_end():
 # Q-0355 (the owner, 2026-12-13): more than one pull request of umwayi may be open, one for a goal. A merge queue holds
 # several entries, each against main, and an entry that fails holds back only itself. `open_pull_requests` in
 # umwayi.json says how many (1 to 4). Without it the number is 1, the rule of 2026-12-08, and nothing here changes.
-_GOAL_HEAD = re.compile(r"umwayi/(g-[0-9]{4})(?:-t-[0-9]{2})?")
+_GOAL_HEAD = re.compile(r"umwayi/(g-[a-z]?[0-9]{4})(?:-t-[0-9]{2})?")
 
 
 def open_limit(root) -> int:
@@ -430,7 +430,7 @@ def open_heads(repo: str, prefix="umwayi/", host="github"):
 def goal_of_head(head, prefix="umwayi/"):
     """`G-0179` for the head branch `umwayi/g-0179-t-02` or `umwayi/g-0179`, else None. With a prefix, that prefix
     is read instead of `umwayi/`."""
-    rx = re.compile(re.escape(prefix) + r"(g-[0-9]{4})(?:-t-[0-9]{2})?")
+    rx = re.compile(re.escape(prefix) + r"(g-[a-z]?[0-9]{4})(?:-t-[0-9]{2})?")
     m = rx.fullmatch(head) if isinstance(head, str) else None
     return m.group(1).upper() if m else None
 
@@ -440,7 +440,7 @@ def task_of_head(head, prefix="umwayi/"):
     branch `umwayi/g-0179` (the goal's pull request has no single task), else
     None. Reads only; the widths match `goal_of_head`. With a prefix, that
     prefix is read instead of `umwayi/`."""
-    rx = re.compile(re.escape(prefix) + r"g-[0-9]{4}-t-([0-9]{2})")
+    rx = re.compile(re.escape(prefix) + r"g-[a-z]?[0-9]{4}-t-([0-9]{2})")
     m = rx.fullmatch(head) if isinstance(head, str) else None
     return ("T-" + m.group(1)) if m else None
 

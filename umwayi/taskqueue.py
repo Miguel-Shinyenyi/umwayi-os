@@ -673,7 +673,7 @@ GAP_PHRASES = {
     "failed": "failed and waits for another try",
     "lost": "was lost when its supervisor ended and waits to be planned again",
 }
-_GAP_GOAL = re.compile(r"^G-\d{4,}$")
+_GAP_GOAL = re.compile(r"^G-[A-Z]?\d{4,}$")
 _GAP_TASK = re.compile(r"^T-\d{2}$")
 
 
@@ -687,7 +687,7 @@ def gap_title(goal: str, task: str, gap: str) -> str:
 
 
 PLANNABLE_GAPS = ("lost",)  # a gap row whose words say: plan the same work again. Every other gap row asks the owner to decide.
-_GAP_TITLE = re.compile(r"^Goal G-\d{4,} task T-\d{2} (.+)$")
+_GAP_TITLE = re.compile(r"^Goal G-[A-Z]?\d{4,} task T-\d{2} (.+)$")
 
 
 def gap_of(title: str) -> str | None:
@@ -761,9 +761,15 @@ def add_conflict(root: Path, goal: str, task: str, number: int, why: str, when: 
                     "publish it. Answering this queue item starts nothing.", when)
 
 
-_START_ROW = re.compile(r"Goal G-(\d{4,}) could not start its planning run \(([a-z0-9_]+)\)")
+def _goal_key(tail: str) -> tuple:
+    """(number, side) of the part after `G-`: `0007` or `M0007`. Pure."""
+    side = tail[0] if tail[:1].isalpha() else ""
+    return (int(tail[len(side):]), side)
+
+
+_START_ROW = re.compile(r"Goal G-([A-Z]?\d{4,}) could not start its planning run \(([a-z0-9_]+)\)")
 PASSING_CAUSES = ("worktree_cap", "main_behind_origin")  # G-0146: a later guide start shows that these no longer hold
-_NEEDS_ROW = re.compile(r"Goal (G-\d{4,}) task (T-\d{2}) needs you \([a-z0-9_]+\)")
+_NEEDS_ROW = re.compile(r"Goal (G-[A-Z]?\d{4,}) task (T-\d{2}) needs you \([a-z0-9_]+\)")
 
 
 def own_start_rows(root: Path, goal: str) -> list[Row]:
@@ -789,7 +795,7 @@ def earlier_start_rows(root: Path, goal: str) -> list[tuple[Row, str, str]]:
         raise UsageError("a goal id looks like G-0007")
     found = []
     for r, m in _open_decisions(root, _START_ROW):
-        if int(m.group(1)) < int(goal[2:]) and m.group(2) in PASSING_CAUSES:
+        if _goal_key(m.group(1)) < _goal_key(goal[2:]) and m.group(2) in PASSING_CAUSES:
             found.append((r, f"G-{m.group(1)}", m.group(2)))
     return found
 
@@ -800,7 +806,7 @@ def needs_you_rows(root: Path) -> list[tuple[Row, str, str]]:
     return [(r, m.group(1), m.group(2)) for r, m in _open_decisions(root, _NEEDS_ROW)]
 
 
-_CONFLICT_ROW = re.compile(r"Goal (G-\d{4,}) task (T-\d{2}): pull request #(\d{1,9}) conflicts with main")
+_CONFLICT_ROW = re.compile(r"Goal (G-[A-Z]?\d{4,}) task (T-\d{2}): pull request #(\d{1,9}) conflicts with main")
 
 
 def conflict_rows(root: Path) -> list[tuple[Row, str, str]]:

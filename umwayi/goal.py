@@ -65,7 +65,7 @@ OK, NO, ASK, USAGE = 0, 2, 3, 64
 NOT_A_TERMINAL = ("This is an owner command: it needs a terminal on standard input and output, so it was refused "
                   "and nothing changed (exit 2).")
 QUIET_S = 5 * 60
-_GOAL = re.compile(r"^G-\d{4,}$")
+_GOAL = re.compile(r"^G-[A-Z]?\d{4,}$")
 _TASK = re.compile(r"^T-\d{2}$")
 _BUDGET_ARG = re.compile(r"^(T-\d{2})=(\d{1,9})$")
 _SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
@@ -958,7 +958,7 @@ def _next_runnable(ctx, first, skipped, halted=()):
     return None
 
 
-_PUBLISHED_ADDED = re.compile(r"Goal (G-[0-9]{4,6}) task (T-[0-9]{2,4}): draft pull request attempt ended")
+_PUBLISHED_ADDED = re.compile(r"Goal (G-[A-Z]?[0-9]{4,6}) task (T-[0-9]{2,4}): draft pull request attempt ended")
 
 
 def _published_set(ctx):
@@ -2445,7 +2445,7 @@ def map_data(root, now):
         return doc
     if not goals:
         return doc
-    goal = max(goals, key=lambda g: int(g[2:]))
+    goal = max(goals, key=gs.goal_key)
     try:
         g = gs.read_goal(root, goal)
     except UmwayiError:

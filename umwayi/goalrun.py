@@ -829,7 +829,7 @@ def refusal_lines(word=None, codes=()):
     return lines
 
 
-_PLAN_VOTE = re.compile(r"^Panel vote on the plan of goal (G-\d{4,}): (.*); round \d; result (\w+)$")
+_PLAN_VOTE = re.compile(r"^Panel vote on the plan of goal (G-[A-Z]?\d{4,}): (.*); round \d; result (\w+)$")
 _VOTE_CODES = re.compile(r"reject \(([a-z_, ]+)\)")
 
 

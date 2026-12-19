@@ -30,7 +30,7 @@ MAX_BYTES = 64 * 1024 * 1024
 FINGERPRINT = "python-ast-v1"
 FOLDER = ".umwayi/provenance"
 _HEX = re.compile(r"^[0-9a-f]{64}$")
-_ID_G = re.compile(r"^G-\d{4,}$")
+_ID_G = re.compile(r"^G-[A-Z]?\d{4,}$")
 _ID_T = re.compile(r"^T-\d{2,}$")
 _SHA = re.compile(r"^[0-9a-f]{40,64}$")
 
@@ -148,7 +148,7 @@ def written_entry(when: str, goal: str, task: str, record: dict, data: bytes) ->
         "No produced file was changed, moved or written. The record is not signed. No path or content is in this entry.")
 
 
-_WRITTEN = re.compile(r"record (G-\d{4,}) (T-\d{2,}) written \(sha256 ([0-9a-f]{64})\); files (\d{1,4}); with a fingerprint "
+_WRITTEN = re.compile(r"record (G-[A-Z]?\d{4,}) (T-\d{2,}) written \(sha256 ([0-9a-f]{64})\); files (\d{1,4}); with a fingerprint "
                       r"(\d{1,4}); removed (\d{1,4}); python (\d{1,2}\.\d{1,2})")
 
 

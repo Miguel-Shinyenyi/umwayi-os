@@ -798,7 +798,7 @@ def _task_events(root: Path, budget: Budget) -> list:
     if not goals.is_dir() or goals.is_symlink():
         return out
     for gdir in sorted(goals.iterdir()):
-        if not gdir.is_dir() or not re.fullmatch(r"G-[0-9]{4,}", gdir.name):
+        if not gdir.is_dir() or not re.fullmatch(r"G-[A-Z]?[0-9]{4,}", gdir.name):
             continue
         for elog in sorted(gdir.glob("T-*.events.jsonl")):
             m = re.fullmatch(r"(T-[0-9]{2})\.events\.jsonl", elog.name)
@@ -878,7 +878,7 @@ def _rule_block_evidence(root: Path, rid: str, events: list, records: dict, toda
         text = f"{getattr(entry, 'added', '')}\n{getattr(entry, 'checked', '')}"
         if "Blocked:" not in text or f"rule {rid}" not in text or "for action type" not in text:
             continue
-        gm = re.search(r"\bG-[0-9]{4}\b", text)
+        gm = re.search(r"\bG-[A-Z]?[0-9]{4}\b", text)
         tm = re.search(r"\bT-[0-9]{2}\b", text)
         task = f"{gm.group(0)} {tm.group(0)}" if gm and tm else (gm.group(0) if gm else "unattributed")
         harms.append((day, task))

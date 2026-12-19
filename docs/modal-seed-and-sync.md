@@ -104,6 +104,7 @@ None open. The four questions were answered on 2026-12-18 (see the decisions log
 
 The Mac and Modal push to the same repo, so the repo says which side runs a goal (G-0352, `umwayi/goalclaim.py`).
 
+- **Goal ids.** A goal made on Modal is `G-M0001` onward (the same word `UMWAYI_QUEUE_SIDE=M` as the queue rows), so the two sides never share a goal id, a claim name or a branch. The goal made before this change, `G-0001`, keeps its id.
 - **The claim.** With `UMWAYI_CLAIM=1` in the environment (the Modal container and the driver set it), a side pushes one new branch, `umwayi/claim/G-NNNN`, before it starts the goal. A push that makes a branch that exists is refused, so the check and the claim are one step. The branch holds one commit whose message is `umwayi claim G-NNNN side=M at=TIME run=ID` and nothing else. The side is the letter of `UMWAYI_QUEUE_SIDE` (`M` on Modal), or `mac` when that word is unset.
 - **Lose.** A refused push means the other side holds the goal. This side reads the message, prints `Goal G-0001 is claimed by SIDE since TIME, so this side does not start it.` and ends the run with exit 2 and the cause `claim_held`. It moves no state and asks nothing of the owner. A claim of the same side is its own, so a re run goes on.
 - **Fail closed.** No network, no token, a refusal for another reason, or a claim message that cannot be read: the goal is not started, and one line says so. No line holds a value of the environment. With the word unset nothing changes: a local only project works as before.

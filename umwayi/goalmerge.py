@@ -18,7 +18,7 @@ from umwayi import rules
 TYPE = "goal_merge"
 REFUSAL = ("refused: umwayi-os does not merge. The merge is the owner's word, at the owner's terminal "
            "(docs/github-access-design.md, step 3 is designed, not built). Allowed next: ask the owner to review and merge.")
-_GOAL = re.compile(r"^G-[0-9]{4,6}$")
+_GOAL = re.compile(r"^G-[A-Z]?[0-9]{4,6}$")
 _TASK = re.compile(r"^T-[0-9]{2,4}$")
 _REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
 

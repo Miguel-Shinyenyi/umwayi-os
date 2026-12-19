@@ -95,7 +95,7 @@ GIVES_UP = ("not_enabled", "deadline_passed")  # only a person changes these: `k
 ENDED = ("loop_ended", "loop_asked", "loop_failed", "cut", "panel_work", "watchdog")  # how a slice ends when a further one may follow
 MAX_OLD_PLANS = 40  # old plans that were never approved, stopped in one slice
 ROOT_BEHIND_FILE = "root-behind.json"  # how many slices in a row the root care step left the root behind
-_GOAL_ID = re.compile(r"(?<![\w-])(G-\d{4,})(?!\d)")
+_GOAL_ID = re.compile(r"(?<![\w-])(G-[A-Z]?\d{4,})(?!\d)")
 
 
 @dataclass(frozen=True)

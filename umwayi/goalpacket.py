@@ -31,7 +31,7 @@ EVIDENCE_MIN, EVIDENCE_MAX = 5, 300
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 _MODEL = re.compile(r"^[A-Za-z0-9._:/-]{1,64}$")
 _NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
-_GOAL_ID = re.compile(r"^G-\d{4,}$")
+_GOAL_ID = re.compile(r"^G-[A-Z]?\d{4,}$")
 _TASK_ID = re.compile(r"^T-\d{2}$")
 _NONCE = re.compile(r"^[0-9a-f]{16}$")
 _SECOND_SENTENCE = re.compile(r"[.!?]\s+\S")
@@ -197,7 +197,7 @@ def goal_state(states, stopped=False):
     return "active" if first == "queued" else "waiting"
 
 
-_GOAL_ID = re.compile(r"G-[0-9]{4,}")
+_GOAL_ID = re.compile(r"G-[A-Z]?[0-9]{4,}")
 _TASK_ID = re.compile(r"T-[0-9]{2}")
 _BUSY = ("running", "in review", "failed", "stopped")
 
