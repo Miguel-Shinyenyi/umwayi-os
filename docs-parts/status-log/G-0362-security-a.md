@@ -1,5 +1,5 @@
 date: 2026-12-19
-pr: none
+pr: 522
 what: Security lane A of guide rows G-0338 and G-0342: sign in fails closed, git tokens carry an empty hooks path, self view tests, public helper names, scrub of the agent name.
 tests: tests/test_g0362_security_a.py (new), tests/test_g0307_fixes.py, tests/test_g0306_fixes.py, tests/test_g0361_gate_reason.py
 
