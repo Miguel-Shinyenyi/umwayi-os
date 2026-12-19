@@ -294,7 +294,11 @@ class FallbackTests(FakeBase):
     def claude(self, status_exit, fallback_exit):
         self.fake("claude", f'case "$1" in auth) exit {status_exit};; -p) echo "$@" > "{self.base}/fallback_args"; exit {fallback_exit};; esac; exit 9')
 
+    ADMIN = "a" * 16  # G-0310: the subscription token goes to the admin's project only
+
     def lines(self, environ):
+        self.p.owner = self.ADMIN
+        environ = dict(environ, **{container.ADMIN_OWNER_ENV: self.ADMIN})
         return container.signin_report(self.p, environ, self.which, self.run_as_self, None)["lines"]
 
     def test_the_fallback_runs_only_with_the_token_set_and_counts_exit_0_as_signed_in(self):

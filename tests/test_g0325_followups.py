@@ -134,6 +134,8 @@ class FallbackOnceTests(FakeBase):
         return log
 
     def report_with(self, state, environ):
+        self.p.owner = "a" * 16  # G-0310: the subscription token goes to the admin's project only
+        environ = dict(environ, **{container.ADMIN_OWNER_ENV: "a" * 16})
         return container.signin_report(self.p, environ, self.which, self.run_as_self, None, fallback=state)
 
     def test_the_fallback_runs_once_per_slice_and_the_second_report_gets_the_same_answer(self):

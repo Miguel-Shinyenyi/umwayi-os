@@ -43,7 +43,7 @@ class RowTests(unittest.TestCase):
         home, store = Path(self.tmp.name) / "home", Path(self.tmp.name) / "vol"
         (home / "root").mkdir(parents=True)
         (home / "root" / "LOGBOOK.md").write_text("entry\n")
-        os.symlink("LOGBOOK.md", home / "root" / "link")
+        # G-0310 point 6: a symbolic link is not restored (a link could point out of the home), so none is planted here
         row = proof.snapshot_row(self.file, home, store)
         self.assertEqual((row["ok"], row["facts"]["saved"], row["facts"]["restored"]), (True, 1, 1))
         self.assertFalse(proof.snapshot_row(self.file, home / "missing", store)["ok"])

@@ -2986,7 +2986,7 @@ class Q0595SliceLinesTests(Q0595Case):
         self.assertEqual(r["exit"], 0)
         self.assertTrue(any("helper muse: not signed in" in ln for ln in out))
         self.assertTrue(any("helper opencode: installed, sign_in_unchecked" in ln for ln in out))
-        self.assertTrue(any("1 of 3 panel platforms signed in" in ln and "will do nothing" in ln for ln in out))
+        self.assertTrue(any("1 of 3 panel platforms signed in" in ln and "1 not checkable" in ln for ln in out))  # G-0350: OpenCode has no status command
         self.assertNotIn(secret, "\n".join(out))
         self.assertNotIn(secret, "\n".join(self.usage_envs[0].values()))
 

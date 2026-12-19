@@ -270,7 +270,9 @@ class SignedInFaultTests(Base):
             return 1 if "status" in argv else 0
 
         fallback = {}
-        report = container.signin_report(self.p, {"CLAUDE_CODE_OAUTH_TOKEN": "tok"}, self.which, run, None, fallback=fallback)
+        self.p.owner = "a" * 16  # G-0310: the token goes to the admin's project only
+        report = container.signin_report(self.p, {"CLAUDE_CODE_OAUTH_TOKEN": "tok", container.ADMIN_OWNER_ENV: "a" * 16},
+                                         self.which, run, None, fallback=fallback)
         text = "\n".join(report["lines"])
         self.assertIn("claude fallback call ran (exit 0)", text)
         self.assertEqual(len(calls), 2)
@@ -283,7 +285,9 @@ class SignedInFaultTests(Base):
                 return 1
             raise subprocess.TimeoutExpired("claude", 90)
 
-        report = container.signin_report(self.p, {"CLAUDE_CODE_OAUTH_TOKEN": "tok"}, self.which, run, None)
+        self.p.owner = "a" * 16  # G-0310: the token goes to the admin's project only
+        report = container.signin_report(self.p, {"CLAUDE_CODE_OAUTH_TOKEN": "tok", container.ADMIN_OWNER_ENV: "a" * 16},
+                                         self.which, run, None)
         line = next(ln for ln in report["lines"] if "helper claude" in ln and "not signed in" in ln)
         self.assertIn("could not run: TimeoutExpired", line)
 
