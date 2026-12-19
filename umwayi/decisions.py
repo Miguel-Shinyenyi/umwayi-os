@@ -52,14 +52,14 @@ _BUSY = {errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES}
 NOT_RECORDED = "not recorded before layer 13"
 NO_ANSWER = "not recorded, closed without an answer"
 
-_ID = re.compile(r"Q-\d{4,}")
+_ID = re.compile(r"Q-[A-Z]?\d{4,}")
 _HASH = re.compile(r"[0-9a-f]{64}")
-_CLOSING_ID = re.compile(r"^(Q-\d{4,}) ")  # the id at the start of a closing entry's Added line
-_REVISIT = re.compile(r"(Q-\d{4,}) marked answered on \d{4}-\d{2}-\d{2} \(status open to answered, \d+ characters "
+_CLOSING_ID = re.compile(r"^(Q-[A-Z]?\d{4,}) ")  # the id at the start of a closing entry's Added line
+_REVISIT = re.compile(r"(Q-[A-Z]?\d{4,}) marked answered on \d{4}-\d{2}-\d{2} \(status open to answered, \d+ characters "
                       r"of answer\); revisit if: (.{1,200})")
-_CLOSED = re.compile(r"(Q-\d{4,}) closed on \d{4}-\d{2}-\d{2} \(status (open|answered) to closed\)")
-_REOPEN = re.compile(r"Reopen of entry ([0-9a-f]{64}) \((Q-\d{4,}) (?:answered|closed) on \d{4}-\d{2}-\d{2}\); "
-                     r"new decision (Q-\d{4,}) opened by ([^;|]{1,40}); reason: (.{1,300})")
+_CLOSED = re.compile(r"(Q-[A-Z]?\d{4,}) closed on \d{4}-\d{2}-\d{2} \(status (open|answered) to closed\)")
+_REOPEN = re.compile(r"Reopen of entry ([0-9a-f]{64}) \((Q-[A-Z]?\d{4,}) (?:answered|closed) on \d{4}-\d{2}-\d{2}\); "
+                     r"new decision (Q-[A-Z]?\d{4,}) opened by ([^;|]{1,40}); reason: (.{1,300})")
 
 NOTHING = "Nothing was changed."
 

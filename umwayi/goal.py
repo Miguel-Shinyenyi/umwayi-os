@@ -302,7 +302,7 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
     return o.exit
 
 
-_ROW_OF = re.compile(r"Plan the queue task (Q-\d{4,}):")
+_ROW_OF = re.compile(r"Plan the queue task (Q-[A-Z]?\d{4,}):")
 MAX_ROW_PLANS = 2  # how many goals may be planned from one queue row before the row is passed over
 
 

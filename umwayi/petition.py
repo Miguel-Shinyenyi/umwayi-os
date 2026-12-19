@@ -50,7 +50,7 @@ NOTHING = "Nothing was written."
 _RULE_ID = re.compile(r"[a-z0-9][a-z0-9_-]*")
 _HELPER = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 _TITLE = re.compile(r"Petition against rule ([a-z0-9][a-z0-9_-]*) by ([a-z][a-z0-9_-]{0,39})")
-_ACCEPTED = re.compile(r"Q-\d{4,} \(decision\) as open: Petition against rule ([a-z0-9][a-z0-9_-]*) by "
+_ACCEPTED = re.compile(r"Q-[A-Z]?\d{4,} \(decision\) as open: Petition against rule ([a-z0-9][a-z0-9_-]*) by "
                        r"([a-z][a-z0-9_-]{0,39})")
 _WORDS = {rules.YES: "Yes", rules.NO: "No", rules.ASK: "Ask me first"}
 

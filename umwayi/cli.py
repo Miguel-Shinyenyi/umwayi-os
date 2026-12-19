@@ -1473,7 +1473,7 @@ def _queue_answer_rule(root: Path, row_id: str, when: str) -> bool:
     autonomy on it (the type is in rules.NEVER_AUTONOMY) and its logbook entry written; the kill switch, a missing or
     malformed rules file, an Ask and a No all leave the refusal as it was. The action holds the row id, never the answer
     text. A helper that umwayi starts never gets here: the W78 No rules of its gate refuse the command itself."""
-    if not isinstance(row_id, str) or not re.fullmatch(r"Q-\d{4,}", row_id):
+    if not isinstance(row_id, str) or not re.fullmatch(r"Q-[A-Z]?\d{4,}", row_id):
         return False
     if kill.state(root) != kill.OFF:  # on, or unreadable: nothing is answered without the owner's terminal
         return False

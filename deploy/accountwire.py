@@ -54,7 +54,7 @@ PANEL_STUB_LINE = "The panel is not connected yet."
 
 _SECRET_REF_RE = re.compile(r"[a-z0-9._-]{1,64}")
 _ENV_SAFE_RE = re.compile(r"[^A-Z0-9]")
-_QUEUE_ID_RE = re.compile(r"Q-[0-9]{4,}")
+_QUEUE_ID_RE = re.compile(r"Q-[A-Z]?[0-9]{4,}")
 _AUTH_SCHEME = "Bear" + "er"
 
 

@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-19 | 518 | Modal queue ids get a side letter, and the seed keeps dated copies of the files it replaces | tests.test_g0351a_queue_side, tests.test_g0351b_seed_everything, tests.test_g0326_seed, tests.test_modal_projects, tests.test_deploy_container |
 | 2026-12-19 | 517 | Modal audit fixes: rules.yaml and units.yaml seeded, log line fixes, GitHub token for goal pushes | tests.test_g0350a_personal_files, tests.test_g0350b_modal_logs, tests.test_g0350c_goal_path, tests.test_g0326_seed, tests.test_modal_projects |
 | 2026-12-19 | 516 | Ten queue tasks and the Modal boot fault message in one pull request | tests.test_g0347c_seed_workdir, tests.test_g0347b_seed_replace, tests.test_g0347_ten_tasks_boot, tests.test_g0326_seed, tests.test_modal_projects |
 | 2026-12-19 | 515 | Cursor and Grok Build sign in folders join the login paths | tests.test_g0346_cursor_grok_logins, tests.test_g0304_logins, tests.test_g0315_probe_routes |
