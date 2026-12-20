@@ -70,7 +70,7 @@ class SignInCheckTests(unittest.TestCase):
             self.assertEqual(states, {"grok": signincheck.NOT_SIGNED, "agy": signincheck.UNKNOWN})
             self.assertEqual(len(lines), 2)
             self.assertTrue(all(l.startswith("project toy: Sign-in check: ") for l in lines), lines)
-            self.assertTrue(all(c[:4] == ["runuser", "-u", "u", "--"] for c in calls))
+            self.assertTrue(all(os.path.basename(c[0]) == "runuser" and c[1:4] == ["-u", "u", "--"] for c in calls), calls)  # the found path of runuser on Linux, the bare name here
 
     def test_the_pinned_status_table_is_not_changed(self):
         self.assertEqual(container.STATUS_COMMANDS, {"claude": ("auth", "status"), "codex": ("login", "status"), "muse": ("usage",)})
