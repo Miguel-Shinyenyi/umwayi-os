@@ -119,6 +119,9 @@ def read_record(root, agent_name: str):
     return data
 
 
+CWD_WORDS = ("agent", "probe")  # G-0380: where a session was made: the agent's own workdir, or the probe folder of the project user
+
+
 def _write_record(root, agent_name: str, record: dict) -> bool:
     try:
         folder = _dir(root)
@@ -205,9 +208,11 @@ class Session:
         self.busy = not locked  # another role holds this helper's one session
         self.flags = flags(platform, session_id, resume) if locked else []
 
-    def note_start(self, cli_id=None, fresh=False) -> bool:
+    def note_start(self, cli_id=None, fresh=False, cwd=None) -> bool:
         """Write down that the session exists now. Only the holder of the lock writes. False when it could not be written.
-        G-0372: `cli_id` is the id a CLI printed (the CLIs that cannot be given one), kept as `cli_id`; `fresh` drops an old one."""
+        G-0372: `cli_id` is the id a CLI printed (the CLIs that cannot be given one), kept as `cli_id`; `fresh` drops an old one.
+        G-0380 (Q-1081): `cwd` is one of `CWD_WORDS`, the working folder the session was created in (Muse resumes a session only
+        in the folder it was made in); an older word stays when none is given."""
         if not self.locked:
             return False
         old = self.record or {}
@@ -220,6 +225,9 @@ class Session:
         kept = cli_id or (None if fresh or old.get("generation") != self.generation else old.get("cli_id"))
         if isinstance(kept, str) and kept:
             record["cli_id"] = kept
+        where = cwd if cwd in CWD_WORDS else (None if fresh or old.get("generation") != self.generation else old.get("cwd"))
+        if where in CWD_WORDS:
+            record["cwd"] = where
         return _write_record(self.root, self.agent_name, record)
 
     def oriented(self) -> bool:

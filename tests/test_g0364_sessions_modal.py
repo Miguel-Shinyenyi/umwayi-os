@@ -120,8 +120,8 @@ class SnapshotKeepsSessionsTests(Base):
         self.assertEqual([n for n in names_in(self.store / "snap-00000001.tar") if "secret" in n], [])
 
     def test_only_the_claude_session_path_is_kept_and_the_rule_for_every_other_cli_stays(self):
-        self.assertEqual(snapshot.SESSION_PATHS, (".claude/projects",))
-        self.assertEqual(snapshot.session_parents(), (".claude",))
+        self.assertEqual(snapshot.SESSION_PATHS[0], ".claude/projects")  # G-0380 added four more history folders, see test_g0380
+        self.assertEqual(snapshot.session_parents()[0], ".claude")
         for name in (".claude/.credentials.json", ".claude.json", ".claude", ".claude/projectsx", ".codex/sessions/a"):
             self.assertTrue(snapshot.is_login_path(name), name)
         for name in (".claude/projects", "./.claude/projects/a/b.jsonl"):

@@ -526,3 +526,26 @@ absent from every child, and a test sets such names and checks that none reaches
 | `goal next` (the queue goal starts, `deploy/seedqueue.py`) | `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `TMPDIR`, `TERM`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `GH_CONFIG_DIR`, `GH_HOST`, `MODAL_IS_REMOTE`, `PYTHONDONTWRITEBYTECODE`, `PYTHONPATH`, the tokens `GH_TOKEN`, `GITHUB_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` when set (`CHILD_TOKEN_NAMES`), and each `UMWAYI_` name whose own text holds no `KEY`, `SECRET`, `PASSWORD` or `TOKEN` |
 | sign-in check and status commands | `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, and for Claude alone `CLAUDE_CODE_OAUTH_TOKEN` when the project is the admin's |
 | a probe, session or model row turn | `PATH`, `LANG`, `TERM`, `HOME`, `TMPDIR`, plus `USER` and `LOGNAME` of the project user, and for Claude alone `CLAUDE_CODE_OAUTH_TOKEN` when the project is the admin's |
+
+### Where the child names are defined (G-0379)
+
+| List | File and line | Who may read it |
+| --- | --- | --- |
+| `CHILD_TOKEN_NAMES` (`GH_TOKEN`, `GITHUB_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`) | `deploy/container.py:34` | only the `goal next` child of the queue goal starts (`seedqueue.child_env`) |
+| `HELPER_VARS` (`CLAUDE_CODE_OAUTH_TOKEN`) | `deploy/container.py:37` | the Claude status check and the Claude turn, and only when the project is the admin's |
+| `CHILD_ENV_NAMES` (the plain environment names) | `deploy/seedqueue.py:110` | the `goal next` child |
+
+`umwayi/agents.py:169` holds a different list with the same name, `CHILD_ENV_NAMES`, for the helpers a goal run starts. It is not the
+list of the slice's children. A test reads each line above and fails when a definition moves, so the table cannot go stale.
+`GH_TOKEN` and `GITHUB_TOKEN` reach the `goal next` child and no other child. The Claude token reaches the Claude status check and
+the Claude turn of the admin's project, and no other CLI. No other secret name reaches any child.
+
+### The first line of a slice and the expected count (G-0379)
+
+Every slice prints one line first, before anything else: `Switches: session_probe off, model_rows off, seed_goal off, seed_queue off`
+(each word is `on` or `off`). The four `Switch:` lines with the request ceilings still follow later. An only-this run
+(`session-probe-now`) prints a second line before it starts anything: `Expected requests this run: up to N session probe turns and M
+model row turns`. N is three turns for each of the 14 helpers (the session or resume turn, one fresh or retry turn, the orientation
+turn). M is one turn for every model row: an only-this run is not held to the 12 row cap. The flag that makes a run only-this is
+written by `session-probe-now` and by nothing else: not the seed, not a default, not a name in the environment.
+

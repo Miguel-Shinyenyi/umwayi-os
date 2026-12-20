@@ -70,7 +70,13 @@ LOGIN_EXCLUDES = tuple(path for paths in LOGIN_PATHS.values() for path in paths)
 # Claude Code keeps one `ID.jsonl` per session under `.claude/projects/*/` (`umwayi/helpersession.py`,
 # `docs/helper-sessions.md`). The session store of every other CLI is NOT known from a source in this repo, so its whole folder
 # stays out (unverified: Muse takes `--session-id` but where it keeps the history is not known here). Names only.
-SESSION_PATHS = (".claude/projects",)
+# G-0380 (Q-1082): the history folders that the owner's own Mac showed by name on 2026-12-20 (names only, no file opened, none of
+# them holds a file named like a credential): droid `.factory/sessions`, copilot `.copilot/session-state`, kimi `.kimi-code/sessions`,
+# grok `.grok/sessions`. NOT kept, and why: codex (no sessions folder was found, its state is a database next to `auth.json`), muse
+# (no history folder was found outside `.config/muse`), vibe (`.vibe/logs/session` holds `.install-keys.json`: a hard stop), agy and amp
+# (the session store was not found by name), opencode (its history is in the database that also holds its login, owner rule).
+# Whether a resume then works on a container is unverified.
+SESSION_PATHS = (".claude/projects", ".factory/sessions", ".copilot/session-state", ".kimi-code/sessions", ".grok/sessions")
 SESSION_MAX_FILE = 50 * 1024 * 1024  # a session file over this is left out, so one runaway transcript cannot fill the Volume
 LEASE = "LEASE"
 SESSION_PROBE_ONLY = "SESSION_PROBE_ONLY"  # next to the snapshots: the next slice runs the session probe and ends (G-0370)

@@ -74,3 +74,22 @@ def spent_line(session_probe, model_rows, seed_goal, seed_queue) -> str:
     main goal, and a `goal next` start each count one. The turns inside a started goal are the goal's own and the budget governor
     counts them. A number that is not a whole number counts zero."""
     return SPENT_LINE % (_count(session_probe), _count(model_rows), _count(seed_goal), _count(seed_queue))
+
+FIRST_LINE = "Switches: %s"
+EXPECTED_LINE = "Expected requests this run: up to %d session probe turns and %d model row turns"
+TURNS_PER_HELPER = 3  # an only-this run tries each helper once: the session or resume turn, one fresh or retry turn, the orientation turn
+
+
+def first_line(states) -> str:
+    """G-0379 (guide G-0348 point 5): the state of all four switches, the FIRST line of every slice, so the owner sees them each
+    time. Names and the words on and off only."""
+    return FIRST_LINE % ", ".join("%s %s" % (name, "on" if (states or {}).get(name) is True else "off") for name in NAMES)
+
+
+def expected_line(helpers) -> str:
+    """G-0379 (guide G-0348 point 4, G-0349 point 2): printed BEFORE an only-this run starts. The ceiling of its requests from the
+    limits in the code: every helper at most TURNS_PER_HELPER turns, and one turn for every model row (an only-this run probes
+    them all; the row lists are the static ones, so opencode counts its static list, a longer live list adds rows)."""
+    from umwayi import modelrows
+    rows = sum(len(modelrows.rows(cli)) for cli in modelrows.ORDER)
+    return EXPECTED_LINE % (TURNS_PER_HELPER * max(0, int(helpers)), rows)

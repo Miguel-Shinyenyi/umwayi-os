@@ -28,6 +28,11 @@ MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:-]{0,63}")
 FREE, UNCONFIRMED = "free", "unconfirmed"
 # The owner's data: set a model to "free" here once the plan is read. Nothing is `free` yet.
 FREE_MARKS = {}
+# G-0380 (Q-1084): the owner's data too. Models that Modal run 4 (2026-12-20) refused with `The 'X' model is not supported when
+# using Codex with a ChatGPT account`. They are not probed again until the owner removes the word (a new plan may allow them).
+UNSUPPORTED_WHY = "not supported with this account"
+UNSUPPORTED = frozenset("codex:" + m for m in ("gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-astra", "gpt-6.1-sol",
+                                              "gpt-6.1-terra", "gpt-6-sol", "gpt-5.6-sol", "gpt-5.5"))
 MAX_ROWS_PER_SLICE = 12  # a normal run; an only-this run probes every row (G-0378)
 CAP_WHY, SHARE_WHY = "the row cap is used", "the slice share is used"
 TRIES_PER_DAY = 2

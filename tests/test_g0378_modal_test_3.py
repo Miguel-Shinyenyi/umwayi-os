@@ -127,8 +127,8 @@ class RowsStepTests(unittest.TestCase):
 
     def test_an_only_this_run_probes_every_row(self):
         worked, lines = self.run_step(only=True)
-        self.assertEqual(len(worked), 32)  # 10 opencode, 2 grok, 8 agy, 12 codex
-        self.assertFalse(any("skipped" in line for line in lines), lines)
+        self.assertEqual(len(worked), 32 - len(modelrows.UNSUPPORTED))  # 10 opencode, 2 grok, 8 agy, 12 codex, less the nine a ChatGPT account refuses (G-0380)
+        self.assertFalse(any("skipped" in line and modelrows.UNSUPPORTED_WHY not in line for line in lines), lines)
 
     def test_a_normal_run_stops_at_the_cap_and_says_the_cap(self):
         worked, lines = self.run_step(only=False)
@@ -138,7 +138,8 @@ class RowsStepTests(unittest.TestCase):
 
     def test_no_time_left_says_the_slice_share(self):
         _worked, lines = self.run_step(only=True, left_s=0)
-        self.assertTrue(all("skipped (the slice share is used)" in line or "Model rows:" in line for line in lines), lines)
+        self.assertTrue(all("skipped (the slice share is used)" in line or "Model rows:" in line or modelrows.UNSUPPORTED_WHY in line
+                            for line in lines), lines)
 
 
 class SigninCheckPathTests(unittest.TestCase):
@@ -191,7 +192,7 @@ class MuseWorkdirTests(unittest.TestCase):
 
     def test_a_muse_turn_that_resumes_is_run_in_that_folder(self):
         source = Path(__file__).resolve().parent.parent.joinpath("deploy", "container.py").read_text(encoding="utf-8")
-        self.assertIn("workdir = _agent_workdir(root, platform, name) if cli == \"muse\" else None", source)
+        self.assertIn("_agent_workdir(root, platform, name) if cli == \"muse\" else None", source)  # G-0380: tried through muse_places
         self.assertIn("cwd=workdir or cwd", source)
 
 

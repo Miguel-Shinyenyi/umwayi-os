@@ -183,7 +183,7 @@ def status_env(name, environ, project) -> dict:
 STATUS_HEAD_MAX = 120  # characters of a redacted status head
 _EMAIL = re.compile(r"[^\s@:;,<>()\"']+@[^\s@:;,<>()\"']+")
 _BEARER = re.compile(r"(?i)\bbearer\s+\S+")
-_AFTER_WORD = re.compile(r"(?i)(\b(?:token|key|secret)\b[^:=\n]*)[:=].*$")
+_AFTER_WORD = re.compile(r"(?i)(\b(?:\w+[_-])?(?:token|key|secret|password)\b[^:=\n]*)[:=].*$")  # G-0379: api_key=, db-password: too
 _RUN = re.compile(r"[A-Za-z0-9_\-]{20,}")
 # G-0321: the head is built from an ALLOWLIST. Only these characters survive, so a secret in a shape that no pattern knew
 # cannot pass: any other character is dropped, and any run of 20 or more token characters becomes `<redacted>` whatever
@@ -594,6 +594,15 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     result = {"project": project.id, "label": LABEL, "exit": None, "restored": None, "saved": None, "why": None}
     if not project.enabled:
         return dict(result, exit=3, why="not_enabled")
+    from umwayi import switches
+    try:
+        first = switch_states(project, store, environ)
+        only_first = snapshot.session_probe_only_asked(store)
+    except (TypeError, OSError, ValueError):  # a store that cannot be read shows every switch off
+        first, only_first = {}, False
+    out(switches.first_line(first))  # G-0379: the state of the four switches is the FIRST line of every slice
+    if only_first:  # G-0379: the owner sees the most an only-this run can spend before it starts
+        out(switches.expected_line(len(SESSION_CLIS)))
     fallback = {}  # the Claude fallback call is a real model call: at most one per slice, both reports share this
     report = signin_report(project, environ, which, run, capture, fallback=fallback)
     for line in report["lines"]:  # one line per helper, names only, before anything is restored or started
@@ -1254,6 +1263,9 @@ def model_rows_step(project, on_volume, which, out, root, day, left_s, turn, now
         pairs += [(cli, model) for model in modelrows.rows(cli, listing)]
     for cli, model in modelrows.interleave(pairs, day):  # G-0378 (Q-1071): the CLIs take turns, so every CLI gets rows first
         name = modelrows.row_name(cli, model)
+        if name in modelrows.UNSUPPORTED:  # G-0380 (Q-1084): the account refused this model on a real run: no turn, no request
+            out(f"project {project.id}: " + modelrows.SKIP_LINE % (name, modelrows.UNSUPPORTED_WHY))
+            continue
         capped = not only and probed >= modelrows.MAX_ROWS_PER_SLICE  # an only-this run probes every row (the owner's go)
         if capped or now() - started >= left_s:
             out(f"project {project.id}: " + modelrows.SKIP_LINE % (name, modelrows.CAP_WHY if capped else modelrows.SHARE_WHY))
@@ -1282,6 +1294,23 @@ def model_rows_step(project, on_volume, which, out, root, day, left_s, turn, now
 def routeprobe_prompt() -> str:
     from umwayi import routeprobe
     return routeprobe.PROMPT
+
+
+def muse_places(cli, sess, agent_dir) -> list:
+    """G-0380 (Q-1081): the `(word, folder)` pairs a session turn is tried in, in order. Muse refuses to resume a session outside
+    the working folder it was created in, so the folder the record names (`cwd`: `agent` or `probe`) is the only one tried; a
+    record without it (made before this) tries the agent's own workdir, then the probe folder. Any other CLI: one try, the probe
+    folder, word None (no `cwd` is kept). A folder is None for the probe folder of the slice."""
+    if cli != "muse":
+        return [(None, None)]
+    word = (getattr(sess, "record", None) or {}).get("cwd") if getattr(sess, "resume", None) else None
+    if word == "probe":
+        return [("probe", None)]
+    if word == "agent" and agent_dir:
+        return [("agent", agent_dir)]
+    if getattr(sess, "resume", None) and agent_dir:
+        return [("agent", agent_dir), ("probe", None)]  # an older record: the folder is not known, so both are tried
+    return [("agent", agent_dir)] if agent_dir else [("probe", None)]
 
 
 def session_probe_step(project, on_volume, which, environ, out, slice_s, now=time.time, owner=None, runner=None,
@@ -1352,14 +1381,22 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
         last[:] = [code, timed, text, ""]
         return False, "timed_out" if timed else clisession.fail_word(text)
 
-    def give_orientation(cli, name, sess, argv_for, loose=False):
+    signin_states = {}  # G-0380: the advisory sign-in states of this slice, to say when a headless turn contradicts them
+
+    def failed(cli, name, word):
+        """The failed line of a CLI flow; when its status command said signed in and the turn asked for a login, one fixed note."""
+        out(sessionprobe.FAILED_LINE % (name, word))
+        if word == "not_signed_in" and signin_states.get(cli) == signincheck.SIGNED:
+            out(clisession.SIGNIN_CONFLICT_LINE % name)
+
+    def give_orientation(cli, name, sess, argv_for, loose=False, workdir=None):
         """The next turn of a NEWLY created session: the context and the code map (`orient`), recorded when it answered."""
         if env.get(orient.ENV_OFF) == "0":
             out(sessionprobe.CREATED_BARE_LINE % (name, "orientation is off"))
             return
         helper = SimpleNamespace(name=name, model=None)
         text = orient.update_text(root, helper, False, build_map=codemap.build, environ=env)
-        given, _ = turn(cli, argv_for(text), loose=loose)
+        given, _ = turn(cli, argv_for(text), loose=loose, workdir=workdir)  # G-0380: Muse takes its next turn in the folder it was made in
         if given and sess.note_oriented(len(text.encode("utf-8"))):
             counts["given"] += 1
             out(sessionprobe.CREATED_LINE % (name, len(text.encode("utf-8")) / 1024.0))
@@ -1426,7 +1463,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                 if word != "no_answer":
                     sessionprobe.note(root, name, day, False, run_id)
                     counts["failed"] += 1
-                    out(sessionprobe.FAILED_LINE % (name, word))
+                    failed(cli, name, word)
                     explain(name)
                     return
                 explain(name)
@@ -1442,12 +1479,12 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                     out(clisession.FLAG_REFUSED_LINE % (name, "works"))
                 else:
                     counts["failed"] += 1
-                    out(sessionprobe.FAILED_LINE % (name, word))
+                    failed(cli, name, word)
                 return
             sessionprobe.note(root, name, day, ok, run_id)
             if not ok:
                 counts["failed"] += 1
-                out(sessionprobe.FAILED_LINE % (name, word))
+                failed(cli, name, word)
                 explain(name)
                 return
             counts["worked"].append(cli)
@@ -1465,7 +1502,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
 
     try:
         try:
-            signin_check_step(project, on_volume, which, environ, out, run=run_capped, now=now)  # G-0373: advisory, never stops the slice
+            signin_states.update(signin_check_step(project, on_volume, which, environ, out, run=run_capped, now=now) or {})  # G-0373: advisory, never stops the slice
         except Exception:  # noqa: BLE001
             out(f"project {project.id}: sign in check step failed, the slice goes on.")
         cut = not sessions_on  # G-0375: the session switch is off (the rows may still run): no helper is asked
@@ -1510,9 +1547,13 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                             out(sessionprobe.SKIP_LINE % (name, "busy"))
                             continue
                         resumed = bool(sess.resume)
-                        # G-0378 (Q-1074): muse resumes a session only in the workspace it was created in: the agent's own workdir
-                        workdir = _agent_workdir(root, platform, name) if cli == "muse" else None
-                        ok, word = turn(cli, _session_argv(cli, found, routeprobe.PROMPT, sess), workdir=workdir)
+                        # G-0378 (Q-1074) and G-0380 (Q-1081): muse resumes a session only in the workspace it was created in. The
+                        # record keeps where (`cwd`); an older record without it tries the agent's own workdir, then the probe folder
+                        used = None
+                        for used, workdir in muse_places(cli, sess, _agent_workdir(root, platform, name) if cli == "muse" else None):
+                            ok, word = turn(cli, _session_argv(cli, found, routeprobe.PROMPT, sess), workdir=workdir)
+                            if ok or word != "no_answer":
+                                break
                         if not ok and cli == "muse" and word == "no_answer":
                             # G-0374 (Q-1049): the session turn of Muse did not answer on Modal; its plain turn is the proven one
                             explain(name)
@@ -1529,7 +1570,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                             out(sessionprobe.FAILED_LINE % (name, word))
                             explain(name)
                             continue
-                        sess.note_start()
+                        sess.note_start(cwd=used)
                         counts["worked"].append(cli)
                         if resumed:
                             counts["resumed"] += 1
@@ -1537,7 +1578,8 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                             continue
                         counts["created"] += 1
                         give_orientation(cli, name, sess, lambda text: _session_argv(
-                            cli, found, text, SimpleNamespace(flags=helpersession.flags(platform, sess.id, True), id=sess.id)))
+                            cli, found, text, SimpleNamespace(flags=helpersession.flags(platform, sess.id, True), id=sess.id)),
+                            workdir=workdir if cli == "muse" else None)
                 except Exception:  # noqa: BLE001  one helper never stops the others
                     counts["failed"] += 1
                     out(sessionprobe.FAILED_LINE % (name, "fault"))
