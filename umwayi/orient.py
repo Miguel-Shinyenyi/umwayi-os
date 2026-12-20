@@ -213,23 +213,128 @@ def plan(platform, session):
     return None if session.oriented() else "full"
 
 
+# G-0382 (the owner, 2026-12-20): the context and the code map are NOT given once. A session gets them again when they changed since it
+# last got them, when the main goal changed, and as the project runs long, because a session's grasp of them slips. We cannot measure
+# grasp, so age and turns are the stand-in. The owner chose these two numbers on 2026-12-20 and may change them.
+REFRESH_TURNS = 60  # turns since the context and code map were last given
+REFRESH_DAYS = 6  # days since they were last given; whichever comes first
+REASONS = ("new", "changed", "goal changed", "periodic")
+LINE_NOT_DUE = "not due"
+LINE_HOLDS = "This is an update of the context and the code map this session already holds. What changed is below."
+_HEX = re.compile(r"[0-9a-f]{16}")
+
+
+def _digest(text) -> str:
+    import hashlib
+    return hashlib.sha256((text or "").encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def fingerprints(root, build_map=None, may_see=True) -> dict:
+    """The hashes of what a session is given, names and numbers only: `context` (the project text), `map` (the code map text) and
+    `goal` (the main goal file; a helper that may not see user text has a fixed word). The record keeps these, never the text."""
+    goal = "\n".join(_text_lines(Path(root) / "main-goal.md", GOAL_CAP)) if may_see else "no personal text"
+    return {"context": _digest(_context(root)), "map": _digest(_map_text(root, build_map, MAP_CAP)), "goal": _digest(goal)}
+
+
+def _days_between(old, today):
+    try:
+        import datetime
+        a = datetime.date.fromisoformat(str(old))
+        b = datetime.date.fromisoformat(str(today))
+        return (b - a).days
+    except (ValueError, TypeError):
+        return None
+
+
+def decide(oriented, current, count, today):
+    """The pure rule, `(mode, reason, parts)`. `oriented` is the `oriented` word of the session record, `current` the fingerprints now,
+    `count` the turns the session has had, `today` as YYYY-MM-DD. A record that is missing, corrupt or without hashes is a full give
+    (`new`). Else: a hash that differs is a refresh with the changed parts (`changed`, `goal changed` when the goal is one of them);
+    else REFRESH_TURNS turns or REFRESH_DAYS days since last given is a refresh of everything (`periodic`); else (None, `not due`)."""
+    everything = ["context", "map", "goal"]
+    o = oriented if isinstance(oriented, dict) else {}
+    turns, date = o.get("turns"), o.get("date")
+    ok = (all(isinstance(o.get(k), str) and _HEX.fullmatch(o[k]) for k in everything) and isinstance(turns, int)
+          and not isinstance(turns, bool) and turns >= 0 and isinstance(date, str) and _days_between(date, today) is not None
+          and isinstance(count, int) and not isinstance(count, bool))
+    if not ok:
+        return "full", "new", everything
+    differ = [k for k in everything if o[k] != (current or {}).get(k)]
+    if differ:
+        return "refresh", "goal changed" if "goal" in differ else "changed", differ
+    if count - turns >= REFRESH_TURNS or _days_between(date, today) >= REFRESH_DAYS:
+        return "refresh", "periodic", everything
+    return None, LINE_NOT_DUE, []
+
+
+def plan_turn(root, agent, session, build_map=None, env=None, today=None):
+    """`(mode, reason, parts, current)` for one turn: `full`, `refresh`, `short` or None. `plan` still says whether the session is new,
+    stale or has no session; a session that holds the orientation is then judged by `decide`."""
+    base = plan(agent.platform, session)
+    if base == "short":
+        return "short", None, [], None
+    may = reads_user_text(root, agent.name)
+    today = today or time.strftime("%Y-%m-%d", time.gmtime())
+    if base == "full":
+        stale = session is not None and helpersession.is_stale(session.root, session.key)
+        return "full", "goal changed" if stale else "new", ["context", "map", "goal"], fingerprints(root, build_map, may)
+    current = fingerprints(root, build_map, may)  # the same map source as the give: a recorded map first, a build only when none exists
+    record = getattr(session, "record", None) or {}
+    mode, reason, parts = decide(record.get("oriented"), current, record.get("count", 0), today)
+    return mode, reason, parts, current
+
+
+def _update_text(root, agent, model, may_see, parts, build_map, environ):
+    """The refresh text: the header, then the changed parts only (all of them for a periodic one), in a fenced update block."""
+    body = ["\n".join(_header(root, agent, model, environ))]
+    if "context" in parts:
+        body.append(_context(root))
+    if "map" in parts:
+        body.append(_map_text(root, build_map, MAP_CAP))
+    if "goal" in parts:
+        body.append((_personal(root) or "") if may_see else LINE_NO_PERSONAL)
+    text = _fit(("\n\n".join(b for b in body if b)).splitlines(), CAP)
+    return UPDATE_OPEN + "\n" + LINE_HOLDS + "\n" + text + "\n" + CLOSE
+
+
 def for_start(root, agent, session, prompt, build_map=None, environ=None):
     """(new prompt, line or None, size, mode). Never raises. Off with UMWAYI_ORIENT=0. Nothing is added when the prompt would
-    pass the prompt limit."""
+    pass the prompt limit. G-0382 (Q-1105): a turn of a shared session (`helpersession.SHARED_PLATFORMS`) starts with the fixed
+    line `Role: NAME`, so the one session knows which role takes this turn."""
     env = os.environ if environ is None else environ
     if env.get(ENV_OFF) == "0":
         return prompt, None, 0, None
+    out = _for_start(root, agent, session, prompt, build_map, env)
+    role = helpersession.role_line(getattr(agent, "name", None), getattr(agent, "platform", None))
+    if role and not prompt.startswith("<orientation"):  # a warm turn carries its own text
+        text = role + out[0]
+        if len(text.encode("utf-8")) <= MAX_PROMPT:
+            return (text,) + tuple(out[1:])
+    return out
+
+
+def _for_start(root, agent, session, prompt, build_map, env):
     try:
         if prompt.startswith("<orientation"):  # a warm turn carries its own text
             return prompt, None, 0, None
-        mode = plan(agent.platform, session)
+        mode, reason, parts, current = plan_turn(root, agent, session, build_map, env)
+        if session is not None:
+            session.reason = reason if mode != "short" else None  # G-0382: the start line says why (new, changed, goal changed, periodic, not due)
+            session.given = current
         if mode is None:
             return prompt, None, 0, None
-        text = compose(root, agent.name, agent.model, reads_user_text(root, agent.name),
-                       build_map=None if mode == "short" else build_map,  # a short text repeats at every start: the recorded map only
-                       short=(mode == "short"), environ=env)
-        out = wrap(prompt, text)
+        may = reads_user_text(root, agent.name)
+        if mode == "refresh":
+            text = _update_text(root, agent.name, agent.model, may, parts, build_map, env)
+            out = text + "\n\n" + prompt
+        else:
+            text = compose(root, agent.name, agent.model, may,
+                           build_map=None if mode == "short" else build_map,  # a short text repeats at every start: the recorded map only
+                           short=(mode == "short"), environ=env)
+            out = wrap(prompt, text)
         if len(out.encode("utf-8")) > MAX_PROMPT:
+            if session is not None:
+                session.given = None
             return prompt, None, 0, None
         return out, None, len(text.encode("utf-8")), mode
     except Exception:
@@ -278,7 +383,7 @@ def _one(root, helper, run, go, out, build_map, environ, now):
             busy, refresh = sess.busy, sess.oriented()
         if busy or limited(root, helper, now):
             if go:
-                helpersession.mark_stale(root, name)
+                helpersession.mark_stale(root, name, helper.platform)
             out((LINE_WARM_BUSY if busy else LINE_WARM_LIMIT) % name)
             return "skipped"
         text = update_text(root, helper, refresh, build_map=build_map, environ=environ)
@@ -288,16 +393,16 @@ def _one(root, helper, run, go, out, build_map, environ, now):
             return "dry"
         done = getattr(run(name, text), "code", 1) == 0
         if done:
-            helpersession.set_oriented(root, name, size)  # no record to write into: the next start is a new session and gets it all
+            helpersession.set_oriented(root, name, size, helper.platform, given=fingerprints(root, None, reads_user_text(root, name)))  # no record to write into: the next start is a new session and gets it all
         if not done:
-            helpersession.mark_stale(root, name)
+            helpersession.mark_stale(root, name, helper.platform)
             out(LINE_WARM_FAILED % name)
             return "failed"
         out("orient %s: ok, %d bytes sent%s" % (name, size, " (refresh)" if refresh else ""))
         return "ran"
     except Exception:
         if go:
-            helpersession.mark_stale(root, name)
+            helpersession.mark_stale(root, name, helper.platform)
         out(LINE_WARM_FAILED % name)
         return "failed"
 

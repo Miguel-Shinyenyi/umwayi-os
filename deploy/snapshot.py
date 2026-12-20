@@ -77,6 +77,13 @@ LOGIN_EXCLUDES = tuple(path for paths in LOGIN_PATHS.values() for path in paths)
 # (the session store was not found by name), opencode (its history is in the database that also holds its login, owner rule).
 # Whether a resume then works on a container is unverified.
 SESSION_PATHS = (".claude/projects", ".factory/sessions", ".copilot/session-state", ".kimi-code/sessions", ".grok/sessions")
+# G-0382 (the owner, 2026-12-20): codex keeps its thread state in a sqlite database inside `.codex`, beside its sign in file, and a
+# resume on Modal failed with "no rollout found" because nothing of it was kept. These three FILES (by name, the database and its
+# write ahead log and shared memory file) are kept; the folder around them stays a sign in path, so `auth.json`, its locks,
+# `config.toml` and `installation_id` stay out. A name with auth, token, credential or key never belongs here. Whether a resume
+# then works on Modal is unproven until a run.
+STATE_FILES = (".codex/state_5.sqlite", ".codex/state_5.sqlite-wal", ".codex/state_5.sqlite-shm")
+STATE_PARENTS = tuple(sorted({path.rsplit("/", 1)[0] for path in STATE_FILES}))
 SESSION_MAX_FILE = 50 * 1024 * 1024  # a session file over this is left out, so one runaway transcript cannot fill the Volume
 LEASE = "LEASE"
 SESSION_PROBE_ONLY = "SESSION_PROBE_ONLY"  # next to the snapshots: the next slice runs the session probe and ends (G-0370)
@@ -112,7 +119,7 @@ def _rel(name: str) -> str:
 def is_session_path(name: str) -> bool:
     """True when a path inside a home is a kept session path (`SESSION_PATHS`) or lies under one."""
     rel = _rel(name)
-    return any(rel == path or rel.startswith(path + "/") for path in SESSION_PATHS)
+    return rel in STATE_FILES or any(rel == path or rel.startswith(path + "/") for path in SESSION_PATHS)
 
 
 def session_parents() -> tuple:
@@ -124,6 +131,10 @@ def session_parents() -> tuple:
             parent = "/".join(parts[:i])
             if parent not in out:
                 out.append(parent)
+    for path in STATE_FILES:
+        parent = path.rsplit("/", 1)[0]
+        if parent not in out:
+            out.append(parent)
     return tuple(out)
 
 
@@ -155,6 +166,26 @@ def _add_sessions(t, home) -> int:
                 if path == parent or path.startswith(parent + "/"):
                     t.add(Path(home) / parent, arcname="./" + parent, recursive=False)
             t.add(folder, arcname="./" + path, recursive=True, filter=_session_filter)
+            added += 1
+        except OSError:
+            continue
+    return added + _add_state_files(t, home)
+
+
+def _add_state_files(t, home) -> int:
+    """Add the `STATE_FILES` that exist in `home` as plain files (the folder entry above them, not what else is in it). A link,
+    a file over SESSION_MAX_FILE or a parent that is a link is skipped. Returns how many files were added."""
+    added = 0
+    for path in STATE_FILES:
+        full = Path(home) / path
+        parent = path.rsplit("/", 1)[0]
+        try:
+            if full.is_symlink() or not full.is_file() or (Path(home) / parent).is_symlink():
+                continue
+            if full.stat().st_size > SESSION_MAX_FILE:
+                continue
+            t.add(Path(home) / parent, arcname="./" + parent, recursive=False)
+            t.add(full, arcname="./" + path, recursive=False)
             added += 1
         except OSError:
             continue
@@ -279,7 +310,10 @@ def restore(store, home) -> int | None:
                     continue
                 # a snapshot written before the sign ins moved off it may hold one: it is not unpacked
                 # (G-0364: the plain folder entry above a session path, `.claude`, is kept; what else is in it is not)
-                members = [m for m in members if (not is_login_path(m.name) or (m.isdir() and _rel(m.name) in session_parents()))
+                # G-0382: the `.codex` entry is kept only with a state file inside it (an empty one is a sign in folder)
+                state_dirs = {_rel(m.name).rsplit("/", 1)[0] for m in members if _rel(m.name) in STATE_FILES}
+                members = [m for m in members if (not is_login_path(m.name) or (m.isdir() and _rel(m.name) in session_parents()
+                                                  and (_rel(m.name) in state_dirs or _rel(m.name) not in STATE_PARENTS)))
                            and not (m.islnk() and is_login_path(m.linkname))]
                 # G-0310 point 6: no symbolic link is unpacked. A link in a snapshot could point out of the home, and a
                 # later member could then be written through it. Hard links are refused by `_inside` when they leave the

@@ -109,7 +109,7 @@ class MuseDropTests(unittest.TestCase):
         s = helpersession.Session.__new__(helpersession.Session)
         s.locked, s.record, s.generation = True, record, 1
         s.root, s.agent_name, s.platform, s.project = Path(d), "u-muse2", "muse", "p"
-        s.id, s.resume, s.flags = helpersession.helper_session_id("p", "u-muse2", 1), True, []
+        s.id, s.resume, s.flags = helpersession.helper_session_id("p", "shared-muse", 1), True, []  # G-0382: the one shared Muse session
         return s
 
     def test_a_new_generation_is_a_new_id_with_no_resume_and_a_clean_record(self):
@@ -120,11 +120,11 @@ class MuseDropTests(unittest.TestCase):
             before = s.id
             self.assertTrue(s.new_generation())
             self.assertNotEqual(s.id, before)
-            self.assertEqual(s.id, helpersession.helper_session_id("p", "u-muse2", 2))
+            self.assertEqual(s.id, helpersession.helper_session_id("p", "shared-muse", 2))
             self.assertFalse(s.resume)
             self.assertEqual(s.flags, ["--session-id", s.id])
             self.assertTrue(s.note_start(cwd="agent"))
-            record = helpersession.read_record(Path(d), "u-muse2")
+            record = helpersession.read_record(Path(d), "shared-muse")
             self.assertEqual((record["generation"], record["count"], record["cwd"]), (2, 1, "agent"))
             self.assertNotIn("oriented", record)
 
@@ -138,7 +138,7 @@ class MuseDropTests(unittest.TestCase):
     def test_the_slice_drops_and_makes_again_when_the_workspace_is_refused(self):
         text = (REPO / "deploy/container.py").read_text(encoding="utf-8")
         start = text.index("clisession.workspace_refused(last[2])")
-        block = text[start:start + 900]
+        block = text[start:start + 1800]  # G-0382: the block grew by a comment and the audit line
         self.assertIn("clisession.MUSE_DROPPED_LINE % name", block)
         self.assertIn("sess.new_generation()", block)
         self.assertIn('("agent", folder) if folder else ("probe", None)', block)
@@ -165,10 +165,12 @@ class HistoryTextTests(unittest.TestCase):
         limits = (REPO / "docs-parts/known-limits/G-0367-seed-main-goal.md").read_text(encoding="utf-8")
         self.assertRegex(limits, r"(?i)session text is not scrubbed")
 
-    def test_codex_history_is_left_out_because_it_sits_beside_its_sign_in_file(self):
+    def test_codex_history_is_kept_as_state_files_only_never_as_the_whole_folder(self):
+        # G-0382: the owner asked for codex history; it is kept by file name (STATE_FILES), never as a whole folder path.
         self.assertFalse(any(p.startswith(".codex") for p in snapshot.SESSION_PATHS))
+        self.assertTrue(snapshot.STATE_FILES)
         limits = (REPO / "docs-parts/known-limits/G-0367-seed-main-goal.md").read_text(encoding="utf-8")
-        self.assertRegex(limits, r"(?i)codex history")
+        self.assertRegex(limits, r"(?i)codex state files")
 
 
 class ChildListPinTests(unittest.TestCase):

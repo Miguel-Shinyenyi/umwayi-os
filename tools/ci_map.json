@@ -364,6 +364,8 @@
   "tests/test_g0379_guide_points.py": ["docs", "docs-parts"],
   "tests/test_g0380_modal_test_4.py": [],
   "tests/test_g0381_modal_test_5.py": ["docs", "docs-parts"],
+  "tests/test_g0382_codex_state.py": [],
+  "tests/test_g0382_modal_test_6.py": ["docs"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

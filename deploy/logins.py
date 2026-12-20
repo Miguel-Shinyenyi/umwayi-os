@@ -316,7 +316,10 @@ def install(mount, home, owner=None, chown=os.chown) -> dict:
             for path in paths:
                 target = os.path.join(home, path)
                 if os.path.isdir(target) and not os.path.islink(target):
-                    shutil.rmtree(target, ignore_errors=True)
+                    if path in snapshot.session_parents():
+                        _remove_but_sessions(target, path)  # G-0382: the kept codex state files stay
+                    else:
+                        shutil.rmtree(target, ignore_errors=True)
                 elif _lstat(target) is not None:
                     try:
                         os.unlink(target)

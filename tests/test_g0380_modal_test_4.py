@@ -56,10 +56,10 @@ class RecordTests(unittest.TestCase):
             s.locked, s.record, s.generation = True, None, 1
             s.root, s.agent_name, s.platform, s.project = Path(d), "u-muse", "muse", "p"
             self.assertTrue(s.note_start(cwd="agent"))
-            self.assertEqual(helpersession.read_record(Path(d), "u-muse").get("cwd"), "agent")
-            s.record = helpersession.read_record(Path(d), "u-muse")
+            self.assertEqual(helpersession.read_record(Path(d), "shared-muse").get("cwd"), "agent")
+            s.record = helpersession.read_record(Path(d), "shared-muse")
             self.assertTrue(s.note_start(cwd="/etc"))  # not a word: the older one stays
-            self.assertEqual(helpersession.read_record(Path(d), "u-muse").get("cwd"), "agent")
+            self.assertEqual(helpersession.read_record(Path(d), "shared-muse").get("cwd"), "agent")
 
 
 class HistoryTests(unittest.TestCase):

@@ -111,7 +111,7 @@ class LockGroupTests(Base):
             self.assertFalse(a.busy)
             with self.use("m1", "muse") as b:
                 self.assertTrue(b.busy)
-            with self.use("m2", "muse") as c:
+            with self.use("m2", "kiro") as c:  # G-0382: two Muse agents share the one Muse session, so the other helper CLI is Kiro
                 self.assertFalse(c.busy)
 
     def test_the_off_switch_and_session_false(self):

@@ -90,7 +90,7 @@ class ProbeAllTests(Base):
         run = Fake(self.home)
         self.step(run)
         self.assertIn("Session probe: claude created (works), context and code map given", self.text())
-        rec = helpersession.read_record(self.root, "claude")
+        rec = helpersession.read_record(self.root, "shared-claude-code")  # G-0382: the one session of the CLI
         self.assertIsInstance(rec.get("oriented"), dict)
         claude = [c for c in run.calls if os.path.basename(c[0]) == "claude"]
         self.assertEqual(len(claude), 2)

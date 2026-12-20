@@ -132,7 +132,9 @@ class StartAndResumeTests(Base):
             ida = a.id
         with self.use("c") as b:
             self.assertEqual(b.id, ida)
-        with self.use("other") as c:
+        with self.use("other") as same:  # G-0382: every agent of one helper CLI has the one session
+            self.assertEqual(same.id, ida)
+        with self.use("other", "muse") as c:  # a different helper CLI has its own
             self.assertNotEqual(c.id, ida)
 
     def test_another_project_never_resumes_this_session(self):
@@ -153,7 +155,7 @@ class StartAndResumeTests(Base):
             self.assertEqual(b.line, "Session: not found, started a new one.")
             self.assertEqual(b.flags[0], "--session-id")
             self.assertTrue(b.note_start())
-            self.assertEqual(hs.read_record(self.root, "c")["count"], 2)
+            self.assertEqual(hs.read_record(self.root, "shared-claude-code")["count"], 2)  # G-0382: the one session of the CLI
 
     def test_a_first_ever_start_says_nothing_about_a_lost_session(self):
         with self.use() as a:
@@ -172,7 +174,7 @@ class StartAndResumeTests(Base):
     def test_the_record_holds_names_only(self):
         with self.use() as a:
             a.note_start()
-        record = hs.read_record(self.root, "c")
+        record = hs.read_record(self.root, "shared-claude-code")  # G-0382: the one session of the CLI
         self.assertEqual(set(record), {"agent", "platform", "project", "generation", "started", "count"})
         self.assertEqual(record["count"], 1)
         self.assertRegex(record["started"], r"^\d{4}-\d\d-\d\d$")
@@ -276,7 +278,7 @@ class LockTests(Base):
             self.assertTrue(s.locked)
 
     def test_two_different_helpers_do_not_block_each_other(self):
-        with self.use("a") as a, self.use("b", wait_s=0) as b:
+        with self.use("a", "claude-code") as a, self.use("b", "muse", wait_s=0) as b:  # G-0382: two agents of one CLI share its one session, two CLIs do not
             self.assertTrue(a.locked and b.locked)
 
 
@@ -438,7 +440,7 @@ class RunAgentBusyTests(Base):
         a = agents
         self.patches = [
             m.patch.object(a, "_Run", FakeRun),
-            m.patch.object(a, "load", lambda root, given=None: [claude_agent(name="c"), claude_agent(name="d", command="x")]),
+            m.patch.object(a, "load", lambda root, given=None: [claude_agent(name="c"), muse_agent(name="d", command="x")]),  # G-0382: d is another helper CLI: two Claude agents share one session
             m.patch.object(a, "with_workdir", lambda root, ag, wd: ag),
             m.patch.object(a, "check_prompt", lambda p, platform: p),
             m.patch.object(a, "check_options", lambda ag, cap, model, effort: a.RunOptions()),

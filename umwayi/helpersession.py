@@ -28,6 +28,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import time
 import uuid
 from pathlib import Path
@@ -46,12 +47,21 @@ LINE_SESSION_NONE = "Session: %s has no session here, short orientation"
 LINE_SESSION_NEW_BARE = "Session: %s new, orientation not given"
 
 
+LINE_ORIENT_GIVEN = "Session: %s context and code map given (%s)"
+LINE_ORIENT_NOT_DUE = "Session: %s context and code map not due"
+
+
 def start_line(agent_name, sess, omode, osize):
     """G-0364: the one fixed line that says what a start did about its session and orientation, so a slice log shows it
     (a successful orientation printed nothing before). Names and a size in KB only. Never raises."""
     try:
         if sess is None or omode == "short":
             return LINE_SESSION_NONE % agent_name
+        reason = getattr(sess, "reason", None)  # G-0382: set by `orient.for_start`: new, changed, goal changed, periodic or not due
+        if omode in ("full", "refresh") and reason in ("new", "changed", "goal changed", "periodic"):
+            return LINE_ORIENT_GIVEN % (agent_name, reason)
+        if omode is None and reason == "not due":
+            return LINE_ORIENT_NOT_DUE % agent_name
         if omode == "full":
             return LINE_SESSION_NEW % (agent_name, osize / 1024.0)
         if getattr(sess, "resume", False):
@@ -86,6 +96,29 @@ def helper_session_id(project, agent_name: str, generation: int = 0) -> str:
     """The same project, helper and generation always give the same UUID; any other gives another."""
     text = "\0".join(("umwayi-helper-session", str(project), str(agent_name), str(int(generation))))
     return str(uuid.UUID(hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]))
+
+
+SHARED_PLATFORMS = PLATFORMS  # G-0382 (Q-1105, the owner 2026-12-20): every helper CLI has exactly ONE session per project, whatever the agent names
+SHARED_PREFIX = "shared-"
+SCRIBE_LINE = ("While you work in this role, keep notes on what you build and keep the code map current as you go.")  # fixed text, in every turn
+
+
+def session_name(agent_name, platform=None) -> str:
+    """G-0382 (Q-1105): the name of the record, lock and id of an agent's session. One per helper CLI and project for the platforms of
+    SHARED_PLATFORMS (the role is told in every turn: `role_line`), else one per agent name. Old per-agent records of a shared
+    platform are never read again and never deleted."""
+    return SHARED_PREFIX + platform if platform in SHARED_PLATFORMS else str(agent_name)
+
+
+def role_line(agent_name, platform=None, duty=True) -> str:
+    """G-0382 (Q-1105): the fixed first lines of every turn of the one session of a helper CLI: `Role: NAME` (the role this turn takes),
+    then the fixed scribe duty (`SCRIBE_LINE`; the scribe is no second agent: the session takes the notes and keeps the code map
+    in the same turn). `duty=False` gives the role line alone (a probe turn that only asks for one word). Empty for a platform that
+    has no shared session. Only a clean agent name goes in."""
+    ok = isinstance(agent_name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", agent_name) is not None
+    if platform not in SHARED_PLATFORMS or not ok:
+        return ""
+    return "Role: %s\n%s\n\n" % (agent_name, SCRIBE_LINE if duty else "") if duty else "Role: %s\n\n" % agent_name
 
 
 def applies(platform: str, session) -> bool:
@@ -139,32 +172,38 @@ def _stale_path(root, agent_name: str) -> Path:
     return _dir(root) / (str(agent_name) + ".stale")
 
 
-def mark_stale(root, agent_name: str) -> bool:
+def mark_stale(root, agent_name: str, platform=None) -> bool:
     """Say that the helper's session no longer holds the latest orientation (a main goal update could not reach it). A marker
     file, so a run that is busy at the time and rewrites the record afterwards cannot bring the old state back. The next real
     start of the helper then gets the full orientation. Names nothing but the date. False when it could not be written."""
     try:
         _dir(root).mkdir(parents=True, exist_ok=True)
-        _stale_path(root, agent_name).write_text(time.strftime("%Y-%m-%d", time.gmtime()), encoding="utf-8")
+        _stale_path(root, session_name(agent_name, platform)).write_text(time.strftime("%Y-%m-%d", time.gmtime()), encoding="utf-8")
         return True
     except OSError:
         return False
 
 
-def is_stale(root, agent_name: str) -> bool:
+def is_stale(root, agent_name: str, platform=None) -> bool:
     try:
-        return _stale_path(root, agent_name).is_file()
+        return _stale_path(root, session_name(agent_name, platform)).is_file()
     except OSError:
         return False
 
 
-def set_oriented(root, agent_name: str, size: int) -> bool:
+def set_oriented(root, agent_name: str, size: int, platform=None, given=None) -> bool:
     """Write `oriented` (the date and the size, nothing else) into the record and clear the stale marker. False when there is no
     record to write into or it could not be written."""
+    agent_name = session_name(agent_name, platform)
     record = read_record(root, agent_name)
     if record is None:
         return False
     record["oriented"] = {"date": time.strftime("%Y-%m-%d", time.gmtime()), "bytes": int(size)}
+    if isinstance(given, dict):  # G-0382: what was given, as hashes (names and numbers only), and the turn count of that moment
+        for word in ("context", "map", "goal"):
+            if isinstance(given.get(word), str) and re.fullmatch(r"[0-9a-f]{16}", given[word]):
+                record["oriented"][word] = given[word]
+        record["oriented"]["turns"] = int(record.get("count", 0))
     done = _write_record(root, agent_name, record)
     if done:
         try:
@@ -208,6 +247,11 @@ class Session:
         self.busy = not locked  # another role holds this helper's one session
         self.flags = flags(platform, session_id, resume) if locked else []
 
+    @property
+    def key(self) -> str:
+        """G-0382: the record, lock and id name of this session: the one name every agent of the helper CLI has."""
+        return session_name(self.agent_name, self.platform)
+
     def note_start(self, cli_id=None, fresh=False, cwd=None) -> bool:
         """Write down that the session exists now. Only the holder of the lock writes. False when it could not be written.
         G-0372: `cli_id` is the id a CLI printed (the CLIs that cannot be given one), kept as `cli_id`; `fresh` drops an old one.
@@ -218,7 +262,7 @@ class Session:
         old = self.record or {}
         started = old.get("started") or time.strftime("%Y-%m-%d", time.gmtime())
         count = (old.get("count", 0) if old.get("generation") == self.generation else 0) + 1
-        record = {"agent": self.agent_name, "platform": self.platform, "project": self.project,
+        record = {"agent": self.key, "platform": self.platform, "project": self.project,
                   "generation": self.generation, "started": started, "count": count}
         if old.get("generation") == self.generation and isinstance(old.get("oriented"), dict) and not fresh:
             record["oriented"] = old["oriented"]
@@ -228,7 +272,7 @@ class Session:
         where = cwd if cwd in CWD_WORDS else (None if fresh or old.get("generation") != self.generation else old.get("cwd"))
         if where in CWD_WORDS:
             record["cwd"] = where
-        return _write_record(self.root, self.agent_name, record)
+        return _write_record(self.root, self.key, record)
 
     def new_generation(self) -> bool:
         """G-0381 (Q-1090): drop this helper's session and start a new one: the next generation, so a new id (`helper_session_id`),
@@ -237,21 +281,21 @@ class Session:
         if not self.locked:
             return False
         self.generation += 1
-        self.id = helper_session_id(self.project, self.agent_name, self.generation)
+        self.id = helper_session_id(self.project, self.key, self.generation)
         self.resume = False
         self.flags = flags(self.platform, self.id, False)
         return True
 
     def oriented(self) -> bool:
         """Whether the record says this session was given the orientation (`umwayi/orient.py`) and still exists."""
-        return bool(self.resume and isinstance((self.record or {}).get("oriented"), dict) and not is_stale(self.root, self.agent_name))
+        return bool(self.resume and isinstance((self.record or {}).get("oriented"), dict) and not is_stale(self.root, self.key))
 
     def note_oriented(self, size: int) -> bool:
         """Add `oriented` (the date and the size of the text, nothing else) to the record. Only the lock holder writes, and only
         after note_start wrote the record of a run that started."""
         if not self.locked:
             return False
-        return set_oriented(self.root, self.agent_name, size)
+        return set_oriented(self.root, self.key, size, given=getattr(self, "given", None))
 
 
 class use:
@@ -278,10 +322,13 @@ class use:
             return None
         project = project_key(root, environ)
         # G-0372: a probe of a route of a lock group (cursor, grok) keeps its record and holds the group's one lock
-        locked = self._lock(root, "group-" + group if self.cli and group else name, wait_s, poll_s, sleep, clock)
-        record = read_record(root, name) if locked else None
+        # G-0382: one record, lock and id for every agent of a helper CLI. The one session serves one turn at a time: a turn that finds
+        # it locked waits for the lock (`wait_s`), then is busy. There is never a second session.
+        key = session_name(name, platform)
+        locked = self._lock(root, "group-" + group if self.cli and group else key, wait_s, poll_s, sleep, clock)
+        record = read_record(root, key) if locked else None
         generation = record["generation"] if record and record.get("project") == project else 0
-        sid = helper_session_id(project, name, generation)
+        sid = helper_session_id(project, key, generation)
         if not locked:
             held = Session(root, name, platform, project, generation, sid, False, None, None, False)
             held.fault = self.fault

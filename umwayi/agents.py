@@ -3944,7 +3944,7 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
                 began = result.code not in (2, 3, 64) or getattr(run, "started", None) is not None
                 if began:
                     sess.note_start()
-                    if omode == "full":
+                    if omode in ("full", "refresh"):  # G-0382: a refresh is recorded too, with the hashes of what was given
                         sess.note_oriented(osize)
                     if sess.line is not None:
                         result = Result(result.code, [sess.line] + list(result.lines))
