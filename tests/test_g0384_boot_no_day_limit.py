@@ -79,6 +79,43 @@ class DayLimitOffTests(unittest.TestCase):
         self.assertEqual(self.starts(), [])
 
 
+class OpenModeCapTests(unittest.TestCase):
+    """The daily cap check of Boot follows open mode, as `Driver.over_cap` does."""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="umwayi-boot84b-")
+        self.addCleanup(tmp.cleanup)
+        self.f = Fakes(tmp.name)
+
+    def go(self, open_on, **over):
+        self.f.out.clear()
+        started = boot.step(**self.f.kwargs(open_mode=lambda root: open_on, **over))
+        return started, [ln for ln in self.f.out if ln.startswith("Boot: skipped")]
+
+    def test_open_mode_on_lets_boot_start_with_the_spend_over_the_cap(self):
+        started, lines = self.go(True, spent_uu=290, panel_approves=True)
+        self.assertTrue(started)
+        self.assertEqual(lines, [])
+
+    def test_open_mode_off_still_skips_and_says_the_numbers(self):
+        started, lines = self.go(False, spent_uu=290)
+        self.assertFalse(started)
+        need = boot.first_goal.TOTAL_UU
+        self.assertEqual(lines, [f"Boot: skipped, the daily cap leaves no room (spent 290 UU, the first goal needs {need} UU, "
+                                 "the cap is 300 UU)."])
+
+    def test_an_unreadable_spend_skips_in_both_modes_with_its_own_line(self):
+        for mode in (True, False):
+            with self.subTest(open_mode=mode):
+                started, lines = self.go(mode, spent_uu=None)
+                self.assertFalse(started)
+                self.assertEqual(lines, ["Boot: skipped, the spend could not be read."])
+
+    def test_the_default_reads_the_open_mode_call_the_driver_uses(self):
+        with mock.patch("umwayi.budget.open_mode", return_value=True) as om:
+            self.assertTrue(boot._open_mode(self.f.root))
+        om.assert_called_once()
+
+
 class OneTryPerSliceTests(base.Case):
     def test_the_driver_makes_one_boot_try_per_slice(self):
         d = self.driver()

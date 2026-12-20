@@ -47,7 +47,9 @@ LINE_WAITING_PLAN = "Boot: goal {goal} waits for approval: {approve}"
 LINE_OR_PANEL = ", or the panel approves it after {n} agreeing shadow rows."
 LINE_OR_PANEL_NOW = ", or the panel approves it at its next vote."
 LINE_SKIP_NOTHING = "Boot: skipped, the main goal has no plannable queue row."
-LINE_SKIP_CAP = "Boot: skipped, the daily cap leaves no room for the first goal (or the spend could not be read)."
+LINE_SKIP_CAP = ("Boot: skipped, the daily cap leaves no room (spent {spent} UU, the first goal needs {need} UU, "
+                 "the cap is {cap} UU).")
+LINE_SKIP_SPEND = "Boot: skipped, the spend could not be read."
 LINE_UNPLANNED = ("Boot: goal {goal} was made but has no plan, so it is left unplanned and today's marker is removed: "
                   "fix the cause above, run `goal stop {goal}`, and the next slice starts a new first goal.")
 LINE_FAILED = "Boot: it failed ({name}: {why}), the slice goes on."
@@ -203,7 +205,7 @@ def waiting_line(goal, panel_approves=False, rows_needed=None) -> str:
 
 def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, today, environ, kill_stopped, stop_asked,
          out, log, run, approve=None, plan_ok=None, plannable=None, no_goal=None, guide_of=None, goals_of=None,
-         waiting_plan=None, rows_needed=None) -> bool:
+         waiting_plan=None, rows_needed=None, open_mode=None) -> bool:
     """One try at the first goal. True when a goal was started. Every seam has a real default; a test passes fakes."""
     try:
         if str(environ.get(ENV, "")).strip() == "0" or kill_stopped or stop_asked:
@@ -222,8 +224,11 @@ def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, to
         if (plannable or maingoal.plannable)(root) <= 0:
             out(LINE_SKIP_NOTHING)
             return False
-        if spent_uu is None or spent_uu + first_goal.TOTAL_UU > daily_cap_uu:
-            out(LINE_SKIP_CAP)
+        if spent_uu is None:  # a missing spend is not a free pass, in open mode too: nothing is known, so nothing starts
+            out(LINE_SKIP_SPEND)
+            return False
+        if not (open_mode or _open_mode)(root) and spent_uu + first_goal.TOTAL_UU > daily_cap_uu:  # G-0384: follows open mode as over_cap does
+            out(LINE_SKIP_CAP.format(spent=spent_uu, need=first_goal.TOTAL_UU, cap=daily_cap_uu))
             return False
         guide = (guide_of or pick_guide)(root, guides)
         if guide is None:
@@ -259,6 +264,12 @@ def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, to
     except Exception as e:  # noqa: BLE001  the first goal never stops a slice
         out(LINE_FAILED.format(name=type(e).__name__, why=_why(e)))
         return False
+
+
+def _open_mode(root) -> bool:
+    """True when the root's units.yaml turns open mode on, the call `Driver.over_cap` makes. Unreadable is closed."""
+    from umwayi import budget
+    return budget.open_mode(root)
 
 
 def _goals(root):
