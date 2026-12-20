@@ -51,8 +51,11 @@ class Fake:
             (target / (words[words.index("--session-id") + 1] + ".jsonl")).write_text("{}\n")
         if cli == "cursor" and words[1:2] == ["create-chat"]:
             return Done(0, (CHAT + "\n").encode())
-        if cli == "amp" and words[1:3] == ["threads", "new"]:
-            return Done(0, f"https://ampcode.com/threads/{THREAD}\n".encode())
+        if cli == "amp" and "-x" in words and cli not in self.no_id:  # G-0381: `-x P --stream-json` prints JSON lines with the thread id
+            return Done(0, ('{"type":"system","session_id":"%s"}\n{"type":"result","subtype":"success","result":"ready","session_id":"%s"}\n'
+                            % (THREAD, THREAD)).encode())
+        if cli == "agy" and "-p" in words and cli not in self.no_id:  # G-0381: `--output-format json` prints one object
+            return Done(0, ('{"conversation_id":"%s","status":"SUCCESS","response":"ready"}\n' % UUID).encode())
         if cli == "opencode" and "run" in words and "--format" in words and cli not in self.no_id:
             return Done(0, ('{"type":"text","sessionID":"%s","part":{"text":"ready"}}\n' % OC_ID).encode())
         if cli in ("copilot", "vibe") and cli not in self.no_id:  # G-0378: the CLI makes its own id and prints it
@@ -92,11 +95,11 @@ class ShapeTests(unittest.TestCase):
                     continue
                 self.assertNotIn(word, first, cli)
         self.assertEqual(set(clisession.KIND.values()), {clisession.READ})
-        self.assertEqual(clisession.turn_argv("copilot", "/c", "P", None, False), ["/c", "--no-auto-update", "--no-color", "--silent", "-p", "P"])
+        self.assertEqual(clisession.turn_argv("copilot", "/c", "P", None, False), ["/c", "--no-auto-update", "--no-color", "-p", "P", "--output-format", "json"])
         self.assertEqual(clisession.turn_argv("copilot", "/c", "P", "ID", True),
-                         ["/c", "--no-auto-update", "--no-color", "--silent", "-p", "P", "--resume", "ID"])
-        self.assertEqual(clisession.turn_argv("vibe", "/v", "P", None, False), ["/v", "--trust", "-p", "P"])
-        self.assertEqual(clisession.turn_argv("vibe", "/v", "P", "ID", True), ["/v", "--trust", "-p", "P", "--resume", "ID"])
+                         ["/c", "--no-auto-update", "--no-color", "-p", "P", "--output-format", "json", "--resume", "ID"])
+        self.assertEqual(clisession.turn_argv("vibe", "/v", "P", None, False), ["/v", "--trust", "-p", "P", "--output", "json"])
+        self.assertEqual(clisession.turn_argv("vibe", "/v", "P", "ID", True), ["/v", "--trust", "-p", "P", "--output", "json", "--resume", "ID"])
         # G-0374: OpenCode makes its own `ses_` id: no -s on the first turn, `-s ID` when resuming, JSON output both times
         first = clisession.turn_argv("opencode", "/o", "P", None, False)
         self.assertNotIn("-s", first)
@@ -113,10 +116,10 @@ class ShapeTests(unittest.TestCase):
         self.assertEqual(clisession.turn_argv("droid", "/d", "P", "ID", True), ["/d", "exec", "-o", "json", "-s", "ID", "P"])
         self.assertEqual(clisession.turn_argv("kimi", "/k", "P", "ID", True), ["/k", "-S", "ID", "-p", "P"])
         self.assertEqual(clisession.turn_argv("kimi", "/k", "P", None, False), ["/k", "-p", "P"])
-        self.assertEqual(clisession.turn_argv("agy", "/a", "P", "ID", True), ["/a", "--mode", "plan", "--conversation", "ID", "-p", "P"])
-        self.assertEqual(clisession.pre_argv("amp", "/m"), ["/m", "threads", "new"])
-        self.assertEqual(clisession.turn_argv("amp", "/m", "P", THREAD, True), ["/m", "threads", "continue", THREAD, "-x", "P"])
-        self.assertEqual(clisession.turn_argv("amp", "/m", "P", None, False), ["/m", "-x", "P"])
+        self.assertEqual(clisession.turn_argv("agy", "/a", "P", "ID", True), ["/a", "--mode", "plan", "--conversation", "ID", "-p", "P", "--output-format", "json"])
+        self.assertIsNone(clisession.pre_argv("amp", "/m"))  # G-0381: amp makes its thread in its first `-x` turn
+        self.assertEqual(clisession.turn_argv("amp", "/m", "P", THREAD, True), ["/m", "threads", "continue", THREAD, "-x", "P", "--stream-json"])
+        self.assertEqual(clisession.turn_argv("amp", "/m", "P", None, False), ["/m", "-x", "P", "--stream-json"])
         self.assertIsNone(clisession.pre_argv("codex", "/x"))
 
     def test_grok_and_cursor_shapes(self):
@@ -179,11 +182,11 @@ class CliProbeTests(Base):
             self.assertIn(f"Session probe: {cli} created (works), session id kept", text, cli)
             self.assertIn(f"Session probe: {cli} created (works), context and code map given", text, cli)
         self.assertIn("Session probe: amp created (works), session id kept", text)
-        for cli in ("kimi", "agy"):
-            self.assertIn(f"Session probe: {cli} created, session id not readable from its output, probed in a fresh turn (works)", text)
-        self.assertEqual(counts["created"], 10)  # claude, muse (their own ids), opencode, copilot, vibe, grok, codex, droid, amp, cursor (ids read)
-        self.assertEqual(counts["no_flag"], 2)  # kimi, agy
-        self.assertEqual(counts["given"], 10)
+        self.assertIn("Session probe: agy created (works), session id kept", text)
+        self.assertIn("Session probe: kimi created, session id not readable from its output, probed in a fresh turn (works)", text)
+        self.assertEqual(counts["created"], 11)  # claude, muse (their own ids), opencode, copilot, vibe, grok, codex, droid, amp, cursor, agy (ids read)
+        self.assertEqual(counts["no_flag"], 1)  # kimi
+        self.assertEqual(counts["given"], 11)
         self.assertEqual(counts["failed"], 0)
 
     def test_the_read_id_is_kept_in_the_record_and_used_to_resume(self):
