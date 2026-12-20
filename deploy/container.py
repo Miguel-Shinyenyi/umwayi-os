@@ -183,7 +183,7 @@ def status_env(name, environ, project) -> dict:
 STATUS_HEAD_MAX = 120  # characters of a redacted status head
 _EMAIL = re.compile(r"[^\s@:;,<>()\"']+@[^\s@:;,<>()\"']+")
 _BEARER = re.compile(r"(?i)\bbearer\s+\S+")
-_AFTER_WORD = re.compile(r"(?i)(\b(?:token|key|secret)\b[^:=\n]*)[:=].*$")
+_AFTER_WORD = re.compile(r"(?i)(\b(?:\w+[_-])?(?:token|key|secret|password)\b[^:=\n]*)[:=].*$")  # G-0379: api_key=, db-password: too
 _RUN = re.compile(r"[A-Za-z0-9_\-]{20,}")
 # G-0321: the head is built from an ALLOWLIST. Only these characters survive, so a secret in a shape that no pattern knew
 # cannot pass: any other character is dropped, and any run of 20 or more token characters becomes `<redacted>` whatever
@@ -594,6 +594,10 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     result = {"project": project.id, "label": LABEL, "exit": None, "restored": None, "saved": None, "why": None}
     if not project.enabled:
         return dict(result, exit=3, why="not_enabled")
+    from umwayi import switches
+    out(switches.first_line(switch_states(project, store, environ)))  # G-0379: the state of the four switches is the FIRST line of every slice
+    if snapshot.session_probe_only_asked(store):  # G-0379: the owner sees the most an only-this run can spend before it starts
+        out(switches.expected_line(len(SESSION_CLIS)))
     fallback = {}  # the Claude fallback call is a real model call: at most one per slice, both reports share this
     report = signin_report(project, environ, which, run, capture, fallback=fallback)
     for line in report["lines"]:  # one line per helper, names only, before anything is restored or started
