@@ -217,6 +217,25 @@ def log_today(root, when: str | None = None) -> str:
 SEAT_FAULT_LINE = "seats: the seat code failed, so a run that carries a user's text was not started"
 
 
+LIMIT_WORDS = ("usage limit", "limit reached", "rate limit", "quota")  # the words of umwayi/acp.py `_LIMIT_WORDS`
+_LAST: dict = {}
+
+
+def last_outcome() -> dict:
+    """G-0385 (Q-1129): how the last `_agent_run` ended, as fixed facts and never text: `why` (a fixed word), `exit` (the exit code
+    or None) and `limit` (True when a usage limit word stood in its output). Read by deploy/judgelog.py right after a run."""
+    return dict(_LAST)
+
+
+def forget_outcome() -> None:
+    _LAST.clear()
+
+
+def _note(why: str, code=None, limit: bool = False) -> None:
+    _LAST.clear()
+    _LAST.update(why=why, exit=code, limit=bool(limit))
+
+
 def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> str:
     """One helper run, answered as text ("" when it failed). G-0318: the named helper runs as whatever holds its seat
     now (`deploy/seatwire.py`), and how the run ended is told to the switch, so a helper that reached its limit is
@@ -231,23 +250,27 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
         seatwire, picked = None, None
         if user_text:
             print(SEAT_FAULT_LINE)
+            _note("seat_fault")
             return ""
     if picked is not None:
         for line in picked["lines"]:
             print(line)
         helper, seat = picked["helper"], picked["seat"]
         if helper is None:
+            _note("not_seated")
             return ""
     try:
         p = subprocess.run(judge_argv(root, helper), input=prompt, text=True,
                            capture_output=True, cwd=TOOL, timeout=JUDGE_TIMEOUT_S, check=False,
                            env={**os.environ, "PYTHONPATH": TOOL})
     except (OSError, subprocess.SubprocessError):
+        _note("no_finish")
         if seat is not None:
             seatwire.finish(root, seat, -1, "", user_text=user_text)
         raise
     if seat is not None:
         seatwire.finish(root, seat, p.returncode, (p.stdout or "") + "\n" + (p.stderr or ""), user_text=user_text)
+    _note("ran", p.returncode, any(w in ((p.stdout or "") + "\n" + (p.stderr or "")).lower() for w in LIMIT_WORDS))
     from umwayi import muse  # a Muse run prints an event stream: its answer is inside the last event, not on a line
     if p.returncode != 0:
         if muse.no_credits(p.stdout):  # the owner, 2026-12-12: credits that ended stop Muse for the day and the owner is told

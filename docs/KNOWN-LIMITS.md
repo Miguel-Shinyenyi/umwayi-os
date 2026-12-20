@@ -4819,6 +4819,8 @@ Every reason line of a failed turn, a sign-in check and a model row is scrubbed 
  A route CLI (copilot, droid) is not a role of the loop: it takes a seat only when a helper reaches a usage limit and only with the owner line `accept NAME` and a recorded probe; whether the goal loop fills seats from `umwayi/routeswitch.py` on Modal is not proven by any run.
  The once a day limit of Boot is off by the owner's word of 2026-12-20 until the loop works perfectly: Boot can start one planning goal in every slice (not two in one slice), and each goal uses helper requests. A goal in play, the stop and kill flags and the daily cap still block it. Set `boot.DAY_LIMIT` True to return the limit.
  Boot now follows open mode like the rest of the driver: in open mode its daily cap check is lifted, so a day's earlier spend no longer blocks the first goal. An unreadable spend still blocks it.
+ A silent plan vote still counts in the shadow rows (found while building G-0385, Q-1130): its row has the result `owner`, so when the owner stops the plan the row matches and counts as an agreeing row, and when the owner approves it the row disagrees and keeps the panel from ever acting (`rows_still_needed` says none). The row carries the word `judge_silent`, but no counting code reads it. Counting is unchanged here; excluding silent rows is a separate change.
+ The judge lines say why a judge was silent only as far as the run records: the exit code, whether a usage limit word stood in its output, and a fixed word of how the run ended. A helper that prints nothing and exits 0 shows as `reply 0 chars, exit 0`.
 
 ## Agent aliases (G-0321), found while building it
 
