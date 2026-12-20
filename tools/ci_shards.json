@@ -1276,6 +1276,22 @@
    "seconds": 0.5,
    "shard": 1
   },
+  "tests/test_g0367_seed_main_goal.py": {
+   "seconds": 0.3,
+   "shard": 5
+  },
+  "tests/test_g0368_seed_queue.py": {
+   "seconds": 0.5,
+   "shard": 6
+  },
+  "tests/test_g0369_guide_points_343_344.py": {
+   "seconds": 2.0,
+   "shard": 3
+  },
+  "tests/test_g0370_session_probe.py": {
+   "seconds": 9.4,
+   "shard": 5
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

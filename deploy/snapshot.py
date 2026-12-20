@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import stat
 import tarfile
 from pathlib import Path
 
@@ -72,6 +73,7 @@ LOGIN_EXCLUDES = tuple(path for paths in LOGIN_PATHS.values() for path in paths)
 SESSION_PATHS = (".claude/projects",)
 SESSION_MAX_FILE = 50 * 1024 * 1024  # a session file over this is left out, so one runaway transcript cannot fill the Volume
 LEASE = "LEASE"
+SESSION_PROBE_ONLY = "SESSION_PROBE_ONLY"  # next to the snapshots: the next slice runs the session probe and ends (G-0370)
 STOP = "STOP"  # next to the snapshots: the owner's stop flag for the project, copied into its home before a slice
 _NAME = re.compile(r"snap-([0-9]{8})\.tar")
 CHUNK = 1 << 20
@@ -151,6 +153,33 @@ def _add_sessions(t, home) -> int:
         except OSError:
             continue
     return added
+
+
+SESSION_CAP_LINE = "Session files over 50 MiB were left out of the snapshot: %d."
+
+
+def sessions_over_cap(home) -> int:
+    """G-0344 point 1: how many regular files under the session paths of `home` are over SESSION_MAX_FILE and so are left out of
+    a snapshot. Reads sizes only, never a file. Links are not followed. 0 when there is none or the path is missing."""
+    count = 0
+    for path in SESSION_PATHS:
+        folder = Path(home) / path
+        try:
+            if folder.is_symlink() or not folder.is_dir():
+                continue
+            for dirpath, dirs, files in os.walk(folder, followlinks=False):
+                dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(dirpath, d))]
+                for name in files:
+                    full = os.path.join(dirpath, name)
+                    try:
+                        st = os.lstat(full)
+                    except OSError:
+                        continue
+                    if stat.S_ISREG(st.st_mode) and st.st_size > SESSION_MAX_FILE:
+                        count += 1
+        except OSError:
+            continue
+    return count
 
 
 def numbers(store) -> list:
@@ -313,3 +342,22 @@ def release(store) -> None:
 
 def stop_asked(store) -> bool:
     return (Path(store) / STOP).exists()
+
+
+def session_probe_only_asked(store) -> bool:
+    """True when `session-probe-now` put the SESSION_PROBE_ONLY flag next to the snapshots (G-0370)."""
+    return store is not None and (Path(store) / SESSION_PROBE_ONLY).exists()
+
+
+def set_session_probe_only(store, on: bool) -> bool:
+    """Put the flag, or take it away. False when the folder cannot be written."""
+    path = Path(store) / SESSION_PROBE_ONLY
+    try:
+        if on:
+            Path(store).mkdir(parents=True, exist_ok=True)
+            path.write_text("session probe only\n", encoding="ascii")
+        elif path.exists():
+            path.unlink()
+        return True
+    except OSError:
+        return False

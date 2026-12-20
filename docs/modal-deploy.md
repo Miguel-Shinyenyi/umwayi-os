@@ -301,6 +301,15 @@ The owner, 2026-12-12, from the first run of `keep`: a task was in review with g
 - **If so, the loop ends after the work in hand**, the steps after the slice run (judge, merge, vote), and the next slice starts at once.
 - **Each thing counts once.** A vote is a shadow row. A pull request the merge step refused is remembered with its head in `merge-asked.json` of the home and is not asked about again until the head moves. Before this the same refused pull request was voted on again after every slice, two helper runs each time. One refusal ends sooner: a refusal for the checks (`ci_not_green`, `checks_not_passed`) is forgotten once GitHub says every check ended well at that same head, so a rerun that passes is followed by the merge step, with the kept vote and no helper run (pull request 402 stayed green and open for 40 minutes before this; `Driver.refused_here`).
 
+### Plans that never go to the panel (G-0344 point 5, the self project seats a panel since G-0369)
+
+The panel votes on a plan, and with `panel_approves` and `panel_after` it can approve one alone. These always go to the owner, with one line that names the reason (`umwayi/panel.py` `never_delegated`, `deploy/panelstep.py` `PLAN_OWNER_REASONS`):
+
+- **A plan whose tasks list a file the owner alone decides.** The words in the log are `owner_file` (`rules.yaml`, `autonomy.yaml`, `guidance.yaml`, `units.yaml`, `agents.yaml`, `credits.yaml`, `jobs.yaml`, or any other `*rules*.yaml`), `workflow` (`.github/`), `guard_list` (the guard modules `umwayi/watched`, `guidance`, `rules`, `kill`, `enforce`, `confine`, `scope`, `autonomy` and `panel`, everything under `tools/` except the three CI lists, `.kiro/steering/`, and the watched files), `mode_file` (`.umwayi/`), `budget` (`budget.py`, `goalbudget.py`, `units.py`, `credits.py`), `safety_file` (`deploy/safety.py`, `container.py`, `modal_projects.py`, `modal_app.py`, `projects.py` and `projects.json`), `secret` (`.env`, `.pem`, and any name with secret, token or credential in it), `spec` (`.kiro/specs/`), `main_goal` (`main-goal.md`), and `path_unclear` for a path that is not a plain relative path.
+- **A plan that does one of these things:** raise a budget (`budget_raise`), raise a spend cap (`spend_cap_raise`), change a secret (`secret_change`), set the enforced flag (`enforced_flag`), publish outside (`publish_outside`) or submit outside (`submit_outside`).
+- **A plan the panel cannot settle.** `shadow_not_enough` (fewer than `panel_after` agreeing shadow rows so far), `approve_refused`, `needs_person`, `gate_asks`, `judges_split`, `judge_silent` and `judges_refuse` send the plan to the owner with the plain sentence. A refusal by both judges stops the goal.
+- **Every slice prints `Panel: N votes this slice`.** Each vote costs helper allowance, so the count is said.
+
 ### A watchdog, a restart rate and whole state files (2026-12-13)
 
 From the scan of 2026-12-13 (queue rows Q-0378, Q-0382, Q-0380).
@@ -355,6 +364,29 @@ A helper counts as in use only when something shows it works. The slice does not
 - **The word.** `UMWAYI_PROBE=0` turns it off, `UMWAYI_PROBE=1` turns it on. With no word it is on inside a Modal container (`MODAL_IS_REMOTE=1`) and off anywhere else.
 - **Lines.** `probe NAME: works (model M)` or `probe NAME: did not work (WORD)` with one fixed word: `missing`, `timed_out`, `not_signed_in`, `limit` or `no_answer`. Then one line `helpers in use: N working (...), M signed in and not probed (...), K not signed in (...)`. A CLI with no status command (Antigravity, Droid) counts as working once its probe worked. `umwayi agent caps` shows the helpers whose fresh probe got an answer.
 - **What the owner still does.** A working helper joins the shuffle only with the owner's gate: its agent row in `agents.yaml` and the line `accept NAME` in `.umwayi/routes-accepted.txt`. The slice prints one line for each working helper that lacks one of them.
+
+## Session probe (G-0370)
+
+Before the seed pushes, Boot and the goal loop, a slice runs the session probe. Every installed, signed in helper (all of them,
+not three) resumes its one project session when the project holds an id, or creates it. It answers the probe prompt as that
+session's turn, and the answer decides which helpers are used. A newly created session that answered then gets the context and
+the code map as its next turn. A resumed session already holds them. A helper that did not answer gets nothing.
+
+Only Claude Code and Muse have a session flag in this repo. Every other CLI is probed in a fresh turn, and its line says
+`no session flag in its CLI`. Each helper is tried at most twice a UTC day, and once a day when it worked. The turns use the
+owner's subscription requests, which the budget governor does not count. `UMWAYI_SESSION_PROBE=0` turns the step off.
+
+To test only this on Modal, open the project shell, set the flag, leave, and run one slice:
+
+```
+modal shell deploy/modal_projects.py::shell_project
+python3 -m deploy.container session-probe-now self
+exit
+modal run deploy/modal_projects.py::once --project self --slice-seconds 600
+```
+
+That slice does the session probe, saves the snapshot and ends with `Session probe only: the seed pushes, Boot and the goal
+loop were not started`. The flag is cleared by that slice. Read the `Session probe:` lines and the `Session probes:` summary.
 
 ## The story as a video
 

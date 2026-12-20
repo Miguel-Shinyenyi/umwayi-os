@@ -112,3 +112,17 @@ The Mac and Modal push to the same repo, so the repo says which side runs a goal
 - **Release.** The branch is deleted when every task of the goal is merged and when the goal is stopped (`goal stop`). A failed delete is ignored.
 - **Encryption (option, default off).** `UMWAYI_CLAIM_ENCRYPT=1` asks for a private note on the claim, encrypted with git-crypt. The code only checks whether git-crypt is set up in the repo and never runs `git-crypt unlock` or touches a key. The encrypted note is NOT built yet, so with the option on the claim is refused with a line saying whether git-crypt was missing or the note is not built. A plain note is never pushed. A project cannot set the option in its own settings yet: it is an environment word.
 - **See the claims.** `git ls-remote origin 'refs/heads/umwayi/claim/*'`. **Free a stuck claim by hand.** `git push origin --delete umwayi/claim/G-0001`.
+
+## The open task rows of a seeded queue go through goal next (G-0368)
+
+A seed that placed `queue.md`, or changed the main goal, leaves the marker `.umwayi/queue-pending` (the day, no text). The next slice, after the main goal step and before Boot, starts `goal next` up to ten times, oldest open task row first, each a planning goal from one row, within the day's cap (20 UU of plan budget each) and a third of the slice. It prints `Queue: N open tasks pushed through goal creation from the seed (ids ...)` and `Queue: about K open task rows remain, the next slice goes on.` The record `.umwayi/queue-pushed.json` holds the row id and the sha256 of its title. The marker stays while rows remain. `UMWAYI_SEED_QUEUE=0` turns it off. The plans wait for the panel like every plan.
+
+## A seeded main goal goes through main goal creation (G-0367)
+
+A seed that writes a main goal whose text differs from the one last pushed leaves the marker `.umwayi/main-goal-pending` in the project's root. It holds the sha256 of the text, never the text. The next slice, before Boot starts the first goal, does this in order:
+
+1. Every helper in use gets the project context and the code map in its one session (`umwayi/orient.py`, `on_main_goal`). A busy or limited helper is skipped and gets the text at its next start, with no swap. One line counts them: `Orientation: warmed N, skipped N, failed N ...`.
+2. One grow pass runs from the main goal to a vetted tree (`deploy/maingoal.py`, `grow`) with the guide and two judges the project seats (`deploy/projects.json`, `agents.yaml`). A project that seats none prints one line and keeps the marker.
+3. The pushed sha is recorded in `.umwayi/main-goal-pushed`, the marker goes, and the slice prints `Main goal: pushed through main goal creation from the seed (sha ...)`. The same text is never pushed twice.
+
+`UMWAYI_SEED_GOAL=0` turns it off. Not built yet: the open task rows of a seeded queue going through goal creation the same way.

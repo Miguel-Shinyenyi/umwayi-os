@@ -35,7 +35,7 @@ STAGE_DIR = ".seed"  # inside a project's home
 APPLIED, AGAIN = ".applied", ".again"
 # G-0347: the whole files of rule A (the owner's machine is the primary, Modal receives them). A seed staged with the
 # `.again` marker replaces these three in the root; every other file is still never overwritten.
-ORIENT_LINE = "Orientation: the helpers get the update at their next start (the seed does not warm them)."
+MAIN_GOAL_LINE = "Main goal: the seeded text goes through main goal creation at the next slice, after the helpers got the context and the code map (sha %s)."
 REPLACE_NAMES = ("main-goal.md", "agents.yaml", "autonomy.yaml")
 # G-0350a: `rules.yaml` and `units.yaml` are TRACKED in the public repo (a generic version the clone already has), and the
 # owner's live files differ (rules: the goal agent rules; units: the open budget). The clone always has them, so "absent" never
@@ -415,6 +415,7 @@ def place(home, root, out, project_id: str, git=None, today=None):
     today = today or __import__("datetime").date.today().isoformat()
     changed = []  # the files that replaced a different file, named in one line
     goal_written = False  # G-0364: main-goal.md was written by this seed (the main goal hook did not run)
+    queue_written = False  # G-0368: the queue file was placed by this seed
     mark = Path(home) / REPLACE_MARK
     replace_on = mark.is_file() and not mark.is_symlink()
     why = {}
@@ -461,6 +462,7 @@ def place(home, root, out, project_id: str, git=None, today=None):
             target.chmod(0o600)
             placed += 1
             goal_written = goal_written or rel == "main-goal.md"
+            queue_written = queue_written or rel == "queue.md"
             if rel == "agents.yaml":
                 workdirs += _rewrite_workdirs(home, target, why, rewrites)
             if rel == "rules.yaml":
@@ -485,8 +487,15 @@ def place(home, root, out, project_id: str, git=None, today=None):
         out(f"project {project_id}: agents.yaml key workdir was rewritten for agent {name}.")
     if changed:  # before the counts line, which stays the last line of the seed report
         out(f"project {project_id}: the seed replaced {', '.join(changed)}; the old copies are in {BACKUP_DIR}/{today}/ of the home.")
-    if goal_written:  # G-0364: the seed writes the file itself, so the hook of a main goal change did not warm the helpers
-        out(f"project {project_id}: {ORIENT_LINE}")
+    if goal_written:  # G-0367: the seed writes the file itself, so it is pushed through main goal creation by the next slice
+        from deploy import seedgoal
+        sha = seedgoal.mark(root)
+        if sha is not None:
+            out(f"project {project_id}: {MAIN_GOAL_LINE % sha[:8]}")
+            queue_written = True  # G-0368: a new main goal also puts the open rows through goal creation, after the main goal
+    if queue_written:
+        from deploy import seedqueue
+        seedqueue.mark(root, today)  # silent: the seed report stays one counts line; the next slice prints its own Queue lines
     out(f"project {project_id}: seeded {placed} files{said}, skipped {skipped} that already exist.{by_reason(why)}")
     return {"placed": placed, "skipped": skipped, **({"replaced": replaced} if replaced else {}),
             **({"workdirs": workdirs} if workdirs else {}), **({"prefixes": prefixes} if prefixes else {}),

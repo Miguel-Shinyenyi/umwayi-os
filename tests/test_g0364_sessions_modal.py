@@ -206,16 +206,17 @@ class SeedNoteTests(Base):
         seed.apply(self.store, self.home, None, lambda *a: None, self.lines.append, "toy")
         return seed.place(self.home, self.root, self.lines.append, "toy")
 
-    def test_a_seed_that_writes_the_main_goal_says_the_helpers_are_not_warmed_and_the_counts_line_stays_last(self):
+    def test_a_seed_that_writes_the_main_goal_says_it_goes_through_main_goal_creation_and_the_counts_line_stays_last(self):
         self.run_seed(**{"main-goal.md": "Make a toy.\n"})
-        notes = [x for x in self.lines if "Orientation:" in x]
-        self.assertEqual(len(notes), 1)
-        self.assertIn("the seed does not warm them", notes[0])
+        notes = [x for x in self.lines if "Main goal:" in x]
+        self.assertEqual(len(notes), 1)  # G-0367: the seed no longer says the helpers are not warmed
+        self.assertIn("main goal creation", notes[0])
+        self.assertNotIn("does not warm", notes[0])
         self.assertIn("seeded", self.lines[-1])
 
     def test_a_seed_without_the_main_goal_says_nothing_about_it(self):
         self.run_seed(**{"queue.md": "# q\n"})
-        self.assertEqual([x for x in self.lines if "Orientation:" in x], [])
+        self.assertEqual([x for x in self.lines if "Main goal:" in x], [])
 
 
 if __name__ == "__main__":
