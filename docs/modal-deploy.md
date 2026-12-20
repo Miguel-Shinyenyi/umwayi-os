@@ -367,6 +367,8 @@ A helper counts as in use only when something shows it works. The slice does not
 
 ## Session probe (G-0370)
 
+**Who makes the id (owner, 2026-12-20).** umwayi never invents a session id for a CLI (Claude Code and Muse keep the ids their helper sessions already hold). The first turn of every other CLI carries none, the CLI makes its own id, the probe reads it from the output of that turn and keeps it in the helper session record (`cli_id`). The next run resumes with that id and the CLI's resume words. A CLI that prints no id says `created, session id not readable from its output, probed in a fresh turn`. Muse runs in the agent's workdir because it resumes only in the workspace it was made in. An only-this run probes every model row, the CLIs taking turns; a normal run stops at 12 rows and says `the row cap is used`.
+
 Before the seed pushes, Boot and the goal loop, a slice runs the session probe only when its switch is on or the only-this run
 asked for it (off by default: [Spend switches](#spend-switches-g-0375)). Every installed, signed in helper (all of them,
 not three) resumes its one project session when the project holds an id, or creates it. It answers the probe prompt as that
