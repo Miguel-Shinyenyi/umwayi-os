@@ -170,7 +170,7 @@ class HistoryTextTests(unittest.TestCase):
         self.assertFalse(any(p.startswith(".codex") for p in snapshot.SESSION_PATHS))
         self.assertTrue(snapshot.STATE_FILES)
         limits = (REPO / "docs-parts/known-limits/G-0367-seed-main-goal.md").read_text(encoding="utf-8")
-        self.assertRegex(limits, r"(?i)codex history")
+        self.assertRegex(limits, r"(?i)codex state files")
 
 
 class ChildListPinTests(unittest.TestCase):
