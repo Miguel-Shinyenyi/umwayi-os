@@ -4,6 +4,7 @@ Fakes only: no helper runs, no credit is spent, no goal command starts."""
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from deploy import boot, driver, first_goal
@@ -98,7 +99,8 @@ class BootTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--guide") + 1], "guide-a")
         self.assertEqual(argv[argv.index("--plan-budget-uu") + 1], str(first_goal.PLAN_UU))
         self.assertIn("Boot: no approved goal, starting the first planning goal (plan 20 UU, goal 280 UU).", self.f.out)
-        self.assertFalse(boot.step(**self.f.kwargs()))
+        with mock.patch.object(boot, "DAY_LIMIT", True):  # G-0384: the day limit is off by the owner's word; this tests it back on
+            self.assertFalse(boot.step(**self.f.kwargs()))
         self.assertEqual(len(self.starts()), 1)
         self.assertTrue((self.f.root / ".umwayi" / f"boot-{TODAY}").exists())
 

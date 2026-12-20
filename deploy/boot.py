@@ -9,7 +9,7 @@ file. A project whose panel approves leaves the plan to the panel. Any other pro
 asks `goal approve` for the plan of this one planning goal, and only when the plan lists no file at all. When the plan
 cannot be shown to change no file, nothing is approved: the owner's line is printed and the plan waits.
 
-Limits: once a day and once a slice (a marker in the root's `.umwayi/`, removed again when the try made a goal but no
+Limits: once a slice (the driver keeps it) and, when `DAY_LIMIT` is True, once a day (a marker in the root's `.umwayi/`, removed again when the try made a goal but no
 plan, so a fixed cause can be tried the same day), every skip says why in one line (a switch of the owner stays silent), never while a goal waits or runs, never with the
 kill flag, the stop flag or the daily cap against it, off with UMWAYI_BOOT=0. A fault names its class and nothing else
 and never stops the slice. Standard library plus the project's own modules.
@@ -17,12 +17,17 @@ and never stops the slice. Standard library plus the project's own modules.
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 from deploy import first_goal, maingoal
 
 ENV = "UMWAYI_BOOT"
+# The owner, 2026-12-20: the once a day limit of Boot is OFF until the loop works perfectly. Set it True to return it (one line).
+# Off, a marker of today is ignored. Every other guard stays: a goal in play, the kill and stop flags, the daily cap, no
+# plannable row, no guide, UMWAYI_BOOT=0, and one try per slice (the driver keeps it, `Driver.boot_first_goal`).
+DAY_LIMIT = False
 BOOT_TEXT = ("Read the open queue of this project and make a plan for the next small tasks, one task each. "
              "Change no file in this goal.")
 START_TIMEOUT_S = 1800
@@ -32,7 +37,9 @@ LINE_WAITS = "Boot: the plan waits for approval (it could not be shown to change
 LINE_NO_GUIDE = "Boot: the project names no guide and the root has no claude-code agent, so no goal was started."
 LINE_NO_PLAN = ("Boot: no plan was made (the goal command ended with code {code}), so nothing waits for approval. "
                 "Read the reason above, then plan the goal again.")
-LINE_SKIP_MARKER = "Boot: skipped, a try was already made today (marker {marker} in .umwayi/); remove it to try again."
+LINE_SKIP_MARKER = ("Boot: skipped, a try was already made today (marker {marker} in .umwayi/, {when}); remove it to try again: "
+                    "rm .umwayi/{marker}")
+LINE_SKIP_SLICE = "Boot: skipped, a try was already made in this slice."
 LINE_SKIP_PLAY = ("Boot: skipped, {what} is still in play (not stopped, not refused). Plan it, approve its plan, or stop it "
                   "with `goal stop {first}`.")
 LINE_SKIP_PLAIN = "Boot: skipped, a goal is still in play (not stopped, not refused)."
@@ -40,11 +47,25 @@ LINE_WAITING_PLAN = "Boot: goal {goal} waits for approval: {approve}"
 LINE_OR_PANEL = ", or the panel approves it after {n} agreeing shadow rows."
 LINE_OR_PANEL_NOW = ", or the panel approves it at its next vote."
 LINE_SKIP_NOTHING = "Boot: skipped, the main goal has no plannable queue row."
-LINE_SKIP_CAP = "Boot: skipped, the daily cap leaves no room for the first goal (or the spend could not be read)."
+LINE_SKIP_CAP = ("Boot: skipped, the daily cap leaves no room (spent {spent} UU, the first goal needs {need} UU, "
+                 "the cap is {cap} UU).")
+LINE_SKIP_SPEND = "Boot: skipped, the spend could not be read."
 LINE_UNPLANNED = ("Boot: goal {goal} was made but has no plan, so it is left unplanned and today's marker is removed: "
                   "fix the cause above, run `goal stop {goal}`, and the next slice starts a new first goal.")
 LINE_FAILED = "Boot: it failed ({name}: {why}), the slice goes on."
 WHY_MAX = 120
+
+
+def _marker_when(marker) -> str:
+    """`made at HH:MM:SSZ` from the second line of the marker, or `its time was not recorded` (an older marker holds the date
+    only). Names and a time; never an error text."""
+    try:
+        lines = Path(marker).read_text(encoding="utf-8").splitlines()
+        if len(lines) > 1 and lines[1].startswith("at ") and len(lines[1]) <= 12:
+            return "made " + lines[1]
+    except (OSError, UnicodeError):
+        pass
+    return "its time was not recorded"
 
 
 def _why(exc) -> str:
@@ -184,14 +205,14 @@ def waiting_line(goal, panel_approves=False, rows_needed=None) -> str:
 
 def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, today, environ, kill_stopped, stop_asked,
          out, log, run, approve=None, plan_ok=None, plannable=None, no_goal=None, guide_of=None, goals_of=None,
-         waiting_plan=None, rows_needed=None) -> bool:
+         waiting_plan=None, rows_needed=None, open_mode=None) -> bool:
     """One try at the first goal. True when a goal was started. Every seam has a real default; a test passes fakes."""
     try:
         if str(environ.get(ENV, "")).strip() == "0" or kill_stopped or stop_asked:
             return False
         marker = Path(root) / MARKER_DIR / f"boot-{today}"
-        if marker.exists():
-            out(LINE_SKIP_MARKER.format(marker=marker.name))
+        if DAY_LIMIT and marker.exists():  # G-0384: the owner turned the day limit off; the marker is still written
+            out(LINE_SKIP_MARKER.format(marker=marker.name, when=_marker_when(marker)))
             return False
         if not (no_goal or no_goal_in_play)(root):
             seen = in_play_describe(root)
@@ -203,15 +224,18 @@ def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, to
         if (plannable or maingoal.plannable)(root) <= 0:
             out(LINE_SKIP_NOTHING)
             return False
-        if spent_uu is None or spent_uu + first_goal.TOTAL_UU > daily_cap_uu:
-            out(LINE_SKIP_CAP)
+        if spent_uu is None:  # a missing spend is not a free pass, in open mode too: nothing is known, so nothing starts
+            out(LINE_SKIP_SPEND)
+            return False
+        if not (open_mode or _open_mode)(root) and spent_uu + first_goal.TOTAL_UU > daily_cap_uu:  # G-0384: follows open mode as over_cap does
+            out(LINE_SKIP_CAP.format(spent=spent_uu, need=first_goal.TOTAL_UU, cap=daily_cap_uu))
             return False
         guide = (guide_of or pick_guide)(root, guides)
         if guide is None:
             out(LINE_NO_GUIDE)
             return False
         marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text(today + "\n", encoding="utf-8")
+        marker.write_text(today + "\n" + time.strftime("at %H:%M:%SZ", time.gmtime()) + "\n", encoding="utf-8")
         out(LINE_START.format(plan=first_goal.PLAN_UU, goal=first_goal.GOAL_UU))
         before = set((goals_of or _goals)(root))
         code = run(start_argv(str(root), guide))
@@ -240,6 +264,12 @@ def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, to
     except Exception as e:  # noqa: BLE001  the first goal never stops a slice
         out(LINE_FAILED.format(name=type(e).__name__, why=_why(e)))
         return False
+
+
+def _open_mode(root) -> bool:
+    """True when the root's units.yaml turns open mode on, the call `Driver.over_cap` makes. Unreadable is closed."""
+    from umwayi import budget
+    return budget.open_mode(root)
 
 
 def _goals(root):

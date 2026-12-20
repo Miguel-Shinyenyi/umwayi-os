@@ -3,6 +3,7 @@ signed in when its login files are present and its credentials import worked (Q-
 import tempfile
 import types
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from deploy import boot, container
@@ -24,7 +25,8 @@ class SkipLineTests(unittest.TestCase):
         marker = Path(self.f.root) / ".umwayi" / f"boot-{TODAY}"
         marker.parent.mkdir(parents=True)
         marker.write_text("x\n")
-        lines = self.skipped()
+        with mock.patch.object(boot, "DAY_LIMIT", True):  # G-0384: the day limit is off by the owner's word; this tests it back on
+            lines = self.skipped()
         self.assertEqual(len(lines), 1)
         self.assertIn(f"boot-{TODAY}", lines[0])
 
@@ -44,7 +46,7 @@ class SkipLineTests(unittest.TestCase):
 
     def test_no_plannable_row_and_the_cap_each_say_so(self):
         self.assertEqual(self.skipped(plannable=lambda root: 0), [boot.LINE_SKIP_NOTHING])
-        self.assertEqual(self.skipped(spent_uu=None), [boot.LINE_SKIP_CAP])
+        self.assertEqual(self.skipped(spent_uu=None), [boot.LINE_SKIP_SPEND])
 
     def test_the_owners_own_switches_stay_silent(self):
         for over in ({"environ": {boot.ENV: "0"}}, {"kill_stopped": True}, {"stop_asked": True}):
