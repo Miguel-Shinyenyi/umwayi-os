@@ -188,7 +188,7 @@ class ModelRowTests(Base):
             seen["left_s"] = a[6]
             return real(*a, **kw)
         with mock.patch("deploy.container.model_rows_step", side_effect=spy):
-            self.step(Runner())
+            self.step(Runner(), rows_on=True)
         self.assertEqual(seen["left_s"], 3000 // 3)
 
     def test_the_rows_are_probed_after_a_session_probe_that_used_its_third(self):
@@ -204,7 +204,7 @@ class ModelRowTests(Base):
             item.start()
             self.addCleanup(item.stop)
         container.session_probe_step(self.p, self.signed, lambda c: "/bin/" + c, {"PATH": "/bin"}, self.lines.append, 3000, now=clock,
-                                     runner=run, chown=lambda *a: None)
+                                     runner=run, chown=lambda *a: None, rows_on=True)
         text = self.text()
         self.assertIn("session probe stopped, a third of the slice is used.", text)
         self.assertRegex(text, r"Model probe: \S+ works|Model probe: \S+ skipped \(the slice share is used\)|Model rows:")
@@ -222,7 +222,7 @@ class ModelRowTests(Base):
 
     def test_a_row_that_fails_says_why_and_never_drops_the_cli(self):
         run = Runner(lambda w: Done(1, b"model not found") if "-m" in w and "opencode/iceman-free" in w else None)
-        self.step(run)
+        self.step(run, rows_on=True)
         text = self.text()
         self.assertIn("Model probe: opencode:opencode/iceman-free did not work", text)
         self.assertIn("Model probe: opencode:opencode/iceman-free first turn failed (exit 1: model not found)", text)

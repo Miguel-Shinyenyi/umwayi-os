@@ -141,7 +141,7 @@ def step(root, out=print, *, run, guide_of, cap_uu, spent_uu, kill_stopped=False
     try:
         if not pending(root):
             return "none"
-        if str((environ if environ is not None else os.environ).get("UMWAYI_SEED_QUEUE", "")).strip() == "0":
+        if str((environ if environ is not None else os.environ).get("UMWAYI_SEED_QUEUE", "")).strip() != "1":  # G-0375: off until the owner turns it on
             return "off"
         if kill_stopped or stop_asked:
             return "stopped"

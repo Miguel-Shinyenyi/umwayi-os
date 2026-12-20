@@ -113,7 +113,7 @@ def step(root, out=print, *, warm=None, grow=None, resolve=None, today=None, env
         if _read_small(root / PUSHED) == current:
             _clear(root)
             return "same"
-        if (environ if environ is not None else os.environ).get("UMWAYI_SEED_GOAL") == "0":
+        if str((environ if environ is not None else os.environ).get("UMWAYI_SEED_GOAL", "")).strip() != "1":  # G-0375: off until the owner turns it on
             return "none"
         guide, judges, source = _seat(root, resolve)
         if guide is None:

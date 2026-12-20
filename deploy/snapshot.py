@@ -361,3 +361,28 @@ def set_session_probe_only(store, on: bool) -> bool:
         return True
     except OSError:
         return False
+
+
+def switches_asked(store) -> set:
+    """G-0375: the names of the spend switches the owner turned on (a flag file `SWITCH_<NAME>` next to the snapshots)."""
+    from umwayi import switches
+    if store is None:
+        return set()
+    return {n for n in switches.NAMES if (Path(store) / switches.flag_name(n)).exists()}
+
+
+def set_switch(store, name, on: bool) -> bool:
+    """Put the switch flag, or take it away. False when the name is unknown or the folder cannot be written."""
+    from umwayi import switches
+    if name not in switches.NAMES:
+        return False
+    path = Path(store) / switches.flag_name(name)
+    try:
+        if on:
+            Path(store).mkdir(parents=True, exist_ok=True)
+            path.write_text("on\n", encoding="ascii")
+        elif path.exists():
+            path.unlink()
+        return True
+    except OSError:
+        return False

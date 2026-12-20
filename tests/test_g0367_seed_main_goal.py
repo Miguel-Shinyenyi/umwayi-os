@@ -43,7 +43,7 @@ class Base(unittest.TestCase):
         kw.setdefault("warm", self.warm())
         kw.setdefault("grow", self.grow())
         kw.setdefault("resolve", self.seat())
-        kw.setdefault("environ", {})
+        kw.setdefault("environ", {"UMWAYI_SEED_GOAL": "1"})
         return seedgoal.step(self.root, out=self.lines.append, today="2026-12-20", **kw)
 
 
@@ -137,6 +137,12 @@ class StepTests(Base):
         self.goal()
         seedgoal.mark(self.root)
         self.assertEqual(self.step(environ={"UMWAYI_SEED_GOAL": "0"}), "none")
+        self.assertTrue((self.root / seedgoal.MARK).exists())
+
+    def test_unset_means_off_and_keeps_the_marker(self):  # G-0375: the owner turns the step on
+        self.goal()
+        seedgoal.mark(self.root)
+        self.assertEqual(self.step(environ={}), "none")
         self.assertTrue((self.root / seedgoal.MARK).exists())
 
     def test_no_line_holds_the_main_goal_text(self):

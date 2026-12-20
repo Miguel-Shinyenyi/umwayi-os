@@ -77,7 +77,7 @@ def turn_argv(cli, found, model, prompt) -> list:
     if cli == "grok":
         return [found, "--output-format", "json", "--permission-mode", "plan", "-m", model, "-p", prompt]
     if cli == "agy":
-        return [found, "--model", model, "-p", prompt]
+        return [found, "--mode", "plan", "--model", model, "-p", prompt]  # G-0375: plan mode
     if cli == "codex":
         return [found, "exec", "--skip-git-repo-check", "--ephemeral", "--color", "never", "-m", model, prompt]
     raise ValueError("no model rows for this CLI")

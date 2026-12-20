@@ -378,7 +378,7 @@ kept in the project's session record and passed back next time. Kimi and Agy res
 they are probed in a fresh turn and their line says `session id not readable from its output`. A resume that does not answer is created again (`resume failed, created again`), and a
 session word the CLI refuses is probed in a fresh turn (`its session flag was refused`), so a wrong flag never removes a
 working helper from the shuffle. Each helper is tried at most twice a UTC day, and once a day when it worked. The turns use the
-owner's subscription requests, which the budget governor does not count. `UMWAYI_SESSION_PROBE=0` turns the step off.
+owner's subscription requests, which the budget governor does not count. The step is off until the owner turns its switch on (below).
 
 Where a CLI prints the id of a new session is not confirmed by any help text. On Modal only Claude's history folder is kept in
 the snapshot (Q-1016), so the other CLIs may create their session again each slice until that row is built.
@@ -463,3 +463,30 @@ The task builders of a project are seated by the loop (`UMWAYI_SEATS=1`, set by 
 A UI workflow with free design tools as helpers is designed, not built: see [UI workflow](ui-workflow.md).
 
 A scribe beside each task builder maps the build and writes handover notes with no model call: see [builder scribe](builder-scribe.md).
+
+## Spend switches (G-0375)
+
+Four steps of a slice spend the owner's subscription requests, which the budget governor does not count. Each has its own switch,
+OFF until the owner turns it on, and every slice prints one `Switch: NAME off|on (... up to N requests a slice ...)` line for each.
+A switch that is off changes nothing else: Boot and the goal loop run as before.
+
+| Switch | What it spends, at most, per slice |
+| --- | --- |
+| `session_probe` | 2 requests per helper (the probe turn, and the orientation turn of a new session): up to 24 for 12 helpers |
+| `model_rows` | 12, one turn per model row (a row is tried at most twice a day) |
+| `seed_goal` | 1, the one grow pass of a seeded main goal |
+| `seed_queue` | 10, the `goal next` starts of the open task rows |
+
+Turn one on or off from the project shell (a flag file next to the snapshots, read at the next slice):
+
+```
+python3 -m deploy.container switch self session_probe on
+python3 -m deploy.container switch self session_probe off
+```
+
+For a local run the environment word does the same: `UMWAYI_SESSION_PROBE`, `UMWAYI_MODEL_ROWS`, `UMWAYI_SEED_GOAL` or
+`UMWAYI_SEED_QUEUE` set to `1` is on, and `0` is off and beats the flag. The only-this run (`session-probe-now`) is the owner's
+own go for the session probe and the model rows in that one run and works with both switches off.
+
+Agy turns of the probe and the model rows carry `--mode plan` and the agy route carries it for a role that does not write. Its
+help lists the modes (accept-edits, auto, plan) but does not say that plan is read only: unverified.

@@ -100,7 +100,7 @@ class ShapeTests(unittest.TestCase):
         self.assertEqual(clisession.turn_argv("droid", "/d", "P", "ID", True), ["/d", "exec", "-o", "json", "-s", "ID", "P"])
         self.assertEqual(clisession.turn_argv("kimi", "/k", "P", "ID", True), ["/k", "-S", "ID", "-p", "P"])
         self.assertEqual(clisession.turn_argv("kimi", "/k", "P", None, False), ["/k", "-p", "P"])
-        self.assertEqual(clisession.turn_argv("agy", "/a", "P", "ID", True), ["/a", "--conversation", "ID", "-p", "P"])
+        self.assertEqual(clisession.turn_argv("agy", "/a", "P", "ID", True), ["/a", "--mode", "plan", "--conversation", "ID", "-p", "P"])
         self.assertEqual(clisession.pre_argv("amp", "/m"), ["/m", "threads", "new"])
         self.assertEqual(clisession.turn_argv("amp", "/m", "P", THREAD, True), ["/m", "threads", "continue", THREAD, "-x", "P"])
         self.assertEqual(clisession.turn_argv("amp", "/m", "P", None, False), ["/m", "-x", "P"])

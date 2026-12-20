@@ -80,7 +80,7 @@ ROUTES = {
     "antigravity": _r("antigravity", "Antigravity CLI", "agy", ("-p",), ("reviewer", "guide", "tester"), _RATE,
                       "unverified", model_flag="--model", effort_flag=("--effort", "{effort}"),
                       candidates=("gemini-4-hydrogen-medium", "gemini-4-hydrogen-low", None), effort_in_name=True,
-                      signin="agy login"),
+                      signin="agy login", readonly=("--mode", "plan")),  # G-0375: `agy --help` lists --mode (accept-edits, auto, plan); that plan is read only is unverified
     # G-0328: `--skip-git-repo-check` is listed by `codex exec --help` ("Allow running Codex outside a Git repository"); the probe
     # and a route in a scratch folder run outside one. The prompt is the positional argument, so stdin is not read.
     "codex": _r("codex", "Codex CLI", "codex", ("exec", "--skip-git-repo-check"), _ALL, _RATE + (r"(?i)usage limit",),

@@ -146,5 +146,5 @@ def turn_argv(cli, found, prompt, sid=None, resume=False, minimal=False):
     if cli == "kimi":
         return [found] + (["-S", sid] if resume and sid else []) + ["-p", prompt]
     if cli == "agy":
-        return [found] + (["--conversation", sid] if resume and sid else []) + ["-p", prompt]
+        return [found, "--mode", "plan"] + (["--conversation", sid] if resume and sid else []) + ["-p", prompt]  # G-0375: plan mode
     raise ValueError("no session shape for this CLI")
