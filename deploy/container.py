@@ -248,6 +248,7 @@ REASON_MAX = 80  # characters of the scrubbed line a failed probe turn shows (G-
 
 
 _NOISE = re.compile(r"(?i)^\s*reading (additional )?(input|prompt) from stdin")  # an info line some CLIs print before the real result
+_WARNING = re.compile(r"(?i)^\s*warn(ing)?\b")  # a `warning:` line is not the reason a turn failed
 _ERRORISH = re.compile(r"(?i)error|fail|denied|unauthori|not (supported|available|found|allowed|signed)|invalid|refused|quota|limit|expired")
 
 
@@ -255,6 +256,11 @@ def _reason_line(text) -> str:
     """G-0377 (Q-1059): the line of a failed turn worth showing: the notice lines are dropped (the codex `Reading additional input
     from stdin` hid the real error on Modal), and the first line that looks like an error wins over the first line."""
     lines = [ln for ln in (text or "").splitlines() if ln.strip() and not _NOISE.match(ln)]
+    # G-0378 (Q-1072): the LAST error line that is not a `warning:` line (codex printed `warning: Model metadata ... not found` first and
+    # its real error after it); with no such line, the first line that looks like an error, else the first line
+    errors = [ln for ln in lines if _ERRORISH.search(ln) and not _WARNING.match(ln)]
+    if errors:
+        return errors[-1]
     return next((ln for ln in lines if _ERRORISH.search(ln)), lines[0] if lines else "")
 
 
@@ -1174,6 +1180,19 @@ def _agent_names(root, platform, cli):
     return names or [cli]
 
 
+def _agent_workdir(root, platform, name):
+    """The `workdir` of the agents.yaml row `name` of `platform` when it is a folder here, else None (the probe folder is used)."""
+    try:
+        from umwayi import agents
+        for a in agents.load(root):
+            if a.platform == platform and a.name == name:
+                folder = getattr(a, "workdir", None)
+                return folder if isinstance(folder, str) and os.path.isdir(folder) else None
+    except Exception:  # noqa: BLE001  a file that cannot be read says nothing
+        return None
+    return None
+
+
 def signin_check_step(project, on_volume, which, environ, out, run=None, now=time.time) -> dict:
     """G-0373 (F1 of the CLI audit): one line per installed CLI that has a read only status command in its own help
     (`umwayi/signincheck.py`): `Sign-in check: NAME signed in|not signed in|not known`. Runs as the project user with the status
@@ -1190,8 +1209,9 @@ def signin_check_step(project, on_volume, which, environ, out, run=None, now=tim
         env = status_env(cli, environ or {}, project)
         code, text, timed, fault = None, "", False, ""
         try:
-            done = run_capped(as_user(project, [found, *tail]), cwd=project.home if os.path.isdir(project.home) else None, env=env,
-                              stdin=subprocess.DEVNULL, timeout=STATUS_S)
+            # G-0378 (Q-1069): `_found` puts the path of `runuser` in front; the narrow PATH of a status command does not hold /usr/sbin
+            done = run_capped(_found(as_user(project, [found, *tail])), cwd=project.home if os.path.isdir(project.home) else None,
+                              env=env, stdin=subprocess.DEVNULL, timeout=STATUS_S)
             code = getattr(done, "returncode", None)
             raw = getattr(done, "stdout", b"") or b""
             text = (raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw))[:signincheck.MAX_TEXT]
@@ -1225,17 +1245,18 @@ def model_rows_step(project, on_volume, which, out, root, day, left_s, turn, now
         listing = None
         if cli == "opencode":
             try:
-                done = (run or subprocess.run)(as_user(project, [found, "models"]), cwd=cwd, stdin=subprocess.DEVNULL, timeout=STATUS_S,
+                done = (run or subprocess.run)(_found(as_user(project, [found, "models"])), cwd=cwd, stdin=subprocess.DEVNULL, timeout=STATUS_S,
                                                env=status_env(cli, {}, project))
                 raw = getattr(done, "stdout", b"") or b""
                 listing = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
             except (OSError, subprocess.SubprocessError, ValueError):
                 listing = None
         pairs += [(cli, model) for model in modelrows.rows(cli, listing)]
-    for cli, model in modelrows.rotate(pairs, day):
+    for cli, model in modelrows.interleave(pairs, day):  # G-0378 (Q-1071): the CLIs take turns, so every CLI gets rows first
         name = modelrows.row_name(cli, model)
-        if probed >= modelrows.MAX_ROWS_PER_SLICE or now() - started >= left_s:
-            out(f"project {project.id}: " + modelrows.SKIP_LINE % (name, "the slice share is used"))
+        capped = not only and probed >= modelrows.MAX_ROWS_PER_SLICE  # an only-this run probes every row (the owner's go)
+        if capped or now() - started >= left_s:
+            out(f"project {project.id}: " + modelrows.SKIP_LINE % (name, modelrows.CAP_WHY if capped else modelrows.SHARE_WHY))
             continue
         why = sessionprobe.due(record, name, day, only)
         if why:
@@ -1299,7 +1320,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
             out(clisession.REASON_LINE % (name, why) if project_id is None else
                 f"project {project_id}: " + modelrows.REASON_LINE % (name, why))
 
-    def turn(cli, argv, loose=False, plain=False, timeout=None):
+    def turn(cli, argv, loose=False, plain=False, timeout=None, workdir=None):
         """(ok, word) of one turn as the project user. The word is a fixed one, never an output text. `loose`: the answer is JSON,
         so the word `ready` anywhere counts (`clisession.loose_ok`). `plain`: a command that makes no model turn (amp threads
         new): only the exit code counts."""
@@ -1310,7 +1331,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
         seen[0] = ""
         last[:] = [None, False, "", ""]
         try:
-            done = run_capped(as_user(project, argv), cwd=cwd, env=penv, stdin=subprocess.DEVNULL, timeout=timeout or PLATFORM_S)
+            done = run_capped(as_user(project, argv), cwd=workdir or cwd, env=penv, stdin=subprocess.DEVNULL, timeout=timeout or PLATFORM_S)
             code = getattr(done, "returncode", None)
             raw = getattr(done, "stdout", b"") or b""
             text = (raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw))[:routeprobe.MAX_OUT]
@@ -1323,10 +1344,13 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
         if plain:
             if code == 0 and not timed:
                 return True, "ready"
+        elif cli == "muse":  # G-0378 (Q-1074): muse prints a JSON event stream, its answer is the text of the completed run
+            if clisession.muse_ok(code, timed, text):
+                return True, "ready"
         elif (clisession.loose_ok(code, timed, text) if loose else routeprobe.answered(code, timed, text)):
             return True, "ready"
         last[:] = [code, timed, text, ""]
-        return False, "timed_out" if timed else ("not_signed_in" if routeprobe.SIGNIN.search(text) else "no_answer")
+        return False, "timed_out" if timed else clisession.fail_word(text)
 
     def give_orientation(cli, name, sess, argv_for, loose=False):
         """The next turn of a NEWLY created session: the context and the code map (`orient`), recorded when it answered."""
@@ -1486,7 +1510,9 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                             out(sessionprobe.SKIP_LINE % (name, "busy"))
                             continue
                         resumed = bool(sess.resume)
-                        ok, word = turn(cli, _session_argv(cli, found, routeprobe.PROMPT, sess))
+                        # G-0378 (Q-1074): muse resumes a session only in the workspace it was created in: the agent's own workdir
+                        workdir = _agent_workdir(root, platform, name) if cli == "muse" else None
+                        ok, word = turn(cli, _session_argv(cli, found, routeprobe.PROMPT, sess), workdir=workdir)
                         if not ok and cli == "muse" and word == "no_answer":
                             # G-0374 (Q-1049): the session turn of Muse did not answer on Modal; its plain turn is the proven one
                             explain(name)
@@ -1520,7 +1546,9 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                 raise _RowsOff
             before_rows = counts["turns"]
             try:
-                model_rows_step(project, on_volume, which, out, root, day, budget, turn, now=now, run=run_capped,
+                # G-0378 (Q-1071): an only-this run gives the rows the rest of the slice (less a minute), a normal run its own third
+                left = max(budget, slice_s - int(now() - begun) - 60) if only else budget
+                model_rows_step(project, on_volume, which, out, root, day, left, turn, now=now, run=run_capped,
                                 cwd=cwd, only=only, explain=explain, run_id=run_id)  # G-0373 (M2) and G-0374: their own third of the slice
             finally:
                 counts["row_turns"] = counts["turns"] - before_rows  # G-0376: the rows are counted apart from the session turns

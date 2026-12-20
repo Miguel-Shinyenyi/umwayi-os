@@ -28,7 +28,8 @@ MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:-]{0,63}")
 FREE, UNCONFIRMED = "free", "unconfirmed"
 # The owner's data: set a model to "free" here once the plan is read. Nothing is `free` yet.
 FREE_MARKS = {}
-MAX_ROWS_PER_SLICE = 12
+MAX_ROWS_PER_SLICE = 12  # a normal run; an only-this run probes every row (G-0378)
+CAP_WHY, SHARE_WHY = "the row cap is used", "the slice share is used"
 TRIES_PER_DAY = 2
 PROBE_LINE = "Model probe: %s works (free: %s)"
 FAILED_LINE = "Model probe: %s did not work (%s)"
@@ -98,6 +99,21 @@ def rotate(pairs, day) -> list:
     except (TypeError, ValueError):
         shift = 0
     return pairs[shift:] + pairs[:shift]
+
+
+def interleave(pairs, day) -> list:
+    """G-0378 (Q-1071): the probe order of the rows with the CLIs taking turns, so every CLI gets rows first even when a row cap
+    stops the slice early: each CLI's own rows are moved on by the UTC day (`rotate`), then one row of each CLI in `ORDER` in
+    turn. The same rows as `pairs`, only the order differs."""
+    groups = {}
+    for cli, model in pairs:
+        groups.setdefault(cli, []).append((cli, model))
+    queues = [rotate(groups[cli], day) for cli in ORDER if cli in groups]
+    queues += [rotate(rows, day) for cli, rows in groups.items() if cli not in ORDER]
+    out = []
+    for step in range(max((len(q) for q in queues), default=0)):
+        out += [q[step] for q in queues if step < len(q)]
+    return out
 
 
 def summary(worked) -> str:

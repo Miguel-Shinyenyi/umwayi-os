@@ -127,17 +127,17 @@ class MinimalRetryTests(Base):
         run = Runner(lambda w: Done(2, b"unexpected argument") if os.path.basename(w[0]) == "copilot" and "--no-auto-update" in w else None)
         self.step(run)
         text = self.text()
-        self.assertIn("Session probe: copilot created (works)", text)
+        self.assertIn("Session probe: copilot created, session id not readable from its output, probed in a fresh turn (works)", text)
         self.assertIn("Session probe: copilot first turn failed (exit 2: unexpected argument)", text)
-        retry = [c for c in run.calls if os.path.basename(c[0]) == "copilot" and "--session-id" in c and "--no-auto-update" not in c]
+        retry = [c for c in run.calls if os.path.basename(c[0]) == "copilot" and "-p" in c and "--no-auto-update" not in c]
         self.assertTrue(retry)
 
     def test_the_minimal_argv_keeps_the_session_word_and_drops_the_optional_ones(self):
-        full = clisession.turn_argv("vibe", "v", "hi", "ID", False)
-        mini = clisession.turn_argv("vibe", "v", "hi", "ID", False, minimal=True)
+        full = clisession.turn_argv("vibe", "v", "hi", "ID", True)
+        mini = clisession.turn_argv("vibe", "v", "hi", "ID", True, minimal=True)
         self.assertIn("--trust", full)
         self.assertNotIn("--trust", mini)
-        self.assertIn("--session-id", mini)
+        self.assertIn("--resume", mini)
 
 
 class SignInTests(Base):
@@ -222,6 +222,9 @@ class ModelRowTests(Base):
 
     def test_a_row_that_fails_says_why_and_never_drops_the_cli(self):
         run = Runner(lambda w: Done(1, b"model not found") if "-m" in w and "opencode/iceman-free" in w else None)
+        patch = mock.patch("umwayi.modelrows.MAX_ROWS_PER_SLICE", 99)  # every row, whatever the day moves to the front
+        patch.start()
+        self.addCleanup(patch.stop)
         self.step(run, rows_on=True)
         text = self.text()
         self.assertIn("Model probe: opencode:opencode/iceman-free did not work", text)

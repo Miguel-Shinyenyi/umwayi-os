@@ -70,7 +70,7 @@ class SignInCheckTests(unittest.TestCase):
             self.assertEqual(states, {"grok": signincheck.NOT_SIGNED, "agy": signincheck.UNKNOWN})
             self.assertEqual(len(lines), 2)
             self.assertTrue(all(l.startswith("project toy: Sign-in check: ") for l in lines), lines)
-            self.assertTrue(all(c[:4] == ["runuser", "-u", "u", "--"] for c in calls))
+            self.assertTrue(all(os.path.basename(c[0]) == "runuser" and c[1:4] == ["-u", "u", "--"] for c in calls), calls)  # the found path of runuser on Linux, the bare name here
 
     def test_the_pinned_status_table_is_not_changed(self):
         self.assertEqual(container.STATUS_COMMANDS, {"claude": ("auth", "status"), "codex": ("login", "status"), "muse": ("usage",)})
@@ -139,9 +139,9 @@ class SessionShapeTests(unittest.TestCase):
         self.assertIn("--trust", c)
 
     def test_gemini_and_hermes_have_session_words(self):
-        self.assertEqual(clisession.KIND["gemini"], clisession.GIVEN)
+        self.assertEqual(clisession.KIND["gemini"], clisession.READ)  # G-0378: the CLI makes its own id
         self.assertEqual(clisession.KIND["hermes"], clisession.READ)
-        self.assertEqual(clisession.turn_argv("gemini", "gemini", "P", "S", False), ["gemini", "--skip-trust", "-p", "P", "--session-id", "S"])
+        self.assertEqual(clisession.turn_argv("gemini", "gemini", "P", None, False), ["gemini", "--skip-trust", "-p", "P"])
         self.assertEqual(clisession.turn_argv("gemini", "gemini", "P", "S", True)[-2:], ["-r", "latest"])
         self.assertEqual(clisession.turn_argv("hermes", "hermes", "P", "ID", True), ["hermes", "chat", "--oneshot", "--resume", "ID", "-q", "P"])
         self.assertEqual(clisession.turn_argv("hermes", "hermes", "P", None, False), ["hermes", "chat", "--oneshot", "-q", "P"])
@@ -248,7 +248,7 @@ class ModelRowTests(unittest.TestCase):
             worked = container.model_rows_step(project, {"agy": True, "grok": True, "codex": True}, which, lines.append, root, "2026-12-20", 600,
                                                lambda *a, **k: (True, "ready"), now=lambda: NOW, run=lambda a, **k: Done(0, b""), cwd=tmp)
             self.assertEqual(len(worked), modelrows.MAX_ROWS_PER_SLICE)
-            self.assertTrue(any("skipped (the slice share is used)" in l for l in lines))
+            self.assertTrue(any("skipped (the row cap is used)" in l for l in lines))
             none = []
             container.model_rows_step(project, {"grok": True}, which, none.append, root, "2026-12-22", 0, lambda *a, **k: (True, "ready"),
                                       now=lambda: NOW, cwd=tmp)

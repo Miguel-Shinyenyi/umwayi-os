@@ -1,13 +1,14 @@
 """G-0372: the session words of every signed in CLI, read from each CLI's own `--help` on 2026-12-20. Pure rules; it starts no
 program and reads no network (`deploy/container.py` runs the turns).
 
-Two kinds. GIVEN: umwayi names the session id (the same UUID every time for the project and helper, `helpersession.helper_session_id`)
-and the CLI takes it: copilot `--session-id ID`, vibe `--session-id ID` to create and `--resume ID` to resume, opencode
-`run -s ID` (the help says it creates the session when it does not exist). READ: the CLI has no way to set an id, so the id is read
-from the output of the first turn, kept in the project's session record (`cli_id`) and passed back next time: codex
-`exec resume ID`, droid `exec -s ID`, amp `threads continue ID`, kimi `-S ID`, agy `--conversation ID`. Whether a CLI prints its id
-in the shape searched for here is NOT confirmed (no help text shows the output): an id that is not found is reported, never
-guessed, and the helper stays in the probe in a fresh turn.
+One kind, on the owner's order of 2026-12-20 ("do not create the session id externally: you start a session, the CLI creates
+its own id, you grab it and use it when resuming"): READ. The first turn is started WITHOUT an id of ours, the id is read from the
+output of that turn, kept in the project's session record (`cli_id`) and passed back next time with the CLI's own resume words:
+codex `exec resume ID`, copilot `--resume ID`, vibe `--resume ID`, grok `-r ID`, opencode `run -s ID`, droid `exec -s ID`, amp
+`threads continue ID`, kimi `-S ID`, agy `--conversation ID`, cursor `--resume ID`. Whether a CLI prints its id in the shape searched
+for here is NOT confirmed for most of them (no help text shows the output): an id that is not found is reported, never guessed, and
+the helper stays in the probe in a fresh turn. (GIVEN, an id of ours, is kept only for the two helpers whose sessions the goal runs
+already hold: Claude Code and Muse, `helpersession.flags`; they are not in this table.)
 
 An id is accepted only when the whole value is a UUID (amp: `T-` and a UUID). Nothing else in an output is kept."""
 from __future__ import annotations
@@ -16,7 +17,9 @@ import json
 import re
 
 GIVEN, READ = "given", "read"
-KIND = {"opencode": READ, "copilot": GIVEN, "vibe": GIVEN, "grok": GIVEN, "gemini": GIVEN, "codex": READ, "droid": READ,
+# Owner 2026-12-20: "do not create the session id externally: you start a session, the CLI creates its own id, you grab it and use it
+# when resuming." So every CLI of this table is READ. (Claude Code and Muse keep the ids they already hold: `helpersession.flags`.)
+KIND = {"opencode": READ, "copilot": READ, "vibe": READ, "grok": READ, "gemini": READ, "codex": READ, "droid": READ,
         "amp": READ, "kimi": READ, "agy": READ, "cursor": READ, "hermes": READ}
 SHAPES = tuple(KIND)  # every CLI of the probe has a shape (cursor is the program `agent`, see routetable)
 JSON_TURNS = ("grok", "cursor", "opencode")  # the turn prints JSON (`--format json` for opencode): the word `ready` anywhere counts
@@ -39,11 +42,11 @@ NOT_READABLE_LINE = "Session probe: %s created, session id not readable from its
 KEPT_LINE = "Session probe: %s created (works), session id kept"
 
 # What the help texts confirm and what they do not. The limits part and docs/modal-deploy.md say the second list.
-CONFIRMED = ("copilot --session-id", "vibe --session-id and --resume", "opencode run -s", "grok -s and -r", "codex exec resume ID",
-             "droid exec -s", "kimi -S", "agy --conversation", "agent create-chat and --resume", "gemini --session-id", "hermes --resume ID")
+CONFIRMED = ("copilot --resume (it refused --session-id for a new session)", "vibe --resume", "opencode run -s", "grok -r", "codex exec resume ID",
+             "droid exec -s", "kimi -S", "agy --conversation", "agent create-chat and --resume", "hermes --resume ID")
 UNVERIFIED = ("opencode prints its id as sessionID in `run --format json` (its own ids are ses_ words, a UUID of ours was refused)",
-              "why copilot refused --session-id with its other flags (the retry drops them)", "why muse failed the session turn "
-              "(the fresh turn is the fallback)", "where codex, droid and amp print their id", "amp threads continue with -x",
+              "that copilot, vibe, grok and gemini print their session id in the first turn (a JSON key or a `session id:` line is searched, nothing more)", "muse resumes only in the workspace it was "
+              "created in (the probe runs in the agent's workdir)", "where codex, droid and amp print their id", "amp threads continue with -x",
               "kimi and agy print no id that is searched for", "kiro-cli is not a helper of the container",
               "gemini resumes by id (its help names only latest or an index)", "hermes prints its session id",
               "cursor --mode ask and --trust, grok --permission-mode plan, copilot --no-auto-update --no-color --silent, "
@@ -104,6 +107,37 @@ def read_id(cli, text):
     return match.group(1) if match else None
 
 
+# G-0378 (Q-1073): output words that mean the CLI wants a sign in again, beyond `routeprobe.SIGNIN`: amp prints a login redirect it
+# says will fail in headless mode, vibe says its Mistral sign in expired (`vibe --setup`).
+SIGNIN_EXTRA = re.compile(r"(?i)redirect will fail|vibe --setup|sign.?in (?:has )?expired|session expired")
+KIMI_FAILED = re.compile(r"(?i)prompt turn ended with reason:\s*failed")
+
+
+def fail_word(text) -> str:
+    """The fixed word of a turn that gave no answer, from what it printed: `not_signed_in`, `failed` (kimi's own words) or
+    `no_answer`. Never a piece of the output."""
+    from umwayi import routeprobe
+    if not isinstance(text, str):
+        return "no_answer"
+    if routeprobe.SIGNIN.search(text) or SIGNIN_EXTRA.search(text):
+        return "not_signed_in"
+    return "failed" if KIMI_FAILED.search(text) else "no_answer"
+
+
+def muse_ok(code, timed_out, text) -> bool:
+    """G-0378 (Q-1074): a Muse turn prints a JSON event stream (`muse exec --json`), so no line is the word `ready` alone: the
+    answer is the `text` of the completed run (`muse.final_text`). Exit code 0, no time out and that text is `ready`
+    (case aside, a trailing `.` or `!` allowed). The prompt is echoed in other events and never counts."""
+    from umwayi import muse
+    if code != 0 or timed_out or not isinstance(text, str):
+        return False
+    answer = muse.final_text(text)
+    if answer is None:  # not an event stream: read it as the plain answer
+        from umwayi import routeprobe
+        return routeprobe.answered(code, timed_out, text)
+    return answer.strip().lower().rstrip(".! ") == "ready"
+
+
 def loose_ok(code, timed_out, text) -> bool:
     """A turn whose output is JSON cannot hold the `ready` line alone: exit code 0, no time out and the word somewhere in it."""
     return code == 0 and not timed_out and isinstance(text, str) and re.search(r"(?i)\bready\b", text) is not None
@@ -124,11 +158,14 @@ def turn_argv(cli, found, prompt, sid=None, resume=False, minimal=False):
         # G-0374: opencode makes its own `ses_` id (read from the JSON of the first turn) and continues it with `-s`
         return [found, "run", "--standalone", "-m", OPENCODE_MODEL, "--format", "json"] + (["-s", sid] if resume and sid else []) + [prompt]
     if cli == "copilot":
-        return [found] + ([] if minimal else ["--no-auto-update", "--no-color", "--silent"]) + ["-p", prompt, "--session-id", sid]
-    if cli == "vibe":
-        return [found] + ([] if minimal else ["--trust"]) + ["-p", prompt] + (["--resume", sid] if resume else ["--session-id", sid])
-    if cli == "gemini":  # G-0373: `--session-id UUID` starts a new session; the help names no resume by id, `-r latest` is the nearest
-        return [found] + ([] if minimal else ["--skip-trust"]) + ["-p", prompt] + (["-r", "latest"] if resume else ["--session-id", sid])
+        # G-0378 (Q-1070): this copilot refused our `--session-id UUID` for a NEW session on Modal ("No session or task matched"), so a
+        # session is created with no id, its id is read from the output if it prints one, and `--resume ID` continues it
+        return [found] + ([] if minimal else ["--no-auto-update", "--no-color", "--silent"]) + ["-p", prompt] + (
+            ["--resume", sid] if resume and sid else [])
+    if cli == "vibe":  # G-0378: no id of ours: the first turn starts a session, `--resume ID` continues the id read from its output
+        return [found] + ([] if minimal else ["--trust"]) + ["-p", prompt] + (["--resume", sid] if resume and sid else [])
+    if cli == "gemini":  # G-0378: the help names no resume by id, `-r latest` is the nearest and is used only when an id was read
+        return [found] + ([] if minimal else ["--skip-trust"]) + ["-p", prompt] + (["-r", "latest"] if resume and sid else [])
     if cli == "hermes":  # G-0373: `chat --oneshot -q PROMPT`, `--resume SESSION_ID`; no flag sets an id
         return [found, "chat", "--oneshot"] + (["--resume", sid] if resume and sid else []) + ["-q", prompt]
     if cli == "codex":
@@ -140,7 +177,7 @@ def turn_argv(cli, found, prompt, sid=None, resume=False, minimal=False):
     if cli == "amp":
         return [found, "threads", "continue", sid, "-x", prompt] if sid else [found, "-x", prompt]
     if cli == "grok":
-        return [found, "--output-format", "json", "--permission-mode", "plan"] + (["-r", sid] if resume else ["-s", sid]) + ["-p", prompt]
+        return [found, "--output-format", "json", "--permission-mode", "plan"] + (["-r", sid] if resume and sid else []) + ["-p", prompt]
     if cli == "cursor":
         return [found, "--trust", "--mode", "ask", "-p", prompt, "--output-format", "json"] + (["--resume", sid] if sid else [])
     if cli == "kimi":
