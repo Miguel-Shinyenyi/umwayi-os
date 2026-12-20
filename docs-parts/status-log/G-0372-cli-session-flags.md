@@ -1,5 +1,5 @@
 date: 2026-12-20
-pr: none
+pr: 525
 what: Every signed in CLI gets its real session words: the probe creates or resumes each CLI's one project session (G-0372)
 tests: tests/test_g0372_cli_session_flags.py
 
