@@ -367,7 +367,8 @@ A helper counts as in use only when something shows it works. The slice does not
 
 ## Session probe (G-0370)
 
-Before the seed pushes, Boot and the goal loop, a slice runs the session probe. Every installed, signed in helper (all of them,
+Before the seed pushes, Boot and the goal loop, a slice runs the session probe only when its switch is on or the only-this run
+asked for it (off by default: [Spend switches](#spend-switches-g-0375)). Every installed, signed in helper (all of them,
 not three) resumes its one project session when the project holds an id, or creates it. It answers the probe prompt as that
 session's turn, and the answer decides which helpers are used. A newly created session that answered then gets the context and
 the code map as its next turn. A resumed session already holds them. A helper that did not answer gets nothing.
@@ -394,6 +395,14 @@ modal run deploy/modal_projects.py::once --project self --slice-seconds 600
 
 That slice does the session probe, saves the snapshot and ends with `Session probe only: the seed pushes, Boot and the goal
 loop were not started`. The flag is cleared by that slice. Read the `Session probe:` lines and the `Session probes:` summary.
+
+G-0377 (Modal run 2 of 2026-12-20): one run is ONE try of a helper, not one per turn. Until the probe works, the owner's only-this run
+(`session-probe-now`) is never skipped by the day cap: the slice clears the day record itself first and prints `Session probe only: day record
+cleared, ...`, so you can run it as often as you need, with nothing to type; `--again` is still accepted and does the same. The cap of two tries a
+day (`skipped (tried twice today)`) holds only for runs that are not only-this, whose switches are off by default; it is for after the probe works. The model rows have their own third of the slice and each row turn has 40 seconds, so a slice of 600 seconds
+reaches about 14 rows; to probe all 30 rows in one run use `--slice-seconds 1500`. A failed line now names its reason: the notice
+line `Reading additional input from stdin` is skipped and the first line that looks like an error is shown. Every helper turn is
+started with its stdin closed.
 
 
 ### Sign-in checks and model rows (G-0373)
@@ -470,12 +479,25 @@ Four steps of a slice spend the owner's subscription requests, which the budget 
 OFF until the owner turns it on, and every slice prints one `Switch: NAME off|on (... up to N requests a slice ...)` line for each.
 A switch that is off changes nothing else: Boot and the goal loop run as before.
 
+The owner turns on one switch at a time, session_probe first, and only after the owner says go. Each is off unless set to `1` (the word in
+the environment or the flag file), so a slice that nobody turned a switch on for spends none of these requests.
+
 | Switch | What it spends, at most, per slice |
 | --- | --- |
 | `session_probe` | 2 requests per helper (the probe turn, and the orientation turn of a new session): up to 24 for 12 helpers |
 | `model_rows` | 12, one turn per model row (a row is tried at most twice a day) |
 | `seed_goal` | 1, the one grow pass of a seeded main goal |
 | `seed_queue` | 10, the `goal next` starts of the open task rows |
+
+The ceilings above are computed from the limits in the code. The slice also prints the MEASURED count, in one line after the seed steps:
+
+```
+Spent: session_probe N requests, model_rows N, seed_goal N, seed_queue N (measured this slice)
+```
+
+A request here is one turn of a helper: a probe turn, an orientation turn, a retry, a model row turn, a warm turn of the seeded main
+goal, its one grow pass, or one `goal next` start. The turns inside a goal that was started are the goal's own and the budget governor
+counts them. The first slice with one switch on gives the real numbers; compare them with the ceilings before turning on the next.
 
 Turn one on or off from the project shell (a flag file next to the snapshots, read at the next slice):
 
@@ -488,5 +510,17 @@ For a local run the environment word does the same: `UMWAYI_SESSION_PROBE`, `UMW
 `UMWAYI_SEED_QUEUE` set to `1` is on, and `0` is off and beats the flag. The only-this run (`session-probe-now`) is the owner's
 own go for the session probe and the model rows in that one run and works with both switches off.
 
-Agy turns of the probe and the model rows carry `--mode plan` and the agy route carries it for a role that does not write. Its
-help lists the modes (accept-edits, auto, plan) but does not say that plan is read only: unverified.
+Agy probes use plain text prompts. The probe and model row turns of Agy also carry `--mode plan`, and the Agy route carries it for a
+role that does not write, but plan mode is not proven read only: its help lists the modes (accept-edits, auto, plan) and says
+nothing more, and no run has shown a write refused. Do not rely on it as a guard until a real probe shows one.
+
+### Which names each child gets (G-0376)
+
+A child of the slice gets the names below and no other. A secret name that is not listed (an API key, a password, a cloud secret) is
+absent from every child, and a test sets such names and checks that none reaches a child.
+
+| Child | Names it gets |
+| --- | --- |
+| `goal next` (the queue goal starts, `deploy/seedqueue.py`) | `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `TMPDIR`, `TERM`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `GH_CONFIG_DIR`, `GH_HOST`, `MODAL_IS_REMOTE`, `PYTHONDONTWRITEBYTECODE`, `PYTHONPATH`, the tokens `GH_TOKEN`, `GITHUB_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` when set (`CHILD_TOKEN_NAMES`), and each `UMWAYI_` name whose own text holds no `KEY`, `SECRET`, `PASSWORD` or `TOKEN` |
+| sign-in check and status commands | `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, and for Claude alone `CLAUDE_CODE_OAUTH_TOKEN` when the project is the admin's |
+| a probe, session or model row turn | `PATH`, `LANG`, `TERM`, `HOME`, `TMPDIR`, plus `USER` and `LOGNAME` of the project user, and for Claude alone `CLAUDE_CODE_OAUTH_TOKEN` when the project is the admin's |

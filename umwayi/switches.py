@@ -55,3 +55,22 @@ def line(name, on, project_id, helpers=0) -> str:
     if on:
         return LINE_ON % (name, n, project_id, name)
     return LINE % (name, "off", n, project_id, name)
+
+
+SPENT_ENV_SESSION, SPENT_ENV_ROWS = "UMWAYI_SPENT_SESSION", "UMWAYI_SPENT_ROWS"  # the container tells the driver child what it measured (numbers only)
+SPENT_LINE = "Spent: session_probe %d requests, model_rows %d, seed_goal %d, seed_queue %d (measured this slice)"
+
+
+def _count(value) -> int:
+    try:
+        return max(0, int(value)) if not isinstance(value, bool) and float(value) == int(value) else 0
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def spent_line(session_probe, model_rows, seed_goal, seed_queue) -> str:
+    """G-0376 (guide G-0347 point 4): the MEASURED requests of each step in this slice, not the ceiling of `requests`. A turn of
+    the session probe (the probe turn, the orientation turn, a retry), a model row turn, a warm turn or the grow pass of a seeded
+    main goal, and a `goal next` start each count one. The turns inside a started goal are the goal's own and the budget governor
+    counts them. A number that is not a whole number counts zero."""
+    return SPENT_LINE % (_count(session_probe), _count(model_rows), _count(seed_goal), _count(seed_queue))

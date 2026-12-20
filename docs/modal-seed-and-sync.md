@@ -115,7 +115,7 @@ The Mac and Modal push to the same repo, so the repo says which side runs a goal
 
 ## The open task rows of a seeded queue go through goal next (G-0368)
 
-A seed that placed `queue.md`, or changed the main goal, leaves the marker `.umwayi/queue-pending` (the day, no text). The next slice, after the main goal step and before Boot, starts `goal next` up to ten times, oldest open task row first, each a planning goal from one row, within the day's cap (20 UU of plan budget each) and a third of the slice. It prints `Queue: N open tasks pushed through goal creation from the seed (ids ...)` and `Queue: about K open task rows remain, the next slice goes on.` The record `.umwayi/queue-pushed.json` holds the row id and the sha256 of its title. The marker stays while rows remain. `UMWAYI_SEED_QUEUE=0` turns it off. The plans wait for the panel like every plan.
+A seed that placed `queue.md`, or changed the main goal, leaves the marker `.umwayi/queue-pending` (the day, no text). The next slice, after the main goal step and before Boot, starts `goal next` up to ten times, oldest open task row first, each a planning goal from one row, within the day's cap (20 UU of plan budget each) and a third of the slice. It prints `Queue: N open tasks pushed through goal creation from the seed (ids ...)` and `Queue: about K open task rows remain, the next slice goes on.` The record `.umwayi/queue-pushed.json` holds the row id and the sha256 of its title. The marker stays while rows remain. This step is off until the owner turns it on (`python3 -m deploy.container switch self seed_queue on`, or `UMWAYI_SEED_QUEUE=1` in a local run; `0` is always off). The plans wait for the panel like every plan.
 
 ## A seeded main goal goes through main goal creation (G-0367)
 
@@ -125,4 +125,4 @@ A seed that writes a main goal whose text differs from the one last pushed leave
 2. One grow pass runs from the main goal to a vetted tree (`deploy/maingoal.py`, `grow`) with the guide and two judges the project seats (`deploy/projects.json`, `agents.yaml`). A project that seats none prints one line and keeps the marker.
 3. The pushed sha is recorded in `.umwayi/main-goal-pushed`, the marker goes, and the slice prints `Main goal: pushed through main goal creation from the seed (sha ...)`. The same text is never pushed twice.
 
-`UMWAYI_SEED_GOAL=0` turns it off. Not built yet: the open task rows of a seeded queue going through goal creation the same way.
+This step is off until the owner turns it on (`python3 -m deploy.container switch self seed_goal on`, or `UMWAYI_SEED_GOAL=1` in a local run; `0` is always off). The open task rows of a seeded queue go through goal creation the same way (below).

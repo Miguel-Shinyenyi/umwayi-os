@@ -191,6 +191,7 @@ class Driver:
         self.now = time.time  # the wall clock of a veto window; it is kept in a file, so it outlives a restart
         self.code_root = Path(__file__).resolve().parent.parent  # where this driver's own code was loaded from
         self.restart, self.started_head = _restart, None
+        self.spent = {"seed_goal": [], "seed_queue": []}  # G-0376: the requests the seed steps made this slice, measured
 
     # ---- the gates
 
@@ -719,6 +720,7 @@ class Driver:
         self.stop_old_plans()
         main_word = self.push_seeded_main_goal()
         self.push_seeded_queue(main_word=main_word)
+        self.print_spent()
         self.boot_first_goal()
         self.ask_main_goal()
         self.log_helpers()
@@ -847,7 +849,8 @@ class Driver:
         (`deploy/seedgoal.py`). A fault is one line and never stops the slice."""
         try:
             from deploy import seedgoal
-            return seedgoal.step(self.root, out=lambda line: self.out(f"Project {self.p.id}: {line}"), today=self.today(), **seams)
+            return seedgoal.step(self.root, out=lambda line: self.out(f"Project {self.p.id}: {line}"), today=self.today(),
+                                 spent=self.spent["seed_goal"], **seams)
         except Exception as e:  # noqa: BLE001
             self.out(f"[{self.p.id}] Main goal: the seeded main goal could not be pushed ({type(e).__name__}), the slice goes on.")
             return "failed"
@@ -874,10 +877,24 @@ class Driver:
             return seedqueue.step(self.root, out=lambda line: self.out(f"Project {self.p.id}: {line}"), cap_uu=self.p.daily_cap_uu,
                                   spent_uu=rootstate.spent_today_uu(self.root, self.today()), main_word=main_word,
                                   kill_stopped=kill.stopped(kill.state(self.root)), stop_asked=self.stop_asked(),
-                                  budget_s=self.slice_s // 3, mono=self.mono, environ=self.environ, today=self.today(), **seams)
+                                  budget_s=self.slice_s // 3, mono=self.mono, environ=self.environ, today=self.today(),
+                                  spent=self.spent["seed_queue"], **seams)
         except Exception as e:  # noqa: BLE001
             self.out(f"[{self.p.id}] Queue: the seeded rows could not be pushed ({type(e).__name__}), the slice goes on.")
             return "failed"
+
+    def print_spent(self) -> None:
+        """G-0376 (guide G-0347 point 4): one line with the MEASURED requests of each spending step of this slice. The container
+        measured the session probe and the model rows and passed the two numbers in the environment; this slice measured the seed
+        steps. Printed only when the container asked, so a run of the driver alone prints nothing new."""
+        try:
+            from umwayi import switches
+            if switches.SPENT_ENV_SESSION not in self.environ:
+                return
+            self.out(switches.spent_line(self.environ.get(switches.SPENT_ENV_SESSION), self.environ.get(switches.SPENT_ENV_ROWS),
+                                         sum(self.spent["seed_goal"]), sum(self.spent["seed_queue"])))
+        except Exception:  # noqa: BLE001  a report line never stops the slice
+            pass
 
     def boot_first_goal(self, **seams) -> bool:
         """G-0343 (Q-0940): a slice with no approved goal starts the first planning goal itself (`deploy/boot.py` says how

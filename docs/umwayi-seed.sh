@@ -12,6 +12,9 @@
 #   --again        a seed was copied before: replace the files and ask the next slice to stage them once more
 #   --go           do it. Without --go this is a dry run: it prints names and sizes (never contents) and the commands.
 # MODAL_BIN names the modal program (default ~/umwayi-modal-venv312/bin/modal). Nothing here prints a file's contents.
+# G-0376: copying a seed spends nothing. The two steps the next slice may take from it, the main goal pass and the queue goal
+# starts, stay off until you turn each on, one at a time, in the project shell: python3 -m deploy.container switch ID seed_goal on
+# (and seed_queue). Say go first: each spends requests of your subscriptions (docs/modal-deploy.md, the switch table).
 set -u
 usage="usage: bash docs/umwayi-seed.sh --project ID [--root DIR] [--with-state] [--again] [--go]"
 project=""

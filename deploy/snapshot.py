@@ -349,13 +349,21 @@ def session_probe_only_asked(store) -> bool:
     return store is not None and (Path(store) / SESSION_PROBE_ONLY).exists()
 
 
-def set_session_probe_only(store, on: bool) -> bool:
-    """Put the flag, or take it away. False when the folder cannot be written."""
+def session_probe_again(store) -> bool:
+    """G-0377: True when the only-this flag was put with `--again` (the flag file says `again`): the slice clears the day record."""
+    try:
+        return store is not None and "again" in (Path(store) / SESSION_PROBE_ONLY).read_text(encoding="ascii")
+    except (OSError, ValueError):
+        return False
+
+
+def set_session_probe_only(store, on: bool, again: bool = False) -> bool:
+    """Put the flag, or take it away. False when the folder cannot be written. `again`: the owner also wants the day record cleared."""
     path = Path(store) / SESSION_PROBE_ONLY
     try:
         if on:
             Path(store).mkdir(parents=True, exist_ok=True)
-            path.write_text("session probe only\n", encoding="ascii")
+            path.write_text("session probe only again\n" if again else "session probe only\n", encoding="ascii")
         elif path.exists():
             path.unlink()
         return True
