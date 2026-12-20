@@ -228,7 +228,7 @@ class SweepTests(Case):
         self.assertEqual(flags["droid"], ("-m", ("-r", "{effort}")))
         self.assertEqual(flags["codex"], ("-m", ("-c", "model_reasoning_effort={effort}")))
         self.assertEqual(flags["copilot"], ("--model", ("--reasoning-effort", "{effort}")))
-        self.assertEqual(flags["vibe"], ("--model", ()))
+        self.assertEqual(flags["vibe"], ("--model", ("--thinking", "{effort}")))
         self.assertEqual(flags["kimi"], ("-m", ()))
         self.assertEqual(flags["hermes"], ("-m", ("--reasoning", "{effort}")))
         for x in r.values():
@@ -237,11 +237,11 @@ class SweepTests(Case):
 
     def test_exact_flag_order(self):
         r = routetable.ROUTES
-        self.assertEqual(routetable.command_argv(r["gemini"], "g", "m1", "P"), ["g", "-m", "m1", "-p", "P"])
+        self.assertEqual(routetable.command_argv(r["gemini"], "g", "m1", "P"), ["g", "-m", "m1", "--skip-trust", "-p", "P"])
         self.assertEqual(routetable.command_argv(r["amp"], "a", "m1", "P"),
                          ["a", "--model", "m1", "--effort", "medium", "-x", "P"])
         self.assertEqual(routetable.command_argv(r["codex"], "c", "m1", "P"),
-                         ["c", "exec", "-m", "m1", "-c", "model_reasoning_effort=medium", "--skip-git-repo-check", "P"])
+                         ["c", "exec", "-m", "m1", "-c", "model_reasoning_effort=medium", "--color", "never", "--skip-git-repo-check", "P"])
         self.assertEqual(routetable.command_argv(r["droid"], "d", "m1", "P"), ["d", "exec", "-m", "m1", "-r", "medium", "P"])
         self.assertEqual(routetable.command_argv(r["hermes"], "h", None, "P"), ["h", "chat", "--reasoning", "medium", "-q", "P"])
         self.assertEqual(routetable.command_argv(r["kimi"], "k", None, "P"), ["k", "-p", "P"])
@@ -258,8 +258,8 @@ class SweepTests(Case):
         self.assertEqual(out.code, 0)
         lines = self.argv_lines()
         self.assertEqual(len(lines), 2)
-        self.assertTrue(lines[0].startswith("-m gemini-3.1-flash-lite -p "))
-        self.assertTrue(lines[1].startswith("-m gemini-3.5-flash -p "))
+        self.assertTrue(lines[0].startswith("-m gemini-3.1-flash-lite --skip-trust -p "))
+        self.assertTrue(lines[1].startswith("-m gemini-3.5-flash --skip-trust -p "))
         sw = rec_of(self.root, "gemini")["sweep"]
         self.assertEqual(sw["working_model"], "gemini-3.5-flash")
         self.assertEqual(sw["free"], "unknown")
@@ -274,7 +274,7 @@ class SweepTests(Case):
         out = routeprobe.sweep(self.root, "gemini")
         self.assertEqual(out.code, 0)
         self.assertEqual(len(self.argv_lines()), 4)
-        self.assertTrue(self.argv_lines()[3].startswith("-p "))  # the last try is the CLI default: no model flag
+        self.assertTrue(self.argv_lines()[3].startswith("--skip-trust -p "))  # the last try is the CLI default: no model flag
         sw = rec_of(self.root, "gemini")["sweep"]
         self.assertIsNone(sw["working_model"])
         self.assertEqual(len(sw["attempts"]), 4)

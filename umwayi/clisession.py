@@ -16,8 +16,8 @@ import json
 import re
 
 GIVEN, READ = "given", "read"
-KIND = {"opencode": GIVEN, "copilot": GIVEN, "vibe": GIVEN, "grok": GIVEN, "codex": READ, "droid": READ, "amp": READ, "kimi": READ,
-        "agy": READ, "cursor": READ}
+KIND = {"opencode": GIVEN, "copilot": GIVEN, "vibe": GIVEN, "grok": GIVEN, "gemini": GIVEN, "codex": READ, "droid": READ,
+        "amp": READ, "kimi": READ, "agy": READ, "cursor": READ, "hermes": READ}
 SHAPES = tuple(KIND)  # every CLI of the probe has a shape (cursor is the program `agent`, see routetable)
 JSON_TURNS = ("grok", "cursor")  # GIVEN or pre-created, but the turn prints JSON: the word `ready` anywhere counts
 OPENCODE_MODEL = "opencode/big-pickle"  # the free model the platform probe already uses
@@ -37,9 +37,12 @@ KEPT_LINE = "Session probe: %s created (works), session id kept"
 
 # What the help texts confirm and what they do not. The limits part and docs/modal-deploy.md say the second list.
 CONFIRMED = ("copilot --session-id", "vibe --session-id and --resume", "opencode run -s", "grok -s and -r", "codex exec resume ID",
-             "droid exec -s", "kimi -S", "agy --conversation", "agent create-chat and --resume")
+             "droid exec -s", "kimi -S", "agy --conversation", "agent create-chat and --resume", "gemini --session-id", "hermes --resume ID")
 UNVERIFIED = ("a UUID is an id opencode accepts", "where codex, droid and amp print their id", "amp threads continue with -x",
-              "kimi and agy print no id that is searched for", "kiro-cli is not a helper of the container")
+              "kimi and agy print no id that is searched for", "kiro-cli is not a helper of the container",
+              "gemini resumes by id (its help names only latest or an index)", "hermes prints its session id",
+              "cursor --mode ask and --trust, grok --permission-mode plan, copilot --no-auto-update --no-color --silent, "
+              "vibe --trust in a session turn (each is in the CLI's help, none was run)")
 
 
 def valid_id(value) -> bool:
@@ -108,9 +111,13 @@ def turn_argv(cli, found, prompt, sid=None, resume=False):
     if cli == "opencode":
         return [found, "run", "--standalone", "-m", OPENCODE_MODEL, "-s", sid, prompt]
     if cli == "copilot":
-        return [found, "-p", prompt, "--session-id", sid]
+        return [found, "--no-auto-update", "--no-color", "--silent", "-p", prompt, "--session-id", sid]
     if cli == "vibe":
-        return [found, "-p", prompt] + (["--resume", sid] if resume else ["--session-id", sid])
+        return [found, "--trust", "-p", prompt] + (["--resume", sid] if resume else ["--session-id", sid])
+    if cli == "gemini":  # G-0373: `--session-id UUID` starts a new session; the help names no resume by id, `-r latest` is the nearest
+        return [found, "--skip-trust", "-p", prompt] + (["-r", "latest"] if resume else ["--session-id", sid])
+    if cli == "hermes":  # G-0373: `chat --oneshot -q PROMPT`, `--resume SESSION_ID`; no flag sets an id
+        return [found, "chat", "--oneshot"] + (["--resume", sid] if resume and sid else []) + ["-q", prompt]
     if cli == "codex":
         if resume and sid:
             return [found, "exec", "resume", "--skip-git-repo-check", "--json", sid, prompt]
@@ -120,9 +127,9 @@ def turn_argv(cli, found, prompt, sid=None, resume=False):
     if cli == "amp":
         return [found, "threads", "continue", sid, "-x", prompt] if sid else [found, "-x", prompt]
     if cli == "grok":
-        return [found, "--output-format", "json", "--always-approve"] + (["-r", sid] if resume else ["-s", sid]) + ["-p", prompt]
+        return [found, "--output-format", "json", "--permission-mode", "plan"] + (["-r", sid] if resume else ["-s", sid]) + ["-p", prompt]
     if cli == "cursor":
-        return [found, "-p", prompt, "--output-format", "json"] + (["--resume", sid] if sid else [])
+        return [found, "--trust", "--mode", "ask", "-p", prompt, "--output-format", "json"] + (["--resume", sid] if sid else [])
     if cli == "kimi":
         return [found] + (["-S", sid] if resume and sid else []) + ["-p", prompt]
     if cli == "agy":

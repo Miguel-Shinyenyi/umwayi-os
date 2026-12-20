@@ -395,6 +395,11 @@ modal run deploy/modal_projects.py::once --project self --slice-seconds 600
 That slice does the session probe, saves the snapshot and ends with `Session probe only: the seed pushes, Boot and the goal
 loop were not started`. The flag is cleared by that slice. Read the `Session probe:` lines and the `Session probes:` summary.
 
+
+### Sign-in checks and model rows (G-0373)
+
+Before the session probe the slice prints `Sign-in check: NAME signed in|not signed in|not known` for Cursor (`agent status`), Droid (`doctor --checks auth --json`), OpenCode (`auth list --format json`), Agy (`usage --json`), Amp (`usage`) and Grok (`models`). It is advisory and decides nothing. After the sessions the slice probes each model of OpenCode (10), Grok (2), Agy (8) and Codex (12) alone and prints `Model probe: CLI:MODEL works|did not work` and one `Model rows:` line. No model is free until you set its row to `free` in `FREE_MARKS` of `umwayi/modelrows.py` after reading your plan. The real sign in words are in the hints: `copilot login --device-code`, `kimi login`, `amp login`, `agy login`; the help of droid and vibe shows none.
+
 ## The story as a video
 
 The owner's switch (2026-12-12) is the `video` line of the root's `units.yaml`, with a cap per video and a cap per day, in UU:

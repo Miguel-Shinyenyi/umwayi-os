@@ -154,8 +154,12 @@ SIGNIN_REPAIR = {
     "muse": "the owner signs in once with `muse login` in the login container (docs/modal-deploy.md)",
     "codex": "the owner signs in once with `codex login --device-auth` in the login container (docs/modal-deploy.md)",
     "opencode": "the owner signs in once with `opencode auth login` in the login container (docs/modal-deploy.md)",
-    **{name: f"the owner signs in once with `{name}` in the login container (docs/modal-deploy.md)"
-       for name in ("copilot", "kimi", "amp", "droid", "vibe", "agy")},
+    # G-0373: the real sign in words, from each CLI's own `--help` (2026-12-20). The help of droid and vibe shows no login command.
+    **{name: f"the owner signs in once with `{words}` in the login container (docs/modal-deploy.md)"
+       for name, words in (("copilot", "copilot login --device-code"), ("kimi", "kimi login"), ("amp", "amp login"),
+                           ("agy", "agy login"))},
+    **{name: f"the owner signs in once with `{name}` in the login container (its help shows no login command; docs/modal-deploy.md)"
+       for name in ("droid", "vibe")},
 }
 
 
@@ -950,9 +954,9 @@ def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out
 # `UMWAYI_PROBE` turns it off (`0`) or on (`1`); with no word it is on inside a Modal container (`MODAL_IS_REMOTE=1`) and off
 # anywhere else, so a test or a Mac run never starts a probe by accident. A word, never a value.
 PROBE_ENV = "UMWAYI_PROBE"
-SLICE_PROBE_ROUTES = dict(PROBE_ROUTES, cursor="cursor", grok="grok")  # CLI name -> route; only those in the route table are used
+SLICE_PROBE_ROUTES = dict(PROBE_ROUTES, cursor="cursor", grok="grok", gemini="gemini", hermes="hermes")  # CLI name -> route; only those in the route table are used
 PROBE_CWD = ".probe-cwd"  # a folder of the project user inside its home: a probe's working folder
-COUNT_CLIS = tuple(dict.fromkeys(HELPER_COMMANDS + ("cursor", "grok")))
+COUNT_CLIS = tuple(dict.fromkeys(HELPER_COMMANDS + ("cursor", "grok", "gemini", "hermes")))  # G-0373: both are routes; the image installs neither
 
 
 def probing_on(environ) -> bool:
@@ -1080,7 +1084,7 @@ def probe_step(project, on_volume, which, environ, out, slice_s, now=time.time, 
 # every other CLI is probed in a fresh turn and the line says so. The turns cost subscription requests the budget governor
 # does not count.
 SESSION_PLATFORM = {"claude": "claude-code", "muse": "muse"}  # CLI -> platform of helpersession; the others have no flag here
-SESSION_CLIS = tuple(dict.fromkeys(HELPER_COMMANDS + ("cursor", "grok")))
+SESSION_CLIS = tuple(dict.fromkeys(HELPER_COMMANDS + ("cursor", "grok", "gemini", "hermes")))
 
 
 def _session_program(cli, which):
@@ -1107,6 +1111,85 @@ def _agent_names(root, platform, cli):
     except Exception:  # noqa: BLE001
         names = []
     return names or [cli]
+
+
+def signin_check_step(project, on_volume, which, environ, out, run=None, now=time.time) -> dict:
+    """G-0373 (F1 of the CLI audit): one line per installed CLI that has a read only status command in its own help
+    (`umwayi/signincheck.py`): `Sign-in check: NAME signed in|not signed in|not known`. Runs as the project user with the status
+    environment, a short time limit, no model turn. It is advisory: the pinned `signin_report` and the session probe decide, this
+    only says what the CLI itself reports. Names and fixed words only. A fault gives `not known`. Returns {cli: state}."""
+    from umwayi import signincheck
+    from umwayi import routeprobe
+    run_capped = run or routeprobe.run_capped
+    states = {}
+    for cli, tail in signincheck.COMMANDS.items():
+        found = _session_program(cli, which)
+        if not found or not (on_volume.get(cli) or cli == "opencode"):
+            continue
+        env = status_env(cli, environ or {}, project)
+        code, text, timed = None, "", False
+        try:
+            done = run_capped(as_user(project, [found, *tail]), cwd=project.home if os.path.isdir(project.home) else None, env=env,
+                              stdin=subprocess.DEVNULL, timeout=STATUS_S)
+            code = getattr(done, "returncode", None)
+            raw = getattr(done, "stdout", b"") or b""
+            text = (raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw))[:signincheck.MAX_TEXT]
+        except subprocess.TimeoutExpired:
+            timed = True
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+        states[cli] = signincheck.judge(cli, code, text, timed)
+        out(f"project {project.id}: " + signincheck.line(cli, states[cli]))
+    return states
+
+
+def model_rows_step(project, on_volume, which, out, root, day, left_s, turn, now=time.time, run=None, cwd=None, only=False) -> list:
+    """G-0373 (M2 of the CLI audit): for a CLI with several models (`umwayi/modelrows.py`), probe each model alone in a fresh,
+    read only turn with the CLI's own model flag, at most MAX_ROWS_PER_SLICE rows a slice and TRIES_PER_DAY a day per row, and
+    only while `left_s` seconds of the probe share are left. A model that fails drops its row, never the CLI. The last line is the
+    list of working rows with their free mark. `turn(cli, argv, loose=...)` is the session probe's turn. Returns the working rows."""
+    from umwayi import modelrows, sessionprobe
+    started, worked, probed = now(), [], 0
+    record = sessionprobe.load(root)
+    for cli in modelrows.ORDER:
+        found = _session_program(cli, which)
+        if not found or not (on_volume.get(cli) or cli == "opencode"):
+            continue
+        listing = None
+        if cli == "opencode":
+            try:
+                done = (run or subprocess.run)(as_user(project, [found, "models"]), cwd=cwd, stdin=subprocess.DEVNULL, timeout=STATUS_S,
+                                               env=status_env(cli, {}, project))
+                raw = getattr(done, "stdout", b"") or b""
+                listing = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+            except (OSError, subprocess.SubprocessError, ValueError):
+                listing = None
+        for model in modelrows.rows(cli, listing):
+            name = modelrows.row_name(cli, model)
+            if probed >= modelrows.MAX_ROWS_PER_SLICE or now() - started >= left_s:
+                out(f"project {project.id}: " + modelrows.SKIP_LINE % (name, "the slice share is used"))
+                continue
+            why = sessionprobe.due(record, name, day, only)
+            if why:
+                out(f"project {project.id}: " + modelrows.SKIP_LINE % (name, why))
+                if why == "worked today":
+                    worked.append(name)
+                continue
+            probed += 1
+            ok, word = turn(cli, modelrows.turn_argv(cli, found, model, routeprobe_prompt()), loose=cli in modelrows.JSON_TURNS)
+            sessionprobe.note(root, name, day, ok)
+            if ok:
+                worked.append(name)
+                out(f"project {project.id}: " + modelrows.PROBE_LINE % (name, modelrows.mark(cli, model)))
+            else:
+                out(f"project {project.id}: " + modelrows.FAILED_LINE % (name, word))
+    out(f"project {project.id}: " + modelrows.summary(worked))
+    return worked
+
+
+def routeprobe_prompt() -> str:
+    from umwayi import routeprobe
+    return routeprobe.PROMPT
 
 
 def session_probe_step(project, on_volume, which, environ, out, slice_s, now=time.time, owner=None, runner=None,
@@ -1260,6 +1343,10 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
             give_orientation(cli, name, sess, lambda text: clisession.turn_argv(cli, found, text, sid, True), loose=loose)
 
     try:
+        try:
+            signin_check_step(project, on_volume, which, environ, out, run=run_capped, now=now)  # G-0373: advisory, never stops the slice
+        except Exception:  # noqa: BLE001
+            out(f"project {project.id}: sign in check step failed, the slice goes on.")
         for cli in SESSION_CLIS:
             found = _session_program(cli, which)
             if not found:
@@ -1316,6 +1403,11 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                 except Exception:  # noqa: BLE001  one helper never stops the others
                     counts["failed"] += 1
                     out(sessionprobe.FAILED_LINE % (name, "fault"))
+        try:
+            model_rows_step(project, on_volume, which, out, root, day, budget - int(now() - begun), turn, now=now, run=run_capped,
+                            cwd=cwd, only=only)  # G-0373 (M2): one row per model of a CLI with several
+        except Exception:  # noqa: BLE001
+            out(f"project {project.id}: model rows step failed, the slice goes on.")
         return counts
     finally:
         out(sessionprobe.summary(counts["created"], counts["resumed"], counts["failed"], counts["no_flag"], counts["given"]))

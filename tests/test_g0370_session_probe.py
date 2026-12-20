@@ -159,7 +159,8 @@ class DayCapTests(Base):
         self.lines.clear()
         run2 = Fake(self.home)
         self.step(run2)
-        self.assertEqual(run2.calls, [])
+        from tests.test_g0372_cli_session_flags import is_check
+        self.assertEqual([c for c in run2.calls if not is_check(c)], [])  # G-0373: only the read only status commands run
         self.assertIn("Session probe: claude skipped (worked today)", self.text())
         self.lines.clear()
         run3 = Fake(self.home)

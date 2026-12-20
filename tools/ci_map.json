@@ -355,6 +355,7 @@
   "tests/test_g0369_guide_points_343_344.py": ["docs", "docs-parts"],
   "tests/test_g0370_session_probe.py": [],
   "tests/test_g0372_cli_session_flags.py": [],
+  "tests/test_g0373_cli_audit_fixes.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

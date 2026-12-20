@@ -59,15 +59,28 @@ class Fake:
         return Done()
 
     def of(self, cli):
-        return [c for c in self.calls if self.cli_of(c) == cli]
+        """The session turns of a CLI. G-0373: the read only sign in check and `opencode models` are not turns."""
+        return [c for c in self.calls if self.cli_of(c) == cli and not is_check(c)]
+
+
+def is_check(argv):
+    """True for a G-0373 status command (`umwayi/signincheck.py`) or the `opencode models` listing: no model turn."""
+    from umwayi import signincheck
+    words = list(argv)
+    tails = [list(t) for t in signincheck.COMMANDS.values()] + [["models"]]
+    if any(words[1:] == t or words[-len(t):] == t for t in tails) and "-p" not in words:
+        return True
+    from umwayi import modelrows, routeprobe  # a model row turn (G-0373, M2) is a one model probe, not a session turn
+    return any(words == modelrows.turn_argv(cli, words[0], m, routeprobe.PROMPT) for cli in modelrows.ORDER for m in modelrows.rows(cli))
 
 
 class ShapeTests(unittest.TestCase):
     def test_given_clis_create_and_resume_with_the_id(self):
-        self.assertEqual(clisession.turn_argv("copilot", "/c", "P", "ID", False), ["/c", "-p", "P", "--session-id", "ID"])
-        self.assertEqual(clisession.turn_argv("copilot", "/c", "P", "ID", True), ["/c", "-p", "P", "--session-id", "ID"])
-        self.assertEqual(clisession.turn_argv("vibe", "/v", "P", "ID", False), ["/v", "-p", "P", "--session-id", "ID"])
-        self.assertEqual(clisession.turn_argv("vibe", "/v", "P", "ID", True), ["/v", "-p", "P", "--resume", "ID"])
+        self.assertEqual(clisession.turn_argv("copilot", "/c", "P", "ID", False), ["/c", "--no-auto-update", "--no-color", "--silent", "-p", "P", "--session-id", "ID"])
+        self.assertEqual(clisession.turn_argv("copilot", "/c", "P", "ID", True),
+                         ["/c", "--no-auto-update", "--no-color", "--silent", "-p", "P", "--session-id", "ID"])
+        self.assertEqual(clisession.turn_argv("vibe", "/v", "P", "ID", False), ["/v", "--trust", "-p", "P", "--session-id", "ID"])
+        self.assertEqual(clisession.turn_argv("vibe", "/v", "P", "ID", True), ["/v", "--trust", "-p", "P", "--resume", "ID"])
         for resume in (False, True):
             argv = clisession.turn_argv("opencode", "/o", "P", "ID", resume)
             self.assertEqual(argv[argv.index("-s"):argv.index("-s") + 2], ["-s", "ID"])
@@ -89,12 +102,12 @@ class ShapeTests(unittest.TestCase):
 
     def test_grok_and_cursor_shapes(self):
         self.assertEqual(clisession.turn_argv("grok", "/g", "P", "ID", False),
-                         ["/g", "--output-format", "json", "--always-approve", "-s", "ID", "-p", "P"])
+                         ["/g", "--output-format", "json", "--permission-mode", "plan", "-s", "ID", "-p", "P"])
         self.assertEqual(clisession.turn_argv("grok", "/g", "P", "ID", True),
-                         ["/g", "--output-format", "json", "--always-approve", "-r", "ID", "-p", "P"])
+                         ["/g", "--output-format", "json", "--permission-mode", "plan", "-r", "ID", "-p", "P"])
         self.assertEqual(clisession.pre_argv("cursor", "/a"), ["/a", "create-chat"])
-        self.assertEqual(clisession.turn_argv("cursor", "/a", "P", "ID", True), ["/a", "-p", "P", "--output-format", "json", "--resume", "ID"])
-        self.assertEqual(clisession.turn_argv("cursor", "/a", "P", None, False), ["/a", "-p", "P", "--output-format", "json"])
+        self.assertEqual(clisession.turn_argv("cursor", "/a", "P", "ID", True), ["/a", "--trust", "--mode", "ask", "-p", "P", "--output-format", "json", "--resume", "ID"])
+        self.assertEqual(clisession.turn_argv("cursor", "/a", "P", None, False), ["/a", "--trust", "--mode", "ask", "-p", "P", "--output-format", "json"])
         self.assertEqual(clisession.read_id("cursor", CHAT + "\n"), CHAT)
         self.assertIsNone(clisession.read_id("cursor", "no id here"))
         self.assertIsNone(clisession.read_id("cursor", "x" + CHAT + "x"))

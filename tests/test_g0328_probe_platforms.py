@@ -29,8 +29,9 @@ class RouteFlagTests(unittest.TestCase):
 
     def test_copilot_sends_no_effort_with_its_default_model_and_keeps_it_with_a_named_one(self):
         r = routetable.ROUTES["copilot"]
-        self.assertEqual(routetable.command_argv(r, "c", None, "P"), ["c", "-p", "P"])
-        self.assertEqual(routetable.command_argv(r, "c", "m1", "P"), ["c", "--model", "m1", "--reasoning-effort", "medium", "-p", "P"])
+        quiet = ["--no-auto-update", "--no-color", "--silent"]  # G-0373: the audited words of `copilot --help`
+        self.assertEqual(routetable.command_argv(r, "c", None, "P"), ["c"] + quiet + ["-p", "P"])
+        self.assertEqual(routetable.command_argv(r, "c", "m1", "P"), ["c", "--model", "m1", "--reasoning-effort", "medium"] + quiet + ["-p", "P"])
 
     def test_other_routes_keep_their_effort_with_the_default_model(self):
         self.assertEqual(routetable.command_argv(routetable.ROUTES["hermes"], "h", None, "P"), ["h", "chat", "--reasoning", "medium", "-q", "P"])
@@ -38,9 +39,9 @@ class RouteFlagTests(unittest.TestCase):
 
     def test_codex_skips_the_git_repo_check_and_takes_the_prompt_as_its_argument(self):
         r = routetable.ROUTES["codex"]
-        self.assertEqual(routetable.command_argv(r, "c", None, "P"), ["c", "exec", "-c", "model_reasoning_effort=medium", "--skip-git-repo-check", "P"])
+        self.assertEqual(routetable.command_argv(r, "c", None, "P"), ["c", "exec", "-c", "model_reasoning_effort=medium", "--color", "never", "--skip-git-repo-check", "P"])
         self.assertEqual(routetable.command_argv(r, "c", "m1", "P"),
-                         ["c", "exec", "-m", "m1", "-c", "model_reasoning_effort=medium", "--skip-git-repo-check", "P"])
+                         ["c", "exec", "-m", "m1", "-c", "model_reasoning_effort=medium", "--color", "never", "--skip-git-repo-check", "P"])
 
     def test_kimi_is_unchanged_its_help_lists_dash_p_as_the_one_prompt_flag(self):
         self.assertEqual(routetable.command_argv(routetable.ROUTES["kimi"], "k", None, "P"), ["k", "-p", "P"])

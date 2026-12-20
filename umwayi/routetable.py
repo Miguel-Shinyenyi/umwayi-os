@@ -54,14 +54,19 @@ class Route:
     free: bool = True          # False: the CLI needs a paid plan (it can still be probed, the owner decides)
     headless_signin: bool = True  # False: the sign in needs a browser on the same machine, so it cannot be done on Modal
     signin: str = ""           # the CLI's own sign in command words, for the owner (never run by umwayi)
+    # G-0373 (the CLI audit of 2026-12-20, read from each CLI's own --help): words sent with EVERY run (trust, no self update),
+    # words for a read only role, and words a builder adds. A run with no role is read only: the probe asks one word.
+    base_flags: tuple = ()
+    readonly_flags: tuple = ()
+    write_flags: tuple = ()
 
 
 def _r(name, label, command, flags, roles, patterns, reset, data="unverified", codes=(), modal=False,
        model_flag="", effort_flag=(), candidates=(None,), prefix_len=0, effort_in_name=False, effort_needs_model=False,
-       lock_group="", free=True, headless_signin=True, signin=""):
+       lock_group="", free=True, headless_signin=True, signin="", base=(), readonly=(), write=()):
     return Route(name, label, command, tuple(flags), tuple(roles), tuple(codes), tuple(patterns), reset, data,
                  False, modal, model_flag, tuple(effort_flag), "medium", tuple(candidates), prefix_len, effort_in_name,
-                 effort_needs_model, lock_group, free, headless_signin, signin)
+                 effort_needs_model, lock_group, free, headless_signin, signin, tuple(base), tuple(readonly), tuple(write))
 
 
 _ALL = ("builder", "reviewer", "guide", "tester")
@@ -70,33 +75,43 @@ _RATE = (r"(?i)rate.?limit", r"(?i)quota", r"(?i)too many requests", r"\b429\b")
 ROUTES = {
     "gemini": _r("gemini", "Gemini CLI", "gemini", ("-p",), _ALL, _RATE + (r"(?i)resource.?exhausted",),
                  "unverified: daily window", model_flag="-m",
-                 candidates=("gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-2.5-pro", None)),
+                 candidates=("gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-2.5-pro", None),
+                 base=("--skip-trust",)),  # G-0373: `gemini --help`: "Trust the current workspace for this session"
     "antigravity": _r("antigravity", "Antigravity CLI", "agy", ("-p",), ("reviewer", "guide", "tester"), _RATE,
                       "unverified", model_flag="--model", effort_flag=("--effort", "{effort}"),
-                      candidates=("gemini-4-hydrogen-medium", "gemini-4-hydrogen-low", None), effort_in_name=True),
+                      candidates=("gemini-4-hydrogen-medium", "gemini-4-hydrogen-low", None), effort_in_name=True,
+                      signin="agy login"),
     # G-0328: `--skip-git-repo-check` is listed by `codex exec --help` ("Allow running Codex outside a Git repository"); the probe
     # and a route in a scratch folder run outside one. The prompt is the positional argument, so stdin is not read.
     "codex": _r("codex", "Codex CLI", "codex", ("exec", "--skip-git-repo-check"), _ALL, _RATE + (r"(?i)usage limit",),
                 "unverified: rolling window", model_flag="-m", effort_flag=("-c", "model_reasoning_effort={effort}"),
-                prefix_len=1),
+                prefix_len=1, base=("--color", "never")),  # G-0373: `codex exec --help` lists --color; -c has no other flag for effort
     "copilot": _r("copilot", "GitHub Copilot CLI", "copilot", ("-p",), _ALL, _RATE + (r"(?i)premium request",),
                   "unverified: monthly allowance", model_flag="--model", effort_flag=("--reasoning-effort", "{effort}"),
-                  effort_needs_model=True),  # G-0328: `copilot --help`: levels depend on the model; the default `auto` refused `medium`
-    "vibe": _r("vibe", "Mistral Vibe", "vibe", ("-p",), _ALL, _RATE, "unverified", model_flag="--model"),
-    "kimi": _r("kimi", "Kimi Code", "kimi", ("-p",), _ALL, _RATE, "unverified", model_flag="-m"),
+                  effort_needs_model=True, signin="copilot login --device-code",
+                  base=("--no-auto-update", "--no-color", "--silent")),  # G-0373: all three are in `copilot --help`  # G-0328: `copilot --help`: levels depend on the model; the default `auto` refused `medium`
+    "vibe": _r("vibe", "Mistral Vibe", "vibe", ("-p",), _ALL, _RATE, "unverified", model_flag="--model",
+                effort_flag=("--thinking", "{effort}"), base=("--trust",)),  # G-0373: `vibe --help`: --thinking low|medium|high..., --trust
+    "kimi": _r("kimi", "Kimi Code", "kimi", ("-p",), _ALL, _RATE, "unverified", model_flag="-m", signin="kimi login"),
     "hermes": _r("hermes", "Hermes Agent", "hermes", ("chat", "-q"), ("reviewer", "tester"), _RATE, "unverified", model_flag="-m",
                     effort_flag=("--reasoning", "{effort}"), prefix_len=1),
     "amp": _r("amp", "Amp", "amp", ("-x",), ("reviewer", "tester"), _RATE + (r"(?i)out of credits",), "unverified", model_flag="--model",
-                effort_flag=("--effort", "{effort}"),
+                effort_flag=("--effort", "{effort}"), signin="amp login",
                 candidates=("openai/gpt-6-luna", "anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-5", None)),
     "droid": _r("droid", "Droid", "droid", ("exec",), _ALL, _RATE, "unverified", model_flag="-m", effort_flag=("-r", "{effort}"), prefix_len=1),
     # G-0345 (owner, 2026-12-19): Cursor and Grok are both kept and never run at once. Since 2026-12-19 the x.ai installer links
     # `grok`, `agent`, `gork` and `cursor-agent` to one shared program, so `agent-host` is one lock group. Every flag below is
     # from the CLI's own help read on 2026-12-19, not from a run: `verified` stays False until a probe answers.
+    # G-0373: `agent --help`: -p has ALL tools (write and shell); `--mode ask` is read only, `--trust` trusts the folder, `--force`
+    # allows commands, `--model` chooses a model. `grok --help`: `--always-approve` auto approves every tool, `--permission-mode plan`
+    # is read only, `-m` is the model, `--reasoning-effort` the effort; `grok models` lists grok-4.6 and grok-4.5.
     "cursor": _r("cursor", "Cursor CLI", "agent", ("-p",), _ALL, _RATE + (r"(?i)usage limit",), "unverified", lock_group="agent-host",
-                 signin="agent login"),
-    "grok": _r("grok", "Grok CLI", "grok", ("--output-format", "json", "--always-approve", "-p"), _ALL, _RATE, "unverified",
-               lock_group="agent-host", signin="grok login --device-auth"),
+                 signin="agent login", model_flag="--model", base=("--trust", "--output-format", "text"),
+                 readonly=("--mode", "ask"), write=("--force",)),
+    "grok": _r("grok", "Grok CLI", "grok", ("--output-format", "json", "-p"), _ALL, _RATE, "unverified",
+               lock_group="agent-host", signin="grok login --device-auth", model_flag="-m",
+               effort_flag=("--reasoning-effort", "{effort}"), candidates=("grok-4.6", "grok-4.5", None),
+               readonly=("--permission-mode", "plan"), write=("--always-approve",)),
     # Auggie needs a paid plan (Business, 2026-12-19): flagged `free: False`, probe only when the owner chooses.
     "auggie": _r("auggie", "Auggie CLI", "auggie", ("--mode", "json", "--print"), _ALL, _RATE, "unverified", free=False,
                  signin="auggie auth login --headless"),
@@ -165,6 +180,9 @@ def validate(routes=None) -> list:
             bad.append("%s: prefix_len is out of range" % where)
         if not isinstance(r.lock_group, str) or (r.lock_group and not NAME_RE.fullmatch(r.lock_group)):
             bad.append("%s: lock_group must be empty or a plain word" % where)
+        for words in (r.base_flags, r.readonly_flags, r.write_flags):
+            if not isinstance(words, tuple) or not all(isinstance(w, str) and w and " " not in w for w in words):
+                bad.append("%s: base, read only and write flags must be plain argv words" % where)
         if not isinstance(r.free, bool) or not isinstance(r.headless_signin, bool) or not isinstance(r.signin, str):
             bad.append("%s: free and headless_signin are true or false, signin is text" % where)
         if r.verified and r.data_use == "unverified":
@@ -186,10 +204,18 @@ def extra_args(route, model) -> list:
     return words
 
 
-def command_argv(route, exe, model, prompt) -> list:
-    """The whole argv: program, the leading subcommand words, the model and effort words, the rest, the prompt."""
+def role_words(route, role) -> list:
+    """G-0373: the words of a role. A builder gets the route's write words; every other role, and a run with no role (the probe),
+    gets the read only words, so a reviewer or a probe never holds a tool it does not need."""
+    return list(route.write_flags if role == "builder" else route.readonly_flags)
+
+
+def command_argv(route, exe, model, prompt, role=None) -> list:
+    """The whole argv: program, the leading subcommand words, the model and effort words, the always words, the role words, the
+    rest, the prompt."""
     k = route.prefix_len
-    return [exe] + list(route.noninteractive[:k]) + extra_args(route, model) + list(route.noninteractive[k:]) + [prompt]
+    return ([exe] + list(route.noninteractive[:k]) + extra_args(route, model) + list(route.base_flags) + role_words(route, role)
+            + list(route.noninteractive[k:]) + [prompt])
 
 
 def names() -> tuple:
