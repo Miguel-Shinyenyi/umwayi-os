@@ -1292,6 +1292,14 @@
    "seconds": 9.4,
    "shard": 5
   },
+  "tests/test_g0372_cli_session_flags.py": {
+   "seconds": 2.0,
+   "shard": 1
+  },
+  "tests/test_g0373_cli_audit_fixes.py": {
+   "seconds": 2.0,
+   "shard": 2
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

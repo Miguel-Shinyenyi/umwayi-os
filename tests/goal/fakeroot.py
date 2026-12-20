@@ -22,7 +22,13 @@ REPO = Path(__file__).resolve().parents[2]
 # test that mixes the two once the clock passed it. F3 of G-0012: the commands take the system date, which is the local date
 # (rules.system_today), so between local midnight and UTC midnight east of Greenwich the UTC date was a day behind and the next
 # helper entry was refused. The later of the two dates is never behind either clock.
-DATE = max(datetime.now(timezone.utc).date().isoformat(), date.today().isoformat())
+def today():
+    """The later of the two clocks, read NOW. A test process that starts before UTC midnight and runs past it (a CI shard does)
+    must not keep the day it was imported on: G-0370, PR 524 failed three tests at 00:00 UTC because DATE was read once at import."""
+    return max(datetime.now(timezone.utc).date().isoformat(), date.today().isoformat())
+
+
+DATE = today()  # kept for importers; a test takes `self.when` (read in setUp), never this import time value
 EPOCH = 1_794_000_000  # a fixed time of day for the fake clock: 2026-11-06 UTC, far from any test date
 GIT_ENV = {
     "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
@@ -137,7 +143,7 @@ class FakeRoot(unittest.TestCase):
         copy_config(self.root / "umwayi.json")
         (self.root / "memory").mkdir()
         self.clock = FakeClock()
-        self.when = DATE
+        self.when = today()
 
     def logbook_text(self):
         p = self.root / "LOGBOOK.md"

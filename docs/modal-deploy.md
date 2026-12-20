@@ -372,9 +372,16 @@ not three) resumes its one project session when the project holds an id, or crea
 session's turn, and the answer decides which helpers are used. A newly created session that answered then gets the context and
 the code map as its next turn. A resumed session already holds them. A helper that did not answer gets nothing.
 
-Only Claude Code and Muse have a session flag in this repo. Every other CLI is probed in a fresh turn, and its line says
-`no session flag in its CLI`. Each helper is tried at most twice a UTC day, and once a day when it worked. The turns use the
+Each CLI has its own session words, read from its `--help` (`umwayi/clisession.py`). Claude Code, Muse, Copilot, Vibe, OpenCode and
+Grok are given the project's session id. Codex, Droid, Amp and Cursor (the program `agent`, `agent create-chat`) cannot be given one, so the id is read,
+kept in the project's session record and passed back next time. Kimi and Agy resume by id but print none that is searched for, so
+they are probed in a fresh turn and their line says `session id not readable from its output`. A resume that does not answer is created again (`resume failed, created again`), and a
+session word the CLI refuses is probed in a fresh turn (`its session flag was refused`), so a wrong flag never removes a
+working helper from the shuffle. Each helper is tried at most twice a UTC day, and once a day when it worked. The turns use the
 owner's subscription requests, which the budget governor does not count. `UMWAYI_SESSION_PROBE=0` turns the step off.
+
+Where a CLI prints the id of a new session is not confirmed by any help text. On Modal only Claude's history folder is kept in
+the snapshot (Q-1016), so the other CLIs may create their session again each slice until that row is built.
 
 To test only this on Modal, open the project shell, set the flag, leave, and run one slice:
 
@@ -387,6 +394,11 @@ modal run deploy/modal_projects.py::once --project self --slice-seconds 600
 
 That slice does the session probe, saves the snapshot and ends with `Session probe only: the seed pushes, Boot and the goal
 loop were not started`. The flag is cleared by that slice. Read the `Session probe:` lines and the `Session probes:` summary.
+
+
+### Sign-in checks and model rows (G-0373)
+
+Before the session probe the slice prints `Sign-in check: NAME signed in|not signed in|not known` for Cursor (`agent status`), Droid (`doctor --checks auth --json`), OpenCode (`auth list --format json`), Agy (`usage --json`), Amp (`usage`) and Grok (`models`). It is advisory and decides nothing. After the sessions the slice probes each model of OpenCode (10), Grok (2), Agy (8) and Codex (12) alone and prints `Model probe: CLI:MODEL works|did not work` and one `Model rows:` line. No model is free until you set its row to `free` in `FREE_MARKS` of `umwayi/modelrows.py` after reading your plan. The real sign in words are in the hints: `copilot login --device-code`, `kimi login`, `amp login`, `agy login`; the help of droid and vibe shows none.
 
 ## The story as a video
 

@@ -46,8 +46,10 @@ class RouteTests(Base):
         self.assertEqual(routetable.get("cursor").command, "agent")
         self.assertEqual(routetable.get("cursor").noninteractive, ("-p",))
         g = routetable.get("grok")
-        for w in ("--output-format", "json", "--always-approve", "-p"):
+        for w in ("--output-format", "json", "-p"):
             self.assertIn(w, g.noninteractive)
+        self.assertEqual(g.write_flags, ("--always-approve",))  # G-0373: only a builder auto approves; the rest read with plan mode
+        self.assertEqual(g.readonly_flags, ("--permission-mode", "plan"))
         self.assertEqual(g.signin, "grok login --device-auth")
         self.assertIn("--print", routetable.get("auggie").noninteractive)
         self.assertFalse(routetable.get("auggie").free)

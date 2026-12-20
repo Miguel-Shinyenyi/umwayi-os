@@ -65,6 +65,7 @@ LINE_SKIPPED = "Session: helper busy and no other helper free, the run was not s
 LINE_LOCK_FAULT = "Session: the lock could not be taken, the run was not started."
 LINE_REDIRECT = "Session: helper %s is busy with another role, so helper %s took this run."
 PLATFORMS = ("claude-code", "muse", "kiro")
+CLI_PLATFORMS = ("opencode", "codex", "copilot", "kimi", "amp", "droid", "vibe", "agy", "cursor", "grok")  # G-0372: the session probe's CLIs (`use(cli=True)` only)
 NO_RESUME = ()  # platforms a real run showed cannot resume (empty: every helper is assumed to). An entry needs a recorded fact
 ENV_OFF = "UMWAYI_SESSIONS"  # `0` turns every helper session off (the tests of the old argv shapes use it); unset is on
 ENV_SEATS = "UMWAYI_SEATS"  # the container sets it: the busy redirect works only with seats, as the builder seats do
@@ -204,8 +205,9 @@ class Session:
         self.busy = not locked  # another role holds this helper's one session
         self.flags = flags(platform, session_id, resume) if locked else []
 
-    def note_start(self) -> bool:
-        """Write down that the session exists now. Only the holder of the lock writes. False when it could not be written."""
+    def note_start(self, cli_id=None, fresh=False) -> bool:
+        """Write down that the session exists now. Only the holder of the lock writes. False when it could not be written.
+        G-0372: `cli_id` is the id a CLI printed (the CLIs that cannot be given one), kept as `cli_id`; `fresh` drops an old one."""
         if not self.locked:
             return False
         old = self.record or {}
@@ -213,8 +215,11 @@ class Session:
         count = (old.get("count", 0) if old.get("generation") == self.generation else 0) + 1
         record = {"agent": self.agent_name, "platform": self.platform, "project": self.project,
                   "generation": self.generation, "started": started, "count": count}
-        if old.get("generation") == self.generation and isinstance(old.get("oriented"), dict):
+        if old.get("generation") == self.generation and isinstance(old.get("oriented"), dict) and not fresh:
             record["oriented"] = old["oriented"]
+        kept = cli_id or (None if fresh or old.get("generation") != self.generation else old.get("cli_id"))
+        if isinstance(kept, str) and kept:
+            record["cli_id"] = kept
         return _write_record(self.root, self.agent_name, record)
 
     def oriented(self) -> bool:
@@ -237,20 +242,23 @@ class use:
     and `s.note_start()` writes nothing: the caller must not start this helper (no second session)."""
 
     def __init__(self, root, agent_name, platform, session=None, environ=None, home=None, wait_s=WAIT_S, poll_s=POLL_S,
-                 sleep=time.sleep, clock=time.monotonic):
+                 sleep=time.sleep, clock=time.monotonic, cli=False):
         self.args = (root, agent_name, platform, session, environ, home, wait_s, poll_s, sleep, clock)
+        self.cli = bool(cli)  # G-0372: the session probe of a CLI of CLI_PLATFORMS, which is no agent platform
         self.fd = None
         self.fault = False  # the lock file could not be opened: nothing is started (G-0328 point 1)
 
     def __enter__(self):
         root, name, platform, session, environ, home, wait_s, poll_s, sleep, clock = self.args
         group = routetable.lock_group_of(platform)
-        if group and os.environ.get(ENV_OFF) != "0" and session is not False:
+        if group and not self.cli and os.environ.get(ENV_OFF) != "0" and session is not False:
             return self._group_only(root, group, name, platform, environ, wait_s, poll_s, sleep, clock)
-        if platform not in PLATFORMS or not applies(platform, session):
+        cli_ok = self.cli and platform in CLI_PLATFORMS and os.environ.get(ENV_OFF) != "0" and session is not False
+        if not cli_ok and (platform not in PLATFORMS or not applies(platform, session)):
             return None
         project = project_key(root, environ)
-        locked = self._lock(root, name, wait_s, poll_s, sleep, clock)
+        # G-0372: a probe of a route of a lock group (cursor, grok) keeps its record and holds the group's one lock
+        locked = self._lock(root, "group-" + group if self.cli and group else name, wait_s, poll_s, sleep, clock)
         record = read_record(root, name) if locked else None
         generation = record["generation"] if record and record.get("project") == project else 0
         sid = helper_session_id(project, name, generation)

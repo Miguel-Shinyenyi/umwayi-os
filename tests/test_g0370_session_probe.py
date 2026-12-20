@@ -82,9 +82,9 @@ class ProbeAllTests(Base):
         text = self.text()
         for cli in ALL:
             self.assertIn(f"Session probe: {cli} ", text, cli)
-        self.assertEqual(counts["created"], 2)
-        self.assertEqual(counts["no_flag"], 10)
-        self.assertEqual(counts["given"], 2)
+        self.assertEqual(counts["created"], 6)  # G-0372: claude, muse, opencode, copilot, vibe, grok are given an id
+        self.assertEqual(counts["no_flag"], 6)  # codex, kimi, amp, droid, agy, cursor print no id this fake finds
+        self.assertEqual(counts["given"], 6)
 
     def test_create_then_orientation_turn_is_recorded(self):
         run = Fake(self.home)
@@ -106,7 +106,7 @@ class ProbeAllTests(Base):
         run = Fake(self.home)
         counts = self.step(run)
         self.assertIn("Session probe: claude resumed (works)", self.text())
-        self.assertEqual(counts["resumed"], 2)
+        self.assertEqual(counts["resumed"], 6)
         self.assertEqual(counts["given"], 0)
         claude = [c for c in run.calls if os.path.basename(c[0]) == "claude"]
         self.assertEqual(len(claude), 1)
@@ -123,8 +123,8 @@ class ProbeAllTests(Base):
 
     def test_no_flag_cli_says_so(self):
         self.step(Fake(self.home))
-        self.assertIn("Session probe: codex created, no session flag in its CLI, probed in a fresh turn (works)", self.text())
-        self.assertIn("Session probe: opencode created, no session flag in its CLI, probed in a fresh turn (works)", self.text())
+        self.assertIn("Session probe: cursor created, session id not readable from its output, probed in a fresh turn (works)", self.text())
+        self.assertIn("Session probe: kimi created, session id not readable from its output, probed in a fresh turn (works)", self.text())
 
     def test_unsigned_helper_is_not_probed(self):
         self.signed["codex"] = False
@@ -133,8 +133,8 @@ class ProbeAllTests(Base):
 
     def test_summary_numbers(self):
         self.step(Fake(self.home, fail=("muse",)))
-        self.assertIn("Session probes: 1 created, 0 resumed, 1 failed, 10 without a session flag; context and code map "
-                      "given to 1", self.text())
+        self.assertIn("Session probes: 5 created, 0 resumed, 1 failed, 6 without a session flag; context and code map "
+                      "given to 5", self.text())
 
     def test_free_route_text_has_no_private_text(self):
         (Path(self.root) / "main-goal.md").write_text("PRIVATE-GOAL-TEXT\n")
@@ -159,7 +159,8 @@ class DayCapTests(Base):
         self.lines.clear()
         run2 = Fake(self.home)
         self.step(run2)
-        self.assertEqual(run2.calls, [])
+        from tests.test_g0372_cli_session_flags import is_check
+        self.assertEqual([c for c in run2.calls if not is_check(c)], [])  # G-0373: only the read only status commands run
         self.assertIn("Session probe: claude skipped (worked today)", self.text())
         self.lines.clear()
         run3 = Fake(self.home)
