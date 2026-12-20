@@ -16,13 +16,16 @@ import json
 import re
 
 GIVEN, READ = "given", "read"
-KIND = {"opencode": GIVEN, "copilot": GIVEN, "vibe": GIVEN, "codex": READ, "droid": READ, "amp": READ, "kimi": READ, "agy": READ}
-SHAPES = tuple(KIND)  # the CLIs with a session shape here; cursor and grok are not installed where the help was read
+KIND = {"opencode": GIVEN, "copilot": GIVEN, "vibe": GIVEN, "grok": GIVEN, "codex": READ, "droid": READ, "amp": READ, "kimi": READ,
+        "agy": READ, "cursor": READ}
+SHAPES = tuple(KIND)  # every CLI of the probe has a shape (cursor is the program `agent`, see routetable)
+JSON_TURNS = ("grok", "cursor")  # GIVEN or pre-created, but the turn prints JSON: the word `ready` anywhere counts
 OPENCODE_MODEL = "opencode/big-pickle"  # the free model the platform probe already uses
 
 _UUID = r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}"
 ID_RE = re.compile(r"(?:T-)?" + _UUID)
 _AMP_RE = re.compile(r"\bT-" + _UUID + r"\b")
+_PLAIN_RE = re.compile(r"\b" + _UUID + r"\b")
 _BANNER_RE = re.compile(r"(?im)^\s*(?:session|thread|conversation) id:\s*(" + _UUID + r")\s*$")
 JSON_KEYS = ("session_id", "sessionId", "thread_id", "threadId", "conversation_id", "conversationId")
 MAX_TEXT = 64 * 1024
@@ -33,8 +36,8 @@ NOT_READABLE_LINE = "Session probe: %s created, session id not readable from its
 KEPT_LINE = "Session probe: %s created (works), session id kept"
 
 # What the help texts confirm and what they do not. The limits part and docs/modal-deploy.md say the second list.
-CONFIRMED = ("copilot --session-id", "vibe --session-id and --resume", "opencode run -s", "codex exec resume ID",
-             "droid exec -s", "kimi -S", "agy --conversation")
+CONFIRMED = ("copilot --session-id", "vibe --session-id and --resume", "opencode run -s", "grok -s and -r", "codex exec resume ID",
+             "droid exec -s", "kimi -S", "agy --conversation", "agent create-chat and --resume")
 UNVERIFIED = ("a UUID is an id opencode accepts", "where codex, droid and amp print their id", "amp threads continue with -x",
               "kimi and agy print no id that is searched for", "kiro-cli is not a helper of the container")
 
@@ -72,6 +75,9 @@ def read_id(cli, text):
     if cli == "amp":
         match = _AMP_RE.search(text)
         return match.group(0) if match else None
+    if cli == "cursor":  # `agent create-chat` prints the new chat id
+        match = _PLAIN_RE.search(text)
+        return match.group(0) if match else None
     chunks = [text] + text.splitlines()
     for chunk in chunks:
         chunk = chunk.strip()
@@ -92,8 +98,8 @@ def loose_ok(code, timed_out, text) -> bool:
 
 
 def pre_argv(cli, found):
-    """The command that creates the session before the turn, for the CLI that has one (amp: `threads new` prints the URL), else None."""
-    return [found, "threads", "new"] if cli == "amp" else None
+    """The command that creates the session before the turn, for the CLI that has one (amp: `threads new` prints the URL; cursor: `agent create-chat` prints the chat id), else None."""
+    return {"amp": [found, "threads", "new"], "cursor": [found, "create-chat"]}.get(cli)
 
 
 def turn_argv(cli, found, prompt, sid=None, resume=False):
@@ -113,6 +119,10 @@ def turn_argv(cli, found, prompt, sid=None, resume=False):
         return [found, "exec", "-o", "json"] + (["-s", sid] if resume and sid else []) + [prompt]
     if cli == "amp":
         return [found, "threads", "continue", sid, "-x", prompt] if sid else [found, "-x", prompt]
+    if cli == "grok":
+        return [found, "--output-format", "json", "--always-approve"] + (["-r", sid] if resume else ["-s", sid]) + ["-p", prompt]
+    if cli == "cursor":
+        return [found, "-p", prompt, "--output-format", "json"] + (["--resume", sid] if sid else [])
     if cli == "kimi":
         return [found] + (["-S", sid] if resume and sid else []) + ["-p", prompt]
     if cli == "agy":

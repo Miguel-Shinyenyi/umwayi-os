@@ -15,6 +15,7 @@ from umwayi import clisession, helpersession, sessionprobe
 
 UUID = "0199aaaa-bbbb-4ccc-8ddd-eeeeffff0001"
 THREAD = "T-" + UUID
+CHAT = "0199aaaa-bbbb-4ccc-8ddd-eeeeffff0002"
 
 
 class Fake:
@@ -37,7 +38,8 @@ class Fake:
             return Done(1, b"nothing")
         if cli in self.refuse and ("--session-id" in words or "-s" in words or "-S" in words or "--conversation" in words):
             return Done(2, b"error: unknown option")
-        resuming = "resume" in words or "--resume" in words or "-s" in words or "-S" in words or words[1:3] == ["threads", "continue"]
+        resuming = ("resume" in words or "--resume" in words or "-S" in words or words[1:3] == ["threads", "continue"]
+                    or (cli == "droid" and "-s" in words) or (cli == "grok" and "-r" in words))
         if cli in self.no_resume and resuming and cli not in self.created:
             return Done(1, b"no such session")
         if not resuming:
@@ -46,6 +48,8 @@ class Fake:
             target = Path(self.home) / ".claude" / "projects" / "-root"
             target.mkdir(parents=True, exist_ok=True)
             (target / (words[words.index("--session-id") + 1] + ".jsonl")).write_text("{}\n")
+        if cli == "cursor" and words[1:2] == ["create-chat"]:
+            return Done(0, (CHAT + "\n").encode())
         if cli == "amp" and words[1:3] == ["threads", "new"]:
             return Done(0, f"https://ampcode.com/threads/{THREAD}\n".encode())
         if cli == "codex" and cli not in self.no_id:
@@ -83,11 +87,29 @@ class ShapeTests(unittest.TestCase):
         self.assertEqual(clisession.turn_argv("amp", "/m", "P", None, False), ["/m", "-x", "P"])
         self.assertIsNone(clisession.pre_argv("codex", "/x"))
 
+    def test_grok_and_cursor_shapes(self):
+        self.assertEqual(clisession.turn_argv("grok", "/g", "P", "ID", False),
+                         ["/g", "--output-format", "json", "--always-approve", "-s", "ID", "-p", "P"])
+        self.assertEqual(clisession.turn_argv("grok", "/g", "P", "ID", True),
+                         ["/g", "--output-format", "json", "--always-approve", "-r", "ID", "-p", "P"])
+        self.assertEqual(clisession.pre_argv("cursor", "/a"), ["/a", "create-chat"])
+        self.assertEqual(clisession.turn_argv("cursor", "/a", "P", "ID", True), ["/a", "-p", "P", "--output-format", "json", "--resume", "ID"])
+        self.assertEqual(clisession.turn_argv("cursor", "/a", "P", None, False), ["/a", "-p", "P", "--output-format", "json"])
+        self.assertEqual(clisession.read_id("cursor", CHAT + "\n"), CHAT)
+        self.assertIsNone(clisession.read_id("cursor", "no id here"))
+        self.assertIsNone(clisession.read_id("cursor", "x" + CHAT + "x"))
+
     def test_an_unknown_cli_has_no_shape(self):
-        for cli in ("cursor", "grok", "claude", "muse"):
+        for cli in ("claude", "muse", "kiro-cli"):
             self.assertNotIn(cli, clisession.SHAPES)
         with self.assertRaises(ValueError):
-            clisession.turn_argv("cursor", "/c", "P", "ID", False)
+            clisession.turn_argv("kiro-cli", "/c", "P", "ID", False)
+
+    def test_cursor_is_found_by_the_command_of_its_route(self):
+        from deploy import container
+        self.assertEqual(container._session_program("cursor", lambda c: "/bin/agent" if c == "agent" else None), "/bin/agent")
+        self.assertIsNone(container._session_program("cursor", lambda c: None))
+        self.assertEqual(container._session_program("grok", lambda c: "/bin/" + c), "/bin/grok")
 
 
 class ReadIdTests(unittest.TestCase):
@@ -121,19 +143,17 @@ class CliProbeTests(Base):
         fake = Fake()
         counts = self.run_step(fake)
         text = self.text()
-        for cli in ("opencode", "copilot", "vibe"):
+        for cli in ("opencode", "copilot", "vibe", "grok"):
             self.assertIn(f"Session probe: {cli} created (works), context and code map given", text, cli)
-        for cli in ("codex", "droid"):
+        for cli in ("codex", "droid", "cursor"):
             self.assertIn(f"Session probe: {cli} created (works), session id kept", text, cli)
             self.assertIn(f"Session probe: {cli} created (works), context and code map given", text, cli)
         self.assertIn("Session probe: amp created (works), session id kept", text)
         for cli in ("kimi", "agy"):
             self.assertIn(f"Session probe: {cli} created, session id not readable from its output, probed in a fresh turn (works)", text)
-        for cli in ("cursor", "grok"):
-            self.assertIn(f"Session probe: {cli} created, no session flag in its CLI", text)
-        self.assertEqual(counts["created"], 8)  # claude, muse, opencode, copilot, vibe, codex, droid, amp
-        self.assertEqual(counts["no_flag"], 4)  # kimi, agy, cursor, grok
-        self.assertEqual(counts["given"], 8)
+        self.assertEqual(counts["created"], 10)  # claude, muse, opencode, copilot, vibe, grok, codex, droid, amp, cursor
+        self.assertEqual(counts["no_flag"], 2)  # kimi, agy
+        self.assertEqual(counts["given"], 10)
         self.assertEqual(counts["failed"], 0)
 
     def test_the_read_id_is_kept_in_the_record_and_used_to_resume(self):
@@ -141,6 +161,8 @@ class CliProbeTests(Base):
         self.assertEqual(helpersession.read_record(self.root, "codex")["cli_id"], UUID)
         self.assertEqual(helpersession.read_record(self.root, "droid")["cli_id"], UUID)
         self.assertEqual(helpersession.read_record(self.root, "amp")["cli_id"], THREAD)
+        self.assertEqual(helpersession.read_record(self.root, "cursor")["cli_id"], CHAT)
+        self.assertEqual(helpersession.read_record(self.root, "grok")["platform"], "grok")
         self.assertIsInstance(helpersession.read_record(self.root, "codex").get("oriented"), dict)
         self.assertIsNone(helpersession.read_record(self.root, "kimi"))  # nothing to resume: no record
         self.next_day()
@@ -155,6 +177,10 @@ class CliProbeTests(Base):
         self.assertIn(UUID, fake.of("codex")[0])
         self.assertIn("-s", fake.of("droid")[0])
         self.assertEqual(fake.of("amp")[0][1:4], ["threads", "continue", THREAD])
+        self.assertIn("Session probe: cursor resumed (works)", self.text())
+        self.assertEqual(fake.of("cursor")[0][-2:], ["--resume", CHAT])
+        self.assertIn("-r", fake.of("grok")[0])
+        self.assertNotIn("create-chat", " ".join(" ".join(c) for c in fake.of("cursor")))
         self.assertIn("--resume", fake.of("vibe")[0])
         self.assertEqual(counts["given"], 0, self.text())  # a resumed session already holds the context and the code map
         for call in fake.calls:

@@ -65,7 +65,7 @@ LINE_SKIPPED = "Session: helper busy and no other helper free, the run was not s
 LINE_LOCK_FAULT = "Session: the lock could not be taken, the run was not started."
 LINE_REDIRECT = "Session: helper %s is busy with another role, so helper %s took this run."
 PLATFORMS = ("claude-code", "muse", "kiro")
-CLI_PLATFORMS = ("opencode", "codex", "copilot", "kimi", "amp", "droid", "vibe", "agy")  # G-0372: the session probe's CLIs (`use(cli=True)` only)
+CLI_PLATFORMS = ("opencode", "codex", "copilot", "kimi", "amp", "droid", "vibe", "agy", "cursor", "grok")  # G-0372: the session probe's CLIs (`use(cli=True)` only)
 NO_RESUME = ()  # platforms a real run showed cannot resume (empty: every helper is assumed to). An entry needs a recorded fact
 ENV_OFF = "UMWAYI_SESSIONS"  # `0` turns every helper session off (the tests of the old argv shapes use it); unset is on
 ENV_SEATS = "UMWAYI_SEATS"  # the container sets it: the busy redirect works only with seats, as the builder seats do
@@ -251,13 +251,14 @@ class use:
     def __enter__(self):
         root, name, platform, session, environ, home, wait_s, poll_s, sleep, clock = self.args
         group = routetable.lock_group_of(platform)
-        if group and os.environ.get(ENV_OFF) != "0" and session is not False:
+        if group and not self.cli and os.environ.get(ENV_OFF) != "0" and session is not False:
             return self._group_only(root, group, name, platform, environ, wait_s, poll_s, sleep, clock)
         cli_ok = self.cli and platform in CLI_PLATFORMS and os.environ.get(ENV_OFF) != "0" and session is not False
         if not cli_ok and (platform not in PLATFORMS or not applies(platform, session)):
             return None
         project = project_key(root, environ)
-        locked = self._lock(root, name, wait_s, poll_s, sleep, clock)
+        # G-0372: a probe of a route of a lock group (cursor, grok) keeps its record and holds the group's one lock
+        locked = self._lock(root, "group-" + group if self.cli and group else name, wait_s, poll_s, sleep, clock)
         record = read_record(root, name) if locked else None
         generation = record["generation"] if record and record.get("project") == project else 0
         sid = helper_session_id(project, name, generation)

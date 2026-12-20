@@ -1083,6 +1083,14 @@ SESSION_PLATFORM = {"claude": "claude-code", "muse": "muse"}  # CLI -> platform 
 SESSION_CLIS = tuple(dict.fromkeys(HELPER_COMMANDS + ("cursor", "grok")))
 
 
+def _session_program(cli, which):
+    """The program of a CLI: its own name, else the command of its route (Cursor is the program `agent`)."""
+    from umwayi import routetable
+    found = which(cli)
+    route = routetable.get(SLICE_PROBE_ROUTES.get(cli) or "")
+    return found or (which(route.command) if route is not None else None)
+
+
 def _session_argv(cli, found, prompt, sess):
     """The one turn command of a helper that has a session flag: Claude `-p PROMPT` with --session-id (create) or --resume,
     Muse `exec` with `--session-id ID` (muse_route.exec_argv)."""
@@ -1186,7 +1194,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
             if sess is None or sess.busy or sess.fault:
                 out(sessionprobe.SKIP_LINE % (name, "busy"))
                 return
-            loose = kind == clisession.READ
+            loose = kind == clisession.READ or cli in clisession.JSON_TURNS
             kept = (sess.record or {}).get("cli_id")
             kept = kept if clisession.valid_id(kept) else None
             resumed = bool(sess.resume) and (kind == clisession.GIVEN or kept is not None)
@@ -1201,7 +1209,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                         return False, pword, None
                     sid = clisession.read_id(cli, seen[0])
                 ok_, word_ = turn(cli, clisession.turn_argv(cli, found, routeprobe.PROMPT, sid, False), loose=loose)
-                if kind == clisession.READ and cli != "amp":
+                if kind == clisession.READ and pre is None:
                     sid = clisession.read_id(cli, seen[0]) if ok_ else None
                 return ok_, word_, sid
 
@@ -1253,7 +1261,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
 
     try:
         for cli in SESSION_CLIS:
-            found = which(cli)
+            found = _session_program(cli, which)
             if not found:
                 continue
             if not (on_volume.get(cli) or (cli == "claude" and token)):
