@@ -190,5 +190,50 @@ class BootWaitingPlanTests(unittest.TestCase):
             self.assertIsNone(boot.waiting_plan_of(self.root))
 
 
+class RouteCliTests(unittest.TestCase):
+    """G-0383 (owner order): copilot and droid join the shuffle through `accept NAME`, never through an agent row. A route is no
+    agent platform: an agents file that names one is refused, so the role lists of deploy/projects.json name agents only."""
+
+    def test_an_agents_file_that_names_a_route_as_platform_is_refused_with_the_reason(self):
+        from umwayi import agents
+        for route in ("copilot", "droid"):
+            with tempfile.TemporaryDirectory() as d:
+                text = "agents:\n  - name: u-%s\n    platform: %s\n    command: %s\n    workdir: %s\n" % (route, route, route, d)
+                loaded, problems = agents.check_text(text, Path(d))
+            self.assertIsNone(loaded)
+            self.assertTrue([p for p in problems if "%s is a free route, not an agent platform" % route in p.message])
+
+    def test_the_accept_lines_enable_a_probed_route_and_nothing_else(self):
+        from umwayi import routetable
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / ".umwayi").mkdir()
+            (root / routetable.ACCEPT_FILE).write_text("accept copilot\naccept droid\n", encoding="utf-8")
+            self.assertTrue(routetable.accepted(root, "copilot"))
+            self.assertTrue(routetable.accepted(root, "droid"))
+            for name in ("codex", "antigravity", "amp", "vibe", "kimi"):
+                self.assertFalse(routetable.accepted(root, name))
+            self.assertFalse(routetable.enabled(root, "copilot"))  # accepted, but no probe is recorded: still disabled
+
+    def test_the_project_role_lists_are_valid_json_names_of_agents_and_hold_no_route(self):
+        import json
+        raw = json.loads((Path(__file__).resolve().parent.parent / "deploy" / "projects.json").read_text(encoding="utf-8"))
+        for project in raw["projects"]:
+            for key in ("panel", "guides", "builders", "testers"):
+                names = project.get(key, [])
+                self.assertEqual(len(names), len(set(names)), key)
+                for name in names:
+                    self.assertRegex(name, r"^u-[a-z0-9-]+$")
+                    self.assertNotIn(name, ("copilot", "droid", "u-copilot", "u-droid"))
+
+    def test_the_hint_is_printed_only_for_a_route_that_is_not_accepted_and_says_there_is_no_agent_row(self):
+        from deploy import container
+        src = Path(container.__file__).read_text(encoding="utf-8")
+        self.assertIn("if not routetable.accepted(root, route):", src)
+        self.assertNotIn("add its agent row to agents.yaml", src)
+        doc = (Path(__file__).resolve().parent.parent / "docs" / "modal-deploy.md").read_text(encoding="utf-8")
+        self.assertIn("It has no agent row: a route is not an agent platform", doc)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1175,17 +1175,13 @@ def helpers_in_use(project, on_volume, which, environ, out, now=None) -> None:
     route_of = {cli: route for cli, route in SLICE_PROBE_ROUTES.items() if routetable.get(route) is not None}
     working, unprobed, out_ = probecount.groups(root, installed, route_of, signed, now)
     out(probecount.line(project.id, working, unprobed, out_))
-    try:
-        from umwayi import agents
-        rows = {a.platform for a in agents.load(root)}
-    except Exception:  # noqa: BLE001  an agents file that cannot be read says nothing about rows
-        rows = None
     for cli in working:
         route = route_of.get(cli)
         if route is None:
             continue
-        if not routetable.accepted(root, route) or (rows is not None and route not in rows and cli not in rows):
-            out(f"project {project.id}: to use {cli} in the shuffle, add its agent row to agents.yaml and accept it "
+        if not routetable.accepted(root, route):  # G-0383: a route is no agent platform, so an agent row cannot exist for it
+            out(f"project {project.id}: to use {cli} in the shuffle, accept it: the owner types `accept {route}` in "
+                ".umwayi/routes-accepted.txt, and it then takes a seat when a helper reaches a usage limit; it has no agent row "
                 "(docs/modal-deploy.md).")
 
 

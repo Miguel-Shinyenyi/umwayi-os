@@ -363,7 +363,7 @@ A helper counts as in use only when something shows it works. The slice does not
 - **Cost.** A probe uses the owner's subscription requests. The budget governor does not count it. One line says so before the first probe.
 - **The word.** `UMWAYI_PROBE=0` turns it off, `UMWAYI_PROBE=1` turns it on. With no word it is on inside a Modal container (`MODAL_IS_REMOTE=1`) and off anywhere else.
 - **Lines.** `probe NAME: works (model M)` or `probe NAME: did not work (WORD)` with one fixed word: `missing`, `timed_out`, `not_signed_in`, `limit` or `no_answer`. Then one line `helpers in use: N working (...), M signed in and not probed (...), K not signed in (...)`. A CLI with no status command (Antigravity, Droid) counts as working once its probe worked. `umwayi agent caps` shows the helpers whose fresh probe got an answer.
-- **What the owner still does.** A working helper joins the shuffle only with the owner's gate: its agent row in `agents.yaml` and the line `accept NAME` in `.umwayi/routes-accepted.txt`. The slice prints one line for each working helper that lacks one of them.
+- **What the owner still does.** A working route CLI (copilot, droid, agy, codex) joins the shuffle only with the owner's line `accept NAME` in `.umwayi/routes-accepted.txt`, after a probe that answered; then it takes a seat when a helper reaches a usage limit (`umwayi/routeswitch.py`). It has no agent row: a route is not an agent platform, so `agents.yaml` refuses `platform: copilot`, and the role lists of `deploy/projects.json` name agents only (G-0383). The slice prints one line for each working route CLI that is not accepted.
 
 ## Session probe (G-0370)
 
