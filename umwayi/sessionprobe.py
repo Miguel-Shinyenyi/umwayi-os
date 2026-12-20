@@ -12,7 +12,7 @@ import os
 import time
 from pathlib import Path
 
-ENV = "UMWAYI_SESSION_PROBE"  # `0` off, `1` on; with no word it is on inside a Modal container only
+ENV = "UMWAYI_SESSION_PROBE"  # `1` on; `0` or no word is off (G-0375, G-0376: every step that spends requests waits for the owner)
 FILE = ".umwayi/session-probe.json"
 TRIES_PER_DAY = 2
 CREATED_LINE = "Session probe: %s created (works), context and code map given (%.1f KB)"
@@ -25,10 +25,7 @@ SKIP_LINE = "Session probe: %s skipped (%s)"
 
 
 def on(environ) -> bool:
-    word = (environ or {}).get(ENV)
-    if word is not None:
-        return word == "1"
-    return (environ or {}).get("MODAL_IS_REMOTE") == "1"
+    return (environ or {}).get(ENV) == "1"
 
 
 def today(now=None) -> str:

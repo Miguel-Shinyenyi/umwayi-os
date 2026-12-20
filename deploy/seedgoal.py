@@ -99,9 +99,10 @@ def _seat(root, resolve=None):
     return None, [], source
 
 
-def step(root, out=print, *, warm=None, grow=None, resolve=None, today=None, environ=None) -> str:
+def step(root, out=print, *, warm=None, grow=None, resolve=None, today=None, environ=None, spent=None) -> str:
     """Push a seeded main goal. Returns a fixed word: `none` (no marker), `same` (the sha was pushed already), `pushed`,
-    `no_panel` or `failed`. Never raises: the slice goes on whatever happens here."""
+    `no_panel` or `failed`. Never raises: the slice goes on whatever happens here. `spent` (G-0376): a list that gets the requests
+    actually made, one number each time: the warm turns that ran, then one for the grow pass."""
     root = Path(root)
     try:
         marked = pending(root)
@@ -124,11 +125,15 @@ def step(root, out=print, *, warm=None, grow=None, resolve=None, today=None, env
             warm = orient.on_main_goal
         words = list(warm(root, out=out) or [])
         out(LINE_WARMED % (words.count("ran"), words.count("skipped"), words.count("failed"), len(words)))
+        if spent is not None:
+            spent.append(words.count("ran"))
         if grow is None:
             from deploy import maingoal
             grow = maingoal.grow
         import datetime
         day = today or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+        if spent is not None:
+            spent.append(1)
         found = grow(root, guide, judges, day, out=out)
         stopped = (found or {}).get("stopped", "") if isinstance(found, dict) else "error"
         if stopped not in ("", "same"):

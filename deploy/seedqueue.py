@@ -133,10 +133,10 @@ def start_argv(root: str, guide: str) -> list:
 
 
 def step(root, out=print, *, run, guide_of, cap_uu, spent_uu, kill_stopped=False, stop_asked=False, main_word="none",
-         budget_s=None, mono=time.monotonic, titles_of=None, environ=None, today=None) -> str:
+         budget_s=None, mono=time.monotonic, titles_of=None, environ=None, today=None, spent=None) -> str:
     """Push the open task rows of a seeded queue. A fixed word: `none` (no marker), `off`, `stopped`, `waits`, `no_guide`,
     `no_room`, `no_time`, `pushed`, `done` or `failed`. Never raises. `run(argv, timeout_s)` is the start seam and returns
-    (exit code, the text the command printed); a test passes a fake."""
+    (exit code, the text the command printed); a test passes a fake. `spent` (G-0376): a list that gets 1 for each `goal next` start."""
     root = Path(root)
     try:
         if not pending(root):
@@ -171,6 +171,8 @@ def step(root, out=print, *, run, guide_of, cap_uu, spent_uu, kill_stopped=False
             share = None if budget_s is None else budget_s - used
             if share is not None and share < PER_ROW_MIN_S:
                 break
+            if spent is not None:
+                spent.append(1)
             code, text = run(start_argv(str(root), guide), min(PER_ROW_MAX_S, share) if share is not None else PER_ROW_MAX_S)
             found = _ROW.search(text or "")
             if found is None:

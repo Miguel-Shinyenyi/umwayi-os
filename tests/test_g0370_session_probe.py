@@ -178,7 +178,8 @@ class DayCapTests(Base):
 
     def test_off_word(self):
         self.assertFalse(sessionprobe.on({"UMWAYI_SESSION_PROBE": "0"}))
-        self.assertTrue(sessionprobe.on({"MODAL_IS_REMOTE": "1"}))
+        self.assertFalse(sessionprobe.on({"MODAL_IS_REMOTE": "1"}))  # G-0376: unset is off, even inside Modal
+        self.assertTrue(sessionprobe.on({"UMWAYI_SESSION_PROBE": "1"}))
         self.assertFalse(sessionprobe.on({}))
 
 

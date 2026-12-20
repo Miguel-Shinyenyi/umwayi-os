@@ -637,11 +637,12 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         driver_s = slice_s
         only = snapshot.session_probe_only_asked(store)
         states = switch_states(project, store, environ)  # G-0375: every step that spends requests is off until the owner turns it on
-        from umwayi import switches as _sw
-        for name in _sw.NAMES:
-            out(_sw.line(name, states[name], project.id, len(SESSION_CLIS)))
+        from umwayi import switches
+        for name in switches.NAMES:
+            out(switches.line(name, states[name], project.id, len(SESSION_CLIS)))
         env["UMWAYI_SEED_GOAL"] = "1" if states["seed_goal"] else "0"  # the driver child reads these two (the seed steps)
         env["UMWAYI_SEED_QUEUE"] = "1" if states["seed_queue"] else "0"
+        got = {}
         if (logins or only) and (states["session_probe"] or states["model_rows"] or only):  # G-0370: before the seed pushes and Boot (the driver)
             try:
                 got = session_probe_step(project, on_volume, which or shutil.which, environ, out, slice_s, now=now,
@@ -652,8 +653,11 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
                 out(f"project {project.id}: session probe step failed, the slice goes on.")
                 got, used = {}, 0
             driver_s = max(60, slice_s - used)
+        env[switches.SPENT_ENV_SESSION] = str(int((got or {}).get("turns", 0) or 0))  # G-0376: what this slice measured; the driver prints the line
+        env[switches.SPENT_ENV_ROWS] = str(int((got or {}).get("row_turns", 0) or 0))
         if only:
             snapshot.set_session_probe_only(store, False)
+            out(switches.spent_line(env[switches.SPENT_ENV_SESSION], env[switches.SPENT_ENV_ROWS], 0, 0))  # no driver runs: the seed steps spent nothing
             out(sessionprobe_only_line())
             result["exit"] = 0
             done.set()
@@ -1253,7 +1257,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
 
     root = os.path.join(project.home, "root")
     begun, day = now(), sessionprobe.today(now())
-    counts = {"created": 0, "resumed": 0, "failed": 0, "no_flag": 0, "given": 0, "worked": []}
+    counts = {"created": 0, "resumed": 0, "failed": 0, "no_flag": 0, "given": 0, "worked": [], "turns": 0, "row_turns": 0}  # G-0376: turns are measured
     cwd = os.path.join(project.home, PROBE_CWD)
     os.makedirs(cwd, mode=0o700, exist_ok=True)
     if owner:
@@ -1280,6 +1284,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
         new): only the exit code counts."""
         penv = dict(platform_env(cli if cli in PROBE_PLATFORMS else "", project.home, cwd, environ or {}), USER=project.user,
                     LOGNAME=project.user)
+        counts["turns"] += 1  # G-0376: every turn the step runs is one request, measured here
         code, text, timed = None, "", False
         seen[0] = ""
         last[:] = [None, False, ""]
@@ -1323,6 +1328,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
         if cli == "opencode":
             return turn(cli, platform_argv("opencode", found, routeprobe.PROMPT))
         if route is not None and routetable.get(route) is not None:
+            counts["turns"] += 1  # G-0376: the route sweep of a fresh turn is counted as one request
             (sweep or routeprobe.sweep)(root, route, run=lambda argv, **kw: run_capped(
                 as_user(project, argv), **dict(kw, cwd=cwd, env=dict(kw.get("env") or {}, HOME=project.home,
                                                                     USER=project.user, TMPDIR=cwd))))
@@ -1490,8 +1496,13 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
         try:
             if not (rows_on or only):
                 raise _RowsOff
-            model_rows_step(project, on_volume, which, out, root, day, budget, turn, now=now, run=run_capped,
-                            cwd=cwd, only=only, explain=explain)  # G-0373 (M2) and G-0374: their own third of the slice
+            before_rows = counts["turns"]
+            try:
+                model_rows_step(project, on_volume, which, out, root, day, budget, turn, now=now, run=run_capped,
+                                cwd=cwd, only=only, explain=explain)  # G-0373 (M2) and G-0374: their own third of the slice
+            finally:
+                counts["row_turns"] = counts["turns"] - before_rows  # G-0376: the rows are counted apart from the session turns
+                counts["turns"] = before_rows
         except _RowsOff:
             pass
         except Exception:  # noqa: BLE001
