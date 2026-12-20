@@ -119,3 +119,24 @@ session starts again each slice. Add a path to `SESSION_PATHS` only with a sourc
 new, orientation full (N KB)`, `Session: NAME resumed, no orientation needed`, `Session: NAME has no session here, short
 orientation` or `Session: NAME new, orientation not given`. A seed that writes a changed `main-goal.md` leaves a marker; the next slice warms the helpers and pushes the main goal through
 main goal creation (`deploy/seedgoal.py`, see `docs/modal-seed-and-sync.md`).
+
+**Nothing stops a builder and a tester sharing one session (G-0383, guide G-0352 point 2).** By the owner's decision of 2026-12-20 one
+session of a helper CLI serves every role of that CLI, one turn at a time, so a builder turn and a tester turn of Claude Code or Muse
+use the same session and the same history. What keeps the roles apart is the `Role: AGENT_NAME` line of each turn, not a second
+session. The role comes only from the agent name of `agents.yaml` (`helpersession.role_line` takes a clean name and nothing else), so
+the task text and the seed cannot set it: a task that holds `Role: x` is put after the real role line (`tests/test_g0383_modal_test_7.py`).
+An orientation refresh (after `REFRESH_TURNS` turns or `REFRESH_DAYS` days) rides in the turn's own prompt and adds no request, and
+an only-this run prints `Orientation refresh: ...` after the ceiling line to say so.
+
+**The seventh Modal run (G-0383).** The shared session worked on Modal inside one run: Claude created one session for `u-guide2`
+and three agents resumed it, Muse created one for `u-muse` and `u-muse2` and `u-muse-build` resumed it; copilot resumed from the id
+it printed. Three faults were left. (1) vibe and amp printed `fault NameError` because `failed` used `signincheck` without importing
+it; that is fixed, and a fault of a NameError now adds the missing name (`fault NameError: name 'x'`, an identifier only, never other
+text). (2) codex still said `no rollout found`. Its help says `--ephemeral` runs "without persisting session files to disk", so a
+normal run persists them; the folder `.codex/sessions` is now kept as a whole path (`auth.json` sits beside it, not in it). This is a
+hypothesis from the help text: after a failed codex or agy resume the log prints one line of folder NAMES only (`Codex folder names:`,
+`Codex sessions folder names:`, `Agy folder names:`, `Agy conversations folder names:`; a name with auth, token, credential, key, secret,
+oauth or password in it is left out and counted), so the next run shows what the container holds. (3) agy printed `status ERROR ...
+conversation not found`: its own folder `.gemini/antigravity-cli/conversations` (one sqlite file per conversation on the owner's Mac,
+names only) is now kept, and the sign in files of agy (`oauth_creds.json`, `google_accounts.json`) sit one level up in `.gemini`. The
+reason line of a JSON turn now shows the text of the `error` field. Kimi is left alone.

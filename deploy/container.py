@@ -252,16 +252,66 @@ _WARNING = re.compile(r"(?i)^\s*warn(ing)?\b")  # a `warning:` line is not the r
 _ERRORISH = re.compile(r"(?i)error|fail|denied|unauthori|not (supported|available|found|allowed|signed)|invalid|refused|quota|limit|expired")
 
 
+def _json_error(line) -> str:
+    """The text of the `error` field when `line` is one JSON object that has a text one, else an empty string (G-0383)."""
+    if not (isinstance(line, str) and line.lstrip().startswith("{")):
+        return ""
+    import json  # local: a new top line would move the line numbers that docs/modal-deploy.md names
+    try:
+        data = json.loads(line)
+    except ValueError:
+        return ""
+    err = data.get("error") if isinstance(data, dict) else None
+    return err.strip() if isinstance(err, str) and err.strip() else ""
+
+
 def _reason_line(text) -> str:
     """G-0377 (Q-1059): the line of a failed turn worth showing: the notice lines are dropped (the codex `Reading additional input
     from stdin` hid the real error on Modal), and the first line that looks like an error wins over the first line."""
     lines = [ln for ln in (text or "").splitlines() if ln.strip() and not _NOISE.match(ln)]
+    lines = [_json_error(ln) or ln for ln in lines]  # G-0383 (Q-1112): agy prints a JSON object, its `error` field is the reason
     # G-0378 (Q-1072): the LAST error line that is not a `warning:` line (codex printed `warning: Model metadata ... not found` first and
     # its real error after it); with no such line, the first line that looks like an error, else the first line
     errors = [ln for ln in lines if _ERRORISH.search(ln) and not _WARNING.match(ln)]
     if errors:
         return errors[-1]
     return next((ln for ln in lines if _ERRORISH.search(ln)), lines[0] if lines else "")
+
+
+_NAME_DROP = re.compile(r"(?i)auth|token|credential|key|secret|oauth|password")
+_NAME_ID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}")
+NAMES_MAX = 40
+
+
+def names_line(label, folder) -> str | None:
+    """G-0383 (Q-1111, Q-1112): `LABEL: a, b, c` with the NAMES only that sit directly in `folder` (never a file, never any text). A
+    name with auth, token, credential, key, secret, oauth or password in it, or with an odd character, is left out and counted; an id
+    inside a name becomes `<uuid>`. None when the folder cannot be listed."""
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return None
+    keep, left = [], 0
+    for n in names:
+        if re.fullmatch(r"[A-Za-z0-9._-]{1,80}", n) and not _NAME_DROP.search(n):
+            keep.append(_NAME_ID.sub("<uuid>", n))
+        else:
+            left += 1
+    shown = sorted(set(keep))[:NAMES_MAX]
+    more = len(set(keep)) - len(shown)
+    tail = ("; %d more" % more if more > 0 else "") + ("; %d left out by name" % left if left else "")
+    return "%s: %s%s" % (label, ", ".join(shown) if shown else "(none)", tail)
+
+
+def fault_word(exc) -> str:
+    """`fault CLASS` for one helper that raised, never the text of the error. G-0383 (Q-1110): a NameError adds the name that was
+    missing (`fault NameError: name 'x'`), because the sixth and seventh runs showed a bare `fault NameError` hides a bug in our own code.
+    Only a plain identifier is printed, so no text of the error reaches the log."""
+    word = "fault " + type(exc).__name__
+    name = getattr(exc, "name", None) if isinstance(exc, NameError) else None
+    if isinstance(name, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,40}", name):
+        word += ": name '%s'" % name
+    return word
 
 
 def turn_reason(code, timed, text, fault="") -> str:
@@ -1320,7 +1370,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
     fixed words and one size only in the lines. A fault in one helper never stops the others. Returns the counts."""
     import tempfile
     from types import SimpleNamespace
-    from umwayi import clisession, codemap, helpersession, orient, probecount, routeprobe, routetable, sessionprobe
+    from umwayi import clisession, codemap, helpersession, orient, probecount, routeprobe, routetable, sessionprobe, signincheck  # G-0383 (Q-1110): `failed` below needs signincheck; vibe and amp died on a NameError without it
     from umwayi.datarule import reads_user_text
 
     root = os.path.join(project.home, "root")
@@ -1383,6 +1433,18 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
             return True, "ready"
         last[:] = [code, timed, text, ""]
         return False, "timed_out" if timed else clisession.fail_word(text)
+
+    names_done = set()
+
+    def names_diag(cli):
+        """G-0383: once per run and CLI, the folder names of `clisession.NAMES_DIAG` after a failed resume."""
+        if cli in names_done or cli not in clisession.NAMES_DIAG:
+            return
+        names_done.add(cli)
+        for label, rel in clisession.NAMES_DIAG[cli]:
+            line = names_line(label, os.path.join(project.home, rel))
+            if line:
+                out(line)
 
     signin_states = {}  # G-0380: the advisory sign-in states of this slice, to say when a headless turn contradicts them
 
@@ -1473,8 +1535,10 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                     counts["failed"] += 1
                     failed(cli, name, word)
                     explain(name)
+                    names_diag(cli)
                     return
                 explain(name)
+                names_diag(cli)
                 note = "resumed"
             ok, word, sid = create()
             if not ok and word == "no_answer":
@@ -1518,6 +1582,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
             from umwayi import switches as _sw
             names = sum(len(_agent_names(root, SESSION_PLATFORM.get(c), c)) for c in SESSION_CLIS if _session_program(c, which))
             out(_sw.CEILING_LINE % (_sw.TURNS_PER_HELPER * names, names, _sw.TURNS_PER_HELPER))
+            out(_sw.REFRESH_LINE % (orient.REFRESH_TURNS, orient.REFRESH_DAYS))  # G-0383 (Q-1108)
         for cli in SESSION_CLIS:
             if cut:
                 break
@@ -1608,7 +1673,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                             workdir=workdir if cli == "muse" else None)
                 except Exception as exc:  # noqa: BLE001  one helper never stops the others
                     counts["failed"] += 1
-                    out(sessionprobe.FAILED_LINE % (name, "fault " + type(exc).__name__))  # G-0382 (Q-1103): the class only, never the text
+                    out(sessionprobe.FAILED_LINE % (name, fault_word(exc)))  # G-0382 (Q-1103): the class only; G-0383: a NameError adds the missing name
         try:
             if not (rows_on or only):
                 raise _RowsOff

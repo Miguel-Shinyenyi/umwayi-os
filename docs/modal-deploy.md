@@ -566,6 +566,8 @@ agents and the three Muse agents share a session. Claude Code documents `--fork-
 branch; none is used. The tests of `tests/test_g0382_modal_test_6.py` show one record per CLI whatever the agent names, a role line
 that changes per turn, the scribe duty in every agent turn, and a lock that refuses a second concurrent turn.
 
+**Nothing stops a builder and a tester sharing one session (G-0383).** By the owner's decision one session of a helper CLI serves every role of it, one turn at a time; only the `Role: AGENT_NAME` line, taken from the agent name of `agents.yaml` alone, tells the roles apart. An orientation refresh adds no request. The seventh Modal run and its fixes (`.codex/sessions`, agy conversations, folder name lines after a failed resume, `fault NameError: name 'x'`) are in `docs/helper-sessions.md`.
+
 **The context and the code map are given again (G-0382, the owner's decision of 2026-12-20).** A session does not get them once. Before each
 turn the pure rule `orient.decide` says `full`, `refresh` or not due, from what the record holds: the hashes of the context, the code map
 and the main goal text that were last given, the date and the turn count of that moment (names and numbers only, never the text). A new
