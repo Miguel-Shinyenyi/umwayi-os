@@ -165,8 +165,10 @@ class HistoryTextTests(unittest.TestCase):
         limits = (REPO / "docs-parts/known-limits/G-0367-seed-main-goal.md").read_text(encoding="utf-8")
         self.assertRegex(limits, r"(?i)session text is not scrubbed")
 
-    def test_codex_history_is_left_out_because_it_sits_beside_its_sign_in_file(self):
+    def test_codex_history_is_kept_as_state_files_only_never_as_the_whole_folder(self):
+        # G-0382: the owner asked for codex history; it is kept by file name (STATE_FILES), never as a whole folder path.
         self.assertFalse(any(p.startswith(".codex") for p in snapshot.SESSION_PATHS))
+        self.assertTrue(snapshot.STATE_FILES)
         limits = (REPO / "docs-parts/known-limits/G-0367-seed-main-goal.md").read_text(encoding="utf-8")
         self.assertRegex(limits, r"(?i)codex history")
 
