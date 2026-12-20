@@ -1376,6 +1376,9 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
         elif cli == "muse":  # G-0378 (Q-1074): muse prints a JSON event stream, its answer is the text of the completed run
             if clisession.muse_ok(code, timed, text):
                 return True, "ready"
+        elif cli in clisession.ANSWER_CLIS:  # G-0381: JSON that echoes the prompt: the reply field is what counts
+            if clisession.answer_ok(cli, code, timed, text):
+                return True, "ready"
         elif (clisession.loose_ok(code, timed, text) if loose else routeprobe.answered(code, timed, text)):
             return True, "ready"
         last[:] = [code, timed, text, ""]
@@ -1554,6 +1557,15 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                             ok, word = turn(cli, _session_argv(cli, found, routeprobe.PROMPT, sess), workdir=workdir)
                             if ok or word != "no_answer":
                                 break
+                        if not ok and cli == "muse" and resumed and clisession.workspace_refused(last[2]):
+                            # G-0381 (Q-1090): the record names a session made in a folder this run cannot use (a record from before the
+                            # folder was kept). Drop it, make a new session (new generation, new id) in the agent's folder.
+                            out(clisession.MUSE_DROPPED_LINE % name)
+                            sess.new_generation()
+                            resumed = False
+                            folder = _agent_workdir(root, platform, name)
+                            used, workdir = ("agent", folder) if folder else ("probe", None)
+                            ok, word = turn(cli, _session_argv(cli, found, routeprobe.PROMPT, sess), workdir=workdir)
                         if not ok and cli == "muse" and word == "no_answer":
                             # G-0374 (Q-1049): the session turn of Muse did not answer on Modal; its plain turn is the proven one
                             explain(name)

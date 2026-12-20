@@ -33,6 +33,9 @@ _PLAIN_RE = re.compile(r"\b" + _UUID + r"\b")
 _BANNER_RE = re.compile(r"(?im)^\s*(?:session|thread|conversation) id:\s*(" + _UUID + r")\s*$")
 JSON_KEYS = ("session_id", "sessionId", "sessionID", "thread_id", "threadId", "conversation_id", "conversationId")
 MAX_TEXT = 64 * 1024
+ANSWER_CLIS = ("copilot", "vibe", "agy", "amp")  # G-0381: their turn prints JSON that echoes the prompt, so the answer is read from the reply field
+WORKSPACE_REFUSED = re.compile(r"(?i)created in workspace")  # G-0381 (Q-1090): Muse refused to resume a session outside the folder it was made in
+MUSE_DROPPED_LINE = "Session probe: %s muse session dropped (made in another folder), created again"
 
 RESUME_FAILED_LINE = "Session probe: %s resume failed, created again (%s)"
 REASON_LINE = "Session probe: %s first turn failed (%s)"  # G-0374 (Q-1048): exit code and one scrubbed line, never an id
@@ -125,6 +128,66 @@ def fail_word(text) -> str:
     return "failed" if KIMI_FAILED.search(text) else "no_answer"
 
 
+def _json_values(text):
+    """The JSON values of an output: the whole text, or each line that is a JSON object or array."""
+    chunks = [text] + text.splitlines()
+    for chunk in chunks:
+        chunk = chunk.strip()
+        if chunk[:1] in ("{", "["):
+            try:
+                yield json.loads(chunk)
+            except ValueError:
+                continue
+
+
+def _parts_text(content):
+    """The text of a message `content`: a string, or a list of `{"type": "text", "text": ...}` parts."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(part.get("text", "") for part in content if isinstance(part, dict) and isinstance(part.get("text"), str))
+    return ""
+
+
+def answer_text(cli, text):
+    """G-0381: the reply a JSON turn printed, or None. copilot: `data.content` of the last `assistant.message` line. vibe: the last
+    message with the role `assistant` of its array. agy: `response` of its one object. amp: `result` of the `result` line.
+    The echo of the prompt (copilot `user.message`, vibe role `user`, amp `user`) never counts."""
+    if not isinstance(text, str):
+        return None
+    found = None
+    for value in _json_values(text[:MAX_TEXT]):
+        items = value if isinstance(value, list) else [value]
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if cli == "copilot" and item.get("type") == "assistant.message" and isinstance(item.get("data"), dict):
+                found = _parts_text(item["data"].get("content"))
+            elif cli == "vibe" and item.get("role") == "assistant":
+                found = _parts_text(item.get("content"))
+            elif cli == "agy" and isinstance(item.get("response"), str):
+                found = item["response"]
+            elif cli == "amp" and item.get("type") == "result" and isinstance(item.get("result"), str):
+                found = item["result"]
+    return found
+
+
+def answer_ok(cli, code, timed_out, text) -> bool:
+    """G-0381: exit code 0, no time out and the reply of `answer_text` is `ready` (case aside, a trailing `.` or `!` allowed)."""
+    if code != 0 or timed_out:
+        return False
+    answer = answer_text(cli, text)
+    if answer is None:  # no reply field: a plain text answer (the line `ready` alone), never the word inside a JSON echo
+        from umwayi import routeprobe
+        return routeprobe.answered(code, timed_out, text)
+    return answer.strip().lower().rstrip(".! ") == "ready"
+
+
+def workspace_refused(text) -> bool:
+    """G-0381 (Q-1090): the output says the session was created in another workspace (Muse refuses to resume it here)."""
+    return isinstance(text, str) and WORKSPACE_REFUSED.search(text) is not None
+
+
 def muse_ok(code, timed_out, text) -> bool:
     """G-0378 (Q-1074): a Muse turn prints a JSON event stream (`muse exec --json`), so no line is the word `ready` alone: the
     answer is the `text` of the completed run (`muse.final_text`). Exit code 0, no time out and that text is `ready`
@@ -145,8 +208,8 @@ def loose_ok(code, timed_out, text) -> bool:
 
 
 def pre_argv(cli, found):
-    """The command that creates the session before the turn, for the CLI that has one (amp: `threads new` prints the URL; cursor: `agent create-chat` prints the chat id), else None."""
-    return {"amp": [found, "threads", "new"], "cursor": [found, "create-chat"]}.get(cli)
+    """The command that creates the session before the turn, for the CLI that has one (cursor: `agent create-chat` prints the chat id), else None."""
+    return {"cursor": [found, "create-chat"]}.get(cli)  # G-0381: amp makes its thread in its first `-x` turn, no `threads new`
 
 
 MINIMAL = ("copilot", "vibe", "gemini")  # G-0374: CLIs whose session turn also carries optional flags; the retry drops them
@@ -161,10 +224,12 @@ def turn_argv(cli, found, prompt, sid=None, resume=False, minimal=False):
     if cli == "copilot":
         # G-0378 (Q-1070): this copilot refused our `--session-id UUID` for a NEW session on Modal ("No session or task matched"), so a
         # session is created with no id, its id is read from the output if it prints one, and `--resume ID` continues it
-        return [found] + ([] if minimal else ["--no-auto-update", "--no-color", "--silent"]) + ["-p", prompt] + (
+        # G-0381 (Q-1094): `--output-format json` prints the `session.start` line whose `data.sessionId` is the id to resume with
+        return [found] + ([] if minimal else ["--no-auto-update", "--no-color"]) + ["-p", prompt, "--output-format", "json"] + (
             ["--resume", sid] if resume and sid else [])
     if cli == "vibe":  # G-0378: no id of ours: the first turn starts a session, `--resume ID` continues the id read from its output
-        return [found] + ([] if minimal else ["--trust"]) + ["-p", prompt] + (["--resume", sid] if resume and sid else [])
+        # G-0381 (Q-1095): `--output json` prints an array of messages, each with its `sessionId`
+        return [found] + ([] if minimal else ["--trust"]) + ["-p", prompt, "--output", "json"] + (["--resume", sid] if resume and sid else [])
     if cli == "gemini":  # G-0378: the help names no resume by id, `-r latest` is the nearest and is used only when an id was read
         return [found] + ([] if minimal else ["--skip-trust"]) + ["-p", prompt] + (["-r", "latest"] if resume and sid else [])
     if cli == "hermes":  # G-0373: `chat --oneshot -q PROMPT`, `--resume SESSION_ID`; no flag sets an id
@@ -176,7 +241,10 @@ def turn_argv(cli, found, prompt, sid=None, resume=False, minimal=False):
     if cli == "droid":
         return [found, "exec", "-o", "json"] + (["-s", sid] if resume and sid else []) + [prompt]
     if cli == "amp":
-        return [found, "threads", "continue", sid, "-x", prompt] if sid else [found, "-x", prompt]
+        # G-0381 (Q-1096): `-x PROMPT --stream-json` prints JSON lines that carry `session_id` (`T-` and a UUID) and ends with a `result` line
+        if resume and sid:
+            return [found, "threads", "continue", sid, "-x", prompt, "--stream-json"]
+        return [found, "-x", prompt, "--stream-json"]
     if cli == "grok":
         return [found, "--output-format", "json", "--permission-mode", "plan"] + (["-r", sid] if resume and sid else []) + ["-p", prompt]
     if cli == "cursor":
@@ -184,5 +252,5 @@ def turn_argv(cli, found, prompt, sid=None, resume=False, minimal=False):
     if cli == "kimi":
         return [found] + (["-S", sid] if resume and sid else []) + ["-p", prompt]
     if cli == "agy":
-        return [found, "--mode", "plan"] + (["--conversation", sid] if resume and sid else []) + ["-p", prompt]  # G-0375: plan mode, that it is read only is unverified (G-0376)
+        return [found, "--mode", "plan"] + (["--conversation", sid] if resume and sid else []) + ["-p", prompt, "--output-format", "json"]  # G-0375, G-0381 (Q-1095): the JSON object has `conversation_id`;: plan mode, that it is read only is unverified (G-0376)
     raise ValueError("no session shape for this CLI")

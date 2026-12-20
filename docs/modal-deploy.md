@@ -545,7 +545,16 @@ the Claude turn of the admin's project, and no other CLI. No other secret name r
 Every slice prints one line first, before anything else: `Switches: session_probe off, model_rows off, seed_goal off, seed_queue off`
 (each word is `on` or `off`). The four `Switch:` lines with the request ceilings still follow later. An only-this run
 (`session-probe-now`) prints a second line before it starts anything: `Expected requests this run: up to N session probe turns and M
-model row turns`. N is three turns for each of the 14 helpers (the session or resume turn, one fresh or retry turn, the orientation
-turn). M is one turn for every model row: an only-this run is not held to the 12 row cap. The flag that makes a run only-this is
+model row turns`. N is five turns for each of the 14 helpers, the longest path of one (G-0381): a Muse record tries two folders, is dropped and made again, then the orientation turn and a plain turn; copilot and vibe take the resume, the create, the retry without optional flags, a fresh turn and the orientation turn. It counts the second attempt of an older Muse record. M is one turn for every model row: an only-this run is not held to the 12 row cap. The flag that makes a run only-this is
 written by `session-probe-now` and by nothing else: not the seed, not a default, not a name in the environment.
 
+**Session ids read from the first turn (G-0381).** Shapes seen on one real prompt each on the owner's Mac (ids made up here): copilot
+`-p PROMPT --output-format json` prints JSON lines, the first is `session.start` with `data.sessionId`, the reply is the `content` of the
+`assistant.message` line; vibe `-p PROMPT --output json` prints an array whose messages each carry `sessionId`, the reply is the last
+message with the role `assistant`; agy `-p PROMPT --output-format json` prints one object with `conversation_id` and `response`; amp
+`-x PROMPT --stream-json` prints JSON lines with `session_id` (`T-` and a UUID) and a final `result` line, and `amp threads continue ID -x
+PROMPT --stream-json` continues it. The probe judges the reply field, never the echo of the prompt. Kimi `-p PROMPT --output-format
+stream-json` fails on the owner's machine as well (exit 1, `Prompt turn ended with reason: failed`, its log names no cause): it is not a
+Modal fault and it is not fixed. A Muse session whose resume the CLI refuses because it was made in another folder is dropped, made again in
+the agent's folder in a new generation and given the context and the code map (`muse session dropped (made in another folder), created
+again`). None of this is proven on Modal until a run.

@@ -129,7 +129,7 @@ class FirstLineAndExpectedCountTests(unittest.TestCase):
         rows = sum(len(modelrows.rows(cli)) for cli in modelrows.ORDER)
         line = switches.expected_line(len(container.SESSION_CLIS))
         self.assertEqual(line, "Expected requests this run: up to %d session probe turns and %d model row turns"
-                         % (3 * len(container.SESSION_CLIS), rows))
+                         % (switches.TURNS_PER_HELPER * len(container.SESSION_CLIS), rows))
         self.assertGreater(rows, modelrows.MAX_ROWS_PER_SLICE, "an only-this run is not held to the 12 row cap")
 
     def run_slice_up_to_the_first_report(self, store, only):

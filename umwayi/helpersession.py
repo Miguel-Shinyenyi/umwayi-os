@@ -230,6 +230,18 @@ class Session:
             record["cwd"] = where
         return _write_record(self.root, self.agent_name, record)
 
+    def new_generation(self) -> bool:
+        """G-0381 (Q-1090): drop this helper's session and start a new one: the next generation, so a new id (`helper_session_id`),
+        no resume, and `note_start` writes a record with a count of 1 and no `oriented`, `cli_id` or `cwd` of the old one. Only the
+        holder of the lock may. False when it does not hold it."""
+        if not self.locked:
+            return False
+        self.generation += 1
+        self.id = helper_session_id(self.project, self.agent_name, self.generation)
+        self.resume = False
+        self.flags = flags(self.platform, self.id, False)
+        return True
+
     def oriented(self) -> bool:
         """Whether the record says this session was given the orientation (`umwayi/orient.py`) and still exists."""
         return bool(self.resume and isinstance((self.record or {}).get("oriented"), dict) and not is_stale(self.root, self.agent_name))

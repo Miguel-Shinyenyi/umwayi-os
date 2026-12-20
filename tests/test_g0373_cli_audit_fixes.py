@@ -154,7 +154,7 @@ class SessionShapeTests(unittest.TestCase):
             self.assertIn(name, container.SLICE_PROBE_ROUTES)
 
     def test_copilot_and_vibe_session_turns_carry_the_audited_words(self):
-        self.assertTrue({"--no-auto-update", "--no-color", "--silent"} <= set(clisession.turn_argv("copilot", "c", "P", "S")))
+        self.assertTrue({"--no-auto-update", "--no-color"} <= set(clisession.turn_argv("copilot", "c", "P", "S")))  # G-0381: `--silent` is gone, the turn asks for `--output-format json`
         self.assertIn("--trust", clisession.turn_argv("vibe", "v", "P", "S", False))
 
 

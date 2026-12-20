@@ -77,7 +77,8 @@ def spent_line(session_probe, model_rows, seed_goal, seed_queue) -> str:
 
 FIRST_LINE = "Switches: %s"
 EXPECTED_LINE = "Expected requests this run: up to %d session probe turns and %d model row turns"
-TURNS_PER_HELPER = 3  # an only-this run tries each helper once: the session or resume turn, one fresh or retry turn, the orientation turn
+TURNS_PER_HELPER = 5  # an only-this run tries each helper once; the most one can take (G-0381, Q-1088): a muse record tries two folders, drops
+# the session and creates it again, then the orientation turn and a plain turn; copilot, vibe: resume, create, the retry without optional flags, a fresh turn, orientation
 
 
 def first_line(states) -> str:
