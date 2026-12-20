@@ -858,13 +858,14 @@ class Driver:
         the slice (`deploy/seedqueue.py` says how and what it records). This file starts the commands; the module starts none.
         A fault is one line and never stops the slice."""
         try:
-            from deploy import boot, first_goal, seedqueue
+            from deploy import boot, container, first_goal, seedqueue
             from umwayi import kill
 
             def start(argv, timeout_s) -> tuple:  # this file is one of the files that start processes
                 try:
                     done = subprocess.run(argv, cwd=first_goal.TOOL, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                                          check=False, timeout=timeout_s, env={**os.environ, "PYTHONPATH": first_goal.TOOL})
+                                          check=False, timeout=timeout_s,
+                                          env=seedqueue.child_env(os.environ, first_goal.TOOL, container.CHILD_TOKEN_NAMES))
                     return done.returncode, (done.stdout or "") + (done.stderr or "")
                 except (OSError, subprocess.SubprocessError):
                     return -1, ""

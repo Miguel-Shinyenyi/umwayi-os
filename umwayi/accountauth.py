@@ -54,8 +54,10 @@ AUTH_REFUSED = "The sign in could not be verified."
 SIGNIN_MAX = 10  # attempts per source in the window, counted whether they succeed or not (G-0306 point 6)
 SIGNIN_WINDOW_S = 600
 SIGNIN_UNKNOWN_MAX = 30  # the shared bucket of callers with no known source: three times a known source (G-0338 point 1)
-SIGNIN_CLEAR_COMMAND = ("python3 -c 'import sys; from umwayi import accountauth; sys.exit(accountauth.main(sys.argv[1:]))' "
-                        "clear-lock --store DIR")  # the owner command, G-0343 point 1 (DIR holds `accounts/`)
+SIGNIN_CLEAR_COMMAND = ("python3 -c 'import sys, time; from umwayi import accountauth; "
+                        "sys.exit(accountauth.main(sys.argv[1:], now=time.strftime(\"%Y-%m-%dT%H:%M:%SZ\", time.gmtime())))' "
+                        "clear-lock --store DIR")  # the owner command, G-0343 point 1 (DIR holds `accounts/`); G-0374: it passes the time for the audit line
+SIGNIN_CLEAR_AUDIT = "signin-clear-audit"  # G-0345 point 4: one line per run, `{"at": time, "what": "cleared"|"none"}`, in the store folder
 SIGNIN_RESET_LINE = ("The sign in rate record could not be read and was reset. Every sign in is refused for 5 minutes; "
                      "the owner clears this now with: " + SIGNIN_CLEAR_COMMAND)
 SIGNIN_LOCK_S = 300  # a corrupt rate record locks every sign in for five minutes (fail closed, G-0338 point 1)
@@ -420,7 +422,22 @@ def clear_signin_lock(store) -> bool:
     return True
 
 
-def main(argv, out=None) -> int:
+def audit_clear(store, cleared, now) -> bool:
+    """G-0345 point 4 (G-0374): one audit line each time the owner command runs: the time (the word `unknown` when the caller gave
+    none) and the word `cleared` or `none`. Nothing else, no secret. False when the line could not be written."""
+    word = "cleared" if cleared else "none"
+    stamp = now if isinstance(now, str) and re.fullmatch(r"[0-9T:Z.+-]{1,40}", now) else "unknown"
+    try:
+        path = store.counter_path(SIGNIN_CLEAR_AUDIT)
+        with store.locked():
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps({"at": stamp, "what": word}, sort_keys=True) + "\n")
+    except (OSError, accounts.AccountsError):
+        return False
+    return True
+
+
+def main(argv, out=None, now=None) -> int:
     """The owner command that clears the sign in lock, run as `SIGNIN_CLEAR_COMMAND` (the shell line passes `sys.argv[1:]`; this
     module imports no `sys`). It opens the file store under DIR (the folder that holds `accounts/`, `/vol/accounts` on Modal),
     needs no web route and no account. `out` is a file like object, the standard output when left out. Exit 0 after it cleared
@@ -440,4 +457,6 @@ def main(argv, out=None) -> int:
         say("The sign in lock could not be cleared.")
         return 2
     say("The sign in lock was cleared." if cleared else "There was no sign in lock.")
+    if not audit_clear(store, cleared, now):
+        say("The audit line could not be written.")
     return 0

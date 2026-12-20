@@ -16,6 +16,7 @@ from umwayi import clisession, helpersession, sessionprobe
 UUID = "0199aaaa-bbbb-4ccc-8ddd-eeeeffff0001"
 THREAD = "T-" + UUID
 CHAT = "0199aaaa-bbbb-4ccc-8ddd-eeeeffff0002"
+OC_ID = "ses_abc12345XYZ67890"  # G-0374: OpenCode makes its own id and prints it as sessionID in `run --format json`
 
 
 class Fake:
@@ -39,7 +40,7 @@ class Fake:
         if cli in self.refuse and ("--session-id" in words or "-s" in words or "-S" in words or "--conversation" in words):
             return Done(2, b"error: unknown option")
         resuming = ("resume" in words or "--resume" in words or "-S" in words or words[1:3] == ["threads", "continue"]
-                    or (cli == "droid" and "-s" in words) or (cli == "grok" and "-r" in words))
+                    or (cli in ("droid", "opencode") and "-s" in words) or (cli == "grok" and "-r" in words))
         if cli in self.no_resume and resuming and cli not in self.created:
             return Done(1, b"no such session")
         if not resuming:
@@ -52,6 +53,8 @@ class Fake:
             return Done(0, (CHAT + "\n").encode())
         if cli == "amp" and words[1:3] == ["threads", "new"]:
             return Done(0, f"https://ampcode.com/threads/{THREAD}\n".encode())
+        if cli == "opencode" and "run" in words and "--format" in words and cli not in self.no_id:
+            return Done(0, ('{"type":"text","sessionID":"%s","part":{"text":"ready"}}\n' % OC_ID).encode())
         if cli == "codex" and cli not in self.no_id:
             return Done(0, ('{"type":"thread.started","thread_id":"%s"}\n{"type":"message","text":"ready"}\n' % UUID).encode())
         if cli == "droid" and cli not in self.no_id:
@@ -81,9 +84,12 @@ class ShapeTests(unittest.TestCase):
                          ["/c", "--no-auto-update", "--no-color", "--silent", "-p", "P", "--session-id", "ID"])
         self.assertEqual(clisession.turn_argv("vibe", "/v", "P", "ID", False), ["/v", "--trust", "-p", "P", "--session-id", "ID"])
         self.assertEqual(clisession.turn_argv("vibe", "/v", "P", "ID", True), ["/v", "--trust", "-p", "P", "--resume", "ID"])
-        for resume in (False, True):
-            argv = clisession.turn_argv("opencode", "/o", "P", "ID", resume)
-            self.assertEqual(argv[argv.index("-s"):argv.index("-s") + 2], ["-s", "ID"])
+        # G-0374: OpenCode makes its own `ses_` id: no -s on the first turn, `-s ID` when resuming, JSON output both times
+        first = clisession.turn_argv("opencode", "/o", "P", None, False)
+        self.assertNotIn("-s", first)
+        self.assertEqual(first[first.index("--format") + 1], "json")
+        again = clisession.turn_argv("opencode", "/o", "P", OC_ID, True)
+        self.assertEqual(again[again.index("-s"):again.index("-s") + 2], ["-s", OC_ID])
 
     def test_read_clis_create_plain_and_resume_with_the_read_id(self):
         self.assertEqual(clisession.turn_argv("codex", "/x", "P", None, False),
@@ -156,9 +162,9 @@ class CliProbeTests(Base):
         fake = Fake()
         counts = self.run_step(fake)
         text = self.text()
-        for cli in ("opencode", "copilot", "vibe", "grok"):
+        for cli in ("copilot", "vibe", "grok"):
             self.assertIn(f"Session probe: {cli} created (works), context and code map given", text, cli)
-        for cli in ("codex", "droid", "cursor"):
+        for cli in ("opencode", "codex", "droid", "cursor"):
             self.assertIn(f"Session probe: {cli} created (works), session id kept", text, cli)
             self.assertIn(f"Session probe: {cli} created (works), context and code map given", text, cli)
         self.assertIn("Session probe: amp created (works), session id kept", text)
@@ -226,14 +232,14 @@ class CliProbeTests(Base):
         self.assertIsInstance(helpersession.read_record(self.root, "vibe").get("oriented"), dict)
 
     def test_a_refused_session_word_is_probed_in_a_fresh_turn_and_the_helper_stays(self):
-        fake = Fake(refuse=("copilot", "opencode"))
+        fake = Fake(refuse=("copilot", "vibe"))
         counts = self.run_step(fake)
         text = self.text()
         self.assertIn("Session probe: copilot created, its session flag was refused, probed in a fresh turn (works)", text)
-        self.assertIn("Session probe: opencode created, its session flag was refused, probed in a fresh turn (works)", text)
+        self.assertIn("Session probe: vibe created, its session flag was refused, probed in a fresh turn (works)", text)
         self.assertEqual(counts["failed"], 0)
         self.assertIn("copilot", counts["worked"])
-        self.assertIn("opencode", counts["worked"])
+        self.assertIn("vibe", counts["worked"])
         self.assertIsNone(helpersession.read_record(self.root, "copilot"))  # no session was made, no record
 
     def test_a_cli_that_cannot_answer_at_all_is_failed_and_gets_nothing(self):

@@ -372,8 +372,8 @@ not three) resumes its one project session when the project holds an id, or crea
 session's turn, and the answer decides which helpers are used. A newly created session that answered then gets the context and
 the code map as its next turn. A resumed session already holds them. A helper that did not answer gets nothing.
 
-Each CLI has its own session words, read from its `--help` (`umwayi/clisession.py`). Claude Code, Muse, Copilot, Vibe, OpenCode and
-Grok are given the project's session id. Codex, Droid, Amp and Cursor (the program `agent`, `agent create-chat`) cannot be given one, so the id is read,
+Each CLI has its own session words, read from its `--help` (`umwayi/clisession.py`). Claude Code, Muse, Copilot, Vibe and
+Grok are given the project's session id. OpenCode makes its own `ses_` id (a UUID of ours was refused on Modal), so like Codex, Droid, Amp and Cursor (the program `agent`, `agent create-chat`) it cannot be given one, so the id is read (OpenCode: `sessionID` of `run --format json`),
 kept in the project's session record and passed back next time. Kimi and Agy resume by id but print none that is searched for, so
 they are probed in a fresh turn and their line says `session id not readable from its output`. A resume that does not answer is created again (`resume failed, created again`), and a
 session word the CLI refuses is probed in a fresh turn (`its session flag was refused`), so a wrong flag never removes a
@@ -399,6 +399,21 @@ loop were not started`. The flag is cleared by that slice. Read the `Session pro
 ### Sign-in checks and model rows (G-0373)
 
 Before the session probe the slice prints `Sign-in check: NAME signed in|not signed in|not known` for Cursor (`agent status`), Droid (`doctor --checks auth --json`), OpenCode (`auth list --format json`), Agy (`usage --json`), Amp (`usage`) and Grok (`models`). It is advisory and decides nothing. After the sessions the slice probes each model of OpenCode (10), Grok (2), Agy (8) and Codex (12) alone and prints `Model probe: CLI:MODEL works|did not work` and one `Model rows:` line. No model is free until you set its row to `free` in `FREE_MARKS` of `umwayi/modelrows.py` after reading your plan. The real sign in words are in the hints: `copilot login --device-code`, `kimi login`, `amp login`, `agy login`; the help of droid and vibe shows none.
+
+### What went wrong in the first run, and what the next run prints (G-0374)
+
+The first real run (2026-12-20) showed Muse, Kimi and Amp failing with `no_answer`, Vibe `not_signed_in`, and OpenCode and Copilot
+refusing the session word. Every failed turn now adds one line, `Session probe: NAME first turn failed (exit N: the first line it
+printed)`, scrubbed to the allowlist and 80 characters (an id becomes `<redacted>`), so the next log says why. Muse retries a failed
+session turn as its plain turn (`session turn failed, probed in a fresh turn`). Copilot, Vibe and Gemini retry once with the session
+word alone, without their optional flags. A `Sign-in check: NAME not known` line carries the exit code and the first line the status
+command printed. Droid's check reads the `auth` entries of `doctor --checks auth --json`. The model rows have their own third of the
+slice and start at a different row each UTC day, so the Codex and Agy models are reached.
+
+Session files are not encrypted and they keep the chat text. Never paste a key or a password into a helper chat on Modal.
+
+The owner command that clears the sign in lock writes one audit line (`{"at": time, "what": "cleared"|"none"}`) to
+`accounts/signin-clear-audit.json` each time it runs.
 
 ## The story as a video
 

@@ -209,11 +209,12 @@ class ModelRowTests(unittest.TestCase):
             which = lambda n: "/bin/" + n if n in ("opencode", "grok") else None
             worked = container.model_rows_step(project, {"grok": True}, which, lines.append, root, "2026-12-20", 600, turn, now=lambda: NOW,
                                                run=run, cwd=tmp)
-            self.assertEqual(worked, ["opencode:opencode/one-free", "opencode:opencode/two-free", "grok:grok-4.6"])
+            self.assertEqual(sorted(worked), ["grok:grok-4.6", "opencode:opencode/one-free", "opencode:opencode/two-free"])  # G-0374: the order starts at a row of the day
             text = "\n".join(lines)
             self.assertIn("Model probe: grok:grok-4.5 did not work (no_answer)", text)
             self.assertIn("Model probe: grok:grok-4.6 works (free: unconfirmed)", text)
-            self.assertIn("Model rows: opencode:opencode/one-free (free: unconfirmed)", lines[-1])
+            self.assertTrue(lines[-1].startswith("project toy: Model rows: "), lines[-1])
+            self.assertIn("opencode:opencode/one-free (free: unconfirmed)", lines[-1])
             self.assertEqual(sum(1 for c, _ in seen if c == "grok"), 2)
 
     def test_a_row_is_tried_twice_a_day_and_a_working_row_is_not_probed_again(self):

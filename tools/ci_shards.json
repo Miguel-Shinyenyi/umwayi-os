@@ -1300,6 +1300,10 @@
    "seconds": 2.0,
    "shard": 2
   },
+  "tests/test_g0374_probe_fixes.py": {
+   "seconds": 2.0,
+   "shard": 4
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

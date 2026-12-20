@@ -102,6 +102,30 @@ def remaining(root, done: dict, titles: dict | None = None) -> int:
     return sum(1 for rid, title in titles.items() if done.get(rid) != _sha(title))
 
 
+# G-0374 (G-0345 point 3, Q-1037): the child that starts `goal next` gets these names and no others, not the whole environment of the
+# driver. The words of the run itself (PATH, HOME, the locale), the folders `gh` and git read, the token names the caller gives
+# (`deploy/container.py` CHILD_TOKEN_NAMES: the GitHub token the goal push and the claim need, the one subscription token a CLI
+# takes; this file names no token), and the `UMWAYI_` words of ours. Any other name, a key of another service among them, stays
+# behind. A name of ours that looks like a secret is dropped even so.
+CHILD_ENV_NAMES = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "TERM", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+                   "XDG_CACHE_HOME", "GH_CONFIG_DIR", "GH_HOST", "MODAL_IS_REMOTE", "PYTHONDONTWRITEBYTECODE")
+_SECRET_WORDS = ("KEY", "SECRET", "PASSWORD", "TOKEN")
+
+
+def child_env(environ, tool, token_names=()) -> dict:
+    """The environment of the `goal next` child: the allowed names that are set (CHILD_ENV_NAMES and `token_names`), PYTHONPATH =
+    `tool`, and every `UMWAYI_` name whose own text holds no secret word. Never raises."""
+    allowed = set(CHILD_ENV_NAMES) | set(token_names)
+    env = {}
+    for name, value in dict(environ or {}).items():
+        if not isinstance(name, str) or not isinstance(value, str):
+            continue
+        if name in allowed or (name.startswith("UMWAYI_") and not any(w in name for w in _SECRET_WORDS)):
+            env[name] = value
+    env["PYTHONPATH"] = tool
+    return env
+
+
 def start_argv(root: str, guide: str) -> list:
     import sys
     return [sys.executable, "-m", "umwayi", "--root", str(root), "goal", "next", "--guide", guide,
