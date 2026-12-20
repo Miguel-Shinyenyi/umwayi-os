@@ -192,6 +192,10 @@ def _print(line="") -> None:
     print("\n".join(_stamped(part) for part in str(line).split("\n")), flush=True)
 
 
+SEED_GOAL_IDLE = {"none": "nothing to seed (no seeded main goal waits)", "same": "nothing to push (this main goal was pushed before)"}
+SEED_QUEUE_IDLE = {"none": "nothing to start (no seeded queue waits)", "stopped": "not started (a stop flag or the kill flag is set)"}
+
+
 class Driver:
     def __init__(self, project, home=None, slice_s=SLICE_S, out=_print, spawn=_spawn, clone=_clone, mono=time.monotonic,
                  sleep=time.sleep, today=_today, environ=None, post=None, fetch=None, git=_git, goal_stop=_goal_stop):
@@ -441,8 +445,8 @@ class Driver:
                         "Nothing else was changed by this entry."))
                 except Exception:  # noqa: BLE001
                     pass
-        except Exception:  # noqa: BLE001
-            self.out(f"Project {self.p.id}: old plans could not be looked for.")
+        except Exception as e:  # noqa: BLE001  G-0384 (Q-1117): the class only, never the text
+            self.out(f"Project {self.p.id}: old plans could not be looked for (fault {type(e).__name__}).")
         if stopped:
             self.out(f"Project {self.p.id}: {len(stopped)} old plan(s) that were never approved were stopped: {', '.join(stopped)}.")
         return stopped
@@ -865,8 +869,10 @@ class Driver:
         (`deploy/seedgoal.py`). A fault is one line and never stops the slice."""
         try:
             from deploy import seedgoal
-            return seedgoal.step(self.root, out=lambda line: self.out(f"Project {self.p.id}: {line}"), today=self.today(),
+            word = seedgoal.step(self.root, out=lambda line: self.out(f"Project {self.p.id}: {line}"), today=self.today(),
                                  spent=self.spent["seed_goal"], **seams)
+            self.seed_idle_line("seed_goal", "UMWAYI_SEED_GOAL", word, SEED_GOAL_IDLE)
+            return word
         except Exception as e:  # noqa: BLE001
             self.out(f"[{self.p.id}] Main goal: the seeded main goal could not be pushed ({type(e).__name__}), the slice goes on.")
             return "failed"
@@ -890,14 +896,25 @@ class Driver:
                     return -1, ""
             seams.setdefault("run", start)
             seams.setdefault("guide_of", lambda root: boot.pick_guide(root, getattr(self.p, "guides", ())))
-            return seedqueue.step(self.root, out=lambda line: self.out(f"Project {self.p.id}: {line}"), cap_uu=self.p.daily_cap_uu,
+            word = seedqueue.step(self.root, out=lambda line: self.out(f"Project {self.p.id}: {line}"), cap_uu=self.p.daily_cap_uu,
                                   spent_uu=rootstate.spent_today_uu(self.root, self.today()), main_word=main_word,
                                   kill_stopped=kill.stopped(kill.state(self.root)), stop_asked=self.stop_asked(),
                                   budget_s=self.slice_s // 3, mono=self.mono, environ=self.environ, today=self.today(),
                                   spent=self.spent["seed_queue"], **seams)
+            self.seed_idle_line("seed_queue", "UMWAYI_SEED_QUEUE", word, SEED_QUEUE_IDLE)
+            return word
         except Exception as e:  # noqa: BLE001
             self.out(f"[{self.p.id}] Queue: the seeded rows could not be pushed ({type(e).__name__}), the slice goes on.")
             return "failed"
+
+    def seed_idle_line(self, name, env_name, word, table) -> None:
+        """G-0384 (Q-1118): a seed step whose switch is ON and that did nothing and printed nothing says so in one line. The
+        word is the fixed word the step returned; only the words in `table` print, and nothing else is said."""
+        try:
+            if str(self.environ.get(env_name, "")).strip() == "1" and word in table:
+                self.out(f"Project {self.p.id}: {name}: {table[word]}")
+        except Exception:  # noqa: BLE001  a report line never stops the slice
+            pass
 
     def print_spent(self) -> None:
         """G-0376 (guide G-0347 point 4): one line with the MEASURED requests of each spending step of this slice. The container
@@ -918,6 +935,10 @@ class Driver:
         try:
             from deploy import boot, first_goal
             from umwayi import kill
+            if getattr(self, "_boot_tried", False):  # G-0384: the day limit is off, so one try per slice is kept here
+                self.out(f"[{self.p.id}] {boot.LINE_SKIP_SLICE}")
+                return False
+            self._boot_tried = True
 
             def start(argv) -> int:  # this file is one of the files that start processes; boot.py starts none
                 try:

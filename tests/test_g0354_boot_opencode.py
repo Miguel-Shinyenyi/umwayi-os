@@ -3,6 +3,7 @@ signed in when its login files are present and its credentials import worked (Q-
 import tempfile
 import types
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from deploy import boot, container
@@ -24,7 +25,8 @@ class SkipLineTests(unittest.TestCase):
         marker = Path(self.f.root) / ".umwayi" / f"boot-{TODAY}"
         marker.parent.mkdir(parents=True)
         marker.write_text("x\n")
-        lines = self.skipped()
+        with mock.patch.object(boot, "DAY_LIMIT", True):  # G-0384: the day limit is off by the owner's word; this tests it back on
+            lines = self.skipped()
         self.assertEqual(len(lines), 1)
         self.assertIn(f"boot-{TODAY}", lines[0])
 

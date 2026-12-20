@@ -4817,6 +4817,7 @@ Every reason line of a failed turn, a sign-in check and a model row is scrubbed 
  The codex fix of G-0383 is a hypothesis: `.codex/sessions` is kept because the help of `codex exec resume` says `--ephemeral` skips persisting session files, and the folder is absent on the owner's Mac; a failed resume prints the folder names so the next run shows the truth. The agy conversations (`.gemini/antigravity-cli/conversations`, one sqlite file each) are kept the same way and are unscrubbed text like every kept history. The name filter of those diagnostic lines drops a name with auth, token, credential, key, secret, oauth or password in it and shows the rest.
  The shadow rows still needed count only rows that matched the owner; an unsettled row does not count, and a disagreeing row gives no number, so the line is then not printed. The skip line is printed only when a plan waits or a task needs an answer.
  A route CLI (copilot, droid) is not a role of the loop: it takes a seat only when a helper reaches a usage limit and only with the owner line `accept NAME` and a recorded probe; whether the goal loop fills seats from `umwayi/routeswitch.py` on Modal is not proven by any run.
+ The once a day limit of Boot is off by the owner's word of 2026-12-20 until the loop works perfectly: Boot can start one planning goal in every slice (not two in one slice), and each goal uses helper requests. A goal in play, the stop and kill flags and the daily cap still block it. Set `boot.DAY_LIMIT` True to return the limit.
 
 ## Agent aliases (G-0321), found while building it
 
