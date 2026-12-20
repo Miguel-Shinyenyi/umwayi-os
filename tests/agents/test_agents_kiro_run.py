@@ -180,7 +180,8 @@ class KiroYesTests(KiroRunCase):
                          ["chat", "--v3", "--no-interactive", "--agent", "site-agent", "--trust-tools=read_file"])
         r = self.run_kiro("kiro-none", READ)
         self.assertEqual(r.returncode, 0)
-        self.assertEqual(self.started()[-1]["argv"], ["chat", "--v3", "--no-interactive"])
+        # G-0382: one session per helper CLI and project, so the second agent resumes the one Kiro conversation
+        self.assertEqual(self.started()[-1]["argv"], ["chat", "--v3", "--no-interactive", "--resume"])
         self.assertEqual(self.tools()[-1]["decision"], "deny-untrusted")  # nothing trusted, nothing runs
         for c in self.started():
             for bad in agents.FORBIDDEN_FLAGS:
