@@ -396,6 +396,14 @@ modal run deploy/modal_projects.py::once --project self --slice-seconds 600
 That slice does the session probe, saves the snapshot and ends with `Session probe only: the seed pushes, Boot and the goal
 loop were not started`. The flag is cleared by that slice. Read the `Session probe:` lines and the `Session probes:` summary.
 
+G-0377 (Modal run 2 of 2026-12-20): one run is ONE try of a helper, not one per turn, and a helper is tried twice a day at most, so
+a third run of the day skips every helper (`skipped (tried twice today)`). To run again today on purpose, add `--again`:
+`python3 -m deploy.container session-probe-now self --again`. The next only-this slice then clears the day record first, which is
+your explicit go. The model rows have their own third of the slice and each row turn has 40 seconds, so a slice of 600 seconds
+reaches about 14 rows; to probe all 30 rows in one run use `--slice-seconds 1500`. A failed line now names its reason: the notice
+line `Reading additional input from stdin` is skipped and the first line that looks like an error is shown. Every helper turn is
+started with its stdin closed.
+
 
 ### Sign-in checks and model rows (G-0373)
 

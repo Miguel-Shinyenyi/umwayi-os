@@ -53,12 +53,20 @@ def due(record, cli, day, only=False) -> str:
     return ""
 
 
-def note(root, cli, day, ok) -> bool:
-    """Count one try of the helper today. False when the file could not be written (never an error)."""
+def note(root, cli, day, ok, run=None) -> bool:
+    """Count one try of the helper today. False when the file could not be written (never an error). G-0377 (Q-1062): with a
+    `run` id, every turn of ONE run is one try (a create turn and its fresh fallback turn no longer use both daily tries), and
+    a worked turn of the run stays worked. Without a run id every call counts, as before."""
     record = load(root)
     row = record.get(cli) if isinstance(record.get(cli), dict) else {}
-    tries = row.get("tries", 0) if row.get("day") == day and isinstance(row.get("tries"), int) else 0
-    record[cli] = {"day": day, "tries": tries + 1, "ok": bool(ok)}
+    same_day = row.get("day") == day
+    tries = row.get("tries", 0) if same_day and isinstance(row.get("tries"), int) else 0
+    if run is not None and same_day and row.get("run") == run and tries:
+        record[cli] = {"day": day, "tries": tries, "ok": bool(ok) or row.get("ok") is True, "run": run}
+    else:
+        record[cli] = {"day": day, "tries": tries + 1, "ok": bool(ok)}
+        if run is not None:
+            record[cli]["run"] = run
     try:
         path = Path(root) / FILE
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -73,3 +81,15 @@ def note(root, cli, day, ok) -> bool:
 def summary(created, resumed, failed, no_flag, given) -> str:
     return (f"Session probes: {created} created, {resumed} resumed, {failed} failed, {no_flag} without a session flag; "
             f"context and code map given to {given}")
+
+
+def clear(root) -> bool:
+    """G-0377 (Q-1062): the owner's `session-probe-now PROJECT --again`: drop the day record so the next only-this run probes
+    every helper again. True when there is no record afterwards (also when there was none)."""
+    try:
+        (Path(root) / FILE).unlink()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return True

@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 
 from deploy import driver, logins as login_store, seed, snapshot
 from umwayi import muse as muse_route
@@ -246,18 +247,34 @@ def scrub_lines(text, count=OUTPUT_LINES) -> list:
 REASON_MAX = 80  # characters of the scrubbed line a failed probe turn shows (G-0374, Q-1048)
 
 
-def turn_reason(code, timed, text) -> str:
-    """Why a probe turn failed, for one log line: `timed out` or `exit N`, then the first line it printed, cut down by
+_NOISE = re.compile(r"(?i)^\s*reading (additional )?(input|prompt) from stdin")  # an info line some CLIs print before the real result
+_ERRORISH = re.compile(r"(?i)error|fail|denied|unauthori|not (supported|available|found|allowed|signed)|invalid|refused|quota|limit|expired")
+
+
+def _reason_line(text) -> str:
+    """G-0377 (Q-1059): the line of a failed turn worth showing: the notice lines are dropped (the codex `Reading additional input
+    from stdin` hid the real error on Modal), and the first line that looks like an error wins over the first line."""
+    lines = [ln for ln in (text or "").splitlines() if ln.strip() and not _NOISE.match(ln)]
+    return next((ln for ln in lines if _ERRORISH.search(ln)), lines[0] if lines else "")
+
+
+def turn_reason(code, timed, text, fault="") -> str:
+    """Why a probe turn failed, for one log line: `timed out` or `exit N`, then one line it printed (`_reason_line`), cut down by
     `scrub_head` (allowlist, runs of 20 or more token characters such as an id become `<redacted>`) and to REASON_MAX characters.
-    Empty when there is nothing to say. Names and numbers only; it never shows more than that one line."""
+    G-0377 (Q-1060): `fault NAME` when the program could not be run at all (the exception class only), and `empty output` when it
+    exited with nothing to read. Empty when there is nothing to say. Names and numbers only; it never shows more than one line."""
     parts = []
     if timed:
         parts.append("timed out")
     elif isinstance(code, int) and not isinstance(code, bool):
         parts.append("exit %d" % code)
-    head = scrub_head(text) if isinstance(text, str) else None
+    elif fault:
+        parts.append(("fault " + str(fault))[:40])
+    head = scrub_head(_reason_line(text)) if isinstance(text, str) else None
     if head:
         parts.append(head[:REASON_MAX])
+    elif not timed and isinstance(code, int) and not isinstance(code, bool) and isinstance(text, str) and code == 0 and not text.strip():
+        parts.append("empty output")
     return ": ".join(parts)
 
 
@@ -636,6 +653,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             run(as_user(project, ["git", "config", "--global", key, value]), env=env)
         driver_s = slice_s
         only = snapshot.session_probe_only_asked(store)
+        if only and snapshot.session_probe_again(store):  # G-0377 (Q-1062): the owner's --again: probe every helper again today
+            from umwayi import sessionprobe as _sp
+            _sp.clear(os.path.join(project.home, "root"))
         states = switch_states(project, store, environ)  # G-0375: every step that spends requests is off until the owner turns it on
         from umwayi import switches
         for name in switches.NAMES:
@@ -808,8 +828,8 @@ def main(argv=None, out=print, **kw) -> int:
     from deploy import projects as pj
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv and argv[0] == "session-probe-now":
-        dry = "--dry-run" in argv
-        rest = [a for a in argv if a != "--dry-run"]
+        dry, again = "--dry-run" in argv, "--again" in argv
+        rest = [a for a in argv if a not in ("--dry-run", "--again")]
         try:
             if len(rest) < 2 or len(rest) % 2:
                 raise ValueError
@@ -818,9 +838,9 @@ def main(argv=None, out=print, **kw) -> int:
                 raise ValueError
             project = pj.find(pj.load(options.get("--projects", pj.FILE)), rest[1])
         except (ValueError, pj.ProjectsError):
-            out("usage: python3 -m deploy.container session-probe-now PROJECT [--dry-run] [--projects FILE] [--store DIR]")
+            out("usage: python3 -m deploy.container session-probe-now PROJECT [--dry-run] [--again] [--projects FILE] [--store DIR]")
             return 64
-        return session_probe_now(project, options.get("--store", f"/vol/{project.id}"), dry_run=dry, out=out, **kw)["exit"]
+        return session_probe_now(project, options.get("--store", f"/vol/{project.id}"), dry_run=dry, out=out, again=again, **kw)["exit"]
     if argv and argv[0] == "switch":
         try:
             if len(argv) < 4 or len(argv) % 2 or argv[3] not in ("on", "off"):
@@ -1171,7 +1191,7 @@ def signin_check_step(project, on_volume, which, environ, out, run=None, now=tim
         if not found or not (on_volume.get(cli) or cli == "opencode"):
             continue
         env = status_env(cli, environ or {}, project)
-        code, text, timed = None, "", False
+        code, text, timed, fault = None, "", False, ""
         try:
             done = run_capped(as_user(project, [found, *tail]), cwd=project.home if os.path.isdir(project.home) else None, env=env,
                               stdin=subprocess.DEVNULL, timeout=STATUS_S)
@@ -1180,16 +1200,16 @@ def signin_check_step(project, on_volume, which, environ, out, run=None, now=tim
             text = (raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw))[:signincheck.MAX_TEXT]
         except subprocess.TimeoutExpired:
             timed = True
-        except (OSError, subprocess.SubprocessError, ValueError):
-            pass
+        except (OSError, subprocess.SubprocessError, ValueError) as err:
+            fault = type(err).__name__
         states[cli] = signincheck.judge(cli, code, text, timed)
-        why = turn_reason(code, timed, text) if states[cli] == signincheck.UNKNOWN else ""
+        why = turn_reason(code, timed, text, fault) if states[cli] == signincheck.UNKNOWN else ""
         out(f"project {project.id}: " + signincheck.line(cli, states[cli], why))
     return states
 
 
 def model_rows_step(project, on_volume, which, out, root, day, left_s, turn, now=time.time, run=None, cwd=None, only=False,
-                    explain=None) -> list:
+                    explain=None, run_id=None) -> list:
     """G-0373 (M2 of the CLI audit): for a CLI with several models (`umwayi/modelrows.py`), probe each model alone in a fresh,
     read only turn with the CLI's own model flag, at most MAX_ROWS_PER_SLICE rows a slice and TRIES_PER_DAY a day per row, and
     only while `left_s` seconds are left. G-0374 (Q-1050): the caller gives the rows their OWN time share (the session probe's
@@ -1227,8 +1247,9 @@ def model_rows_step(project, on_volume, which, out, root, day, left_s, turn, now
                 worked.append(name)
             continue
         probed += 1
-        ok, word = turn(cli, modelrows.turn_argv(cli, programs[cli], model, routeprobe_prompt()), loose=cli in modelrows.JSON_TURNS)
-        sessionprobe.note(root, name, day, ok)
+        ok, word = turn(cli, modelrows.turn_argv(cli, programs[cli], model, routeprobe_prompt()), loose=cli in modelrows.JSON_TURNS,
+                        timeout=MODEL_ROW_S)
+        sessionprobe.note(root, name, day, ok, run_id)
         if ok:
             worked.append(name)
             out(f"project {project.id}: " + modelrows.PROBE_LINE % (name, modelrows.mark(cli, model)))
@@ -1257,6 +1278,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
 
     root = os.path.join(project.home, "root")
     begun, day = now(), sessionprobe.today(now())
+    run_id = uuid.uuid4().hex[:12]  # G-0377 (Q-1062): every turn of this run is ONE try of a helper
     counts = {"created": 0, "resumed": 0, "failed": 0, "no_flag": 0, "given": 0, "worked": [], "turns": 0, "row_turns": 0}  # G-0376: turns are measured
     cwd = os.path.join(project.home, PROBE_CWD)
     os.makedirs(cwd, mode=0o700, exist_ok=True)
@@ -1268,7 +1290,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
     budget = slice_s // probecount.PROBE_SHARE
 
     seen = [""]  # the text (at most MAX_OUT) of the last turn: only G-0372 reads it, to find an id, and never prints it
-    last = [None, False, ""]  # G-0374: code, timed out and text of the last turn, for the one reason line of a failure
+    last = [None, False, "", ""]  # G-0374: code, timed out and text of the last turn, for the one reason line of a failure
 
     def explain(name, project_id=None):
         """One line with the exit code and the one scrubbed line of the last failed turn (`turn_reason`), when there is one."""
@@ -1278,7 +1300,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
             out(clisession.REASON_LINE % (name, why) if project_id is None else
                 f"project {project_id}: " + modelrows.REASON_LINE % (name, why))
 
-    def turn(cli, argv, loose=False, plain=False):
+    def turn(cli, argv, loose=False, plain=False, timeout=None):
         """(ok, word) of one turn as the project user. The word is a fixed one, never an output text. `loose`: the answer is JSON,
         so the word `ready` anywhere counts (`clisession.loose_ok`). `plain`: a command that makes no model turn (amp threads
         new): only the exit code counts."""
@@ -1287,15 +1309,16 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
         counts["turns"] += 1  # G-0376: every turn the step runs is one request, measured here
         code, text, timed = None, "", False
         seen[0] = ""
-        last[:] = [None, False, ""]
+        last[:] = [None, False, "", ""]
         try:
-            done = run_capped(as_user(project, argv), cwd=cwd, env=penv, stdin=subprocess.DEVNULL, timeout=PLATFORM_S)
+            done = run_capped(as_user(project, argv), cwd=cwd, env=penv, stdin=subprocess.DEVNULL, timeout=timeout or PLATFORM_S)
             code = getattr(done, "returncode", None)
             raw = getattr(done, "stdout", b"") or b""
             text = (raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw))[:routeprobe.MAX_OUT]
         except subprocess.TimeoutExpired:
             timed = True
-        except (OSError, subprocess.SubprocessError, ValueError):
+        except (OSError, subprocess.SubprocessError, ValueError) as err:
+            last[:] = [None, False, "", type(err).__name__]
             return False, "fault"
         seen[0] = text
         if plain:
@@ -1303,7 +1326,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                 return True, "ready"
         elif (clisession.loose_ok(code, timed, text) if loose else routeprobe.answered(code, timed, text)):
             return True, "ready"
-        last[:] = [code, timed, text]
+        last[:] = [code, timed, text, ""]
         return False, "timed_out" if timed else ("not_signed_in" if routeprobe.SIGNIN.search(text) else "no_answer")
 
     def give_orientation(cli, name, sess, argv_for, loose=False):
@@ -1371,14 +1394,14 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
             if resumed:
                 ok, word = turn(cli, clisession.turn_argv(cli, found, routeprobe.PROMPT, sid, True), loose=loose)
                 if ok:
-                    sessionprobe.note(root, name, day, True)
+                    sessionprobe.note(root, name, day, True, run_id)
                     sess.note_start()
                     counts["worked"].append(cli)
                     counts["resumed"] += 1
                     out(sessionprobe.RESUMED_LINE % name)
                     return
                 if word != "no_answer":
-                    sessionprobe.note(root, name, day, False)
+                    sessionprobe.note(root, name, day, False, run_id)
                     counts["failed"] += 1
                     out(sessionprobe.FAILED_LINE % (name, word))
                     explain(name)
@@ -1389,7 +1412,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
             if not ok and word == "no_answer":
                 explain(name)  # the reason of the refused session turn, before the fresh turn replaces it
                 ok, word = fresh_turn(cli, found, name)
-                sessionprobe.note(root, name, day, ok)
+                sessionprobe.note(root, name, day, ok, run_id)
                 if ok:
                     counts["no_flag"] += 1
                     counts["worked"].append(cli)
@@ -1398,7 +1421,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                     counts["failed"] += 1
                     out(sessionprobe.FAILED_LINE % (name, word))
                 return
-            sessionprobe.note(root, name, day, ok)
+            sessionprobe.note(root, name, day, ok, run_id)
             if not ok:
                 counts["failed"] += 1
                 out(sessionprobe.FAILED_LINE % (name, word))
@@ -1452,7 +1475,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                             counts["no_flag"] -= 1
                             continue
                         ok, word = fresh_turn(cli, found, name)
-                        sessionprobe.note(root, name, day, ok)
+                        sessionprobe.note(root, name, day, ok, run_id)
                         out(sessionprobe.NO_FLAG_LINE % (name, "works" if ok else word))
                         if ok:
                             counts["worked"].append(cli)
@@ -1470,12 +1493,12 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                             explain(name)
                             ok, word = turn(cli, platform_argv("muse", found, routeprobe.PROMPT))
                             if ok:
-                                sessionprobe.note(root, name, day, True)
+                                sessionprobe.note(root, name, day, True, run_id)
                                 counts["no_flag"] += 1
                                 counts["worked"].append(cli)
                                 out(clisession.FRESH_TURN_LINE % (name, "works"))
                                 continue
-                        sessionprobe.note(root, name, day, ok)
+                        sessionprobe.note(root, name, day, ok, run_id)
                         if not ok:
                             counts["failed"] += 1
                             out(sessionprobe.FAILED_LINE % (name, word))
@@ -1499,7 +1522,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
             before_rows = counts["turns"]
             try:
                 model_rows_step(project, on_volume, which, out, root, day, budget, turn, now=now, run=run_capped,
-                                cwd=cwd, only=only, explain=explain)  # G-0373 (M2) and G-0374: their own third of the slice
+                                cwd=cwd, only=only, explain=explain, run_id=run_id)  # G-0373 (M2) and G-0374: their own third of the slice
             finally:
                 counts["row_turns"] = counts["turns"] - before_rows  # G-0376: the rows are counted apart from the session turns
                 counts["turns"] = before_rows
@@ -1555,7 +1578,7 @@ def switch_states(project, store, environ) -> dict:
     return {n: switches.is_on(n, environ, flags) for n in switches.NAMES}
 
 
-def session_probe_now(project, store, *, dry_run=False, environ=None, out=print) -> dict:
+def session_probe_now(project, store, *, dry_run=False, environ=None, out=print, again=False) -> dict:
     """G-0370: the only-this flag. Puts SESSION_PROBE_ONLY next to the snapshots (the same place as the owner's STOP flag).
     The next slice does the session probe, clears the flag, saves and ends. Refuses when the session probe is off."""
     environ = os.environ if environ is None else environ
@@ -1567,14 +1590,17 @@ def session_probe_now(project, store, *, dry_run=False, environ=None, out=print)
         out(f"project {project.id}: dry run, the SESSION_PROBE_ONLY flag is {flag}, nothing was changed. "
             + SESSION_PROBE_NEXT % (project.id, project.id))
         return {"exit": 0, "why": None, "dry_run": True}
-    if not snapshot.set_session_probe_only(store, True):
+    if not snapshot.set_session_probe_only(store, True, again=again):
         out(f"project {project.id}: the SESSION_PROBE_ONLY flag could not be written next to the snapshots.")
         return {"exit": 2, "why": "flag_not_written"}
+    if again:
+        out(f"project {project.id}: --again: the next slice also clears the day record, so every helper is probed again today.")
     out(SESSION_PROBE_NEXT % (project.id, project.id))
     return {"exit": 0, "why": None}
 
 
 PLATFORM_S = 90  # seconds for one platform turn
+MODEL_ROW_S = 40  # G-0377 (Q-1061): seconds for one model row turn, so a failing row costs little
 PROBE_PLATFORMS = ("claude", "muse", "opencode")  # the agent platforms of `agents.PLATFORMS` that are signed in CLIs, not routes
 OPENCODE_PROBE_MODEL = "opencode/big-pickle"  # the free model of agents.example.yaml (route 1, the signed out free tier)
 ENV_BASE = ("PATH", "LANG", "TERM")

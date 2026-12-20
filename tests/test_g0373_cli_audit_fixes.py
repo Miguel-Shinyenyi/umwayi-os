@@ -201,7 +201,7 @@ class ModelRowTests(unittest.TestCase):
             project = types.SimpleNamespace(id="toy", user="u", home=tmp, enabled=True, owner=None)
             lines, seen = [], []
 
-            def turn(cli, argv, loose=False):
+            def turn(cli, argv, loose=False, timeout=None):
                 seen.append((cli, argv))
                 return ("grok-4.5" not in argv), ("no_answer" if "grok-4.5" in argv else "ready")
 
@@ -224,7 +224,7 @@ class ModelRowTests(unittest.TestCase):
             project = types.SimpleNamespace(id="toy", user="u", home=tmp, enabled=True, owner=None)
             count = [0]
 
-            def turn(cli, argv, loose=False):
+            def turn(cli, argv, loose=False, timeout=None):
                 count[0] += 1
                 return False, "no_answer"
 
