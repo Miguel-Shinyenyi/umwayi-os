@@ -362,6 +362,7 @@
   "tests/test_g0377_modal_test_2.py": [],
   "tests/test_g0378_modal_test_3.py": [],
   "tests/test_g0379_guide_points.py": ["docs", "docs-parts"],
+  "tests/test_g0380_modal_test_4.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
