@@ -203,6 +203,7 @@ class SessionStepCountsTests(unittest.TestCase):
         from tests.test_g0370_session_probe import Base, Fake
         case = type("Case", (Base,), {"runTest": lambda self: None})()
         case.setUp()
+        self.addCleanup(case.doCleanups)  # step() starts patches on the case: stop them, or later modules of the shard see them
         run = Fake(case.home)
         counts = case.step(run)
         status = sum(1 for line in case.lines if "Sign-in check:" in line)  # a read only status command makes no model turn
@@ -215,6 +216,7 @@ class SessionStepCountsTests(unittest.TestCase):
         for rows_on in (False, True):
             case = type("Case", (Base,), {"runTest": lambda self: None})()
             case.setUp()
+            self.addCleanup(case.doCleanups)  # step() starts patches on the case: stop them, or later modules of the shard see them
             counts[rows_on] = case.step(Fake(case.home), rows_on=rows_on)
         self.assertGreater(counts[True]["row_turns"], 0)
         self.assertLessEqual(counts[True]["row_turns"], modelrows.MAX_ROWS_PER_SLICE)
