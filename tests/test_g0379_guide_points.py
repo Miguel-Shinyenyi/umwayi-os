@@ -128,7 +128,7 @@ class FirstLineAndExpectedCountTests(unittest.TestCase):
     def test_the_expected_count_comes_from_the_limits_in_the_code(self):
         rows = sum(len(modelrows.rows(cli)) for cli in modelrows.ORDER)
         line = switches.expected_line(len(container.SESSION_CLIS))
-        self.assertEqual(line, "Expected requests this run: up to %d session probe turns and %d model row turns"
+        self.assertEqual(line, "Expected requests this run (ceiling): up to %d session probe turns and %d model row turns"
                          % (switches.TURNS_PER_HELPER * len(container.SESSION_CLIS), rows))
         self.assertGreater(rows, modelrows.MAX_ROWS_PER_SLICE, "an only-this run is not held to the 12 row cap")
 

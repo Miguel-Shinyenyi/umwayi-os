@@ -1400,6 +1400,11 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
         helper = SimpleNamespace(name=name, model=None)
         text = orient.update_text(root, helper, False, build_map=codemap.build, environ=env)
         given, _ = turn(cli, argv_for(text), loose=loose, workdir=workdir)  # G-0380: Muse takes its next turn in the folder it was made in
+        if given:
+            try:
+                sess.given = orient.fingerprints(root, codemap.build, orient.reads_user_text(root, name))  # G-0382: the record keeps hashes of what was given, so a refresh can be judged
+            except Exception:  # noqa: BLE001
+                sess.given = None
         if given and sess.note_oriented(len(text.encode("utf-8"))):
             counts["given"] += 1
             out(sessionprobe.CREATED_LINE % (name, len(text.encode("utf-8")) / 1024.0))
@@ -1509,6 +1514,10 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
         except Exception:  # noqa: BLE001
             out(f"project {project.id}: sign in check step failed, the slice goes on.")
         cut = not sessions_on  # G-0375: the session switch is off (the rows may still run): no helper is asked
+        if only and sessions_on:  # G-0382 (Q-1098): the real ceiling of this run, counted from the helper names of this project
+            from umwayi import switches as _sw
+            names = sum(len(_agent_names(root, SESSION_PLATFORM.get(c), c)) for c in SESSION_CLIS if _session_program(c, which))
+            out(_sw.CEILING_LINE % (_sw.TURNS_PER_HELPER * names, names, _sw.TURNS_PER_HELPER))
         for cli in SESSION_CLIS:
             if cut:
                 break
@@ -1550,26 +1559,31 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                             out(sessionprobe.SKIP_LINE % (name, "busy"))
                             continue
                         resumed = bool(sess.resume)
+                        role = helpersession.role_line(name, platform, duty=False)  # G-0382 (Q-1105): the one session is told the role every turn (a probe asks one word: no scribe duty)
                         # G-0378 (Q-1074) and G-0380 (Q-1081): muse resumes a session only in the workspace it was created in. The
                         # record keeps where (`cwd`); an older record without it tries the agent's own workdir, then the probe folder
                         used = None
                         for used, workdir in muse_places(cli, sess, _agent_workdir(root, platform, name) if cli == "muse" else None):
-                            ok, word = turn(cli, _session_argv(cli, found, routeprobe.PROMPT, sess), workdir=workdir)
+                            ok, word = turn(cli, _session_argv(cli, found, role + routeprobe.PROMPT, sess), workdir=workdir)
                             if ok or word != "no_answer":
                                 break
-                        if not ok and cli == "muse" and resumed and clisession.workspace_refused(last[2]):
-                            # G-0381 (Q-1090): the record names a session made in a folder this run cannot use (a record from before the
-                            # folder was kept). Drop it, make a new session (new generation, new id) in the agent's folder.
+                        if not ok and cli == "muse" and clisession.workspace_refused(last[2]):
+                            # G-0381 (Q-1090) and G-0382 (Q-1102): the session the id names was made in a folder this run cannot use. The
+                            # sixth run showed it is NOT only a record that resumes: no record is written for a helper that never
+                            # worked, so the same computed id was tried as a new session and refused. Drop it either way: a new
+                            # session (new generation, new id) in the agent's folder, one audit line with the reason.
                             out(clisession.MUSE_DROPPED_LINE % name)
+                            out(clisession.MUSE_DROP_AUDIT % (name, "resume" if resumed else "create"))
                             sess.new_generation()
                             resumed = False
                             folder = _agent_workdir(root, platform, name)
                             used, workdir = ("agent", folder) if folder else ("probe", None)
-                            ok, word = turn(cli, _session_argv(cli, found, routeprobe.PROMPT, sess), workdir=workdir)
+                            ok, word = turn(cli, _session_argv(cli, found, role + routeprobe.PROMPT, sess), workdir=workdir)
                         if not ok and cli == "muse" and word == "no_answer":
                             # G-0374 (Q-1049): the session turn of Muse did not answer on Modal; its plain turn is the proven one
                             explain(name)
-                            ok, word = turn(cli, platform_argv("muse", found, routeprobe.PROMPT))
+                            ok, word = turn(cli, platform_argv("muse", found, role + routeprobe.PROMPT),
+                                            workdir=_agent_workdir(root, platform, name))  # G-0382: never a session in the probe folder
                             if ok:
                                 sessionprobe.note(root, name, day, True, run_id)
                                 counts["no_flag"] += 1
@@ -1592,9 +1606,9 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                         give_orientation(cli, name, sess, lambda text: _session_argv(
                             cli, found, text, SimpleNamespace(flags=helpersession.flags(platform, sess.id, True), id=sess.id)),
                             workdir=workdir if cli == "muse" else None)
-                except Exception:  # noqa: BLE001  one helper never stops the others
+                except Exception as exc:  # noqa: BLE001  one helper never stops the others
                     counts["failed"] += 1
-                    out(sessionprobe.FAILED_LINE % (name, "fault"))
+                    out(sessionprobe.FAILED_LINE % (name, "fault " + type(exc).__name__))  # G-0382 (Q-1103): the class only, never the text
         try:
             if not (rows_on or only):
                 raise _RowsOff

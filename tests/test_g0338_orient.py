@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import sys
 import tempfile
 import unittest
@@ -19,6 +20,11 @@ from umwayi import agents, codemap, helpersession as hs, orient  # noqa: E402
 from umwayi.agents import Agent  # noqa: E402
 
 KEYISH = "sk" + "x" * 30  # key shaped on purpose; built from parts, never a real key
+
+
+def bare(text):
+    """G-0382: a turn of a helper CLI starts with the role line and the scribe duty (two lines and a blank one); the text after them."""
+    return text.split("\n\n", 1)[1] if text.startswith("Role: ") else text
 
 
 def agent(name="c", platform="claude-code", **kw):
@@ -158,7 +164,9 @@ class CapTests(Base):
 
 
 def new_session(root, name="c", platform="claude-code", resume=False, oriented=False):
-    record = {"oriented": {"date": "2026-12-18", "bytes": 1}} if oriented else None
+    # G-0382: the record of an oriented session holds the hashes of what it was given (a record without them is a full give)
+    now = dict(orient.fingerprints(root, fake_map, orient.reads_user_text(root, name)), date=time.strftime("%Y-%m-%d", time.gmtime()), bytes=1, turns=0)
+    record = {"oriented": now, "count": 0} if oriented else None
     return hs.Session(root, name, platform, "proj-a", 0, "id", resume, None, record, True)
 
 
@@ -197,7 +205,7 @@ class ForStartTests(Base):
 
     def test_the_text_comes_before_the_task_in_a_fenced_block(self):
         out, line, size, mode = self.go(new_session(self.root))
-        self.assertTrue(out.startswith(orient.OPEN + "\n"))
+        self.assertTrue(bare(out).startswith(orient.OPEN + "\n"))
         self.assertTrue(out.endswith(orient.CLOSE + "\n\ndo the task"))
         self.assertEqual(mode, "full")
         self.assertGreater(size, 100)
@@ -205,16 +213,16 @@ class ForStartTests(Base):
 
     def test_a_later_start_changes_nothing(self):
         out, line, size, mode = self.go(new_session(self.root, resume=True, oriented=True))
-        self.assertEqual((out, line, size, mode), ("do the task", None, 0, None))
+        self.assertEqual((bare(out), line, size, mode), ("do the task", None, 0, None))
 
     def test_off_with_the_environment_word(self):
         out, _, _, mode = self.go(new_session(self.root), env={orient.ENV_OFF: "0"})
-        self.assertEqual((out, mode), ("do the task", None))
+        self.assertEqual((bare(out), mode), ("do the task", None))
 
     def test_a_fault_gives_the_prompt_and_one_fixed_line(self):
         with m.patch.object(orient, "compose", side_effect=RuntimeError("x")):
             out, line, size, mode = self.go(new_session(self.root))
-        self.assertEqual((out, line, size, mode), ("do the task", orient.LINE_FAILED, 0, None))
+        self.assertEqual((bare(out), line, size, mode), ("do the task", orient.LINE_FAILED, 0, None))
 
     def test_no_text_is_added_when_the_prompt_would_be_too_large(self):
         out, _, _, mode = orient.for_start(self.root, agent(), new_session(self.root), "x" * (100 * 1024 - 10),
@@ -231,14 +239,14 @@ class RecordTests(Base):
         with hs.use(self.root, "c", "claude-code", environ=self.env, home=self.root) as s:
             self.assertTrue(s.note_start())
             self.assertTrue(s.note_oriented(1234))
-        rec = hs.read_record(self.root, "c")
+        rec = hs.read_record(self.root, "shared-claude-code")
         self.assertEqual(sorted(rec["oriented"]), ["bytes", "date"])
         self.assertEqual(rec["oriented"]["bytes"], 1234)
         with hs.use(self.root, "c", "muse", environ=self.env, home=self.root) as s2:
             pass
         with hs.use(self.root, "c", "claude-code", environ=self.env, home=self.root) as s3:
             s3.note_start()
-        self.assertIn("oriented", hs.read_record(self.root, "c"))
+        self.assertIn("oriented", hs.read_record(self.root, "shared-claude-code"))
 
     def test_a_busy_session_writes_nothing(self):
         s = new_session(self.root)
@@ -289,18 +297,18 @@ class RunAgentTests(Base):
         self.run_c("first")
         self.assertIn(orient.OPEN, self.prompts[0])
         self.assertTrue(self.prompts[0].endswith("first"))
-        self.assertGreater(hs.read_record(self.root, "c")["oriented"]["bytes"], 100)
-        sid = hs.helper_session_id("proj-a", "c")
+        self.assertGreater(hs.read_record(self.root, "shared-claude-code")["oriented"]["bytes"], 100)
+        sid = hs.helper_session_id("proj-a", "shared-claude-code")
         folder = self.root / ".claude" / "projects" / "f"
         folder.mkdir(parents=True)
         (folder / (sid + ".jsonl")).write_text("{}", encoding="utf-8")
         self.run_c("second")
-        self.assertEqual(self.prompts[1], "second")
+        self.assertEqual(bare(self.prompts[1]), "second")
 
     def test_a_start_that_did_not_start_is_not_marked_oriented(self):
         self.code = 2
         self.run_c("first")
-        self.assertIsNone(hs.read_record(self.root, "c"))
+        self.assertIsNone(hs.read_record(self.root, "shared-claude-code"))
         self.code = 0
         self.run_c("again")
         self.assertIn(orient.OPEN, self.prompts[1])
@@ -314,7 +322,7 @@ class RunAgentTests(Base):
     def test_a_fault_in_the_orientation_adds_one_line_and_the_run_goes_on(self):
         with m.patch.object(orient, "compose", side_effect=RuntimeError("x")):
             result = self.run_c("first")
-        self.assertEqual(self.prompts[0], "first")
+        self.assertEqual(bare(self.prompts[0]), "first")
         self.assertEqual(result.lines.count(orient.LINE_FAILED), 1)
         self.assertEqual(result.code, 0)
 
@@ -323,12 +331,12 @@ class RunAgentTests(Base):
         agents.run_agent(self.root, "c", text, lambda: "2026-12-18", bounded=True)
         self.assertEqual(self.prompts[0], text)
         self.assertEqual(self.prompts[0].count("<orientation"), 1)
-        self.assertEqual(hs.read_record(self.root, "c")["count"], 1)  # one session of the helper, started once
+        self.assertEqual(hs.read_record(self.root, "shared-claude-code")["count"], 1)  # one session of the helper, started once
 
     def test_the_environment_word_turns_it_off(self):
         with m.patch.dict(os.environ, {orient.ENV_OFF: "0"}):
             self.run_c("first")
-        self.assertEqual(self.prompts[0], "first")
+        self.assertEqual(bare(self.prompts[0]), "first")
 
 
 class WarmTests(Base):
@@ -373,7 +381,7 @@ class WarmTests(Base):
     def test_a_refresh_says_so_on_its_first_line(self):
         self.start(oriented=True)
         (self.root / ".claude" / "projects" / "f").mkdir(parents=True)
-        (self.root / ".claude" / "projects" / "f" / (hs.helper_session_id("proj-a", "c") + ".jsonl")).write_text("{}", encoding="utf-8")
+        (self.root / ".claude" / "projects" / "f" / (hs.helper_session_id("proj-a", "shared-claude-code") + ".jsonl")).write_text("{}", encoding="utf-8")
         self.go([agent(name="c")])
         text = dict(self.ran)["c"]
         self.assertEqual(text.splitlines()[:2], ['<orientation kind="update">', "Update: the main goal changed, read the new text below."])
@@ -396,24 +404,24 @@ class WarmTests(Base):
         self.assertEqual(self.ran, [])
         self.assertEqual(words, ["dry", "dry", "none"])
         self.assertTrue(all("would send" in x or "no session" in x for x in self.lines))
-        self.assertIsNone(hs.read_record(self.root, "c"))
+        self.assertIsNone(hs.read_record(self.root, "shared-claude-code"))
 
     def test_a_good_turn_records_oriented_and_a_failed_one_marks_the_helper_stale(self):
         self.start("c")
         self.start("m", "muse")
         self.codes["m"] = 1
         self.go([agent(name="c"), agent(name="m", platform="muse")])
-        self.assertIn("oriented", hs.read_record(self.root, "c"))
-        self.assertFalse(hs.is_stale(self.root, "c"))
-        self.assertTrue(hs.is_stale(self.root, "m"))
+        self.assertIn("oriented", hs.read_record(self.root, "shared-claude-code"))
+        self.assertFalse(hs.is_stale(self.root, "c", "claude-code"))
+        self.assertTrue(hs.is_stale(self.root, "m", "muse"))  # G-0382: the stale marker of a Muse agent is the shared one
         self.assertIn(orient.LINE_WARM_FAILED % "m", self.lines)
 
     def test_a_busy_helper_is_skipped_and_marked_and_never_redirected(self):
         with hs.use(self.root, "c", "claude-code", environ=self.env, home=self.root):
-            words = self.go([agent(name="c"), agent(name="d")])
+            words = self.go([agent(name="c"), agent(name="d", platform="muse")])  # G-0382: a Claude agent shares the one Claude session, so d is a Muse agent here
         self.assertEqual([n for n, _ in self.ran], ["d"])  # d is its own helper; c was not given to anyone else
         self.assertEqual(words, ["skipped", "ran"])
-        self.assertTrue(hs.is_stale(self.root, "c"))
+        self.assertTrue(hs.is_stale(self.root, "c", "claude-code"))
         self.assertIn(orient.LINE_WARM_BUSY % "c", self.lines)
 
     def test_a_helper_at_its_usage_limit_is_skipped_and_marked(self):
@@ -421,20 +429,20 @@ class WarmTests(Base):
             words = self.go([agent(name="c"), agent(name="m", platform="muse")])
         self.assertEqual(words, ["ran", "skipped"])
         self.assertEqual([n for n, _ in self.ran], ["c"])
-        self.assertTrue(hs.is_stale(self.root, "m"))
+        self.assertTrue(hs.is_stale(self.root, "m", "muse"))  # G-0382: the stale marker of a Muse agent is the shared one
         self.assertIn(orient.LINE_WARM_LIMIT % "m", self.lines)
 
     def test_a_stale_session_gets_the_full_orientation_at_its_next_start_and_is_cleared(self):
         self.start(oriented=True)
-        hs.mark_stale(self.root, "c")
-        sid = hs.helper_session_id("proj-a", "c")
+        hs.mark_stale(self.root, "c", "claude-code")
+        sid = hs.helper_session_id("proj-a", "shared-claude-code")
         (self.root / ".claude" / "projects" / "f").mkdir(parents=True)
         (self.root / ".claude" / "projects" / "f" / (sid + ".jsonl")).write_text("{}", encoding="utf-8")
         with hs.use(self.root, "c", "claude-code", environ=self.env, home=self.root) as s:
             self.assertEqual(orient.plan("claude-code", s), "full")
             s.note_start()
             s.note_oriented(5)
-        self.assertFalse(hs.is_stale(self.root, "c"))
+        self.assertFalse(hs.is_stale(self.root, "c", "claude-code"))
         with hs.use(self.root, "c", "claude-code", environ=self.env, home=self.root) as s:
             self.assertIsNone(orient.plan("claude-code", s))
 

@@ -35,6 +35,7 @@ JSON_KEYS = ("session_id", "sessionId", "sessionID", "thread_id", "threadId", "c
 MAX_TEXT = 64 * 1024
 ANSWER_CLIS = ("copilot", "vibe", "agy", "amp")  # G-0381: their turn prints JSON that echoes the prompt, so the answer is read from the reply field
 WORKSPACE_REFUSED = re.compile(r"(?i)created in workspace")  # G-0381 (Q-1090): Muse refused to resume a session outside the folder it was made in
+MUSE_DROP_AUDIT = "Session probe: %s muse session dropped on %s: it was made in a folder this run cannot use (one try, not a second one against the cap)"  # G-0382 (Q-1100)
 MUSE_DROPPED_LINE = "Session probe: %s muse session dropped (made in another folder), created again"
 
 RESUME_FAILED_LINE = "Session probe: %s resume failed, created again (%s)"

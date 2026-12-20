@@ -544,9 +544,42 @@ the Claude turn of the admin's project, and no other CLI. No other secret name r
 
 Every slice prints one line first, before anything else: `Switches: session_probe off, model_rows off, seed_goal off, seed_queue off`
 (each word is `on` or `off`). The four `Switch:` lines with the request ceilings still follow later. An only-this run
-(`session-probe-now`) prints a second line before it starts anything: `Expected requests this run: up to N session probe turns and M
-model row turns`. N is five turns for each of the 14 helpers, the longest path of one (G-0381): a Muse record tries two folders, is dropped and made again, then the orientation turn and a plain turn; copilot and vibe take the resume, the create, the retry without optional flags, a fresh turn and the orientation turn. It counts the second attempt of an older Muse record. M is one turn for every model row: an only-this run is not held to the 12 row cap. The flag that makes a run only-this is
+(`session-probe-now`) prints a second line before it starts anything: `Expected requests this run (ceiling): up to N session probe turns and M
+model row turns`. N is five turns for each helper name (a second line, `Session probe ceiling: ...`, counts the names of agents.yaml before the probe), the longest path of one (G-0381): a Muse record tries two folders, is dropped and made again, then the orientation turn and a plain turn; copilot and vibe take the resume, the create, the retry without optional flags, a fresh turn and the orientation turn. It counts the second attempt of an older Muse record. M is one turn for every model row: an only-this run is not held to the 12 row cap. The flag that makes a run only-this is
 written by `session-probe-now` and by nothing else: not the seed, not a default, not a name in the environment.
+
+**Exactly one session per helper CLI and project, the role told per turn (G-0382, the owner's decision of 2026-12-20).** Every agent
+platform of `helpersession.PLATFORMS` (Claude Code, Muse, Kiro: `SHARED_PLATFORMS`) has exactly one session per project, whatever the
+agent names: one record, one lock, one session id, named `shared-PLATFORM`. There is no second slot, no second record and no
+branching. The one session is locked into the role of the moment. Every turn starts with the fixed line `Role: AGENT_NAME` and the
+fixed scribe duty (`SCRIBE_LINE`: keep notes on what you build and keep the code map current as you go). The scribe is no separate
+agent: the session takes the notes and builds the code map in the same turn. The context and the code map go only to a NEW session.
+The session serves one turn at a time under the record lock. A turn that finds it locked waits for the lock (a bounded wait,
+`helpersession.WAIT_S`), then the run is not started and one fixed line says the helper was busy (`LINE_SKIPPED`). It never gets a second
+session and never a one off fresh turn. The seats redirect, when it is on, hands a busy role to another helper CLI, never to a second
+session of the same one. A probe turn carries the role line alone, because it asks for one word. Old per-agent records are ignored,
+never deleted, so the first run after this change creates the shared session and gives it the context and the code map. The `cwd`
+word stays on the record. Muse resumes a session only in the folder it was made in, and Claude Code finds a session by its working
+folder, so the agents of one project must share one workdir; when a Muse session is refused for its folder it is dropped and made
+again. **One session for all roles is unproven on Modal**, and the first run after this change is the first time the four Claude
+agents and the three Muse agents share a session. Claude Code documents `--fork-session`, and no help of Muse or Kiro documents a
+branch; none is used. The tests of `tests/test_g0382_modal_test_6.py` show one record per CLI whatever the agent names, a role line
+that changes per turn, the scribe duty in every agent turn, and a lock that refuses a second concurrent turn.
+
+**The context and the code map are given again (G-0382, the owner's decision of 2026-12-20).** A session does not get them once. Before each
+turn the pure rule `orient.decide` says `full`, `refresh` or not due, from what the record holds: the hashes of the context, the code map
+and the main goal text that were last given, the date and the turn count of that moment (names and numbers only, never the text). A new
+session, or a record that is corrupt or has no hashes, gets everything (`new`). A hash that differs gets a refresh with the changed part
+(`changed`, or `goal changed` when the main goal is one of them). Every `REFRESH_TURNS` (60) turns or `REFRESH_DAYS` (6) days since last given,
+whichever comes first, it gets everything again (`periodic`). The two numbers are a stand-in: we cannot measure how well a session
+still grasps them, so age and turns stand in, and the owner may change them. The start line says `context and code map given (new|changed|goal changed|periodic)`
+or `context and code map not due`. A refresh turn is one fenced update block inside the turn's own prompt that says it is an update of
+what the session already holds, so it adds no request: the expected ceiling counts turns only.
+
+**CLI versions the new flags were read from (G-0382, guide G-0351 point 5).** One trivial prompt each on the owner's Mac on
+2026-12-20: copilot 1.0.128 (`-p`, `--output-format json`), vibe 3.2.4 (`-p`, `--output json`), agy 1.5.32 (`-p`, `--output-format json`;
+the container ran 1.6.0), amp 0.0.1797508834 (`-x`, `--stream-json`). Every other flag is read from `--help` only, and `kimi` 2.10.1 fails
+on that Mac too. A flag of a version that is not named here is unverified.
 
 **Session ids read from the first turn (G-0381).** Shapes seen on one real prompt each on the owner's Mac (ids made up here): copilot
 `-p PROMPT --output-format json` prints JSON lines, the first is `session.start` with `data.sessionId`, the reply is the `content` of the

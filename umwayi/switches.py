@@ -76,7 +76,8 @@ def spent_line(session_probe, model_rows, seed_goal, seed_queue) -> str:
     return SPENT_LINE % (_count(session_probe), _count(model_rows), _count(seed_goal), _count(seed_queue))
 
 FIRST_LINE = "Switches: %s"
-EXPECTED_LINE = "Expected requests this run: up to %d session probe turns and %d model row turns"
+EXPECTED_LINE = "Expected requests this run (ceiling): up to %d session probe turns and %d model row turns"
+CEILING_LINE = "Session probe ceiling: up to %d turns for %d helpers (at most %d each, counted from the helper names of this project)"  # G-0382 (Q-1098)
 TURNS_PER_HELPER = 5  # an only-this run tries each helper once; the most one can take (G-0381, Q-1088): a muse record tries two folders, drops
 # the session and creates it again, then the orientation turn and a plain turn; copilot, vibe: resume, create, the retry without optional flags, a fresh turn, orientation
 
