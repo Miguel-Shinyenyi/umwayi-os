@@ -570,7 +570,7 @@ class WiringTests(unittest.TestCase):
 
     def test_no_other_module_of_umwayi_starts_a_helper_with_its_own_session_words(self):
         for path in (REPO / "umwayi").glob("*.py"):
-            if path.name in ("agents.py", "helpersession.py", "muse.py"):
+            if path.name in ("agents.py", "helpersession.py", "muse.py", "clisession.py"):  # G-0372: clisession.py holds the route CLIs' session words
                 continue
             self.assertNotIn("--session-id", path.read_text(encoding="utf-8"), path.name)
 

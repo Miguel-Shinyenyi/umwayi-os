@@ -372,9 +372,17 @@ not three) resumes its one project session when the project holds an id, or crea
 session's turn, and the answer decides which helpers are used. A newly created session that answered then gets the context and
 the code map as its next turn. A resumed session already holds them. A helper that did not answer gets nothing.
 
-Only Claude Code and Muse have a session flag in this repo. Every other CLI is probed in a fresh turn, and its line says
-`no session flag in its CLI`. Each helper is tried at most twice a UTC day, and once a day when it worked. The turns use the
+Each CLI has its own session words, read from its `--help` (`umwayi/clisession.py`). Claude Code, Muse, Copilot, Vibe and
+OpenCode are given the project's session id. Codex, Droid and Amp cannot be given one, so the id is read from the first turn,
+kept in the project's session record and passed back next time. Kimi and Agy resume by id but print none that is searched for, so
+they are probed in a fresh turn and their line says `session id not readable from its output`. Cursor and Grok have no session
+shape and say `no session flag in its CLI`. A resume that does not answer is created again (`resume failed, created again`), and a
+session word the CLI refuses is probed in a fresh turn (`its session flag was refused`), so a wrong flag never removes a
+working helper from the shuffle. Each helper is tried at most twice a UTC day, and once a day when it worked. The turns use the
 owner's subscription requests, which the budget governor does not count. `UMWAYI_SESSION_PROBE=0` turns the step off.
+
+Where a CLI prints the id of a new session is not confirmed by any help text. On Modal only Claude's history folder is kept in
+the snapshot (Q-1016), so the other CLIs may create their session again each slice until that row is built.
 
 To test only this on Modal, open the project shell, set the flag, leave, and run one slice:
 

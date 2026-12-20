@@ -1108,7 +1108,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
     fixed words and one size only in the lines. A fault in one helper never stops the others. Returns the counts."""
     import tempfile
     from types import SimpleNamespace
-    from umwayi import codemap, helpersession, orient, probecount, routeprobe, routetable, sessionprobe
+    from umwayi import clisession, codemap, helpersession, orient, probecount, routeprobe, routetable, sessionprobe
     from umwayi.datarule import reads_user_text
 
     root = os.path.join(project.home, "root")
@@ -1123,11 +1123,16 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
     token = bool((environ or {}).get("CLAUDE_CODE_OAUTH_TOKEN")) and token_allowed(project, environ)
     budget = slice_s // probecount.PROBE_SHARE
 
-    def turn(cli, argv):
-        """(ok, word) of one turn as the project user. The word is a fixed one, never an output text."""
+    seen = [""]  # the text (at most MAX_OUT) of the last turn: only G-0372 reads it, to find an id, and never prints it
+
+    def turn(cli, argv, loose=False, plain=False):
+        """(ok, word) of one turn as the project user. The word is a fixed one, never an output text. `loose`: the answer is JSON,
+        so the word `ready` anywhere counts (`clisession.loose_ok`). `plain`: a command that makes no model turn (amp threads
+        new): only the exit code counts."""
         penv = dict(platform_env(cli if cli in PROBE_PLATFORMS else "", project.home, cwd, environ or {}), USER=project.user,
                     LOGNAME=project.user)
         code, text, timed = None, "", False
+        seen[0] = ""
         try:
             done = run_capped(as_user(project, argv), cwd=cwd, env=penv, stdin=subprocess.DEVNULL, timeout=PLATFORM_S)
             code = getattr(done, "returncode", None)
@@ -1137,9 +1142,114 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
             timed = True
         except (OSError, subprocess.SubprocessError, ValueError):
             return False, "fault"
-        if routeprobe.answered(code, timed, text):
+        seen[0] = text
+        if plain:
+            if code == 0 and not timed:
+                return True, "ready"
+        elif (clisession.loose_ok(code, timed, text) if loose else routeprobe.answered(code, timed, text)):
             return True, "ready"
         return False, "timed_out" if timed else ("not_signed_in" if routeprobe.SIGNIN.search(text) else "no_answer")
+
+    def give_orientation(cli, name, sess, argv_for, loose=False):
+        """The next turn of a NEWLY created session: the context and the code map (`orient`), recorded when it answered."""
+        if env.get(orient.ENV_OFF) == "0":
+            out(sessionprobe.CREATED_BARE_LINE % (name, "orientation is off"))
+            return
+        helper = SimpleNamespace(name=name, model=None)
+        text = orient.update_text(root, helper, False, build_map=codemap.build, environ=env)
+        given, _ = turn(cli, argv_for(text), loose=loose)
+        if given and sess.note_oriented(len(text.encode("utf-8"))):
+            counts["given"] += 1
+            out(sessionprobe.CREATED_LINE % (name, len(text.encode("utf-8")) / 1024.0))
+        else:
+            out(sessionprobe.CREATED_BARE_LINE % (name, "the turn failed" if not given else "not recorded"))
+
+    def fresh_turn(cli, found, name):
+        """The old way for a CLI whose session turn failed: one turn with no session word. (ok, word)."""
+        route = SLICE_PROBE_ROUTES.get(cli)
+        if cli == "opencode":
+            return turn(cli, platform_argv("opencode", found, routeprobe.PROMPT))
+        if route is not None and routetable.get(route) is not None:
+            (sweep or routeprobe.sweep)(root, route, run=lambda argv, **kw: run_capped(
+                as_user(project, argv), **dict(kw, cwd=cwd, env=dict(kw.get("env") or {}, HOME=project.home,
+                                                                    USER=project.user, TMPDIR=cwd))))
+            ok = probecount.worked(root, route, now())
+            return ok, "ready" if ok else probecount.why_not(root, route)
+        return False, "no_answer"
+
+    def cli_flow(cli, found, name):
+        """G-0372: a CLI with a session shape of `umwayi/clisession.py`. Resume it when the record holds its id, else create it.
+        A resume that did not answer is created again; a create whose session word was refused is probed in a fresh turn, so a
+        wrong flag never takes a working helper out of the shuffle."""
+        kind = clisession.KIND[cli]
+        with helpersession.use(root, name, cli, wait_s=0, environ=env, home=project.home, cli=True) as sess:
+            if sess is None or sess.busy or sess.fault:
+                out(sessionprobe.SKIP_LINE % (name, "busy"))
+                return
+            loose = kind == clisession.READ
+            kept = (sess.record or {}).get("cli_id")
+            kept = kept if clisession.valid_id(kept) else None
+            resumed = bool(sess.resume) and (kind == clisession.GIVEN or kept is not None)
+
+            def create():
+                """(ok, word, id or None): the first turn of a new session."""
+                sid = sess.id if kind == clisession.GIVEN else None
+                pre = clisession.pre_argv(cli, found)
+                if pre is not None:
+                    pok, pword = turn(cli, pre, plain=True)
+                    if not pok:
+                        return False, pword, None
+                    sid = clisession.read_id(cli, seen[0])
+                ok_, word_ = turn(cli, clisession.turn_argv(cli, found, routeprobe.PROMPT, sid, False), loose=loose)
+                if kind == clisession.READ and cli != "amp":
+                    sid = clisession.read_id(cli, seen[0]) if ok_ else None
+                return ok_, word_, sid
+
+            sid, note = (sess.id if kind == clisession.GIVEN else kept), ""
+            if resumed:
+                ok, word = turn(cli, clisession.turn_argv(cli, found, routeprobe.PROMPT, sid, True), loose=loose)
+                if ok:
+                    sessionprobe.note(root, name, day, True)
+                    sess.note_start()
+                    counts["worked"].append(cli)
+                    counts["resumed"] += 1
+                    out(sessionprobe.RESUMED_LINE % name)
+                    return
+                if word != "no_answer":
+                    sessionprobe.note(root, name, day, False)
+                    counts["failed"] += 1
+                    out(sessionprobe.FAILED_LINE % (name, word))
+                    return
+                note = "resumed"
+            ok, word, sid = create()
+            if not ok and word == "no_answer":
+                ok, word = fresh_turn(cli, found, name)
+                sessionprobe.note(root, name, day, ok)
+                if ok:
+                    counts["no_flag"] += 1
+                    counts["worked"].append(cli)
+                    out(clisession.FLAG_REFUSED_LINE % (name, "works"))
+                else:
+                    counts["failed"] += 1
+                    out(sessionprobe.FAILED_LINE % (name, word))
+                return
+            sessionprobe.note(root, name, day, ok)
+            if not ok:
+                counts["failed"] += 1
+                out(sessionprobe.FAILED_LINE % (name, word))
+                return
+            counts["worked"].append(cli)
+            if kind == clisession.READ and sid is None:
+                counts["no_flag"] += 1
+                out(clisession.NOT_READABLE_LINE % (name, "works"))
+                return
+            sess.note_start(cli_id=sid if kind == clisession.READ else None, fresh=bool(note))
+            counts["created"] += 1
+            if note:
+                out(clisession.RESUME_FAILED_LINE % (name, "works"))
+            elif kind == clisession.READ:
+                out(clisession.KEPT_LINE % name)
+            give_orientation(cli, name, sess, lambda text: clisession.turn_argv(cli, found, text, sid, True), loose=loose)
 
     try:
         for cli in SESSION_CLIS:
@@ -1158,20 +1268,16 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                     out(sessionprobe.SKIP_LINE % (name, why))
                     continue
                 try:
+                    if platform is None and cli in clisession.SHAPES:
+                        cli_flow(cli, found, name)
+                        continue
                     if platform is None:
                         counts["no_flag"] += 1
                         route = SLICE_PROBE_ROUTES.get(cli)
-                        if cli == "opencode":
-                            ok, word = turn(cli, platform_argv("opencode", found, routeprobe.PROMPT))
-                        elif route is not None and routetable.get(route) is not None:
-                            (sweep or routeprobe.sweep)(root, route, run=lambda argv, **kw: run_capped(
-                                as_user(project, argv), **dict(kw, cwd=cwd, env=dict(kw.get("env") or {}, HOME=project.home,
-                                                                                    USER=project.user, TMPDIR=cwd))))
-                            ok = probecount.worked(root, route, now())
-                            word = "ready" if ok else probecount.why_not(root, route)
-                        else:
+                        if route is None or routetable.get(route) is None:
                             counts["no_flag"] -= 1
                             continue
+                        ok, word = fresh_turn(cli, found, name)
                         sessionprobe.note(root, name, day, ok)
                         out(sessionprobe.NO_FLAG_LINE % (name, "works" if ok else word))
                         if ok:
@@ -1197,18 +1303,8 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                             out(sessionprobe.RESUMED_LINE % name)
                             continue
                         counts["created"] += 1
-                        if env.get(orient.ENV_OFF) == "0":
-                            out(sessionprobe.CREATED_BARE_LINE % (name, "orientation is off"))
-                            continue
-                        helper = SimpleNamespace(name=name, model=None)
-                        text = orient.update_text(root, helper, False, build_map=codemap.build, environ=env)
-                        again = SimpleNamespace(flags=helpersession.flags(platform, sess.id, True), id=sess.id)
-                        given, _ = turn(cli, _session_argv(cli, found, text, again))
-                        if given and sess.note_oriented(len(text.encode("utf-8"))):
-                            counts["given"] += 1
-                            out(sessionprobe.CREATED_LINE % (name, len(text.encode("utf-8")) / 1024.0))
-                        else:
-                            out(sessionprobe.CREATED_BARE_LINE % (name, "the turn failed" if not given else "not recorded"))
+                        give_orientation(cli, name, sess, lambda text: _session_argv(
+                            cli, found, text, SimpleNamespace(flags=helpersession.flags(platform, sess.id, True), id=sess.id)))
                 except Exception:  # noqa: BLE001  one helper never stops the others
                     counts["failed"] += 1
                     out(sessionprobe.FAILED_LINE % (name, "fault"))

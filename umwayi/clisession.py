@@ -1,0 +1,120 @@
+"""G-0372: the session words of every signed in CLI, read from each CLI's own `--help` on 2026-12-20. Pure rules; it starts no
+program and reads no network (`deploy/container.py` runs the turns).
+
+Two kinds. GIVEN: umwayi names the session id (the same UUID every time for the project and helper, `helpersession.helper_session_id`)
+and the CLI takes it: copilot `--session-id ID`, vibe `--session-id ID` to create and `--resume ID` to resume, opencode
+`run -s ID` (the help says it creates the session when it does not exist). READ: the CLI has no way to set an id, so the id is read
+from the output of the first turn, kept in the project's session record (`cli_id`) and passed back next time: codex
+`exec resume ID`, droid `exec -s ID`, amp `threads continue ID`, kimi `-S ID`, agy `--conversation ID`. Whether a CLI prints its id
+in the shape searched for here is NOT confirmed (no help text shows the output): an id that is not found is reported, never
+guessed, and the helper stays in the probe in a fresh turn.
+
+An id is accepted only when the whole value is a UUID (amp: `T-` and a UUID). Nothing else in an output is kept."""
+from __future__ import annotations
+
+import json
+import re
+
+GIVEN, READ = "given", "read"
+KIND = {"opencode": GIVEN, "copilot": GIVEN, "vibe": GIVEN, "codex": READ, "droid": READ, "amp": READ, "kimi": READ, "agy": READ}
+SHAPES = tuple(KIND)  # the CLIs with a session shape here; cursor and grok are not installed where the help was read
+OPENCODE_MODEL = "opencode/big-pickle"  # the free model the platform probe already uses
+
+_UUID = r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}"
+ID_RE = re.compile(r"(?:T-)?" + _UUID)
+_AMP_RE = re.compile(r"\bT-" + _UUID + r"\b")
+_BANNER_RE = re.compile(r"(?im)^\s*(?:session|thread|conversation) id:\s*(" + _UUID + r")\s*$")
+JSON_KEYS = ("session_id", "sessionId", "thread_id", "threadId", "conversation_id", "conversationId")
+MAX_TEXT = 64 * 1024
+
+RESUME_FAILED_LINE = "Session probe: %s resume failed, created again (%s)"
+FLAG_REFUSED_LINE = "Session probe: %s created, its session flag was refused, probed in a fresh turn (%s)"
+NOT_READABLE_LINE = "Session probe: %s created, session id not readable from its output, probed in a fresh turn (%s)"
+KEPT_LINE = "Session probe: %s created (works), session id kept"
+
+# What the help texts confirm and what they do not. The limits part and docs/modal-deploy.md say the second list.
+CONFIRMED = ("copilot --session-id", "vibe --session-id and --resume", "opencode run -s", "codex exec resume ID",
+             "droid exec -s", "kimi -S", "agy --conversation")
+UNVERIFIED = ("a UUID is an id opencode accepts", "where codex, droid and amp print their id", "amp threads continue with -x",
+              "kimi and agy print no id that is searched for", "kiro-cli is not a helper of the container")
+
+
+def valid_id(value) -> bool:
+    return isinstance(value, str) and len(value) <= 64 and ID_RE.fullmatch(value) is not None
+
+
+def _walk(node, depth=0):
+    if depth > 6:
+        return None
+    if isinstance(node, dict):
+        for key in JSON_KEYS:
+            if valid_id(node.get(key)):
+                return node[key]
+        for value in node.values():
+            found = _walk(value, depth + 1)
+            if found:
+                return found
+    elif isinstance(node, list):
+        for value in node[:50]:
+            found = _walk(value, depth + 1)
+            if found:
+                return found
+    return None
+
+
+def read_id(cli, text):
+    """The session id a turn printed, or None. amp: the `T-UUID` of the thread URL `amp threads new` prints. Others: a JSON
+    value under one of JSON_KEYS (a line of JSON, or the whole output) or a line `session id: UUID`. Anything that is not a UUID
+    is dropped."""
+    if not isinstance(text, str):
+        return None
+    text = text[:MAX_TEXT]
+    if cli == "amp":
+        match = _AMP_RE.search(text)
+        return match.group(0) if match else None
+    chunks = [text] + text.splitlines()
+    for chunk in chunks:
+        chunk = chunk.strip()
+        if chunk[:1] in ("{", "["):
+            try:
+                found = _walk(json.loads(chunk))
+            except ValueError:
+                continue
+            if found:
+                return found
+    match = _BANNER_RE.search(text)
+    return match.group(1) if match else None
+
+
+def loose_ok(code, timed_out, text) -> bool:
+    """A turn whose output is JSON cannot hold the `ready` line alone: exit code 0, no time out and the word somewhere in it."""
+    return code == 0 and not timed_out and isinstance(text, str) and re.search(r"(?i)\bready\b", text) is not None
+
+
+def pre_argv(cli, found):
+    """The command that creates the session before the turn, for the CLI that has one (amp: `threads new` prints the URL), else None."""
+    return [found, "threads", "new"] if cli == "amp" else None
+
+
+def turn_argv(cli, found, prompt, sid=None, resume=False):
+    """One turn of `cli` in its session. `sid` is the id given (GIVEN) or the id read (READ); `resume` says to continue it.
+    A READ CLI with no id yet gets a plain turn. The route words are the ones `umwayi/routetable.py` holds for the CLI."""
+    if cli == "opencode":
+        return [found, "run", "--standalone", "-m", OPENCODE_MODEL, "-s", sid, prompt]
+    if cli == "copilot":
+        return [found, "-p", prompt, "--session-id", sid]
+    if cli == "vibe":
+        return [found, "-p", prompt] + (["--resume", sid] if resume else ["--session-id", sid])
+    if cli == "codex":
+        if resume and sid:
+            return [found, "exec", "resume", "--skip-git-repo-check", "--json", sid, prompt]
+        return [found, "exec", "--skip-git-repo-check", "--json", prompt]
+    if cli == "droid":
+        return [found, "exec", "-o", "json"] + (["-s", sid] if resume and sid else []) + [prompt]
+    if cli == "amp":
+        return [found, "threads", "continue", sid, "-x", prompt] if sid else [found, "-x", prompt]
+    if cli == "kimi":
+        return [found] + (["-S", sid] if resume and sid else []) + ["-p", prompt]
+    if cli == "agy":
+        return [found] + (["--conversation", sid] if resume and sid else []) + ["-p", prompt]
+    raise ValueError("no session shape for this CLI")
