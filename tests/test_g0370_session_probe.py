@@ -166,9 +166,11 @@ class DayCapTests(Base):
         run3 = Fake(self.home)
         self.step(run3, only=True)  # only-this ignores worked today
         self.assertTrue(run3.calls)
-        for _ in range(3):
-            self.step(Fake(self.home), only=True)
-        self.assertEqual(sessionprobe.load(self.root)["claude"]["tries"], sessionprobe.TRIES_PER_DAY)
+        for _ in range(3):  # owner 2026-12-20: an only-this run clears the day record itself, so it is never capped (tries stay 1)
+            run4 = Fake(self.home)
+            self.step(run4, only=True)
+            self.assertTrue(run4.calls)
+        self.assertEqual(sessionprobe.load(self.root)["claude"]["tries"], 1)
 
     def test_due_rules(self):
         rec = {"a": {"day": "2026-12-20", "tries": 1, "ok": False}, "b": {"day": "2026-12-20", "tries": 2, "ok": False}}

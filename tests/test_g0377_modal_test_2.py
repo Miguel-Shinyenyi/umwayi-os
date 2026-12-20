@@ -47,17 +47,29 @@ class OneTryPerRunTests(Base):
         self.assertIn("Session probe: kimi", self.text())
         self.assertEqual(self.tries("kimi"), 1)
 
-    def test_the_next_run_of_the_day_probes_again_and_the_third_is_capped(self):
-        self.step(Spy(), only=True)
-        self.assertEqual(self.tries("codex"), 1)
-        self.lines.clear()
-        self.step(Spy(), only=True)
-        self.assertNotIn("skipped (tried twice today)", self.text())
+    def test_an_only_this_run_is_never_skipped_by_the_day_cap(self):
+        # owner 2026-12-20: until the probe works the owner runs it as often as needed, with no --again to type
+        for _ in range(4):
+            self.lines.clear()
+            self.step(Spy(), only=True)
+            self.assertNotIn("skipped (tried twice today)", self.text())
+            self.assertIn(sessionprobe.CLEARED_LINE, self.text())
+            self.assertEqual(self.tries("codex"), 1)
+            self.assertIn("Session probe: codex", self.text())
+
+    def test_a_normal_run_keeps_the_cap_of_two_tries_a_day(self):
+        # the cap is for after the probe works: a helper with two failed tries today is skipped by a normal run
+        today = sessionprobe.today(__import__("time").time())
+        for run in ("a", "b"):
+            sessionprobe.note(self.root, "codex", today, False, run=run)
+        self.assertEqual(sessionprobe.due(sessionprobe.load(self.root), "codex", today), "tried twice today")
         self.assertEqual(self.tries("codex"), 2)
-        self.lines.clear()
-        self.step(Spy(), only=True)
-        self.assertIn("Session probe: codex skipped (tried twice today)", self.text())
-        self.assertEqual(self.tries("codex"), 2)
+
+    def test_the_model_rows_of_an_only_this_run_are_not_capped_either(self):
+        for _ in range(3):
+            self.lines.clear()
+            self.step(Spy(), only=True, rows_on=True)
+            self.assertNotIn("skipped (tried twice today)", self.text())
 
     def test_note_is_one_try_per_run_id_and_keeps_a_worked_turn(self):
         sessionprobe.note(self.root, "x", DAY, False, run="a")

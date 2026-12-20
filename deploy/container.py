@@ -653,9 +653,6 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             run(as_user(project, ["git", "config", "--global", key, value]), env=env)
         driver_s = slice_s
         only = snapshot.session_probe_only_asked(store)
-        if only and snapshot.session_probe_again(store):  # G-0377 (Q-1062): the owner's --again: probe every helper again today
-            from umwayi import sessionprobe as _sp
-            _sp.clear(os.path.join(project.home, "root"))
         states = switch_states(project, store, environ)  # G-0375: every step that spends requests is off until the owner turns it on
         from umwayi import switches
         for name in switches.NAMES:
@@ -1278,6 +1275,8 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
 
     root = os.path.join(project.home, "root")
     begun, day = now(), sessionprobe.today(now())
+    if only and sessionprobe.clear(root):  # owner 2026-12-20: until the probe works, an only-this run is never skipped by the day cap
+        out(sessionprobe.CLEARED_LINE)
     run_id = uuid.uuid4().hex[:12]  # G-0377 (Q-1062): every turn of this run is ONE try of a helper
     counts = {"created": 0, "resumed": 0, "failed": 0, "no_flag": 0, "given": 0, "worked": [], "turns": 0, "row_turns": 0}  # G-0376: turns are measured
     cwd = os.path.join(project.home, PROBE_CWD)

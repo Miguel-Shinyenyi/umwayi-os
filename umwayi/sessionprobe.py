@@ -22,6 +22,7 @@ NO_FLAG_LINE = "Session probe: %s created, no session flag in its CLI, probed in
 FAILED_LINE = "Session probe: %s did not work (%s)"
 ONLY_LINE = "Session probe only: the seed pushes, Boot and the goal loop were not started"
 SKIP_LINE = "Session probe: %s skipped (%s)"
+CLEARED_LINE = "Session probe only: day record cleared, every helper and model row is tried again (the daily cap of 2 tries is for runs that are not only-this)"
 
 
 def on(environ) -> bool:
