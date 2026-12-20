@@ -369,6 +369,7 @@
   "tests/test_g0383_modal_test_7.py": ["docs"],
   "tests/test_g0383b_panel_lines.py": ["docs"],
   "tests/test_g0384_boot_no_day_limit.py": [],
+  "tests/test_g0385_judge_outcome_log.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

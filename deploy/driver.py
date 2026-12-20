@@ -42,7 +42,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from deploy import notify, projects as pj, rootstate, safety, seed, shadow
+from deploy import judgelog, notify, projects as pj, rootstate, safety, seed, shadow
 from umwayi import budget, fsutil, logbook, trouble
 from umwayi.errors import UmwayiError
 
@@ -1257,7 +1257,10 @@ class Driver:
                     continue
                 if done >= MAX_JUDGED or f"plan:{goal}" in voted or not self.seated(guide):
                     continue
-                what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw, **more)
+                jl = judgelog.JudgeLog(self.out)  # G-0385 (Q-1129): what each judge did is said, for the default judge run only
+                what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw, **more,
+                                                **({"run": jl.run} if plan is None else {}))
+                jl.summary(f"goal {goal}")
                 done += 1
                 if auto and what == "refuse":
                     self.stop_refused_plan(goal)
@@ -1265,7 +1268,10 @@ class Driver:
                 builder = gs.builder_of(self.root, goal, task) if st == "needs owner" else None
                 if st != "needs owner" or done >= MAX_JUDGED or f"answer:{goal}:{task}" in voted or not self.seated(builder):
                     continue
-                what = (answer or panelstep.answer)(str(self.root), goal, task, builder, list(self.p.panel), **kw)
+                jl = judgelog.JudgeLog(self.out)
+                what = (answer or panelstep.answer)(str(self.root), goal, task, builder, list(self.p.panel), **kw,
+                                                    **({"run": jl.run} if answer is None else {}))
+                jl.summary(f"goal {goal} task {task}")
                 done += 1
                 if auto and what == "answered_yes":
                     self.clear_task(goal, task)
@@ -1693,12 +1699,14 @@ class Driver:
                         result = (finish or panelstep.finish)(str(self.root), number, head, out=step_out,
                                                              environ=self.environ, **kw)
                     else:  # no window open at this head (an older window is dropped: the change is judged again)
+                        jl = judgelog.JudgeLog(step_out, inner=shadow._code_run)  # G-0385: the merge step's judges are said too
                         result = (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel),
                                                             goal, task, shadow_file=file, out=step_out,
                                                             environ=self.environ, start_fix=True,
                                                             needed=self.p.panel_after, defer=True, fix_waits=True,
                                                             votes_file=self.home / shadow.VOTES, day_left=day_left,
-                                                            **kw)
+                                                            **kw, **({"run": jl.run} if merge is None else {}))
+                        jl.summary(f"pull request #{number}")
                         self._note_ask(number)  # a judging ask counts toward the day's cap; a veto finish does not
                     word = result[0] if isinstance(result, tuple) and result else None
                     why = result[1] if isinstance(result, tuple) and len(result) > 1 else None
