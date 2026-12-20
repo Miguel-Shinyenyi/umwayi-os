@@ -595,8 +595,13 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     if not project.enabled:
         return dict(result, exit=3, why="not_enabled")
     from umwayi import switches
-    out(switches.first_line(switch_states(project, store, environ)))  # G-0379: the state of the four switches is the FIRST line of every slice
-    if snapshot.session_probe_only_asked(store):  # G-0379: the owner sees the most an only-this run can spend before it starts
+    try:
+        first = switch_states(project, store, environ)
+        only_first = snapshot.session_probe_only_asked(store)
+    except (TypeError, OSError, ValueError):  # a store that cannot be read shows every switch off
+        first, only_first = {}, False
+    out(switches.first_line(first))  # G-0379: the state of the four switches is the FIRST line of every slice
+    if only_first:  # G-0379: the owner sees the most an only-this run can spend before it starts
         out(switches.expected_line(len(SESSION_CLIS)))
     fallback = {}  # the Claude fallback call is a real model call: at most one per slice, both reports share this
     report = signin_report(project, environ, which, run, capture, fallback=fallback)
