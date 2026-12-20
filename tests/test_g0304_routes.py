@@ -249,8 +249,8 @@ class SweepTests(Case):
     def test_agy_name_carries_the_effort_so_no_effort_flag(self):
         r = routetable.ROUTES["antigravity"]
         self.assertEqual(routetable.command_argv(r, "agy", "gemini-4-hydrogen-medium", "P"),
-                         ["agy", "--model", "gemini-4-hydrogen-medium", "-p", "P"])
-        self.assertEqual(routetable.command_argv(r, "agy", None, "P"), ["agy", "--effort", "medium", "-p", "P"])
+                         ["agy", "--model", "gemini-4-hydrogen-medium", "--mode", "plan", "-p", "P"])
+        self.assertEqual(routetable.command_argv(r, "agy", None, "P"), ["agy", "--effort", "medium", "--mode", "plan", "-p", "P"])
 
     def test_first_model_not_found_second_works(self):
         self.argv_logger("gemini", 'case "$*" in *flash-lite*) echo "model not found" >&2; exit 1;; *) echo ready;; esac')

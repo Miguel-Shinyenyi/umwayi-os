@@ -46,6 +46,26 @@ def _json_of(text):
         return None
 
 
+def _auth_results(node) -> bool | None:
+    """G-0374 (Q-1051): the real shape of `droid doctor --checks auth --json` read on 2026-12-20: `{"ok": true, "results": [{"id":
+    "auth.credentials", "category": "auth", "status": "pass", ...}, ...]}`. Signed in (True) when every `auth` entry passes,
+    not signed in (False) when one fails, None when there is no auth entry or one that is neither (warn, skip)."""
+    rows = node.get("results") if isinstance(node, dict) else None
+    if not isinstance(rows, list):
+        return None
+    seen = []
+    for row in rows[:100]:
+        if not isinstance(row, dict):
+            continue
+        if str(row.get("category", "")).lower() == "auth" or str(row.get("id", "")).lower().startswith("auth"):
+            seen.append(str(row.get("status", "")).lower())
+    if not seen:
+        return None
+    if any(word in _BAD_WORDS for word in seen):
+        return False
+    return True if all(word in _GOOD_WORDS for word in seen) else None
+
+
 def _auth_state(node, depth=0):
     """droid's `doctor --json`: the status word of the entry named `auth`, True (good), False (bad) or None."""
     if depth > 6:
@@ -81,7 +101,9 @@ def judge(cli, code, text, timed_out=False) -> str:
         return UNKNOWN
     text = text[:MAX_TEXT]
     if cli == "droid":
-        state = _auth_state(_json_of(text))
+        data = _json_of(text)
+        state = _auth_results(data)
+        state = _auth_state(data) if state is None else state
         return UNKNOWN if state is None else (SIGNED if state else NOT_SIGNED)
     if cli == "opencode":  # `auth list` exits 0 with no account: the JSON decides, an empty list is not signed in
         data = _json_of(text)
@@ -100,5 +122,10 @@ def judge(cli, code, text, timed_out=False) -> str:
     return SIGNED if _POSITIVE.search(text) else UNKNOWN
 
 
-def line(cli, state) -> str:
-    return UNKNOWN_LINE % cli if state == UNKNOWN else LINE % (cli, state)
+def line(cli, state, why="") -> str:
+    """The advisory line. G-0374 (Q-1048): a `not known` line may carry `why` (the exit code and one scrubbed line the status
+    command printed), so the next run shows what the command said; no state line is ever blocked on it."""
+    if state != UNKNOWN:
+        return LINE % (cli, state)
+    base = UNKNOWN_LINE % cli
+    return base[:-1] + "; " + why + ")" if why else base

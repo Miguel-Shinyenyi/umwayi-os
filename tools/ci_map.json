@@ -356,6 +356,8 @@
   "tests/test_g0370_session_probe.py": [],
   "tests/test_g0372_cli_session_flags.py": [],
   "tests/test_g0373_cli_audit_fixes.py": [],
+  "tests/test_g0374_probe_fixes.py": [],
+  "tests/test_g0375_spend_switches.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

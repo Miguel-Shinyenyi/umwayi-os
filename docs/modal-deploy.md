@@ -372,13 +372,13 @@ not three) resumes its one project session when the project holds an id, or crea
 session's turn, and the answer decides which helpers are used. A newly created session that answered then gets the context and
 the code map as its next turn. A resumed session already holds them. A helper that did not answer gets nothing.
 
-Each CLI has its own session words, read from its `--help` (`umwayi/clisession.py`). Claude Code, Muse, Copilot, Vibe, OpenCode and
-Grok are given the project's session id. Codex, Droid, Amp and Cursor (the program `agent`, `agent create-chat`) cannot be given one, so the id is read,
+Each CLI has its own session words, read from its `--help` (`umwayi/clisession.py`). Claude Code, Muse, Copilot, Vibe and
+Grok are given the project's session id. OpenCode makes its own `ses_` id (a UUID of ours was refused on Modal), so like Codex, Droid, Amp and Cursor (the program `agent`, `agent create-chat`) it cannot be given one, so the id is read (OpenCode: `sessionID` of `run --format json`),
 kept in the project's session record and passed back next time. Kimi and Agy resume by id but print none that is searched for, so
 they are probed in a fresh turn and their line says `session id not readable from its output`. A resume that does not answer is created again (`resume failed, created again`), and a
 session word the CLI refuses is probed in a fresh turn (`its session flag was refused`), so a wrong flag never removes a
 working helper from the shuffle. Each helper is tried at most twice a UTC day, and once a day when it worked. The turns use the
-owner's subscription requests, which the budget governor does not count. `UMWAYI_SESSION_PROBE=0` turns the step off.
+owner's subscription requests, which the budget governor does not count. The step is off until the owner turns its switch on (below).
 
 Where a CLI prints the id of a new session is not confirmed by any help text. On Modal only Claude's history folder is kept in
 the snapshot (Q-1016), so the other CLIs may create their session again each slice until that row is built.
@@ -399,6 +399,21 @@ loop were not started`. The flag is cleared by that slice. Read the `Session pro
 ### Sign-in checks and model rows (G-0373)
 
 Before the session probe the slice prints `Sign-in check: NAME signed in|not signed in|not known` for Cursor (`agent status`), Droid (`doctor --checks auth --json`), OpenCode (`auth list --format json`), Agy (`usage --json`), Amp (`usage`) and Grok (`models`). It is advisory and decides nothing. After the sessions the slice probes each model of OpenCode (10), Grok (2), Agy (8) and Codex (12) alone and prints `Model probe: CLI:MODEL works|did not work` and one `Model rows:` line. No model is free until you set its row to `free` in `FREE_MARKS` of `umwayi/modelrows.py` after reading your plan. The real sign in words are in the hints: `copilot login --device-code`, `kimi login`, `amp login`, `agy login`; the help of droid and vibe shows none.
+
+### What went wrong in the first run, and what the next run prints (G-0374)
+
+The first real run (2026-12-20) showed Muse, Kimi and Amp failing with `no_answer`, Vibe `not_signed_in`, and OpenCode and Copilot
+refusing the session word. Every failed turn now adds one line, `Session probe: NAME first turn failed (exit N: the first line it
+printed)`, scrubbed to the allowlist and 80 characters (an id becomes `<redacted>`), so the next log says why. Muse retries a failed
+session turn as its plain turn (`session turn failed, probed in a fresh turn`). Copilot, Vibe and Gemini retry once with the session
+word alone, without their optional flags. A `Sign-in check: NAME not known` line carries the exit code and the first line the status
+command printed. Droid's check reads the `auth` entries of `doctor --checks auth --json`. The model rows have their own third of the
+slice and start at a different row each UTC day, so the Codex and Agy models are reached.
+
+Session files are not encrypted and they keep the chat text. Never paste a key or a password into a helper chat on Modal.
+
+The owner command that clears the sign in lock writes one audit line (`{"at": time, "what": "cleared"|"none"}`) to
+`accounts/signin-clear-audit.json` each time it runs.
 
 ## The story as a video
 
@@ -448,3 +463,30 @@ The task builders of a project are seated by the loop (`UMWAYI_SEATS=1`, set by 
 A UI workflow with free design tools as helpers is designed, not built: see [UI workflow](ui-workflow.md).
 
 A scribe beside each task builder maps the build and writes handover notes with no model call: see [builder scribe](builder-scribe.md).
+
+## Spend switches (G-0375)
+
+Four steps of a slice spend the owner's subscription requests, which the budget governor does not count. Each has its own switch,
+OFF until the owner turns it on, and every slice prints one `Switch: NAME off|on (... up to N requests a slice ...)` line for each.
+A switch that is off changes nothing else: Boot and the goal loop run as before.
+
+| Switch | What it spends, at most, per slice |
+| --- | --- |
+| `session_probe` | 2 requests per helper (the probe turn, and the orientation turn of a new session): up to 24 for 12 helpers |
+| `model_rows` | 12, one turn per model row (a row is tried at most twice a day) |
+| `seed_goal` | 1, the one grow pass of a seeded main goal |
+| `seed_queue` | 10, the `goal next` starts of the open task rows |
+
+Turn one on or off from the project shell (a flag file next to the snapshots, read at the next slice):
+
+```
+python3 -m deploy.container switch self session_probe on
+python3 -m deploy.container switch self session_probe off
+```
+
+For a local run the environment word does the same: `UMWAYI_SESSION_PROBE`, `UMWAYI_MODEL_ROWS`, `UMWAYI_SEED_GOAL` or
+`UMWAYI_SEED_QUEUE` set to `1` is on, and `0` is off and beats the flag. The only-this run (`session-probe-now`) is the owner's
+own go for the session probe and the model rows in that one run and works with both switches off.
+
+Agy turns of the probe and the model rows carry `--mode plan` and the agy route carries it for a role that does not write. Its
+help lists the modes (accept-edits, auto, plan) but does not say that plan is read only: unverified.

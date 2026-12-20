@@ -33,6 +33,7 @@ TRIES_PER_DAY = 2
 PROBE_LINE = "Model probe: %s works (free: %s)"
 FAILED_LINE = "Model probe: %s did not work (%s)"
 SKIP_LINE = "Model probe: %s skipped (%s)"
+REASON_LINE = "Model probe: %s first turn failed (%s)"  # G-0374: exit code and one scrubbed line
 LIST_LINE = "Model rows: %s"
 
 
@@ -76,13 +77,27 @@ def turn_argv(cli, found, model, prompt) -> list:
     if cli == "grok":
         return [found, "--output-format", "json", "--permission-mode", "plan", "-m", model, "-p", prompt]
     if cli == "agy":
-        return [found, "--model", model, "-p", prompt]
+        return [found, "--mode", "plan", "--model", model, "-p", prompt]  # G-0375: plan mode
     if cli == "codex":
         return [found, "exec", "--skip-git-repo-check", "--ephemeral", "--color", "never", "-m", model, prompt]
     raise ValueError("no model rows for this CLI")
 
 
 JSON_TURNS = ("grok",)
+
+
+def rotate(pairs, day) -> list:
+    """G-0374 (Q-1050): the probe order of the rows, moved on by the UTC day number so that the 12 rows of a slice are not always
+    the first 12 and every row is reached over the days. `day` is `YYYY-MM-DD`; a day that is not one gives the order unchanged."""
+    import datetime
+    pairs = list(pairs)
+    if not pairs:
+        return pairs
+    try:
+        shift = datetime.date.fromisoformat(day).toordinal() % len(pairs)
+    except (TypeError, ValueError):
+        shift = 0
+    return pairs[shift:] + pairs[:shift]
 
 
 def summary(worked) -> str:

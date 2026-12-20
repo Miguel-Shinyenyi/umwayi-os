@@ -82,9 +82,9 @@ class ProbeAllTests(Base):
         text = self.text()
         for cli in ALL:
             self.assertIn(f"Session probe: {cli} ", text, cli)
-        self.assertEqual(counts["created"], 6)  # G-0372: claude, muse, opencode, copilot, vibe, grok are given an id
-        self.assertEqual(counts["no_flag"], 6)  # codex, kimi, amp, droid, agy, cursor print no id this fake finds
-        self.assertEqual(counts["given"], 6)
+        self.assertEqual(counts["created"], 5)  # G-0372/G-0374: claude, muse, copilot, vibe, grok are given an id
+        self.assertEqual(counts["no_flag"], 7)  # opencode, codex, kimi, amp, droid, agy, cursor print no id this fake finds
+        self.assertEqual(counts["given"], 5)
 
     def test_create_then_orientation_turn_is_recorded(self):
         run = Fake(self.home)
@@ -106,7 +106,7 @@ class ProbeAllTests(Base):
         run = Fake(self.home)
         counts = self.step(run)
         self.assertIn("Session probe: claude resumed (works)", self.text())
-        self.assertEqual(counts["resumed"], 6)
+        self.assertEqual(counts["resumed"], 5)
         self.assertEqual(counts["given"], 0)
         claude = [c for c in run.calls if os.path.basename(c[0]) == "claude"]
         self.assertEqual(len(claude), 1)
@@ -117,7 +117,7 @@ class ProbeAllTests(Base):
         run = Fake(self.home, fail=("muse",))
         counts = self.step(run)
         self.assertIn("Session probe: muse did not work (no_answer)", self.text())
-        self.assertEqual(len([c for c in run.calls if os.path.basename(c[0]) == "muse"]), 1)
+        self.assertEqual(len([c for c in run.calls if os.path.basename(c[0]) == "muse" and "exec" in c]), 2)  # G-0374: the session turn, then the plain turn
         self.assertEqual(counts["failed"], 1)
         self.assertIsNone(helpersession.read_record(self.root, "muse"))
 
@@ -133,8 +133,8 @@ class ProbeAllTests(Base):
 
     def test_summary_numbers(self):
         self.step(Fake(self.home, fail=("muse",)))
-        self.assertIn("Session probes: 5 created, 0 resumed, 1 failed, 6 without a session flag; context and code map "
-                      "given to 5", self.text())
+        self.assertIn("Session probes: 4 created, 0 resumed, 1 failed, 7 without a session flag; context and code map "
+                      "given to 4", self.text())
 
     def test_free_route_text_has_no_private_text(self):
         (Path(self.root) / "main-goal.md").write_text("PRIVATE-GOAL-TEXT\n")

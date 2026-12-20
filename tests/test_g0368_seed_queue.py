@@ -47,7 +47,7 @@ class Base(unittest.TestCase):
         kw.setdefault("cap_uu", 300)
         kw.setdefault("spent_uu", 0)
         kw.setdefault("mono", lambda: self.clock[0])
-        kw.setdefault("environ", {})
+        kw.setdefault("environ", {"UMWAYI_SEED_QUEUE": "1"})
         return seedqueue.step(self.root, out=self.lines.append, titles_of=lambda root: titles, **kw)
 
 
@@ -117,6 +117,11 @@ class StopsAndFaults(Base):
     def test_no_marker_does_nothing(self):
         out = seedqueue.step(self.root, out=self.lines.append, run=self.runner([]), guide_of=lambda r: "g", cap_uu=300, spent_uu=0)
         self.assertEqual((out, self.lines, self.argvs), ("none", [], []))
+
+    def test_unset_means_off_and_keeps_the_marker(self):  # G-0375: the owner turns the step on
+        self.assertEqual(self.go(self.titles(1), environ={}), "off")
+        self.assertTrue(seedqueue.pending(self.root))
+        self.assertEqual(self.argvs, [])
 
     def test_off_word_keeps_the_marker(self):
         self.assertEqual(self.go(self.titles(1), environ={"UMWAYI_SEED_QUEUE": "0"}), "off")
