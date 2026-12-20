@@ -36,6 +36,9 @@ LINE_SKIP_MARKER = "Boot: skipped, a try was already made today (marker {marker}
 LINE_SKIP_PLAY = ("Boot: skipped, {what} is still in play (not stopped, not refused). Plan it, approve its plan, or stop it "
                   "with `goal stop {first}`.")
 LINE_SKIP_PLAIN = "Boot: skipped, a goal is still in play (not stopped, not refused)."
+LINE_WAITING_PLAN = "Boot: goal {goal} waits for approval: {approve}"
+LINE_OR_PANEL = ", or the panel approves it after {n} agreeing shadow rows."
+LINE_OR_PANEL_NOW = ", or the panel approves it at its next vote."
 LINE_SKIP_NOTHING = "Boot: skipped, the main goal has no plannable queue row."
 LINE_SKIP_CAP = "Boot: skipped, the daily cap leaves no room for the first goal (or the spend could not be read)."
 LINE_UNPLANNED = ("Boot: goal {goal} was made but has no plan, so it is left unplanned and today's marker is removed: "
@@ -154,8 +157,34 @@ def in_play_describe(root) -> str | None:
         return None
 
 
+def waiting_plan_of(root) -> str | None:
+    """The first goal that is not stopped, not refused and not approved, and has a plan, or None. Read only (G-0383, Q-1114):
+    a plan that waits keeps Boot from starting anything, so the slice says which one and how it is approved."""
+    try:
+        from umwayi import goalstate as gs
+        for name in gs.list_goals(Path(root)):
+            g = gs.read_goal(Path(root), name)
+            if g.get("stopped") or g.get("refused") or g.get("approved"):
+                continue
+            if g.get("plan") is not None:
+                return name
+    except Exception:  # noqa: BLE001  a line about a skip never breaks a skip
+        return None
+    return None
+
+
+def waiting_line(goal, panel_approves=False, rows_needed=None) -> str:
+    """The one line for a plan that waits: the goal id, the same approve line Boot prints for a new plan, and, for a project
+    whose panel approves, how many agreeing shadow rows it still needs. It approves nothing."""
+    line = LINE_WAITING_PLAN.format(goal=goal, approve=first_goal.approve_line(goal))
+    if panel_approves and isinstance(rows_needed, int) and not isinstance(rows_needed, bool):
+        return line + (LINE_OR_PANEL.format(n=rows_needed) if rows_needed > 0 else LINE_OR_PANEL_NOW)
+    return line
+
+
 def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, today, environ, kill_stopped, stop_asked,
-         out, log, run, approve=None, plan_ok=None, plannable=None, no_goal=None, guide_of=None, goals_of=None) -> bool:
+         out, log, run, approve=None, plan_ok=None, plannable=None, no_goal=None, guide_of=None, goals_of=None,
+         waiting_plan=None, rows_needed=None) -> bool:
     """One try at the first goal. True when a goal was started. Every seam has a real default; a test passes fakes."""
     try:
         if str(environ.get(ENV, "")).strip() == "0" or kill_stopped or stop_asked:
@@ -167,6 +196,9 @@ def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, to
         if not (no_goal or no_goal_in_play)(root):
             seen = in_play_describe(root)
             out(LINE_SKIP_PLAY.format(what=seen[0], first=seen[1]) if seen else LINE_SKIP_PLAIN)
+            waits = (waiting_plan or waiting_plan_of)(root)
+            if waits:  # G-0383 (Q-1114): a plan that waits is said again each slice, with its approve line; nothing is approved
+                out(waiting_line(waits, panel_approves, rows_needed))
             return False
         if (plannable or maingoal.plannable)(root) <= 0:
             out(LINE_SKIP_NOTHING)

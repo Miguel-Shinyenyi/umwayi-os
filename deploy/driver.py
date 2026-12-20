@@ -50,6 +50,22 @@ TOOL = str(Path(__file__).resolve().parent.parent)
 STOP_FLAG = "STOP"
 STATE_FILE = "driver-state.json"
 SHADOW_FILE = "panel-shadow.jsonl"
+LINE_NO_VOTE = "Project {project}: no panel vote this slice ({why})."
+LINE_ROWS = "Panel: the panel may approve alone after {n} more agreeing shadow rows ({cls})."
+
+
+def rows_still_needed(rows, cls, needed):
+    """Pure: how many more matching shadow rows of the class `cls` the panel needs before it may act alone, counted as
+    `umwayi.panel.may_turn_on` counts them (a row that matches the owner's decision is good; a number that is not allowed
+    counts as 20). None when a row of the class disagrees with the owner: more rows do not make the panel act then."""
+    from umwayi import panel
+    if not panel.needed_ok(needed):
+        needed = panel.SHADOW_NEEDED
+    mine = [r for r in rows or () if isinstance(r, dict) and r.get("class") == cls]
+    if any(r.get("match") is False for r in mine):
+        return None
+    good = [r for r in mine if r.get("match") is True]
+    return max(0, needed - len(good))
 MAIN_GOAL_STATE = "main-goal-state.json"
 CLIPS_DIR = "story-videos"  # clips of the stories of pull requests, when the owner's switch is on (deploy/storyclip.py)
 FIX_WANTED = "fix-wanted.json"  # pull request -> the goal, task and head of a fix try after two rejects that could not start yet
@@ -910,6 +926,7 @@ class Driver:
                 except (OSError, subprocess.SubprocessError):
                     return -1
             seams.setdefault("run", start)
+            seams.setdefault("rows_needed", self.rows_needed("plan"))  # G-0383 (Q-1114): said next to the waiting plan
             return boot.step(root=self.root, project_id=self.p.id, guides=getattr(self.p, "guides", ()),
                              panel_approves=bool(getattr(self.p, "panel_approves", False)),
                              daily_cap_uu=self.p.daily_cap_uu, spent_uu=rootstate.spent_today_uu(self.root, self.today()),
@@ -1183,7 +1200,10 @@ class Driver:
         it approves a plan or answers a retry, and only with 20 matching rows of that kind and the owner's Yes rule
         (`panel_approve`, `panel_answer`). Without them it only votes. A failure here never changes how the slice
         ended. Returns how many votes were taken."""
-        if len(getattr(self.p, "panel", ())) < shadow.panel.MIN_PANEL or self.stop_asked() or self.over_cap() or not self.panel_ok():
+        why = self._vote_skipped()
+        if why is not None:
+            if why and self._something_waits():  # G-0383 (Q-1113): a skip is said once, and only when something waits
+                self.out(LINE_NO_VOTE.format(project=self.p.id, why=why))
             return 0
         done = 0
         try:
@@ -1231,7 +1251,50 @@ class Driver:
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel could not vote on what waits.")
         self.out(f"Panel: {done} votes this slice")  # G-0344 point 4: each vote spends helper allowance, so the count is said
+        self._rows_line()
         return done
+
+    def _vote_skipped(self):
+        """Why `vote_waiting` takes no vote: None when it may, else a fixed phrase. The empty phrase means `panel_ok` already
+        said why in its own line (G-0383, Q-1113: before this the other three reasons were silent). Decides nothing new."""
+        if len(getattr(self.p, "panel", ())) < shadow.panel.MIN_PANEL:
+            return "panel too small"
+        if self.stop_asked():
+            return "stop asked"
+        if self.over_cap():
+            return "daily cap reached"
+        return "" if not self.panel_ok() else None
+
+    def _something_waits(self) -> bool:
+        """True when a plan waits for approval or a task needs an answer. A root that cannot be read says False: quiet."""
+        try:
+            state = rootstate.read(self.root, self.today())
+            return bool(state.plans) or any(st == "needs owner" for st in (state.tasks or {}).values())
+        except Exception:  # noqa: BLE001  a line about a skip never breaks a slice
+            return False
+
+    def rows_needed(self, cls):
+        """How many more matching shadow rows the class `cls` needs before the panel may act alone (`panel_after` of the
+        project), or None when the panel does not act, a row disagrees, or the rows cannot be read. Reads, never writes."""
+        try:
+            if not getattr(self.p, "panel_approves", False) or not getattr(self.p, "panel", ()):
+                return None
+            return rows_still_needed(shadow.read_rows(self.home / SHADOW_FILE), cls, self.p.panel_after)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _rows_line(self) -> None:
+        """One line per class that waits and still needs shadow rows (G-0383, Q-1113): the owner sees when the panel may act."""
+        try:
+            state = rootstate.read(self.root, self.today())
+            waits = [c for c, on in (("plan", bool(state.plans)),
+                                     ("answer", any(st == "needs owner" for st in (state.tasks or {}).values()))) if on]
+            for cls in waits:
+                n = self.rows_needed(cls)
+                if n:
+                    self.out(LINE_ROWS.format(n=n, cls=cls))
+        except Exception:  # noqa: BLE001
+            pass
 
     def clear_task(self, goal, task) -> bool:
         """After the acting panel answers a task with a retry: clear what the last try left, so the next start does not
@@ -1840,7 +1903,10 @@ class Driver:
         needs the checks green at the same head. A vote that is not two accepts is acted on by the merge step in this
         same pass (`kept_not_accepted`), so a fix try starts some twenty minutes sooner and CI is not waited for on a
         head that is about to be replaced. Returns how many were read."""
-        if len(getattr(self.p, "panel", ())) < shadow.panel.MIN_PANEL or self.stop_asked() or self.over_cap() or not self.panel_ok():
+        why = self._vote_skipped()
+        if why is not None:
+            if why and self._something_waits():  # G-0383 (Q-1113): a skip is said once, and only when something waits
+                self.out(LINE_NO_VOTE.format(project=self.p.id, why=why))
             return 0
         done = 0
         day_left = not self.over_cap()  # Q-0479: a silent vote is read again only while the day's budget lasts
@@ -1940,7 +2006,10 @@ class Driver:
         """Shadow mode by itself: when the project names a panel, each pull request that umwayi opened and that has no row
         yet is judged by the two agents that did not build it, at most MAX_JUDGED after a slice. Nothing is merged, and a
         failure here never changes how the slice ended. Returns how many were judged."""
-        if len(getattr(self.p, "panel", ())) < shadow.panel.MIN_PANEL or self.stop_asked() or self.over_cap() or not self.panel_ok():
+        why = self._vote_skipped()
+        if why is not None:
+            if why and self._something_waits():  # G-0383 (Q-1113): a skip is said once, and only when something waits
+                self.out(LINE_NO_VOTE.format(project=self.p.id, why=why))
             return 0
         done = 0
         day_left = not self.over_cap()  # Q-0479: a silent vote is read again only while the day's budget lasts

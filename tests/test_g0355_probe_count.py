@@ -172,7 +172,7 @@ class CountTests(Base):
         out = self.count({"agy": True})
         hints = [ln for ln in out if "to use agy in the shuffle" in ln]
         self.assertEqual(len(hints), 1)
-        self.assertIn("add its agent row to agents.yaml and accept it", hints[0])
+        self.assertIn("accept it: the owner types `accept antigravity`", hints[0])  # G-0383: a route has no agent row
 
     def test_the_claude_token_counts_claude_only_for_the_admin_project(self):
         out = self.count({}, environ={"CLAUDE_CODE_OAUTH_TOKEN": SECRET})

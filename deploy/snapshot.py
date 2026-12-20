@@ -76,7 +76,16 @@ LOGIN_EXCLUDES = tuple(path for paths in LOGIN_PATHS.values() for path in paths)
 # (no history folder was found outside `.config/muse`), vibe (`.vibe/logs/session` holds `.install-keys.json`: a hard stop), agy and amp
 # (the session store was not found by name), opencode (its history is in the database that also holds its login, owner rule).
 # Whether a resume then works on a container is unverified.
-SESSION_PATHS = (".claude/projects", ".factory/sessions", ".copilot/session-state", ".kimi-code/sessions", ".grok/sessions")
+# G-0383 (Q-1112, the seventh Modal run): agy said "conversation not found" on a resume because its conversations are not kept. On the
+# owner's Mac its own folder `.gemini/antigravity-cli/conversations` holds one sqlite file per conversation (names only, no file opened);
+# the sign in files of agy sit one level up in `.gemini` (`oauth_creds.json`, `google_accounts.json`), not in this folder. Whether a
+# resume then works on Modal is unproven until a run.
+# G-0383 (Q-1111): `codex exec resume` says "no rollout found" although the state database is kept. Its own help says `--ephemeral` runs
+# "without persisting session files to disk", so a normal run does persist them, and `rollout` is its word for such a file. On a
+# container they sit under `.codex/sessions` (the folder is absent on the owner's Mac, which shows only the database). The folder is
+# kept as a whole path; `auth.json` sits beside it, not in it. UNPROVEN: the next run prints the folder names after a failed resume.
+SESSION_PATHS = (".claude/projects", ".factory/sessions", ".copilot/session-state", ".kimi-code/sessions", ".grok/sessions",
+                 ".gemini/antigravity-cli/conversations", ".codex/sessions")
 # G-0382 (the owner, 2026-12-20): codex keeps its thread state in a sqlite database inside `.codex`, beside its sign in file, and a
 # resume on Modal failed with "no rollout found" because nothing of it was kept. These three FILES (by name, the database and its
 # write ahead log and shared memory file) are kept; the folder around them stays a sign in path, so `auth.json`, its locks,

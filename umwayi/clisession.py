@@ -114,6 +114,12 @@ def read_id(cli, text):
 # G-0378 (Q-1073): output words that mean the CLI wants a sign in again, beyond `routeprobe.SIGNIN`: amp prints a login redirect it
 # says will fail in headless mode, vibe says its Mistral sign in expired (`vibe --setup`).
 SIGNIN_EXTRA = re.compile(r"(?i)redirect will fail|vibe --setup|sign.?in (?:has )?expired|session expired|callback url")  # G-0380: amp asks for a callback URL when it is not signed in for a headless turn
+# G-0383 (Q-1111, Q-1112): after a resume of these CLIs failed, one line of the folder NAMES (never a file, never its text) under the places
+# their history may sit, so the next run shows what the container holds. (label, path under the project home).
+NAMES_DIAG = {
+    "codex": (("Codex folder names", ".codex"), ("Codex sessions folder names", ".codex/sessions")),
+    "agy": (("Agy folder names", ".gemini/antigravity-cli"), ("Agy conversations folder names", ".gemini/antigravity-cli/conversations")),
+}
 SIGNIN_CONFLICT_LINE = "Session probe: %s signed in by its status command, but its headless turn asked for a login"  # G-0380
 KIMI_FAILED = re.compile(r"(?i)prompt turn ended with reason:\s*failed")
 

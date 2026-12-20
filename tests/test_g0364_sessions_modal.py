@@ -50,7 +50,7 @@ class SnapshotKeepsSessionsTests(Base):
         put(self.home, ".claude/projects/-root/abc.jsonl", SESSION)
         put(self.home, ".claude.json")
         put(self.home, ".codex/auth.json")
-        put(self.home, ".codex/sessions/2026/x.jsonl", SESSION)
+        put(self.home, ".codex/history/2026/x.jsonl", SESSION)
 
     def test_a_planted_session_is_kept_and_every_credential_is_left_out(self):
         self.plant()
@@ -60,7 +60,7 @@ class SnapshotKeepsSessionsTests(Base):
         self.assertIn("./.claude/projects/-root/abc.jsonl", names)
         self.assertIn("./root/work.txt", names)
         for gone in ("./.claude/.credentials.json", "./.claude/settings.json", "./.claude.json", "./.codex",
-                     "./.codex/auth.json", "./.codex/sessions/2026/x.jsonl"):
+                     "./.codex/auth.json", "./.codex/history/2026/x.jsonl"):
             self.assertNotIn(gone, names)
         self.assertNotIn(CRED, tar.read_bytes())
 
@@ -122,7 +122,7 @@ class SnapshotKeepsSessionsTests(Base):
     def test_only_the_claude_session_path_is_kept_and_the_rule_for_every_other_cli_stays(self):
         self.assertEqual(snapshot.SESSION_PATHS[0], ".claude/projects")  # G-0380 added four more history folders, see test_g0380
         self.assertEqual(snapshot.session_parents()[0], ".claude")
-        for name in (".claude/.credentials.json", ".claude.json", ".claude", ".claude/projectsx", ".codex/sessions/a"):
+        for name in (".claude/.credentials.json", ".claude.json", ".claude", ".claude/projectsx", ".codex/history/a"):
             self.assertTrue(snapshot.is_login_path(name), name)
         for name in (".claude/projects", "./.claude/projects/a/b.jsonl"):
             self.assertFalse(snapshot.is_login_path(name), name)
