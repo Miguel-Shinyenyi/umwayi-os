@@ -13,7 +13,9 @@ MODE_NAME = "shared_sessions"  # G-0390 (Q-1146): not a spend switch: the owner'
 MODE_ENV = "UMWAYI_SHARED_SESSIONS"
 LIMITS_NAME = "limits_paused"  # G-0396 (owner 2026-12-21): ON by default while the owner tests. On: the Boot daily ceiling is counted and printed, not enforced. Off: the limits are back.
 LIMITS_ENV = "UMWAYI_LIMITS_PAUSED"
-ALL_NAMES = NAMES + (MODE_NAME, LIMITS_NAME)  # what the owner's `switch` command accepts
+JUDGE_NAME = "judge_probe"  # G-0417 (owner 2026-12-21): the judge probe. Not a spend switch of the four: it runs in every only-this run by itself (no owner step), in a normal slice only when its flag file is on.
+JUDGE_ENV = "UMWAYI_JUDGE_PROBE"
+ALL_NAMES = NAMES + (MODE_NAME, LIMITS_NAME, JUDGE_NAME)  # what the owner's `switch` command accepts
 LINE_LIMITS_ON = ("Switch: limits_paused on (the Boot daily ceiling is counted and printed, not enforced, while the owner tests; "
                   "return the limits with: python3 -m deploy.container switch %s limits_paused off)")
 LINE_MODE_ON = ("Switch: shared_sessions on (one session per CLI, shared by every agent name of it; "
@@ -36,6 +38,17 @@ def mode_is_on(environ, flags) -> bool:
     if str((environ or {}).get(MODE_ENV, "")).strip() == "1":
         return True
     return MODE_NAME in (flags or ())
+
+
+def judge_is_on(environ, flags, only=False) -> bool:
+    """G-0417: the judge probe runs in an only-this run (the owner's go for probes) unless its environment variable says `0`; in a normal
+    slice only with the word `1` or its flag file. The word `0` is always off."""
+    word = str((environ or {}).get(JUDGE_ENV, "")).strip()
+    if word == "0":
+        return False
+    if word == "1" or bool(only):
+        return True
+    return JUDGE_NAME in (flags or ())
 
 
 LIMITS_DAYS = 3  # G-0399 (Q-1148, guide G-0356 point 1): the pause turns itself off after this many days from the day it was set

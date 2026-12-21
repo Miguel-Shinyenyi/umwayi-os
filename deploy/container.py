@@ -901,11 +901,12 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         env["UMWAYI_SEED_GOAL"] = "1" if states["seed_goal"] else "0"  # the driver child reads these two (the seed steps)
         env["UMWAYI_SEED_QUEUE"] = "1" if states["seed_queue"] else "0"
         got = {}
-        if (logins or only) and (states["session_probe"] or states["model_rows"] or only):  # G-0370: before the seed pushes and Boot (the driver)
+        judge_on = switches.judge_is_on(environ, snapshot.switches_asked(store), only)  # G-0417: in an only-this run by itself, else by its flag
+        if (logins or only) and (states["session_probe"] or states["model_rows"] or only or judge_on):  # G-0370: before the seed pushes and Boot (the driver)
             try:
                 got = session_probe_step(project, on_volume, which or shutil.which, environ, out, slice_s, now=now,
                                          owner=(owner_of or _owner_of)(project), runner=session_runner, only=only,
-                                         rows_on=states["model_rows"], sessions_on=states["session_probe"] or only)
+                                         rows_on=states["model_rows"], sessions_on=states["session_probe"] or only, judge_on=judge_on)
                 used = max(0, int(now() - started))
             except Exception:  # noqa: BLE001
                 out(f"project {project.id}: session probe step failed, the slice goes on.")
@@ -916,6 +917,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         if only:
             snapshot.set_session_probe_only(store, False)
             out(switches.spent_line(env[switches.SPENT_ENV_SESSION], env[switches.SPENT_ENV_ROWS], 0, 0))  # no driver runs: the seed steps spent nothing
+            if (got or {}).get("judge_turns"):  # G-0417: the judge probe turns, measured apart
+                from deploy import judgeprobe
+                out(judgeprobe.SPENT_LINE % int(got["judge_turns"]))
             out(sessionprobe_only_line())
             result["exit"] = 0
             done.set()
@@ -1580,7 +1584,7 @@ def muse_places(cli, sess, agent_dir) -> list:
 
 
 def session_probe_step(project, on_volume, which, environ, out, slice_s, now=time.time, owner=None, runner=None,
-                       only=False, sweep=None, chown=os.chown, rows_on=False, sessions_on=True) -> dict:
+                       only=False, sweep=None, chown=os.chown, rows_on=False, sessions_on=True, judge_on=False) -> dict:
     """G-0370: see the block comment above. G-0375: the model rows run only when `rows_on` (their switch) or `only` (the owner's go). Covers EVERY installed, signed in helper (the three probes of a slice do not cap
     it): at most SESSION tries per helper and UTC day (`umwayi/sessionprobe.py`), at most a third of the slice in all. Names,
     fixed words and one size only in the lines. A fault in one helper never stops the others. Returns the counts."""
@@ -1594,7 +1598,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
     if only and sessionprobe.clear(root):  # owner 2026-12-20: until the probe works, an only-this run is never skipped by the day cap
         out(sessionprobe.CLEARED_LINE)
     run_id = uuid.uuid4().hex[:12]  # G-0377 (Q-1062): every turn of this run is ONE try of a helper
-    counts = {"created": 0, "resumed": 0, "failed": 0, "no_flag": 0, "given": 0, "worked": [], "turns": 0, "row_turns": 0}  # G-0376: turns are measured
+    counts = {"created": 0, "resumed": 0, "failed": 0, "no_flag": 0, "given": 0, "worked": [], "turns": 0, "row_turns": 0, "judge_turns": 0}  # G-0376: turns are measured
     cwd = os.path.join(project.home, PROBE_CWD)
     os.makedirs(cwd, mode=0o700, exist_ok=True)
     if owner:
@@ -1919,7 +1923,8 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
             rows_phase[0] = True
             try:
                 # G-0378 (Q-1071): an only-this run gives the rows the rest of the slice (less a minute), a normal run its own third
-                left = max(budget, slice_s - int(now() - begun) - 60) if only else budget
+                keep_judge = slice_s // judgeprobe_share() if judge_on else 0  # G-0417: the judge probe keeps its share, so the rows cannot take all of it
+                left = max(budget, slice_s - int(now() - begun) - 60 - keep_judge) if only else budget
                 model_rows_step(project, on_volume, which, out, root, day, left, turn, now=now, run=run_capped,
                                 cwd=cwd, only=only, explain=explain, run_id=run_id)  # G-0373 (M2) and G-0374: their own third of the slice
             finally:
@@ -1929,6 +1934,11 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
             pass
         except Exception:  # noqa: BLE001
             out(f"project {project.id}: model rows step failed, the slice goes on.")
+        if judge_on:  # G-0417: after the rows, in the share the slice kept for it
+            try:
+                judge_probe_phase(project, on_volume, which, out, slice_s, now, begun, counts, turn, seen, cwd, rows_phase, sessions_on, cwd_root=cwd)
+            except Exception:  # noqa: BLE001
+                out(f"project {project.id}: judge probe step failed, the slice goes on.")
         return counts
     finally:
         out(sessionprobe.summary(counts["created"], counts["resumed"], counts["failed"], counts["no_flag"], counts["given"]))
@@ -1940,6 +1950,45 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                         chown(path, *owner)
                     except OSError:
                         pass
+
+
+def judgeprobe_share() -> int:
+    from deploy import judgeprobe
+    return judgeprobe.SHARE
+
+
+def judge_probe_phase(project, on_volume, which, out, slice_s, now, begun, counts, turn, seen, cwd, rows_phase, sessions_on, cwd_root=None) -> dict:
+    """G-0417: the judge probe of an only-this run (`deploy/judgeprobe.py`). One fresh turn per helper that can judge, as the project user,
+    through the session probe's own `turn` (a plain turn: exit 0 answers). The helper's kept session is never read or written: no
+    `helpersession` is used here. A helper whose session probe did not work is named and not asked. Requests are counted apart in
+    `counts['judge_turns']`, so the session and row counts are as before."""
+    from deploy import judgeprobe
+    found_of = lambda cli: _session_program(cli, which)  # noqa: E731
+    signed = lambda cli: bool(on_volume.get(cli) or cli == "opencode")  # noqa: E731
+    present = [c for c in judgeprobe.JUDGES if found_of(c) and signed(c)]
+    worked = set(counts.get("worked") or ())
+    unfit = [c for c in present if sessions_on and c not in worked]
+    prompt = judgeprobe.build_prompt(cwd_root or cwd)
+
+    def argv_of(cli, found, text):
+        if cli in ("muse", "opencode"):
+            return platform_argv(cli, found, text)
+        from umwayi import clisession
+        return clisession.turn_argv(cli, found, text, None, False)
+
+    def ask(cli, argv):
+        ok, word = turn(cli, argv, plain=True, timeout=judgeprobe.TURN_S)
+        return ok, word, seen[0]
+
+    before = counts["turns"]
+    rows_phase[0] = True  # the turn cap of the session probe is for the session turns only; this probe has its own
+    try:
+        left = max(judgeprobe.TURN_S, slice_s - int(now() - begun) - 30)
+        got = judgeprobe.step(out, present, found_of, argv_of, ask, now, left, prompt, unfit=unfit)
+    finally:
+        counts["judge_turns"] = counts["turns"] - before
+        counts["turns"] = before
+    return got
 
 
 class _RowsOff(Exception):

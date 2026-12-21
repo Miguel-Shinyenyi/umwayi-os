@@ -397,6 +397,7 @@ modal run deploy/modal_projects.py::once --project self --slice-seconds 600
 
 That slice does the session probe, saves the snapshot and ends with `Session probe only: the seed pushes, Boot and the goal
 loop were not started`. The flag is cleared by that slice. Read the `Session probe:` lines and the `Session probes:` summary.
+G-0417: the same slice then runs the JUDGE PROBE by itself (switch `judge_probe`, on in an only-this run, off in a normal slice unless its flag is set): one fresh turn per helper that can judge, with the real plan vote prompt on a fake plan. Lines: `Judge probe: NAME verdict ok (accept)`, `silent (why WORD)`, `failed (WORD)` or `skipped (...)`, then `Judge probes: N ok, N silent, N failed` and `Spent: judge_probe N requests`. No reply text is printed and no kept session is touched.
 
 G-0377 (Modal run 2 of 2026-12-20): one run is ONE try of a helper, not one per turn. Until the probe works, the owner's only-this run
 (`session-probe-now`) is never skipped by the day cap: the slice clears the day record itself first and prints `Session probe only: day record
