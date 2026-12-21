@@ -402,6 +402,7 @@
   "tests/test_g0415_judge_why.py": [],
   "tests/test_g0416_grow_resume.py": [],
   "tests/test_g0417_judge_probe.py": [],
+  "tests/test_g0418_shadow_window.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
