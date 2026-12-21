@@ -61,12 +61,12 @@ def why_not(text, nonce) -> str | None:
 EXIT_CLASSES = ("usage_limit", "no_login", "no_model", "bad_args", "refused", "acp_closed", "acp_session", "acp_prompt", "timed_out", "network", "other")
 NO_RETRY = ("usage_limit", "no_login", "no_model", "bad_args", "refused")  # asking the same judge again cannot help these
 _EXIT_WORDS = (
-    ("usage_limit", ("usage limit", "limit reached", "rate limit", "quota reached", "individual quota", "resource_exhausted", "too many requests",
+    ("usage_limit", ("class rate_limited", "usage limit", "limit reached", "rate limit", "quota reached", "individual quota", "resource_exhausted", "too many requests",
                      "increase your limits", "out of credits")),  # G-0430: agy printed `Individual quota reached` and `RESOURCE_EXHAUSTED` (e2e four); no bare `quota`
     ("no_login", ("not logged in", "not signed in", "sign in", "sign-in", "log in", "login", "unauthorized", "authentication", "credential",
-                  "401", "403")),
+                  "401", "403", "class auth_required")),
     ("no_model", ("model not found", "unknown model", "no such model", "model is not available", "no model", "does not exist or you lack access",
-                  "providermodelnotfound")),
+                  "providermodelnotfound", "class model_not_found")),
     ("bad_args", ("usage:", "unknown option", "unrecognized", "invalid argument", "unknown argument", "unknown command")),
     ("refused", ("refused", "not allowed", "nothing was started", "ask me first", "not usable", "permission denied")),
     ("acp_closed", ("the agent closed the connection", "the connection to the agent was lost")),  # G-0428: the lines of umwayi/acp.py a failed ACP run prints

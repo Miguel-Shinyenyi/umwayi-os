@@ -129,6 +129,35 @@ class _Stop(Exception):
         self.token = token
 
 
+# G-0431 (e2e four): `opencode acp` answered session/new with an error on Modal and the line named nothing. The line now adds the JSON-RPC
+# error code (an integer) and ONE fixed class word from the error's message words. The message itself is never printed or kept.
+_ERROR_CLASSES = (
+    ("auth_required", ("auth", "login", "log in", "sign in", "sign-in", "unauthorized", "credential", "api key")),
+    ("rate_limited", ("rate limit", "rate-limit", "quota", "usage limit", "too many requests", "limit reached")),
+    ("model_not_found", ("model not found", "unknown model", "no such model", "model is not available", "providermodelnotfound",
+                         "model_not_found")),
+    ("invalid_cwd", ("cwd", "directory", "no such file", "enoent", "not a git")),
+    ("bad_params", ("param", "invalid", "schema", "validation", "required")),
+    ("internal", ("internal",)),
+)
+
+
+def error_tag(msg) -> str:
+    """` (code N, class WORD)` for the error of an answer: the integer code (or `none`) and a word of _ERROR_CLASSES or `other`.
+    Pure and total. Nothing of the message or data is returned."""
+    err = msg.get("error") if isinstance(msg, dict) else None
+    if not isinstance(err, dict):
+        return ""
+    code = err.get("code")
+    shown = str(code) if isinstance(code, int) and not isinstance(code, bool) and abs(code) < 10**9 else "none"
+    try:
+        text = json.dumps([err.get("message"), err.get("data")])[:4000].lower()
+    except (TypeError, ValueError):
+        text = ""
+    word = next((w for w, needles in _ERROR_CLASSES if any(n in text for n in needles)), "other")
+    return f" (code {shown}, class {word})"
+
+
 def _is_limit_error(msg: dict) -> bool:
     """True when the error of an answer says that the model's usage limit is reached (seen with OpenCode's free
     models, 2026-12-12: `Free usage limit reached`). Only these words are looked for, in the message and the data."""
@@ -424,7 +453,7 @@ class Chat:
             if self.sign_in is not None and self._is_auth_error(msg):
                 raise _Failed("the agent needs a sign in", [self.sign_in])
             raise _Failed("the agent answered a prompt with an error",
-                          ["The agent answered the prompt with an error. The chat ended (exit 2)."])
+                          [f"The agent answered the prompt with an error{error_tag(msg)}. The chat ended (exit 2)."])
         result = msg.get("result") if isinstance(msg.get("result"), dict) else {}
         reason = result.get("stopReason") if isinstance(result.get("stopReason"), str) else "(none)"
         self.say(f"[stop reason: {safe_text(reason)}]\n")
@@ -527,7 +556,7 @@ class Chat:
         if self._is_auth_error(msg):
             raise _Failed("the agent needs a sign in", [self.sign_in or SIGN_IN])
         raise _Failed(f"the agent answered {method} with an error",
-                      [f"The agent answered {method} with an error. The chat ended (exit 2)."])
+                      [f"The agent answered {method} with an error{error_tag(msg)}. The chat ended (exit 2)."])
 
     def run(self):
         threading.Thread(target=self._read_agent, name="umwayi-acp-agent", daemon=True).start()
@@ -605,7 +634,7 @@ class Run(Chat):
                 raise _Failed(MODEL_USED_UP, ["The agent's model answered that its usage limit is reached. The run "
                                               "ended (exit 2)."])
             raise _Failed("the agent answered the prompt with an error",
-                          ["The agent answered the prompt with an error. The run ended (exit 2)."])
+                          [f"The agent answered the prompt with an error{error_tag(msg)}. The run ended (exit 2)."])
         result = msg.get("result") if isinstance(msg.get("result"), dict) else {}
         reason = result.get("stopReason") if isinstance(result.get("stopReason"), str) else "(none)"
         return ("done", safe_text(reason)[:40])
