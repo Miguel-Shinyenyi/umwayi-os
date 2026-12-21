@@ -127,9 +127,9 @@ class FirstLineAndExpectedCountTests(unittest.TestCase):
 
     def test_the_expected_count_comes_from_the_limits_in_the_code(self):
         rows = sum(len(modelrows.rows(cli)) for cli in modelrows.ORDER)
-        line = switches.expected_line(len(container.SESSION_CLIS))
+        line = switches.expected_line(len(container.session_clis({})))
         self.assertEqual(line, "Expected requests this run (ceiling): up to %d session probe turns and %d model row turns"
-                         % (switches.TURNS_PER_HELPER * len(container.SESSION_CLIS), rows))
+                         % (switches.TURNS_PER_HELPER * len(container.session_clis({})), rows))
         self.assertGreater(rows, modelrows.MAX_ROWS_PER_SLICE, "an only-this run is not held to the 12 row cap")
 
     def run_slice_up_to_the_first_report(self, store, only):
@@ -158,7 +158,7 @@ class FirstLineAndExpectedCountTests(unittest.TestCase):
             lines = self.run_slice_up_to_the_first_report(tmp, only=True)
             self.assertEqual(len(lines), 2, lines)
             self.assertTrue(lines[0].startswith("Switches: "))
-            self.assertEqual(lines[1], switches.expected_line(len(container.SESSION_CLIS)))
+            self.assertEqual(lines[1], switches.expected_line(len(container.session_clis({}))))
 
     def test_a_flag_file_turns_a_switch_on_in_the_first_line(self):
         with tempfile.TemporaryDirectory() as tmp:
