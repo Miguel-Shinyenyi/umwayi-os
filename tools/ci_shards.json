@@ -1488,6 +1488,10 @@
    "seconds": 1.0,
    "shard": 2
   },
+  "tests/test_g0419_seed_shadow_rows.py": {
+   "seconds": 1.0,
+   "shard": 4
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4
