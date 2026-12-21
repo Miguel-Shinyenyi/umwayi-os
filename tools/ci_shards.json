@@ -1548,6 +1548,10 @@
    "seconds": 8.6,
    "shard": 2
   },
+  "tests/test_g0434_publish_missing_worktree.py": {
+   "seconds": 8.6,
+   "shard": 4
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

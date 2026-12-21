@@ -2182,7 +2182,11 @@ def _publish_checked(ctx, goal, task, repo, own_only):
     code, why = _PUBLISH.get(word, (NO, "the push was refused"))
     why = why.replace("GOAL TASK", f"{goal} {task}")
     lead = rules.ASK if code == ASK else "No"
-    ctx.warn(f"{lead}: goal {goal} task {task}: {why} ({word}). {PUBLISH_NO_PR}")
+    ended = ""
+    if word == "merge_failed":  # G-0434: the fixed phrase of how the tool ended says which of the causes it was
+        from umwayi import goalpush
+        ended = f" How it ended: {goalpush.merge_class()}."
+    ctx.warn(f"{lead}: goal {goal} task {task}: {why} ({word}).{ended} {PUBLISH_NO_PR}")
     return code, word
 
 

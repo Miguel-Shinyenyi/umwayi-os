@@ -479,16 +479,34 @@ def _record_failure(root, when: str, goal: str, task: str, branch: str, tip: str
     return "tests_capped"
 
 
+_MERGE_CLASS = ["not run"]  # G-0434: how the last merge tool run ended, one fixed phrase (never text of the tool)
+
+
+def merge_class_of(code) -> str:
+    """One fixed phrase for how the merge tool ended: `merge tool exit N`, or `could not start or timed out` when it gave
+    no exit code at all (it did not start, ran too long, or the repair time limit was out)."""
+    if isinstance(code, int) and not isinstance(code, bool) and 0 <= code <= 255:
+        return f"merge tool exit {code}"
+    return "could not start or timed out"
+
+
+def merge_class() -> str:
+    """How the last merge tool run of this process ended; `not run` when none ran."""
+    return _MERGE_CLASS[0]
+
+
 def _run_merge(root, when: str, goal: str, task: str, path: str, tip: str) -> tuple:
     """Run the merge tool in the task's worktree, between two entries, and resolve a conflict where both sides only add
     lines. Returns (word, the tool's exit code). Word None: the tool, or goalconflict, finished the merge."""
     if not _log(root, when, goal, task, "merge tool starts", "Merge tool runs to start: 1.", "No push has run yet."):
         return "unlogged", None
     ran, code = 0, None
+    _MERGE_CLASS[0] = "not run"
     try:
         if not kill.stopped(kill.state(root)):
             ran = 1
             code = _merge_tool(path, _tool_environ())
+            _MERGE_CLASS[0] = merge_class_of(code)
     finally:
         recorded = _log(root, when, goal, task, "merge tool ended",
                         f"Merge tool runs: {ran}. Exit 0: {1 if code == 0 else 0}.", "No push has run yet.")
