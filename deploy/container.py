@@ -224,6 +224,8 @@ def scrub_head(text) -> str | None:
     whole = len(_LONGID.sub(_ID_MARK, _UUID.sub(_ID_MARK, first)))  # G-0409: an id counts as one character here, so it does not make the line look like a secret
     if not kept or (whole - kept) * 2 > whole:
         return None
+    if not cleaned.replace(_ID_MARK, "").replace(_MARK, "").strip():  # G-0410: a line that is only ids or keys has no words left to show
+        return None
     return cleaned.replace(_MARK, PLACEHOLDER).replace(_ID_MARK, "<id>")[:STATUS_HEAD_MAX]
 
 

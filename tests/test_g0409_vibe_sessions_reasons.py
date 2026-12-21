@@ -64,7 +64,7 @@ class ReasonTests(unittest.TestCase):
         self.assertEqual(container.scrub_head('{"error": "Session %s not found"}' % ID), '"error": "Session <id> not found"')
 
     def test_a_line_that_is_only_an_id_prints_the_placeholder(self):
-        self.assertEqual(container.scrub_head(ID), "<id>")
+        self.assertIsNone(container.scrub_head(ID))  # G-0410: a line that is only an id has no words to show
 
     def test_a_secret_is_still_scrubbed_beside_an_id(self):
         out = container.scrub_head(f"Error session {ID} key=abcdefghijklmnopqrstuvwxyz0123456789")
