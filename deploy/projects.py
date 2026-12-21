@@ -154,7 +154,7 @@ def _one(n: int, raw) -> Project:
                    _owner(raw, where))
 
 
-MAX_BUILDERS = 6
+MAX_BUILDERS = 12  # G-0424 (owner, 2026-12-21): the CLI agents join the lists (was six)
 _OWNER = re.compile(r"[0-9a-f]{16}")  # the user id format of umwayi/accounts.py (_ID_RE)
 
 
@@ -170,7 +170,7 @@ def _owner(raw, where):
 
 
 def _builders(raw, names, where, key="builders") -> tuple:
-    """`builders`: one to six different agent names that take turns as builder when the panel approves a plan. Only a
+    """`builders`: one to twelve different agent names that take turns as builder when the panel approves a plan. Only a
     project with a panel may name them. Not given: the builder of the last approved goal stays, as before.
     `testers` and `guides` (the owner, 2026-12-12) are the same lists for the tester of an approval and for the guide
     of the next goal the loop plans."""
@@ -179,7 +179,7 @@ def _builders(raw, names, where, key="builders") -> tuple:
     value = raw[key]
     if not (isinstance(value, list) and 1 <= len(value) <= MAX_BUILDERS and len(set(map(str, value))) == len(value)
             and all(isinstance(n, str) and _AGENT.fullmatch(n) for n in value)) or not names:
-        raise ProjectsError(f"{where} has a {key} that is not one to six different agent names of a project with a panel")
+        raise ProjectsError(f"{where} has a {key} that is not one to twelve different agent names of a project with a panel")
     return tuple(value)
 
 

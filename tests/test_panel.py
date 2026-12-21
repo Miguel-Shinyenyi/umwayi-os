@@ -248,7 +248,7 @@ class ShadowTests(unittest.TestCase):
             self.judge(n)
         text = "\n".join(shadow.report(self.file))
         self.assertIn("3 pull request(s) and vote(s) judged", text)
-        self.assertIn("docs: 3 of 3 match the owner, 0 waiting; needs 20, all matching. Not yet.", text)
+        self.assertIn("docs: 3 of 3 match the owner, 0 waiting; needs 20, the newest all matching. Not yet.", text)
 
     def test_the_judges_are_found_by_helper_and_one_helper_never_gives_two(self):
         """The owner, 2026-12-12: a judge is recognised by its helper. A panel may hold more than one agent of a helper

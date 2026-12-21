@@ -15,10 +15,20 @@ from pathlib import Path
 from tests.test_g0370_session_probe import ALL, Base, Done, NOW  # noqa: F401
 from umwayi import clisession, helpersession, sessionprobe
 
+ALL = ALL + ("kimi", "amp")  # G-0427: both are off by default; this module switches them on and probes them
+
 UUID = "0199aaaa-bbbb-4ccc-8ddd-eeeeffff0001"
 THREAD = "T-" + UUID
 CHAT = "0199aaaa-bbbb-4ccc-8ddd-eeeeffff0002"
 OC_ID = "ses_abc12345XYZ67890"  # G-0374: OpenCode makes its own id and prints it as sessionID in `run --format json`
+
+
+def setUpModule():
+    """G-0427: kimi and amp are off by default (the free rule); these tests still exercise their probe code."""
+    from unittest import mock as _mock
+    patch = _mock.patch("deploy.container.cli_on", return_value=True)
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
 
 
 class Fake:

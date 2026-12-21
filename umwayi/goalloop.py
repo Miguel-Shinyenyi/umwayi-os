@@ -1740,10 +1740,10 @@ GUIDES_ENV = "UMWAYI_GUIDES"  # agent names with commas between them, from the p
 
 
 def guides_named(environ=None) -> tuple:
-    """The names of GUIDES_ENV: one to six different agent names, else none."""
+    """The names of GUIDES_ENV: one to twelve different agent names, else none."""
     text = (os.environ if environ is None else environ).get(GUIDES_ENV) or ""
     names = [n for n in text.split(",") if n]
-    ok = 1 <= len(names) <= 6 and len(set(names)) == len(names) and all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", n) for n in names)
+    ok = 1 <= len(names) <= 12 and len(set(names)) == len(names) and all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", n) for n in names)
     return tuple(names) if ok else ()
 
 

@@ -1464,6 +1464,86 @@
    "seconds": 1.0,
    "shard": 2
   },
+  "tests/test_g0413_warm_exit3.py": {
+   "seconds": 1.0,
+   "shard": 4
+  },
+  "tests/test_g0414_grow_pass_counts.py": {
+   "seconds": 1.0,
+   "shard": 6
+  },
+  "tests/test_g0415_judge_why.py": {
+   "seconds": 1.0,
+   "shard": 4
+  },
+  "tests/test_g0416_grow_resume.py": {
+   "seconds": 1.0,
+   "shard": 2
+  },
+  "tests/test_g0417_judge_probe.py": {
+   "seconds": 1.0,
+   "shard": 6
+  },
+  "tests/test_g0418_shadow_window.py": {
+   "seconds": 1.0,
+   "shard": 2
+  },
+  "tests/test_g0419_seed_shadow_rows.py": {
+   "seconds": 1.0,
+   "shard": 4
+  },
+  "tests/test_g0420_approval_template_panel.py": {
+   "seconds": 1.0,
+   "shard": 6
+  },
+  "tests/test_g0420_old_plans_fault.py": {
+   "seconds": 1.0,
+   "shard": 6
+  },
+  "tests/test_g0421_grow_limits_paused.py": {
+   "seconds": 1.0,
+   "shard": 2
+  },
+  "tests/test_g0422_approval_template.py": {
+   "seconds": 1.0,
+   "shard": 4
+  },
+  "tests/test_g0423_opencode_acp_session.py": {
+   "seconds": 1.0,
+   "shard": 2
+  },
+  "tests/test_g0424_paused_clis.py": {
+   "seconds": 1.0,
+   "shard": 4
+  },
+  "tests/test_g0425_muse_noise_opencode_judge.py": {
+   "seconds": 1.0,
+   "shard": 2
+  },
+  "tests/test_g0426_spent_and_orient_order.py": {
+   "seconds": 1.0,
+   "shard": 6
+  },
+  "tests/test_g0427_cli_switch.py": {
+   "seconds": 1.0,
+   "shard": 3
+  },
+  "tests/test_g0428_acp_and_judge_exit.py": {
+   "seconds": 1.0,
+   "shard": 4
+  },
+  "tests/test_g0429_orient_failure_reason.py": {
+   "seconds": 1.0,
+   "shard": 1
+  },
+  "tests/test_g0430_e2e4_fixes.py": {
+   "seconds": 1.0,
+   "shard": 5
+  },
+  "tests/test_g0431_acp_error_code.py": {
+   "seconds": 1.0,
+   "shard": 6
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

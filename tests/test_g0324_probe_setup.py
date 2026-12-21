@@ -17,6 +17,14 @@ REPO = pathlib.Path(__file__).resolve().parents[1]
 OWNER = "b763290f3fab2d3d"
 
 
+def setUpModule():
+    """G-0427: kimi and amp are off by default (the free rule); these tests still exercise their probe code."""
+    from unittest import mock as _mock
+    patch = _mock.patch("deploy.container.cli_on", return_value=True)
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 class Done:
     def __init__(self, code, out=b""):
         self.returncode, self.stdout = code, out

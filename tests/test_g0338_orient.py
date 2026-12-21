@@ -472,7 +472,7 @@ class WarmTests(Base):
         words = orient.warm(self.root, [agent(name="c"), agent(name="d")], run, go=True, build_map=fake_map, environ=self.env,
                             out=self.lines.append, now=1000)
         self.assertEqual(words, ["failed", "ran"])
-        self.assertIn(orient.LINE_WARM_FAILED % "c", self.lines)
+        self.assertIn(orient.LINE_WARM_FAULT % ("c", "RuntimeError"), self.lines)  # G-0429: the class name
 
     def test_the_warm_run_is_bounded_so_no_wait_and_no_other_helper(self):
         with m.patch.object(agents, "load", lambda root, given=None: [agent(name="c"), agent(name="d")]), \

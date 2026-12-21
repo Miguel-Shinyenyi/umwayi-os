@@ -33,7 +33,7 @@ class OutcomeLineTests(unittest.TestCase):
         return goalrun.guide_outcome_line("G-M0007", res, seconds, requests)
 
     def test_an_exit_code_with_no_requests(self):
-        self.assertEqual(self.line(), "Goal G-M0007: the guide run ended with exit code 2 after 12 s, 0 requests, usage limit words no, class exit_code.")
+        self.assertEqual(self.line(), "Goal G-M0007: the guide run ended with exit code 2 after 12 s, 0 requests, usage limit words no, class exit_code, exit class other.")  # G-0430: a bad exit names its class
 
     def test_a_usage_limit_line_seen_says_yes_and_the_class(self):
         text = self.line(code=1, usage=0)

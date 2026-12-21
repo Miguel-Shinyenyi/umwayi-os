@@ -24,6 +24,14 @@ from umwayi import sessionprobe, signincheck
 DAY = "2026-12-20"
 
 
+def setUpModule():
+    """G-0427: kimi is off by default (the free rule); this module still exercises its probe code."""
+    from unittest import mock as _mock
+    patch = _mock.patch("deploy.container.cli_on", return_value=True)
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 class Spy:
     """A fake runner that records every call with its keywords; `rule(words)` may return a Done, else the turn answers ready."""
 

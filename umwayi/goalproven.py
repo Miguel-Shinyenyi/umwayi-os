@@ -341,7 +341,7 @@ def _area_excerpts(excerpts, area) -> str:
     return excerpts if isinstance(excerpts, str) else ""
 
 
-def register_rows(code_map, ask, kind, kept, only=None, test_command=None, excerpts=None) -> tuple:
+def register_rows(code_map, ask, kind, kept, only=None, test_command=None, excerpts=None, each=None) -> tuple:
     """Ask the panel per changed area and keep one row per area.
 
     fields come from fields_for(kind). An area whose area_hash matches
@@ -354,7 +354,9 @@ def register_rows(code_map, ask, kind, kept, only=None, test_command=None, excer
     area with files gets the stated reason skipped. Every area of the
     map gets a row or a stated reason. Returns (rows, gap_goals,
     asked_count): the rows in map order, the flat gap goal dicts, and
-    the count of panel asks.
+    the count of panel asks. `each(row, goals)` is called after every
+    asked area is done (G-0416): the checkpoint of a pass that stops
+    halfway keeps those rows. A failing `each` never stops the stage.
     """
     fields = fields_for(kind)
     areas = []
@@ -410,9 +412,21 @@ def register_rows(code_map, ask, kind, kept, only=None, test_command=None, excer
         if found.get("refused"):
             rows.append({"area": name, "area_hash": digest,
                          "reason": "refused:" + str(found["refused"])})
+            _each_done(each, rows[-1], [])
             continue
         row = {"area": name, "area_hash": digest, "fields": list(fields),
                "entries": found["entries"], "goals": found["goals"]}
         rows.append(row)
         gap_goals.extend(found["goals"])
+        _each_done(each, row, found["goals"])
     return (rows, gap_goals, asked)
+
+
+def _each_done(each, row, goals) -> None:
+    """G-0416: tell the caller one asked area is done. Any error in the callback is dropped."""
+    if each is None:
+        return
+    try:
+        each(row, list(goals))
+    except Exception:  # noqa: BLE001  the checkpoint is a help, never a reason to stop the stage
+        pass

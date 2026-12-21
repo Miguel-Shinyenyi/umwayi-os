@@ -35,9 +35,9 @@ class GuideTurnTests(cs.CmdCase):
     def turn(self, names):
         return goalloop._guide_turn(self.ctx, self.g, {goalloop.GUIDES_ENV: names})
 
-    def test_the_list_is_one_to_six_different_names_or_none(self):
+    def test_the_list_is_one_to_twelve_different_names_or_none(self):
         self.assertEqual(goalloop.guides_named({goalloop.GUIDES_ENV: "a,b"}), ("a", "b"))
-        for bad in ("", "a,a", "A", "a b", ",".join("abcdefg"), "a;rm"):
+        for bad in ("", "a,a", "A", "a b", ",".join("abcdefghijklm"), "a;rm"):
             self.assertEqual(goalloop.guides_named({goalloop.GUIDES_ENV: bad}), ())
         self.assertEqual(goalloop.guides_named({}), ())
 

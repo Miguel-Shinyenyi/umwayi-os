@@ -64,6 +64,13 @@ class FaultWordTests(unittest.TestCase):
 class VibeAmpTests(Base):
     """Q-1110: a not signed in vibe or amp used to die on a NameError in `failed`."""
 
+    def step(self, runner, **kw):
+        patch = mock.patch("deploy.container.cli_on", return_value=True)  # G-0427: amp is off (the free rule); these tests still exercise its probe code
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.signed["amp"] = True  # the shared list of helpers no longer names amp
+        return super().step(runner, **kw)
+
     def test_vibe_and_amp_print_not_signed_in_and_their_reason_not_a_fault(self):
         def rule(w):
             cli = os.path.basename(w[0])

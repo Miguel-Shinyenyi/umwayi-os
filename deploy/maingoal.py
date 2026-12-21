@@ -564,9 +564,11 @@ def _grow_due_recorded(base, when=None, run=None, out=print, guides=None, panel=
         state = goalgrow.load_state(root)
     except Exception:  # noqa: BLE001 closed: the state was just checked readable; any remnant reads as fresh
         state = {"day": "", "asked_today": 0, "calls_today": 0}
-    if state.get("day") == today and state.get("asked_today", 0) >= goalgrow.DEFAULT_MAX_PER_DAY:
+    paused = goalgrow.limits_pause(None, today) is not None  # G-0421: the owner pauses the limits while testing: counted, not enforced
+    if state.get("day") == today and state.get("asked_today", 0) >= goalgrow.DEFAULT_MAX_PER_DAY \
+            and not goalgrow.has_checkpoint(state) and not paused:  # G-0416: a pass that continues a checkpoint still runs, the day cap on calls holds
         return _say("bound", "Main goal: the grow day bound is used.")
-    if state.get("day") == today and state.get("calls_today", 0) >= goalgrow.MAX_CALLS_PER_DAY:
+    if state.get("day") == today and state.get("calls_today", 0) >= goalgrow.MAX_CALLS_PER_DAY and not paused:
         made = state.get("calls_today", 0)
         line = "Main goal: grow --auto asked %d of %d helper calls today." % (made, goalgrow.MAX_CALLS_PER_DAY)
         out(line)
@@ -841,9 +843,11 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, proj
         state = goalgrow.load_state(base)
     except Exception:  # noqa: BLE001 closed: the state was just checked readable; any remnant reads as fresh
         state = {"day": "", "asked_today": 0, "calls_today": 0}
-    if state.get("day") == today and state.get("asked_today", 0) >= goalgrow.DEFAULT_MAX_PER_DAY:
+    paused = goalgrow.limits_pause(None, today) is not None  # G-0421: the owner pauses the limits while testing: counted, not enforced
+    if state.get("day") == today and state.get("asked_today", 0) >= goalgrow.DEFAULT_MAX_PER_DAY \
+            and not goalgrow.has_checkpoint(state) and not paused:  # G-0416: a pass that continues a checkpoint still runs, the day cap on calls holds
         return _say("bound", "Main goal: the grow day bound is used.")
-    if state.get("day") == today and state.get("calls_today", 0) >= goalgrow.MAX_CALLS_PER_DAY:
+    if state.get("day") == today and state.get("calls_today", 0) >= goalgrow.MAX_CALLS_PER_DAY and not paused:
         made = state.get("calls_today", 0)
         line = "Main goal: grow --auto asked %d of %d helper calls today." % (made, goalgrow.MAX_CALLS_PER_DAY)
         out(line)
@@ -1562,8 +1566,9 @@ def _warm_helpers(root, out) -> None:
     """The one hook of the orientation (G-0338, owner 2026-12-18): when the main goal is written or updated, every helper in use gets
     one context update turn in its one session (`umwayi/orient.py`, `on_main_goal`). It never fails the main goal change."""
     try:
-        from umwayi import orient
-        orient.on_main_goal(root, out=out)
+        from umwayi import agents, orient
+        with agents.quiet_events():  # G-0425 (Q-1181): a warm turn of Muse prints a count, not its event lines
+            orient.on_main_goal(root, out=out)
     except Exception:  # noqa: BLE001  the main goal is written; a warm up that cannot start is tried at the next start
         pass
 
