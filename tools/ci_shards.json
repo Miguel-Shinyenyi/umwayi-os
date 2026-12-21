@@ -1464,6 +1464,10 @@
    "seconds": 1.0,
    "shard": 2
   },
+  "tests/test_g0418_shadow_window.py": {
+   "seconds": 1.0,
+   "shard": 4
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

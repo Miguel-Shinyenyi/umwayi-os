@@ -15,7 +15,7 @@ shadow mode: the pull requests already merged or closed, next to what the owner 
 pull request or cannot be read is said and passed over. It stops at the kill switch.
 
 `report` prints, for each class, how many rows match the owner's decision and whether the class could be turned on
-(at least 20 rows, all matching, none fixed afterwards). Turning it on is the owner's Yes rule, never this file.
+(at least 20 rows, the newest 20 all matching, none ever fixed afterwards). Turning it on is the owner's Yes rule, never this file.
 
 A judge's answer is read for one verdict line only. Its text is never run, shown or stored beyond the fixed codes.
 """
@@ -1363,7 +1363,7 @@ def report(file=RESULTS, needed: int = panel.SHADOW_NEEDED) -> list:
         total = sum(1 for r in rows if r["class"] == cls)
         wait = sum(1 for r in waiting if r.get("class") == cls)
         lines.append(f"  {cls}: {good} of {total} match the owner, {wait} waiting; needs {needed}"
-                     + (", all matching. " if needed else ": the panel acts from its first vote. ")
+                     + (", the newest all matching. " if needed else ": the panel acts from its first vote. ")
                      + ("The owner's Yes rule decides." if ok else "Not yet."))
     last = list(newest.items())[-REPORT_LAST:]
     if last:
