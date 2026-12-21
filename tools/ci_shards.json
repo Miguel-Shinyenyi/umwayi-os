@@ -1492,9 +1492,17 @@
    "seconds": 1.0,
    "shard": 4
   },
+  "tests/test_g0420_approval_template_panel.py": {
+   "seconds": 1.0,
+   "shard": 6
+  },
   "tests/test_g0420_old_plans_fault.py": {
    "seconds": 1.0,
    "shard": 6
+  },
+  "tests/test_g0421_grow_limits_paused.py": {
+   "seconds": 1.0,
+   "shard": 2
   },
   "tests/test_g0422_approval_template.py": {
    "seconds": 1.0,

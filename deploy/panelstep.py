@@ -724,11 +724,14 @@ def _builder_words(root, name, approved):
         return (None, None)
     same_helper = None
     for goal, g in reversed(approved):
-        tasks = gs.list_tasks(Path(root), goal)
-        if not tasks:
-            continue
-        packet = gs.read_task(Path(root), goal, tasks[0])["packet"]
-        words = (packet.get("model") or None, packet.get("effort") or None)
+        if "_template_words" in g:  # G-0422: the approval template of this root (the goal itself is on the other machine)
+            words = g["_template_words"]
+        else:
+            tasks = gs.list_tasks(Path(root), goal)
+            if not tasks:
+                continue
+            packet = gs.read_task(Path(root), goal, tasks[0])["packet"]
+            words = (packet.get("model") or None, packet.get("effort") or None)
         if None in words:
             continue
         if g["builder"] == name:
@@ -778,6 +781,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
     With `testers` (the owner, 2026-12-12: every helper holds every role) the tester takes turns in the same way: for
     each builder the name after the last approved goal's tester is tried first, without the builder and the goal's
     guide, and the last tester is the fall back."""
+    from umwayi import approvaltemplate as at
     from umwayi import goal as gl
     from umwayi import goalstate as gs
     try:
@@ -786,21 +790,34 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
             g = gs.read_goal(Path(root), name)
             if g.get("approved") and not g.get("stopped") and name != goal:
                 approved.append((name, g))
-        if not approved:
-            return False
+        template = None
+        if not approved:  # G-0422: a root with no approved goal of its own copies the owner's, from its approval template
+            template = at.read(root)
+            if template is None:
+                out(f"Panel: goal {goal} was not approved: no_template (this root has no approved goal and no usable "
+                    "approval template; the owner copies one with the approvals copy script).")
+                return False
+            approved = [(template["goal"], at.as_goal(template))]
         name, g = approved[-1]
-        tasks = [gs.read_task(Path(root), name, t) for t in gs.list_tasks(Path(root), name)]
-        task_uu = max(int(t["packet"]["budget_uu"]) for t in tasks)
+        if template is None:
+            tasks = [gs.read_task(Path(root), name, t) for t in gs.list_tasks(Path(root), name)]
+            task_uu = max(int(t["packet"]["budget_uu"]) for t in tasks)
+        else:
+            tasks, task_uu = [], template["task_uu"]
         count = len(gl._packets(gl.make_ctx(root), goal))
         mine = gs.read_goal(Path(root), goal)
         # the turn goes on from the helpers of the last task of the newest goal (its own, when its tasks took turns)
-        kept = [t for t in tasks if not t.get("dropped")] or tasks
-        last_roles = gs.task_roles(g, kept[-1])
+        if template is None:
+            kept = [t for t in tasks if not t.get("dropped")] or tasks
+            last_roles = gs.task_roles(g, kept[-1])
+        else:
+            last_roles = {"builder": template["last_builder"], "tester": template["last_tester"]}
         if builders:
             tries = [(b, _builder_words(root, b, approved)) for b in next_builders(builders, last_roles["builder"], (mine.get("guide"), last_roles["tester"]))]
             tries = [(b, w) for b, w in tries if w is not None]
         else:
-            tries = [(g["builder"], (tasks[0]["packet"].get("model") or None, tasks[0]["packet"].get("effort") or None))]
+            tries = [(g["builder"], g["_template_words"] if template is not None
+                      else (tasks[0]["packet"].get("model") or None, tasks[0]["packet"].get("effort") or None))]
         last = (g["tester"], (g.get("tester_model") or "", g.get("tester_effort") or ""))
         for builder, (builder_model, builder_effort) in tries:
             turn = [(t, _tester_words(root, t, approved)) for t in next_builders(testers, last_roles["tester"], (builder, mine.get("guide")))]
@@ -955,8 +972,8 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
             return "approved"
         keep("approve_refused")
         return _plan_owner(root, goal, roles, first, second, round_n, "approve_refused",
-                           "Both judges accept, but it was not approved (no Yes rule for panel_approve, or the "
-                           "approval was refused). It waits for the owner.", when, out, environ, post, "approve")
+                           "Both judges accept, but it was not approved (the lines above say why: no Yes rule for "
+                           "panel_approve, no_template, or the approval was refused). It waits for the owner.", when, out, environ, post, "approve")
     if what == "approve" and _ask(root, "panel_approve", goal, None, when):
         keep("needs_person")
         return _plan_owner(root, goal, roles, first, second, round_n, "needs_person",
@@ -1010,8 +1027,8 @@ def approve_voted(root, goal: str, *, shadow_file, out=print, approve=_approve_a
             "budget of the last approved goal. No new vote was taken.")
         return "approved"
     return _plan_wait(root, goal, "approve_refused",
-                      "Both judges accepted, but it was not approved (no Yes rule for panel_approve, or the approval "
-                      "was refused).", when, out, environ, post)
+                      "Both judges accepted, but it was not approved (no Yes rule for panel_approve, no_template, or "
+                      "the approval was refused).", when, out, environ, post)
 
 
 def _answer_for(root, goal: str, task: str, word: str, out) -> bool:
