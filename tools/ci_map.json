@@ -392,6 +392,7 @@
   "tests/test_g0405_probe_cap_codex_sessions.py": [],
   "tests/test_g0406_cursor_path_grok_model.py": [],
   "tests/test_g0407_reason_lines.py": [],
+  "tests/test_g0408_hermes_state.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

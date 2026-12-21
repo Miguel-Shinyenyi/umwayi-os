@@ -66,3 +66,5 @@ G-0398: a codex builder never resumes (the resume has no sandbox word), so a bui
 
 
 A probe turn that hits its wall time is a failed turn even for a helper that is only slow (45 s for a route CLI). The model rows keep their own timeouts. UNVERIFIED: whether a slower route CLI needs a longer cap on Modal.
+
+Hermes state is carried by a whitelist (G-0408). UNVERIFIED on Modal: whether `shared/nous_auth.json` is needed beside `auth.json`, whether `state.db` with its `-wal` copies consistently when copied at the end of a slice, and whether a state database over 6 MiB (left out, so those sessions would not resume) is reached. The one time owner copy in `docs/modal-deploy.md` must be done after `hermes model` or a slice has no provider.

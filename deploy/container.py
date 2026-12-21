@@ -638,6 +638,17 @@ HERMES_AUTH = "auth.json"
 HERMES_LINE_HANDED = "project %s: Hermes: install handed to %s"
 HERMES_LINE_ABSENT = "project %s: Hermes: not installed"
 HERMES_LINE_FAILED = "project %s: Hermes: hand off failed (%s)"
+# G-0408 (owner evidence 2026-12-21, from the vendor source at the pinned commit, read only): Hermes needs more than `auth.json`.
+# `config.yaml` holds the provider and model the owner chose with `hermes model` (without it: "not connected to any AI
+# provider"). `shared/nous_auth.json` is the Nous token store that `auth.json` mirrors (refresh tokens are single use, so a
+# stale copy forces a new sign in). `state.db` and its `-wal` hold the sessions that `hermes --resume ID` reads, and
+# `sessions/` holds transcripts. A WHITELIST: `.env` (it can hold an API key) and every other file are never copied.
+HERMES_STATE_FILES = ("auth.json", "config.yaml", "shared/nous_auth.json", "state.db", "state.db-wal")
+HERMES_SESSIONS = "sessions"
+HERMES_SESSIONS_NEWEST = 40  # the login folder is capped (deploy/logins.py): keep only the newest transcripts
+HERMES_FILE_CAP = 6 << 20  # one file over this is left out, so the login write back never refuses the whole folder (cap is 8 MiB)
+HERMES_SESSIONS_BUDGET = 32 << 20  # bytes of transcripts copied in one direction
+HERMES_LINE_PLACED = "project %s: Hermes: %d state files placed"
 
 
 def _hermes_auth_paths(project) -> tuple:
@@ -645,20 +656,72 @@ def _hermes_auth_paths(project) -> tuple:
     return (os.path.join(project.home, ".hermes", HERMES_AUTH), os.path.join(HERMES_DIR, "home", HERMES_AUTH))
 
 
+def _hermes_plain(base, rel) -> bool:
+    """True when `base/rel` is a regular file of at most HERMES_FILE_CAP bytes with no symlink on the way."""
+    import stat as stat_mod
+    path = os.path.join(base, rel)
+    try:
+        if not login_store._no_link_on_the_way(base, rel):
+            return False
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat_mod.S_ISREG(st.st_mode) and st.st_size <= HERMES_FILE_CAP
+
+
+def _hermes_sessions(base) -> list:
+    """Relative paths of the newest transcript files under `base/sessions` (plain files only, newest first, within the budget)."""
+    folder = os.path.join(base, HERMES_SESSIONS)
+    try:
+        names = [n for n in os.listdir(folder) if _hermes_plain(base, f"{HERMES_SESSIONS}/{n}")]
+        names.sort(key=lambda n: os.lstat(os.path.join(folder, n)).st_mtime, reverse=True)
+    except OSError:
+        return []
+    kept, used = [], 0
+    for n in names[:HERMES_SESSIONS_NEWEST]:
+        size = os.lstat(os.path.join(folder, n)).st_size
+        if used + size > HERMES_SESSIONS_BUDGET:
+            break
+        used += size
+        kept.append(f"{HERMES_SESSIONS}/{n}")
+    return kept
+
+
+def _hermes_wanted(base) -> list:
+    return [rel for rel in HERMES_STATE_FILES if _hermes_plain(base, rel)] + _hermes_sessions(base)
+
+
+def _hermes_copy(src_base, dst_base, rel, *, only_changed=False) -> bool:
+    """Copy one plain file, mode 600 (folders 700). With `only_changed`, a copy with the same bytes is left alone. True when copied."""
+    import filecmp  # here, not at the top: the docs name the line of CHILD_TOKEN_NAMES (tests/test_g0379_guide_points.py)
+    src, dst = os.path.join(src_base, rel), os.path.join(dst_base, rel)
+    if only_changed and os.path.isfile(dst) and not os.path.islink(dst) and filecmp.cmp(src, dst, shallow=False):
+        return False
+    if os.path.islink(dst):
+        os.unlink(dst)
+    os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
+    shutil.copyfile(src, dst)
+    os.chmod(dst, 0o600)
+    return True
+
+
 def hermes_handoff(project, run=_run, out=print) -> str:
-    """Hand `/opt/hermes` to the project user and put the owner's Hermes sign in into its data root. One fixed line. Returns
-    `absent`, `handed` or `failed`. It never raises and never says what a file holds. A slice goes on after any answer."""
+    """Hand `/opt/hermes` to the project user and put the owner's Hermes state (sign in, provider choice, sessions) into its data
+    root. One fixed line, plus a count line when state files were placed. Returns `absent`, `handed` or `failed`. It never raises
+    and never says what a file holds. A slice goes on after any answer."""
     try:
         if not os.path.isdir(HERMES_DIR):
             out(HERMES_LINE_ABSENT % project.id)
             return "absent"
         problem = None
-        login, target = _hermes_auth_paths(project)
-        if os.path.isfile(login):
+        placed = 0
+        login = os.path.join(project.home, ".hermes")
+        data = os.path.join(HERMES_DIR, "home")
+        if os.path.isdir(login) and not os.path.islink(login):
             try:
-                os.makedirs(os.path.dirname(target), exist_ok=True)
-                shutil.copyfile(login, target)
-                os.chmod(target, 0o600)
+                os.makedirs(data, exist_ok=True)
+                for rel in _hermes_wanted(login):
+                    placed += 1 if _hermes_copy(login, data, rel) else 0
             except OSError:
                 problem = "login_copy"
         if run(["chown", "-R", f"{project.user}:{project.user}", HERMES_DIR]) != 0:
@@ -666,6 +729,8 @@ def hermes_handoff(project, run=_run, out=print) -> str:
         if problem:
             out(HERMES_LINE_FAILED % (project.id, problem))
             return "failed"
+        if placed:
+            out(HERMES_LINE_PLACED % (project.id, placed))
         out(HERMES_LINE_HANDED % (project.id, project.user))
         return "handed"
     except Exception:  # noqa: BLE001  a hand off that cannot run leaves Hermes as it was; the slice goes on
@@ -674,19 +739,27 @@ def hermes_handoff(project, run=_run, out=print) -> str:
 
 
 def hermes_keep(project) -> bool:
-    """Copy a Hermes sign in that the program refreshed (it saves by rename, so a link would be lost) from the data root back
-    into the login folder of the home, where the write back collects it. Only when the login folder is there and the bytes
-    differ. Never raises. Returns True when it copied."""
-    import filecmp  # here, not at the top: the docs name the line of CHILD_TOKEN_NAMES (tests/test_g0379_guide_points.py)
+    """Copy the Hermes state that changed during the slice (refreshed sign in, config, sessions) from the data root back into the
+    login folder of the home, where the write back collects it. Only when the login folder is there. Files are copied by bytes (a
+    rename in Hermes would replace a link), the newest transcripts only, and transcripts that fall outside the newest set are
+    removed from the login folder so it stays under the login caps. Never raises. Returns True when it copied anything."""
     try:
-        login, source = _hermes_auth_paths(project)
-        if not (os.path.isfile(source) and os.path.isdir(os.path.dirname(login))):
+        login = os.path.join(project.home, ".hermes")
+        data = os.path.join(HERMES_DIR, "home")
+        if not (os.path.isdir(data) and os.path.isdir(login)) or os.path.islink(login):
             return False
-        if os.path.isfile(login) and filecmp.cmp(source, login, shallow=False):
-            return False
-        shutil.copyfile(source, login)
-        os.chmod(login, 0o600)
-        return True
+        copied = False
+        wanted = _hermes_wanted(data)
+        for rel in wanted:
+            copied = _hermes_copy(data, login, rel, only_changed=True) or copied
+        keep = {os.path.basename(rel) for rel in wanted if rel.startswith(HERMES_SESSIONS + "/")}
+        old = os.path.join(login, HERMES_SESSIONS)
+        if os.path.isdir(old) and not os.path.islink(old) and os.path.isdir(os.path.join(data, HERMES_SESSIONS)):
+            for name in os.listdir(old):
+                path = os.path.join(old, name)
+                if name not in keep and os.path.isfile(path) and not os.path.islink(path):
+                    os.unlink(path)
+        return copied
     except (OSError, ValueError):
         return False
 
