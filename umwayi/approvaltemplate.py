@@ -139,11 +139,8 @@ def dump(template) -> str:
 
 def write(template, out) -> None:
     """Write `template` to the file `out`, atomically, mode 0600."""
-    out = Path(out)
-    temp = out.with_name(out.name + ".new")
-    temp.write_text(dump(template), encoding="utf-8")
-    temp.chmod(0o600)
-    os.replace(temp, out)
+    from umwayi import fsutil
+    fsutil.atomic_write(Path(out), dump(template).encode("utf-8"), mode=0o600)
 
 
 def main(argv=None, out=print) -> int:
