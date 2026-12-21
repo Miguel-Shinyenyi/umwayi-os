@@ -625,6 +625,68 @@ def as_user(project, argv) -> list:
     return ["runuser", "-u", project.user, "--", *argv]
 
 
+# G-0404 (owner's yes 2026-12-21, option A): the image holds Hermes in one data root, owned by the build user. Hermes refuses a
+# tree owned by another uid and keeps its dependency state under that root, so a slice hands the tree to the project user
+# before anything starts. The sign in lives in the login folder (`.hermes`, a login path): its `auth.json` is copied into the
+# data root here and copied back when the slice ends, because Hermes saves it by a rename, which would replace a link.
+HERMES_DIR = "/opt/hermes"
+HERMES_AUTH = "auth.json"
+HERMES_LINE_HANDED = "project %s: Hermes: install handed to %s"
+HERMES_LINE_ABSENT = "project %s: Hermes: not installed"
+HERMES_LINE_FAILED = "project %s: Hermes: hand off failed (%s)"
+
+
+def _hermes_auth_paths(project) -> tuple:
+    """(the copy in the login folder of the project home, the copy in the data root of the image)."""
+    return (os.path.join(project.home, ".hermes", HERMES_AUTH), os.path.join(HERMES_DIR, "home", HERMES_AUTH))
+
+
+def hermes_handoff(project, run=_run, out=print) -> str:
+    """Hand `/opt/hermes` to the project user and put the owner's Hermes sign in into its data root. One fixed line. Returns
+    `absent`, `handed` or `failed`. It never raises and never says what a file holds. A slice goes on after any answer."""
+    try:
+        if not os.path.isdir(HERMES_DIR):
+            out(HERMES_LINE_ABSENT % project.id)
+            return "absent"
+        problem = None
+        login, target = _hermes_auth_paths(project)
+        if os.path.isfile(login):
+            try:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                shutil.copyfile(login, target)
+                os.chmod(target, 0o600)
+            except OSError:
+                problem = "login_copy"
+        if run(["chown", "-R", f"{project.user}:{project.user}", HERMES_DIR]) != 0:
+            problem = "chown"
+        if problem:
+            out(HERMES_LINE_FAILED % (project.id, problem))
+            return "failed"
+        out(HERMES_LINE_HANDED % (project.id, project.user))
+        return "handed"
+    except Exception:  # noqa: BLE001  a hand off that cannot run leaves Hermes as it was; the slice goes on
+        out(HERMES_LINE_FAILED % (project.id, "error"))
+        return "failed"
+
+
+def hermes_keep(project) -> bool:
+    """Copy a Hermes sign in that the program refreshed (it saves by rename, so a link would be lost) from the data root back
+    into the login folder of the home, where the write back collects it. Only when the login folder is there and the bytes
+    differ. Never raises. Returns True when it copied."""
+    import filecmp  # here, not at the top: the docs name the line of CHILD_TOKEN_NAMES (tests/test_g0379_guide_points.py)
+    try:
+        login, source = _hermes_auth_paths(project)
+        if not (os.path.isfile(source) and os.path.isdir(os.path.dirname(login))):
+            return False
+        if os.path.isfile(login) and filecmp.cmp(source, login, shallow=False):
+            return False
+        shutil.copyfile(source, login)
+        os.chmod(login, 0o600)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def mirror_flag(project, store) -> None:
     """The owner's stop flag on the Volume, copied into the project's home where the driver looks."""
     flag = os.path.join(project.home, driver.STOP_FLAG)
@@ -720,6 +782,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             if sign_in_problem(again) is not None:
                 out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[NO_SIGN_IN]}. Nothing was started.")
                 return dict(result, exit=3, why=NO_SIGN_IN)
+        hermes_handoff(project, run, out)  # G-0404: before anything starts as the project user
         mirror_flag(project, store)
         env = child_environ(project, environ)
         env[VERSIONS_ENV], env[PIN_ENV] = result["helpers"], pin or "none"  # the driver writes them into the logbook
@@ -845,6 +908,7 @@ def _end_logins(project, base, save, commit, out) -> None:
     """Keep what a CLI refreshed, then delete every sign in copy from the home. Safe to call twice: the second call finds
     nothing to keep and nothing to delete. It never raises and never says what a file holds."""
     try:
+        hermes_keep(project)  # G-0404: a refreshed Hermes sign in joins the login folder before it is collected
         changed = login_store.collect(base, project.home) if base is not None else {}
         if changed:
             written, refused = (save or (lambda payload: login_store.write_back(base, payload)))(changed) or (0, 0)

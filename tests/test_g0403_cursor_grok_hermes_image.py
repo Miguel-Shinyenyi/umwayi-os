@@ -106,7 +106,7 @@ class HermesAndGrokTests(unittest.TestCase):
         self.assertIn(f"runuser -u {imagecmds.HERMES_USER} --", line)
         for word in ("--skip-browser", "--non-interactive", "--no-gateway-service"):
             self.assertIn(word, line)
-        self.assertIn("hermes --version >> " + imagecmds.BUILD_INFO, line)
+        self.assertIn("--version >> " + imagecmds.BUILD_INFO, line)  # G-0404: the version is read as another user, through the wrapper
 
     def test_grok_is_an_exact_npm_version(self):
         self.assertRegex(MODAL, r'\("@xai-official/grok", "1\.0\.116"\)')

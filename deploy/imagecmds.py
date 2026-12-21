@@ -138,6 +138,16 @@ HERMES_DIR = "/opt/hermes"
 _AS_HERMES = f"runuser -u {HERMES_USER} -- env HOME={HERMES_DIR} HERMES_HOME={HERMES_DIR}/home"
 # Flags read in the script's own parser and --help on 2026-12-21: --commit, --dir, --hermes-home, --non-interactive,
 # --skip-browser (no Chromium), --skip-computer-use, --no-gateway-service. The shell profile edits land in HOME=/opt/hermes.
+# G-0404 (owner's yes 2026-12-21, option A): Hermes keeps its dependency state per data root (`<HERMES_HOME>/installs`,
+# `<HERMES_HOME>/tools`) and refuses a tree owned by another uid. So the program lives in ONE data root,
+# `/opt/hermes/home`, the wrapper below always uses it, and a slice hands `/opt/hermes` to the project user before anything
+# starts (`deploy/container.py`, `hermes_handoff`). `HERMES_DISABLE_LAZY_INSTALLS=1` (read in hermes_cli/venv_sync.py at
+# commit bfc3c81c) skips the dependency sync and the ownership check. `--version` and `--help` return before either, so they
+# prove nothing: the build check is `hermes auth list`, which imports the config module (the one that needs `ruamel`).
+HERMES_HOME_DIR = f"{HERMES_DIR}/home"
+HERMES_WRAPPER = "/usr/local/bin/hermes"
+HERMES_CHECK = "auth list"  # a real command; UNVERIFIED that it exits 0 with no credentials (read in the vendor source only)
+_AS_NOBODY = f"runuser -u nobody -- env HOME=/tmp {HERMES_WRAPPER}"
 _HERMES_CHAIN = (
     f"useradd --system --no-create-home --home-dir {HERMES_DIR} --shell /usr/sbin/nologin {HERMES_USER} && "
     f"mkdir -p {HERMES_DIR} && chown -R {HERMES_USER} {HERMES_DIR} && "
@@ -145,12 +155,15 @@ _HERMES_CHAIN = (
     f'echo "{HERMES_INSTALLER_SHA256}  /tmp/hermes-install.sh" | sha256sum -c - && chmod a+r /tmp/hermes-install.sh && '
     f"sha256sum /tmp/hermes-install.sh >> {BUILD_INFO} && "
     f"{_AS_HERMES} bash /tmp/hermes-install.sh --commit {HERMES_COMMIT} --dir {HERMES_DIR}/hermes-agent "
-    f"--hermes-home {HERMES_DIR}/home --non-interactive --skip-browser --skip-computer-use --no-gateway-service && "
+    f"--hermes-home {HERMES_HOME_DIR} --non-interactive --skip-browser --skip-computer-use --no-gateway-service && "
     f"bin=\"$(find {HERMES_DIR} -type f -path '*/bin/hermes' | head -n 1)\" && test -n \"$bin\" && "
-    f"printf '#!/bin/sh\\nexec %s \"$@\"\\n' \"$bin\" > /usr/local/bin/hermes && chmod 0755 /usr/local/bin/hermes && "
-    f"chmod -R a+rX {HERMES_DIR} && hermes --version >> {BUILD_INFO} 2>&1 && rm -f /tmp/hermes-install.sh"
+    f"printf '#!/bin/sh\\nHERMES_HOME={HERMES_HOME_DIR} HERMES_DISABLE_LAZY_INSTALLS=1 exec %s \"$@\"\\n' \"$bin\" > {HERMES_WRAPPER} && "
+    f"chmod 0755 {HERMES_WRAPPER} && chmod -R a+rX {HERMES_DIR} && "
+    f"{_AS_HERMES} {HERMES_WRAPPER} {HERMES_CHECK} >> {BUILD_INFO} 2>&1 && "
+    f"chown -R nobody {HERMES_DIR} && {_AS_NOBODY} {HERMES_CHECK} >> {BUILD_INFO} 2>&1 && "
+    f"{_AS_NOBODY} --version >> {BUILD_INFO} 2>&1 && chown -R {HERMES_USER} {HERMES_DIR} && rm -f /tmp/hermes-install.sh"
 )
-HERMES_CLEANUP = f"rm -rf {HERMES_DIR} /tmp/hermes-install.sh; rm -f /usr/local/bin/hermes"
+HERMES_CLEANUP = f"rm -rf {HERMES_DIR} /tmp/hermes-install.sh; rm -f {HERMES_WRAPPER}"
 
 
 def guarded(name: str, chain: str, cleanup: str, info: str = BUILD_INFO) -> str:
