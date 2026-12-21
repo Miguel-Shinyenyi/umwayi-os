@@ -6,7 +6,10 @@ line per vote. It prints facts and fixed words only: never the reply, never a ke
 the wrapper returns what the inner call returned and re-raises what it raised, unchanged.
 
 Per judge: `Panel judge NAME: answered with a verdict (accept, ok).` or
-`Panel judge NAME: no verdict line (reply N chars, took S s, exit E, run WHY, limit words: yes|no, error class CLASS).`
+`Panel judge NAME: no verdict line (reply N chars, took S s, exit E, run WHY, limit words: yes|no, error class CLASS), why WORD.`
+(G-0415: WORD is the first check of the verdict format that the reply failed, from `umwayi/verdictwhy.py`; never any reply text.)
+G-0415: a judge that ran to the end with exit 0, hit no usage limit and still gave no verdict line is asked ONE more time, in the
+same vote, with the exact line shape appended to the prompt (`Panel judge NAME: asking once more ...`). Every ask is counted.
 Per vote: `Panel vote of goal G: A accept (ok), B silent; 2 asks.`
 """
 from __future__ import annotations
@@ -15,7 +18,7 @@ import re
 import time
 
 from deploy import shadow
-from umwayi import failurectx, panel
+from umwayi import failurectx, panel, verdictwhy
 
 _NONCE = re.compile(r"^Nonce: ([0-9a-f]+)\s*$", re.MULTILINE)
 
@@ -27,11 +30,26 @@ def _codes(v) -> str:
 class JudgeLog:
     """One instance per vote: `run` is the callable for `panelstep`, `summary` the line after the vote."""
 
-    def __init__(self, out, inner=None, clock=time.monotonic):
+    def __init__(self, out, inner=None, clock=time.monotonic, retry=True):
         self.out, self.inner, self.clock = out, inner, clock
         self.asks, self.last, self.root = 0, {}, None
+        self.retry, self.retried, self._again = retry, set(), None  # G-0415: one more ask per silent judge per vote
 
     def run(self, root, agent, prompt, *args, **kw):
+        self._again = None
+        text = self._call(root, agent, prompt, *args, **kw)
+        again, self._again = self._again, None
+        if not (self.retry and again and agent not in self.retried and isinstance(prompt, str)):
+            return text
+        self.retried.add(agent)
+        try:
+            found = _NONCE.findall(prompt)
+            self.out(f"Panel judge {agent}: asking once more with the verdict line shape (why {again}).")
+            return self._call(root, agent, prompt + "\n\n" + verdictwhy.reminder(found[-1]), *args, **kw)
+        except Exception:  # noqa: BLE001  the extra ask never loses the first answer: it was a silent one, kept as it was
+            return text
+
+    def _call(self, root, agent, prompt, *args, **kw):
         inner = self.inner or shadow._agent_run
         self.asks += 1
         self.root = root
@@ -61,9 +79,12 @@ class JudgeLog:
             limit = bool(note.get("limit")) or any(w in reply.lower() for w in shadow.LIMIT_WORDS)
             code = note.get("exit")
             why = note.get("why") or "none"
+            word = verdictwhy.why_not(reply, found[-1]) if found else None  # G-0415: a fixed word, never reply text
             self.out(f"Panel judge {agent}: no verdict line (reply {len(reply)} chars, took {took} s, "
                      f"exit {code if isinstance(code, int) else 'none'}, run {why}, limit words: {'yes' if limit else 'no'}, "
-                     f"error class {fault or 'none'}).")
+                     f"error class {fault or 'none'})" + (f", why {word}." if word else "."))
+            if word and not fault and not limit and why == "ran" and code in (0, None):
+                self._again = word  # G-0415: the run ended well and said nothing usable: one more ask is worth it
             if self.root is not None:  # G-0400 (Q-1154): the same facts, kept for the next plan and vote
                 failurectx.note(self.root, "silent_judge", agent=agent, cls="usage_limit" if limit else "no_answer",
                                 code=code if isinstance(code, int) else None, seconds=took, limit=limit)
