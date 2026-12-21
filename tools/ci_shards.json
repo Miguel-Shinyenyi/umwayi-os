@@ -1420,6 +1420,10 @@
    "seconds": 1.0,
    "shard": 6
   },
+  "tests/test_g0402_modal_claude_token.py": {
+   "seconds": 1.0,
+   "shard": 6
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4
