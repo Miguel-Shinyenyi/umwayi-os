@@ -348,7 +348,7 @@ UPDATE_ASK = ("This is a context update only. No action is required. Do not chan
 LINE_WARM_FAILED = "Orientation: warm up failed for %s, it will be tried at its next start."
 LINE_WARM_FAILED_WHY = ("Orientation: warm up failed for %s (class %s, exit %s, %s s, limit words %s), "
                         "it will be tried at its next start.")  # G-0399 (Q-1157, Q-1159): fixed words and numbers, never the reply
-WARM_CLASSES = ("not_signed_in", "no_session", "timeout", "exit_code", "refused_workspace", "no_answer", "other")
+WARM_CLASSES = ("not_signed_in", "no_session", "timeout", "exit_code", "refused_workspace", "needs_rule", "no_answer", "other")
 _LIMIT_TEXT = ("usage limit", "limit reached", "rate limit", "quota")  # the words of umwayi/acp.py
 
 
@@ -362,6 +362,8 @@ def warm_class(code, lines) -> tuple:
     limit = "yes" if any(w in text for w in _LIMIT_TEXT) else "no"
     if code is None:
         return "timeout", limit
+    if "ask me first" in text and "was not started" in text:  # G-0413: the rules answered Ask me first (exit 3): no rule names this agent for agent_run
+        return "needs_rule", limit
     if "not signed in" in text or "sign in to" in text or "not logged in" in text:
         return "not_signed_in", limit
     if "refusing to resume in workspace" in text:
