@@ -32,7 +32,7 @@ class SilentJudges(FakePanel):
 
 
 def counts_of(found):
-    rows = [ln for ln in found["line"].splitlines() if ln.startswith("Main goal pass:")]
+    rows = [ln for ln in found["line"].splitlines() if ln.startswith("Main goal pass:") and " asks (there " in ln]  # G-0416: the checkpoint line also starts so
     return rows
 
 
@@ -42,7 +42,7 @@ class CountsLineTests(unittest.TestCase):
         try:
             found = goalgrow.grow(root, FakePanel(proven_area="public"), TODAY, max_asks=3)
             self.assertEqual(found["stopped"], "bound")
-            lines = found["line"].splitlines()
+            lines = [ln for ln in found["line"].splitlines() if ln != goalgrow.LINE_FRESH]  # G-0416: a stopped fresh pass names itself first
             self.assertTrue(lines[0].startswith("The pass stopped (bound) after 3 ask(s)"), lines)
             match = LINE.match(lines[1])
             self.assertIsNotNone(match, lines)

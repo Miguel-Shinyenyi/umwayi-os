@@ -564,7 +564,8 @@ def _grow_due_recorded(base, when=None, run=None, out=print, guides=None, panel=
         state = goalgrow.load_state(root)
     except Exception:  # noqa: BLE001 closed: the state was just checked readable; any remnant reads as fresh
         state = {"day": "", "asked_today": 0, "calls_today": 0}
-    if state.get("day") == today and state.get("asked_today", 0) >= goalgrow.DEFAULT_MAX_PER_DAY:
+    if state.get("day") == today and state.get("asked_today", 0) >= goalgrow.DEFAULT_MAX_PER_DAY \
+            and not goalgrow.has_checkpoint(state):  # G-0416: a pass that continues a checkpoint still runs, the day cap on calls holds
         return _say("bound", "Main goal: the grow day bound is used.")
     if state.get("day") == today and state.get("calls_today", 0) >= goalgrow.MAX_CALLS_PER_DAY:
         made = state.get("calls_today", 0)
@@ -841,7 +842,8 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, proj
         state = goalgrow.load_state(base)
     except Exception:  # noqa: BLE001 closed: the state was just checked readable; any remnant reads as fresh
         state = {"day": "", "asked_today": 0, "calls_today": 0}
-    if state.get("day") == today and state.get("asked_today", 0) >= goalgrow.DEFAULT_MAX_PER_DAY:
+    if state.get("day") == today and state.get("asked_today", 0) >= goalgrow.DEFAULT_MAX_PER_DAY \
+            and not goalgrow.has_checkpoint(state):  # G-0416: a pass that continues a checkpoint still runs, the day cap on calls holds
         return _say("bound", "Main goal: the grow day bound is used.")
     if state.get("day") == today and state.get("calls_today", 0) >= goalgrow.MAX_CALLS_PER_DAY:
         made = state.get("calls_today", 0)
