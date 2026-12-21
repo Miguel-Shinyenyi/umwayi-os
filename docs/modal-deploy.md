@@ -251,7 +251,7 @@ What this does not do is in the limits page of the same number (cooperative, not
 
 #### Owner decisions that remain (G-0304 PR 4)
 
-1. The Claude gate: `umwayi/agents.py` refuses `CLAUDE_CODE_OAUTH_TOKEN` unless the Claude agent in `agents.yaml` has `token_env: CLAUDE_CODE_OAUTH_TOKEN` and `confine: true`. `agents.yaml` is the owner's file and was not changed.
+1. The Claude gate (built, G-0402, owner word 2026-12-21): on a cooperative Modal container a Claude agent with `token_env: CLAUDE_CODE_OAUTH_TOKEN` and no `confine` takes that one variable, by name, in its gate check and its start. The slice sets `UMWAYI_COOPERATIVE_CONTAINER=1` for the admin's project only; elsewhere `token_env` still needs `confine: true` and a Seatbelt start. Cooperative means no confinement: the Claude child holds the owner's subscription token and nothing stops it reading it.
 2. The Claude token in `umwayi-cli-signin` is dropped for a non admin owner by code, not by Modal (see above). Add `UMWAYI_ADMIN_OWNER` to that Secret. Until the Secret is per project, do not enable a project owned by anyone else.
 3. One Volume with a folder per user (built), or one Volume per user mounted only in that user's slice (a wall, not a rule of the code).
 4. Whether to add the login folder names to the Secret `umwayi-blocklist`, or to give the two push guards a built in list.

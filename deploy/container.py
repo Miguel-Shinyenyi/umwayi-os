@@ -148,6 +148,8 @@ def child_environ(project, environ) -> dict:
         if environ.get(name) and not muse_route.is_key_variable(name):
             env[name] = environ[name]
     env["UMWAYI_CLAIM"] = "1"  # G-0352: a goal is claimed on the remote before it starts (umwayi/goalclaim.py); a word, never a value
+    if token_allowed(project, environ):  # G-0402: the admin's project only; a word, never a value (umwayi/agents.py cooperative_container)
+        env["UMWAYI_COOPERATIVE_CONTAINER"] = "1"
     if str((environ or {}).get("UMWAYI_SHARED_SESSIONS", "")).strip() == "1":  # G-0390: the shared session design reaches the child (a word, never a value)
         env["UMWAYI_SHARED_SESSIONS"] = "1"
     return env

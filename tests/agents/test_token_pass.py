@@ -3,6 +3,7 @@ owner's token variable, by name, into the child's environment. Seatbelt refuses 
 
 The tests use a planted fake value. No token is created, read or asked for, and no helper is started."""
 import os
+import re
 import sys
 import unittest
 from unittest import mock
@@ -65,7 +66,9 @@ class WiringTests(unittest.TestCase):
     src = open(agents.__file__, encoding="utf-8").read()
 
     def test_token_pass_is_called_only_by_the_gate_and_the_start(self):
-        self.assertEqual(self.src.count("token_pass("), 3)  # its definition, the gate environment, the start environment
+        # G-0402: the cooperative container path has its own function, counted in tests/test_g0402_modal_claude_token.py
+        self.assertEqual(len(re.findall(r"(?<![a-z_])token_pass\(", self.src)), 3)  # its definition, the gate environment, the start environment
+        self.assertEqual(self.src.count("cooperative_token_pass("), 3)  # its definition, the gate environment, the start environment
         self.assertIn("env.update(token_pass(os.environ, agent, token_seat))", self.src)
         self.assertIn("env.update(token_pass(os.environ, self.agent, True))", self.src)
 
