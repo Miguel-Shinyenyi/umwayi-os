@@ -1498,7 +1498,11 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
     run_capped = runner or routeprobe.run_capped
     env = child_environ(project, environ)
     token = bool((environ or {}).get("CLAUDE_CODE_OAUTH_TOKEN")) and token_allowed(project, environ)
-    budget = slice_s // probecount.PROBE_SHARE
+    budget = slice_s // probecount.PROBE_SHARE  # the model rows keep this third (an only-this run gives them what is left)
+    session_budget = slice_s * sessionprobe.ONLY_SHARE[0] // sessionprobe.ONLY_SHARE[1] if only else budget  # G-0405
+    over = [False]  # G-0405: the probe time is used: every helper not yet asked gets one fixed line
+    rows_phase = [False]  # the model rows run with their own timeouts: the probe turn cap is for the session turns only
+    timed_out_cli = set()  # G-0405: a helper whose turn timed out gets no second turn in this run
 
     seen = [""]  # the text (at most MAX_OUT) of the last turn: only G-0372 reads it, to find an id, and never prints it
     last = [None, False, "", ""]  # G-0374: code, timed out and text of the last turn, for the one reason line of a failure
@@ -1517,17 +1521,25 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
         new): only the exit code counts."""
         penv = dict(platform_env(cli if cli in PROBE_PLATFORMS else "", project.home, cwd, environ or {}), USER=project.user,
                     LOGNAME=project.user)
+        if not rows_phase[0] and cli in timed_out_cli:  # G-0405: no second wait on a helper that did not answer in time
+            last[:] = [None, True, "", ""]
+            return False, "timed_out"
         counts["turns"] += 1  # G-0376: every turn the step runs is one request, measured here
         code, text, timed = None, "", False
         seen[0] = ""
         last[:] = [None, False, "", ""]
+        limit = timeout or PLATFORM_S
+        if not rows_phase[0]:
+            limit = min(limit, sessionprobe.turn_seconds(cli))  # G-0405: one helper cannot use the probe time of the others
         try:
-            done = run_capped(as_user(project, argv), cwd=workdir or cwd, env=penv, stdin=subprocess.DEVNULL, timeout=timeout or PLATFORM_S)
+            done = run_capped(as_user(project, argv), cwd=workdir or cwd, env=penv, stdin=subprocess.DEVNULL, timeout=limit)
             code = getattr(done, "returncode", None)
             raw = getattr(done, "stdout", b"") or b""
             text = (raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw))[:routeprobe.MAX_OUT]
         except subprocess.TimeoutExpired:
             timed = True
+            if not rows_phase[0]:
+                timed_out_cli.add(cli)
         except (OSError, subprocess.SubprocessError, ValueError) as err:
             last[:] = [None, False, "", type(err).__name__]
             return False, "fault"
@@ -1705,10 +1717,12 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                 continue
             platform = SESSION_PLATFORM.get(cli)
             for name in (_agent_names(root, platform, cli) if platform else [cli]):
-                if now() - begun >= budget:
+                if not over[0] and now() - begun >= session_budget:
                     out(f"project {project.id}: session probe stopped, a third of the slice is used.")
-                    cut = True  # G-0374: the model rows have their own share and still run
-                    break
+                    over[0] = True  # G-0374: the model rows have their own share and still run
+                if over[0]:
+                    out(sessionprobe.OVER_LINE % name)  # G-0405: the helpers after the stop are named, never lost
+                    continue
                 why = sessionprobe.due(sessionprobe.load(root), name, day, only)
                 if why:
                     out(sessionprobe.SKIP_LINE % (name, why))
@@ -1798,6 +1812,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
             if not (rows_on or only):
                 raise _RowsOff
             before_rows = counts["turns"]
+            rows_phase[0] = True
             try:
                 # G-0378 (Q-1071): an only-this run gives the rows the rest of the slice (less a minute), a normal run its own third
                 left = max(budget, slice_s - int(now() - begun) - 60) if only else budget

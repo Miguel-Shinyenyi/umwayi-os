@@ -22,6 +22,15 @@ NO_FLAG_LINE = "Session probe: %s created, no session flag in its CLI, probed in
 FAILED_LINE = "Session probe: %s did not work (%s)"
 ONLY_LINE = "Session probe only: the seed pushes, Boot and the goal loop were not started"
 SKIP_LINE = "Session probe: %s skipped (%s)"
+OVER_LINE = "Session probe: %s skipped (the probe time is used)"  # G-0405: a helper the probe time did not reach is never silently lost
+TURN_S = 45  # G-0405: wall seconds of ONE probe turn of a route CLI (run 9: the answering ones took 4 to 9 s; a helper that waits for a login hangs)
+HEAVY_TURN_S = {"claude": 90, "muse": 90}  # the two helpers whose turns run a model with tools: their turns may be longer
+ONLY_SHARE = (2, 3)  # an only-this run gives the session probe two thirds of the slice; the model rows have the rest (G-0378)
+
+
+def turn_seconds(cli) -> int:
+    """G-0405: the wall time a probe turn of `cli` may take. A turn that is not answered by then is a failed turn."""
+    return HEAVY_TURN_S.get(cli, TURN_S)
 CLEARED_LINE = "Session probe only: day record cleared, every helper and model row is tried again (the daily cap of 2 tries is for runs that are not only-this)"
 
 
