@@ -415,6 +415,7 @@
   "tests/test_g0427_cli_switch.py": [],
   "tests/test_g0428_acp_and_judge_exit.py": [],
   "tests/test_g0429_orient_failure_reason.py": ["docs"],
+  "tests/test_g0430_e2e4_fixes.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

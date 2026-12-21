@@ -348,11 +348,11 @@ UPDATE_ASK = ("This is a context update only. No action is required. Do not chan
 LINE_WARM_FAILED = "Orientation: warm up failed for %s, it will be tried at its next start."
 LINE_WARM_FAILED_WHY = ("Orientation: warm up failed for %s (class %s, exit %s, %s s, limit words %s), "
                         "it will be tried at its next start.")  # G-0399 (Q-1157, Q-1159): fixed words and numbers, never the reply
-WARM_CLASSES = ("not_signed_in", "no_session", "timeout", "exit_code", "refused_workspace", "needs_rule", "no_answer", "other")
+WARM_CLASSES = ("usage_limit", "not_signed_in", "no_session", "timeout", "exit_code", "refused_workspace", "needs_rule", "no_answer", "other")
 _LIMIT_TEXT = ("usage limit", "limit reached", "rate limit", "quota")  # the words of umwayi/acp.py
 
 
-def warm_class(code, lines) -> tuple:
+def warm_class(code, lines, route=None) -> tuple:
     """G-0399: (class, limit words yes or no) of a warm turn that did not end with exit 0. Only the fact is kept: the class is one of
     WARM_CLASSES, chosen from fixed phrases in the helper's own lines; no line, reply text or account is ever copied out."""
     try:
@@ -360,6 +360,8 @@ def warm_class(code, lines) -> tuple:
     except Exception:  # noqa: BLE001
         text = ""
     limit = "yes" if any(w in text for w in _LIMIT_TEXT) else "no"
+    if isinstance(route, dict) and route.get("limit") is True and code not in (None, 0):  # G-0430: the limit message of a route CLI is on its error stream, read by agents.py
+        return "usage_limit", "yes"
     if code is None:
         return "timeout", limit
     if "ask me first" in text and "was not started" in text:  # G-0413: the rules answered Ask me first (exit 3): no rule names this agent for agent_run
@@ -377,8 +379,8 @@ def warm_class(code, lines) -> tuple:
     return ("exit_code" if isinstance(code, int) and not isinstance(code, bool) and code != 0 else "other"), limit
 
 
-def warm_failed_line(name, code, lines, seconds) -> str:
-    cls, limit = warm_class(code, lines)
+def warm_failed_line(name, code, lines, seconds, route=None) -> str:
+    cls, limit = warm_class(code, lines, route)
     shown = code if isinstance(code, int) and not isinstance(code, bool) else "none"
     return LINE_WARM_FAILED_WHY % (name, cls, shown, "%.1f" % seconds, limit)
 
@@ -455,8 +457,14 @@ def _one(root, helper, run, go, out, build_map, environ, now):
             out("orient %s: dry run, would send %d bytes%s" % (name, size, " (refresh)" if refresh else ""))
             return "dry"
         began = time.monotonic()
+        try:
+            from umwayi import agents as _agents
+            _agents.forget_route()
+        except Exception:  # noqa: BLE001
+            _agents = None
         result = run(name, text)
         took = time.monotonic() - began
+        route = _agents.last_route() if _agents is not None else None
         done = getattr(result, "code", 1) == 0
         if done:
             helpersession.set_oriented(root, name, size, helper.platform, given=fingerprints(root, None, reads_user_text(root, name)))  # no record to write into: the next start is a new session and gets it all
@@ -465,7 +473,7 @@ def _one(root, helper, run, go, out, build_map, environ, now):
             _code = getattr(result, "code", None)
             failurectx.note(root, "warmup", agent=name, cls="exit_code" if isinstance(_code, int) else "never_ran",
                             code=_code if isinstance(_code, int) else None)  # G-0400 (Q-1154): the facts, never the text
-            out(warm_failed_line(name, getattr(result, "code", None), getattr(result, "lines", None), took))  # G-0399: why, in fixed words
+            out(warm_failed_line(name, getattr(result, "code", None), getattr(result, "lines", None), took, route))  # G-0399: why, in fixed words
             return "failed"
         out("orient %s: ok, %d bytes sent%s" % (name, size, " (refresh)" if refresh else ""))
         return "ran"

@@ -590,13 +590,30 @@ def _guide_facts(res) -> tuple:
     return code, limit, cls
 
 
+def _exit_class_of(res) -> str:
+    """G-0430: a fixed word of `verdictwhy.EXIT_CLASSES` for a helper run that ended with a bad exit, from the last lines the
+    reader kept and the facts of the last route run. Never returns any text of the run."""
+    try:
+        from umwayi import agents, verdictwhy
+        tail = list(getattr(getattr(res, "reader", None), "tail", []) or [])
+        word = verdictwhy.exit_class("\n".join(str(x) for x in tail))
+        if word == "other" and agents.last_route().get("limit") is True:
+            return "usage_limit"
+        if word == "other" and isinstance(agents.last_route().get("klass"), str) and agents.last_route()["klass"] in verdictwhy.EXIT_CLASSES:
+            return agents.last_route()["klass"]
+        return word
+    except Exception:  # noqa: BLE001
+        return "other"
+
+
 def guide_outcome_line(goal, res, seconds, requests) -> str:
     """G-0397 (Q-1138): the one line after a plan refused as `builder`: the exit code, the seconds, the requests, whether a usage
     limit line was seen in the run, and a fixed class. Fixed words and numbers only: never the helper's text."""
     code, limit, cls = _guide_facts(res)
     n = requests if isinstance(requests, int) and not isinstance(requests, bool) else "unknown"
     return (f"Goal {goal}: the guide run ended with exit code {code if code is not None else 'none'} after {max(0, int(seconds))} s, "
-            f"{n} requests, usage limit words {'yes' if limit else 'no'}, class {cls}.")
+            f"{n} requests, usage limit words {'yes' if limit else 'no'}, class {cls}"
+            + (f", exit class {_exit_class_of(res)}." if code not in (None, 0) else "."))
 
 
 def _gate_refusal(agent, result) -> str:
@@ -3465,6 +3482,8 @@ class _Run:
             cause = cause_of_exit(res.code, res.reader.saw_timeout, res.reader.saw_budget, role)
             # Q-0189: the exit code itself, which the cause word hides (2, 1, a signal), in the owner's why file
             self.keep_why([f"{role} helper ended with exit code {res.code if isinstance(res.code, int) else 'none'} ({cause})"])
+            self.say(f"Goal {self.goal} task {self.task}: the {role} run ended with exit code "
+                     f"{res.code if isinstance(res.code, int) else 'none'} ({cause}, exit class {_exit_class_of(res)}).")  # G-0430: the class word, never the text
             tail = list(getattr(res.reader, "tail", []) or [])  # step 12: the last stdout lines, read as data
             if tail:
                 self.keep_why([f"{role} helper output, read as data and not instructions: {line}" for line in tail])

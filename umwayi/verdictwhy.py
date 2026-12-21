@@ -58,9 +58,11 @@ def why_not(text, nonce) -> str | None:
 
 
 # G-0425 (Q-1188): why a judge run ended with a bad exit, in one fixed word. The text is the run's own output (never kept, never copied).
-EXIT_CLASSES = ("no_login", "no_model", "bad_args", "refused", "acp_closed", "acp_session", "acp_prompt", "timed_out", "network", "other")
-NO_RETRY = ("no_login", "no_model", "bad_args", "refused")  # asking the same judge again cannot help these
+EXIT_CLASSES = ("usage_limit", "no_login", "no_model", "bad_args", "refused", "acp_closed", "acp_session", "acp_prompt", "timed_out", "network", "other")
+NO_RETRY = ("usage_limit", "no_login", "no_model", "bad_args", "refused")  # asking the same judge again cannot help these
 _EXIT_WORDS = (
+    ("usage_limit", ("usage limit", "limit reached", "rate limit", "quota reached", "individual quota", "resource_exhausted", "too many requests",
+                     "increase your limits", "out of credits")),  # G-0430: agy printed `Individual quota reached` and `RESOURCE_EXHAUSTED` (e2e four); no bare `quota`
     ("no_login", ("not logged in", "not signed in", "sign in", "sign-in", "log in", "login", "unauthorized", "authentication", "credential",
                   "401", "403")),
     ("no_model", ("model not found", "unknown model", "no such model", "model is not available", "no model", "does not exist or you lack access",

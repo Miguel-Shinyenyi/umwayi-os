@@ -43,6 +43,7 @@ LINE_DONE = "Queue: no open task row is left to plan from, the seeded rows are a
 LINE_WAITS_GOAL = "Queue: the seeded rows wait until the main goal is pushed through main goal creation (%s)."
 LINE_NO_GUIDE = "Queue: no guide is named for this project, the seeded rows wait."
 LINE_NO_ROOM = "Queue: the day's cap leaves no room for a planning goal, the seeded rows wait for the next slice."
+LINE_CAP_COUNTED = "Queue: the day cap is counted, not enforced (limits paused until %s)."  # G-0430: the owner's limits pause covers this gate too
 LINE_NO_TIME = "Queue: the time share of this slice is used, the seeded rows go on at the next slice."
 LINE_REPEAT = "Queue: goal next came back to row %s that was pushed already, the rest wait for the next slice."
 LINE_FAILED = "Queue: the seeded rows were not pushed (%s). They are tried again at the next slice."
@@ -159,8 +160,14 @@ def step(root, out=print, *, run, guide_of, cap_uu, spent_uu, kill_stopped=False
         if guide is None:
             out(LINE_NO_GUIDE)
             return "no_guide"
-        room = 0 if spent_uu is None else max(0, (cap_uu - spent_uu) // PLAN_UU)
-        allowed = min(MAX_ROWS, room)
+        from umwayi import goalgrow
+        paused = goalgrow.limits_pause(environ, today)  # G-0430: None when the limits are enforced, else the last day of the pause
+        if paused is not None:
+            out(LINE_CAP_COUNTED % (paused or "an unknown day"))
+            allowed = MAX_ROWS
+        else:
+            room = 0 if spent_uu is None else max(0, (cap_uu - spent_uu) // PLAN_UU)
+            allowed = min(MAX_ROWS, room)
         if allowed <= 0:
             out(LINE_NO_ROOM)
             return "no_room"

@@ -137,6 +137,19 @@ for _name in routeplatform.declared():
 MUSE_NO_CHAT = "agent: a Muse chat is not built: `agent run` starts `muse exec` (M2 part 2, step 2); `agent chat` is refused. Nothing was started."
 MUSE_VERSION_TIMEOUT = 15.0  # seconds for `muse --version`
 MUSE_OUTPUT_MAX = 1024 * 1024  # bytes of a Muse run's standard output kept for the model_gone scan (the first 1 MiB; every byte still reaches the terminal)
+_LAST_ROUTE = {}  # G-0430: how the last route run ended, as fixed facts: `limit` (True or False) and `klass` (a word of verdictwhy.EXIT_CLASSES or "usage_limit"); never text
+ERR_SPOOL_MAX = 65536  # G-0430: the part of a route run's error stream that is read back (the rest is dropped)
+
+
+def forget_route() -> None:
+    _LAST_ROUTE.clear()
+
+
+def last_route() -> dict:
+    """G-0430: the facts of the last route run's end (`limit`, `klass`), for the callers that only see an exit code."""
+    return dict(_LAST_ROUTE)
+
+
 _QUIET = [0]  # G-0425 (Q-1181): a count of callers that do not want a Muse run's event lines in their own standard output
 QUIET_LINE = "Muse run: %d event lines were read and not echoed."
 
@@ -2596,6 +2609,7 @@ class _Run:
         self.model_gone_name = None  # try 7, Opt-2: the gone model when a Muse run ends with the model_gone refusal, else None
         self.muse_output = bytearray()  # a Muse run: the first bytes of its standard output, for the model_gone scan
         self._muse_thread = None  # a Muse run: the thread that drains its standard output to the terminal
+        self._err_spool = None  # G-0430: a route run: its error stream goes to a temporary file, is read back, then written to the same place
 
     # ------------------------------------------------------------ logbook
 
@@ -3444,8 +3458,15 @@ class _Run:
         receiver = self.budget["receiver"] if self.budget else None
         if receiver is not None:  # B.R2.2: this run's own receiver; claude_env and child_env carry no other OTEL_*
             env.update(telemetry.telemetry_env(receiver.server.server_address[1], receiver.secret))
+        err_target = None
+        if self._route():
+            try:
+                self._err_spool = tempfile.TemporaryFile()  # G-0430: the error stream is read after the end (its words name the limit and the class), then written to the old place
+                err_target = self._err_spool
+            except OSError:
+                self._err_spool = None
         self.proc = subprocess.Popen(argv, cwd=cwd, shell=False, start_new_session=new_session, stdin=stdin,
-                                     stdout=stdout, env=env, close_fds=True, pass_fds=())  # F1c: no inherited file descriptor above 2
+                                     stdout=stdout, stderr=err_target, env=env, close_fds=True, pass_fds=())  # F1c: no inherited file descriptor above 2
         self.started = time.monotonic()
         if stdin_text is not None:
             # Written by a helper thread: a prompt bigger than the pipe buffer, sent to an agent that does not
@@ -3517,16 +3538,39 @@ class _Run:
             return
         if not self._route():
             return
+        err_text = self._read_err_spool()
         try:
+            from umwayi import verdictwhy
             text = bytes(self.muse_output).decode("utf-8", "replace")
             self.route_id = routeplatform.session_id(self.agent.platform, text)
-            self.route_limit = routeplatform.limit_hit(self.agent.platform, text)
+            self.route_limit = (routeplatform.limit_hit(self.agent.platform, text)
+                                or routeplatform.limit_hit(self.agent.platform, err_text))  # G-0430: a limit message goes to the error stream
+            _LAST_ROUTE.clear()
+            _LAST_ROUTE.update(limit=bool(self.route_limit), klass=verdictwhy.exit_class(err_text + "\n" + text))
             reply = routeplatform.reply_text(self.agent.platform, text)
             if reply is not None:
                 sys.stdout.write(reply if reply.endswith("\n") else reply + "\n")
                 sys.stdout.flush()
         except (OSError, ValueError, AttributeError):
             pass
+
+    def _read_err_spool(self) -> str:
+        """G-0430: the error stream of a route run, read back from its temporary file and written to the standard error it had before
+        (so the log is the same). At most ERR_SPOOL_MAX bytes. Never raises; an empty string when there is none."""
+        spool, self._err_spool = getattr(self, "_err_spool", None), None
+        if spool is None:
+            return ""
+        try:
+            spool.seek(0)
+            raw = spool.read(ERR_SPOOL_MAX)
+            spool.close()
+            text = raw.decode("utf-8", "replace")
+            if text:
+                sys.stderr.write(text if text.endswith("\n") else text + "\n")
+                sys.stderr.flush()
+            return text
+        except (OSError, ValueError):
+            return ""
 
     def _muse_join(self) -> None:
         """Wait for the Muse drain thread to finish (the pipe closes when the agent exits). Never raises."""
