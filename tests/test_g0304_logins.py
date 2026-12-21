@@ -49,7 +49,7 @@ class Base(unittest.TestCase):
 
 class SnapshotTests(Base):
     def test_the_list_names_each_cli_and_holds_names_only(self):
-        self.assertEqual(sorted(snapshot.LOGIN_PATHS), ["agy", "amp", "claude", "codex", "copilot", "cursor", "droid", "grok", "kimi", "muse", "opencode", "vibe"])
+        self.assertEqual(sorted(snapshot.LOGIN_PATHS), ["agy", "amp", "claude", "codex", "copilot", "cursor", "droid", "grok", "hermes", "kimi", "muse", "opencode", "vibe"])
         for path in snapshot.LOGIN_EXCLUDES:
             self.assertTrue(logins.safe_rel(path), path)
 
@@ -110,7 +110,7 @@ class InstallTests(Base):
         owned = []
         report = logins.install(self.mount, self.home, (4242, 4343), lambda path, uid, gid: owned.append((path, uid, gid)))
         self.assertEqual(sorted(report["present"]), ["claude", "codex", "kimi"])
-        self.assertEqual(sorted(report["absent"]), ["agy", "amp", "copilot", "cursor", "droid", "grok", "muse", "opencode", "vibe"])
+        self.assertEqual(sorted(report["absent"]), ["agy", "amp", "copilot", "cursor", "droid", "grok", "hermes", "muse", "opencode", "vibe"])
         self.assertEqual(report["refused"], [])
         self.assertFalse((self.home / "not-a-login").exists())
         self.assertFalse((self.home / "root").exists())
@@ -623,6 +623,11 @@ DOWNLOAD = re.compile(r"curl -fsSLo (/tmp/[A-Za-z0-9._-]+) (https://[^ ]+) && ec
                       r"\| sha(?:256|512)sum -c - && (.+) && rm -f (/tmp/[A-Za-z0-9._-]+)")
 
 
+HERMES_EXCEPTION_URL = "https://hermes-agent.nousresearch.com/install.sh"  # G-0403: the second named exception (owner's yes 2026-12-21)
+GUARDED = re.compile(r"mkdir -p /opt/umwayi-os; \( (.+) \) \|\| \( [^;]+(?:; rm [^;]+)?; echo '[a-z]+ not installed at build' "
+                     r">> /opt/umwayi-os/build-info\.txt \); true")
+
+
 def bad_install(command):
     """None when an image line is an exact version package install or a download checked by sha256 before it is used,
     else the reason it is not."""
@@ -630,8 +635,15 @@ def bad_install(command):
         return "latest, a pipe into a shell, or wget"
     if NPM_LINE.fullmatch(command) or PIP_LINE.fullmatch(command):
         return None
+    if command.startswith("mkdir -p /opt/umwayi-os; ( "):  # G-0403: a guarded line (Cursor, Hermes): the chain inside is what is checked
+        g = GUARDED.fullmatch(command)
+        if g is None:
+            return "a guarded line that does not have the guarded shape"
+        return bad_install(g.group(1))
     if MUSE_EXCEPTION_URL in command:
         return muse_problem(command)
+    if HERMES_EXCEPTION_URL in command:
+        return hermes_problem(command)
     m = DOWNLOAD.fullmatch(command)
     if m is None:
         return "neither an exact npm install nor a checked download"
@@ -664,6 +676,29 @@ def muse_problem(command):
         return "the Muse installer runs as root"
     if "MUSE_NO_MODIFY_PATH=1" not in command:
         return "the Muse installer may edit shell profiles"
+    return None
+
+
+def hermes_problem(command):
+    """The second exception covers one line, Hermes's: its URL is downloaded to a file (never piped), checked against a pinned
+    sha256, run from that file as an unprivileged user with the git checkout pinned to one 40 hex commit and no browser."""
+    urls = re.findall(r"https?://[^\s\"']+", command)
+    if urls != [HERMES_EXCEPTION_URL]:
+        return "the Hermes exception names more than its one URL"
+    if "curl -fsSLo /tmp/hermes-install.sh " + HERMES_EXCEPTION_URL not in command or "bash /tmp/hermes-install.sh" not in command:
+        return "the Hermes installer is not downloaded to a file and run from it"
+    if not re.search(r'echo "[0-9a-f]{64}  /tmp/hermes-install\.sh" \| sha256sum -c - && ', command):
+        return "the Hermes installer script is not checked against a pinned sha256 before it runs"
+    if command.index("sha256sum -c -") > command.index("bash /tmp/hermes-install.sh"):
+        return "the Hermes installer runs before its hash is checked"
+    if not re.search(r"runuser -u \w+ -- env [^&]*bash /tmp/hermes-install\.sh", command):
+        return "the Hermes installer runs as root"
+    if not re.search(r"--commit [0-9a-f]{40}\b", command) or "--skip-browser" not in command:
+        return "the Hermes checkout is not pinned to one commit, or the browser is not skipped"
+    if "--version" not in command or "build-info.txt" not in command:
+        return "the Hermes line does not record the installed version"
+    if "npm " in command or "pip " in command or "curl" in command.replace("curl -fsSLo /tmp/hermes-install.sh", ""):
+        return "the Hermes exception carries another download"
     return None
 
 
@@ -708,7 +743,9 @@ class InstallLineTests(unittest.TestCase):
         self.assertEqual([c for c in calls if c not in allowed], [])
         loops = re.findall(r"for _command in imagecmds\.([A-Z_]+):\n\s+_base = _base\.run_commands\(_command\)", MODAL)
         self.assertEqual(loops, ["NODE_COMMANDS"])
-        self.assertIn("imagecmds.OPENCODE_COMMANDS + imagecmds.DROID_COMMANDS + imagecmds.AGY_COMMANDS + imagecmds.MUSE_COMMANDS", MODAL)
+        flat = re.sub(r"\s+", " ", MODAL)
+        self.assertIn("imagecmds.OPENCODE_COMMANDS + imagecmds.DROID_COMMANDS + imagecmds.AGY_COMMANDS + imagecmds.MUSE_COMMANDS "
+                      "+ imagecmds.CURSOR_COMMANDS + imagecmds.HERMES_COMMANDS", flat)
         self.assertNotIn("apt_install(\"nodejs\"", MODAL)
 
     def test_the_lines_the_image_really_runs_pass_the_checker(self):
@@ -717,11 +754,12 @@ class InstallLineTests(unittest.TestCase):
         lines += [f"pip install {pkg}=={version}" for pkg, version in constant("EXTRA_PIP")]
         lines += list(imagecmds.NODE_COMMANDS) + list(imagecmds.OPENCODE_COMMANDS) + list(imagecmds.DROID_COMMANDS)
         lines += list(imagecmds.AGY_COMMANDS) + list(imagecmds.MUSE_COMMANDS)
-        self.assertEqual(len(lines), 11)
+        lines += list(imagecmds.CURSOR_COMMANDS) + list(imagecmds.HERMES_COMMANDS)  # G-0403
+        self.assertEqual(len(lines), 14)
         for line in lines:
             self.assertIsNone(bad_install(line), line)
         self.assertEqual(sorted(p for p, _v in constant("EXTRA_HELPERS")),
-                         ["@github/copilot", "@moonshot-ai/kimi-code", "@openai/codex", "@sourcegraph/amp"])
+                         ["@github/copilot", "@moonshot-ai/kimi-code", "@openai/codex", "@sourcegraph/amp", "@xai-official/grok"])
         self.assertEqual(constant("EXTRA_PIP"), (("mistral-vibe", "3.2.4"),))
 
     def test_the_muse_exception_is_exactly_one_named_line_and_nothing_else_may_use_it(self):
@@ -744,7 +782,7 @@ class InstallLineTests(unittest.TestCase):
                              "any other unpinned installer is refused")
 
     def test_the_versions_and_checksums_in_the_download_lines_belong_together(self):
-        for sha in (imagecmds.NODE_SHA256, imagecmds.OPENCODE_SHA256, imagecmds.DROID_SHA256):
+        for sha in (imagecmds.NODE_SHA256, imagecmds.OPENCODE_SHA256, imagecmds.DROID_SHA256, imagecmds.CURSOR_SHA256):
             self.assertRegex(sha, r"^[0-9a-f]{64}$")
         self.assertRegex(imagecmds.AGY_SHA512, r"^[0-9a-f]{128}$")
         self.assertIn(f"v{imagecmds.NODE_VERSION}/", imagecmds.NODE_URL)
@@ -752,6 +790,8 @@ class InstallLineTests(unittest.TestCase):
         self.assertIn(f"v{imagecmds.OPENCODE_VERSION}/", imagecmds.OPENCODE_URL)
         self.assertIn(f"/releases/{imagecmds.DROID_VERSION}/", imagecmds.DROID_URL)
         self.assertIn(f"/{imagecmds.AGY_VERSION}-", imagecmds.AGY_URL)
+        self.assertIn(f"/lab/{imagecmds.CURSOR_VERSION}/", imagecmds.CURSOR_URL)  # G-0403
+        self.assertIn(imagecmds.CURSOR_SHA256 + "  /tmp/" + imagecmds.CURSOR_FILE, imagecmds.CURSOR_COMMANDS[0])
         self.assertGreaterEqual(tuple(int(x) for x in imagecmds.NODE_VERSION.split(".")), (24, 15, 0),
                                 "Kimi Code needs Node 24.15 or later")
         self.assertIn(imagecmds.NODE_SHA256, imagecmds.NODE_COMMANDS[0])
@@ -759,16 +799,25 @@ class InstallLineTests(unittest.TestCase):
         self.assertIn(imagecmds.DROID_SHA256 + "  /tmp/droid", imagecmds.DROID_COMMANDS[0])
         self.assertIn("sha512sum -c -", imagecmds.AGY_COMMANDS[0])
 
-    def test_hermes_kiro_and_gemini_are_not_in_the_image_and_the_docs_say_why(self):
+    def test_hermes_is_the_second_named_exception_and_kiro_and_gemini_are_not_in_the_image(self):
+        self.assertEqual(len(imagecmds.HERMES_COMMANDS), 1)
+        self.assertEqual(imagecmds.HERMES_INSTALLER_URL, HERMES_EXCEPTION_URL)
         image = [f"{p}@{v}" for p, v in constant("EXTRA_HELPERS")] + [f"{p}=={v}" for p, v in constant("EXTRA_PIP")]
         image += list(imagecmds.NODE_COMMANDS + imagecmds.OPENCODE_COMMANDS + imagecmds.DROID_COMMANDS
-                      + imagecmds.AGY_COMMANDS + imagecmds.MUSE_COMMANDS)
+                      + imagecmds.AGY_COMMANDS + imagecmds.MUSE_COMMANDS + imagecmds.CURSOR_COMMANDS)
         lower = " ".join(image).lower()
         for word in ("hermes", "kiro", "gemini"):
             self.assertNotIn(word, lower, word)
+        self.assertNotIn("kiro", " ".join(imagecmds.HERMES_COMMANDS).lower())
         for name in ("kiro-cli", "gemini", "hermes"):
             self.assertNotIn(name, container.HELPER_COMMANDS)
+        riders = (imagecmds.HERMES_COMMANDS[0].replace("runuser -u hermesinst -- ", ""),
+                  imagecmds.HERMES_COMMANDS[0].replace("--skip-browser", ""),
+                  imagecmds.HERMES_COMMANDS[0].replace("sha256sum -c -", "cat"))
+        for line in riders:
+            self.assertIsNotNone(bad_install(line), line)
         self.assertIn("Hermes Agent", DOC)
+        self.assertIn("second named exception", DOC)
         self.assertIn("Kiro CLI", DOC)
         self.assertIn("Gemini CLI", DOC)
 

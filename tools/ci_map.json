@@ -387,6 +387,7 @@
   "tests/test_g0400_failure_context.py": [],
   "tests/test_g0401_revet.py": [],
   "tests/test_g0402_modal_claude_token.py": [],
+  "tests/test_g0403_cursor_grok_hermes_image.py": [".github", "docs", "docs-parts"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

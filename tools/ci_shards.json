@@ -1424,6 +1424,10 @@
    "seconds": 1.0,
    "shard": 6
   },
+  "tests/test_g0403_cursor_grok_hermes_image.py": {
+   "seconds": 1.0,
+   "shard": 2
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

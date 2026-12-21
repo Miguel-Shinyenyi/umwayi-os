@@ -47,6 +47,9 @@ LOGIN_PATHS = {
     # leave the snapshot and come from the Volume.
     "cursor": (".cursor",),
     "grok": (".grok",),
+    # G-0403: Hermes keeps its OAuth refresh token in `~/.hermes/auth.json` (the vendor's docs, read 2026-12-21; UNVERIFIED on
+    # Modal). Whole folder rule, like Cursor and Grok.
+    "hermes": (".hermes",),
 }
 # The one credential file of a CLI, where it is known: only these files are copied into a slice and written back, never the
 # folder around them (sessions, logs and caches). Names only. Sources: codex from its docs (UNVERIFIED on the image), muse

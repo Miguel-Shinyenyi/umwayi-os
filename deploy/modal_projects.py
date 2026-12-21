@@ -56,9 +56,12 @@ HELPER_VERSION = "2.1.346"  # G-0263: what `claude --version` said on the owner'
 # `EXTRA_PIP` an exact PyPI version, and Node, OpenCode, Droid and Antigravity are the checksum verified release files of
 # `deploy/imagecmds.py`. Muse Code is the one named unpinned installer (the owner's decision of 2026-12-17, also in
 # `imagecmds.py`). Every line that installs a program is one of those kinds (`tests/test_g0304_logins.py` reads them).
-# Left out, named in docs-parts/known-limits/G-0304-deploy.md: Hermes Agent. Not used at all: Kiro CLI and Gemini CLI.
+# G-0403 (owner's yes 2026-12-21): Cursor Agent (a checked download) and Grok (`@xai-official/grok`, an exact npm version, read
+# 2026-12-21) are added, and Hermes Agent is the second named exception (a checked installer script at one git commit); the
+# Cursor and Hermes lines are guarded so a failure leaves the program absent and cannot fail the build. Not used at all: Kiro CLI
+# and Gemini CLI.
 EXTRA_HELPERS = (("@openai/codex", "0.178.0"), ("@github/copilot", "1.0.128"), ("@moonshot-ai/kimi-code", "2.10.1"),
-                 ("@sourcegraph/amp", "0.0.1797508834-gd564a8"))
+                 ("@sourcegraph/amp", "0.0.1797508834-gd564a8"), ("@xai-official/grok", "1.0.116"))
 EXTRA_PIP = (("mistral-vibe", "3.2.4"),)
 REPO = pathlib.Path(__file__).resolve().parent.parent
 PROJECTS = pj.load()
@@ -73,7 +76,8 @@ for _package, _version in EXTRA_HELPERS:
     _base = _base.run_commands(f"npm install --global {_package}@{_version}")
 for _package, _version in EXTRA_PIP:
     _base = _base.run_commands(f"pip install {_package}=={_version}")
-for _command in (imagecmds.OPENCODE_COMMANDS + imagecmds.DROID_COMMANDS + imagecmds.AGY_COMMANDS + imagecmds.MUSE_COMMANDS):
+for _command in (imagecmds.OPENCODE_COMMANDS + imagecmds.DROID_COMMANDS + imagecmds.AGY_COMMANDS + imagecmds.MUSE_COMMANDS
+                 + imagecmds.CURSOR_COMMANDS + imagecmds.HERMES_COMMANDS):
     _base = _base.run_commands(_command)
 # G-0319: `project_*` is a serialized function. Its body names `_slice` of this module, which is pickled by reference
 # (`deploy.modal_projects._slice`), so the container must be able to import `deploy` while it loads the function, before
