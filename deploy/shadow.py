@@ -866,7 +866,7 @@ def retry_due(file, number, head, day_left, today=None) -> bool:
 
 
 # The owner, 2026-12-21 (Q-1145): a judge is called in only from the platforms proven to resume their session.
-JUDGE_RESUME_PLATFORMS = ("claude-code", "muse", "opencode", "copilot", "droid")
+JUDGE_RESUME_PLATFORMS = ("claude-code", "muse", "opencode", "copilot", "droid", "codex", "antigravity", "vibe")  # G-0398: the Mac test of 2026-12-21 resumed codex, agy and vibe too; hermes has no read only word, amp, kimi and gemini are off the free rule
 CONSTANT_JUDGE_PLATFORM = "claude-code"  # the owner, 2026-12-21: the Claude Code agent always judges; the other seats shuffle
 
 

@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import types
 import unittest
+import uuid
 from pathlib import Path
 from unittest import mock
 
@@ -48,11 +49,15 @@ class Fake:
         cli = os.path.basename(cli)
         if cli in self.fail:
             return Done(1, b"nothing")
-        if "--session-id" in words and cli == "claude":
-            sid = words[words.index("--session-id") + 1]
+        if cli == "claude" and "--resume" not in words:  # G-0398: the CLI makes its own id and writes the session file
+            sid = str(uuid.uuid4())
             target = self.home / ".claude" / "projects" / "-root"
             target.mkdir(parents=True, exist_ok=True)
             (target / (sid + ".jsonl")).write_text("{}\n")
+        if cli == "muse" and "--session-id" not in words:  # G-0398: Muse names the session it made in its event stream
+            stream = {"kind": "session", "id": str(uuid.uuid4())}
+            done = {"stream": stream, "payload_type": "run.terminal.completed", "payload": {"terminal": "completed", "text": "ready"}}
+            return Done(0, (json.dumps(done) + "\n").encode())
         return Done()
 
 
@@ -102,7 +107,7 @@ class ProbeAllTests(Base):
         self.assertIsInstance(rec.get("oriented"), dict)
         claude = [c for c in run.calls if os.path.basename(c[0]) == "claude"]
         self.assertEqual(len(claude), 2)
-        self.assertIn("--session-id", claude[0])
+        self.assertNotIn("--session-id", claude[0])  # G-0398: the CLI makes the id, the first turn names none
         self.assertIn("--resume", claude[1])
         self.assertIn("<orientation", " ".join(claude[1]))
 

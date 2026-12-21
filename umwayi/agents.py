@@ -3436,6 +3436,12 @@ class _Run:
         verdict line, never the echo of the prompt), keep the session id the CLI printed for the next resume (`self.route_id`, only a
         whole UUID) and whether the output held a limit pattern (`self.route_limit`, a yes or no). Never raises."""
         self.route_id, self.route_limit = None, False
+        if self.mode == RUN and self.agent.platform == "muse":  # G-0398 (Q-1160): the id Muse made, read from its own event stream
+            try:
+                self.route_id = muse.session_id(bytes(self.muse_output).decode("utf-8", "replace"))
+            except (OSError, ValueError, AttributeError):
+                pass
+            return
         if not self._route():
             return
         try:
@@ -4028,6 +4034,8 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
         """One start of agent `a`, holding the lock of its helper's one session. (run, result), or None when that helper is
         busy (another role holds its session): nothing was started then."""
         with helpersession.use(root, a.name, a.platform, session=getattr(a, "session", None), wait_s=wait_s) as sess:
+            if sess is not None and sess.made_elsewhere():  # G-0398 (Q-1156): a Muse session made in the probe folder cannot resume here
+                sess.create_here()
             if sess is not None and sess.busy:
                 if getattr(sess, "fault", False):  # the lock file could not be opened: no run, no redirect, no wait (G-0328)
                     if not kill.stopped(kill.state(root)):
@@ -4039,6 +4047,10 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
             # (a short one at every start where nothing remembers). No extra model call. A fault leaves the prompt as it was.
             base = prompt if text is None else text
             given_text, oline, osize, omode = orient.for_start(root, a, sess, base, build_map=codemap.build)
+            # G-0398 (Q-1160): Claude Code prints no id in a plain run, so a first turn names the session files before it and after it
+            claude_home = Path(os.environ.get("HOME") or Path.home())
+            claude_before = (helpersession.claude_session_names(claude_home)
+                             if sess is not None and a.platform == "claude-code" and not sess.resume and not sess.busy else None)
             run = _Run(root, a, given_text, clock, options=opts or options,
                        worktree=None if workdir is None else os.path.basename(a.workdir), scope_file=scope_file,
                        task_id=task_id, session=sess)
@@ -4048,7 +4060,15 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
                 # and say nothing about it, or the next start would look for a session that never existed.
                 began = result.code not in (2, 3, 64) or getattr(run, "started", None) is not None
                 if began:
-                    sess.note_start(cli_id=getattr(run, "route_id", None))  # G-0387: the id a route CLI printed, kept for its next resume
+                    # G-0387: the id a route CLI printed, kept for its next resume. G-0398 (Q-1160): Muse and Claude Code too, the id the CLI made
+                    made_id = getattr(run, "route_id", None)
+                    if made_id is None and claude_before is not None:
+                        made_id = helpersession.new_claude_id(claude_before, claude_home)
+                    if a.platform == "codex" and getattr(a, "writes", False) is True:
+                        made_id = None  # a builder thread has a write sandbox: a reader never resumes it
+                    sess.note_start(cli_id=made_id, cwd="agent" if a.platform == "muse" else None)  # G-0398 (Q-1156): a Muse agent run always works in its own workdir
+                    if made_id is None and a.platform in helpersession.OWN_ID_PLATFORMS and not sess.resume and result.code == 0:
+                        result = Result(result.code, [helpersession.LINE_NO_ID % a.name] + list(result.lines))
                     if omode in ("full", "refresh"):  # G-0382: a refresh is recorded too, with the hashes of what was given
                         sess.note_oriented(osize)
                     if sess.line is not None:

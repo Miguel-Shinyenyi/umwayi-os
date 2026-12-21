@@ -130,7 +130,7 @@ class MuseDropTests(unittest.TestCase):
             self.assertNotEqual(s.id, before)
             self.assertEqual(s.id, helpersession.helper_session_id("p", "shared-muse", 2))
             self.assertFalse(s.resume)
-            self.assertEqual(s.flags, ["--session-id", s.id])
+            self.assertEqual(s.flags, [])  # G-0398: Muse makes the id; the new generation names none
             self.assertTrue(s.note_start(cwd="agent"))
             record = helpersession.read_record(Path(d), "shared-muse")
             self.assertEqual((record["generation"], record["count"], record["cwd"]), (2, 1, "agent"))

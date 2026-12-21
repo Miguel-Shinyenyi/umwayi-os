@@ -217,6 +217,29 @@ def exec_argv(max_steps, prompt: str, command_path: str = "muse", write: bool = 
     return [command_path, *argv[1:], *tail, prompt]
 
 
+_SESSION_UUID = __import__("re").compile(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}")
+
+
+def session_id(output) -> str | None:
+    """G-0398 (Q-1160, owner 2026-12-21: the CLI makes the id, umwayi only grabs it): the id of the session a `muse exec --json` run
+    made, out of its event stream: the `stream` of an event whose `kind` is `session` holds it as `id` (seen on Muse Code 1.5.1, the
+    Mac test of 2026-12-21). Only a whole UUID is kept. None when no event names a session. Never raises."""
+    if not isinstance(output, str):
+        return None
+    for line in output.split("\n"):
+        if not line.startswith("{"):
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        stream = d.get("stream") if isinstance(d, dict) else None
+        if isinstance(stream, dict) and stream.get("kind") == "session" and isinstance(stream.get("id"), str) \
+                and _SESSION_UUID.fullmatch(stream["id"]):
+            return stream["id"]
+    return None
+
+
 def final_text(output) -> str | None:
     """The answer of a `muse exec --json` run, out of its event stream. Muse prints one JSON object per line and its
     answer is the `text` of the last `run.terminal.completed` event whose `terminal` is `completed` (seen on Muse Code

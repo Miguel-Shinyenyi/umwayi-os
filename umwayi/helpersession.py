@@ -277,17 +277,41 @@ def claude_session_exists(session_id: str, home) -> bool:
         return False
 
 
-def flags(platform: str, session_id: str, resume: bool) -> list:
-    """The platform's own session words. Claude Code creates with --session-id and resumes with --resume; Muse has --session-id
-    only; Kiro has no way to set an id, so its later starts pass `--resume` (the most recent conversation of the directory);
-    any other platform adds nothing."""
+OWN_ID_PLATFORMS = ("claude-code", "muse")  # G-0398 (Q-1160): the CLI makes these ids too; umwayi grabs them from the CLI (they were derived by a hash before)
+LINE_NO_ID = "Session: %s printed no id, the next start creates a session again."
+_UUID_RE = re.compile(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}")
+
+
+def flags(platform: str, session_id, resume: bool) -> list:
+    """The platform's own session words, G-0398 (Q-1160, owner 2026-12-21: "you are not the one creating the session id, the CLI does
+    that, all you do is grab it and save it"): a first turn of Claude Code or Muse carries NO id word, the id the CLI made is read
+    from the run (Muse: its event stream, Claude Code: the name of the session file it wrote) and kept as `cli_id`. A later turn
+    resumes it: Claude Code `--resume ID`, Muse `exec --session-id ID` (its own resume word, the Mac test of 2026-12-21). Kiro has no
+    way to set an id, so its later starts pass `--resume` (the most recent conversation of the directory); any other platform adds
+    nothing."""
     if platform == "claude-code":
-        return ["--resume", session_id] if resume else ["--session-id", session_id]
+        return ["--resume", session_id] if resume and session_id else []
     if platform == "muse":
-        return ["--session-id", session_id]
+        return ["--session-id", session_id] if resume and session_id else []
     if platform == "kiro":
         return ["--resume"] if resume else []
     return []
+
+
+def claude_session_names(home) -> set:
+    """The names (never a content) of the session files Claude Code holds under HOME/.claude/projects/*/, as ids. A lost store is empty."""
+    try:
+        base = Path(home) / ".claude" / "projects"
+        return {p.stem for folder in base.iterdir() if folder.is_dir() for p in folder.glob("*.jsonl") if _UUID_RE.fullmatch(p.stem)}
+    except OSError:
+        return set()
+
+
+def new_claude_id(before, home):
+    """The one session id Claude Code made since `before` (the set of `claude_session_names` taken before the run), or None when no
+    session or more than one new one appeared (two runs overlapped: nothing is guessed). The id is the CLI's own file name."""
+    new = claude_session_names(home) - set(before or ())
+    return next(iter(new)) if len(new) == 1 else None
 
 
 class Session:
@@ -327,6 +351,15 @@ class Session:
         if where in CWD_WORDS:
             record["cwd"] = where
         return _write_record(self.root, self.key, record)
+
+    def made_elsewhere(self) -> bool:
+        """G-0398 (Q-1156): True for a Muse session the record says was made in the probe folder. Muse resumes a session only in the
+        folder it was made in, and an agent run always works in its own workdir, so such a run creates a session of its own."""
+        return self.platform == "muse" and bool(self.resume) and (self.record or {}).get("cwd") == "probe"
+
+    def create_here(self) -> None:
+        """Forget the id of a session made elsewhere: this start creates one (no resume word); `note_start` then keeps the new id."""
+        self.resume, self.flags = False, []
 
     def new_generation(self) -> bool:
         """G-0381 (Q-1090): drop this helper's session and start a new one: the next generation, so a new id (`helper_session_id`),
@@ -395,12 +428,18 @@ class use:
             return held
         line, resume = None, False
         if record and record.get("project") == project and record.get("count", 0) > 0:
-            if platform == "claude-code":
-                where = Path(home) if home is not None else Path(os.environ.get("HOME") or Path.home())
-                if claude_session_exists(sid, where):
-                    resume = True
-                else:
-                    line = LINE_LOST
+            if platform in OWN_ID_PLATFORMS:
+                # G-0398: the id is the one the CLI made. No id kept (an older record, or a run that printed none) means create.
+                kept = record.get("cli_id") if record.get("generation") == generation else None
+                if isinstance(kept, str) and _UUID_RE.fullmatch(kept):
+                    if platform == "claude-code":
+                        where = Path(home) if home is not None else Path(os.environ.get("HOME") or Path.home())
+                        if claude_session_exists(kept, where):
+                            resume, sid = True, kept
+                        else:
+                            line = LINE_LOST
+                    else:
+                        resume, sid = True, kept
             else:
                 resume = True
         made = Session(root, name, platform, project, generation, sid, resume, line, record, True)

@@ -22,7 +22,10 @@ from umwayi import clisession
 from umwayi import routetable
 
 BUILT = ("copilot", "codex", "droid", "vibe", "antigravity")  # G-0388: each passed one real smoke on the Mac (a verdict line through its own reader)
-TRIAL = ("amp", "cursor", "gemini", "grok", "hermes", "kimi")  # G-0391: a shape and the words of the CLI's own --help, not proven yet
+TRIAL = ("cursor", "grok", "hermes")  # G-0391: a shape and the words of the CLI's own --help, not proven yet (G-0398: amp, gemini, kimi left, see FREE_RULE)
+# G-0398 (Q-1163): the Mac test of 2026-12-21 showed three CLIs that cannot run on the free rule. They stay declared, a start is refused
+# with the fixed words `not usable on the free rule (REASON)`, and the reason is one fact of that test, never a guess.
+FREE_RULE = {"amp": "needs paid credits", "kimi": "no read only turn", "gemini": "client retired for individuals"}
 NO_READ_ONLY = ("amp", "hermes")  # their --help has no word that makes a run read only: only a builder (writes: true) may start
 TRIAL_DETAIL = "trial (not proven yet; a failure is logged and shuffled)"
 NO_READ_ONLY_WORD = "not built yet (no read only words)"
@@ -43,8 +46,8 @@ _COPILOT_BASE = ("--no-auto-update", "--no-color", "--no-ask-user")
 _COPILOT_READ = ("--deny-tool=write", "--deny-tool=shell")
 _COPILOT_WRITE = ("--allow-tool=write", "--allow-tool=shell", "--deny-tool=shell(git push)")
 # G-0388 (the owner, 2026-12-21: "the other CLIs as well"): the words of the other built CLIs, each from the CLI's own `--help` on this Mac.
-#   codex `exec -s read-only|workspace-write`, `--json` prints JSONL (`thread_id`, an `agent_message` item). `exec resume` has no `-s`, so a
-#     codex run never resumes: each turn is a fresh thread (docs-parts/known-limits).
+#   codex `exec -s read-only|workspace-write`, `--json` prints JSONL (`thread_id`, an `agent_message` item). `exec resume` has no `-s`: a
+#     reader resumes its thread (G-0398, the Mac test of 2026-12-21), a builder starts a fresh thread each turn (docs-parts/known-limits).
 #   droid `exec` is read only with no flag, `--auto medium` allows development operations, `-o json` prints one object with `result` and
 #     `session_id`, `-s ID` continues a session.
 #   vibe `--approval-policy ask` (a headless run cannot approve, so no tool call runs) for a reader, `--auto-approve` for a builder,
@@ -75,7 +78,7 @@ def status(name) -> str:
     """`built`, `trial` or `refused` (no session shape, or not a route platform)."""
     if name in BUILT:
         return "built"
-    if name in TRIAL and has_shape(name):
+    if name in TRIAL and has_shape(name) and name not in FREE_RULE:
         return "trial"
     return "refused"
 
@@ -99,6 +102,8 @@ def refusal(name) -> str:
     """The fixed sentence for a start of a route CLI that is not built: `NO_SHAPE` when it has no session shape, else `NOT_BUILT`."""
     if not has_shape(name):
         return NO_SHAPE
+    if name in FREE_RULE:
+        return f"agent: this route CLI is not usable on the free rule ({FREE_RULE[name]}). Nothing was started."
     why = WHY_REFUSED.get(name)
     return f"agent: this route CLI is not built as a platform yet ({why}). Nothing was started." if why else NOT_BUILT
 
@@ -107,6 +112,8 @@ def refusal_word(name) -> str:
     """The fixed words of a start that is refused: `not built yet`, with the reason of the smoke when there is one."""
     if not has_shape(name):
         return NO_SHAPE_WORD
+    if name in FREE_RULE:
+        return f"not usable on the free rule ({FREE_RULE[name]})"
     why = WHY_REFUSED.get(name)
     return f"{NOT_BUILT_WORD} ({why})" if why else NOT_BUILT_WORD
 
@@ -149,7 +156,11 @@ def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=Fa
         if usable:
             words += ["--resume", session_id]
         return [command_path] + words + ["-p", prompt]
-    if cli == "codex":  # no resume: `exec resume` has no sandbox word, so every turn is a fresh thread with its own sandbox
+    if cli == "codex":
+        # G-0398 (Q-1164): `exec resume` has no sandbox word, but the Mac test of 2026-12-21 resumed a read only thread with none
+        # (codex 0.178.0). Only a READER resumes: a builder thread has a write sandbox, so a builder starts a fresh thread each turn.
+        if usable and not write:
+            return [command_path, "exec", "resume", "--skip-git-repo-check", "--json", session_id, prompt]
         return [command_path, "exec"] + list(_CODEX_BASE) + ["-s", "workspace-write" if write else "read-only", prompt]
     if cli == "droid":
         words = ["exec", "-o", "json"] + (list(_DROID_WRITE) if write else [])

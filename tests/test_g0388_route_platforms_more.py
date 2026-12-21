@@ -28,9 +28,9 @@ class BuiltTableTests(unittest.TestCase):
             self.assertTrue(routeplatform.is_built(name), name)
             self.assertIn(name, agents.PLATFORMS)
 
-    def test_the_refused_clis_are_the_two_with_no_session_shape(self):  # G-0391: the others are TRIAL and start
+    def test_the_refused_clis_are_the_two_with_no_session_shape_and_the_three_off_the_free_rule(self):  # G-0391, G-0398: the others start
         refused = [n for n in routeplatform.declared() if not routeplatform.is_startable(n)]
-        self.assertEqual(sorted(refused), ["auggie", "qwen"])
+        self.assertEqual(sorted(refused), ["amp", "auggie", "gemini", "kimi", "qwen"])
         self.assertEqual(routeplatform.refusal_word("auggie"), "not built yet (no session shape)")
         self.assertEqual(routeplatform.refusal_word("qwen"), "not built yet (no session shape)")
         for name in refused:
@@ -42,14 +42,15 @@ class BuiltTableTests(unittest.TestCase):
 
 
 class ArgvTests(unittest.TestCase):
-    def test_codex_never_resumes_and_has_a_sandbox_word_for_each_role(self):
+    def test_a_codex_reader_resumes_and_a_builder_starts_fresh_with_a_sandbox_word(self):  # G-0398 (Q-1164)
         reader = routeplatform.exec_argv("codex", "/x/codex", "P", UUID1, True, write=False)
-        self.assertEqual(reader, ["/x/codex", "exec", "--skip-git-repo-check", "--json", "--color", "never", "-s", "read-only", "P"])
+        self.assertEqual(reader, ["/x/codex", "exec", "resume", "--skip-git-repo-check", "--json", UUID1, "P"])
+        first = routeplatform.exec_argv("codex", "/x/codex", "P", None, False, write=False)
+        self.assertEqual(first, ["/x/codex", "exec", "--skip-git-repo-check", "--json", "--color", "never", "-s", "read-only", "P"])
         builder = routeplatform.exec_argv("codex", "/x/codex", "P", UUID1, True, write=True)
         self.assertEqual(builder[-3:], ["-s", "workspace-write", "P"])
-        for argv in (reader, builder):
-            self.assertNotIn("resume", argv)
-            self.assertNotIn(UUID1, argv)
+        self.assertNotIn("resume", builder)
+        self.assertNotIn(UUID1, builder)
 
     def test_droid_reads_by_default_and_a_builder_adds_auto_medium(self):
         self.assertEqual(routeplatform.exec_argv("droid", "/x/droid", "P"), ["/x/droid", "exec", "-o", "json", "P"])

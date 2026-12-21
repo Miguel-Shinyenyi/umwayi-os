@@ -1265,7 +1265,7 @@ def _session_argv(cli, found, prompt, sess):
     Muse `exec` with `--session-id ID` (muse_route.exec_argv)."""
     if cli == "claude":
         return [found, "-p", prompt] + list(sess.flags)
-    return muse_route.exec_argv(1, prompt, found, session_id=sess.id)
+    return muse_route.exec_argv(1, prompt, found, session_id=sess.flags[-1] if sess.flags else None)  # G-0398: a first turn carries no id
 
 
 def _agent_names(root, platform, cli):
@@ -1663,6 +1663,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                             out(sessionprobe.SKIP_LINE % (name, "busy"))
                             continue
                         resumed = bool(sess.resume)
+                        claude_before = helpersession.claude_session_names(project.home) if cli == "claude" and not resumed else None  # G-0398 (Q-1160)
                         role = helpersession.role_line(name, platform, duty=False)  # G-0382 (Q-1105): the one session is told the role every turn (a probe asks one word: no scribe duty)
                         # G-0378 (Q-1074) and G-0380 (Q-1081): muse resumes a session only in the workspace it was created in. The
                         # record keeps where (`cwd`); an older record without it tries the agent's own workdir, then the probe folder
@@ -1700,15 +1701,22 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                             out(sessionprobe.FAILED_LINE % (name, word))
                             explain(name)
                             continue
-                        sess.note_start(cwd=used)
+                        # G-0398 (Q-1160): the id is the one the CLI made, grabbed from its turn (Muse: its event stream, Claude Code: the
+                        # name of the session file it wrote); a resumed session keeps the id it has
+                        made_id = None if resumed else (muse_route.session_id(seen[0]) if cli == "muse"
+                                                        else helpersession.new_claude_id(claude_before, project.home))
+                        sess.note_start(cwd=used, cli_id=made_id)
                         counts["worked"].append(cli)
                         if resumed:
                             counts["resumed"] += 1
                             out(sessionprobe.RESUMED_LINE % name)
                             continue
                         counts["created"] += 1
+                        if made_id is None:
+                            out(helpersession.LINE_NO_ID % name)
+                            continue
                         give_orientation(cli, name, sess, lambda text: _session_argv(
-                            cli, found, text, SimpleNamespace(flags=helpersession.flags(platform, sess.id, True), id=sess.id)),
+                            cli, found, text, SimpleNamespace(flags=helpersession.flags(platform, made_id, True), id=made_id)),
                             workdir=workdir if cli == "muse" else None)
                 except Exception as exc:  # noqa: BLE001  one helper never stops the others
                     counts["failed"] += 1

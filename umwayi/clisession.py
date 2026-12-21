@@ -57,12 +57,18 @@ UNVERIFIED = ("opencode prints its id as sessionID in `run --format json` (its o
               "vibe --trust in a session turn (each is in the CLI's help, none was run)")
 
 
+HERMES_ID_RE = re.compile(r"local-[0-9a-f]{64}")  # G-0398 (Q-1161): the id hermes made on the Mac test: `local-` and 64 hex digits, not a UUID
+_HERMES_LINE_RE = re.compile(r"(?m)(?:--resume\s+|^\s*Session:\s*)(local-[0-9a-f]{64}|" + _UUID + r")\s*$")
+
+
 def valid_id(value, cli=None) -> bool:
-    if not isinstance(value, str) or len(value) > 64:
+    if not isinstance(value, str) or len(value) > 80:
         return False
     if cli == "opencode":
         return OPENCODE_ID_RE.fullmatch(value) is not None
-    return ID_RE.fullmatch(value) is not None
+    if cli == "hermes":
+        return HERMES_ID_RE.fullmatch(value) is not None or ID_RE.fullmatch(value) is not None
+    return len(value) <= 64 and ID_RE.fullmatch(value) is not None
 
 
 def _walk(node, depth=0, cli=None):
@@ -97,16 +103,14 @@ def read_id(cli, text):
     if cli == "cursor":  # `agent create-chat` prints the new chat id
         match = _PLAIN_RE.search(text)
         return match.group(0) if match else None
-    chunks = [text] + text.splitlines()
-    for chunk in chunks:
-        chunk = chunk.strip()
-        if chunk[:1] in ("{", "["):
-            try:
-                found = _walk(json.loads(chunk), 0, cli)
-            except ValueError:
-                continue
-            if found:
-                return found
+    if cli == "hermes":  # G-0398: `Resume this session with: hermes --resume ID` and the `Session:` line
+        match = _HERMES_LINE_RE.search(text)
+        if match and valid_id(match.group(1), cli):
+            return match.group(1)
+    for value in _json_values(text):  # G-0398 (Q-1161): a pretty printed array after a non JSON line (vibe) counts too
+        found = _walk(value, 0, cli)
+        if found:
+            return found
     match = _BANNER_RE.search(text)
     return match.group(1) if match else None
 
@@ -136,15 +140,30 @@ def fail_word(text) -> str:
 
 
 def _json_values(text):
-    """The JSON values of an output: the whole text, or each line that is a JSON object or array."""
-    chunks = [text] + text.splitlines()
-    for chunk in chunks:
-        chunk = chunk.strip()
-        if chunk[:1] in ("{", "["):
+    """The JSON values of an output: the whole text, or each JSON object or array that starts a line. A value may be pretty printed
+    over many lines (G-0398, Q-1161: vibe prints a Keychain line and then an indented array), so each start is decoded in place."""
+    try:
+        yield json.loads(text.strip())
+        return
+    except ValueError:
+        pass
+    decoder = json.JSONDecoder()
+    pos = 0
+    while pos < len(text):
+        end = text.find("\n", pos)
+        end = len(text) if end < 0 else end
+        start = pos + (len(text[pos:end]) - len(text[pos:end].lstrip()))
+        if text[start:start + 1] in ("{", "["):
             try:
-                yield json.loads(chunk)
+                value, stop = decoder.raw_decode(text, start)
             except ValueError:
+                pos = end + 1
                 continue
+            yield value
+            nl = text.find("\n", stop)
+            pos = len(text) if nl < 0 else nl + 1
+            continue
+        pos = end + 1
 
 
 def _parts_text(content):

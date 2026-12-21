@@ -14,6 +14,7 @@ import os
 import re
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 from unittest import mock
 
@@ -29,15 +30,26 @@ SECRETS = {"AWS_SECRET_ACCESS_KEY": "x", "OPENAI_API_KEY": "x", "NTFY_TOPIC": "x
 class Runner:
     """A fake runner: `rule(words)` returns a Done or None (then the turn answers `ready`). Records argv and the env it was given."""
 
-    def __init__(self, rule=None):
-        self.rule, self.calls, self.envs = rule, [], []
+    def __init__(self, rule=None, home=None):
+        self.rule, self.calls, self.envs, self.home = rule, [], [], home
 
     def __call__(self, argv, **kw):
         words = list(argv)
         self.calls.append(words)
         self.envs.append(dict(kw.get("env") or {}))
         done = self.rule(words) if self.rule else None
-        return done if done is not None else Done()
+        if done is not None:
+            return done
+        cli = self.cli(words)
+        if cli == "claude" and "--resume" not in words and self.home is not None:  # G-0398: the CLI makes its own id and writes its file
+            target = Path(self.home) / ".claude" / "projects" / "-root"
+            target.mkdir(parents=True, exist_ok=True)
+            (target / (str(uuid.uuid4()) + ".jsonl")).write_text("{}\n")
+        if cli == "muse" and "--session-id" not in words:  # G-0398: Muse names the session it made in its event stream
+            stream = {"kind": "session", "id": str(uuid.uuid4())}
+            event = {"stream": stream, "payload_type": "run.terminal.completed", "payload": {"terminal": "completed", "text": "ready"}}
+            return Done(0, (json.dumps(event) + "\n").encode())
+        return Done()
 
     def cli(self, words):
         return next((os.path.basename(w) for w in words if os.path.basename(w) in ALL), "")
@@ -69,8 +81,13 @@ class ReasonTests(Base):
 
 class MuseFallbackTests(Base):
     def test_muse_falls_back_to_its_plain_turn_when_the_session_turn_gets_no_answer(self):
-        def rule(w):
-            return Done(1, b"unknown session") if os.path.basename(w[0]) == "muse" and "--session-id" in w else None
+        turns = []
+
+        def rule(w):  # G-0398: a create names no id, so the session turn is the first muse turn, the plain turn the second
+            if os.path.basename(w[0]) != "muse":
+                return None
+            turns.append(w)
+            return Done(1, b"unknown session") if len(turns) <= 1 else None
         run = Runner(rule)
         counts = self.step(run)
         text = self.text()

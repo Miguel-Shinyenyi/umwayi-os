@@ -6,10 +6,12 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import time
 import sys
 import tempfile
 import unittest
+import uuid
 import unittest.mock as m
 from pathlib import Path
 
@@ -46,6 +48,9 @@ def fake_map(root):
         {"area": "core", "files": [
             {"path": "core/big.py", "lang": "python", "bytes": 900, "lines": 90, "tests": ["t1.py"], "tests_total": 1},
             {"path": "core/small.py", "lang": "python", "bytes": 10, "lines": 2, "tests": [], "tests_total": 0}]}]}
+
+
+MADE_ID = "0f3a5b7c-1d2e-4f60-8a9b-c0d1e2f30415"  # G-0398: an id the CLI made
 
 
 class Base(unittest.TestCase):
@@ -269,6 +274,7 @@ class RunAgentTests(Base):
         super().setUp()
         self.prompts = []
         self.code = 0
+        self.planted = 0
         owner = self
 
         class FakeRun:
@@ -280,6 +286,11 @@ class RunAgentTests(Base):
 
             def go(s):
                 owner.prompts.append(s.prompt)
+                if owner.code == 0 and len(owner.prompts) == 1 + owner.planted:  # G-0398: the CLI makes its own id: a first turn writes a session file
+                    folder = owner.root / ".claude" / "projects" / "f"
+                    folder.mkdir(parents=True, exist_ok=True)
+                    (folder / (str(uuid.uuid4()) + ".jsonl")).write_text("{}", encoding="utf-8")
+                    owner.planted += 1
                 return agents.Result(owner.code, ["ran"])
 
         self.patches = [
@@ -306,10 +317,6 @@ class RunAgentTests(Base):
         self.assertIn(orient.OPEN, self.prompts[0])
         self.assertTrue(self.prompts[0].endswith("first"))
         self.assertGreater(hs.read_record(self.root, "shared-claude-code")["oriented"]["bytes"], 100)
-        sid = hs.helper_session_id("proj-a", "shared-claude-code")
-        folder = self.root / ".claude" / "projects" / "f"
-        folder.mkdir(parents=True)
-        (folder / (sid + ".jsonl")).write_text("{}", encoding="utf-8")
         self.run_c("second")
         self.assertEqual(bare(self.prompts[1]), "second")
 
@@ -323,6 +330,7 @@ class RunAgentTests(Base):
 
     def test_a_lost_session_is_oriented_again(self):
         self.run_c("first")
+        shutil.rmtree(self.root / ".claude")  # the store lost the session the record names
         result = self.run_c("second")  # the store has no file for the session: a new session starts
         self.assertIn(hs.LINE_LOST, result.lines)
         self.assertIn(orient.OPEN, self.prompts[1])
@@ -374,9 +382,14 @@ class WarmTests(Base):
 
     def start(self, name="c", platform="claude-code", oriented=False):
         with hs.use(self.root, name, platform, environ=self.env, home=self.root) as s:
-            s.note_start()
+            s.note_start(cli_id=MADE_ID)  # G-0398: the CLI made this id; its session file is planted by plant()
             if oriented:
                 s.note_oriented(10)
+
+    def plant(self):
+        folder = self.root / ".claude" / "projects" / "f"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / (MADE_ID + ".jsonl")).write_text("{}", encoding="utf-8")
 
     def test_the_text_carries_the_fixed_block_and_the_no_action_sentence_exactly(self):
         self.go()
@@ -388,8 +401,7 @@ class WarmTests(Base):
 
     def test_a_refresh_says_so_on_its_first_line(self):
         self.start(oriented=True)
-        (self.root / ".claude" / "projects" / "f").mkdir(parents=True)
-        (self.root / ".claude" / "projects" / "f" / (hs.helper_session_id("proj-a", "shared-claude-code") + ".jsonl")).write_text("{}", encoding="utf-8")
+        self.plant()
         self.go([agent(name="c")])
         text = dict(self.ran)["c"]
         self.assertEqual(text.splitlines()[:2], ['<orientation kind="update">', "Update: the main goal changed, read the new text below."])
@@ -443,12 +455,10 @@ class WarmTests(Base):
     def test_a_stale_session_gets_the_full_orientation_at_its_next_start_and_is_cleared(self):
         self.start(oriented=True)
         hs.mark_stale(self.root, "c", "claude-code")
-        sid = hs.helper_session_id("proj-a", "shared-claude-code")
-        (self.root / ".claude" / "projects" / "f").mkdir(parents=True)
-        (self.root / ".claude" / "projects" / "f" / (sid + ".jsonl")).write_text("{}", encoding="utf-8")
+        self.plant()
         with hs.use(self.root, "c", "claude-code", environ=self.env, home=self.root) as s:
             self.assertEqual(orient.plan("claude-code", s), "full")
-            s.note_start()
+            s.note_start(cli_id=MADE_ID)
             s.note_oriented(5)
         self.assertFalse(hs.is_stale(self.root, "c", "claude-code"))
         with hs.use(self.root, "c", "claude-code", environ=self.env, home=self.root) as s:

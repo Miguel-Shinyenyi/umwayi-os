@@ -6,8 +6,10 @@ session word the CLI refuses are all reported and never take a working helper ou
 Runs on temporary folders with a fake runner. No account, no `modal` and no real CLI exist here."""
 from __future__ import annotations
 
+import json
 import os
 import unittest
+import uuid
 from pathlib import Path
 
 from tests.test_g0370_session_probe import ALL, Base, Done, NOW  # noqa: F401
@@ -45,10 +47,14 @@ class Fake:
             return Done(1, b"no such session")
         if not resuming:
             self.created.add(cli)
-        if cli == "claude" and "--session-id" in words and self.home is not None:
+        if cli == "claude" and "--resume" not in words and self.home is not None:  # G-0398: the CLI makes its own id and writes its file
             target = Path(self.home) / ".claude" / "projects" / "-root"
             target.mkdir(parents=True, exist_ok=True)
-            (target / (words[words.index("--session-id") + 1] + ".jsonl")).write_text("{}\n")
+            (target / (str(uuid.uuid4()) + ".jsonl")).write_text("{}\n")
+        if cli == "muse" and "--session-id" not in words:  # G-0398: Muse names the session it made in its event stream
+            stream = {"kind": "session", "id": str(uuid.uuid4())}
+            done = {"stream": stream, "payload_type": "run.terminal.completed", "payload": {"terminal": "completed", "text": "ready"}}
+            return Done(0, (json.dumps(done) + "\n").encode())
         if cli == "cursor" and words[1:2] == ["create-chat"]:
             return Done(0, (CHAT + "\n").encode())
         if cli == "amp" and "-x" in words and cli not in self.no_id:  # G-0381: `-x P --stream-json` prints JSON lines with the thread id
@@ -296,10 +302,10 @@ class CliProbeTests(Base):
         self.run_step(fake)
         claude = fake.of("claude")
         self.assertEqual(claude[0][1], "-p")
-        self.assertIn("--session-id", claude[0])
+        self.assertNotIn("--session-id", claude[0])  # G-0398: the CLI makes the id, the first turn names none
         self.assertIn("--resume", claude[1])
         muse = fake.of("muse")
-        self.assertIn("--session-id", muse[0])
+        self.assertNotIn("--session-id", muse[0])
         self.assertIn("Session probe: claude created (works), context and code map given", self.text())
 
     def test_no_line_holds_an_id_or_a_secret(self):
