@@ -2335,6 +2335,14 @@ def check_agent(root, name: str, given: str | None = None, home: Path | None = N
         lines.append(f"run would start: {json.dumps(argv)} with the environment minus the Muse and Meta key variables")
         lines.append(f"Gated: the checks of Muse agent {agent.name} passed. {MUSE_NO_CHAT.removeprefix('agent: ')}")
         return Result(0, lines)
+    if routeplatform.is_route_platform(agent.platform):  # G-0387: a route CLI takes a run only, never a chat; say what a run would start
+        if not routeplatform.is_built(agent.platform):
+            lines.append(f"Not gated: {routeplatform.refusal(agent.platform)}. Nothing was started.")
+            return Result(2, lines)
+        argv, _ = build_argv(agent, RUN, gate.command_path, root, python_path(), prompt="PROMPT")
+        lines.append(f"run would start: {json.dumps(argv)} with the allow-listed environment; no hook runs inside this CLI (cooperative)")
+        lines.append(f"Gated: the checks of {agent.platform} agent {agent.name} passed. Nothing was started.")
+        return Result(0, lines)
     if agent.platform == "opencode":  # the six checks of 10.R13.8; the chat itself is 10.R13.10 to 10.R13.12
         argv, _ = build_argv(agent, CHAT, gate.command_path, root, python_path())
         lines.append(f"chat would start: {json.dumps(argv)} with the allow-listed environment and the inline config; "
