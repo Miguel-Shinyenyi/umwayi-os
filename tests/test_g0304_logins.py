@@ -485,7 +485,7 @@ class ModalSourceTests(unittest.TestCase):
         for node in function_nodes(MODAL):
             if node.name in ("save_logins", "login_shell"):
                 self.assertNotIn("secrets", ast.unparse(node.decorator_list[0]), node.name)
-        self.assertIn('return {"written": written, "refused": refused}', MODAL)
+        self.assertIn('return {"written": written, "refused": refused, "reasons": reasons}', MODAL)  # G-0412: plus fixed reason words
 
 
 # One row per helper command the container knows (container.HELPER_COMMANDS): its login key in snapshot.LOGIN_PATHS, how the

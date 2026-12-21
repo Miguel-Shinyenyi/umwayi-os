@@ -396,6 +396,7 @@
   "tests/test_g0409_vibe_sessions_reasons.py": [],
   "tests/test_g0410_lost_session_hermes_state.py": [],
   "tests/test_g0411_hermes_resume.py": [],
+  "tests/test_g0412_writeback_reasons.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

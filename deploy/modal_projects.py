@@ -123,7 +123,7 @@ def _make(project):
             """Hand refreshed sign in files to `save_logins`, the one function that has the Volume writable. Only the
             files that already exist on the Volume are kept, and the answer is two counts."""
             result = modal.Function.from_name(APP_NAME, "save_logins").remote(project.id, payload)
-            return result["written"], result["refused"]
+            return result["written"], result["refused"], result.get("reasons", [])  # G-0412: fixed words per CLI
 
         return container.run_slice(project, slice_s, f"{VOLUMES}/{project.id}", commit=volume.commit,
                                    reload=volume.reload, pin=HELPER_VERSION, logins=LOGINS, save_logins=keep_logins)
@@ -182,9 +182,9 @@ def save_logins(project_id: str, payload: dict) -> dict:
     from deploy import logins
 
     base = logins.bound_base(LOGINS, PROJECTS, project_id)
-    written, refused = logins.write_back(base, payload) if base is not None else (0, len(payload or ()))
+    written, refused, reasons = logins.write_back_reasons(base, payload) if base is not None else (0, len(payload or ()), [])
     logins_volume.commit()
-    return {"written": written, "refused": refused}
+    return {"written": written, "refused": refused, "reasons": reasons}  # G-0412: reasons are `cli (word)` entries, no names
 
 
 @app.function(timeout=4 * 3600, cpu=1.0, memory=1024, volumes={LOGINS: logins_volume})

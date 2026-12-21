@@ -758,7 +758,10 @@ def hermes_keep(project) -> bool:
         copied = False
         wanted = _hermes_wanted(data)
         for rel in wanted:
-            copied = _hermes_copy(data, login, rel, only_changed=True) or copied
+            try:  # G-0412: one file that cannot be copied never stops the rest (auth.json and shared/nous_auth.json go as a pair)
+                copied = _hermes_copy(data, login, rel, only_changed=True) or copied
+            except OSError:
+                pass
         keep = {os.path.basename(rel) for rel in wanted if rel.startswith(HERMES_SESSIONS + "/")}
         old = os.path.join(login, HERMES_SESSIONS)
         if os.path.isdir(old) and not os.path.islink(old) and os.path.isdir(os.path.join(data, HERMES_SESSIONS)):
@@ -917,7 +920,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             result["exit"] = 0
             done.set()
             if logins:
-                _end_logins(project, login_base, save_logins, logins_commit, out)
+                _note_refused(result, _end_logins(project, login_base, save_logins, logins_commit, out))
             result["saved"] = snapshot.save(project.home, store)
             if result["saved"] is None:
                 result["why"], result["exit"] = "snapshot_not_saved", 2
@@ -953,7 +956,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             result["exit"], result["why"] = 2, "driver_timeout"
         done.set()
         if logins:  # the sign ins leave the home before the snapshot is written
-            _end_logins(project, login_base, save_logins, logins_commit, out)
+            _note_refused(result, _end_logins(project, login_base, save_logins, logins_commit, out))
         skipped = snapshot.sessions_over_cap(project.home)  # G-0344 point 1: a session file over the cap is left out, and said
         if skipped:
             out(snapshot.SESSION_CAP_LINE % skipped)
@@ -988,25 +991,36 @@ def _owner_of(project):
         return None
 
 
-def _end_logins(project, base, save, commit, out) -> None:
+def _note_refused(result, refused) -> None:
+    """G-0412: a refused count above 0 stays in the slice report (the key is absent when nothing was refused)."""
+    if isinstance(refused, int) and refused > 0:
+        result["sign_in_refused"] = max(refused, result.get("sign_in_refused", 0))
+
+
+def _end_logins(project, base, save, commit, out) -> int:
     """Keep what a CLI refreshed, then delete every sign in copy from the home. Safe to call twice: the second call finds
-    nothing to keep and nothing to delete. It never raises and never says what a file holds."""
+    nothing to keep and nothing to delete. It never raises and never says what a file holds. Returns how many files were refused."""
+    refused = 0
     try:
         hermes_keep(project)  # G-0404: a refreshed Hermes sign in joins the login folder before it is collected
         changed = login_store.collect(base, project.home) if base is not None else {}
         if changed:
-            written, refused = (save or (lambda payload: login_store.write_back(base, payload)))(changed) or (0, 0)
+            answer = (save or (lambda payload: login_store.write_back_reasons(base, payload)))(changed) or (0, 0)
+            written, refused = answer[0], answer[1]
+            named = list(answer[2]) if len(answer) > 2 and isinstance(answer[2], (list, tuple)) else []  # G-0412: the words of the write itself
             commit()
             out(f"project {project.id}: refreshed sign in files kept on the private Volume: {written}, refused: {refused}.")
             if refused:  # G-0409: which CLI and the fixed word, never a file name
-                try:
-                    named = login_store.refusals(base, changed)
-                except Exception:  # noqa: BLE001  the naming is a help, never a reason to lose the line above
-                    named = []
+                if not named:
+                    try:
+                        named = login_store.refusals(base, changed)
+                    except Exception:  # noqa: BLE001  the naming is a help, never a reason to lose the line above
+                        named = []
                 out(f"project {project.id}: sign in files refused: " + (", ".join(named) if named else "not named (the write itself failed)") + ".")
     except Exception:  # noqa: BLE001  a refresh that cannot be kept means the owner signs in again; the copies still go
         out(f"project {project.id}: refreshed sign in files could not be kept on the private Volume.")
     login_store.remove(project.home)
+    return refused if isinstance(refused, int) else 0
 
 
 def _on_term():
