@@ -45,6 +45,7 @@ REPLACE_TRACKED = ("rules.yaml", "units.yaml")
 # G-0419 (the owner, 2026-12-21): the panel's earlier shadow rows travel to the project as a MERGE file, never a replace. The staged
 # file goes into `<home>/panel-shadow.jsonl` (where the driver reads it), not into the root.
 SHADOW_ROWS = "panel-shadow.jsonl"
+TEMPLATE_NAME = "approval-template.json"  # G-0422: the facts the panel copies for a first approval, placed in `<root>/.umwayi/`
 WORKTREES_SUFFIX = "-worktrees"  # umwayi/goalgit.py SUFFIX: the goal worktrees live in `<root real path>-worktrees`
 # `cwd__prefix: /abs/...-worktrees[/more]` (also `path__prefix`, `input_path__prefix`); group 3 is the worktree root part.
 PREFIX_LINE = re.compile(r"""^(\s*(?:-\s+)?(?:cwd|path|input_path)__prefix:\s*)(["']?)(/[^"'#\r\n]*?-worktrees)([^"'#\r\n]*?)(\2)(\s*(?:#.*)?)$""")
@@ -483,6 +484,41 @@ def merge_shadow_rows(home, staged, out, project_id: str):
     return added, already, dropped
 
 
+def place_template(root, staged, out, project_id: str):
+    """G-0422: place the staged approval template into `<root>/.umwayi/approval-template.json`. Never when the root has an
+    approved goal of its own (`kept`, the panel copies that one). A file that does not fit the schema, a symlink or a file over
+    the size limit is `refused`. A template already there is replaced only when the staged one has a newer `built` stamp.
+    Written under a temporary name and renamed, mode 0600, folder 0700. One line, never a value. Returns the word."""
+    from umwayi import approvaltemplate as at
+    root, staged = Path(root), Path(staged)
+    word, why = "placed", ""
+    try:
+        if staged.is_symlink() or not staged.is_file() or staged.stat().st_size > at.MAX_BYTES:
+            word, why = "refused", "kind"
+        else:
+            new = at.parse(staged.read_text(encoding="utf-8"))
+            if new is None:
+                word, why = "refused", "schema"
+            elif at.build(root) is not None:
+                word, why = "kept", "own_approval"
+            else:
+                target = at.path_of(root)
+                if os.path.lexists(target):
+                    old = at.read(root)
+                    if target.is_symlink() or not target.is_file():
+                        word, why = "refused", "symlink"
+                    elif old is not None and old["built"] >= new["built"]:
+                        word, why = "kept", "same_or_newer"
+                if word == "placed":
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.parent.chmod(0o700)
+                    at.write(new, target)
+    except (OSError, UnicodeError):
+        word, why = "refused", "unreadable"
+    out(f"project {project_id}: seed approval template: {word}" + (f" ({why})" if why else ""))
+    return word
+
+
 def place(home, root, out, project_id: str, git=None, today=None):
     """Copy each staged file that is absent from `root` into it (step two of two, above). None when nothing is staged or
     the root does not exist yet (the staging stays for the next start). Otherwise `{"placed": n, "skipped": m}` and one
@@ -512,6 +548,9 @@ def place(home, root, out, project_id: str, git=None, today=None):
                 merge_shadow_rows(home, path, out, project_id)
             except OSError:
                 out(f"project {project_id}: seed shadow rows: the merge could not be written.")
+            continue
+        if rel == TEMPLATE_NAME:  # G-0422: a file of `.umwayi/`, placed by its own rule
+            place_template(root, path, out, project_id)
             continue
         target = root / rel
         if os.path.lexists(target) and (rel in REPLACE_TRACKED or (replace_on and rel in REPLACE_NAMES)):
