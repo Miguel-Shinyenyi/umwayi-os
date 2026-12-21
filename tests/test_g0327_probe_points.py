@@ -27,6 +27,14 @@ def line(secret):
     return f"the request to the service was rejected for {secret} because the sign in has expired, so please sign in again"
 
 
+def setUpModule():
+    """G-0427: kimi and amp are off by default (the free rule); these tests still exercise their probe code."""
+    from unittest import mock as _mock
+    patch = _mock.patch("deploy.container.cli_on", return_value=True)
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 class Done:
     def __init__(self, code, out=b""):
         self.returncode, self.stdout = code, out

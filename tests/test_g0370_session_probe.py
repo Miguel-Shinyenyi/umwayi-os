@@ -71,7 +71,7 @@ class Base(unittest.TestCase):
         self.root = str(self.home / "root")
         self.p = types.SimpleNamespace(id="toy", user="umwayi-toy", home=str(self.home), enabled=True, owner=None)
         self.lines = []
-        self.signed = {c: True for c in ALL}
+        self.signed = {c: True for c in ALL + ("kimi", "amp")}  # G-0427: both are off by default, but the tests that switch them on need them signed
 
     def step(self, runner, **kw):
         patches = [mock.patch("deploy.container.as_user", side_effect=lambda p, a: a),
