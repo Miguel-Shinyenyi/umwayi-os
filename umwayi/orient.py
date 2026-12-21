@@ -387,6 +387,25 @@ LINE_WARM_BUSY = "Orientation: %s is busy, skipped. It gets the update at its ne
 LINE_WARM_LIMIT = "Orientation: %s is at its usage limit, skipped. It gets the update at its next start."
 LINE_WARM_OFF = "Orientation: %s is switched off (its CLI), skipped."  # G-0427
 LINE_WARM_NONE = "Orientation: %s holds no session here, so it gets the short text at every start."
+LINE_WARM_FAULT = "Orientation: warm up failed for %s (fault %s), it will be tried at its next start."  # G-0429: the class name of the exception, never its text
+LINE_WARM_READER = ("Orientation: %s is a reader and its CLI has no read only words, so it cannot start (give it writes: true "
+                    "or leave it out of the guide, tester and judge lists), skipped.")  # G-0429: hermes and amp
+
+
+def fault_word(exc) -> str:
+    """G-0429: the class name of an exception when it is a plain name, else `other`. Never the text of the exception."""
+    name = type(exc).__name__
+    return name if re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,39}", name) else "other"
+
+
+def reader_without_words(helper) -> bool:
+    """G-0429: True for a read only agent (writes false) of a route CLI that has no read only words (hermes, amp): its start is
+    refused whatever the turn is, so a warm turn would only fail. A lazy import: the route table is not needed otherwise."""
+    try:
+        from umwayi import routeplatform
+        return routeplatform.reader_refusal(helper.platform) is not None and not bool(getattr(helper, "writes", False))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def update_text(root, helper, refresh, build_map=None, environ=None) -> str:
@@ -414,6 +433,9 @@ def _one(root, helper, run, go, out, build_map, environ, now):
     name = helper.name
     if not clienable.agent_is_on(helper.platform):  # G-0427: the owner switched this CLI off: no warm turn
         out(LINE_WARM_OFF % name)
+        return "skipped"
+    if reader_without_words(helper):  # G-0429: it can never start as a reader
+        out(LINE_WARM_READER % name)
         return "skipped"
     try:
         with helpersession.use(root, name, helper.platform, session=getattr(helper, "session", None), wait_s=0,
@@ -447,11 +469,11 @@ def _one(root, helper, run, go, out, build_map, environ, now):
             return "failed"
         out("orient %s: ok, %d bytes sent%s" % (name, size, " (refresh)" if refresh else ""))
         return "ran"
-    except Exception:
+    except Exception as exc:
         if go:
             helpersession.mark_stale(root, name, helper.platform)
             failurectx.note(root, "warmup", agent=name, cls="other")  # G-0400 (Q-1154)
-        out(LINE_WARM_FAILED % name)
+        out(LINE_WARM_FAULT % (name, fault_word(exc)))  # G-0429
         return "failed"
 
 
