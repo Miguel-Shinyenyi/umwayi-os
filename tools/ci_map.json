@@ -398,6 +398,7 @@
   "tests/test_g0411_hermes_resume.py": [],
   "tests/test_g0412_writeback_reasons.py": [],
   "tests/test_g0413_warm_exit3.py": [],
+  "tests/test_g0414_grow_pass_counts.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

@@ -444,7 +444,7 @@ class Item5DayCountTests(unittest.TestCase):
                 fake.proven[area] = None
             found = goalgrow.grow(root, fake, TODAY)
             self.assertEqual(found["stopped"], "empty")
-            self.assertEqual(found["line"],
+            self.assertEqual("\n".join(ln for ln in found["line"].splitlines() if not ln.startswith("Main goal pass:")),  # G-0414: the counts line follows the stop line
                              "stopped: proven (guide) answered nothing 3 times in a row\n"
                              "excerpts off for first: the agents file could not be read\n"
                              "excerpts off for second: the agents file could not be read")

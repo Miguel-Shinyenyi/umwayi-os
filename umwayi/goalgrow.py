@@ -812,6 +812,32 @@ def _summary_line(found: dict) -> str:
             "%d open question(s)." % (len(vetted), asked, len(opened)))
 
 
+def _counts_line(found, calls, tree) -> str:
+    """G-0414: one fixed line of counts for a pass that stopped early: asks in all and per role, answers with no text, the
+    leaves the tree holds, the leaves the vet refused and the leaves marked vetted. Counts only, never a name or a text.
+    Any doubt about a count reads as 0."""
+    try:
+        roles = calls.get("roles") or {}
+        parts = ", ".join("%s %d" % (role, roles.get(role, 0)) for role in ROLES + ("repair",))
+        try:
+            leaves = len(goaltree.leaves(tree)) if tree is not None else 0
+        except Exception:  # noqa: BLE001
+            leaves = 0
+        vet = found.get("vet") if isinstance(found.get("vet"), dict) else {}
+        refused = vet.get("refused") if isinstance(vet.get("refused"), dict) else {}
+        return ("Main goal pass: %d asks (%s), silent %d, leaves in the tree %d, vet refused %d, vetted %d."
+                % (found.get("asks", 0), parts, calls.get("silent", 0), leaves, len(refused),
+                   len(found.get("vetted") or [])))
+    except Exception:  # noqa: BLE001  the line is visibility only
+        return ""
+
+
+def _more(found, calls, tree) -> str:
+    """The counts line with its line break, or nothing."""
+    line = _counts_line(found, calls, tree)
+    return ("\n" + line) if line else ""
+
+
 def _excerpt_allowance(base):
     """The project excerpt allowance: False, True, a list of agent
     names, or None when the key is absent. Absent reads as absent, so
@@ -1095,7 +1121,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                    "integrity": {}, "vetted": [], "order": [],
                    "open_questions": [], "over_capacity": [], "line": ""}
     calls = {"n": 0, "day": 0, "empty_role": "", "empty_run": 0,
-             "last_judge": ""}
+             "last_judge": "", "roles": {}, "silent": 0}
 
     def _fail(word, line):
         found["stopped"] = word
@@ -1164,6 +1190,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
         if calls_today + calls["n"] >= MAX_CALLS_PER_DAY:
             raise _Stop("calls")
         calls["n"] += 1
+        calls["roles"][role] = calls["roles"].get(role, 0) + 1  # G-0414: counts per role for the stop line
         state["day"] = today
         state["asked_today"] = asked_today + calls["day"]
         state["calls_today"] = calls_today + calls["n"]
@@ -1177,6 +1204,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             raise
         except Exception:
             if role == "judge":
+                calls["silent"] += 1
                 return ""
             raise _Stop("error")
         if isinstance(reply, str) and reply.strip():
@@ -1184,6 +1212,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             calls["empty_role"] = ""
             calls["empty_run"] = 0
         else:
+            calls["silent"] += 1  # G-0414: an answer with no text
             if role == calls["empty_role"]:
                 calls["empty_run"] += 1
             else:
@@ -1528,7 +1557,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             stopped_line = ("stopped: %s (%s) answered nothing %d times "
                             "in a row" % (agent, kind_word, count))
             found["stopped"] = "empty"
-            found["line"] = _finish_line(stopped_line)
+            found["line"] = _finish_line(stopped_line + _more(found, calls, tree))
             try:
                 from umwayi import logbook as _logbook
                 _logbook.append(base, _logbook.Entry(today, "umwayi goal grow",
@@ -1539,7 +1568,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                 pass
             return found
         found["stopped"] = stopped.word
-        found["line"] = _finish_line(_summary_line(found))
+        found["line"] = _finish_line(_summary_line(found) + _more(found, calls, tree))
         return found
 
 
