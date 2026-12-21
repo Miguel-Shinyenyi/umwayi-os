@@ -127,7 +127,7 @@ class RowsStepTests(unittest.TestCase):
 
     def test_an_only_this_run_probes_every_row(self):
         worked, lines = self.run_step(only=True)
-        self.assertEqual(len(worked), 32 - len(modelrows.UNSUPPORTED))  # 10 opencode, 2 grok, 8 agy, 12 codex, less the nine a ChatGPT account refuses (G-0380)
+        self.assertEqual(len(worked), 31 - len(modelrows.UNSUPPORTED))  # 10 opencode, 1 grok, 8 agy, 12 codex, less the nine a ChatGPT account refuses (G-0380)
         self.assertFalse(any("skipped" in line and modelrows.UNSUPPORTED_WHY not in line for line in lines), lines)
 
     def test_a_normal_run_stops_at_the_cap_and_says_the_cap(self):

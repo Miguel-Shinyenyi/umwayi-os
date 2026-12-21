@@ -38,13 +38,65 @@ def mode_is_on(environ, flags) -> bool:
     return MODE_NAME in (flags or ())
 
 
-def limits_paused(environ, word) -> bool:
-    """G-0396: True unless the owner turned it off. `0` in the environment is off, `1` is on, else `word` (the content of the
-    flag file next to the snapshots: `off` is off, anything else or no file is on, the default while the owner tests)."""
+LIMITS_DAYS = 3  # G-0399 (Q-1148, guide G-0356 point 1): the pause turns itself off after this many days from the day it was set
+LIMITS_MAX_DAYS = 14  # UMWAYI_LIMITS_PAUSED_UNTIL may name a date, never one more than this many days after the day it was set
+LIMITS_UNTIL_ENV = "UMWAYI_LIMITS_PAUSED_UNTIL"
+LINE_LIMITS_ENDED = ("LIMITS PAUSE ENDED: the pause ran its %d days, so the limits are back; "
+                     "pause them again with: python3 -m deploy.container switch %s limits_paused on")
+FIRST_LIMITS = "LIMITS PAUSED until %s"  # shown in the first line of every slice while the pause holds (the last day of the pause)
+
+
+def _day(text):
+    """A date from YYYY-MM-DD, or None."""
+    import datetime
+    try:
+        return datetime.date.fromisoformat(str(text).strip()) if len(str(text).strip()) == 10 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def limits_parse(word):
+    """G-0399: the flag word is `off`, `on`, or `on YYYY-MM-DD` (the day the owner set it). Returns (kind, day), kind `on`, `off` or
+    `none` (no file: the default, which is on and starts today) and day a date or None."""
+    parts = str(word or "").split()
+    if not parts:
+        return "none", None
+    if parts[0] == "off":
+        return "off", None
+    return "on", _day(parts[1]) if len(parts) > 1 else None
+
+
+def limits_state(environ, word, today):
+    """G-0399: the pause for one slice, from the environment, the flag word and today (a date). Returns a dict: `paused` (bool),
+    `until` (the last day of the pause, a date, or None), `ended` (True only on the slice where the days ran out), `set_day` (the
+    day to write into the flag file when it has none, or None). The environment word `0` is off and `1` is on, both without a
+    file; `UMWAYI_LIMITS_PAUSED_UNTIL` may name a last day, never later than LIMITS_MAX_DAYS after the day it was set."""
+    import datetime
     env = str((environ or {}).get(LIMITS_ENV, "")).strip()
-    if env in ("0", "1"):
-        return env == "1"
-    return str(word or "").strip() != "off"
+    kind, day = limits_parse(word)
+    set_day = None
+    if kind in ("none", "on") and day is None:
+        day = today
+        set_day = today
+    if env == "0":
+        return {"paused": False, "until": None, "ended": False, "set_day": None}
+    if env != "1" and kind == "off":
+        return {"paused": False, "until": None, "ended": False, "set_day": None}
+    base = day if day is not None else today
+    until = base + datetime.timedelta(days=LIMITS_DAYS - 1)
+    asked = _day((environ or {}).get(LIMITS_UNTIL_ENV))
+    if asked is not None:
+        until = min(asked, base + datetime.timedelta(days=LIMITS_MAX_DAYS))
+    if env == "1" or today <= until:
+        return {"paused": True, "until": until, "ended": False, "set_day": set_day}
+    return {"paused": False, "until": until, "ended": True, "set_day": None}
+
+
+def limits_paused(environ, word, today=None) -> bool:
+    """G-0396, G-0399: True while the pause holds. `0` in the environment is off, `1` is on, else the flag word of the file next to the
+    snapshots: `off` is off, no file or `on` is on for LIMITS_DAYS days from the day it was set (the first slice that saw it)."""
+    import datetime
+    return limits_state(environ, word, today or datetime.date.today())["paused"]
 
 
 def is_on(name, environ, flags) -> bool:
@@ -111,21 +163,33 @@ TURNS_PER_HELPER = 5  # an only-this run tries each helper once; the most one ca
 # the session and creates it again, then the orientation turn and a plain turn; copilot, vibe: resume, create, the retry without optional flags, a fresh turn, orientation
 
 
-def first_line(states) -> str:
+def first_line(states, until=None) -> str:
     """G-0379 (guide G-0348 point 5): the state of all four switches, the FIRST line of every slice, so the owner sees them each
     time. Names and the words on and off only."""
     words = ["%s %s" % (name, "on" if (states or {}).get(name) is True else "off") for name in NAMES]
     if (states or {}).get(LIMITS_NAME) is True:  # G-0396: shown while the limits are paused
-        words.append("%s on" % LIMITS_NAME)
+        words.append(FIRST_LIMITS % until if until else "%s on" % LIMITS_NAME)  # G-0399: LIMITS PAUSED until DATE
     if (states or {}).get(MODE_NAME) is True:  # G-0390: shown only when on, so the line is as before while the shared design runs
         words.append("%s on" % MODE_NAME)
     return FIRST_LINE % ", ".join(words)
 
 
-def expected_line(helpers) -> str:
+CREATES_TEXT = ", up to %d session creates (one per agent name, per_agent mode)"
+CREATES_LINE = ("Session creates: up to %d this run, one per agent name (per_agent mode); a tester no longer shares the builder's session")
+
+
+def creates_text(count, per_agent) -> str:
+    """G-0399 (Q-1152, guide G-0356 point 5): the most new sessions a run can open in the per agent design, one for each agent name. Empty
+    in the shared design (one per CLI, counted by the probe ceiling) and when the count is not a positive whole number."""
+    if not per_agent or isinstance(count, bool) or not isinstance(count, int) or count <= 0:
+        return ""
+    return CREATES_TEXT % count
+
+
+def expected_line(helpers, creates=0, per_agent=False) -> str:
     """G-0379 (guide G-0348 point 4, G-0349 point 2): printed BEFORE an only-this run starts. The ceiling of its requests from the
     limits in the code: every helper at most TURNS_PER_HELPER turns, and one turn for every model row (an only-this run probes
     them all; the row lists are the static ones, so opencode counts its static list, a longer live list adds rows)."""
     from umwayi import modelrows
     rows = sum(len(modelrows.rows(cli)) for cli in modelrows.ORDER)
-    return EXPECTED_LINE % (TURNS_PER_HELPER * max(0, int(helpers)), rows)
+    return EXPECTED_LINE % (TURNS_PER_HELPER * max(0, int(helpers)), rows) + creates_text(creates, per_agent)

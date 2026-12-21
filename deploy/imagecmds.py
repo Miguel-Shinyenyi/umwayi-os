@@ -18,11 +18,19 @@ Sources, read on 2026-12-17 and not rebuilt since (no image was built):
   Antigravity the manifest that Antigravity's own install script reads
              (`.../manifests/linux_amd64.json`): a versioned URL and its `sha512`. The Mac has 1.5.32, the manifest
              of Linux served 1.6.0 on 2026-12-17, so the image is one release ahead of the Mac.
+  Cursor     the `.sha256` file that Cursor publishes next to the tarball of one build
+             (`https://downloads.cursor.com/lab/2026.12.15-99da7c2/linux/x64/agent-cli-package.tar.gz.sha256`), the build and
+             the path its own install script (`https://cursor.com/install`) uses, read 2026-12-21. Same host as the file.
+  Grok       `npm install --global @xai-official/grok@1.0.116` is in `deploy/modal_projects.py` (EXTRA_HELPERS), not here.
 Muse Code is the one named exception to the pin rule, by the owner's decision of 2026-12-17: its launcher follows a moving
 channel and publishes no checksum we can pin. The line downloads the installer script to a file (no pipe), checks the
 script against a pinned sha256 (G-0310 point 1), runs it as an unprivileged user, and records its sha256 and the version
 it installed in `BUILD_INFO`. The launcher and the program the script fetches stay unpinned (see MUSE_COMMANDS below).
-Left out, and why, is in docs-parts/known-limits/G-0304-deploy.md (Hermes Agent).
+Hermes Agent is the second named exception, by the owner's yes of 2026-12-21 (G-0403): its installer script is checked against a
+pinned sha256 and the checkout is pinned to one git commit, but the tools and Python packages the script fetches are not pinned.
+Cursor and Hermes are new and unproven in a build, so each chain is wrapped by `guarded`: a failure at any step (a changed
+checksum, a moved download, a program that will not start) removes what it installed, writes `NAME not installed at build` to
+`BUILD_INFO`, and the image still builds. The slice then reports the program missing. Nothing else in the image is wrapped.
 """
 from __future__ import annotations
 
@@ -106,3 +114,64 @@ MUSE_COMMANDS = (
     f"printf '#!/bin/sh\\nMUSE_NO_AUTO_UPDATE=1 exec {MUSE_DIR}/muse \"$@\"\\n' > /usr/local/bin/muse && "
     "chmod 0755 /usr/local/bin/muse && chmod -R a+rX /opt/muse && rm -f /tmp/muse-install.sh && test -x /usr/local/bin/muse",
 )
+
+# G-0403 (owner's yes 2026-12-21): Cursor Agent and Hermes Agent. Both are wrapped by `guarded` so a bad download or a changed
+# script leaves the program absent and cannot fail the image build.
+CURSOR_VERSION = "2026.12.15-99da7c2"  # the build that https://cursor.com/install pins, read 2026-12-21
+CURSOR_FILE = "agent-cli-package.tar.gz"
+CURSOR_URL = f"https://downloads.cursor.com/lab/{CURSOR_VERSION}/linux/x64/{CURSOR_FILE}"
+CURSOR_SHA256 = "af67770ce88e20bd9271acf9f72f2b734aa8a1b4d2d3b557691358ced1c46343"  # the .sha256 file of that URL, same host
+# The install script runs `tar --strip-components=1` and links `cursor-agent` as `agent` (the primary name) and `cursor-agent`.
+CURSOR_UNPACK = ("mkdir -p /opt/cursor-agent && tar --strip-components=1 -xzf {file} -C /opt/cursor-agent && "
+                 "test -x /opt/cursor-agent/cursor-agent && "
+                 "ln -sf /opt/cursor-agent/cursor-agent /usr/local/bin/agent && "
+                 "ln -sf /opt/cursor-agent/cursor-agent /usr/local/bin/cursor-agent && agent --version > /dev/null")
+CURSOR_CLEANUP = "rm -rf /opt/cursor-agent /tmp/" + CURSOR_FILE + "; rm -f /usr/local/bin/agent /usr/local/bin/cursor-agent"
+
+HERMES_INSTALLER_URL = "https://hermes-agent.nousresearch.com/install.sh"  # the second unpinned installer, named by URL
+HERMES_INSTALLER_SHA256 = "4ce214a9ab9b862c1c950f2fa7fc5cb7d8da4e62fae82e3f775e82ce8ed0265c"  # install.sh as read 2026-12-21
+# The commit of the git tag v1.0.6 (peeled), the version the owner's Mac runs. `git ls-remote` read 2026-12-21. The pyproject
+# at tag v1.0.8 says 1.0.6 and at v1.0.6 says 0.0.0, so the tag names and the files disagree: the commit is the pin, not the name.
+HERMES_COMMIT = "bfc3c81caa2837c53baa6930c3c9a458b1c0acc0"
+HERMES_USER = "hermesinst"
+HERMES_DIR = "/opt/hermes"
+_AS_HERMES = f"runuser -u {HERMES_USER} -- env HOME={HERMES_DIR} HERMES_HOME={HERMES_DIR}/home"
+# Flags read in the script's own parser and --help on 2026-12-21: --commit, --dir, --hermes-home, --non-interactive,
+# --skip-browser (no Chromium), --skip-computer-use, --no-gateway-service. The shell profile edits land in HOME=/opt/hermes.
+# G-0404 (owner's yes 2026-12-21, option A): Hermes keeps its dependency state per data root (`<HERMES_HOME>/installs`,
+# `<HERMES_HOME>/tools`) and refuses a tree owned by another uid. So the program lives in ONE data root,
+# `/opt/hermes/home`, the wrapper below always uses it, and a slice hands `/opt/hermes` to the project user before anything
+# starts (`deploy/container.py`, `hermes_handoff`). `HERMES_DISABLE_LAZY_INSTALLS=1` (read in hermes_cli/venv_sync.py at
+# commit bfc3c81c) skips the dependency sync and the ownership check. `--version` and `--help` return before either, so they
+# prove nothing: the build check is `hermes auth list`, which imports the config module (the one that needs `ruamel`).
+HERMES_HOME_DIR = f"{HERMES_DIR}/home"
+HERMES_WRAPPER = "/usr/local/bin/hermes"
+HERMES_CHECK = "auth list"  # a real command; UNVERIFIED that it exits 0 with no credentials (read in the vendor source only)
+_AS_NOBODY = f"runuser -u nobody -- env HOME=/tmp {HERMES_WRAPPER}"
+_HERMES_CHAIN = (
+    f"useradd --system --no-create-home --home-dir {HERMES_DIR} --shell /usr/sbin/nologin {HERMES_USER} && "
+    f"mkdir -p {HERMES_DIR} && chown -R {HERMES_USER} {HERMES_DIR} && "
+    f"curl -fsSLo /tmp/hermes-install.sh {HERMES_INSTALLER_URL} && "
+    f'echo "{HERMES_INSTALLER_SHA256}  /tmp/hermes-install.sh" | sha256sum -c - && chmod a+r /tmp/hermes-install.sh && '
+    f"sha256sum /tmp/hermes-install.sh >> {BUILD_INFO} && "
+    f"{_AS_HERMES} bash /tmp/hermes-install.sh --commit {HERMES_COMMIT} --dir {HERMES_DIR}/hermes-agent "
+    f"--hermes-home {HERMES_HOME_DIR} --non-interactive --skip-browser --skip-computer-use --no-gateway-service && "
+    f"bin=\"$(find {HERMES_DIR} -type f -path '*/bin/hermes' | head -n 1)\" && test -n \"$bin\" && "
+    f"printf '#!/bin/sh\\nHERMES_HOME={HERMES_HOME_DIR} HERMES_DISABLE_LAZY_INSTALLS=1 exec %s \"$@\"\\n' \"$bin\" > {HERMES_WRAPPER} && "
+    f"chmod 0755 {HERMES_WRAPPER} && chmod -R a+rX {HERMES_DIR} && "
+    f"{_AS_HERMES} {HERMES_WRAPPER} {HERMES_CHECK} >> {BUILD_INFO} 2>&1 && "
+    f"chown -R nobody {HERMES_DIR} && {_AS_NOBODY} {HERMES_CHECK} >> {BUILD_INFO} 2>&1 && "
+    f"{_AS_NOBODY} --version >> {BUILD_INFO} 2>&1 && chown -R {HERMES_USER} {HERMES_DIR} && rm -f /tmp/hermes-install.sh"
+)
+HERMES_CLEANUP = f"rm -rf {HERMES_DIR} /tmp/hermes-install.sh; rm -f {HERMES_WRAPPER}"
+
+
+def guarded(name: str, chain: str, cleanup: str, info: str = BUILD_INFO) -> str:
+    """One shell line that cannot fail: run `chain`; on any failure run `cleanup` and write `NAME not installed at build` to
+    `info`. `info` is a parameter so a test can run the line on a temporary file."""
+    folder = info.rsplit("/", 1)[0]
+    return f"mkdir -p {folder}; ( {chain} ) || ( {cleanup}; echo '{name} not installed at build' >> {info} ); true"
+
+
+CURSOR_COMMANDS = (guarded("cursor", checked_download(CURSOR_URL, CURSOR_SHA256, CURSOR_FILE, CURSOR_UNPACK), CURSOR_CLEANUP),)
+HERMES_COMMANDS = (guarded("hermes", _HERMES_CHAIN, HERMES_CLEANUP),)

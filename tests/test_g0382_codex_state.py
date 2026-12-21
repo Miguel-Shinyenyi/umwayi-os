@@ -50,7 +50,7 @@ class Base(unittest.TestCase):
 
 class AllowlistTests(unittest.TestCase):
     def test_the_list_is_three_state_files_by_name(self):
-        self.assertEqual(snapshot.STATE_FILES, (".codex/state_5.sqlite", ".codex/state_5.sqlite-wal", ".codex/state_5.sqlite-shm"))
+        self.assertEqual(tuple(r for r in snapshot.STATE_FILES if r.startswith(".codex/")), (".codex/state_5.sqlite", ".codex/state_5.sqlite-wal", ".codex/state_5.sqlite-shm"))  # G-0410: the Hermes database files are kept the same way
         for rel in snapshot.STATE_FILES:
             for word in ("auth", "token", "credential", "key", "lock", "secret"):
                 self.assertNotIn(word, rel)
@@ -126,7 +126,7 @@ class SignInOrderTests(Base):
             self.assertEqual((fresh / rel).read_bytes(), STATE)
         self.assertEqual((fresh / ".codex" / "auth.json").read_bytes(), b"volume sign in")
         self.assertEqual(sorted(p.name for p in (fresh / ".codex").iterdir()),
-                         sorted(["auth.json"] + [Path(r).name for r in snapshot.STATE_FILES]))
+                         sorted(["auth.json"] + [Path(r).name for r in snapshot.STATE_FILES if r.startswith(".codex/")]))
 
     def test_install_replaces_a_stale_sign_in_file_and_leaves_the_state(self):
         self.plant_state()

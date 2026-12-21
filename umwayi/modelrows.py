@@ -17,7 +17,7 @@ MODELS = {
     "opencode": ("opencode/big-pickle", "opencode/deepseek-v4.1-flash-free", "opencode/flint-v1.1-free", "opencode/hy4-flash-free",
                  "opencode/iceman-free", "opencode/mimo-v2.6-flash-free", "opencode/muse-ember-1.1-free",
                  "opencode/nemotron-3.5-lightning-free", "opencode/nemotron-3.5-super-vl-free", "opencode/subq-savant-1.4-free"),
-    "grok": ("grok-4.6", "grok-4.5"),
+    "grok": ("grok-4.7",),  # `grok models` printed one model on Modal, 2026-12-21
     "agy": ("gemini-4-hydrogen-medium", "gemini-4-hydrogen-low", "gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh",
             "gemini-helium-medium", "gemini-helium-low", "gemini-helium-high", "gemini-helium-xhigh"),
     "codex": ("gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol",

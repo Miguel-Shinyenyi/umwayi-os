@@ -359,42 +359,157 @@ def collect(mount, home) -> dict:
     return changed
 
 
-def write_back(mount, payload) -> tuple:
-    """Keep refreshed files on the Volume: `(written, refused)`, counts only. A file is written only when its path is
-    safe, lies under a login path, already exists on the Volume as a regular file, has no symlink on the way, is at most
-    MAX_FILE bytes, and its folder gets at most MAX_FILES in one call. It is written under a temporary name in the same
-    folder and renamed over the old one."""
+def _refusal(mount, rel, data, per_top) -> str | None:
+    """G-0409: the fixed word of why `write_back` would refuse one path, or None when it would write it. Reads nothing of a file."""
+    top = _top_of(rel) if safe_rel(rel) and allowed(rel) else None
+    if top is None:
+        return "path"
+    if not isinstance(data, (bytes, bytearray)):
+        return "kind"
+    if len(data) > MAX_FILE:
+        return "too_big"
+    if per_top.get(top, 0) >= MAX_FILES:
+        return "too_many"
+    if not _no_link_on_the_way(mount, rel):
+        return "symlink"
+    st = _lstat(os.path.join(str(mount), rel))
+    if st is None or not stat.S_ISREG(st.st_mode):
+        return "missing_file"
+    return None
+
+
+def refusals(mount, payload) -> list:
+    """G-0409: `["cli (reason)", ...]`, one entry per CLI and reason, for the paths of `payload` that `write_back` would refuse
+    (the rules are the same function). It names a CLI and a fixed word, never a file name or a value. A refusal that only shows
+    when the write itself fails (a full Volume) is not seen here."""
+    out, per_top = [], {}
+    items = payload.items() if isinstance(payload, dict) else ()
+    for rel, data in items:
+        why = _refusal(mount, rel, data, per_top)
+        if why is None:
+            top = _top_of(rel)
+            per_top[top] = per_top.get(top, 0) + 1
+            continue
+        top = _top_of(rel) if isinstance(rel, str) and safe_rel(rel) else None
+        entry = f"{_cli_of(top) or 'unknown'} ({why})" if top else f"unknown ({why})"
+        if entry not in out:
+            out.append(entry)
+    return sorted(out)
+
+
+WRITE_REASONS = ("permission", "no_space", "exists", "missing_parent", "too_big", "too_many", "not_allowed", "os_error")
+# G-0412: why `write_back` refused one path, a closed set of fixed words. `permission`: the Volume said no (mode, owner, read only);
+# `no_space`: it is full or over quota; `exists`: a temporary file was in the way and could not be cleared; `missing_parent`: the
+# file or its folder is not there; `too_big`, `too_many`: the caps; `not_allowed`: the path, kind or a symlink the rules forbid;
+# `os_error`: any other failure of the system call. A word never carries a file name, an error text or a value.
+_PRE_WORDS = {"path": "not_allowed", "kind": "not_allowed", "symlink": "not_allowed", "missing_file": "missing_parent",
+              "too_big": "too_big", "too_many": "too_many"}
+
+
+def _errno_word(e: OSError) -> str:
+    """The fixed word of one failed system call."""
+    import errno
+    code = getattr(e, "errno", None)
+    if code in (errno.EACCES, errno.EPERM, errno.EROFS):
+        return "permission"
+    if code in (errno.ENOSPC, getattr(errno, "EDQUOT", -1), errno.EFBIG):
+        return "no_space"
+    if code == errno.EEXIST:
+        return "exists"
+    if code in (errno.ENOENT, errno.ENOTDIR):
+        return "missing_parent"
+    return "os_error"
+
+
+def _write_one(dest: str, data) -> str | None:
+    """Write `data` over the regular file `dest`: under a temporary name in its folder, then a rename. None when it worked, else the
+    fixed word of the first failure. A Volume that will not rename (or cannot make the temporary file) gets one more try: the bytes
+    are written into `dest` itself, and the old bytes are put back when that write breaks off, so a refresh is never half kept."""
+    tmp = os.path.join(os.path.dirname(dest), "." + os.path.basename(dest) + ".tmp")
+    try:
+        os.unlink(tmp)  # G-0410: a leftover temporary file of an earlier write that stopped would make the exclusive open below fail for ever
+    except OSError:
+        pass
+    first = None
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        try:
+            os.write(fd, bytes(data))
+            try:
+                os.fsync(fd)  # G-0412: a Volume that cannot sync is no reason to refuse the bytes; `commit` makes them durable
+            except OSError:
+                pass
+        finally:
+            os.close(fd)
+        os.replace(tmp, dest)
+        return None
+    except OSError as e:
+        first = _errno_word(e)
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    if first == "no_space":
+        return first
+    try:
+        with open(dest, "rb") as f:
+            old = f.read()
+    except OSError:
+        return first
+    try:
+        fd = os.open(dest, os.O_WRONLY | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            os.write(fd, bytes(data))
+        finally:
+            os.close(fd)
+        return None
+    except OSError:
+        try:
+            with open(dest, "wb") as f:
+                f.write(old)
+        except OSError:
+            pass
+        return first
+
+
+def write_back_reasons(mount, payload) -> tuple:
+    """`(written, refused, reasons)`. `reasons` is a sorted list of `"cli (word)"`, one per CLI and word (WRITE_REASONS), for the
+    paths that were refused or failed to write. Names no file and shows no value. A file is written only when its path is safe,
+    lies under a login path, already exists on the Volume as a regular file, has no symlink on the way, is at most MAX_FILE
+    bytes, and its folder gets at most MAX_FILES in one call."""
     mount = str(mount)
     written = refused = 0
     per_top = {}
+    why = []
     items = payload.items() if isinstance(payload, dict) else ()
+
+    def note(rel, word):
+        top = _top_of(rel) if isinstance(rel, str) and safe_rel(rel) else None
+        entry = f"{(_cli_of(top) if top else None) or 'unknown'} ({word})"
+        if entry not in why:
+            why.append(entry)
+
     for rel, data in items:
-        top = _top_of(rel) if safe_rel(rel) and allowed(rel) else None
-        ok = (top is not None and isinstance(data, (bytes, bytearray)) and len(data) <= MAX_FILE
-              and per_top.get(top, 0) < MAX_FILES and _no_link_on_the_way(mount, rel))
-        dest = os.path.join(mount, rel) if ok else None
-        st = _lstat(dest) if dest else None
-        if not ok or st is None or not stat.S_ISREG(st.st_mode):
-            refused += 1
-            continue
-        tmp = os.path.join(os.path.dirname(dest), "." + os.path.basename(dest) + ".tmp")
-        try:
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        pre = _refusal(mount, rel, data, per_top)
+        word = _PRE_WORDS.get(pre, "not_allowed") if pre is not None else None
+        if pre is None:
             try:
-                os.write(fd, bytes(data))
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-            os.replace(tmp, dest)
-        except OSError:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
+                word = _write_one(os.path.join(mount, rel), data)
+            except Exception:  # noqa: BLE001  one file never stops the others
+                word = "os_error"
+        if word is not None:
             refused += 1
+            note(rel, word)
             continue
+        top = _top_of(rel)
         per_top[top] = per_top.get(top, 0) + 1
         written += 1
+    return written, refused, sorted(why)
+
+
+def write_back(mount, payload) -> tuple:
+    """Keep refreshed files on the Volume: `(written, refused)`, counts only (the rules and the words are in `write_back_reasons`)."""
+    written, refused, _ = write_back_reasons(mount, payload)
     return written, refused
 
 

@@ -29,6 +29,9 @@ def setUpModule():  # G-0390 (Q-1146): per agent is the default; these tests des
     unittest.addModuleCleanup(patcher.stop)
 
 
+MADE = "0f3a5b7c-1d2e-4f60-8a9b-c0d1e2f30415"  # an id the CLI made (G-0398): a UUID
+
+
 def claude_agent(**kw):
     args = dict(name="c", platform="claude-code", command="claude", transport="cli", workdir="/w", max_turns=20)
     args.update(kw)
@@ -114,9 +117,11 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(hs.NO_RESUME, ())
 
     def test_the_flags_are_the_platforms_own(self):
-        self.assertEqual(hs.flags("claude-code", "ID", False), ["--session-id", "ID"])
+        # G-0398 (Q-1160): the CLI makes the id of Claude Code and Muse; a first turn carries no id word, a later one resumes it
+        self.assertEqual(hs.flags("claude-code", "ID", False), [])
         self.assertEqual(hs.flags("claude-code", "ID", True), ["--resume", "ID"])
-        self.assertEqual(hs.flags("muse", "ID", False), ["--session-id", "ID"])
+        self.assertEqual(hs.flags("claude-code", None, True), [])
+        self.assertEqual(hs.flags("muse", "ID", False), [])
         self.assertEqual(hs.flags("muse", "ID", True), ["--session-id", "ID"])
         self.assertEqual(hs.flags("kiro", "ID", False), [])  # Kiro makes its own id: the first start has no flag
         self.assertEqual(hs.flags("kiro", "ID", True), ["--resume"])  # `kiro-cli chat --resume`
@@ -126,13 +131,20 @@ class RuleTests(unittest.TestCase):
 class StartAndResumeTests(Base):
     def test_the_first_start_creates_and_the_second_resumes_the_same_id(self):
         with self.use() as first:
-            self.assertEqual(first.flags[0], "--session-id")
+            self.assertEqual(first.flags, [])  # G-0398: no id of ours on a first turn
             self.assertIsNone(first.line)
-            self.assertTrue(first.note_start())
-            sid = first.id
-        self.store(sid)  # the CLI wrote its own session file
+            self.assertTrue(first.note_start(cli_id=MADE))  # the id the CLI made, grabbed from its run
+        self.store(MADE)  # the CLI wrote its own session file
         with self.use() as second:
-            self.assertEqual(second.flags, ["--resume", sid])
+            self.assertEqual(second.flags, ["--resume", MADE])
+            self.assertIsNone(second.line)
+
+    def test_a_record_with_no_id_of_the_cli_creates_again_and_says_nothing(self):
+        with self.use() as first:
+            first.note_start()  # a run that printed no id
+        with self.use() as second:
+            self.assertFalse(second.resume)
+            self.assertEqual(second.flags, [])
             self.assertIsNone(second.line)
 
     def test_every_role_of_one_helper_name_shares_the_id_and_a_helper_with_another_name_does_not(self):
@@ -147,28 +159,27 @@ class StartAndResumeTests(Base):
 
     def test_another_project_never_resumes_this_session(self):
         with self.use() as a:
-            a.note_start()
-            ida = a.id
-        self.store(ida)
+            a.note_start(cli_id=MADE)
+        self.store(MADE)
         self.env = {hs.ENV_PROJECT: "proj-b"}
         with self.use() as b:
-            self.assertNotEqual(b.id, ida)
-            self.assertEqual(b.flags[0], "--session-id")  # a new session: the record of proj-a is not proj-b's
+            self.assertNotEqual(b.id, MADE)
+            self.assertEqual(b.flags, [])  # a new session: the record of proj-a is not proj-b's
 
     def test_a_record_that_names_a_session_the_store_lost_starts_a_new_one_with_the_fixed_line(self):
         with self.use() as a:
-            a.note_start()
+            a.note_start(cli_id=MADE)
         with self.use() as b:  # no file in the store
             self.assertEqual(b.line, hs.LINE_LOST)
             self.assertEqual(b.line, "Session: not found, started a new one.")
-            self.assertEqual(b.flags[0], "--session-id")
+            self.assertEqual(b.flags, [])
             self.assertTrue(b.note_start())
             self.assertEqual(hs.read_record(self.root, "shared-claude-code")["count"], 2)  # G-0382: the one session of the CLI
 
     def test_a_first_ever_start_says_nothing_about_a_lost_session(self):
         with self.use() as a:
             self.assertIsNone(a.line)
-            self.assertEqual(a.flags[0], "--session-id")
+            self.assertEqual(a.flags, [])
             self.assertFalse(a.resume)
 
     def test_a_run_that_never_started_leaves_no_record_to_find_lost_later(self):
@@ -196,7 +207,7 @@ class StartAndResumeTests(Base):
             (folder / "c.json").write_text(text, encoding="utf-8")
             self.assertIsNone(hs.read_record(self.root, "c"))
             with self.use() as s:
-                self.assertEqual(s.flags[0], "--session-id")
+                self.assertEqual(s.flags, [])
 
     def test_a_record_that_cannot_be_written_is_ignored(self):
         with self.use() as a:
@@ -210,10 +221,17 @@ class StartAndResumeTests(Base):
 
     def test_muse_with_session_true_carries_its_one_flag_each_time(self):
         with self.use("m", "muse", True) as a:
-            a.note_start()
-            sid = a.id
+            self.assertEqual(a.flags, [])  # G-0398: the first turn names no id, the CLI makes it
+            a.note_start(cli_id=MADE)
         with self.use("m", "muse", True) as b:
-            self.assertEqual(b.flags, ["--session-id", sid])
+            self.assertEqual(b.flags, ["--session-id", MADE])
+        with self.use("m", "muse", True) as c:
+            c.note_start(cli_id=MADE, cwd="probe")  # made in the probe folder: the agent's own folder cannot resume it
+        with self.use("m", "muse", True) as d:
+            self.assertTrue(d.made_elsewhere())  # the probe itself still resumes it in its own folder
+            d.create_here()  # an agent run creates a session of its own
+            self.assertEqual(d.flags, [])
+            self.assertFalse(d.resume)
 
     def test_a_platform_or_agent_that_does_not_take_part_gets_none(self):
         with self.use("o", "opencode", True) as s:
@@ -234,12 +252,11 @@ class StartAndResumeTests(Base):
 
     def test_muse_without_a_session_word_takes_part_and_resumes_the_same_id(self):
         with self.use("m", "muse", None) as a:
-            sid = a.id
-            self.assertEqual(a.flags, ["--session-id", sid])
-            a.note_start()
+            self.assertEqual(a.flags, [])
+            a.note_start(cli_id=MADE)
         with self.use("m", "muse", None) as b:
             self.assertTrue(b.resume)
-            self.assertEqual(b.flags, ["--session-id", sid])
+            self.assertEqual(b.flags, ["--session-id", MADE])
 
 
 class LockTests(Base):
@@ -506,14 +523,14 @@ class ArgvTests(unittest.TestCase):
                                  session=session)[0]
 
     def session(self, resume=False, platform="claude-code"):
-        sid = hs.helper_session_id("p", "x")
+        sid = MADE if resume else hs.helper_session_id("p", "x")
         return hs.Session("/r", "x", platform, "p", 0, sid, resume, None, None, True)
 
     def test_the_session_words_come_before_the_options_whose_order_callers_pin(self):
         argv = self.build(claude_agent(), session=self.session(resume=True))
         self.assertEqual(argv[-1], "p")
         i = argv.index("--resume")
-        self.assertEqual(argv[i + 1], hs.helper_session_id("p", "x"))
+        self.assertEqual(argv[i + 1], MADE)
         self.assertGreater(i, argv.index("--settings"))
         for word in ("--max-turns", "--model", "--effort"):
             if word in argv:
@@ -528,9 +545,10 @@ class ArgvTests(unittest.TestCase):
 
     def test_a_session_adds_the_flags_for_claude(self):
         first = self.build(claude_agent(), self.session(False))
-        self.assertEqual(first[first.index("--session-id") + 1], hs.helper_session_id("p", "x"))
+        self.assertNotIn("--session-id", first)  # G-0398: the CLI makes the id
+        self.assertNotIn("--resume", first)
         again = self.build(claude_agent(), self.session(True))
-        self.assertEqual(again[again.index("--resume") + 1], hs.helper_session_id("p", "x"))
+        self.assertEqual(again[again.index("--resume") + 1], MADE)
         self.assertNotIn("--session-id", again)
 
     def test_a_session_beats_the_per_task_id(self):
@@ -555,7 +573,8 @@ class ArgvTests(unittest.TestCase):
 
     def test_muse_gets_the_helper_id_with_its_own_flag(self):
         argv = self.build(muse_agent(session=True), self.session(True, "muse"))
-        self.assertEqual(argv[argv.index("--session-id") + 1], hs.helper_session_id("p", "x"))
+        self.assertEqual(argv[argv.index("--session-id") + 1], MADE)  # G-0398: the id the CLI made, on a resume only
+        self.assertNotIn("--session-id", self.build(muse_agent(session=True), self.session(False, "muse")))
         none = self.build(muse_agent())
         self.assertNotIn("--session-id", none)
 

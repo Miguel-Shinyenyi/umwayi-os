@@ -137,8 +137,8 @@ class ReasonTests(unittest.TestCase):
     def test_a_notice_alone_leaves_only_the_exit_code(self):
         self.assertEqual(container.turn_reason(1, False, self.NOTICE + "\n"), "exit 1")
 
-    def test_a_plain_first_line_is_still_the_reason_when_no_line_looks_like_an_error(self):
-        self.assertEqual(container.turn_reason(2, False, "usage: amp [options]\nmore\n"), "exit 2: usage: amp options")
+    def test_a_plain_last_line_is_the_reason_when_no_line_looks_like_an_error(self):
+        self.assertEqual(container.turn_reason(2, False, "usage: amp [options]\nmore\n"), "exit 2: more")  # G-0407: the LAST line, not the first
 
     def test_a_fault_or_an_empty_answer_is_named(self):
         self.assertEqual(container.turn_reason(None, False, "", fault="OSError"), "fault OSError")

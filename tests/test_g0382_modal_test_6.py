@@ -93,7 +93,7 @@ class SharedRecordTests(unittest.TestCase):
                     self.assertEqual(s.key, "shared-" + platform)
             self.assertEqual(len(set(ids)), 1, platform)
             with self.use(names[0], platform) as s:
-                self.assertTrue(s.note_start(cwd="agent"))
+                self.assertTrue(s.note_start(cwd="agent", cli_id=MADE_ID))
             with self.use(names[1], platform) as s:
                 self.assertTrue(s.resume or platform == "claude-code")  # a Claude session also needs its file on disk
                 self.assertEqual(s.record.get("cwd"), "agent")
@@ -152,7 +152,7 @@ class SharedRecordTests(unittest.TestCase):
 
     def test_the_stale_marker_and_the_orientation_follow_the_shared_name(self):
         with self.use("u-muse") as s:
-            s.note_start(cwd="agent")
+            s.note_start(cwd="agent", cli_id=MADE_ID)
             self.assertTrue(s.note_oriented(100))
         self.assertTrue(helpersession.mark_stale(self.root, "u-muse2", "muse"))
         with self.use("u-muse") as s:
@@ -188,7 +188,7 @@ class RoleHeaderTests(unittest.TestCase):
 
     def test_a_resumed_session_still_gets_the_role_and_the_duty_but_no_context(self):
         with helpersession.use(self.root, "u-muse", "muse", wait_s=0, environ={}) as s:
-            s.note_start(cwd="agent")
+            s.note_start(cwd="agent", cli_id=MADE_ID)
             s.given = orient.fingerprints(self.root, None, orient.reads_user_text(self.root, "u-muse2"))  # the record keeps what was given, so nothing is due
             s.note_oriented(50)
         text, _ = self.turn("u-muse2", "muse")
@@ -242,6 +242,9 @@ class RefreshDecideTests(unittest.TestCase):
         self.assertEqual(orient.decide(self.given(), self.H, 4, "2026-12-25")[0], None)  # five days is not six
 
 
+MADE_ID = "0f3a5b7c-1d2e-4f60-8a9b-c0d1e2f30415"  # G-0398: an id the CLI made
+
+
 class RefreshTurnTests(unittest.TestCase):
     """For one real session on a temporary project folder: each trigger, no trigger, and what the record keeps."""
 
@@ -265,15 +268,14 @@ class RefreshTurnTests(unittest.TestCase):
                 pass
             text, line, size, mode = orient.for_start(self.root, self.agent, sess, "Do the task.", build_map=build_map, environ={})
             sline = helpersession.start_line(self.agent.name, sess, mode, size)
-            sess.note_start()
+            sess.note_start(cli_id=MADE_ID)  # G-0398: the CLI made this id
             if mode in ("full", "refresh"):
                 sess.note_oriented(size)
             return text, mode, sess.reason, sline
 
     def resume(self):
         """A session that exists on disk, so the next start resumes it."""
-        sid = helpersession.helper_session_id(helpersession.project_key(self.root, {}), "shared-claude-code", 0)
-        patch = mock.patch.object(helpersession, "claude_session_exists", lambda s, home: s == sid)
+        patch = mock.patch.object(helpersession, "claude_session_exists", lambda s, home: s == MADE_ID)
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -363,7 +365,7 @@ class MuseProbeTests(Base):
         patch = mock.patch("deploy.container._agent_names", side_effect=muse_names)
         patch.start()
         self.addCleanup(patch.stop)
-        run = Runner(rule)
+        run = Runner(rule, home=self.home)
         counts = self.step(run, **kw)
         return run, counts
 
@@ -371,17 +373,16 @@ class MuseProbeTests(Base):
         """The sixth run: no record exists, so the refusal came on a create, and the drop needed a resume."""
         seen = []
 
-        def rule(w):
-            if os.path.basename(w[0]) != "muse" or "--session-id" not in w:
+        def rule(w):  # G-0398: the CLI makes the id, so a create names none: the first muse turn is the one that is refused
+            if os.path.basename(w[0]) != "muse":
                 return None
-            sid = w[w.index("--session-id") + 1]
-            seen.append(sid)
-            return Done(1, REFUSAL) if len(set(seen)) == 1 else None
+            seen.append(w)
+            return Done(1, REFUSAL) if len(seen) == 1 else None
         run, counts = self.run_step(rule)
         text = self.text()
         self.assertIn("Session probe: u-muse muse session dropped (made in another folder), created again", text)
         self.assertIn("muse session dropped on create", text)
-        self.assertEqual(len(set(seen)), 2)  # a new id for the new session
+        self.assertGreaterEqual(len(seen), 2)  # the dropped session is made again
         self.assertNotIn("Session probe: u-muse did not work", text)
         self.assertIn("muse", counts["worked"])
 
@@ -389,10 +390,10 @@ class MuseProbeTests(Base):
         seen = []
 
         def rule(w):
-            if os.path.basename(w[0]) != "muse" or "--session-id" not in w:
+            if os.path.basename(w[0]) != "muse":
                 return None
-            seen.append(w[w.index("--session-id") + 1])
-            return Done(1, REFUSAL) if len(set(seen)) == 1 else None
+            seen.append(w)
+            return Done(1, REFUSAL) if len(seen) == 1 else None
         self.run_step(rule)  # a normal run, not an only-this run
         row = sessionprobe.load(self.root)["u-muse"]
         self.assertEqual(row["tries"], 1)
@@ -403,7 +404,7 @@ class MuseProbeTests(Base):
         patch = mock.patch("deploy.container._agent_names", side_effect=all_names)
         patch.start()
         self.addCleanup(patch.stop)
-        run = Runner(None)
+        run = Runner(None, home=self.home)
         self.step(run)
         text = self.text()
         for name in CLAUDE_NAMES:

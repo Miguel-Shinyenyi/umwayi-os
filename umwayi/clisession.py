@@ -57,12 +57,18 @@ UNVERIFIED = ("opencode prints its id as sessionID in `run --format json` (its o
               "vibe --trust in a session turn (each is in the CLI's help, none was run)")
 
 
+HERMES_ID_RE = re.compile(r"local-[0-9a-f]{64}")  # G-0398 (Q-1161): the id hermes made on the Mac test: `local-` and 64 hex digits, not a UUID
+_HERMES_LINE_RE = re.compile(r"(?m)(?:--resume\s+|^\s*Session:\s*)(local-[0-9a-f]{64}|" + _UUID + r")\s*$")
+
+
 def valid_id(value, cli=None) -> bool:
-    if not isinstance(value, str) or len(value) > 64:
+    if not isinstance(value, str) or len(value) > 80:
         return False
     if cli == "opencode":
         return OPENCODE_ID_RE.fullmatch(value) is not None
-    return ID_RE.fullmatch(value) is not None
+    if cli == "hermes":
+        return HERMES_ID_RE.fullmatch(value) is not None or ID_RE.fullmatch(value) is not None
+    return len(value) <= 64 and ID_RE.fullmatch(value) is not None
 
 
 def _walk(node, depth=0, cli=None):
@@ -97,16 +103,14 @@ def read_id(cli, text):
     if cli == "cursor":  # `agent create-chat` prints the new chat id
         match = _PLAIN_RE.search(text)
         return match.group(0) if match else None
-    chunks = [text] + text.splitlines()
-    for chunk in chunks:
-        chunk = chunk.strip()
-        if chunk[:1] in ("{", "["):
-            try:
-                found = _walk(json.loads(chunk), 0, cli)
-            except ValueError:
-                continue
-            if found:
-                return found
+    if cli == "hermes":  # G-0398: `Resume this session with: hermes --resume ID` and the `Session:` line
+        match = _HERMES_LINE_RE.search(text)
+        if match and valid_id(match.group(1), cli):
+            return match.group(1)
+    for value in _json_values(text):  # G-0398 (Q-1161): a pretty printed array after a non JSON line (vibe) counts too
+        found = _walk(value, 0, cli)
+        if found:
+            return found
     match = _BANNER_RE.search(text)
     return match.group(1) if match else None
 
@@ -121,30 +125,75 @@ NAMES_DIAG = {
     "agy": (("Agy folder names", ".gemini/antigravity-cli"), ("Agy conversations folder names", ".gemini/antigravity-cli/conversations")),
 }
 SIGNIN_CONFLICT_LINE = "Session probe: %s signed in by its status command, but its headless turn asked for a login"  # G-0380
+_LOGIN_WORDS = re.compile(r"(?i)(sign.?in|log.?in|authenticat|unauthori[sz]ed|credential|\b401\b|\b403\b)")  # G-0410: words that really mean a login
 KIMI_FAILED = re.compile(r"(?i)prompt turn ended with reason:\s*failed")
+
+
+# G-0410: vibe prints `Reading API keys from the system keyring ...` on every turn. That is a notice, not a sign in problem, and its
+# words `API keys` made `Error: Session not found: <id>` count as `not_signed_in`, so a lost session was never created again.
+KEYRING_NOTICE = re.compile(r"(?im)^[^\n]*reading api keys from the system keyring[^\n]*$")
+# G-0410: the words of a session that is gone (a resume with an id the store no longer holds). It is a plain failure of the
+# resume, so the flow creates the session again. Codex says `no rollout found`, vibe `Session not found`, hermes and others
+# `no such session` or `unknown session`.
+SESSION_LOST = re.compile(r"(?i)(no rollout found|(session|thread|conversation|chat)\b[^\n]{0,40}\b(not found|no such|unknown|does not exist|not exist)"
+                          r"|no such (session|thread|conversation|chat)|unknown (session|thread|conversation|chat)"
+                          r"|(not found|unknown)[^\n]{0,20}\b(session|thread|conversation))")
+
+
+# G-0411: a failed resume is always followed by one create turn, unless the text says the helper hit a usage or credit limit.
+# The create turn then decides, so a real sign in fault still shows in its own reason.
+LIMIT_WORDS = re.compile(r"(?i)\b(usage limit|rate limit|quota|out of credits|insufficient credits|credits? (?:exhausted|required))\b")
+
+
+def resume_gives_up(word, text) -> bool:
+    """True when a failed resume must end the flow with no create: a timeout, a CLI's own `failed` word, or a limit. A
+    `not_signed_in` word is not enough to stop it (a notice with login words can ride on a lost session)."""
+    if word in ("timed_out", "failed"):
+        return True
+    return bool(word == "not_signed_in" and isinstance(text, str) and LIMIT_WORDS.search(text))
 
 
 def fail_word(text) -> str:
     """The fixed word of a turn that gave no answer, from what it printed: `not_signed_in`, `failed` (kimi's own words) or
-    `no_answer`. Never a piece of the output."""
+    `no_answer`. Never a piece of the output. A session that is gone is `no_answer`, which the flow answers with a new session."""
     from umwayi import routeprobe
     if not isinstance(text, str):
         return "no_answer"
+    text = KEYRING_NOTICE.sub("", text)
     if routeprobe.SIGNIN.search(text) or SIGNIN_EXTRA.search(text):
-        return "not_signed_in"
+        if not (SESSION_LOST.search(text) and not _LOGIN_WORDS.search(text)):
+            return "not_signed_in"
+        return "no_answer"
+    if SESSION_LOST.search(text):
+        return "no_answer"
     return "failed" if KIMI_FAILED.search(text) else "no_answer"
 
 
 def _json_values(text):
-    """The JSON values of an output: the whole text, or each line that is a JSON object or array."""
-    chunks = [text] + text.splitlines()
-    for chunk in chunks:
-        chunk = chunk.strip()
-        if chunk[:1] in ("{", "["):
+    """The JSON values of an output: the whole text, or each JSON object or array that starts a line. A value may be pretty printed
+    over many lines (G-0398, Q-1161: vibe prints a Keychain line and then an indented array), so each start is decoded in place."""
+    try:
+        yield json.loads(text.strip())
+        return
+    except ValueError:
+        pass
+    decoder = json.JSONDecoder()
+    pos = 0
+    while pos < len(text):
+        end = text.find("\n", pos)
+        end = len(text) if end < 0 else end
+        start = pos + (len(text[pos:end]) - len(text[pos:end].lstrip()))
+        if text[start:start + 1] in ("{", "["):
             try:
-                yield json.loads(chunk)
+                value, stop = decoder.raw_decode(text, start)
             except ValueError:
+                pos = end + 1
                 continue
+            yield value
+            nl = text.find("\n", stop)
+            pos = len(text) if nl < 0 else nl + 1
+            continue
+        pos = end + 1
 
 
 def _parts_text(content):

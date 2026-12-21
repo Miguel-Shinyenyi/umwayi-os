@@ -43,7 +43,7 @@ class OwnerAndPathsTests(unittest.TestCase):
         self.assertEqual(snapshot.LOGIN_PATHS["agy"], (".gemini",))
         self.assertIn(".gemini", snapshot.LOGIN_EXCLUDES)  # a snapshot leaves it out, like every login path
         self.assertEqual(sorted(snapshot.LOGIN_PATHS), ["agy", "amp", "claude", "codex", "copilot", "cursor", "droid", "grok",
-                                                       "kimi", "muse", "opencode", "vibe"])
+                                                       "hermes", "kimi", "muse", "opencode", "vibe"])
 
     def test_every_probed_cli_has_a_login_path_and_a_route(self):
         for cli, route in container.PROBE_ROUTES.items():

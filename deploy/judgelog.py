@@ -15,7 +15,7 @@ import re
 import time
 
 from deploy import shadow
-from umwayi import panel
+from umwayi import failurectx, panel
 
 _NONCE = re.compile(r"^Nonce: ([0-9a-f]+)\s*$", re.MULTILINE)
 
@@ -29,11 +29,12 @@ class JudgeLog:
 
     def __init__(self, out, inner=None, clock=time.monotonic):
         self.out, self.inner, self.clock = out, inner, clock
-        self.asks, self.last = 0, {}
+        self.asks, self.last, self.root = 0, {}, None
 
     def run(self, root, agent, prompt, *args, **kw):
         inner = self.inner or shadow._agent_run
         self.asks += 1
+        self.root = root
         shadow.forget_outcome()  # a fixed fact of an earlier run is never read for this one
         start, text, fault = self.clock(), None, None
         try:
@@ -63,6 +64,9 @@ class JudgeLog:
             self.out(f"Panel judge {agent}: no verdict line (reply {len(reply)} chars, took {took} s, "
                      f"exit {code if isinstance(code, int) else 'none'}, run {why}, limit words: {'yes' if limit else 'no'}, "
                      f"error class {fault or 'none'}).")
+            if self.root is not None:  # G-0400 (Q-1154): the same facts, kept for the next plan and vote
+                failurectx.note(self.root, "silent_judge", agent=agent, cls="usage_limit" if limit else "no_answer",
+                                code=code if isinstance(code, int) else None, seconds=took, limit=limit)
         except Exception:  # noqa: BLE001  a line about a judge never breaks a vote
             pass
 

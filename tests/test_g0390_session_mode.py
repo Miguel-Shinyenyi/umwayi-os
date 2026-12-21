@@ -141,6 +141,9 @@ class RecordsTests(unittest.TestCase):
                 self.assertTrue(helpersession.role_line("u-guide", "claude-code").startswith("Role: u-guide\n"))
 
 
+MADE_IDS = {"u-guide": "11111111-1111-4111-8111-111111111111", "u-builder": "22222222-2222-4222-8222-222222222222"}  # G-0398: made by the CLI
+
+
 class RefreshPerRecordTests(unittest.TestCase):
     """Per agent by default: context and code map are given again after a change, a goal change, 60 turns or 6 days, each tracked
     per record, and one agent's refresh never marks another's."""
@@ -155,9 +158,7 @@ class RefreshPerRecordTests(unittest.TestCase):
         patch = mock.patch.object(orient, "reads_user_text", lambda root, name: True)
         patch.start()
         self.addCleanup(patch.stop)
-        sids = {}
-        for name in ("u-guide", "u-builder"):
-            sids[helpersession.helper_session_id(helpersession.project_key(self.root, {}), name, 0)] = name
+        sids = {MADE_IDS[name]: name for name in MADE_IDS}  # G-0398: the ids the CLI made
         patch = mock.patch.object(helpersession, "claude_session_exists", lambda s, home: s in sids)
         patch.start()
         self.addCleanup(patch.stop)
@@ -166,7 +167,7 @@ class RefreshPerRecordTests(unittest.TestCase):
         agent = types.SimpleNamespace(name=name, platform="claude-code", model=None)
         with helpersession.use(self.root, name, "claude-code", wait_s=0, environ=PER) as sess:
             text, line, size, mode = orient.for_start(self.root, agent, sess, "Do the task.", environ=PER)
-            sess.note_start()
+            sess.note_start(cli_id=MADE_IDS[name])
             if mode in ("full", "refresh"):
                 sess.note_oriented(size)
             return mode, sess.reason

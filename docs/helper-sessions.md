@@ -20,14 +20,14 @@ Every helper is ASSUMED to resume until a real run shows it cannot (owner, 2026-
 
 | CLI | Run path here | Flag in its help | What umwayi does |
 | --- | --- | --- | --- |
-| Claude Code | yes (`claude -p`) | `--session-id`, `--resume` | the first start passes `--session-id UUID`; later starts pass `--resume UUID`. Before a resume umwayi looks for `UUID.jsonl` under `~/.claude/projects/*/` (the name only) |
-| Muse | yes (`muse exec`) | `exec --session-id <UUID>` "Use a specific session id"; `muse resume --last` and `muse resume <session-ref>` (interactive) | `exec` carries the same `--session-id UUID` at every start. It takes part unless the agent says `session: false`. Whether `exec` resumes an existing id is checked by the first real run |
+| Claude Code | yes (`claude -p`) | `--session-id`, `--resume` | the first start names no id: the CLI makes it. umwayi finds the one new `UUID.jsonl` under `~/.claude/projects/*/` (names only) and keeps that id (G-0398); later starts pass `--resume UUID`. Before a resume umwayi looks for that file again |
+| Muse | yes (`muse exec`) | `exec --session-id <UUID>` "Use a specific session id"; `muse resume --last` and `muse resume <session-ref>` (interactive) | the first start names no id: Muse makes it and prints it in the event stream (`stream` with kind `session`), and umwayi keeps it (G-0398). Later starts pass `exec --session-id UUID`, only in the folder the session was made in (the agent's own workdir; a session made in the probe folder is never resumed by an agent run). It takes part unless the agent says `session: false` |
 | Kiro | yes (`kiro-cli chat --no-interactive`) | `--resume`, `--resume-id <SESSION_ID>`, `--list-sessions` | Kiro makes its own id, so the first start has no flag and later starts pass `--resume` (the most recent conversation of the directory). A task worktree is another directory: open question below |
 | OpenCode | yes, as `opencode acp` | `opencode run`: `--continue`, `--session ID` (not used here); `opencode acp --help` shows none | unchanged: no flag. A resume over ACP (`session/load`) is not built |
-| Codex | yes (`codex exec`, G-0388) | `codex resume [SESSION_ID]`, `codex exec resume`, `--last` | no resume: `exec resume` has no sandbox word, so each turn is a fresh thread |
+| Codex | yes (`codex exec`, G-0388) | `codex resume [SESSION_ID]`, `codex exec resume`, `--last` | a reader resumes with `codex exec resume --skip-git-repo-check --json THREAD_ID` (no sandbox word, which is right for a read only turn); a builder starts a fresh thread each turn with `-s workspace-write` (G-0398) |
 | Copilot | yes (`copilot -p`, G-0387) | `--resume`, `--continue` | the first turn has no id; the id it prints is passed back as `--resume ID` |
-| Kimi | no run path | `-S, --session [id]`, `-c, --continue` | same |
-| Amp | no run path | `amp threads continue`, `amp last` | same |
+| Kimi | refused: `--plan` does not run with `-p`, so there is no read only turn (G-0398) | `-S, --session [id]`, `-c, --continue` | same |
+| Amp | refused: needs paid credits, so it is off the free rule (G-0398) | `amp threads continue`, `amp last` | same |
 | Droid | yes (`droid exec`, G-0388) | `exec -s, --session-id <id>`, `-r, --resume [sessionId]`, `--last` | the id of the first turn is passed back as `-s ID` |
 | Vibe | yes (`vibe -p`, G-0388) | `--session-id <UUID>`, `--resume [<RESUME>]`, `-c` | the id of the first turn is passed back as `--resume ID` |
 | Agy | yes (`agy -p`, platform word `antigravity`, G-0388) | `--conversation`, `--resume`, `-c, --continue` | the `conversation_id` of the first turn is passed back as `--conversation ID` |
@@ -72,22 +72,22 @@ run on a real helper, and the flip is an edit of this table (a test lists every 
 
 | Platform word | CLI | Resume flag used | Verified |
 | --- | --- | --- | --- |
-| claude-code | Claude Code | `--session-id`, then `--resume` | unverified (assumed until a real run) |
-| muse | Muse | `exec --session-id` | unverified (assumed until a real run) |
+| claude-code | Claude Code | the CLI makes the id, then `--resume` | verified on the Mac, 2026-12-21 (create and resume) |
+| muse | Muse | the CLI makes the id, then `exec --session-id` | verified on the Mac, 2026-12-21 (create and resume in the same folder) |
 | kiro | Kiro | `--resume` | unverified (assumed until a real run) |
 | opencode | OpenCode | none used here (`opencode acp`) | unverified (assumed until a real run) |
-| codex | Codex | none: a fresh thread each turn | unverified (assumed until a real run) |
-| copilot | Copilot | `--resume` | unverified (assumed until a real run) |
+| codex | Codex | `exec resume` for a reader | verified on the Mac, 2026-12-21 (create and resume) |
+| copilot | Copilot | `--resume` | verified on the Mac, 2026-12-21 (create and resume) |
 | kimi | Kimi | no run path yet | unverified (assumed until a real run) |
 | amp | Amp | no run path yet | unverified (assumed until a real run) |
-| droid | Droid | `-s` | unverified (assumed until a real run) |
-| vibe | Vibe | `--resume` | unverified (assumed until a real run) |
+| droid | Droid | `-s` | verified on the Mac, 2026-12-21 (create and resume) |
+| vibe | Vibe | `--resume` | verified on the Mac, 2026-12-21 (create and resume) |
 | agy | Agy | no run path yet | unverified (assumed until a real run) |
-| antigravity | Antigravity (the program `agy`) | `--conversation` | unverified (assumed until a real run) |
+| antigravity | Antigravity (the program `agy`) | `--conversation` | verified on the Mac, 2026-12-21 (create and resume) |
 | cursor | Cursor agent | `--resume ID` | unverified (trial, assumed until a real run) |
 | gemini | Gemini | `--resume ID` | unverified (trial, assumed until a real run) |
 | grok | Grok | `-r ID` | unverified (trial, assumed until a real run) |
-| hermes | Hermes | `--resume ID` | unverified (trial, assumed until a real run) |
+| hermes | Hermes | `--resume ID` (id `local-` and 64 hex, read from the `hermes --resume ID` line) | verified on the Mac, 2026-12-21 (create and resume) |
 
 ## Decisions log
 
@@ -161,7 +161,7 @@ A route run is **cooperative**: no hook runs inside the CLI. The words of each r
 | Platform | Reader (judge, guide, tester) | Builder (agent row `writes: true`) | Resume |
 | --- | --- | --- | --- |
 | copilot | `--deny-tool=write --deny-tool=shell --no-ask-user` | `--allow-tool=write --allow-tool=shell --deny-tool=shell(git push)` | `--resume ID` |
-| codex | `exec -s read-only` | `exec -s workspace-write` | none: `exec resume` has no sandbox word, so every turn is a fresh thread |
+| codex | `exec -s read-only`; a resume is `exec resume --skip-git-repo-check --json ID` (G-0398) | `exec -s workspace-write` | a reader resumes; a builder never does (the resume has no sandbox word) |
 | droid | none needed: `exec` is read only by default | `--auto medium` | `-s ID` |
 | vibe | `--approval-policy ask` (a headless run cannot approve) | `--auto-approve` | `--resume ID` |
 | antigravity | `--mode plan` | `--mode auto` | `--conversation ID` |
@@ -271,9 +271,9 @@ The owner asked on 2026-12-21: "you cannot create agents from amp, grok, cursor?
 route platform table (`umwayi/routeplatform.py`) now has three states:
 
 - `built`: copilot, codex, droid, vibe, antigravity. One real smoke on the Mac gave a verdict line.
-- `trial`: amp, cursor, gemini, grok, hermes, kimi. The CLI has a session shape and the words of its own `--help`, and has not been
+- `trial`: cursor, grok, hermes. The CLI has a session shape and the words of its own `--help`, and has not been
   proven. `agent check` says `trial (not proven yet; a failure is logged and shuffled)` and a start is allowed.
-- `refused`: auggie, qwen. They have no session shape, so a start says `not built yet (no session shape)`.
+- `refused`: auggie, qwen have no session shape, so a start says `not built yet (no session shape)`. Amp, kimi and gemini are refused on the free rule (G-0398, Q-1163): `not usable on the free rule (needs paid credits)`, `(no read only turn)`, `(client retired for individuals)`. Their rows stay declared; a start says so and starts nothing.
 
 Words of a trial run (each from the CLI's own help):
 

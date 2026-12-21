@@ -45,8 +45,13 @@ LOGIN_PATHS = {
     # from `~/.grok/config.toml` in Grok's own docs). UNVERIFIED as the folders where either keeps its sign in token. Whole folder
     # rule (no single credential file is known, so neither is in LOGIN_FILES). The cost: `.cursor/mcp.json` and `.grok/config.toml`
     # leave the snapshot and come from the Volume.
-    "cursor": (".cursor",),
+    # G-0406: the owner's login folder on the Volume (names only, 2026-12-21) holds Cursor's credential in `.config/cursor/auth.json`
+    # and its settings in `.cursor`. A slice that copied only `.cursor` timed out on its first turn, so both are login paths.
+    "cursor": (".cursor", ".config/cursor"),
     "grok": (".grok",),
+    # G-0403: Hermes keeps its OAuth refresh token in `~/.hermes/auth.json` (the vendor's docs, read 2026-12-21; UNVERIFIED on
+    # Modal). Whole folder rule, like Cursor and Grok.
+    "hermes": (".hermes",),
 }
 # The one credential file of a CLI, where it is known: only these files are copied into a slice and written back, never the
 # folder around them (sessions, logs and caches). Names only. Sources: codex from its docs (UNVERIFIED on the image), muse
@@ -84,14 +89,25 @@ LOGIN_EXCLUDES = tuple(path for paths in LOGIN_PATHS.values() for path in paths)
 # "without persisting session files to disk", so a normal run does persist them, and `rollout` is its word for such a file. On a
 # container they sit under `.codex/sessions` (the folder is absent on the owner's Mac, which shows only the database). The folder is
 # kept as a whole path; `auth.json` sits beside it, not in it. UNPROVEN: the next run prints the folder names after a failed resume.
+# G-0409 (the owner's Modal run 9, 2026-12-21): vibe created a session in one slice and could not resume it in the next, because
+# `.vibe` is a sign in path and a NEW session file made in a slice never reached the Volume. The owner's listing of
+# `.vibe/logs/session` (names only) shows `continue-pointers`, `plugins` and `unified`; the session folders of vibe are in `unified`.
+# Only that sub folder is kept, never `.vibe/logs/session` whole: G-0380 found `.install-keys.json` directly in it (a hard stop), so the
+# whole folder stays a sign in path. A file under `.vibe` with a credential like name is also left out of the snapshot (`_session_filter`).
+# Whether `unified` holds everything `vibe --resume ID` needs is unproven until a run.
 SESSION_PATHS = (".claude/projects", ".factory/sessions", ".copilot/session-state", ".kimi-code/sessions", ".grok/sessions",
-                 ".gemini/antigravity-cli/conversations", ".codex/sessions")
+                 ".gemini/antigravity-cli/conversations", ".codex/sessions", ".vibe/logs/session/unified", ".hermes/sessions")
+_VIBE_CRED_NAME = re.compile(r"(?i)auth|cred|token|secret|key|oauth|password")
 # G-0382 (the owner, 2026-12-20): codex keeps its thread state in a sqlite database inside `.codex`, beside its sign in file, and a
 # resume on Modal failed with "no rollout found" because nothing of it was kept. These three FILES (by name, the database and its
 # write ahead log and shared memory file) are kept; the folder around them stays a sign in path, so `auth.json`, its locks,
 # `config.toml` and `installation_id` stay out. A name with auth, token, credential or key never belongs here. Whether a resume
 # then works on Modal is unproven until a run.
-STATE_FILES = (".codex/state_5.sqlite", ".codex/state_5.sqlite-wal", ".codex/state_5.sqlite-shm")
+# G-0410: Hermes keeps its session database in `state.db` (with the write ahead log and the shared memory file) beside its sign in
+# files, and a new file is never collected by the login write back, so a Hermes session could never resume in the next slice. The
+# three files are kept like Codex's; `auth.json`, `config.yaml` and `shared/` stay sign in files and are never in a snapshot.
+STATE_FILES = (".codex/state_5.sqlite", ".codex/state_5.sqlite-wal", ".codex/state_5.sqlite-shm",
+               ".hermes/state.db", ".hermes/state.db-wal", ".hermes/state.db-shm")
 STATE_PARENTS = tuple(sorted({path.rsplit("/", 1)[0] for path in STATE_FILES}))
 SESSION_MAX_FILE = 50 * 1024 * 1024  # a session file over this is left out, so one runaway transcript cannot fill the Volume
 LEASE = "LEASE"
@@ -153,6 +169,8 @@ def _without_logins(info: tarfile.TarInfo):
 
 def _session_filter(info: tarfile.TarInfo):
     """Plain folders and files only, each at most SESSION_MAX_FILE: a link, a device or a huge file is left out."""
+    if _rel(info.name).startswith(".vibe/") and _VIBE_CRED_NAME.search(info.name.rsplit("/", 1)[-1]):
+        return None  # G-0409: a file of the vibe session folder named like a credential never enters a snapshot
     if info.isdir():
         return info
     if info.isreg() and info.size <= SESSION_MAX_FILE:
@@ -443,13 +461,14 @@ def limits_word(store) -> str:
     if store is None:
         return ""
     try:
-        return (Path(store) / switches.flag_name(switches.LIMITS_NAME)).read_text(encoding="ascii").strip()[:8]
+        return (Path(store) / switches.flag_name(switches.LIMITS_NAME)).read_text(encoding="ascii").strip()[:24]  # G-0399: `on YYYY-MM-DD` or `off`
     except (OSError, ValueError):
         return ""
 
 
-def set_switch(store, name, on: bool) -> bool:
-    """Put the switch flag, or take it away. False when the name is unknown or the folder cannot be written."""
+def set_switch(store, name, on: bool, today=None) -> bool:
+    """Put the switch flag, or take it away. False when the name is unknown or the folder cannot be written. `today` (a date) is
+    written with `on` of limits_paused (G-0399): the pause ends LIMITS_DAYS days after it."""
     from umwayi import switches
     if name not in switches.ALL_NAMES:
         return False
@@ -457,7 +476,8 @@ def set_switch(store, name, on: bool) -> bool:
     try:
         if name == switches.LIMITS_NAME:  # G-0396: on by default, so the owner's choice is kept as a word, on or off
             Path(store).mkdir(parents=True, exist_ok=True)
-            path.write_text(("on" if on else "off") + "\n", encoding="ascii")
+            word = ("on" + (" " + today.isoformat() if on and today is not None else "")) if on else "off"
+            path.write_text(word + "\n", encoding="ascii")
         elif on:
             Path(store).mkdir(parents=True, exist_ok=True)
             path.write_text("on\n", encoding="ascii")

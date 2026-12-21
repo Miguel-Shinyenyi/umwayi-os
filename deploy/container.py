@@ -148,6 +148,8 @@ def child_environ(project, environ) -> dict:
         if environ.get(name) and not muse_route.is_key_variable(name):
             env[name] = environ[name]
     env["UMWAYI_CLAIM"] = "1"  # G-0352: a goal is claimed on the remote before it starts (umwayi/goalclaim.py); a word, never a value
+    if token_allowed(project, environ):  # G-0402: the admin's project only; a word, never a value (umwayi/agents.py cooperative_container)
+        env["UMWAYI_COOPERATIVE_CONTAINER"] = "1"
     if str((environ or {}).get("UMWAYI_SHARED_SESSIONS", "")).strip() == "1":  # G-0390: the shared session design reaches the child (a word, never a value)
         env["UMWAYI_SHARED_SESSIONS"] = "1"
     return env
@@ -188,10 +190,13 @@ _EMAIL = re.compile(r"[^\s@:;,<>()\"']+@[^\s@:;,<>()\"']+")
 _BEARER = re.compile(r"(?i)\bbearer\s+\S+")
 _AFTER_WORD = re.compile(r"(?i)(\b(?:\w+[_-])?(?:token|key|secret|password)\b[^:=\n]*)[:=].*$")  # G-0379: api_key=, db-password: too
 _RUN = re.compile(r"[A-Za-z0-9_\-]{20,}")
+_UUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")  # G-0409: a session or thread id
+_LONGID = re.compile(r"\b(?:[A-Za-z]{2,10}[-_])?[0-9a-fA-F]{32,}\b")  # G-0410: hermes ids (`local-` and 64 hex), thread ids: one kept character, shown as `<id>`
+_ID_MARK = "\x02"
 # G-0321: the head is built from an ALLOWLIST. Only these characters survive, so a secret in a shape that no pattern knew
 # cannot pass: any other character is dropped, and any run of 20 or more token characters becomes `<redacted>` whatever
 # it looks like (a key, a JWT part, a long word). Three runs joined by dots (a JWT) become one placeholder.
-_KEEP = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;-_/()'\"!?=+")
+_KEEP = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;-_/()'\"!?=+\x02")
 _MARK = "\x00"
 PLACEHOLDER = "<redacted>"
 
@@ -210,14 +215,18 @@ def scrub_head(text) -> str | None:
         return None
     cleaned = _AFTER_WORD.sub(r"\1", first)  # the patterns see the line whole, before any character is dropped
     cleaned = _BEARER.sub("", _EMAIL.sub("", cleaned))
+    cleaned = _LONGID.sub(_ID_MARK, _UUID.sub(_ID_MARK, cleaned))  # G-0409: an id is shown as `<id>` and counts as kept, so `session <id> not found` is not dropped as mostly a secret
     cleaned = "".join(c for c in cleaned if c in _KEEP)
     cleaned = _RUN.sub(_MARK, cleaned)
     cleaned = re.sub(_MARK + r"(?:\." + _MARK + r")+", _MARK, cleaned)
     cleaned = " ".join(cleaned.split())
     kept = len(cleaned.replace(_MARK, ""))
-    if not kept or (len(first) - kept) * 2 > len(first):
+    whole = len(_LONGID.sub(_ID_MARK, _UUID.sub(_ID_MARK, first)))  # G-0409: an id counts as one character here, so it does not make the line look like a secret
+    if not kept or (whole - kept) * 2 > whole:
         return None
-    return cleaned.replace(_MARK, PLACEHOLDER)[:STATUS_HEAD_MAX]
+    if not cleaned.replace(_ID_MARK, "").replace(_MARK, "").strip():  # G-0410: a line that is only ids or keys has no words left to show
+        return None
+    return cleaned.replace(_MARK, PLACEHOLDER).replace(_ID_MARK, "<id>")[:STATUS_HEAD_MAX]
 
 
 OUTPUT_LINES = 3  # lines of a failed run's output that are shown, each through `scrub_head`
@@ -252,7 +261,7 @@ REASON_MAX = 80  # characters of the scrubbed line a failed probe turn shows (G-
 
 _NOISE = re.compile(r"(?i)^\s*reading (additional )?(input|prompt) from stdin")  # an info line some CLIs print before the real result
 _WARNING = re.compile(r"(?i)^\s*warn(ing)?\b")  # a `warning:` line is not the reason a turn failed
-_ERRORISH = re.compile(r"(?i)error|fail|denied|unauthori|not (supported|available|found|allowed|signed)|invalid|refused|quota|limit|expired")
+_ERRORISH = re.compile(r"(?i)error|fail|denied|unauthori|not (supported|available|found|allowed|signed)|invalid|refused|quota|limit|expired|permission|timed? ?out|no such|cannot|unable|missing|exception|traceback")
 
 
 def _json_error(line) -> str:
@@ -278,7 +287,7 @@ def _reason_line(text) -> str:
     errors = [ln for ln in lines if _ERRORISH.search(ln) and not _WARNING.match(ln)]
     if errors:
         return errors[-1]
-    return next((ln for ln in lines if _ERRORISH.search(ln)), lines[0] if lines else "")
+    return next((ln for ln in lines if _ERRORISH.search(ln)), lines[-1] if lines else "")  # G-0407: no error word anywhere: the LAST line (hermes printed its query back first)
 
 
 _NAME_DROP = re.compile(r"(?i)auth|token|credential|key|secret|oauth|password")
@@ -334,6 +343,10 @@ def turn_reason(code, timed, text, fault="") -> str:
         parts.append(head[:REASON_MAX])
     elif not timed and isinstance(code, int) and not isinstance(code, bool) and isinstance(text, str) and code == 0 and not text.strip():
         parts.append("empty output")
+    elif not timed and isinstance(code, int) and not isinstance(code, bool) and code != 0 and isinstance(text, str) and not text.strip():
+        parts.append("no output")  # G-0407: a failed exit with nothing printed is never a bare `exit 1`
+    elif not timed and isinstance(code, int) and not isinstance(code, bool) and code != 0 and isinstance(text, str) and _reason_line(text):
+        parts.append("no line left after the scrub")  # G-0407: it printed text, but every line was mostly a secret or a symbol
     return ": ".join(parts)
 
 
@@ -623,6 +636,144 @@ def as_user(project, argv) -> list:
     return ["runuser", "-u", project.user, "--", *argv]
 
 
+# G-0404 (owner's yes 2026-12-21, option A): the image holds Hermes in one data root, owned by the build user. Hermes refuses a
+# tree owned by another uid and keeps its dependency state under that root, so a slice hands the tree to the project user
+# before anything starts. The sign in lives in the login folder (`.hermes`, a login path): its `auth.json` is copied into the
+# data root here and copied back when the slice ends, because Hermes saves it by a rename, which would replace a link.
+HERMES_DIR = "/opt/hermes"
+HERMES_AUTH = "auth.json"
+HERMES_LINE_HANDED = "project %s: Hermes: install handed to %s"
+HERMES_LINE_ABSENT = "project %s: Hermes: not installed"
+HERMES_LINE_FAILED = "project %s: Hermes: hand off failed (%s)"
+# G-0408 (owner evidence 2026-12-21, from the vendor source at the pinned commit, read only): Hermes needs more than `auth.json`.
+# `config.yaml` holds the provider and model the owner chose with `hermes model` (without it: "not connected to any AI
+# provider"). `shared/nous_auth.json` is the Nous token store that `auth.json` mirrors (refresh tokens are single use, so a
+# stale copy forces a new sign in). `state.db` and its `-wal` hold the sessions that `hermes --resume ID` reads, and
+# `sessions/` holds transcripts. A WHITELIST: `.env` (it can hold an API key) and every other file are never copied.
+HERMES_STATE_FILES = ("auth.json", "config.yaml", "shared/nous_auth.json", "state.db", "state.db-wal", "state.db-shm")
+HERMES_SESSIONS = "sessions"
+HERMES_SESSIONS_NEWEST = 40  # the login folder is capped (deploy/logins.py): keep only the newest transcripts
+HERMES_FILE_CAP = 6 << 20  # one file over this is left out, so the login write back never refuses the whole folder (cap is 8 MiB)
+HERMES_SESSIONS_BUDGET = 32 << 20  # bytes of transcripts copied in one direction
+HERMES_LINE_PLACED = "project %s: Hermes: %d state files placed"
+
+
+def _hermes_auth_paths(project) -> tuple:
+    """(the copy in the login folder of the project home, the copy in the data root of the image)."""
+    return (os.path.join(project.home, ".hermes", HERMES_AUTH), os.path.join(HERMES_DIR, "home", HERMES_AUTH))
+
+
+def _hermes_plain(base, rel) -> bool:
+    """True when `base/rel` is a regular file of at most HERMES_FILE_CAP bytes with no symlink on the way."""
+    import stat as stat_mod
+    path = os.path.join(base, rel)
+    try:
+        if not login_store._no_link_on_the_way(base, rel):
+            return False
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat_mod.S_ISREG(st.st_mode) and st.st_size <= HERMES_FILE_CAP
+
+
+def _hermes_sessions(base) -> list:
+    """Relative paths of the newest transcript files under `base/sessions` (plain files only, newest first, within the budget)."""
+    folder = os.path.join(base, HERMES_SESSIONS)
+    try:
+        names = [n for n in os.listdir(folder) if _hermes_plain(base, f"{HERMES_SESSIONS}/{n}")]
+        names.sort(key=lambda n: os.lstat(os.path.join(folder, n)).st_mtime, reverse=True)
+    except OSError:
+        return []
+    kept, used = [], 0
+    for n in names[:HERMES_SESSIONS_NEWEST]:
+        size = os.lstat(os.path.join(folder, n)).st_size
+        if used + size > HERMES_SESSIONS_BUDGET:
+            break
+        used += size
+        kept.append(f"{HERMES_SESSIONS}/{n}")
+    return kept
+
+
+def _hermes_wanted(base) -> list:
+    return [rel for rel in HERMES_STATE_FILES if _hermes_plain(base, rel)] + _hermes_sessions(base)
+
+
+def _hermes_copy(src_base, dst_base, rel, *, only_changed=False) -> bool:
+    """Copy one plain file, mode 600 (folders 700). With `only_changed`, a copy with the same bytes is left alone. True when copied."""
+    import filecmp  # here, not at the top: the docs name the line of CHILD_TOKEN_NAMES (tests/test_g0379_guide_points.py)
+    src, dst = os.path.join(src_base, rel), os.path.join(dst_base, rel)
+    if only_changed and os.path.isfile(dst) and not os.path.islink(dst) and filecmp.cmp(src, dst, shallow=False):
+        return False
+    if os.path.islink(dst):
+        os.unlink(dst)
+    os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
+    shutil.copyfile(src, dst)
+    os.chmod(dst, 0o600)
+    return True
+
+
+def hermes_handoff(project, run=_run, out=print) -> str:
+    """Hand `/opt/hermes` to the project user and put the owner's Hermes state (sign in, provider choice, sessions) into its data
+    root. One fixed line, plus a count line when state files were placed. Returns `absent`, `handed` or `failed`. It never raises
+    and never says what a file holds. A slice goes on after any answer."""
+    try:
+        if not os.path.isdir(HERMES_DIR):
+            out(HERMES_LINE_ABSENT % project.id)
+            return "absent"
+        problem = None
+        placed = 0
+        login = os.path.join(project.home, ".hermes")
+        data = os.path.join(HERMES_DIR, "home")
+        if os.path.isdir(login) and not os.path.islink(login):
+            try:
+                os.makedirs(data, exist_ok=True)
+                for rel in _hermes_wanted(login):
+                    placed += 1 if _hermes_copy(login, data, rel) else 0
+            except OSError:
+                problem = "login_copy"
+        if run(["chown", "-R", f"{project.user}:{project.user}", HERMES_DIR]) != 0:
+            problem = "chown"
+        if problem:
+            out(HERMES_LINE_FAILED % (project.id, problem))
+            return "failed"
+        if placed:
+            out(HERMES_LINE_PLACED % (project.id, placed))
+        out(HERMES_LINE_HANDED % (project.id, project.user))
+        return "handed"
+    except Exception:  # noqa: BLE001  a hand off that cannot run leaves Hermes as it was; the slice goes on
+        out(HERMES_LINE_FAILED % (project.id, "error"))
+        return "failed"
+
+
+def hermes_keep(project) -> bool:
+    """Copy the Hermes state that changed during the slice (refreshed sign in, config, sessions) from the data root back into the
+    login folder of the home, where the write back collects it. Only when the login folder is there. Files are copied by bytes (a
+    rename in Hermes would replace a link), the newest transcripts only, and transcripts that fall outside the newest set are
+    removed from the login folder so it stays under the login caps. Never raises. Returns True when it copied anything."""
+    try:
+        login = os.path.join(project.home, ".hermes")
+        data = os.path.join(HERMES_DIR, "home")
+        if not (os.path.isdir(data) and os.path.isdir(login)) or os.path.islink(login):
+            return False
+        copied = False
+        wanted = _hermes_wanted(data)
+        for rel in wanted:
+            try:  # G-0412: one file that cannot be copied never stops the rest (auth.json and shared/nous_auth.json go as a pair)
+                copied = _hermes_copy(data, login, rel, only_changed=True) or copied
+            except OSError:
+                pass
+        keep = {os.path.basename(rel) for rel in wanted if rel.startswith(HERMES_SESSIONS + "/")}
+        old = os.path.join(login, HERMES_SESSIONS)
+        if os.path.isdir(old) and not os.path.islink(old) and os.path.isdir(os.path.join(data, HERMES_SESSIONS)):
+            for name in os.listdir(old):
+                path = os.path.join(old, name)
+                if name not in keep and os.path.isfile(path) and not os.path.islink(path):
+                    os.unlink(path)
+        return copied
+    except (OSError, ValueError):
+        return False
+
+
 def mirror_flag(project, store) -> None:
     """The owner's stop flag on the Volume, copied into the project's home where the driver looks."""
     flag = os.path.join(project.home, driver.STOP_FLAG)
@@ -650,13 +801,16 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         return dict(result, exit=3, why="not_enabled")
     from umwayi import switches
     try:
+        lim = limits_status(store, environ, persist=True)  # G-0399: the first slice that sees the pause keeps its day; the one where the days ran out keeps `off`
         first = switch_states(project, store, environ)
         only_first = snapshot.session_probe_only_asked(store)
     except (TypeError, OSError, ValueError):  # a store that cannot be read shows every switch off
-        first, only_first = {}, False
-    out(switches.first_line(first))  # G-0379: the state of the four switches is the FIRST line of every slice
+        first, only_first, lim = {}, False, {"until": None, "ended": False}
+    out(switches.first_line(first, lim.get("until").isoformat() if lim.get("until") is not None else None))  # G-0379: the state of the switches is the FIRST line of every slice (G-0399: LIMITS PAUSED until DATE)
+    if lim.get("ended"):  # G-0399: said once, on the slice where the pause ran out
+        out(switches.LINE_LIMITS_ENDED % (switches.LIMITS_DAYS, project.id))
     if only_first:  # G-0379: the owner sees the most an only-this run can spend before it starts
-        out(switches.expected_line(len(SESSION_CLIS)))
+        out(switches.expected_line(len(SESSION_CLIS), *session_creates(project, environ)))
     fallback = {}  # the Claude fallback call is a real model call: at most one per slice, both reports share this
     report = signin_report(project, environ, which, run, capture, fallback=fallback)
     for line in report["lines"]:  # one line per helper, names only, before anything is restored or started
@@ -715,6 +869,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             if sign_in_problem(again) is not None:
                 out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[NO_SIGN_IN]}. Nothing was started.")
                 return dict(result, exit=3, why=NO_SIGN_IN)
+        hermes_handoff(project, run, out)  # G-0404: before anything starts as the project user
         mirror_flag(project, store)
         env = child_environ(project, environ)
         env[VERSIONS_ENV], env[PIN_ENV] = result["helpers"], pin or "none"  # the driver writes them into the logbook
@@ -737,6 +892,10 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         env[switches.LIMITS_ENV] = "1" if states.get(switches.LIMITS_NAME) else "0"  # G-0396: the driver child's Boot reads this word
         if states.get(switches.LIMITS_NAME):
             out(switches.LINE_LIMITS_ON % project.id)
+        count_c, per_c = session_creates(project, environ)
+        if per_c and count_c:  # G-0399 (Q-1152): the most new sessions this run can open, said before it starts
+            out(switches.CREATES_LINE % count_c)
+        out(gate_env_line(env))  # G-0399 (Q-1159): the names the Claude gate check would receive, never a value
         from umwayi import helpersession as _hs
         out(_hs.mode_line(os.path.join(project.home, "root"), environ))  # G-0390: one line, the mode and its record count
         env["UMWAYI_SEED_GOAL"] = "1" if states["seed_goal"] else "0"  # the driver child reads these two (the seed steps)
@@ -761,7 +920,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             result["exit"] = 0
             done.set()
             if logins:
-                _end_logins(project, login_base, save_logins, logins_commit, out)
+                _note_refused(result, _end_logins(project, login_base, save_logins, logins_commit, out))
             result["saved"] = snapshot.save(project.home, store)
             if result["saved"] is None:
                 result["why"], result["exit"] = "snapshot_not_saved", 2
@@ -797,7 +956,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             result["exit"], result["why"] = 2, "driver_timeout"
         done.set()
         if logins:  # the sign ins leave the home before the snapshot is written
-            _end_logins(project, login_base, save_logins, logins_commit, out)
+            _note_refused(result, _end_logins(project, login_base, save_logins, logins_commit, out))
         skipped = snapshot.sessions_over_cap(project.home)  # G-0344 point 1: a session file over the cap is left out, and said
         if skipped:
             out(snapshot.SESSION_CAP_LINE % skipped)
@@ -832,18 +991,36 @@ def _owner_of(project):
         return None
 
 
-def _end_logins(project, base, save, commit, out) -> None:
+def _note_refused(result, refused) -> None:
+    """G-0412: a refused count above 0 stays in the slice report (the key is absent when nothing was refused)."""
+    if isinstance(refused, int) and refused > 0:
+        result["sign_in_refused"] = max(refused, result.get("sign_in_refused", 0))
+
+
+def _end_logins(project, base, save, commit, out) -> int:
     """Keep what a CLI refreshed, then delete every sign in copy from the home. Safe to call twice: the second call finds
-    nothing to keep and nothing to delete. It never raises and never says what a file holds."""
+    nothing to keep and nothing to delete. It never raises and never says what a file holds. Returns how many files were refused."""
+    refused = 0
     try:
+        hermes_keep(project)  # G-0404: a refreshed Hermes sign in joins the login folder before it is collected
         changed = login_store.collect(base, project.home) if base is not None else {}
         if changed:
-            written, refused = (save or (lambda payload: login_store.write_back(base, payload)))(changed) or (0, 0)
+            answer = (save or (lambda payload: login_store.write_back_reasons(base, payload)))(changed) or (0, 0)
+            written, refused = answer[0], answer[1]
+            named = list(answer[2]) if len(answer) > 2 and isinstance(answer[2], (list, tuple)) else []  # G-0412: the words of the write itself
             commit()
             out(f"project {project.id}: refreshed sign in files kept on the private Volume: {written}, refused: {refused}.")
+            if refused:  # G-0409: which CLI and the fixed word, never a file name
+                if not named:
+                    try:
+                        named = login_store.refusals(base, changed)
+                    except Exception:  # noqa: BLE001  the naming is a help, never a reason to lose the line above
+                        named = []
+                out(f"project {project.id}: sign in files refused: " + (", ".join(named) if named else "not named (the write itself failed)") + ".")
     except Exception:  # noqa: BLE001  a refresh that cannot be kept means the owner signs in again; the copies still go
         out(f"project {project.id}: refreshed sign in files could not be kept on the private Volume.")
     login_store.remove(project.home)
+    return refused if isinstance(refused, int) else 0
 
 
 def _on_term():
@@ -1265,7 +1442,7 @@ def _session_argv(cli, found, prompt, sess):
     Muse `exec` with `--session-id ID` (muse_route.exec_argv)."""
     if cli == "claude":
         return [found, "-p", prompt] + list(sess.flags)
-    return muse_route.exec_argv(1, prompt, found, session_id=sess.id)
+    return muse_route.exec_argv(1, prompt, found, session_id=sess.flags[-1] if sess.flags else None)  # G-0398: a first turn carries no id
 
 
 def _agent_names(root, platform, cli):
@@ -1425,7 +1602,11 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
     run_capped = runner or routeprobe.run_capped
     env = child_environ(project, environ)
     token = bool((environ or {}).get("CLAUDE_CODE_OAUTH_TOKEN")) and token_allowed(project, environ)
-    budget = slice_s // probecount.PROBE_SHARE
+    budget = slice_s // probecount.PROBE_SHARE  # the model rows keep this third (an only-this run gives them what is left)
+    session_budget = slice_s * sessionprobe.ONLY_SHARE[0] // sessionprobe.ONLY_SHARE[1] if only else budget  # G-0405
+    over = [False]  # G-0405: the probe time is used: every helper not yet asked gets one fixed line
+    rows_phase = [False]  # the model rows run with their own timeouts: the probe turn cap is for the session turns only
+    timed_out_cli = set()  # G-0405: a helper whose turn timed out gets no second turn in this run
 
     seen = [""]  # the text (at most MAX_OUT) of the last turn: only G-0372 reads it, to find an id, and never prints it
     last = [None, False, "", ""]  # G-0374: code, timed out and text of the last turn, for the one reason line of a failure
@@ -1444,17 +1625,25 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
         new): only the exit code counts."""
         penv = dict(platform_env(cli if cli in PROBE_PLATFORMS else "", project.home, cwd, environ or {}), USER=project.user,
                     LOGNAME=project.user)
+        if not rows_phase[0] and cli in timed_out_cli:  # G-0405: no second wait on a helper that did not answer in time
+            last[:] = [None, True, "", ""]
+            return False, "timed_out"
         counts["turns"] += 1  # G-0376: every turn the step runs is one request, measured here
         code, text, timed = None, "", False
         seen[0] = ""
         last[:] = [None, False, "", ""]
+        limit = timeout or PLATFORM_S
+        if not rows_phase[0]:
+            limit = min(limit, sessionprobe.turn_seconds(cli))  # G-0405: one helper cannot use the probe time of the others
         try:
-            done = run_capped(as_user(project, argv), cwd=workdir or cwd, env=penv, stdin=subprocess.DEVNULL, timeout=timeout or PLATFORM_S)
+            done = run_capped(as_user(project, argv), cwd=workdir or cwd, env=penv, stdin=subprocess.DEVNULL, timeout=limit)
             code = getattr(done, "returncode", None)
             raw = getattr(done, "stdout", b"") or b""
             text = (raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw))[:routeprobe.MAX_OUT]
         except subprocess.TimeoutExpired:
             timed = True
+            if not rows_phase[0]:
+                timed_out_cli.add(cli)
         except (OSError, subprocess.SubprocessError, ValueError) as err:
             last[:] = [None, False, "", type(err).__name__]
             return False, "fault"
@@ -1569,7 +1758,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                     counts["resumed"] += 1
                     out(sessionprobe.RESUMED_LINE % name)
                     return
-                if word != "no_answer":
+                if word != "no_answer" and (word != "not_signed_in" or clisession.resume_gives_up(word, last[2] if len(last) > 2 else "")):  # G-0411: a sign in word after a failed resume still gets one create turn
                     sessionprobe.note(root, name, day, False, run_id)
                     counts["failed"] += 1
                     failed(cli, name, word)
@@ -1632,10 +1821,12 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                 continue
             platform = SESSION_PLATFORM.get(cli)
             for name in (_agent_names(root, platform, cli) if platform else [cli]):
-                if now() - begun >= budget:
+                if not over[0] and now() - begun >= session_budget:
                     out(f"project {project.id}: session probe stopped, a third of the slice is used.")
-                    cut = True  # G-0374: the model rows have their own share and still run
-                    break
+                    over[0] = True  # G-0374: the model rows have their own share and still run
+                if over[0]:
+                    out(sessionprobe.OVER_LINE % name)  # G-0405: the helpers after the stop are named, never lost
+                    continue
                 why = sessionprobe.due(sessionprobe.load(root), name, day, only)
                 if why:
                     out(sessionprobe.SKIP_LINE % (name, why))
@@ -1663,6 +1854,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                             out(sessionprobe.SKIP_LINE % (name, "busy"))
                             continue
                         resumed = bool(sess.resume)
+                        claude_before = helpersession.claude_session_names(project.home) if cli == "claude" and not resumed else None  # G-0398 (Q-1160)
                         role = helpersession.role_line(name, platform, duty=False)  # G-0382 (Q-1105): the one session is told the role every turn (a probe asks one word: no scribe duty)
                         # G-0378 (Q-1074) and G-0380 (Q-1081): muse resumes a session only in the workspace it was created in. The
                         # record keeps where (`cwd`); an older record without it tries the agent's own workdir, then the probe folder
@@ -1700,15 +1892,22 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                             out(sessionprobe.FAILED_LINE % (name, word))
                             explain(name)
                             continue
-                        sess.note_start(cwd=used)
+                        # G-0398 (Q-1160): the id is the one the CLI made, grabbed from its turn (Muse: its event stream, Claude Code: the
+                        # name of the session file it wrote); a resumed session keeps the id it has
+                        made_id = None if resumed else (muse_route.session_id(seen[0]) if cli == "muse"
+                                                        else helpersession.new_claude_id(claude_before, project.home))
+                        sess.note_start(cwd=used, cli_id=made_id)
                         counts["worked"].append(cli)
                         if resumed:
                             counts["resumed"] += 1
                             out(sessionprobe.RESUMED_LINE % name)
                             continue
                         counts["created"] += 1
+                        if made_id is None:
+                            out(helpersession.LINE_NO_ID % name)
+                            continue
                         give_orientation(cli, name, sess, lambda text: _session_argv(
-                            cli, found, text, SimpleNamespace(flags=helpersession.flags(platform, sess.id, True), id=sess.id)),
+                            cli, found, text, SimpleNamespace(flags=helpersession.flags(platform, made_id, True), id=made_id)),
                             workdir=workdir if cli == "muse" else None)
                 except Exception as exc:  # noqa: BLE001  one helper never stops the others
                     counts["failed"] += 1
@@ -1717,6 +1916,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
             if not (rows_on or only):
                 raise _RowsOff
             before_rows = counts["turns"]
+            rows_phase[0] = True
             try:
                 # G-0378 (Q-1071): an only-this run gives the rows the rest of the slice (less a minute), a normal run its own third
                 left = max(budget, slice_s - int(now() - begun) - 60) if only else budget
@@ -1763,11 +1963,38 @@ def switch_set(project, store, name, on, *, out=print) -> dict:
     if name not in switches.ALL_NAMES:
         out(f"project {project.id}: no switch named {name}; the names are {', '.join(switches.ALL_NAMES)}.")
         return {"exit": 64, "why": "no_such_switch"}
-    if not snapshot.set_switch(store, name, on):
+    import datetime
+    if not snapshot.set_switch(store, name, on, today=datetime.datetime.now(datetime.timezone.utc).date()):  # G-0399: limits_paused keeps the day it was set
         out(f"project {project.id}: the switch flag could not be written next to the snapshots.")
         return {"exit": 2, "why": "flag_not_written"}
     out(f"project {project.id}: switch {name} is now {'on' if on else 'off'}; it is read at the next slice.")
     return {"exit": 0, "why": None}
+
+
+def session_creates(project, environ) -> tuple:
+    """G-0399: (the number of agents in the root's agents.yaml, whether the session design is per agent). (0, per agent) when the file
+    cannot be read yet (the seed places it after the clone), so a first run says nothing it does not know."""
+    try:
+        from umwayi import agents, helpersession
+        per_agent = helpersession.mode(environ) == "per_agent"
+        return len(agents.load(os.path.join(project.home, "root"))), per_agent
+    except Exception:  # noqa: BLE001
+        return 0, False
+
+
+GATE_ENV_LINE = "Gate: claude child env names: %s; CLAUDE_CODE_OAUTH_TOKEN in them: %s"
+
+
+def gate_env_line(env) -> str:
+    """G-0399 (Q-1159): run 8 showed the gate refusing Claude as not signed in while the project user held the token. The Claude gate check
+    runs `claude auth status` in `agents.claude_env(environment)`, which drops the credential names. This says, from the environment the
+    driver child gets, which NAMES would reach that check and whether the token is among them. Names only, never a value."""
+    try:
+        from umwayi import agents
+        names = sorted(agents.claude_env(dict(env or {})))
+    except Exception:  # noqa: BLE001  a line about the gate never stops a slice
+        return GATE_ENV_LINE % ("unknown", "unknown")
+    return GATE_ENV_LINE % (", ".join(names) if names else "none", "yes" if "CLAUDE_CODE_OAUTH_TOKEN" in names else "no")
 
 
 def switch_states(project, store, environ) -> dict:
@@ -1777,8 +2004,27 @@ def switch_states(project, store, environ) -> dict:
     states = {n: switches.is_on(n, environ, flags) for n in switches.NAMES}
     if switches.mode_is_on(environ, flags):  # G-0390: present only when shared_sessions is on
         states[switches.MODE_NAME] = True
-    states[switches.LIMITS_NAME] = switches.limits_paused(environ, snapshot.limits_word(store))  # G-0396: on unless the owner turned it off
+    states[switches.LIMITS_NAME] = limits_status(store, environ)["paused"]  # G-0396: on unless the owner turned it off (G-0399: or its days ran out)
     return states
+
+
+def limits_status(store, environ, *, persist=False) -> dict:
+    """G-0399 (Q-1148): the pause of this slice from switches.limits_state, today in UTC. With `persist` the first slice that sees the
+    pause with no day writes `on DAY` into the flag file, and the slice where its days ran out writes `off` (so the end is told once).
+    A flag that cannot be written changes nothing else."""
+    import datetime
+    from umwayi import switches
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    state = switches.limits_state(environ, snapshot.limits_word(store), today)
+    if persist and store is not None and os.path.isdir(store):  # a store that is not there is not made here (no snapshot, no lease)
+        try:
+            if state["set_day"] is not None and state["paused"] and str(environ.get(switches.LIMITS_ENV, "")).strip() != "1":
+                snapshot.set_switch(store, switches.LIMITS_NAME, True, today=state["set_day"])
+            elif state["ended"] and str(environ.get(switches.LIMITS_ENV, "")).strip() != "1":
+                snapshot.set_switch(store, switches.LIMITS_NAME, False)
+        except (TypeError, OSError, ValueError):
+            pass
+    return state
 
 
 def session_probe_now(project, store, *, dry_run=False, environ=None, out=print, again=False) -> dict:

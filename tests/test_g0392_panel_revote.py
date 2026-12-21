@@ -80,7 +80,7 @@ class PlanRevoteTests(Case):
 
     def test_only_a_platform_that_resumes_a_session_may_sit_in(self):
         self.silent = {"opencode"}
-        for spare in ("kiro-spare", "codex-spare"):
+        for spare in ("kiro-spare", "hermes-spare"):  # G-0398: codex resumes now; kiro and hermes (no read only word) do not sit in
             self.out.clear(), self.asked.clear(), self.owner.clear()
             self.assertEqual(self.plan([BUILDER, "muse-code", "opencode", spare]), "owner")
             self.assertEqual(self.asked, ["muse-code", "opencode"])
@@ -91,8 +91,9 @@ class PlanRevoteTests(Case):
             self.plan([BUILDER, "muse-code", "opencode", spare])
             self.assertEqual(self.asked[-1], spare)
 
-    def test_the_constant_names_the_five_that_resume(self):
-        self.assertEqual(shadow.JUDGE_RESUME_PLATFORMS, ("claude-code", "muse", "opencode", "copilot", "droid"))
+    def test_the_constant_names_the_platforms_that_resume(self):
+        self.assertEqual(shadow.JUDGE_RESUME_PLATFORMS,
+                         ("claude-code", "muse", "opencode", "copilot", "droid", "codex", "antigravity", "vibe"))  # G-0398 (Q-1164)
 
     def test_a_revote_that_is_silent_again_ends_as_judge_silent_and_is_the_only_one(self):
         self.silent = {"opencode", "copilot-judge"}

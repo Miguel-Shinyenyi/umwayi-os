@@ -52,7 +52,10 @@ class TableTests(unittest.TestCase):
             self.assertEqual(routeplatform.has_shape(name), name not in ("auggie", "qwen"), name)
         self.assertEqual(routeplatform.refusal_word("auggie"), "not built yet (no session shape)")
         self.assertEqual(routeplatform.refusal_word("qwen"), "not built yet (no session shape)")
-        self.assertEqual(routeplatform.refusal_word("gemini"), "not built yet")  # G-0391: gemini is TRIAL and starts; this word is unused
+        # G-0398 (Q-1163): amp, kimi and gemini cannot run on the free rule: declared, refused with their own fixed words
+        self.assertEqual(routeplatform.refusal_word("gemini"), "not usable on the free rule (client retired for individuals)")
+        self.assertEqual(routeplatform.refusal_word("amp"), "not usable on the free rule (needs paid credits)")
+        self.assertEqual(routeplatform.refusal_word("kimi"), "not usable on the free rule (no read only turn)")
         self.assertIn("no session shape", routeplatform.refusal("qwen"))
         self.assertNotIn("no session shape", routeplatform.refusal("gemini"))
 
@@ -96,9 +99,9 @@ class RowTests(unittest.TestCase):
         self.assertTrue(problems)
 
     def test_a_cli_with_no_shape_has_a_row_but_cannot_start_and_a_trial_one_can(self):
-        got, problems = self.parse([("x", "gemini", "gemini", ""), ("y", "auggie", "auggie", "")])
+        got, problems = self.parse([("x", "grok", "grok", ""), ("y", "auggie", "auggie", "")])
         self.assertEqual(problems, [])
-        argv = agents.build_argv(got[0], agents.RUN, "/x/gemini", Path(self.root), "python3", prompt="hello")[0]  # G-0391: trial starts
+        argv = agents.build_argv(got[0], agents.RUN, "/x/grok", Path(self.root), "python3", prompt="hello")[0]  # G-0391: trial starts
         self.assertEqual(argv[-1], "hello")
         with self.assertRaises(agents.UsageError) as e2:
             agents.build_argv(got[1], agents.RUN, "/x/auggie", Path(self.root), "python3", prompt="hello")
@@ -264,7 +267,7 @@ class ChecksTests(unittest.TestCase):
         self.assertTrue(gate.gated)
 
     def test_an_unbuilt_cli_fails_the_built_check_with_the_fixed_word(self):
-        gate = self.gate("gemini", "gemini")  # G-0391: a trial CLI passes the first check with its own words
+        gate = self.gate("grok", "grok")  # G-0391: a trial CLI passes the first check with its own words
         self.assertEqual((gate.checks[0].name, gate.checks[0].ok), ("built", True))
         self.assertIn("trial", gate.checks[0].detail)
         gate = self.gate("auggie", "auggie")

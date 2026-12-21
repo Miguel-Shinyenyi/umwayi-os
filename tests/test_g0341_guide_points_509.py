@@ -199,7 +199,7 @@ class StatusTableTests(unittest.TestCase):
         for platform in hs.PLATFORMS:
             rows = [ln for ln in section.splitlines() if ln.startswith("| " + platform + " ")]
             self.assertEqual(len(rows), 1, platform)
-            self.assertIn("unverified", rows[0])
+            self.assertTrue("unverified" in rows[0] or "verified on the Mac, 2026-12-21" in rows[0], rows[0])  # G-0398: a flip names the real Mac test and its day
 
     def test_no_row_claims_verified(self):
         text = (REPO / "docs" / "helper-sessions.md").read_text(encoding="utf-8")

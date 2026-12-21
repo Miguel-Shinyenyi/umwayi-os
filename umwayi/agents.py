@@ -350,6 +350,40 @@ def token_pass(environ, agent, seat: bool) -> dict:
     return {name: value} if isinstance(value, str) and value else {}
 
 
+# G-0402 (owner word 2026-12-21: "Do you approve me building this credential change into PR 536, and adding token_env:
+# CLAUDE_CODE_OAUTH_TOKEN to the Claude rows of agents.yaml? YES"): a COOPERATIVE CONTAINER start. The Modal slice has no Seatbelt and
+# no confinement, so the Seatbelt rule above never passes the token there and every Claude gate ended `not signed in`. The slice sets the
+# fixed word `UMWAYI_COOPERATIVE_CONTAINER=1` (deploy/container.py child_environ, only for the admin's project). Then, on Linux, a Claude
+# Code agent that names `token_env: CLAUDE_CODE_OAUTH_TOKEN` takes that one variable, by name, in its gate check and its real start,
+# with no `confine: true`. Nothing else is passed. The value is never shown, logged, measured or hashed.
+COOPERATIVE_ENV = "UMWAYI_COOPERATIVE_CONTAINER"
+
+
+def cooperative_container(environ) -> bool:
+    """True only for the word `1` in `environ` on Linux. Anywhere else (the Mac, no word, any other word) it is False."""
+    return (environ or {}).get(COOPERATIVE_ENV) == "1" and not confine.platform_is_not_linux()
+
+
+def cooperative_token_wanted(agent, environ) -> bool:
+    return (cooperative_container(environ) and getattr(agent, "platform", None) == "claude-code"
+            and getattr(agent, "token_env", None) in TOKEN_ENV_NAMES)
+
+
+def cooperative_token_pass(environ, agent) -> dict:
+    """{name: value} of the named token variable for a cooperative container start of a Claude Code agent with `token_env`, when the
+    variable is set and not empty, else {}. The value is copied into the child's environment and nothing else."""
+    if not cooperative_token_wanted(agent, environ):
+        return {}
+    name = agent.token_env
+    value = environ.get(name)
+    return {name: value} if isinstance(value, str) and value else {}
+
+
+def cooperative_line(agent_name: str) -> str:
+    """The fixed line of a passed token: the agent's name and the word, never a value."""
+    return f"Gate: claude token passed by name for {agent_name} (cooperative container)"
+
+
 KEYS = ("name", "platform", "command", "transport", "workdir", "kiro_agent", "trust_tools",
         "max_turns", "timeout_minutes", "provider", "model", "env_keep", "confine", "token_env", "writes", "models",
         "fallback_models", "compaction", "max_tool_output_bytes", "session", "effort",
@@ -677,7 +711,7 @@ def check_text(text: str, root: Path) -> tuple:
                 problem(f"{label}: token_env is only for platform claude-code", "agents", i, "token_env")
             elif token_env not in TOKEN_ENV_NAMES:
                 problem(f"{label}: token_env must be exactly {' or '.join(TOKEN_ENV_NAMES)}: a name, never a value", "agents", i, "token_env")
-            elif confine is not True:
+            elif confine is not True and not cooperative_container(os.environ):  # G-0402: or a cooperative Modal container, never anywhere else
                 problem(f"{label}: token_env needs confine: true (the token is for a confined Seatbelt start)", "agents", i, "token_env")
         provider, model = item.get("provider"), item.get("model")
         if pname == "opencode":
@@ -2231,6 +2265,10 @@ def gate_checks(agent: Agent, root, src: Path | None = None, home: Path | None =
         env.update(token_pass(os.environ, agent, token_seat))
     else:
         env = claude_env(os.environ) if claude else kiro_env(os.environ)
+    coop_token = {}
+    if claude and mode != LOGIN and not token_seat:  # G-0402: a cooperative Modal container passes the token by name; the Seatbelt rule is unchanged
+        coop_token = cooperative_token_pass(os.environ, agent)
+        env.update(coop_token)
 
     found = shutil.which(agent.command)
     if not found or not os.path.isabs(found):
@@ -2255,12 +2293,14 @@ def gate_checks(agent: Agent, root, src: Path | None = None, home: Path | None =
     if not ok:
         return gate
 
-    if token_seat and agent.token_env not in env:  # G-0059 build 4: the agent is paid by the token, and it is not set
+    if (token_seat or cooperative_token_wanted(agent, os.environ)) and mode != LOGIN and agent.token_env not in env:  # G-0059 build 4, G-0402: the token is not set
         done("login", False, TOKEN_UNSET)
         return gate
     if claude and not _login_gate(_assert_allowed([found, "auth", "status", "--json"]), agent.workdir, env, gate,
                                   done, agent.token_env is not None):
         return gate
+    if coop_token and gate.checks and gate.checks[-1].name == "login" and gate.checks[-1].ok:  # G-0402: the name of the agent, never a value
+        gate.checks[-1].detail += "; " + cooperative_line(agent.name)
     if kiro and not _kiro_login_gate(found, agent.workdir, env, done):
         return gate
     if mode == LOGIN:
@@ -2757,7 +2797,7 @@ class _Run:
                        + (f"; options: {self.options.text()}" if self.options.used else "")
                        + (f"; working folder: worktree {self.worktree}" if self.worktree else "")
                        + f"; {enforce.mode_text(root, a.name, today=self.clock())}"
-                       + (f"; {token_line(a.token_env)}" if getattr(self, "token_seat", False) else ""), NOT_LOGGED)
+                       + (f"; {token_line(a.token_env)}" if getattr(self, "token_seat", False) or cooperative_token_wanted(a, os.environ) else ""), NOT_LOGGED)
         if why is not None:
             return self.result(2, [f"{not_started} The logbook could not record the start, so nothing is started "
                                    "(exit 2)."], why)
@@ -3360,6 +3400,11 @@ class _Run:
             env = route_env(os.environ)  # G-0387: minus the credential names of every other service
         else:
             env = kiro_env(os.environ)  # umwayi's environment minus KIRO_API_KEY (10.R12.13)
+        if self.mode != LOGIN and self.agent.platform == "claude-code" and not getattr(self, "token_seat", False) \
+                and not self._claude_acp():  # G-0402: the cooperative Modal container passes the token by name (cli transport only)
+            coop = cooperative_token_pass(os.environ, self.agent)
+            env.update(coop)
+            self.coop_token = bool(coop)
         if getattr(self, "confine_tmp", None):  # W78 step 6: the helper's temporary files go to its own folder, not /tmp
             env["TMPDIR"] = self.confine_tmp
             # Claude Code writes /tmp/claude-UID and ignores TMPDIR for it; under Seatbelt that open is refused (EPERM, measured 2026-12-08)
@@ -3436,6 +3481,12 @@ class _Run:
         verdict line, never the echo of the prompt), keep the session id the CLI printed for the next resume (`self.route_id`, only a
         whole UUID) and whether the output held a limit pattern (`self.route_limit`, a yes or no). Never raises."""
         self.route_id, self.route_limit = None, False
+        if self.mode == RUN and self.agent.platform == "muse":  # G-0398 (Q-1160): the id Muse made, read from its own event stream
+            try:
+                self.route_id = muse.session_id(bytes(self.muse_output).decode("utf-8", "replace"))
+            except (OSError, ValueError, AttributeError):
+                pass
+            return
         if not self._route():
             return
         try:
@@ -4028,6 +4079,8 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
         """One start of agent `a`, holding the lock of its helper's one session. (run, result), or None when that helper is
         busy (another role holds its session): nothing was started then."""
         with helpersession.use(root, a.name, a.platform, session=getattr(a, "session", None), wait_s=wait_s) as sess:
+            if sess is not None and sess.made_elsewhere():  # G-0398 (Q-1156): a Muse session made in the probe folder cannot resume here
+                sess.create_here()
             if sess is not None and sess.busy:
                 if getattr(sess, "fault", False):  # the lock file could not be opened: no run, no redirect, no wait (G-0328)
                     if not kill.stopped(kill.state(root)):
@@ -4039,6 +4092,10 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
             # (a short one at every start where nothing remembers). No extra model call. A fault leaves the prompt as it was.
             base = prompt if text is None else text
             given_text, oline, osize, omode = orient.for_start(root, a, sess, base, build_map=codemap.build)
+            # G-0398 (Q-1160): Claude Code prints no id in a plain run, so a first turn names the session files before it and after it
+            claude_home = Path(os.environ.get("HOME") or Path.home())
+            claude_before = (helpersession.claude_session_names(claude_home)
+                             if sess is not None and a.platform == "claude-code" and not sess.resume and not sess.busy else None)
             run = _Run(root, a, given_text, clock, options=opts or options,
                        worktree=None if workdir is None else os.path.basename(a.workdir), scope_file=scope_file,
                        task_id=task_id, session=sess)
@@ -4048,7 +4105,15 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
                 # and say nothing about it, or the next start would look for a session that never existed.
                 began = result.code not in (2, 3, 64) or getattr(run, "started", None) is not None
                 if began:
-                    sess.note_start(cli_id=getattr(run, "route_id", None))  # G-0387: the id a route CLI printed, kept for its next resume
+                    # G-0387: the id a route CLI printed, kept for its next resume. G-0398 (Q-1160): Muse and Claude Code too, the id the CLI made
+                    made_id = getattr(run, "route_id", None)
+                    if made_id is None and claude_before is not None:
+                        made_id = helpersession.new_claude_id(claude_before, claude_home)
+                    if a.platform == "codex" and getattr(a, "writes", False) is True:
+                        made_id = None  # a builder thread has a write sandbox: a reader never resumes it
+                    sess.note_start(cli_id=made_id, cwd="agent" if a.platform == "muse" else None)  # G-0398 (Q-1156): a Muse agent run always works in its own workdir
+                    if made_id is None and a.platform in helpersession.OWN_ID_PLATFORMS and not sess.resume and result.code == 0:
+                        result = Result(result.code, [helpersession.LINE_NO_ID % a.name] + list(result.lines))
                     if omode in ("full", "refresh"):  # G-0382: a refresh is recorded too, with the hashes of what was given
                         sess.note_oriented(osize)
                     if sess.line is not None:

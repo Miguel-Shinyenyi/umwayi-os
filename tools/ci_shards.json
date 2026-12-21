@@ -1400,6 +1400,70 @@
    "seconds": 1.0,
    "shard": 1
   },
+  "tests/test_g0398_cli_session_ids.py": {
+   "seconds": 1.0,
+   "shard": 5
+  },
+  "tests/test_g0399_judge_not_builder.py": {
+   "seconds": 9.0,
+   "shard": 3
+  },
+  "tests/test_g0399_run8_reasons.py": {
+   "seconds": 9.0,
+   "shard": 1
+  },
+  "tests/test_g0400_failure_context.py": {
+   "seconds": 9.0,
+   "shard": 5
+  },
+  "tests/test_g0401_revet.py": {
+   "seconds": 1.0,
+   "shard": 6
+  },
+  "tests/test_g0402_modal_claude_token.py": {
+   "seconds": 1.0,
+   "shard": 6
+  },
+  "tests/test_g0403_cursor_grok_hermes_image.py": {
+   "seconds": 1.0,
+   "shard": 2
+  },
+  "tests/test_g0404_hermes_handoff.py": {
+   "seconds": 1.0,
+   "shard": 4
+  },
+  "tests/test_g0405_probe_cap_codex_sessions.py": {
+   "seconds": 1.0,
+   "shard": 6
+  },
+  "tests/test_g0406_cursor_path_grok_model.py": {
+   "seconds": 1.0,
+   "shard": 2
+  },
+  "tests/test_g0407_reason_lines.py": {
+   "seconds": 1.0,
+   "shard": 4
+  },
+  "tests/test_g0408_hermes_state.py": {
+   "seconds": 1.0,
+   "shard": 6
+  },
+  "tests/test_g0409_vibe_sessions_reasons.py": {
+   "seconds": 1.0,
+   "shard": 2
+  },
+  "tests/test_g0410_lost_session_hermes_state.py": {
+   "seconds": 1.0,
+   "shard": 4
+  },
+  "tests/test_g0411_hermes_resume.py": {
+   "seconds": 1.0,
+   "shard": 6
+  },
+  "tests/test_g0412_writeback_reasons.py": {
+   "seconds": 1.0,
+   "shard": 2
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

@@ -13,14 +13,14 @@ from umwayi import routeplatform, routeswitch, routetable, seats, taskqueue
 
 class TrialTableTests(unittest.TestCase):
     def test_status_words(self):
-        self.assertEqual(routeplatform.TRIAL, ("amp", "cursor", "gemini", "grok", "hermes", "kimi"))
+        self.assertEqual(routeplatform.TRIAL, ("cursor", "grok", "hermes"))  # G-0398 (Q-1163): amp, gemini, kimi are off the free rule
         for n in routeplatform.BUILT:
             self.assertEqual(routeplatform.status(n), "built")
         for n in routeplatform.TRIAL:
             self.assertEqual(routeplatform.status(n), "trial")
             self.assertTrue(routeplatform.is_startable(n))
             self.assertFalse(routeplatform.is_built(n))
-        for n in ("auggie", "qwen"):
+        for n in ("auggie", "qwen", "amp", "gemini", "kimi"):
             self.assertEqual(routeplatform.status(n), "refused")
             self.assertFalse(routeplatform.is_startable(n))
             with self.assertRaises(ValueError):
@@ -29,27 +29,26 @@ class TrialTableTests(unittest.TestCase):
     def test_readers_use_the_cli_own_read_only_words(self):
         a = routeplatform.exec_argv
         self.assertEqual(a("cursor", "/x/agent", "P"), ["/x/agent", "--trust", "--mode", "ask", "-p", "P", "--output-format", "json"])
-        self.assertIn("plan", a("gemini", "/x/gemini", "P"))
         self.assertEqual(a("grok", "/x/grok", "P")[3:5], ["--permission-mode", "plan"])
-        self.assertIn("--plan", a("kimi", "/x/kimi", "P"))
 
     def test_no_read_only_word_means_no_reader(self):
-        for n in ("amp", "hermes"):
-            with self.assertRaises(ValueError) as cm:
-                routeplatform.exec_argv(n, "/x/" + n, "P")
-            self.assertIn("no read only words", str(cm.exception))
-            self.assertTrue(routeplatform.exec_argv(n, "/x/" + n, "P", write=True))
+        with self.assertRaises(ValueError) as cm:
+            routeplatform.exec_argv("hermes", "/x/hermes", "P")
+        self.assertIn("no read only words", str(cm.exception))
+        self.assertTrue(routeplatform.exec_argv("hermes", "/x/hermes", "P", write=True))
+        with self.assertRaises(ValueError) as cm2:  # G-0398: amp is off the free rule, so even a builder is refused
+            routeplatform.exec_argv("amp", "/x/amp", "P", write=True)
+        self.assertIn("free rule", str(cm2.exception))
 
     def test_builders_get_the_write_words(self):
         a = routeplatform.exec_argv
         self.assertIn("--force", a("cursor", "/x/agent", "P", write=True))
         self.assertIn("--always-approve", a("grok", "/x/grok", "P", write=True))
-        self.assertIn("--yolo", a("kimi", "/x/kimi", "P", write=True))
-        self.assertIn("yolo", a("gemini", "/x/gemini", "P", write=True))
+        with self.assertRaises(ValueError):
+            a("kimi", "/x/kimi", "P", write=True)  # G-0398: off the free rule
 
     def test_resume_words(self):
         sid = "0f8fad5b-d9cb-469f-a165-70867728950e"
-        self.assertEqual(routeplatform.exec_argv("kimi", "/x/kimi", "P", sid, True)[2:4], ["-S", sid])
         self.assertIn("--resume", routeplatform.exec_argv("hermes", "/x/h", "P", sid, True, True))
 
     def test_check_detail(self):

@@ -102,7 +102,7 @@ class HistoryTests(unittest.TestCase):
         for path in snapshot.SESSION_PATHS:
             for word in ("auth", "cred", "token", "secret", "key", "oauth"):
                 self.assertNotIn(word, path.lower())
-        self.assertFalse(any(p.startswith((".vibe", ".config")) or (p.startswith(".gemini") and p != ".gemini/antigravity-cli/conversations") or (p.startswith(".codex") and p != ".codex/sessions") for p in snapshot.SESSION_PATHS))  # G-0383: agy conversations and codex sessions are kept, nothing else of those folders
+        self.assertFalse(any(p.startswith(".config") or (p.startswith(".vibe") and p != ".vibe/logs/session/unified") or (p.startswith(".gemini") and p != ".gemini/antigravity-cli/conversations") or (p.startswith(".codex") and p != ".codex/sessions") for p in snapshot.SESSION_PATHS))  # G-0383: agy conversations and codex sessions are kept, nothing else of those folders
 
 
 class ModelAndSigninTests(unittest.TestCase):
