@@ -20,6 +20,14 @@ NOT_CONNECTED = ("Hermes is not connected to any AI provider yet. Run `hermes mo
                  "(Advanced: put an API key such as OPENROUTER_API_KEY in the .env file.)\n\nGoodbye!\n")
 
 
+def setUpModule():
+    """G-0427: kimi and amp are off by default (the free rule); the inherited probe tests still switch them on."""
+    from unittest import mock as _mock
+    patch = _mock.patch("deploy.container.cli_on", return_value=True)
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 class WordTests(unittest.TestCase):
     def test_the_hermes_resume_argv_and_the_create_argv(self):
         self.assertEqual(clisession.turn_argv("hermes", "/h", "P", "local-" + "a" * 64, True),
