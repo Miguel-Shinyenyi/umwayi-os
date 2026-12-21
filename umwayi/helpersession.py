@@ -299,7 +299,7 @@ def flags(platform: str, session_id, resume: bool) -> list:
 
 
 def claude_session_names(home) -> set:
-    """The names (never a content) of the session files Claude Code holds under HOME/.claude/projects/*/, as ids. A lost store is empty."""
+    """The names (never a content) of the session files Claude Code holds under HOME/.claude/projects/*/, as ids. A lost store gives no names."""
     try:
         base = Path(home) / ".claude" / "projects"
         return {p.stem for folder in base.iterdir() if folder.is_dir() for p in folder.glob("*.jsonl") if _UUID_RE.fullmatch(p.stem)}

@@ -176,12 +176,14 @@ class CreatesTests(unittest.TestCase):
     def test_session_creates_counts_the_agents_of_the_root(self):
         home = tempfile.mkdtemp()
         self.addCleanup(lambda: shutil.rmtree(home, ignore_errors=True))
+        work = tempfile.mkdtemp()  # a folder that is neither the root nor above it (on Linux /tmp holds the root, which agents.yaml refuses)
+        self.addCleanup(lambda: shutil.rmtree(work, ignore_errors=True))
         project = mock.Mock(home=home)
         root = Path(home) / "root"
         root.mkdir()
-        (root / "agents.yaml").write_text("agents:\n  - name: u-a\n    platform: claude-code\n    command: claude\n    workdir: /tmp\n"
+        (root / "agents.yaml").write_text("agents:\n  - name: u-a\n    platform: claude-code\n    command: claude\n    workdir: %s\n"
                                           "    max_turns: 5\n    timeout_minutes: 5\n  - name: u-b\n    platform: claude-code\n"
-                                          "    command: claude\n    workdir: /tmp\n    max_turns: 5\n    timeout_minutes: 5\n", encoding="utf-8")
+                                          "    command: claude\n    workdir: %s\n    max_turns: 5\n    timeout_minutes: 5\n" % (work, work), encoding="utf-8")
         self.assertEqual(container.session_creates(project, {}), (2, True))
         self.assertEqual(container.session_creates(project, {"UMWAYI_SHARED_SESSIONS": "1"})[1], False)
         self.assertEqual(container.session_creates(mock.Mock(home=home + "/none"), {}), (0, False))
