@@ -140,6 +140,19 @@ SESSION_LOST = re.compile(r"(?i)(no rollout found|(session|thread|conversation|c
                           r"|(not found|unknown)[^\n]{0,20}\b(session|thread|conversation))")
 
 
+# G-0411: a failed resume is always followed by one create turn, unless the text says the helper hit a usage or credit limit.
+# The create turn then decides, so a real sign in fault still shows in its own reason.
+LIMIT_WORDS = re.compile(r"(?i)\b(usage limit|rate limit|quota|out of credits|insufficient credits|credits? (?:exhausted|required))\b")
+
+
+def resume_gives_up(word, text) -> bool:
+    """True when a failed resume must end the flow with no create: a timeout, a CLI's own `failed` word, or a limit. A
+    `not_signed_in` word is not enough to stop it (a notice with login words can ride on a lost session)."""
+    if word in ("timed_out", "failed"):
+        return True
+    return bool(word == "not_signed_in" and isinstance(text, str) and LIMIT_WORDS.search(text))
+
+
 def fail_word(text) -> str:
     """The fixed word of a turn that gave no answer, from what it printed: `not_signed_in`, `failed` (kimi's own words) or
     `no_answer`. Never a piece of the output. A session that is gone is `no_answer`, which the flow answers with a new session."""

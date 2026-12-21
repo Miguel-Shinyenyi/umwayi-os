@@ -1456,6 +1456,10 @@
    "seconds": 1.0,
    "shard": 4
   },
+  "tests/test_g0411_hermes_resume.py": {
+   "seconds": 1.0,
+   "shard": 6
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

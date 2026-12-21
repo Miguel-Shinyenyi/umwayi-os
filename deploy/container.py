@@ -1744,7 +1744,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                     counts["resumed"] += 1
                     out(sessionprobe.RESUMED_LINE % name)
                     return
-                if word != "no_answer":
+                if word != "no_answer" and (word != "not_signed_in" or clisession.resume_gives_up(word, last[2] if len(last) > 2 else "")):  # G-0411: a sign in word after a failed resume still gets one create turn
                     sessionprobe.note(root, name, day, False, run_id)
                     counts["failed"] += 1
                     failed(cli, name, word)

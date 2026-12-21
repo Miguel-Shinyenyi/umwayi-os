@@ -40,7 +40,7 @@ class LostSessionTests(unittest.TestCase):
 
     def test_the_resume_flow_creates_again_for_no_answer_only(self):
         src = (REPO / "deploy" / "container.py").read_text(encoding="utf-8")
-        self.assertIn('if word != "no_answer":', src)  # a fault other than no_answer ends the resume, no_answer falls through to create()
+        self.assertIn('if word != "no_answer" and (word != "not_signed_in" or clisession.resume_gives_up(', src)  # G-0411: no_answer and a sign in word both fall through to create() unless the resume gives up
 
 
 class ScrubTests(unittest.TestCase):
