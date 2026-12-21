@@ -254,7 +254,7 @@ REASON_MAX = 80  # characters of the scrubbed line a failed probe turn shows (G-
 
 _NOISE = re.compile(r"(?i)^\s*reading (additional )?(input|prompt) from stdin")  # an info line some CLIs print before the real result
 _WARNING = re.compile(r"(?i)^\s*warn(ing)?\b")  # a `warning:` line is not the reason a turn failed
-_ERRORISH = re.compile(r"(?i)error|fail|denied|unauthori|not (supported|available|found|allowed|signed)|invalid|refused|quota|limit|expired")
+_ERRORISH = re.compile(r"(?i)error|fail|denied|unauthori|not (supported|available|found|allowed|signed)|invalid|refused|quota|limit|expired|permission|timed? ?out|no such|cannot|unable|missing|exception|traceback")
 
 
 def _json_error(line) -> str:
@@ -280,7 +280,7 @@ def _reason_line(text) -> str:
     errors = [ln for ln in lines if _ERRORISH.search(ln) and not _WARNING.match(ln)]
     if errors:
         return errors[-1]
-    return next((ln for ln in lines if _ERRORISH.search(ln)), lines[0] if lines else "")
+    return next((ln for ln in lines if _ERRORISH.search(ln)), lines[-1] if lines else "")  # G-0407: no error word anywhere: the LAST line (hermes printed its query back first)
 
 
 _NAME_DROP = re.compile(r"(?i)auth|token|credential|key|secret|oauth|password")
@@ -336,6 +336,10 @@ def turn_reason(code, timed, text, fault="") -> str:
         parts.append(head[:REASON_MAX])
     elif not timed and isinstance(code, int) and not isinstance(code, bool) and isinstance(text, str) and code == 0 and not text.strip():
         parts.append("empty output")
+    elif not timed and isinstance(code, int) and not isinstance(code, bool) and code != 0 and isinstance(text, str) and not text.strip():
+        parts.append("no output")  # G-0407: a failed exit with nothing printed is never a bare `exit 1`
+    elif not timed and isinstance(code, int) and not isinstance(code, bool) and code != 0 and isinstance(text, str) and _reason_line(text):
+        parts.append("no line left after the scrub")  # G-0407: it printed text, but every line was mostly a secret or a symbol
     return ": ".join(parts)
 
 
