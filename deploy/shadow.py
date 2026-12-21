@@ -614,6 +614,38 @@ def writers_of(root, names) -> set:
     return out
 
 
+SEAT_COUNT_FILE = ".umwayi/panel-seat-count"  # under the root: how many votes the rotation of the drawn seats has seen
+
+
+def next_vote(root, seed: str):
+    """The number of this vote in the rotation of the drawn seats, and the counter moves on. The first number comes from
+    the seed (its starting offset); each vote after it is one more. None when the counter cannot be read or written: the
+    draw is then by the seed alone, as before (closed)."""
+    try:
+        path = Path(root) / SEAT_COUNT_FILE
+        try:
+            n = int(path.read_text().strip())
+            if n < 0:
+                return None
+        except FileNotFoundError:
+            n = int(hashlib.sha256(f"{seed}|offset".encode()).hexdigest()[:8], 16) % 1000
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{n + 1}\n")
+        return n
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def seats_line(roles) -> str | None:
+    """The one fixed line of a vote with a rotation, or None for a vote drawn by the seed alone."""
+    if getattr(roles, "vote", None) is None:
+        return None
+    const = roles.constant or "none (the author is of that helper)"
+    drawn = roles.judges[1:] if roles.constant else roles.judges
+    return (f"Panel seats: constant {const}, drawn {' and '.join(drawn)}, reserve {roles.reserve or 'none'} "
+            f"(vote {roles.vote} of the rotation).")
+
+
 def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Roles:
     """The roles when the author is already known (a pull request, a plan, a task that waits). With `root` the judges are
     found by helper (`panel.pick`): the author's helper gives none, each other helper gives one of its agents on the
@@ -632,7 +664,8 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     platforms = platforms_of(root, names)
     mine = platforms[names.index(builder)] if builder in names else platforms_of(root, [builder])[0]
     writers = writers_of(root, names)
-    return panel.pick(seed, key, builder, mine, [(n, p) for n, p in zip(names, platforms) if n not in writers])
+    return panel.pick(seed, key, builder, mine, [(n, p) for n, p in zip(names, platforms) if n not in writers],
+                      constant=CONSTANT_JUDGE_PLATFORM, pool=JUDGE_RESUME_PLATFORMS, vote=next_vote(root, seed))
 
 
 def seat_of(root, author: str, names) -> str | None:
@@ -834,6 +867,7 @@ def retry_due(file, number, head, day_left, today=None) -> bool:
 
 # The owner, 2026-12-21 (Q-1145): a judge is called in only from the platforms proven to resume their session.
 JUDGE_RESUME_PLATFORMS = ("claude-code", "muse", "opencode", "copilot", "droid")
+CONSTANT_JUDGE_PLATFORM = "claude-code"  # the owner, 2026-12-21: the Claude Code agent always judges; the other seats shuffle
 
 
 def reseat_next(root, builder, names, roles: panel.Roles, silent: str):
@@ -849,6 +883,11 @@ def reseat_next(root, builder, names, roles: panel.Roles, silent: str):
         closed = {plats[order.index(j)] for j in seated if j in order}
         mine = plats[order.index(silent)]
         start = order.index(silent) + 1
+        spare = getattr(roles, "reserve", None)
+        if spare in order and spare not in (silent, builder, *seated) and spare not in writers:
+            plat = plats[order.index(spare)]
+            if plat is not None and plat != mine and plat not in closed and plat in JUDGE_RESUME_PLATFORMS:
+                return spare
         for pos in range(len(order)):
             name = order[(start + pos) % len(order)]
             if name in (silent, builder, *seated) or name in writers:
@@ -867,10 +906,10 @@ def _reseated(root, builder, names, roles: panel.Roles, silent: list):
     judges = list(roles.judges)
     for pos, name in enumerate(judges):
         if name in silent:
-            seat = reseat_next(root, builder, names, panel.Roles(roles.builder, tuple(judges)), name)
+            seat = reseat_next(root, builder, names, panel.Roles(roles.builder, tuple(judges), False, roles.reserve), name)
             if seat is not None:
                 judges[pos] = seat
-    return panel.Roles(roles.builder, tuple(judges), roles.same_helper)
+    return panel.Roles(roles.builder, tuple(judges), roles.same_helper, roles.reserve)
 
 
 def _sound_row(r) -> bool:

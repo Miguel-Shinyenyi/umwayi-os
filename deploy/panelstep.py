@@ -896,6 +896,8 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
     when = shadow.log_today(root, when)
     used_seed = seed or secrets.token_hex(16)
     roles = shadow.judges_for(builder, names, used_seed, f"plan {goal}", root=root)
+    if shadow.seats_line(roles):
+        out(shadow.seats_line(roles))
     try:
         data = _plan_text(root, goal)
     except (UmwayiError, OSError, KeyError, TypeError, AttributeError):
@@ -1064,6 +1066,8 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     Any other reason (another rule, a budget, a guard file, a config, the fix cap) always goes to the owner."""
     when = shadow.log_today(root, when)
     roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}", root=root)
+    if shadow.seats_line(roles):
+        out(shadow.seats_line(roles))
     try:
         data = _task_text(root, goal, task)
     except (UmwayiError, OSError, KeyError, TypeError, AttributeError):

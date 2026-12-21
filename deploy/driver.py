@@ -61,7 +61,7 @@ def rows_still_needed(rows, cls, needed):
     from umwayi import panel
     if not panel.needed_ok(needed):
         needed = panel.SHADOW_NEEDED
-    mine = [r for r in rows or () if isinstance(r, dict) and r.get("class") == cls]
+    mine = [r for r in rows or () if isinstance(r, dict) and r.get("class") == cls and not panel.is_silent(r)]
     if any(r.get("match") is False for r in mine):
         return None
     good = [r for r in mine if r.get("match") is True]
@@ -1321,6 +1321,15 @@ class Driver:
         except Exception:  # noqa: BLE001
             return None
 
+    def silent_rows(self, cls) -> int:
+        """How many rows of the class are silent (a judge gave no verdict) and so are not counted. 0 when unreadable."""
+        try:
+            from umwayi import panel
+            rows = shadow.read_rows(self.home / SHADOW_FILE)
+            return sum(1 for r in rows if isinstance(r, dict) and r.get("class") == cls and panel.is_silent(r))
+        except Exception:  # noqa: BLE001
+            return 0
+
     def _rows_line(self) -> None:
         """One line per class that waits and still needs shadow rows (G-0383, Q-1113): the owner sees when the panel may act."""
         try:
@@ -1330,7 +1339,9 @@ class Driver:
             for cls in waits:
                 n = self.rows_needed(cls)
                 if n:
-                    self.out(LINE_ROWS.format(n=n, cls=cls))
+                    line = LINE_ROWS.format(n=n, cls=cls)
+                    m = self.silent_rows(cls)
+                    self.out(line[:-1] + f" ({m} silent rows are not counted)." if m else line)
         except Exception:  # noqa: BLE001
             pass
 

@@ -377,6 +377,7 @@
   "tests/test_g0390_session_mode.py": [],
   "tests/test_g0391_trial_and_shuffle.py": [],
   "tests/test_g0392_panel_revote.py": [],
+  "tests/test_g0394_panel_seats.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

@@ -123,6 +123,9 @@ class Roles:
     builder: str
     judges: tuple  # two names, in the order they are asked
     same_helper: bool = False  # one judge is of the author's helper (a panel of two helpers)
+    reserve: str | None = None  # the third seat: the first to sit in for a judge that stays silent (drawn with the two)
+    vote: int | None = None  # the vote number of the rotation that gave the drawn seats (None: drawn by the seed alone)
+    constant: str | None = None  # the judge of the constant seat, when this vote has one
 
 
 @dataclass(frozen=True)
@@ -158,14 +161,32 @@ def platforms_problem(platforms) -> str | None:
     return None if ok else "not_three_platforms"
 
 
-def pick(seed: str, key: str, author: str, author_platform, members) -> Roles:
+def _drawn(by_helper, rank, closed, pool, vote) -> list:
+    """The agents that may take the drawn seats, one per helper, in the order of the draw: by the seed alone when `vote`
+    is None, else a rotation over the helpers (in the order of `pool`): the vote number moves the start by two places, so
+    the next vote seats the next two helpers and every helper sits before one sits again."""
+    helpers = [p for p in by_helper if p not in closed and (pool is None or p in pool)]
+    if vote is None:
+        return sorted((min(by_helper[p], key=rank) for p in helpers), key=rank)
+    helpers.sort(key=lambda p: (list(pool).index(p) if pool is not None else 0, p))
+    start = (2 * vote) % len(helpers) if helpers else 0
+    return [min(by_helper[p], key=rank) for p in helpers[start:] + helpers[:start]]
+
+
+def pick(seed: str, key: str, author: str, author_platform, members, constant=None, pool=None, vote=None) -> Roles:
     """The two judges of one vote, by helper. `members` are the panel's (name, platform) pairs that may judge. The author
     is never a judge. Each helper other than the author's gives at most one judge, drawn by the seed among its agents.
 
     Two or more other helpers on the panel: the two judges are of two of them (with exactly two, one of each, as it was
     with three helpers). One other helper only (a panel of two helpers; the owner, 2026-12-12): that helper gives one
     judge and the second is another agent of the author's helper, never the author; `same_helper` is then true, because
-    that judge shares the author's blind spots, and the caller writes it down."""
+    that judge shares the author's blind spots, and the caller writes it down.
+
+    Constant seat (the owner, 2026-12-21): when `constant` names a helper (claude-code) that has an agent on the panel and
+    is not the author's, that helper's agent is always the first judge. The second judge is drawn fresh for each vote
+    among the other helpers, and the third seat, `reserve`, is drawn with it and is the first to sit in for a silent
+    judge. Only helpers of `pool` (those that can resume their session) are drawn. If the author is of the constant
+    helper, or the panel has no such agent, or too few helpers remain, the draw is the plain one above."""
     if not isinstance(seed, str) or not _SEED.fullmatch(seed):
         raise PanelError("the seed is 16 to 64 hex digits")
     if not isinstance(author, str) or not _NAME.fullmatch(author) or author_platform not in PANEL_PLATFORMS:
@@ -176,8 +197,18 @@ def pick(seed: str, key: str, author: str, author_platform, members) -> Roles:
         if p in PANEL_PLATFORMS and n != author and isinstance(n, str) and _NAME.fullmatch(n):
             by_helper.setdefault(p, set()).add(n)
     others = sorted((min(names, key=rank) for p, names in by_helper.items() if p != author_platform), key=rank)
+    if constant and constant != author_platform and by_helper.get(constant):
+        fixed = min(by_helper[constant], key=rank)
+        drawn = _drawn(by_helper, rank, (author_platform, constant), pool, vote)
+        if drawn:
+            return Roles(author, (fixed, drawn[0]), False, drawn[1] if len(drawn) > 1 else None, vote, fixed)
+    if constant and constant == author_platform and vote is not None:
+        drawn = _drawn(by_helper, rank, (author_platform,), pool, vote)
+        if len(drawn) >= 2:
+            return Roles(author, (drawn[0], drawn[1]), False, drawn[2] if len(drawn) > 2 else None, vote, None)
     if len(others) >= 2:
-        return Roles(author, (others[0], others[1]))
+        reserve = others[2] if len(others) > 2 else None
+        return Roles(author, (others[0], others[1]), False, reserve)
     own = sorted(by_helper.get(author_platform, ()), key=rank)
     if not others or not own:
         raise PanelError("a helper of the panel has no agent that may judge")
@@ -369,6 +400,13 @@ def settled(rows) -> list:
     return [r for r in latest.values() if r.get("match") is not None]
 
 
+def is_silent(row) -> bool:
+    """A row of a vote where a judge gave no well formed verdict (`votes` holds a `none`). Such a row says nothing about
+    whether the panel agrees with the owner, so it never counts as an agreeing row (Q-1132, the owner, 2026-12-21)."""
+    votes = row.get("votes") if isinstance(row, dict) else None
+    return isinstance(votes, list) and any(isinstance(v, dict) and v.get("verdict") == "none" for v in votes)
+
+
 def needed_ok(needed) -> bool:
     return isinstance(needed, int) and not isinstance(needed, bool) and 0 <= needed <= SHADOW_NEEDED
 
@@ -381,7 +419,7 @@ def may_turn_on(rows, cls: str, needed: int = SHADOW_NEEDED) -> tuple:
     condition of a merge, an approval or an answer still holds. A number that is not allowed counts as 20."""
     if not needed_ok(needed):
         needed = SHADOW_NEEDED
-    mine = [r for r in rows or () if isinstance(r, dict) and r.get("class") == cls]
+    mine = [r for r in rows or () if isinstance(r, dict) and r.get("class") == cls and not is_silent(r)]
     good = [r for r in mine if r.get("match") is True and not (r.get("panel") == MERGE and r.get("fixed_later"))]
     if needed == 0:
         return True, len(good)

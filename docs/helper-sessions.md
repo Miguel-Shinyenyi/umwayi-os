@@ -84,6 +84,10 @@ run on a real helper, and the flip is an edit of this table (a test lists every 
 | vibe | Vibe | `--resume` | unverified (assumed until a real run) |
 | agy | Agy | no run path yet | unverified (assumed until a real run) |
 | antigravity | Antigravity (the program `agy`) | `--conversation` | unverified (assumed until a real run) |
+| cursor | Cursor agent | `--resume ID` | unverified (trial, assumed until a real run) |
+| gemini | Gemini | `--resume ID` | unverified (trial, assumed until a real run) |
+| grok | Grok | `-r ID` | unverified (trial, assumed until a real run) |
+| hermes | Hermes | `--resume ID` | unverified (trial, assumed until a real run) |
 
 ## Decisions log
 
