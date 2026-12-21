@@ -682,7 +682,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     if note:
         out(f"Heads up: project {project.id}: {PIN_TEXT[note]} ({note}). The slice goes on.")
     if not snapshot.take_lease(store, int(now()), slice_s + 2 * MARGIN_S):
-        out(f"project {project.id}: another container holds the lease. Nothing was done.")
+        out(f"project {project.id}: another container holds the lease{lease_words(store, now())}. Nothing was done.")
         return dict(result, exit=0, why="lease_held")
     commit()
     started = now()
@@ -843,6 +843,20 @@ def _restore_term(previous) -> None:
             pass
 
 
+LEASE_SLICE_WORDS = ("; that is longer than a shell holds it, so it comes from a slice: a fresh shell opened after the slice ends "
+                     "reads the Volume again")
+
+
+def lease_words(store, now) -> str:
+    """G-0386 (Q-1139): ` until YYYY-MM-DDTHH:MM:SSZ` from the number in the lease file, and, when that end is more than 4 hours
+    away, the words that it comes from a slice. Empty when the number cannot be read. Fixed words and one time, nothing else."""
+    end = snapshot.lease_end(store)
+    if end is None:
+        return ""
+    when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(end))
+    return f" until {when}" + (LEASE_SLICE_WORDS if end - int(now) > SHELL_LEASE_S else "")
+
+
 SHELL_LEASE_S = 4 * 3600  # how long a session may hold the project: no slice starts meanwhile
 
 
@@ -856,7 +870,8 @@ def open_shell(project, store, *, run=_run, exists=user_exists, environ=None, co
     environ = os.environ if environ is None else environ
     result = {"project": project.id, "exit": None, "restored": None, "saved": None, "why": None}
     if not snapshot.take_lease(store, int(now()), SHELL_LEASE_S):
-        out(f"project {project.id}: another container holds the lease (a slice is running). Try again when it has ended.")
+        out(f"project {project.id}: another container holds the lease{lease_words(store, now())} (a slice is running). "
+            "Try again when it has ended.")
         return dict(result, exit=3, why="lease_held")
     commit()
     try:

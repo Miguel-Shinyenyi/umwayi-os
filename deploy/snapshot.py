@@ -382,6 +382,15 @@ def take_lease(store, now: int, ttl_s: int) -> bool:
         return False
 
 
+def lease_end(store):
+    """The end of the lease, in seconds since 1970, or None when there is no lease file or it holds no whole number. Only that
+    number is read; nothing else of the file is ever shown."""
+    try:
+        return int((Path(store) / LEASE).read_text(encoding="ascii").strip())
+    except (OSError, ValueError, UnicodeError):
+        return None
+
+
 def release(store) -> None:
     try:
         (Path(store) / LEASE).unlink()

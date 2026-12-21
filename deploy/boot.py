@@ -28,6 +28,13 @@ ENV = "UMWAYI_BOOT"
 # Off, a marker of today is ignored. Every other guard stays: a goal in play, the kill and stop flags, the daily cap, no
 # plannable row, no guide, UMWAYI_BOOT=0, and one try per slice (the driver keeps it, `Driver.boot_first_goal`).
 DAY_LIMIT = False
+# The owner, 2026-12-21: at most this many goal starts of Boot in one UTC day. A hard ceiling that open mode, DAY_LIMIT and the
+# daily cap cannot lift: the deployed app runs a slice every 6 hours with nobody there. Lower it by editing this number.
+# The word UMWAYI_BOOT_PER_DAY may lower it (a whole number from 0 up to this one; anything else is ignored). 0 means no start.
+BOOT_STARTS_PER_DAY = 6
+ENV_PER_DAY = "UMWAYI_BOOT_PER_DAY"
+COUNT_PREFIX = "boot-count-"  # one whole number a day in the root's .umwayi/, raised at a start and never lowered
+TOLD_PREFIX = "boot-ceiling-told-"  # present once the ceiling was told to the owner today
 BOOT_TEXT = ("Read the open queue of this project and make a plan for the next small tasks, one task each. "
              "Change no file in this goal.")
 START_TIMEOUT_S = 1800
@@ -39,6 +46,11 @@ LINE_NO_PLAN = ("Boot: no plan was made (the goal command ended with code {code}
                 "Read the reason above, then plan the goal again.")
 LINE_SKIP_MARKER = ("Boot: skipped, a try was already made today (marker {marker} in .umwayi/, {when}); remove it to try again: "
                     "rm .umwayi/{marker}")
+LINE_SKIP_CEILING = ("Boot: skipped, the daily ceiling of {n} goal starts is reached (resets at 00:00 UTC); lower or raise it in "
+                     "deploy/boot.py BOOT_STARTS_PER_DAY.")
+LINE_SKIP_COUNT = "Boot: skipped, the start counter of today could not be read, so the ceiling counts as reached."
+LINE_TODAY = "Boot today: {t} of {n} starts, {u} UU planned"
+TEXT_CEILING = "Boot ceiling of {n} goal starts reached today."
 LINE_SKIP_SLICE = "Boot: skipped, a try was already made in this slice."
 LINE_SKIP_PLAY = ("Boot: skipped, {what} is still in play (not stopped, not refused). Plan it, approve its plan, or stop it "
                   "with `goal stop {first}`.")
@@ -76,6 +88,72 @@ def _why(exc) -> str:
     text = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
     text = scribe.scrub_message(text, WHY_MAX)
     return text if text else "no message"
+
+
+def ceiling(environ=None) -> int:
+    """The starts a day Boot may make: the constant, lowered by UMWAYI_BOOT_PER_DAY when that is a whole number from 0 to the
+    constant. A larger number, a word or an empty value is ignored: the word can only make Boot stricter."""
+    try:
+        raw = str((environ or {}).get(ENV_PER_DAY, "")).strip()
+        if raw.isdigit() and int(raw) <= BOOT_STARTS_PER_DAY:
+            return int(raw)
+    except (TypeError, ValueError):
+        pass
+    return BOOT_STARTS_PER_DAY
+
+
+def read_count(root, today):
+    """The starts Boot made today: 0 when the file is not there, None when it is there and is not a whole number or cannot
+    be read (the caller then counts the ceiling as reached)."""
+    path = Path(root) / MARKER_DIR / f"{COUNT_PREFIX}{today}"
+    if not path.exists():
+        return 0
+    try:
+        text = path.read_text(encoding="ascii").strip()
+        return int(text) if text.isdigit() else None
+    except (OSError, UnicodeError, ValueError):
+        return None
+
+
+def raise_count(root, today) -> bool:
+    """One more start today. The file is written whole and renamed. Nothing in this module lowers it, and the removal of the
+    day marker leaves it alone. False when it could not be written or read first."""
+    count = read_count(root, today)
+    if count is None:
+        return False
+    path = Path(root) / MARKER_DIR / f"{COUNT_PREFIX}{today}"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(f"{count + 1}\n", encoding="ascii")
+        tmp.replace(path)
+        return True
+    except OSError:
+        return False
+
+
+def today_line(root, today, environ=None) -> str:
+    """`Boot today: T of N starts, U UU planned`, printed at the start of every slice. An unreadable counter says so."""
+    count = read_count(root, today)
+    n = ceiling(environ)
+    if count is None:
+        return f"Boot today: the start counter could not be read, the ceiling is {n} starts"
+    return LINE_TODAY.format(t=count, n=n, u=count * first_goal.PLAN_UU)
+
+
+def _tell_owner(root, today, text, environ) -> None:
+    """One notify a day when the ceiling is first met: a flag file keeps the second slice from sending it again. The text is
+    fixed words and a number; the topic is never read here (deploy/notify.py keeps it)."""
+    flag = Path(root) / MARKER_DIR / f"{TOLD_PREFIX}{today}"
+    if flag.exists():
+        return
+    try:
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.write_text(today + "\n", encoding="ascii")
+        from deploy import notify
+        notify.send(notify.Message(f"boot_ceiling:{today}", "owner", text), environ)
+    except Exception:  # noqa: BLE001  a message about the ceiling never stops a slice
+        pass
 
 
 def start_argv(root: str, guide: str) -> list:
@@ -205,10 +283,15 @@ def waiting_line(goal, panel_approves=False, rows_needed=None) -> str:
 
 def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, today, environ, kill_stopped, stop_asked,
          out, log, run, approve=None, plan_ok=None, plannable=None, no_goal=None, guide_of=None, goals_of=None,
-         waiting_plan=None, rows_needed=None, open_mode=None) -> bool:
+         waiting_plan=None, rows_needed=None, open_mode=None, tell=None) -> bool:
     """One try at the first goal. True when a goal was started. Every seam has a real default; a test passes fakes."""
     try:
         if str(environ.get(ENV, "")).strip() == "0" or kill_stopped or stop_asked:
+            return False
+        count, top = read_count(root, today), ceiling(environ)
+        if count is None or count >= top:  # G-0386: the hard ceiling comes before every other skip; open mode cannot lift it
+            out(LINE_SKIP_COUNT if count is None else LINE_SKIP_CEILING.format(n=top))
+            (tell or _tell_owner)(root, today, TEXT_CEILING.format(n=top), environ)
             return False
         marker = Path(root) / MARKER_DIR / f"boot-{today}"
         if DAY_LIMIT and marker.exists():  # G-0384: the owner turned the day limit off; the marker is still written
@@ -236,6 +319,9 @@ def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, to
             return False
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text(today + "\n" + time.strftime("at %H:%M:%SZ", time.gmtime()) + "\n", encoding="utf-8")
+        if not raise_count(root, today):  # counted before the start, so a start whose plan fails still counts
+            out(LINE_SKIP_COUNT)
+            return False
         out(LINE_START.format(plan=first_goal.PLAN_UU, goal=first_goal.GOAL_UU))
         before = set((goals_of or _goals)(root))
         code = run(start_argv(str(root), guide))

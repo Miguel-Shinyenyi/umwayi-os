@@ -734,6 +734,7 @@ class Driver:
         if problem:
             self.out(f"No: project {self.p.id} could not be prepared ({problem}). Nothing was started.")
             return Result(2, problem)
+        self.print_boot_today()
         self.care_root()
         self.record_merged()
         self.care_goals()
@@ -914,6 +915,16 @@ class Driver:
             if str(self.environ.get(env_name, "")).strip() == "1" and word in table:
                 self.out(f"Project {self.p.id}: {name}: {table[word]}")
         except Exception:  # noqa: BLE001  a report line never stops the slice
+            pass
+
+    def print_boot_today(self) -> None:
+        """G-0386 (guide G-0354 point 3, Q-1123): `Boot today: T of N starts, U UU planned`, the first line the driver prints. The
+        container prints the switch line before the root is restored, and the counter lives in the root, so this line follows it
+        directly. A report line never stops the slice."""
+        try:
+            from deploy import boot
+            self.out(f"[{self.p.id}] " + boot.today_line(self.root, self.today(), self.environ))
+        except Exception:  # noqa: BLE001
             pass
 
     def print_spent(self) -> None:
