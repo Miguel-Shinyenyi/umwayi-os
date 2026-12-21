@@ -536,7 +536,7 @@ absent from every child, and a test sets such names and checks that none reaches
 | `HELPER_VARS` (`CLAUDE_CODE_OAUTH_TOKEN`) | `deploy/container.py:38` | the Claude status check and the Claude turn, and only when the project is the admin's |
 | `CHILD_ENV_NAMES` (the plain environment names) | `deploy/seedqueue.py:110` | the `goal next` child |
 
-`umwayi/agents.py:192` holds a different list with the same name, `CHILD_ENV_NAMES`, for the helpers a goal run starts. It is not the
+`umwayi/agents.py:205` holds a different list with the same name, `CHILD_ENV_NAMES`, for the helpers a goal run starts. It is not the
 list of the slice's children. A test reads each line above and fails when a definition moves, so the table cannot go stale.
 `GH_TOKEN` and `GITHUB_TOKEN` reach the `goal next` child and no other child. The Claude token reaches the Claude status check and
 the Claude turn of the admin's project, and no other CLI. No other secret name reaches any child.
