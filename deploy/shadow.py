@@ -832,10 +832,15 @@ def retry_due(file, number, head, day_left, today=None) -> bool:
     return bool(rows) and len(rows) < SILENT_ASKS_PER_DAY and bool(row_silent(rows[-1]))
 
 
+# The owner, 2026-12-21 (Q-1145): a judge is called in only from the platforms proven to resume their session.
+JUDGE_RESUME_PLATFORMS = ("claude-code", "muse", "opencode", "copilot", "droid")
+
+
 def reseat_next(root, builder, names, roles: panel.Roles, silent: str):
     """The next member of the panel's list that can sit in for a judge that stayed silent, or None. It is of another
     platform than the silent judge and than the judge that answered, so the vote stays one of two different helpers;
-    it is not the author, not a seated judge and not an agent that writes. None when there is no such member."""
+    it is not the author, not a seated judge and not an agent that writes, and its platform is one of
+    `JUDGE_RESUME_PLATFORMS`. None when there is no such member."""
     try:
         order = list(names)
         plats = platforms_of(root, order)
@@ -849,7 +854,7 @@ def reseat_next(root, builder, names, roles: panel.Roles, silent: str):
             if name in (silent, builder, *seated) or name in writers:
                 continue
             plat = plats[order.index(name)]
-            if plat is None or plat == mine or plat in closed:
+            if plat is None or plat == mine or plat in closed or plat not in JUDGE_RESUME_PLATFORMS:
                 continue
             return name
     except Exception:  # noqa: BLE001  closed: with no seat the vote is as it was
