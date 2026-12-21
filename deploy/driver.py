@@ -416,15 +416,21 @@ class Driver:
         plans = rootstate.read(self.root, self.today()).plans
         if not plans:
             return []
-        number = lambda name: int(name.split("-", 1)[1])  # noqa: E731
-        newest = -1
+        # G-0420: a goal id is `G-` then an optional side letter (Modal makes `G-M0011`) then digits. The numbers of one side are
+        # compared with each other only: a plan of another side is never called old for a goal that side did not approve.
+        def key(name):
+            m = re.fullmatch(r"G-([A-Za-z]*)(\d+)", name) if isinstance(name, str) else None
+            return (m.group(1), int(m.group(2))) if m else None
+        newest = {}
         for name in gs.list_goals(self.root):
             try:
-                if gs.read_goal(self.root, name).get("approved"):
-                    newest = max(newest, number(name))
+                k = key(name)
+                if k is not None and gs.read_goal(self.root, name).get("approved"):
+                    newest[k[0]] = max(newest.get(k[0], -1), k[1])
             except Exception:  # noqa: BLE001
                 continue
-        return sorted((g for g in plans if number(g) < newest), key=number)
+        old = [g for g in plans if key(g) is not None and key(g)[1] < newest.get(key(g)[0], -1)]
+        return sorted(old, key=lambda g: (key(g)[0], key(g)[1]))
 
     def stop_old_plans(self) -> list:
         """Before the loop: stop at most MAX_OLD_PLANS old plans (`old_plans`) with umwayi's own `goal stop`, one logbook entry

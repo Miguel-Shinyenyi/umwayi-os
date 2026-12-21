@@ -1492,6 +1492,10 @@
    "seconds": 1.0,
    "shard": 4
   },
+  "tests/test_g0420_old_plans_fault.py": {
+   "seconds": 1.0,
+   "shard": 6
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

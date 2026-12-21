@@ -404,6 +404,7 @@
   "tests/test_g0417_judge_probe.py": [],
   "tests/test_g0418_shadow_window.py": [],
   "tests/test_g0419_seed_shadow_rows.py": [],
+  "tests/test_g0420_old_plans_fault.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
