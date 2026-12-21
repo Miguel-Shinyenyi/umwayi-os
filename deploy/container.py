@@ -152,6 +152,8 @@ def child_environ(project, environ) -> dict:
         env["UMWAYI_COOPERATIVE_CONTAINER"] = "1"
     if str((environ or {}).get("UMWAYI_SHARED_SESSIONS", "")).strip() == "1":  # G-0390: the shared session design reaches the child (a word, never a value)
         env["UMWAYI_SHARED_SESSIONS"] = "1"
+    from umwayi import clienable
+    env.update(clienable.passed_on(environ))  # G-0427: the CLIs the owner switched on or off reach the driver (words 0 and 1)
     return env
 
 
@@ -794,7 +796,12 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     the token variable). Only the folder of the project's owner is read (`project.owner`, a user id); with no owner, or
     no folder for it, no sign in file is copied and a CLI that needs one is not signed in. There is no fallback. `save_logins(payload)` keeps refreshed sign in files (default: write them into `logins`)."""
     environ = os.environ if environ is None else environ
-    capture = _capture if capture is None and run is _run else capture  # a fake runner never gets the real capture
+    capture = _capture if capture is None and run is _run else capture
+    try:
+        from umwayi import clienable
+        clienable.export(store, environ)  # G-0427: the owner's CLI flags become words of the environment: every probe and the driver child read them there
+    except (TypeError, OSError, ValueError):
+        pass  # a fake runner never gets the real capture
     result = {"project": project.id, "label": LABEL, "exit": None, "restored": None, "saved": None, "why": None}
     mode_prev = []  # G-0390: the process environment word of the session design before this slice set it (restored at the end)
     if not project.enabled:
@@ -810,7 +817,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     if lim.get("ended"):  # G-0399: said once, on the slice where the pause ran out
         out(switches.LINE_LIMITS_ENDED % (switches.LIMITS_DAYS, project.id))
     if only_first:  # G-0379: the owner sees the most an only-this run can spend before it starts
-        out(switches.expected_line(len(SESSION_CLIS), *session_creates(project, environ)))
+        out(switches.expected_line(len(session_clis(environ)), *session_creates(project, environ)))
     fallback = {}  # the Claude fallback call is a real model call: at most one per slice, both reports share this
     report = signin_report(project, environ, which, run, capture, fallback=fallback)
     for line in report["lines"]:  # one line per helper, names only, before anything is restored or started
@@ -880,7 +887,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         states = switch_states(project, store, environ)  # G-0375: every step that spends requests is off until the owner turns it on
         from umwayi import switches
         for name in switches.NAMES:
-            out(switches.line(name, states[name], project.id, len(SESSION_CLIS)))
+            out(switches.line(name, states[name], project.id, len(session_clis(environ))))
         mode_on = states.get(switches.MODE_NAME) is True  # G-0390 (Q-1146): the session design; per agent is the default, shared_sessions turns the shared one on
         if mode_on:
             out(switches.LINE_MODE_ON % project.id)
@@ -1129,6 +1136,21 @@ def main(argv=None, out=print, **kw) -> int:
             out("usage: python3 -m deploy.container session-probe-now PROJECT [--dry-run] [--again] [--projects FILE] [--store DIR]")
             return 64
         return session_probe_now(project, options.get("--store", f"/vol/{project.id}"), dry_run=dry, out=out, again=again, **kw)["exit"]
+    if argv and argv[0] == "cli":  # G-0427: the owner's switch of each CLI: list, enable, disable, reset
+        try:
+            tail = [a for a in argv[2:]]
+            options = {}
+            while len(tail) >= 2 and tail[-2] in ("--projects", "--store"):
+                options[tail[-2]] = tail[-1]
+                tail = tail[:-2]
+            if len(argv) < 3:
+                raise ValueError
+            project = pj.find(pj.load(options.get("--projects", pj.FILE)), argv[1])
+        except (ValueError, pj.ProjectsError):
+            out("usage: python3 -m deploy.container cli PROJECT list | enable NAME | disable NAME | reset NAME [--projects FILE] [--store DIR]")
+            return 64
+        from umwayi import clienable
+        return clienable.command(tail, options.get("--store", f"/vol/{project.id}"), project.id, environ=os.environ, out=out)
     if argv and argv[0] == "switch":
         try:
             if len(argv) < 4 or len(argv) % 2 or argv[3] not in ("on", "off"):
@@ -1256,6 +1278,8 @@ def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out
             return done
 
         for cli, route in PROBE_ROUTES.items():
+            if not cli_on(cli):  # G-0427: a CLI the owner switched off is not probed
+                continue
             if cli not in installed["present"]:
                 if cli in reasons:
                     out(f"probe_routes: {cli}: login folder refused ({reasons[cli]}), skipped")
@@ -1306,7 +1330,7 @@ def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out
 # `UMWAYI_PROBE` turns it off (`0`) or on (`1`); with no word it is on inside a Modal container (`MODAL_IS_REMOTE=1`) and off
 # anywhere else, so a test or a Mac run never starts a probe by accident. A word, never a value.
 PROBE_ENV = "UMWAYI_PROBE"
-SLICE_PROBE_ROUTES = dict(PROBE_ROUTES, cursor="cursor", grok="grok", gemini="gemini", hermes="hermes")  # CLI name -> route; only those in the route table are used
+SLICE_PROBE_ROUTES = dict(PROBE_ROUTES, cursor="cursor", grok="grok", gemini="gemini", hermes="hermes")  # CLI name -> route; only those in the route table are used (the owner's switches are read by slice_routes)
 PROBE_CWD = ".probe-cwd"  # a folder of the project user inside its home: a probe's working folder
 COUNT_CLIS = tuple(dict.fromkeys(HELPER_COMMANDS + ("cursor", "grok", "gemini", "hermes")))  # G-0373: both are routes; the image installs neither
 
@@ -1342,7 +1366,7 @@ def probe_slice(project, on_volume, which, out, slice_s, now=time.time, runner=N
     if slice_s < probecount.MIN_LEFT_S:
         out(f"project {project.id}: probe skipped, under {probecount.MIN_LEFT_S} seconds of the slice are left.")
         return 0
-    routes = {cli: route for cli, route in SLICE_PROBE_ROUTES.items()
+    routes = {cli: route for cli, route in slice_routes().items()
               if routetable.get(route) is not None and on_volume.get(cli) and which(cli)}
     todo = probecount.due(root, list(routes.values()), now())
     if not todo:
@@ -1394,11 +1418,11 @@ def helpers_in_use(project, on_volume, which, environ, out, now=None) -> None:
     from umwayi import probecount, routetable
 
     root = os.path.join(project.home, "root")
-    installed = [cli for cli in COUNT_CLIS if which(cli)]
+    installed = [cli for cli in count_clis(environ) if which(cli)]
     signed = {cli for cli in installed if on_volume.get(cli)}
     if "claude" in installed and (environ or {}).get("CLAUDE_CODE_OAUTH_TOKEN") and token_allowed(project, environ):
         signed.add("claude")
-    route_of = {cli: route for cli, route in SLICE_PROBE_ROUTES.items() if routetable.get(route) is not None}
+    route_of = {cli: route for cli, route in slice_routes(environ).items() if routetable.get(route) is not None}
     working, unprobed, out_ = probecount.groups(root, installed, route_of, signed, now)
     out(probecount.line(project.id, working, unprobed, out_))
     for cli in working:
@@ -1436,6 +1460,24 @@ def probe_step(project, on_volume, which, environ, out, slice_s, now=time.time, 
 # does not count.
 SESSION_PLATFORM = {"claude": "claude-code", "muse": "muse"}  # CLI -> platform of helpersession; the others have no flag here
 SESSION_CLIS = tuple(dict.fromkeys(HELPER_COMMANDS + ("cursor", "grok", "gemini", "hermes")))
+
+
+def cli_on(cli, environ=None) -> bool:
+    """G-0427 (owner, 2026-12-21): True when the owner has not switched this CLI off (umwayi/clienable.py; the slice puts the owner's flags into the environment)."""
+    from umwayi import clienable
+    return clienable.is_on(cli, environ)
+
+
+def slice_routes(environ=None) -> dict:
+    return {c: r for c, r in SLICE_PROBE_ROUTES.items() if cli_on(c, environ)}
+
+
+def count_clis(environ=None) -> tuple:
+    return tuple(c for c in COUNT_CLIS if cli_on(c, environ))
+
+
+def session_clis(environ=None) -> tuple:
+    return tuple(c for c in SESSION_CLIS if cli_on(c, environ))
 
 
 def _session_program(cli, which):
@@ -1817,10 +1859,10 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
         cut = not sessions_on  # G-0375: the session switch is off (the rows may still run): no helper is asked
         if only and sessions_on:  # G-0382 (Q-1098): the real ceiling of this run, counted from the helper names of this project
             from umwayi import switches as _sw
-            names = sum(len(_agent_names(root, SESSION_PLATFORM.get(c), c)) for c in SESSION_CLIS if _session_program(c, which))
+            names = sum(len(_agent_names(root, SESSION_PLATFORM.get(c), c)) for c in session_clis(environ) if _session_program(c, which))
             out(_sw.CEILING_LINE % (_sw.TURNS_PER_HELPER * names, names, _sw.TURNS_PER_HELPER))
             out(_sw.REFRESH_LINE % (orient.REFRESH_TURNS, orient.REFRESH_DAYS))  # G-0383 (Q-1108)
-        for cli in SESSION_CLIS:
+        for cli in session_clis(environ):
             if cut:
                 break
             found = _session_program(cli, which)
@@ -1976,7 +2018,7 @@ def judge_probe_phase(project, on_volume, which, out, slice_s, now, begun, count
     from deploy import judgeprobe
     found_of = lambda cli: _session_program(cli, which)  # noqa: E731
     signed = lambda cli: bool(on_volume.get(cli) or cli == "opencode")  # noqa: E731
-    present = [c for c in judgeprobe.JUDGES if found_of(c) and signed(c)]
+    present = [c for c in judgeprobe.JUDGES if cli_on(c) and found_of(c) and signed(c)]  # G-0427: a CLI the owner switched off is not asked
     worked = set(counts.get("worked") or ())
     unfit = [c for c in present if sessions_on and c not in worked]
     prompt = judgeprobe.build_prompt(cwd_root or cwd)
@@ -2012,6 +2054,9 @@ def acp_probe_phase(project, on_volume, which, out, slice_s, now, begun, counts,
     `session/load` of its id. Two requests, counted in `counts['acp_turns']`. Skipped with one fixed line when there is no time left."""
     from deploy import acpprobe
     found = _session_program("opencode", which)
+    if not cli_on("opencode"):  # G-0427: the owner switched OpenCode off
+        out(acpprobe.LINE_SKIPPED % "switched_off")
+        return {"requests": 0, "result": "skipped"}
     if slice_s - int(now() - begun) < acpprobe.TURN_S + 30:
         out(acpprobe.LINE_SKIPPED % "no_time")
         return {"requests": 0, "result": "skipped"}

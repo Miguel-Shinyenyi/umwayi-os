@@ -63,7 +63,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from umwayi import __version__, acp, agentflags, budget, codemap, confine, credits, helpersession, kill, logbook, miniyaml, modelturn, muse, orient, routeplatform, routetable, routetable, rules, runlock, seatbelt, taskqueue, telemetry, toolcheck, trouble, units, watched
+from umwayi import __version__, acp, agentflags, budget, clienable, codemap, confine, credits, helpersession, kill, logbook, miniyaml, modelturn, muse, orient, routeplatform, routetable, routetable, rules, runlock, seatbelt, taskqueue, telemetry, toolcheck, trouble, units, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 AGENTS_FILE = "agents.yaml"
@@ -4085,6 +4085,8 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
         model = None  # the agent's own model is the one in the inline config; nothing is passed on the command line
     if agent.platform not in PLATFORMS:
         raise UsageError("agent: unknown platform. Nothing was started.")
+    if not clienable.agent_is_on(agent.platform):  # G-0427 (owner): the CLI of this agent is switched off; refused like a used-up model (exit 2), not a fault of the agent
+        return Result(2, [clienable.off_line(agent.name, agent.platform)])
     prompt = check_prompt(prompt, agent.platform)
     options = check_options(agent, cap_uu, model, effort)
     if scope_file is not None:

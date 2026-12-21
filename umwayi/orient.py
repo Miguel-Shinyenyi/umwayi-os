@@ -29,7 +29,7 @@ import sys
 import time
 from pathlib import Path
 
-from umwayi import codemap, failurectx, helpersession, scribe
+from umwayi import clienable, codemap, failurectx, helpersession, scribe
 from umwayi.datarule import reads_user_text
 
 CAP = 48 * 1024  # the full text
@@ -385,6 +385,7 @@ def warm_failed_line(name, code, lines, seconds) -> str:
 
 LINE_WARM_BUSY = "Orientation: %s is busy, skipped. It gets the update at its next start."
 LINE_WARM_LIMIT = "Orientation: %s is at its usage limit, skipped. It gets the update at its next start."
+LINE_WARM_OFF = "Orientation: %s is switched off (its CLI), skipped."  # G-0427
 LINE_WARM_NONE = "Orientation: %s holds no session here, so it gets the short text at every start."
 
 
@@ -411,6 +412,9 @@ def limited(root, helper, now) -> bool:
 def _one(root, helper, run, go, out, build_map, environ, now):
     """One helper, once. Returns a word: ran, failed, skipped, dry, none."""
     name = helper.name
+    if not clienable.agent_is_on(helper.platform):  # G-0427: the owner switched this CLI off: no warm turn
+        out(LINE_WARM_OFF % name)
+        return "skipped"
     try:
         with helpersession.use(root, name, helper.platform, session=getattr(helper, "session", None), wait_s=0,
                                environ=environ) as sess:

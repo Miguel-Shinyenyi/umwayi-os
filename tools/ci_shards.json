@@ -1513,7 +1513,7 @@
    "shard": 2
   },
   "tests/test_g0424_paused_clis.py": {
-   "seconds": 8.7,
+   "seconds": 1.0,
    "shard": 4
   },
   "tests/test_g0425_muse_noise_opencode_judge.py": {
@@ -1523,6 +1523,10 @@
   "tests/test_g0426_spent_and_orient_order.py": {
    "seconds": 1.0,
    "shard": 6
+  },
+  "tests/test_g0427_cli_switch.py": {
+   "seconds": 1.0,
+   "shard": 3
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
