@@ -13,6 +13,7 @@ import json
 import re
 
 TURN_S = 90  # seconds for one run of `opencode acp`
+HOLD_S = 12  # seconds stdin stays open after the two lines: `opencode acp` ends at once when its stdin ends, before it answers `session/new` (read on the Mac, G-0428)
 REQUESTS = 2  # `opencode acp` is started twice
 PROTOCOL = 1
 _ID = re.compile(r"^[A-Za-z0-9_.:@/+=-]{1,200}$")
@@ -25,6 +26,12 @@ LINE_LOAD_FAILED = "ACP probe: opencode load failed (%s)"
 LINE_NOT_ADVERTISED = "ACP probe: opencode load not advertised"
 LINE_SKIPPED = "ACP probe: opencode skipped (%s)"
 SPENT_LINE = "Spent: acp_probe %d requests (measured this slice)"
+
+
+def hold_argv(found) -> list:
+    """The command of one run: `sh` feeds the two lines (its stdin), then keeps the pipe open for HOLD_S seconds, so `opencode acp` has
+    the time to answer `session/new` or `session/load`; it ends when the pipe closes. No new program is started by this file."""
+    return ["sh", "-c", '{ cat; sleep %d; } | "$0" acp' % HOLD_S, str(found)]
 
 
 def requests_text(method: str, cwd: str, session_id=None) -> str:
@@ -65,7 +72,7 @@ def created(text):
     if "error" in init:
         return None, False, "initialize_refused"
     if new is None:
-        return None, advertised, "no_session_answer"
+        return None, advertised, "closed_early"  # G-0428: the program answered `initialize` and ended before it answered `session/new`
     if "error" in new:
         return None, advertised, "refused"
     sid = (new.get("result") or {}).get("sessionId") if isinstance(new.get("result"), dict) else None
@@ -79,7 +86,7 @@ def loaded(text) -> str:
     got = answers(text)
     answer = got.get(2)
     if answer is None:
-        return "no_answer" if 1 not in got else "no_session_answer"
+        return "no_answer" if 1 not in got else "closed_early"
     if "error" in answer:
         return "refused"
     return "" if isinstance(answer.get("result"), (dict, type(None))) and "result" in answer else "bad_answer"
@@ -96,7 +103,7 @@ def step(out, found, run, cwd, ask_ok=True) -> dict:
     if not ask_ok:
         out(LINE_SKIPPED % "not_signed_in")
         return counts
-    argv = [found, "acp"]
+    argv = hold_argv(found)
     counts["requests"] += 1
     ok, text = run(argv, requests_text("session/new", cwd))
     sid, advertised, word = created(text if ok else "")

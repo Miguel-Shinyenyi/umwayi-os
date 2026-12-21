@@ -69,7 +69,7 @@ class PureStepTests(unittest.TestCase):
         _, _, asked = self.run_step({}, clis=("claude", "kimi", "amp") + judgeprobe.JUDGES)
         for never in ("claude", "kimi", "amp"):
             self.assertNotIn(never, asked)
-        self.assertEqual(tuple(asked), judgeprobe.JUDGES)
+        self.assertEqual(tuple(dict.fromkeys(asked)), judgeprobe.JUDGES)  # G-0428: a silent judge is asked once more, so its name comes twice
 
     def test_the_summary_counts_ok_silent_and_failed(self):
         got, lines, _ = self.run_step({"copilot": (True, "ready", GOOD), "droid": (False, "no_answer", "")})
@@ -138,7 +138,7 @@ class InSliceTests(Base):
         run, counts = self.run_probe()
         asked = [cli_of(w) for w in run.calls if is_judge_turn(w)]
         self.assertTrue(asked)
-        self.assertEqual(len(asked), len(set(asked)))
+        self.assertLessEqual(max(asked.count(c) for c in set(asked)), 2)  # G-0428: a silent judge is asked once more
         for cli in asked:
             self.assertIn(cli, judgeprobe.JUDGES)
         for never in ("claude", "kimi", "amp"):

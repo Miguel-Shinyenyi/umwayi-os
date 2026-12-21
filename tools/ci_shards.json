@@ -1528,6 +1528,10 @@
    "seconds": 1.0,
    "shard": 3
   },
+  "tests/test_g0428_acp_and_judge_exit.py": {
+   "seconds": 1.0,
+   "shard": 4
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

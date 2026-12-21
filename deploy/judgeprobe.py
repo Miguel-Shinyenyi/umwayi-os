@@ -25,6 +25,7 @@ QUESTION = ("Accept only when each task is small, has a check that can fail, nam
 LINE_OK = "Judge probe: %s verdict ok (%s)"
 LINE_SILENT = "Judge probe: %s silent (why %s)"
 LINE_FAILED = "Judge probe: %s failed (%s)"
+LINE_AGAIN = "Judge probe: %s asking once more with the verdict line shape (why %s)."  # G-0428: the vote's own retry, so the probe predicts the vote
 LINE_SKIPPED = "Judge probe: %s skipped (the probe time is used)"
 LINE_UNFIT = "Judge probe: %s skipped (its session probe did not work)"
 SUMMARY = "Judge probes: %d ok, %d silent, %d failed"
@@ -116,6 +117,13 @@ def step(out, clis, found_of, argv_of, ask, now, left_s, prompt, unfit=()) -> di
             counts["turns"] += 1
             ok, word, raw = ask(cli, argv)
             kind, line = line_for(cli, ok, word, raw)
+            if kind == "silent" and ok and now() - started < left_s:  # one more ask, as the vote does (`deploy/judgelog.py`)
+                from umwayi import verdictwhy
+                why = line[line.rindex("(why ") + 5:-1]
+                out(LINE_AGAIN % (cli, why))
+                counts["turns"] += 1
+                ok, word, raw = ask(cli, argv_of(cli, found, prompt + "\n\n" + verdictwhy.reminder(NONCE)))
+                kind, line = line_for(cli, ok, word, raw)
         except Exception as exc:  # noqa: BLE001  one helper never stops the others
             kind, line = "failed", LINE_FAILED % (cli, "fault")
         counts[kind] += 1

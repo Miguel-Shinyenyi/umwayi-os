@@ -58,7 +58,7 @@ def why_not(text, nonce) -> str | None:
 
 
 # G-0425 (Q-1188): why a judge run ended with a bad exit, in one fixed word. The text is the run's own output (never kept, never copied).
-EXIT_CLASSES = ("no_login", "no_model", "bad_args", "refused", "timed_out", "network", "other")
+EXIT_CLASSES = ("no_login", "no_model", "bad_args", "refused", "acp_closed", "acp_session", "acp_prompt", "timed_out", "network", "other")
 NO_RETRY = ("no_login", "no_model", "bad_args", "refused")  # asking the same judge again cannot help these
 _EXIT_WORDS = (
     ("no_login", ("not logged in", "not signed in", "sign in", "sign-in", "log in", "login", "unauthorized", "authentication", "credential",
@@ -67,6 +67,9 @@ _EXIT_WORDS = (
                   "providermodelnotfound")),
     ("bad_args", ("usage:", "unknown option", "unrecognized", "invalid argument", "unknown argument", "unknown command")),
     ("refused", ("refused", "not allowed", "nothing was started", "ask me first", "not usable", "permission denied")),
+    ("acp_closed", ("the agent closed the connection", "the connection to the agent was lost")),  # G-0428: the lines of umwayi/acp.py a failed ACP run prints
+    ("acp_session", ("gave no usable session id", "answered session/new with an error", "answered session/load with an error")),
+    ("acp_prompt", ("answered the prompt with an error",)),
     ("timed_out", ("timed out", "timeout")),
     ("network", ("connection", "econnreset", "enotfound", "dns", "network", "unreachable")),
 )
