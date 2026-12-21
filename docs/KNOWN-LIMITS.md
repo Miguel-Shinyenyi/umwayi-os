@@ -2616,6 +2616,14 @@ When the owner answers yes to a task whose spent UU is at or over its task budge
 - The packet sha is renewed with the new budget, so the next start does not stop for a changed packet. The raised budget may pass the per-day limit; each run is still capped by the per-run and day limits.
 - The allowance line also shows on the resume paths (a yes that goes on from a kept commit), since those print the same budget lines. Only the answer yes path grants; every other command is unchanged.
 
+### 571. The merge commit finder matches only a subject ending in the pull request number in parentheses
+
+The finder reads the local `main` history only and looks for exactly one commit whose subject ends literally with
+`(#N)`. It returns nothing when two commits match, when the subject merely contains `(#N)` earlier (as GitHub's default
+merge message does), when the commit is only on another branch, or when the commit has not reached the local repository.
+It does not fetch, verify that the commit is a squash merge, or read GitHub, and every git read is capped by the module's
+output limit.
+
 ## Agents
 
 ### 363. tests/agents/test_launch_env.py still expects other credentials to reach a cooperative helper

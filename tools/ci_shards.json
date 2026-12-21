@@ -436,6 +436,10 @@
    "seconds": 1.4,
    "shard": 2
   },
+  "tests/goal/test_goal_merge_commit.py": {
+   "seconds": 8.8,
+   "shard": 4
+  },
   "tests/goal/test_goal_next.py": {
    "seconds": 2.6,
    "shard": 2
