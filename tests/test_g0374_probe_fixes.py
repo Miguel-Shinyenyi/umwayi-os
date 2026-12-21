@@ -67,7 +67,7 @@ class ReasonTests(Base):
     def test_an_id_or_a_long_run_in_the_reason_is_redacted_and_the_line_is_cut(self):
         why = container.turn_reason(1, False, "bad session 3f2b8c1e-aaaa-bbbb-cccc-1234567890ab in the project folder and the words after it " * 3)
         self.assertNotIn("3f2b8c1e", why)
-        self.assertIn("<redacted>", why)
+        self.assertTrue("<redacted>" in why or "<id>" in why, why)  # G-0409: a uuid shows as <id>, a long run of other characters as <redacted>
         self.assertLessEqual(len(why), len("exit 1: ") + container.REASON_MAX)
 
     def test_no_reason_when_there_is_nothing_to_say(self):

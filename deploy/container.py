@@ -190,10 +190,12 @@ _EMAIL = re.compile(r"[^\s@:;,<>()\"']+@[^\s@:;,<>()\"']+")
 _BEARER = re.compile(r"(?i)\bbearer\s+\S+")
 _AFTER_WORD = re.compile(r"(?i)(\b(?:\w+[_-])?(?:token|key|secret|password)\b[^:=\n]*)[:=].*$")  # G-0379: api_key=, db-password: too
 _RUN = re.compile(r"[A-Za-z0-9_\-]{20,}")
+_UUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")  # G-0409: a session or thread id
+_ID_MARK = "\x02"
 # G-0321: the head is built from an ALLOWLIST. Only these characters survive, so a secret in a shape that no pattern knew
 # cannot pass: any other character is dropped, and any run of 20 or more token characters becomes `<redacted>` whatever
 # it looks like (a key, a JWT part, a long word). Three runs joined by dots (a JWT) become one placeholder.
-_KEEP = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;-_/()'\"!?=+")
+_KEEP = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;-_/()'\"!?=+\x02")
 _MARK = "\x00"
 PLACEHOLDER = "<redacted>"
 
@@ -212,14 +214,16 @@ def scrub_head(text) -> str | None:
         return None
     cleaned = _AFTER_WORD.sub(r"\1", first)  # the patterns see the line whole, before any character is dropped
     cleaned = _BEARER.sub("", _EMAIL.sub("", cleaned))
+    cleaned = _UUID.sub(_ID_MARK, cleaned)  # G-0409: an id is shown as `<id>` and counts as kept, so `session <id> not found` is not dropped as mostly a secret
     cleaned = "".join(c for c in cleaned if c in _KEEP)
     cleaned = _RUN.sub(_MARK, cleaned)
     cleaned = re.sub(_MARK + r"(?:\." + _MARK + r")+", _MARK, cleaned)
     cleaned = " ".join(cleaned.split())
     kept = len(cleaned.replace(_MARK, ""))
-    if not kept or (len(first) - kept) * 2 > len(first):
+    whole = len(_UUID.sub(_ID_MARK, first))  # G-0409: an id counts as one character here, so it does not make the line look like a secret
+    if not kept or (whole - kept) * 2 > whole:
         return None
-    return cleaned.replace(_MARK, PLACEHOLDER)[:STATUS_HEAD_MAX]
+    return cleaned.replace(_MARK, PLACEHOLDER).replace(_ID_MARK, "<id>")[:STATUS_HEAD_MAX]
 
 
 OUTPUT_LINES = 3  # lines of a failed run's output that are shown, each through `scrub_head`
@@ -991,6 +995,12 @@ def _end_logins(project, base, save, commit, out) -> None:
             written, refused = (save or (lambda payload: login_store.write_back(base, payload)))(changed) or (0, 0)
             commit()
             out(f"project {project.id}: refreshed sign in files kept on the private Volume: {written}, refused: {refused}.")
+            if refused:  # G-0409: which CLI and the fixed word, never a file name
+                try:
+                    named = login_store.refusals(base, changed)
+                except Exception:  # noqa: BLE001  the naming is a help, never a reason to lose the line above
+                    named = []
+                out(f"project {project.id}: sign in files refused: " + (", ".join(named) if named else "not named (the write itself failed)") + ".")
     except Exception:  # noqa: BLE001  a refresh that cannot be kept means the owner signs in again; the copies still go
         out(f"project {project.id}: refreshed sign in files could not be kept on the private Volume.")
     login_store.remove(project.home)

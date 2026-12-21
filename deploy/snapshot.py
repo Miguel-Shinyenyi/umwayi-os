@@ -89,8 +89,15 @@ LOGIN_EXCLUDES = tuple(path for paths in LOGIN_PATHS.values() for path in paths)
 # "without persisting session files to disk", so a normal run does persist them, and `rollout` is its word for such a file. On a
 # container they sit under `.codex/sessions` (the folder is absent on the owner's Mac, which shows only the database). The folder is
 # kept as a whole path; `auth.json` sits beside it, not in it. UNPROVEN: the next run prints the folder names after a failed resume.
+# G-0409 (the owner's Modal run 9, 2026-12-21): vibe created a session in one slice and could not resume it in the next, because
+# `.vibe` is a sign in path and a NEW session file made in a slice never reached the Volume. The owner's listing of
+# `.vibe/logs/session` (names only) shows `continue-pointers`, `plugins` and `unified`; the session folders of vibe are in `unified`.
+# Only that sub folder is kept, never `.vibe/logs/session` whole: G-0380 found `.install-keys.json` directly in it (a hard stop), so the
+# whole folder stays a sign in path. A file under `.vibe` with a credential like name is also left out of the snapshot (`_session_filter`).
+# Whether `unified` holds everything `vibe --resume ID` needs is unproven until a run.
 SESSION_PATHS = (".claude/projects", ".factory/sessions", ".copilot/session-state", ".kimi-code/sessions", ".grok/sessions",
-                 ".gemini/antigravity-cli/conversations", ".codex/sessions")
+                 ".gemini/antigravity-cli/conversations", ".codex/sessions", ".vibe/logs/session/unified")
+_VIBE_CRED_NAME = re.compile(r"(?i)auth|cred|token|secret|key|oauth|password")
 # G-0382 (the owner, 2026-12-20): codex keeps its thread state in a sqlite database inside `.codex`, beside its sign in file, and a
 # resume on Modal failed with "no rollout found" because nothing of it was kept. These three FILES (by name, the database and its
 # write ahead log and shared memory file) are kept; the folder around them stays a sign in path, so `auth.json`, its locks,
@@ -158,6 +165,8 @@ def _without_logins(info: tarfile.TarInfo):
 
 def _session_filter(info: tarfile.TarInfo):
     """Plain folders and files only, each at most SESSION_MAX_FILE: a link, a device or a huge file is left out."""
+    if _rel(info.name).startswith(".vibe/") and _VIBE_CRED_NAME.search(info.name.rsplit("/", 1)[-1]):
+        return None  # G-0409: a file of the vibe session folder named like a credential never enters a snapshot
     if info.isdir():
         return info
     if info.isreg() and info.size <= SESSION_MAX_FILE:

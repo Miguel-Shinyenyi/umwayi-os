@@ -359,6 +359,44 @@ def collect(mount, home) -> dict:
     return changed
 
 
+def _refusal(mount, rel, data, per_top) -> str | None:
+    """G-0409: the fixed word of why `write_back` would refuse one path, or None when it would write it. Reads nothing of a file."""
+    top = _top_of(rel) if safe_rel(rel) and allowed(rel) else None
+    if top is None:
+        return "path"
+    if not isinstance(data, (bytes, bytearray)):
+        return "kind"
+    if len(data) > MAX_FILE:
+        return "too_big"
+    if per_top.get(top, 0) >= MAX_FILES:
+        return "too_many"
+    if not _no_link_on_the_way(mount, rel):
+        return "symlink"
+    st = _lstat(os.path.join(str(mount), rel))
+    if st is None or not stat.S_ISREG(st.st_mode):
+        return "missing_file"
+    return None
+
+
+def refusals(mount, payload) -> list:
+    """G-0409: `["cli (reason)", ...]`, one entry per CLI and reason, for the paths of `payload` that `write_back` would refuse
+    (the rules are the same function). It names a CLI and a fixed word, never a file name or a value. A refusal that only shows
+    when the write itself fails (a full Volume) is not seen here."""
+    out, per_top = [], {}
+    items = payload.items() if isinstance(payload, dict) else ()
+    for rel, data in items:
+        why = _refusal(mount, rel, data, per_top)
+        if why is None:
+            top = _top_of(rel)
+            per_top[top] = per_top.get(top, 0) + 1
+            continue
+        top = _top_of(rel) if isinstance(rel, str) and safe_rel(rel) else None
+        entry = f"{_cli_of(top) or 'unknown'} ({why})" if top else f"unknown ({why})"
+        if entry not in out:
+            out.append(entry)
+    return sorted(out)
+
+
 def write_back(mount, payload) -> tuple:
     """Keep refreshed files on the Volume: `(written, refused)`, counts only. A file is written only when its path is
     safe, lies under a login path, already exists on the Volume as a regular file, has no symlink on the way, is at most
