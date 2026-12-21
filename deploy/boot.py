@@ -22,6 +22,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from deploy import first_goal, maingoal
+from umwayi import failurectx
 
 ENV = "UMWAYI_BOOT"
 # The owner, 2026-12-20: the once a day limit of Boot is OFF until the loop works perfectly. Set it True to return it (one line).
@@ -360,6 +361,7 @@ def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, to
             else:  # G-0397 (Q-1137): Boot stops its own goal when no plan was made: `goal stop` only makes things safer
                 stopped = stop(first_goal.start_argv(str(root), "x")[:5] + ["goal", "stop", goal])
                 out(LINE_STOPPED.format(goal=goal) if stopped == 0 else LINE_STOP_FAILED.format(goal=goal, code=stopped))
+            failurectx.note(root, "boot_stop", goal=goal, cls="no_plan", code=code)  # G-0400 (Q-1154)
             return True
         if goal is None or panel_approves:
             return goal is not None  # the panel approves, as it does for every plan of this project

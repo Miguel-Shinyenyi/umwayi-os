@@ -29,7 +29,7 @@ import sys
 import time
 from pathlib import Path
 
-from umwayi import codemap, helpersession, scribe
+from umwayi import codemap, failurectx, helpersession, scribe
 from umwayi.datarule import reads_user_text
 
 CAP = 48 * 1024  # the full text
@@ -434,6 +434,9 @@ def _one(root, helper, run, go, out, build_map, environ, now):
             helpersession.set_oriented(root, name, size, helper.platform, given=fingerprints(root, None, reads_user_text(root, name)))  # no record to write into: the next start is a new session and gets it all
         if not done:
             helpersession.mark_stale(root, name, helper.platform)
+            _code = getattr(result, "code", None)
+            failurectx.note(root, "warmup", agent=name, cls="exit_code" if isinstance(_code, int) else "never_ran",
+                            code=_code if isinstance(_code, int) else None)  # G-0400 (Q-1154): the facts, never the text
             out(warm_failed_line(name, getattr(result, "code", None), getattr(result, "lines", None), took))  # G-0399: why, in fixed words
             return "failed"
         out("orient %s: ok, %d bytes sent%s" % (name, size, " (refresh)" if refresh else ""))
@@ -441,6 +444,7 @@ def _one(root, helper, run, go, out, build_map, environ, now):
     except Exception:
         if go:
             helpersession.mark_stale(root, name, helper.platform)
+            failurectx.note(root, "warmup", agent=name, cls="other")  # G-0400 (Q-1154)
         out(LINE_WARM_FAILED % name)
         return "failed"
 
