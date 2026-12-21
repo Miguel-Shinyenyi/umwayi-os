@@ -1404,6 +1404,18 @@
    "seconds": 1.0,
    "shard": 5
   },
+  "tests/test_g0399_judge_not_builder.py": {
+   "seconds": 9.0,
+   "shard": 3
+  },
+  "tests/test_g0399_run8_reasons.py": {
+   "seconds": 9.0,
+   "shard": 1
+  },
+  "tests/test_g0400_failure_context.py": {
+   "seconds": 9.0,
+   "shard": 5
+  },
   "tests/test_g0401_revet.py": {
    "seconds": 1.0,
    "shard": 6
