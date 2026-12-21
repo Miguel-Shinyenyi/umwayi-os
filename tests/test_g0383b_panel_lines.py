@@ -196,7 +196,7 @@ class RouteCliTests(unittest.TestCase):
 
     def test_an_agents_file_that_names_a_route_as_platform_is_refused_with_the_reason(self):
         from umwayi import agents
-        for route in ("copilot", "droid"):
+        for route in ("ollama",):  # G-0387: copilot and the route CLIs with a session shape are agent platforms now; ollama stays a route
             with tempfile.TemporaryDirectory() as d:
                 text = "agents:\n  - name: u-%s\n    platform: %s\n    command: %s\n    workdir: %s\n" % (route, route, route, d)
                 loaded, problems = agents.check_text(text, Path(d))

@@ -63,7 +63,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from umwayi import __version__, acp, agentflags, budget, codemap, confine, credits, helpersession, kill, logbook, miniyaml, modelturn, muse, orient, routetable, rules, runlock, seatbelt, taskqueue, telemetry, toolcheck, trouble, units, watched
+from umwayi import __version__, acp, agentflags, budget, codemap, confine, credits, helpersession, kill, logbook, miniyaml, modelturn, muse, orient, routeplatform, routetable, routetable, rules, runlock, seatbelt, taskqueue, telemetry, toolcheck, trouble, units, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 AGENTS_FILE = "agents.yaml"
@@ -103,7 +103,7 @@ class Platform:
 def platform_names() -> tuple:
     """Every platform word the table knows: the four agent platforms, then the free routes (G-0304). The routes are
     disabled entries (umwayi/routetable.py); only the four can be an agent's platform."""
-    return tuple(PLATFORMS) + tuple(routetable.names())
+    return tuple(dict.fromkeys(tuple(PLATFORMS) + tuple(routetable.names())))  # G-0387: a route CLI is in both: named once
 
 
 def _route_note(pname) -> str:
@@ -128,6 +128,12 @@ PLATFORMS = {
     "muse": Platform("muse", ("muse",), ("cli",), "adapters/stdio/hook.py", (0, 0, 0), "--version",
                      "no minimum version is pinned until the real check (M3)"),
 }
+# G-0387 (the owner, 2026-12-21): the route CLIs are agent platforms too, like OpenCode and Muse. One entry per CLI of the route table
+# (umwayi/routeplatform.py); only the BUILT ones can be started, the rest are refused with a fixed sentence. A route run is cooperative:
+# the hook is the generic adapter and no hook runs inside the CLI.
+for _name in routeplatform.declared():
+    PLATFORMS[_name] = Platform(_name, (routeplatform.command_of(_name),), ("cli",), "adapters/stdio/hook.py", (0, 0, 0), "--version",
+                                "a route platform: no minimum version is pinned until a real check")
 MUSE_NO_CHAT = "agent: a Muse chat is not built: `agent run` starts `muse exec` (M2 part 2, step 2); `agent chat` is refused. Nothing was started."
 MUSE_VERSION_TIMEOUT = 15.0  # seconds for `muse --version`
 MUSE_OUTPUT_MAX = 1024 * 1024  # bytes of a Muse run's standard output kept for the model_gone scan (the first 1 MiB; every byte still reaches the terminal)
@@ -646,8 +652,8 @@ def check_text(text: str, root: Path) -> tuple:
             problem(f"{label}: confine must be true or false", "agents", i, "confine")
         writes = item.get("writes", False)
         if "writes" in item:
-            if pname != "muse":
-                problem(f"{label}: writes is only for platform muse", "agents", i, "writes")
+            if pname != "muse" and not routeplatform.is_route_platform(pname):  # G-0387: a route platform builds with writes: true too
+                problem(f"{label}: writes is only for platform muse or a route platform", "agents", i, "writes")
             elif not isinstance(writes, bool):
                 problem(f"{label}: writes must be true or false", "agents", i, "writes")
         env_keep = item.get("env_keep", [])
@@ -878,7 +884,7 @@ def check_text(text: str, root: Path) -> tuple:
                                 model if pname in ("opencode", "muse", "claude-code") else None,
                                 tuple(env_keep) if isinstance(env_keep, list) else (), confine is True,
                                 token_env if isinstance(token_env, str) and pname == "claude-code" else None,
-                                writes is True and pname == "muse",
+                                writes is True and (pname == "muse" or routeplatform.is_route_platform(pname)),
                                 tuple(models) if isinstance(models, list) and pname == "opencode" else (),
                                 tuple(fallbacks) if isinstance(fallbacks, list) and pname == "muse" else (),
                                 compaction if isinstance(compaction, str) and pname == "muse" else None,
@@ -1039,6 +1045,15 @@ def kiro_env(environ) -> dict:
     `whoami` and `login`."""
     return {k: v for k, v in environ.items()
             if k not in KIRO_CREDENTIAL_ENV and k not in AGENT_SOCKET_ENV and k not in OTHER_CREDENTIAL_ENV}
+
+
+def route_env(environ) -> dict:
+    """G-0387: the environment of a route platform start: umwayi's environment minus every credential name of the other platforms,
+    the code hosts and the SSH agent (the same lists as `claude_env`, `kiro_env` and `muse_env`). A route CLI is signed in by its own
+    login files, never by a key in the environment. Values are never read into a line."""
+    return {k: v for k, v in environ.items()
+            if k not in CLAUDE_CREDENTIAL_ENV and k not in KIRO_CREDENTIAL_ENV and k not in AGENT_SOCKET_ENV
+            and k not in OTHER_CREDENTIAL_ENV}
 
 
 def can_login(agent: Agent) -> bool:
@@ -1512,6 +1527,19 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
             raise UsageError(f"agent: {e}. Nothing was started.") from None
         except ValueError as e:
             raise UsageError(f"agent: {e}. Nothing was started.") from None
+        return _assert_allowed(argv, skip=len(argv) - 1, platform=agent.platform), None
+    if routeplatform.is_route_platform(agent.platform):  # G-0387: a route CLI run, the prompt last; never a chat, a login or a flag of the owner's
+        if mode != RUN or model is not None or effort is not None:
+            raise UsageError("agent: a route platform takes no chat, login, model or effort option here. Nothing was started.")
+        if not routeplatform.is_built(agent.platform):
+            raise UsageError(routeplatform.refusal(agent.platform))
+        sid = (getattr(session, "record", None) or {}).get("cli_id") if session is not None and checked_session(agent) is not False else None
+        resume = bool(session is not None and getattr(session, "resume", False) and isinstance(sid, str) and sid)
+        try:
+            argv = routeplatform.exec_argv(agent.platform, command_path, prompt if prompt is not None else "", sid, resume,
+                                           write=getattr(agent, "writes", False) is True)
+        except ValueError as e:
+            raise UsageError(str(e)) from None
         return _assert_allowed(argv, skip=len(argv) - 1, platform=agent.platform), None
     if (model is not None or effort is not None) and (mode != RUN or agent.platform not in ("claude-code", "kiro")):
         raise UsageError("agent: --model and --effort are only for agent run of a Claude Code or Kiro agent")
@@ -2069,6 +2097,46 @@ def _muse_checks(agent: Agent, plat: Platform, gate: Gate, root: Path, src: Path
     return gate
 
 
+ROUTE_VERSION_TIMEOUT = 15.0  # seconds for `NAME --version` of a route CLI
+ROUTE_COOPERATIVE = ("cooperative: no hook runs inside this CLI; a reader is started with the CLI's own words that deny tools, "
+                     "and only an agent row with writes: true gets the write words")
+
+
+def _route_checks(agent: Agent, plat: Platform, gate: Gate) -> Gate:
+    """G-0387: the checks of a route platform agent, in order, the first failure ends it: built, command, version, sign in,
+    enforcement. Reads only; starts no model. `NAME --version` runs in the workdir with the allow-listed environment of
+    `enforced_env`. The sign in line comes from `umwayi/signincheck.py` (a status command it knows is run by the container, not here):
+    a CLI with no read only status command says so, and the first run shows it. Enforcement is always cooperative."""
+    done = _recorder(gate, ["built", "command", "version", "sign in", "enforcement"])
+    if not done("built", routeplatform.is_built(agent.platform),
+                "a start is allowed" if routeplatform.is_built(agent.platform) else routeplatform.refusal_word(agent.platform)):
+        return gate
+    found = shutil.which(agent.command)
+    if not (found and os.path.isabs(found)):
+        done("command", False, f"{agent.command} was not found on PATH")
+        return gate
+    gate.command_path = found
+    done("command", True, f"{agent.command} found at {found}")
+    code, out = _run_child([found, plat.version_flag], b"", ROUTE_VERSION_TIMEOUT, agent.workdir, env=enforced_env(os.environ, agent))
+    version = parse_version(out) if code == 0 else None
+    if code is None:
+        ok = done("version", False, f"{agent.command} {plat.version_flag} did not answer within {ROUTE_VERSION_TIMEOUT:.0f} s")
+    elif code != 0:
+        ok = done("version", False, f"{agent.command} {plat.version_flag} exited {code}")
+    elif version is None:
+        ok = done("version", False, f"no version number in the output of {agent.command} {plat.version_flag}")
+    else:
+        gate.version = version
+        ok = done("version", True, f"{_show(version)} (no minimum is pinned)")
+    if not ok:
+        return gate
+    from umwayi import signincheck  # late: a pure module, read only here
+    done("sign in", True, "no read only status command for this CLI: the first run shows it" if agent.platform in signincheck.NO_COMMAND
+         else "not checked here: the container runs its status command and prints the Sign-in check line")
+    done("enforcement", True, ROUTE_COOPERATIVE)
+    return gate
+
+
 def _opencode_checks(agent: Agent, plat: Platform, gate: Gate, src: Path | None, home: Path | None) -> Gate:
     """The six checks of an OpenCode agent (10.R13.8), in order, the first failure ends it: command, version, files,
     managed config, other config, route. Reads only. `opencode --version` runs in the workdir with the allow-listed
@@ -2140,6 +2208,8 @@ def gate_checks(agent: Agent, root, src: Path | None = None, home: Path | None =
         gate.checks.append(Check("sandbox settings", False, "refused (profile): the Claude Code ACP adapter takes no sandbox "
                                  "settings; use transport cli for this agent, or set it cooperative at your terminal"))
         return gate
+    if routeplatform.is_route_platform(agent.platform):  # G-0387: a route CLI as a platform
+        return _route_checks(agent, plat, gate)
     if agent.platform == "muse":  # M2 part 2, step 1: the checks, and no start
         return _muse_checks(agent, plat, gate, root, src)
     if agent.platform == "opencode":  # the six checks of 10.R13.8
@@ -3257,9 +3327,10 @@ class _Run:
             stdin, stdout = None, None
         elif self.mode == CHAT or self._opencode():  # ACP (an OpenCode run too: the prompt goes over the pipe)
             stdin, stdout = subprocess.PIPE, subprocess.PIPE
-        elif self.mode == RUN and self.agent.platform == "muse":
+        elif self.mode == RUN and (self.agent.platform == "muse" or self._route()):
             # A Muse run is scanned for the model_gone words, so its standard output goes through a pipe; every byte
             # is still written to the terminal as it arrives. Standard error stays inherited.
+            # G-0387: a route run is read to its end too (its reply and its session id are in the JSON it prints); only the reply is written.
             stdin, stdout = (subprocess.DEVNULL if stdin_text is None else subprocess.PIPE), subprocess.PIPE
         else:
             stdin, stdout = (subprocess.DEVNULL if stdin_text is None else subprocess.PIPE), None
@@ -3278,6 +3349,8 @@ class _Run:
             env = claude_env(os.environ)  # umwayi's environment minus the credential names (10.R12.6)
         elif self.agent.platform == "muse":
             env = muse_env(os.environ)  # umwayi's environment minus the Muse and Meta key variables (M2 part 2, step 2)
+        elif self._route():
+            env = route_env(os.environ)  # G-0387: minus the credential names of every other service
         else:
             env = kiro_env(os.environ)  # umwayi's environment minus KIRO_API_KEY (10.R12.13)
         if getattr(self, "confine_tmp", None):  # W78 step 6: the helper's temporary files go to its own folder, not /tmp
@@ -3310,7 +3383,7 @@ class _Run:
             # read it, would otherwise block here, and the watcher (kill switch, timeout) would never run.
             threading.Thread(target=_feed, args=(self.proc.stdin, stdin_text.encode("utf-8")),
                              name="umwayi-agent-stdin", daemon=True).start()
-        if self.mode == RUN and self.agent.platform == "muse" and self.proc.stdout is not None:
+        if self.mode == RUN and (self.agent.platform == "muse" or self._route()) and self.proc.stdout is not None:
             self.muse_output = bytearray()
             self._muse_thread = threading.Thread(target=self._muse_drain, name="umwayi-muse-drain",
                                                  daemon=True)
@@ -3330,6 +3403,8 @@ class _Run:
                     break
                 if len(self.muse_output) < MUSE_OUTPUT_MAX:
                     self.muse_output += chunk[:MUSE_OUTPUT_MAX - len(self.muse_output)]
+                if self._route():
+                    continue  # G-0387: the JSON of a route run is not echoed: `_route_finish` writes the reply alone after the end
                 try:
                     sys.stdout.buffer.write(chunk)
                     sys.stdout.buffer.flush()
@@ -3344,6 +3419,28 @@ class _Run:
                 out.close()
             except (OSError, ValueError):
                 pass
+
+    def _route(self) -> bool:
+        """G-0387: this start is a run of a route platform agent."""
+        return self.mode == RUN and routeplatform.is_route_platform(self.agent.platform)
+
+    def _route_finish(self) -> None:
+        """G-0387: after a route run ended and its pipe is drained: write the reply alone to standard output (so a judge reads its
+        verdict line, never the echo of the prompt), keep the session id the CLI printed for the next resume (`self.route_id`, only a
+        whole UUID) and whether the output held a limit pattern (`self.route_limit`, a yes or no). Never raises."""
+        self.route_id, self.route_limit = None, False
+        if not self._route():
+            return
+        try:
+            text = bytes(self.muse_output).decode("utf-8", "replace")
+            self.route_id = routeplatform.session_id(self.agent.platform, text)
+            self.route_limit = routeplatform.limit_hit(self.agent.platform, text)
+            reply = routeplatform.reply_text(self.agent.platform, text)
+            if reply is not None:
+                sys.stdout.write(reply if reply.endswith("\n") else reply + "\n")
+                sys.stdout.flush()
+        except (OSError, ValueError, AttributeError):
+            pass
 
     def _muse_join(self) -> None:
         """Wait for the Muse drain thread to finish (the pipe closes when the agent exits). Never raises."""
@@ -3581,6 +3678,7 @@ class _Run:
             if token is not None:
                 return self._tick_stop(token)
         self._muse_join()  # a Muse run: every output byte is on the terminal before the end is logged
+        self._route_finish()  # G-0387: a route run: the reply is written now, the session id and the limit word are kept
         return self._end(code)
 
     # ------------------------------------------------------------ the sign-in (part 7c-2, 10.R12.9)
@@ -3943,7 +4041,7 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
                 # and say nothing about it, or the next start would look for a session that never existed.
                 began = result.code not in (2, 3, 64) or getattr(run, "started", None) is not None
                 if began:
-                    sess.note_start()
+                    sess.note_start(cli_id=getattr(run, "route_id", None))  # G-0387: the id a route CLI printed, kept for its next resume
                     if omode in ("full", "refresh"):  # G-0382: a refresh is recorded too, with the hashes of what was given
                         sess.note_oriented(osize)
                     if sess.line is not None:

@@ -387,7 +387,7 @@ def lease_end(store):
     number is read; nothing else of the file is ever shown."""
     try:
         return int((Path(store) / LEASE).read_text(encoding="ascii").strip())
-    except (OSError, ValueError, UnicodeError):
+    except Exception:  # noqa: BLE001  never raises: a store that cannot be read (a Mock in a test, no folder) has no lease end
         return None
 
 

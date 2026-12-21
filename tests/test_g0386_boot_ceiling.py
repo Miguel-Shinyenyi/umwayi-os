@@ -200,6 +200,15 @@ class LeaseLineTests(unittest.TestCase):
     def test_no_readable_lease_adds_nothing(self):
         self.assertEqual(container.lease_words(self.store, time.time()), "")
 
+    def test_a_store_that_is_not_a_path_never_raises(self):
+        """The run_slice tests pass a Mock as the store: `Path(Mock)` is a TypeError, and the lease line must still print."""
+        from unittest import mock
+        self.assertIsNone(snapshot.lease_end(mock.Mock()))
+        self.assertIsNone(snapshot.lease_end(None))
+        self.assertEqual(container.lease_words(mock.Mock(), time.time()), "")
+        self.assertEqual(container.lease_words(None, time.time()), "")
+        self.assertEqual(container.lease_words(self.store, "not a time"), "")
+
     def test_both_lease_lines_carry_the_words(self):
         (self.store / snapshot.LEASE).write_text(str(int(time.time()) + 600) + "\n", encoding="ascii")
         project = SimpleNamespace(id="toy", home="/nonexistent", enabled=True)

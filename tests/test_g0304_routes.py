@@ -70,15 +70,15 @@ class TableTests(unittest.TestCase):
             self.assertIsNone(routetable.get("gemini"))
 
     def test_the_four_platforms_are_unchanged(self):
-        self.assertEqual(tuple(agents.PLATFORMS), ("claude-code", "kiro", "opencode", "muse"))
-        self.assertEqual(agents.platform_names()[:4], tuple(agents.PLATFORMS))
+        self.assertEqual(tuple(agents.PLATFORMS)[:4], ("claude-code", "kiro", "opencode", "muse"))  # G-0387: the route CLIs follow them
+        self.assertEqual(agents.platform_names()[:4], tuple(agents.PLATFORMS)[:4])
         self.assertIn("codex", agents.platform_names())
 
 
 class AgentsYamlTests(Case):
     def test_a_route_name_is_not_an_agent_platform(self):
         (self.root / "agents.yaml").write_text(
-            "agents:\n  - name: g\n    platform: gemini\n    command: gemini\n    workdir: .\n", encoding="utf-8")
+            "agents:\n  - name: g\n    platform: ollama\n    command: ollama\n    workdir: .\n", encoding="utf-8")
         text = "\n".join(agents.validate_file(self.root, None).lines)
         self.assertIn("platform must be one of: claude-code, kiro, opencode, muse", text)
 

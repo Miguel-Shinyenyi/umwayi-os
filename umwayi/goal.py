@@ -58,7 +58,7 @@ from umwayi import agents, anyproject, budget, enforce, fsutil, goalbudget, goal
 from umwayi import goalclaim, goalpacket as gp, goalrun as gr, goalstate as gs
 from umwayi import goalfix, goalpropose as gpr
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
-from umwayi import goalwhy, goalworktree
+from umwayi import goalwhy, goalworktree, routeplatform
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK, USAGE = 0, 2, 3, 64
@@ -589,7 +589,7 @@ def _agent(ctx, name, what):
         raise Refused(f"The {what} {name} is not an agent of agents.yaml. Nothing changed.") from None
 
 
-OWN_MODEL = ("opencode", "muse")  # platforms whose model is not chosen through umwayi, and that take no effort
+OWN_MODEL = ("opencode", "muse") + routeplatform.BUILT  # platforms whose model is not chosen through umwayi, and that take no effort (G-0387: a built route CLI)
 MUSE_MODEL = "muse"  # the model word recorded for a Muse builder: Muse Code picks its own model
 
 

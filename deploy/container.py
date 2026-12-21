@@ -850,11 +850,14 @@ LEASE_SLICE_WORDS = ("; that is longer than a shell holds it, so it comes from a
 def lease_words(store, now) -> str:
     """G-0386 (Q-1139): ` until YYYY-MM-DDTHH:MM:SSZ` from the number in the lease file, and, when that end is more than 4 hours
     away, the words that it comes from a slice. Empty when the number cannot be read. Fixed words and one time, nothing else."""
-    end = snapshot.lease_end(store)
-    if end is None:
+    try:
+        end = snapshot.lease_end(store)
+        if end is None:
+            return ""
+        when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(end))
+        return f" until {when}" + (LEASE_SLICE_WORDS if end - int(now) > SHELL_LEASE_S else "")
+    except Exception:  # noqa: BLE001  never raises: a store or a time that cannot be read gives the old message text
         return ""
-    when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(end))
-    return f" until {when}" + (LEASE_SLICE_WORDS if end - int(now) > SHELL_LEASE_S else "")
 
 
 SHELL_LEASE_S = 4 * 3600  # how long a session may hold the project: no slice starts meanwhile

@@ -140,3 +140,43 @@ oauth or password in it is left out and counted), so the next run shows what the
 conversation not found`: its own folder `.gemini/antigravity-cli/conversations` (one sqlite file per conversation on the owner's Mac,
 names only) is now kept, and the sign in files of agy (`oauth_creds.json`, `google_accounts.json`) sit one level up in `.gemini`. The
 reason line of a JSON turn now shows the text of the `error` field. Kimi is left alone.
+
+## Copilot agent rows
+
+**Route CLIs as platforms (G-0387, owner order of 2026-12-21).** Copilot is an agent platform like OpenCode and Muse. Every CLI of the
+route table has a platform word; only the ones in `routeplatform.BUILT` (now `copilot`) can be started. A start of another one is
+refused: `not built yet`, and for auggie and qwen (no session shape in `umwayi/clisession.py`) `not built yet (no session shape)`.
+A route run is **cooperative**: no hook runs inside the CLI. A reader (judge, guide, tester) is started with `--deny-tool=write
+--deny-tool=shell --no-ask-user`; a builder (agent row `writes: true`) with `--allow-tool=write --allow-tool=shell
+--deny-tool=shell(git push)`. The words were read from `copilot --help` (1.0.128); the builder words were not run against a real
+build.
+
+**One session.** `u-copilot` and `u-copilot-build` are two agent names with two permission modes, not two sessions: both resolve to
+the one record `shared-copilot`, with the role told in each turn (`Role: NAME`, then the scribe duty). The first turn has no id; the
+id the CLI prints (`data.sessionId` of the `session.start` line) is kept in the record and passed back as `--resume ID`. A busy turn
+waits on the record lock and is never a second session. A read only turn and a writes turn differ only in the flags at the start.
+
+The two rows (new, for the owner's `agents.yaml` of each root; `WORKDIR` is the agent work folder of that root, the same as the
+`u-opencode` rows):
+
+```yaml
+  - name: u-copilot
+    platform: copilot
+    command: copilot
+    workdir: WORKDIR
+    timeout_minutes: 10
+  - name: u-copilot-build
+    platform: copilot
+    command: copilot
+    workdir: WORKDIR
+    timeout_minutes: 140
+    writes: true
+```
+
+**What else must change before copilot sits where OpenCode sat** (each is an owner file or a seeded file, so none is done here):
+`rules.yaml` names its agents (`type: agent_run` and `goal-agents-start` list `u-opencode` and `u-opencode-build`): add `u-copilot`
+and `u-copilot-build` to both lists, or every start is asked. `umwayi/panel.py` has `PANEL_PLATFORMS = ("claude-code", "muse",
+"opencode")`: a panel judge of platform `copilot` is refused until `copilot` is added there. Then `deploy/projects.json` project
+`self`: replace `u-opencode` by `u-copilot` in `guides` and `testers` (and, after the panel rule, `panel`) and `u-opencode-build` by
+`u-copilot-build` in `builders`; bench OpenCode by leaving it out. The root's `agents.yaml` and `rules.yaml` reach Modal only by
+`modal volume put` into `seed/`.
