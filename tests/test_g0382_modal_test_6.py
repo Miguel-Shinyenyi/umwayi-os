@@ -55,7 +55,7 @@ class NamesTests(unittest.TestCase):
         self.assertEqual(helpersession.SHARED_PLATFORMS, helpersession.PLATFORMS)
 
     def test_the_probe_clis_keep_their_one_name_each(self):
-        self.assertEqual(helpersession.session_name("kimi", "kimi"), "kimi")  # a CLI that is not a platform keeps its own name
+        self.assertEqual(helpersession.session_name("auggie", "auggie"), "auggie")  # a CLI that is not a platform keeps its own name (G-0391: kimi is a trial platform now)
         self.assertEqual(helpersession.session_name("codex", "codex"), "shared-codex")  # G-0388: codex is a platform now, one shared record
 
     def test_the_role_line_has_the_role_and_the_fixed_scribe_duty(self):
