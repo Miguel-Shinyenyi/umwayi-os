@@ -45,7 +45,9 @@ LOGIN_PATHS = {
     # from `~/.grok/config.toml` in Grok's own docs). UNVERIFIED as the folders where either keeps its sign in token. Whole folder
     # rule (no single credential file is known, so neither is in LOGIN_FILES). The cost: `.cursor/mcp.json` and `.grok/config.toml`
     # leave the snapshot and come from the Volume.
-    "cursor": (".cursor",),
+    # G-0406: the owner's login folder on the Volume (names only, 2026-12-21) holds Cursor's credential in `.config/cursor/auth.json`
+    # and its settings in `.cursor`. A slice that copied only `.cursor` timed out on its first turn, so both are login paths.
+    "cursor": (".cursor", ".config/cursor"),
     "grok": (".grok",),
     # G-0403: Hermes keeps its OAuth refresh token in `~/.hermes/auth.json` (the vendor's docs, read 2026-12-21; UNVERIFIED on
     # Modal). Whole folder rule, like Cursor and Grok.

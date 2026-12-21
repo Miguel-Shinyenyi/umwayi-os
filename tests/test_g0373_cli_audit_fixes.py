@@ -27,10 +27,10 @@ class SignInCheckTests(unittest.TestCase):
         self.assertEqual(signincheck.judge("amp", 1, "something broke"), signincheck.UNKNOWN)
 
     def test_a_negative_word_says_not_signed_in_even_with_exit_zero(self):
-        self.assertEqual(signincheck.judge("grok", 0, "You are not authenticated.\n\nAvailable models:\n  * grok-4.6"),
+        self.assertEqual(signincheck.judge("grok", 0, "You are not authenticated.\n\nAvailable models:\n  * grok-4.7"),
                          signincheck.NOT_SIGNED)
         self.assertEqual(signincheck.judge("cursor", 1, "Authentication required"), signincheck.NOT_SIGNED)
-        self.assertEqual(signincheck.judge("grok", 0, "Default model: grok-4.6\n\nAvailable models:\n  * grok-4.6"),
+        self.assertEqual(signincheck.judge("grok", 0, "Default model: grok-4.7\n\nAvailable models:\n  * grok-4.7"),
                          signincheck.SIGNED)
 
     def test_opencode_reads_the_json_not_the_exit_code(self):
@@ -96,12 +96,12 @@ class RouteFlagTests(unittest.TestCase):
         self.assertNotIn("--always-approve", gr)
         self.assertIn("--always-approve", routetable.command_argv(g, "grok", None, "P", "builder"))
 
-    def test_grok_has_a_model_and_an_effort_word_and_its_two_listed_models(self):
+    def test_grok_has_a_model_and_an_effort_word_and_its_listed_model(self):
         g = routetable.get("grok")
         self.assertEqual(g.model_flag, "-m")
-        self.assertEqual(g.candidates, ("grok-4.6", "grok-4.5", None))
-        argv = routetable.command_argv(g, "grok", "grok-4.5", "P")
-        self.assertEqual(argv[argv.index("-m") + 1], "grok-4.5")
+        self.assertEqual(g.candidates, ("grok-4.7", None))
+        argv = routetable.command_argv(g, "grok", "grok-4.7", "P")
+        self.assertEqual(argv[argv.index("-m") + 1], "grok-4.7")
         self.assertIn("--reasoning-effort", argv)
 
     def test_no_read_only_word_list_holds_a_write_or_approve_word(self):
@@ -175,9 +175,9 @@ class ModelRowTests(unittest.TestCase):
 
     def test_the_lists_hold_what_each_cli_printed(self):
         self.assertEqual(len(modelrows.MODELS["opencode"]), 10)
-        self.assertEqual(modelrows.MODELS["grok"], ("grok-4.6", "grok-4.5"))
+        self.assertEqual(modelrows.MODELS["grok"], ("grok-4.7",))
         self.assertEqual(len(modelrows.MODELS["agy"]), 8)
-        self.assertEqual(routetable.get("grok").candidates[:2], modelrows.MODELS["grok"])
+        self.assertEqual(routetable.get("grok").candidates[:1], modelrows.MODELS["grok"])
 
     def test_the_opencode_listing_is_parsed_strictly(self):
         text = "opencode/a-free\nanthropic/x\nopencode/b ok\n; rm -rf /\nopencode/a-free\n"
@@ -203,19 +203,19 @@ class ModelRowTests(unittest.TestCase):
 
             def turn(cli, argv, loose=False, timeout=None):
                 seen.append((cli, argv))
-                return ("grok-4.5" not in argv), ("no_answer" if "grok-4.5" in argv else "ready")
+                return ("opencode/two-free" not in argv), ("no_answer" if "opencode/two-free" in argv else "ready")
 
             run = lambda argv, **kw: Done(0, b"opencode/one-free\nopencode/two-free\n")
             which = lambda n: "/bin/" + n if n in ("opencode", "grok") else None
             worked = container.model_rows_step(project, {"grok": True}, which, lines.append, root, "2026-12-20", 600, turn, now=lambda: NOW,
                                                run=run, cwd=tmp)
-            self.assertEqual(sorted(worked), ["grok:grok-4.6", "opencode:opencode/one-free", "opencode:opencode/two-free"])  # G-0374: the order starts at a row of the day
+            self.assertEqual(sorted(worked), ["grok:grok-4.7", "opencode:opencode/one-free"])  # G-0374: the order starts at a row of the day
             text = "\n".join(lines)
-            self.assertIn("Model probe: grok:grok-4.5 did not work (no_answer)", text)
-            self.assertIn("Model probe: grok:grok-4.6 works (free: unconfirmed)", text)
+            self.assertIn("Model probe: opencode:opencode/two-free did not work (no_answer)", text)
+            self.assertIn("Model probe: grok:grok-4.7 works (free: unconfirmed)", text)
             self.assertTrue(lines[-1].startswith("project toy: Model rows: "), lines[-1])
             self.assertIn("opencode:opencode/one-free (free: unconfirmed)", lines[-1])
-            self.assertEqual(sum(1 for c, _ in seen if c == "grok"), 2)
+            self.assertEqual(sum(1 for c, _ in seen if c == "grok"), 1)
 
     def test_a_row_is_tried_twice_a_day_and_a_working_row_is_not_probed_again(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -231,12 +231,12 @@ class ModelRowTests(unittest.TestCase):
             which = lambda n: "/bin/grok" if n == "grok" else None
             for _ in range(3):
                 container.model_rows_step(project, {"grok": True}, which, lambda t: None, root, "2026-12-20", 600, turn, now=lambda: NOW, cwd=tmp)
-            self.assertEqual(count[0], 4)  # two rows, two tries each, the third pass is skipped
-            sessionprobe.note(root, "grok:grok-4.6", "2026-12-21", True)
+            self.assertEqual(count[0], 2)  # one row, two tries, the third pass is skipped
+            sessionprobe.note(root, "grok:grok-4.7", "2026-12-21", True)
             lines = []
             container.model_rows_step(project, {"grok": True}, which, lines.append, root, "2026-12-21", 600, lambda *a, **k: (True, "ready"),
                                       now=lambda: NOW, cwd=tmp)
-            self.assertTrue(any("grok:grok-4.6 skipped (worked today)" in l for l in lines), lines)
+            self.assertTrue(any("grok:grok-4.7 skipped (worked today)" in l for l in lines), lines)
 
     def test_the_slice_share_and_the_row_cap_stop_the_rows(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -255,7 +255,7 @@ class ModelRowTests(unittest.TestCase):
             self.assertTrue(all("skipped" in l or "Model rows: none" in l for l in none), none)
 
     def test_no_line_holds_an_output_text_or_a_secret_shape(self):
-        for line in (modelrows.PROBE_LINE % ("grok:grok-4.6", "unconfirmed"), modelrows.FAILED_LINE % ("a:b", "no_answer"), modelrows.summary(["grok:grok-4.6"])):
+        for line in (modelrows.PROBE_LINE % ("grok:grok-4.7", "unconfirmed"), modelrows.FAILED_LINE % ("a:b", "no_answer"), modelrows.summary(["grok:grok-4.7"])):
             self.assertNotRegex(line, r"[A-Za-z0-9_\-]{40,}")
 
 

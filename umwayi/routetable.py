@@ -104,13 +104,13 @@ ROUTES = {
     # from the CLI's own help read on 2026-12-19, not from a run: `verified` stays False until a probe answers.
     # G-0373: `agent --help`: -p has ALL tools (write and shell); `--mode ask` is read only, `--trust` trusts the folder, `--force`
     # allows commands, `--model` chooses a model. `grok --help`: `--always-approve` auto approves every tool, `--permission-mode plan`
-    # is read only, `-m` is the model, `--reasoning-effort` the effort; `grok models` lists grok-4.6 and grok-4.5.
+    # is read only, `-m` is the model, `--reasoning-effort` the effort; `grok models` lists grok-4.7 (read on Modal, 2026-12-21).
     "cursor": _r("cursor", "Cursor CLI", "agent", ("-p",), _ALL, _RATE + (r"(?i)usage limit",), "unverified", lock_group="agent-host",
                  signin="agent login", model_flag="--model", base=("--trust", "--output-format", "text"),
                  readonly=("--mode", "ask"), write=("--force",)),
     "grok": _r("grok", "Grok CLI", "grok", ("--output-format", "json", "-p"), _ALL, _RATE, "unverified",
                lock_group="agent-host", signin="grok login --device-auth", model_flag="-m",
-               effort_flag=("--reasoning-effort", "{effort}"), candidates=("grok-4.6", "grok-4.5", None),
+               effort_flag=("--reasoning-effort", "{effort}"), candidates=("grok-4.7", None),
                readonly=("--permission-mode", "plan"), write=("--always-approve",)),
     # Auggie needs a paid plan (Business, 2026-12-19): flagged `free: False`, probe only when the owner chooses.
     "auggie": _r("auggie", "Auggie CLI", "auggie", ("--mode", "json", "--print"), _ALL, _RATE, "unverified", free=False,

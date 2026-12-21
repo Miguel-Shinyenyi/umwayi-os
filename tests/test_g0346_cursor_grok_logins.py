@@ -8,7 +8,7 @@ from deploy import logins, snapshot
 
 class CursorGrokLoginTests(unittest.TestCase):
     def test_both_folders_are_login_paths_with_no_known_credential_file(self):
-        self.assertEqual(snapshot.LOGIN_PATHS["cursor"], (".cursor",))
+        self.assertEqual(snapshot.LOGIN_PATHS["cursor"], (".cursor", ".config/cursor"))  # G-0406: the credential sits in .config/cursor
         self.assertEqual(snapshot.LOGIN_PATHS["grok"], (".grok",))
         self.assertNotIn("cursor", snapshot.LOGIN_FILES)
         self.assertNotIn("grok", snapshot.LOGIN_FILES)
