@@ -240,3 +240,23 @@ or every start is asked. The repo's own `rules.yaml` names no agent. The root's 
 **The budget needs nothing for a route platform.** `units.yaml` has no entry for OpenCode either: a run of a platform that units.yaml does
 not declare is read at the unknown worst case (`units.reading`), the same for every route platform, and open mode lifts the day limits
 (`tests/test_g0388_route_platforms_more.py`). No provider word is needed in `units.yaml` or `credits.yaml`.
+
+## Two session designs and the owner's switch (G-0390, Q-1146)
+
+The owner ordered on 2026-12-21 that both designs are built in, can be switched, and that PER AGENT is the default.
+
+| | Per agent (default) | Shared (`shared_sessions` on) |
+| --- | --- | --- |
+| Records | one per agent name: `u-guide`, `u-builder`, `u-tester` are three | one per helper CLI and project: `shared-NAME` |
+| Session id | one per agent | one |
+| Context and code map | given to each agent's own session, again after a change, a goal change, 60 turns or 6 days, counted per record | the same rule, one count for the CLI |
+| Role | `Role: NAME` and the scribe line every turn | the same lines every turn |
+| Two agents of one CLI at once | yes, the lock is per record | no, the record lock serialises them |
+| Tester and builder | separate sessions | the tester shares the builder's session |
+| Cost | one create and one orientation per agent name | one create and one orientation per CLI |
+
+Switch: `python3 -m deploy.container switch PROJECT shared_sessions on` (or `off`), read at the next slice. A local run takes
+`UMWAYI_SHARED_SESSIONS=1`, which can only turn it on. One function, `helpersession.session_name`, gives the record name in both
+modes; nothing else builds one. The slice prints `Session mode: ...` once with the number of records of the current mode. Records of
+the other mode stay on disk and are never read by this mode, so switching back resumes them. The history folders the snapshot keeps are per CLI
+and serve both modes.

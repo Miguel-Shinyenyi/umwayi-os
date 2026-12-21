@@ -26,6 +26,14 @@ CLAUDE_NAMES = ["u-guide2", "u-guide", "u-builder", "u-tester"]
 REFUSAL = b"session 3f2b8c1e-aaaa-4bbb-8ccc-1234567890ab was created in workspace /home/umwayi-self/.probe-cwd; refusing to resume it here\n"
 
 
+def setUpModule():  # G-0390 (Q-1146): per agent is the default; these tests describe the shared design, so they run with shared_sessions on
+    import os as _os
+    from unittest import mock as _mock
+    patcher = _mock.patch.dict(_os.environ, {"UMWAYI_SHARED_SESSIONS": "1"})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 def muse_names(root, platform, cli):
     return list(MUSE_NAMES) if cli == "muse" else [cli]
 

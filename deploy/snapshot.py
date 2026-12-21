@@ -434,13 +434,13 @@ def switches_asked(store) -> set:
     from umwayi import switches
     if store is None:
         return set()
-    return {n for n in switches.NAMES if (Path(store) / switches.flag_name(n)).exists()}
+    return {n for n in switches.ALL_NAMES if (Path(store) / switches.flag_name(n)).exists()}  # G-0390: the shared sessions flag is read too
 
 
 def set_switch(store, name, on: bool) -> bool:
     """Put the switch flag, or take it away. False when the name is unknown or the folder cannot be written."""
     from umwayi import switches
-    if name not in switches.NAMES:
+    if name not in switches.ALL_NAMES:
         return False
     path = Path(store) / switches.flag_name(name)
     try:

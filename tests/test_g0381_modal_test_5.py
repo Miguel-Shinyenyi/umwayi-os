@@ -25,6 +25,14 @@ FAKE = "tok" + "en-" + "FAKE-0123456789abcdef"  # built by concatenation: no key
 PROMPT = "Reply with the single word: ready"
 
 
+def setUpModule():  # G-0390 (Q-1146): per agent is the default; these tests describe the shared design, so they run with shared_sessions on
+    import os as _os
+    from unittest import mock as _mock
+    patcher = _mock.patch.dict(_os.environ, {"UMWAYI_SHARED_SESSIONS": "1"})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 def copilot_out(answer="ready"):
     """The JSON lines of `copilot -p P --output-format json` (shape read on a real run): session.start first, the prompt echoed."""
     lines = [{"type": "session.start", "data": {"sessionId": UUID, "version": 1}},

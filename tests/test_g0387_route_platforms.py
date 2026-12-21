@@ -19,6 +19,14 @@ from umwayi import agents, clisession, helpersession, panel, routeplatform, rout
 UUID1 = "0f8fad5b-d9cb-469f-a165-70867728950e"
 
 
+def setUpModule():  # G-0390 (Q-1146): per agent is the default; these tests describe the shared design, so they run with shared_sessions on
+    import os as _os
+    from unittest import mock as _mock
+    patcher = _mock.patch.dict(_os.environ, {"UMWAYI_SHARED_SESSIONS": "1"})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 def _jsonl(*items):
     return "\n".join(json.dumps(i) for i in items) + "\n"
 

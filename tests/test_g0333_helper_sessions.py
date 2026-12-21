@@ -21,6 +21,14 @@ from umwayi import agents, helpersession as hs  # noqa: E402
 from umwayi.agents import Agent  # noqa: E402
 
 
+def setUpModule():  # G-0390 (Q-1146): per agent is the default; these tests describe the shared design, so they run with shared_sessions on
+    import os as _os
+    from unittest import mock as _mock
+    patcher = _mock.patch.dict(_os.environ, {"UMWAYI_SHARED_SESSIONS": "1"})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 def claude_agent(**kw):
     args = dict(name="c", platform="claude-code", command="claude", transport="cli", workdir="/w", max_turns=20)
     args.update(kw)

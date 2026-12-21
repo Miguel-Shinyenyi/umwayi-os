@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 from umwayi import agents, taskqueue
 
@@ -180,12 +181,19 @@ class KiroYesTests(KiroRunCase):
                          ["chat", "--v3", "--no-interactive", "--agent", "site-agent", "--trust-tools=read_file"])
         r = self.run_kiro("kiro-none", READ)
         self.assertEqual(r.returncode, 0)
-        # G-0382: one session per helper CLI and project, so the second agent resumes the one Kiro conversation
-        self.assertEqual(self.started()[-1]["argv"], ["chat", "--v3", "--no-interactive", "--resume"])
+        # G-0390: per agent is the default, so the second Kiro agent has its own session and starts new (no --resume)
+        self.assertEqual(self.started()[-1]["argv"], ["chat", "--v3", "--no-interactive"])
         self.assertEqual(self.tools()[-1]["decision"], "deny-untrusted")  # nothing trusted, nothing runs
         for c in self.started():
             for bad in agents.FORBIDDEN_FLAGS:
                 self.assertNotIn(bad, c["argv"])
+
+    def test_with_shared_sessions_on_the_second_kiro_agent_resumes_the_one_conversation(self):
+        # G-0382 design, kept behind the owner's switch shared_sessions (G-0390): one session per helper CLI and project
+        with mock.patch.dict(os.environ, {"UMWAYI_SHARED_SESSIONS": "1"}):
+            self.assertEqual(self.run_kiro("kiro-agent", READ).returncode, 0)
+            self.assertEqual(self.run_kiro("kiro-none", READ).returncode, 0)
+        self.assertEqual(self.started()[-1]["argv"], ["chat", "--v3", "--no-interactive", "--resume"])
 
     def test_the_prompt_is_never_in_any_process_arguments_or_the_logbook(self):
         p = self.start_umwayi("run", "kiro", "-", stdin=subprocess.PIPE,

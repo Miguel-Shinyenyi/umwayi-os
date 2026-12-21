@@ -22,6 +22,14 @@ from umwayi.agents import Agent  # noqa: E402
 KEYISH = "sk" + "x" * 30  # key shaped on purpose; built from parts, never a real key
 
 
+def setUpModule():  # G-0390 (Q-1146): per agent is the default; these tests describe the shared design, so they run with shared_sessions on
+    import os as _os
+    from unittest import mock as _mock
+    patcher = _mock.patch.dict(_os.environ, {"UMWAYI_SHARED_SESSIONS": "1"})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 def bare(text):
     """G-0382: a turn of a helper CLI starts with the role line and the scribe duty (two lines and a blank one); the text after them."""
     return text.split("\n\n", 1)[1] if text.startswith("Role: ") else text

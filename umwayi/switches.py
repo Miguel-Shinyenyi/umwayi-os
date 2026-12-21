@@ -9,6 +9,12 @@ in that one run and works with both switches off."""
 from __future__ import annotations
 
 NAMES = ("session_probe", "model_rows", "seed_goal", "seed_queue")
+MODE_NAME = "shared_sessions"  # G-0390 (Q-1146): not a spend switch: the owner's choice of the session design. Off (the default): every agent name has its own session. On: one session per CLI.
+MODE_ENV = "UMWAYI_SHARED_SESSIONS"
+ALL_NAMES = NAMES + (MODE_NAME,)  # what the owner's `switch` command accepts
+LINE_MODE_ON = ("Switch: shared_sessions on (one session per CLI, shared by every agent name of it; "
+                "turn off with: python3 -m deploy.container switch %s shared_sessions off)")
+
 ENV = {"session_probe": "UMWAYI_SESSION_PROBE", "model_rows": "UMWAYI_MODEL_ROWS",
        "seed_goal": "UMWAYI_SEED_GOAL", "seed_queue": "UMWAYI_SEED_QUEUE"}
 FLAG_PREFIX = "SWITCH_"
@@ -18,6 +24,14 @@ LINE_ON = "Switch: %s on (spends up to %d requests a slice; turn off with: pytho
 
 def flag_name(name) -> str:
     return FLAG_PREFIX + str(name).upper()
+
+
+def mode_is_on(environ, flags) -> bool:
+    """G-0390: the shared design is on with the word `1` in its environment variable or with its flag file. The word `0` does
+    not force it off (the environment can only turn it on); no flag means the per agent design, the default."""
+    if str((environ or {}).get(MODE_ENV, "")).strip() == "1":
+        return True
+    return MODE_NAME in (flags or ())
 
 
 def is_on(name, environ, flags) -> bool:
@@ -87,7 +101,10 @@ TURNS_PER_HELPER = 5  # an only-this run tries each helper once; the most one ca
 def first_line(states) -> str:
     """G-0379 (guide G-0348 point 5): the state of all four switches, the FIRST line of every slice, so the owner sees them each
     time. Names and the words on and off only."""
-    return FIRST_LINE % ", ".join("%s %s" % (name, "on" if (states or {}).get(name) is True else "off") for name in NAMES)
+    words = ["%s %s" % (name, "on" if (states or {}).get(name) is True else "off") for name in NAMES]
+    if (states or {}).get(MODE_NAME) is True:  # G-0390: shown only when on, so the line is as before while the shared design runs
+        words.append("%s on" % MODE_NAME)
+    return FIRST_LINE % ", ".join(words)
 
 
 def expected_line(helpers) -> str:
