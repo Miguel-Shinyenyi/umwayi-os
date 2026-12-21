@@ -734,6 +734,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             env[switches.MODE_ENV] = "1"
             mode_prev.append(os.environ.get(switches.MODE_ENV))  # the in process calls of the probe step read the process environment
             os.environ[switches.MODE_ENV] = "1"
+        env[switches.LIMITS_ENV] = "1" if states.get(switches.LIMITS_NAME) else "0"  # G-0396: the driver child's Boot reads this word
+        if states.get(switches.LIMITS_NAME):
+            out(switches.LINE_LIMITS_ON % project.id)
         from umwayi import helpersession as _hs
         out(_hs.mode_line(os.path.join(project.home, "root"), environ))  # G-0390: one line, the mode and its record count
         env["UMWAYI_SEED_GOAL"] = "1" if states["seed_goal"] else "0"  # the driver child reads these two (the seed steps)
@@ -1774,6 +1777,7 @@ def switch_states(project, store, environ) -> dict:
     states = {n: switches.is_on(n, environ, flags) for n in switches.NAMES}
     if switches.mode_is_on(environ, flags):  # G-0390: present only when shared_sessions is on
         states[switches.MODE_NAME] = True
+    states[switches.LIMITS_NAME] = switches.limits_paused(environ, snapshot.limits_word(store))  # G-0396: on unless the owner turned it off
     return states
 
 

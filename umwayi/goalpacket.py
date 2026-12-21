@@ -337,6 +337,12 @@ SHAPE_RULES = {
     "goal": f"the goal is one sentence of {TEXT_MIN} to {TEXT_MAX} characters",
     "checks": f"1 to {MAX_CHECKS} checks, each one sentence of {TEXT_MIN} to {TEXT_MAX} characters",
     "files": f"1 to {MAX_FILES} files",
+    # G-0395 (Q-1147, owner 2026-12-21: every plan names an existing efficient system to copy from, so the guide does not plan lazily)
+    "prior_art_missing": "each task has a prior_art line: NAME -- WHERE -- WHAT TO COPY",
+    "prior_art_name": "the prior art NAME is 2 to 80 characters naming a system, library or pattern, not none or n/a",
+    "prior_art_where": "the prior art WHERE is a path that exists in the repo or an https address with a dot in its host",
+    "prior_art_copy": "the prior art WHAT TO COPY is at least 4 words",
+    "prior_art_repeated": "two tasks carry the same prior_art line",
 }
 
 
@@ -382,6 +388,71 @@ class Packet:
 
 PACKET_KEYS = ("id", "goal", "context", "checks", "outcome", "size", "model", "effort", "files", "budget_uu")
 GUIDE_KEYS = ("goal", "context", "checks", "size", "files")
+PRIOR_ART_KEY = "prior_art"
+PRIOR_ART_SEP = " -- "
+_PRIOR_ART_NOT_A_NAME = frozenset({"none", "n/a", "na", "nothing", "tbd", "new", "unknown"})
+_PRIOR_ART_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ./-]{1,79}")
+_PRIOR_ART_URL = re.compile(r"https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:\d+)?(/\S*)?")
+PRIOR_ART_ENV = "UMWAYI_PRIOR_ART"
+
+
+def prior_art_on(environ):
+    """G-0395: the plan check of prior art is on unless the environment says `0` (the tests turn it off, like orientation)."""
+    try:
+        return str(environ.get(PRIOR_ART_ENV, "1")).strip() != "0"
+    except AttributeError:
+        return True
+
+
+def prior_art_parts(value):
+    """(name, where, copy) of one `NAME -- WHERE -- WHAT TO COPY` line, or None when the line is not that shape."""
+    if not isinstance(value, str):
+        return None
+    parts = [x.strip() for x in value.split(PRIOR_ART_SEP)]
+    return tuple(parts) if len(parts) == 3 and all(parts) else None
+
+
+def prior_art_problem(raw, exists):
+    """None, or a PlanError of a word of the prior_art rules (G-0395): every task of the plan `raw` (bytes of a plan that
+    parse_plan accepted) has one line `NAME -- WHERE -- WHAT TO COPY`. NAME is 2 to 80 characters of a system, library or
+    pattern, not none, n/a, nothing, tbd, new or unknown. WHERE is a path for which `exists(path)` is True, or an https
+    address of a host with a dot (never fetched). WHAT TO COPY is at least 4 words. No two tasks carry the same line.
+    Never the line's text in the error."""
+    try:
+        tasks = json.loads(raw)["tasks"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    seen = set()
+    for i, t in enumerate(tasks, 1):
+        got = prior_art_parts(t.get(PRIOR_ART_KEY)) if isinstance(t, dict) else None
+        if got is None:
+            return PlanError("prior_art_missing", i)
+        name, where, copy = got
+        if not _PRIOR_ART_NAME.fullmatch(name) or name.casefold() in _PRIOR_ART_NOT_A_NAME:
+            return PlanError("prior_art_name", i)
+        if where.startswith("https://"):
+            ok = bool(_PRIOR_ART_URL.fullmatch(where))
+        else:
+            ok = _norm_parts(where) is not None and bool(exists(where))
+        if not ok:
+            return PlanError("prior_art_where", i)
+        if len(copy.split()) < 4:
+            return PlanError("prior_art_copy", i)
+        key = (name.casefold(), where, copy.casefold())
+        if key in seen:
+            return PlanError("prior_art_repeated", i)
+        seen.add(key)
+    return None
+
+
+def prior_art_lines(raw):
+    """The accepted lines of a plan as `T-01: NAME (WHERE)` for the run log: never the copy text. [] when unreadable."""
+    try:
+        tasks = json.loads(raw)["tasks"]
+        return [f"T-{i:02d}: {prior_art_parts(t[PRIOR_ART_KEY])[0]} ({prior_art_parts(t[PRIOR_ART_KEY])[1]})"
+                for i, t in enumerate(tasks, 1)]
+    except (ValueError, KeyError, TypeError, IndexError):
+        return []
 
 
 def _int(v):
@@ -572,7 +643,7 @@ def _trim_context(t, i, context, sizes, total, trimmed):
 def _guide_task(t, i, file_size, is_private, allow=(), trimmed=None):
     if not isinstance(t, dict):
         raise PlanError("type", i)
-    if set(t) - set(GUIDE_KEYS):
+    if set(t) - set(GUIDE_KEYS) - {PRIOR_ART_KEY}:  # G-0395: prior_art is checked after the shape, by prior_art_problem
         raise PlanError("field", i)
     if set(GUIDE_KEYS) - set(t):
         raise PlanError("field", i)

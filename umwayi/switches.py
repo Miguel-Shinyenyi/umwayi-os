@@ -11,7 +11,11 @@ from __future__ import annotations
 NAMES = ("session_probe", "model_rows", "seed_goal", "seed_queue")
 MODE_NAME = "shared_sessions"  # G-0390 (Q-1146): not a spend switch: the owner's choice of the session design. Off (the default): every agent name has its own session. On: one session per CLI.
 MODE_ENV = "UMWAYI_SHARED_SESSIONS"
-ALL_NAMES = NAMES + (MODE_NAME,)  # what the owner's `switch` command accepts
+LIMITS_NAME = "limits_paused"  # G-0396 (owner 2026-12-21): ON by default while the owner tests. On: the Boot daily ceiling is counted and printed, not enforced. Off: the limits are back.
+LIMITS_ENV = "UMWAYI_LIMITS_PAUSED"
+ALL_NAMES = NAMES + (MODE_NAME, LIMITS_NAME)  # what the owner's `switch` command accepts
+LINE_LIMITS_ON = ("Switch: limits_paused on (the Boot daily ceiling is counted and printed, not enforced, while the owner tests; "
+                  "return the limits with: python3 -m deploy.container switch %s limits_paused off)")
 LINE_MODE_ON = ("Switch: shared_sessions on (one session per CLI, shared by every agent name of it; "
                 "turn off with: python3 -m deploy.container switch %s shared_sessions off)")
 
@@ -32,6 +36,15 @@ def mode_is_on(environ, flags) -> bool:
     if str((environ or {}).get(MODE_ENV, "")).strip() == "1":
         return True
     return MODE_NAME in (flags or ())
+
+
+def limits_paused(environ, word) -> bool:
+    """G-0396: True unless the owner turned it off. `0` in the environment is off, `1` is on, else `word` (the content of the
+    flag file next to the snapshots: `off` is off, anything else or no file is on, the default while the owner tests)."""
+    env = str((environ or {}).get(LIMITS_ENV, "")).strip()
+    if env in ("0", "1"):
+        return env == "1"
+    return str(word or "").strip() != "off"
 
 
 def is_on(name, environ, flags) -> bool:
@@ -102,6 +115,8 @@ def first_line(states) -> str:
     """G-0379 (guide G-0348 point 5): the state of all four switches, the FIRST line of every slice, so the owner sees them each
     time. Names and the words on and off only."""
     words = ["%s %s" % (name, "on" if (states or {}).get(name) is True else "off") for name in NAMES]
+    if (states or {}).get(LIMITS_NAME) is True:  # G-0396: shown while the limits are paused
+        words.append("%s on" % LIMITS_NAME)
     if (states or {}).get(MODE_NAME) is True:  # G-0390: shown only when on, so the line is as before while the shared design runs
         words.append("%s on" % MODE_NAME)
     return FIRST_LINE % ", ".join(words)

@@ -958,6 +958,7 @@ class Driver:
                 except (OSError, subprocess.SubprocessError):
                     return -1
             seams.setdefault("run", start)
+            seams.setdefault("stop", start)  # G-0397 (Q-1137): Boot stops its own goal that got no plan, with the same runner
             seams.setdefault("rows_needed", self.rows_needed("plan"))  # G-0383 (Q-1114): said next to the waiting plan
             return boot.step(root=self.root, project_id=self.p.id, guides=getattr(self.p, "guides", ()),
                              panel_approves=bool(getattr(self.p, "panel_approves", False)),

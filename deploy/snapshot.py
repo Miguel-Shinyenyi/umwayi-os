@@ -437,6 +437,17 @@ def switches_asked(store) -> set:
     return {n for n in switches.ALL_NAMES if (Path(store) / switches.flag_name(n)).exists()}  # G-0390: the shared sessions flag is read too
 
 
+def limits_word(store) -> str:
+    """G-0396: the word the owner kept for limits_paused (`on` or `off`), or "" when none (the default is on)."""
+    from umwayi import switches
+    if store is None:
+        return ""
+    try:
+        return (Path(store) / switches.flag_name(switches.LIMITS_NAME)).read_text(encoding="ascii").strip()[:8]
+    except (OSError, ValueError):
+        return ""
+
+
 def set_switch(store, name, on: bool) -> bool:
     """Put the switch flag, or take it away. False when the name is unknown or the folder cannot be written."""
     from umwayi import switches
@@ -444,7 +455,10 @@ def set_switch(store, name, on: bool) -> bool:
         return False
     path = Path(store) / switches.flag_name(name)
     try:
-        if on:
+        if name == switches.LIMITS_NAME:  # G-0396: on by default, so the owner's choice is kept as a word, on or off
+            Path(store).mkdir(parents=True, exist_ok=True)
+            path.write_text(("on" if on else "off") + "\n", encoding="ascii")
+        elif on:
             Path(store).mkdir(parents=True, exist_ok=True)
             path.write_text("on\n", encoding="ascii")
         elif path.exists():

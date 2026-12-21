@@ -150,7 +150,7 @@ class FirstLineAndExpectedCountTests(unittest.TestCase):
     def test_the_first_line_of_a_slice_is_the_switch_line_and_nothing_comes_before_it(self):
         with tempfile.TemporaryDirectory() as tmp:
             lines = self.run_slice_up_to_the_first_report(tmp, only=False)
-            self.assertEqual(lines, ["Switches: session_probe off, model_rows off, seed_goal off, seed_queue off"])
+            self.assertEqual(lines, ["Switches: session_probe off, model_rows off, seed_goal off, seed_queue off, limits_paused on"])  # G-0396: on by default
 
     def test_an_only_this_run_prints_the_expected_count_right_after_the_first_line_and_before_anything_starts(self):
         with tempfile.TemporaryDirectory() as tmp:

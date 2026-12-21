@@ -33,6 +33,9 @@ DAY_LIMIT = False
 # The word UMWAYI_BOOT_PER_DAY may lower it (a whole number from 0 up to this one; anything else is ignored). 0 means no start.
 BOOT_STARTS_PER_DAY = 6
 ENV_PER_DAY = "UMWAYI_BOOT_PER_DAY"
+ENV_PAUSED = "UMWAYI_LIMITS_PAUSED"  # G-0396: the container sets 1 while the owner's switch limits_paused is on (its default while testing)
+LINE_CEILING_PAUSED = ("Boot: the daily ceiling of {n} goal starts is paused by the owner (limits_paused); {t} of {n} starts "
+                       "today, so this try goes on. The kill switch, the stop flag and one try per slice still hold.")
 COUNT_PREFIX = "boot-count-"  # one whole number a day in the root's .umwayi/, raised at a start and never lowered
 TOLD_PREFIX = "boot-ceiling-told-"  # present once the ceiling was told to the owner today
 BOOT_TEXT = ("Read the open queue of this project and make a plan for the next small tasks, one task each. "
@@ -64,6 +67,10 @@ LINE_SKIP_CAP = ("Boot: skipped, the daily cap leaves no room (spent {spent} UU,
 LINE_SKIP_SPEND = "Boot: skipped, the spend could not be read."
 LINE_UNPLANNED = ("Boot: goal {goal} was made but has no plan, so it is left unplanned and today's marker is removed: "
                   "fix the cause above, run `goal stop {goal}`, and the next slice starts a new first goal.")
+LINE_STOPPED = ("Boot: goal {goal} was made but has no plan, so Boot stopped it (`goal stop {goal}`) and removed today's marker; "
+                "the start still counts. The next slice starts a new first goal.")
+LINE_STOP_FAILED = ("Boot: goal {goal} has no plan and `goal stop {goal}` ended with code {code}, so it is left unplanned: "
+                    "run `goal stop {goal}` yourself.")
 LINE_FAILED = "Boot: it failed ({name}: {why}), the slice goes on."
 WHY_MAX = 120
 
@@ -283,13 +290,16 @@ def waiting_line(goal, panel_approves=False, rows_needed=None) -> str:
 
 def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, today, environ, kill_stopped, stop_asked,
          out, log, run, approve=None, plan_ok=None, plannable=None, no_goal=None, guide_of=None, goals_of=None,
-         waiting_plan=None, rows_needed=None, open_mode=None, tell=None) -> bool:
+         waiting_plan=None, rows_needed=None, open_mode=None, tell=None, stop=None) -> bool:
     """One try at the first goal. True when a goal was started. Every seam has a real default; a test passes fakes."""
     try:
         if str(environ.get(ENV, "")).strip() == "0" or kill_stopped or stop_asked:
             return False
         count, top = read_count(root, today), ceiling(environ)
-        if count is None or count >= top:  # G-0386: the hard ceiling comes before every other skip; open mode cannot lift it
+        paused = str(environ.get(ENV_PAUSED, "")).strip() == "1"  # G-0396: counted and printed, not enforced, while the owner tests
+        if count is not None and count >= top and paused:
+            out(LINE_CEILING_PAUSED.format(n=top, t=count))
+        elif count is None or count >= top:  # G-0386: the hard ceiling comes before every other skip; open mode cannot lift it
             out(LINE_SKIP_COUNT if count is None else LINE_SKIP_CEILING.format(n=top))
             (tell or _tell_owner)(root, today, TEXT_CEILING.format(n=top), environ)
             return False
@@ -334,7 +344,11 @@ def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, to
                 marker.unlink()
             except OSError:
                 pass
-            out(LINE_UNPLANNED.format(goal=goal))
+            if stop is None:
+                out(LINE_UNPLANNED.format(goal=goal))
+            else:  # G-0397 (Q-1137): Boot stops its own goal when no plan was made: `goal stop` only makes things safer
+                stopped = stop(first_goal.start_argv(str(root), "x")[:5] + ["goal", "stop", goal])
+                out(LINE_STOPPED.format(goal=goal) if stopped == 0 else LINE_STOP_FAILED.format(goal=goal, code=stopped))
             return True
         if goal is None or panel_approves:
             return goal is not None  # the panel approves, as it does for every plan of this project
