@@ -39,6 +39,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import re
 import secrets
 from datetime import date as _date
@@ -60,6 +61,7 @@ from umwayi import goalproven
 from umwayi import goalsplit
 from umwayi import goalvet
 from umwayi import goalvote
+from umwayi import switches
 
 MAIN_GOAL = "main-goal.md"
 STATE_DIR = "." + "umwayi"
@@ -639,6 +641,26 @@ def _load_state(base) -> dict:
 CHECKPOINT_STAGES = ("gaps", "vote")  # gaps: there and gaps are done; vote: the proven rows are done too
 CHECKPOINT_MAX = 400
 LINE_FRESH = "Main goal pass: started fresh"
+LINE_PAUSED = "Main goal pass: the day bound on asks is counted, not enforced (limits paused until %s)"
+LINE_PAUSED_NODAY = "Main goal pass: the day bound on asks is counted, not enforced (limits paused)"
+
+
+def limits_pause(environ=None, today=None):
+    """G-0421 (the owner, 2026-12-21: pause all limits while testing): None when the limits are enforced, else the last day of the
+    pause as YYYY-MM-DD, or the empty string when the day is not known. It reads the word Boot reads (`UMWAYI_LIMITS_PAUSED` is `1`
+    while the owner's switch limits_paused is on; the container sets it and the last day). A pause whose last day is before `today`
+    is over. Any doubt means the limits are enforced."""
+    try:
+        env = os.environ if environ is None else environ
+        if str(env.get(switches.LIMITS_ENV, "")).strip() != "1":
+            return None
+        until = str(env.get(switches.LIMITS_UNTIL_ENV, "")).strip()[:10]
+        until = until if re.fullmatch(r"\d{4}-\d{2}-\d{2}", until) else ""
+        if until and today is not None and until < str(today)[:10]:
+            return None
+        return until
+    except Exception:  # noqa: BLE001  closed: any doubt keeps the limits
+        return None
 LINE_RESUMED = "Main goal pass: resumed from a checkpoint, %d asks already answered"
 LINE_DROPPED = "Main goal pass: the checkpoint was dropped (the main goal or the code map changed), started fresh"
 
@@ -1072,7 +1094,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
          max_per_day=DEFAULT_MAX_PER_DAY, judges=DEFAULT_JUDGES,
          kind=DEFAULT_KIND, limits=None,
          evidence_limit=EVIDENCE_LIMIT, max_proven=DEFAULT_MAX_PROVEN,
-         proven_all=False, guide=None) -> dict:
+         proven_all=False, guide=None, environ=None) -> dict:
     """Run one pass from the main goal to a vetted tree.
 
     root holds the main goal file; ask(role, prompt) is the panel;
@@ -1117,11 +1139,14 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
     _OVERRIDE_LINE = ("Main goal: excerpts are on for a root that is not public, "
                       "because the project allowed it.")
 
+    paused = limits_pause(environ, today)  # G-0421: None enforces the day bounds; else they are counted and printed only
     head = {"line": "", "fresh": False}  # G-0416: the one fixed line at the start of the pass (resumed, dropped, or fresh when it stops)
 
     def _finish_line(line):
         """The pass line with the checkpoint line first."""
         line = _notes_line(line)
+        if paused is not None:
+            line = (LINE_PAUSED % paused if paused else LINE_PAUSED_NODAY) + ("\n" + line if line else "")
         if head["line"]:
             return head["line"] + "\n" + line if line else head["line"]
         return line
@@ -1232,6 +1257,8 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
     resumed = bool(cp) and cp["key"] == ckey
     ok, why = goalevidence.should_ask(key, state["asked_keys"], today,
                                       asked_today, max_per_day)
+    if not ok and why == "limit" and paused is not None:
+        ok = True  # G-0421: the owner pauses the limits while testing: the day bound is counted, not enforced
     if not ok and resumed and why == "limit":
         ok = True  # G-0416: a pass that continues a checkpoint is not a new ask of the day; the day cap on calls still holds
     if ok:
@@ -1258,7 +1285,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
     def _panel(role, prompt):
         if calls["n"] >= max_asks:
             raise _Stop("bound")
-        if calls_today + calls["n"] >= MAX_CALLS_PER_DAY:
+        if paused is None and calls_today + calls["n"] >= MAX_CALLS_PER_DAY:
             raise _Stop("calls")
         calls["n"] += 1
         calls["roles"][role] = calls["roles"].get(role, 0) + 1  # G-0414: counts per role for the stop line
@@ -1342,7 +1369,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             return None
         if calls["n"] >= max_asks:
             return None
-        if calls_today + calls["n"] >= MAX_CALLS_PER_DAY:
+        if paused is None and calls_today + calls["n"] >= MAX_CALLS_PER_DAY:
             return None
         try:
             node = goaltree.node(tree, leaf_id)

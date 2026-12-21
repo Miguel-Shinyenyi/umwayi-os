@@ -890,6 +890,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             mode_prev.append(os.environ.get(switches.MODE_ENV))  # the in process calls of the probe step read the process environment
             os.environ[switches.MODE_ENV] = "1"
         env[switches.LIMITS_ENV] = "1" if states.get(switches.LIMITS_NAME) else "0"  # G-0396: the driver child's Boot reads this word
+        if states.get(switches.LIMITS_NAME) and lim.get("until") is not None:
+            env[switches.LIMITS_UNTIL_ENV] = lim["until"].isoformat()  # G-0421: the last day, so the main goal pass can say it
         if states.get(switches.LIMITS_NAME):
             out(switches.LINE_LIMITS_ON % project.id)
         count_c, per_c = session_creates(project, environ)
