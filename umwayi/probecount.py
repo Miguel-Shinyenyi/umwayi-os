@@ -14,7 +14,7 @@ import calendar
 import time
 from pathlib import Path
 
-from umwayi import routetable
+from umwayi import routetable, sessionprobe
 
 PROBE_FRESH_S = 7 * 24 * 3600  # a record younger than this is not probed again
 PROBES_PER_SLICE = 3  # at most this many CLIs are probed in one slice
@@ -91,14 +91,24 @@ def due(root, routes, now=None, limit=PROBES_PER_SLICE) -> list:
     return out
 
 
+def session_worked(root, cli, now=None) -> bool:
+    """G-0433: the session probe (`umwayi/sessionprobe.py`) recorded that the helper's turn worked, on a day at most
+    PROBE_FRESH_S old. Read from the fixed fields `day` and `ok` only, never from any text."""
+    row = sessionprobe.load(root).get(cli)
+    if not isinstance(row, dict) or row.get("ok") is not True:
+        return False
+    return _age_ok({"when": row.get("day")}, now)
+
+
 def groups(root, clis, route_of, signed, now=None) -> tuple:
     """Fall `clis` (installed CLI names) into (working, signed in and not probed, not signed in). `route_of` maps a CLI to
     its route name (a CLI that is no route has none and counts as working when signed in: it is a seat helper). A CLI
-    whose route has a recorded working probe is working even when it has no status command."""
+    whose route has a recorded working probe is working even when it has no status command. G-0433: a CLI whose session probe
+    worked is working too (the session probe proves a turn is answered, the route probe is limited to three CLIs a slice)."""
     working, unprobed, out_ = [], [], []
     for cli in clis:
         route = route_of.get(cli)
-        if route is not None and worked(root, route, now):
+        if (route is not None and worked(root, route, now)) or session_worked(root, cli, now):
             working.append(cli)
         elif cli in signed and route is None:
             working.append(cli)
@@ -109,8 +119,13 @@ def groups(root, clis, route_of, signed, now=None) -> tuple:
     return tuple(working), tuple(unprobed), tuple(out_)
 
 
-def line(project_id, working, unprobed, not_signed) -> str:
+def line(project_id, working, unprobed, not_signed, off=(), missing=()) -> str:
     def part(names):
         return "(" + (", ".join(names) if names else "none") + ")"
+    extra = ""
+    if off:  # G-0433: a CLI the owner's switch turned off and a CLI whose program is absent are named, never silently left out
+        extra += f", {len(off)} switched off {part(off)}"
+    if missing:
+        extra += f", {len(missing)} not installed {part(missing)}"
     return (f"project {project_id}: helpers in use: {len(working)} working {part(working)}, {len(unprobed)} signed in and "
-            f"not probed {part(unprobed)}, {len(not_signed)} not signed in {part(not_signed)}.")
+            f"not probed {part(unprobed)}, {len(not_signed)} not signed in {part(not_signed)}{extra}.")

@@ -1418,13 +1418,15 @@ def helpers_in_use(project, on_volume, which, environ, out, now=None) -> None:
     from umwayi import probecount, routetable
 
     root = os.path.join(project.home, "root")
-    installed = [cli for cli in count_clis(environ) if which(cli)]
+    installed = [cli for cli in count_clis(environ) if _session_program(cli, which)]  # G-0433: Cursor is the program `agent`
     signed = {cli for cli in installed if on_volume.get(cli)}
     if "claude" in installed and (environ or {}).get("CLAUDE_CODE_OAUTH_TOKEN") and token_allowed(project, environ):
         signed.add("claude")
     route_of = {cli: route for cli, route in slice_routes(environ).items() if routetable.get(route) is not None}
     working, unprobed, out_ = probecount.groups(root, installed, route_of, signed, now)
-    out(probecount.line(project.id, working, unprobed, out_))
+    off = tuple(c for c in COUNT_CLIS if not cli_on(c, environ))
+    missing = tuple(c for c in count_clis(environ) if c not in installed)
+    out(probecount.line(project.id, working, unprobed, out_, off, missing))
     for cli in working:
         route = route_of.get(cli)
         if route is None:
