@@ -84,6 +84,10 @@ PLAN_END_AFTER_S = 30  # the plan lane is not asked to end in its first seconds:
 PANEL_LOOK_S = 60      # how often, during a slice, the driver looks whether the panel has something to do (120 until 2026-12-13)
 MAIN_GOAL_FILE = "main-goal.md"  # the owner's file in the root (deploy/maingoal.py); like a credit reading, it may wait uncommitted
 MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
+REVET_MAX_DAYS = 3  # G-0401 (Q-1155): a plan that waited longer than this is stopped by the panel at the start of a slice
+REVET_HEAD = "Re-vet: {n} waiting plans, {m} voted, {k} stopped."
+REVET_VOTED = "Re-vet: goal {goal} plan voted again, result {word}."
+REVET_STOPPED = "Re-vet: goal {goal} stopped by the panel ({reason})."
 SLICE_S = 6 * 3600
 MIN_SLICE_S, MAX_SLICE_S = 60, 23 * 3600
 MAX_RESTARTS = 20
@@ -739,6 +743,7 @@ class Driver:
         self.record_merged()
         self.care_goals()
         self.stop_old_plans()
+        self.revet_plans()
         main_word = self.push_seeded_main_goal()
         self.push_seeded_queue(main_word=main_word)
         self.print_spent()
@@ -1226,6 +1231,83 @@ class Driver:
         except Exception:  # noqa: BLE001
             return False
 
+    def _revet_marker(self) -> Path:
+        return Path(self.root) / ".umwayi" / f"revet-{self.today()}"
+
+    def _plan_age_days(self, goal):
+        """How many days the plan of `goal` has waited: the age of its plan file. None when that cannot be read."""
+        try:
+            from umwayi import goalstate as gs
+            return (time.time() - os.stat(gs.goal_dir(self.root, goal) / "plan.json").st_mtime) / 86400.0
+        except Exception:  # noqa: BLE001
+            return None
+
+    def revet_plans(self, plan=None) -> int:
+        """G-0401 (Q-1155, the owner, 2026-12-21): at the start of a slice, before Boot, each plan that waits for approval goes
+        through the panel vote again by itself, at most once a goal and a day, so the owner does not vet old plans by hand.
+        It is the same step as `vote_waiting` (`panelstep.plan`): the panel approves alone only with `panel_after` agreeing rows,
+        as before; a plan both judges refuse, or one that waited more than REVET_MAX_DAYS, is stopped (the panel acts only
+        when the project says so, as in `vote_waiting`), and then Boot is no longer blocked by it. A vote with a silent judge
+        stops nothing. The votes read the failure context lines (G-0400). A failure here never stops the slice. Returns how many
+        plans were voted again."""
+        try:
+            state = rootstate.read(self.root, self.today())
+            waiting = sorted(state.plans or (), reverse=True)
+            if not waiting or self._vote_skipped() is not None:
+                return 0
+            from deploy import panelstep
+            from umwayi import goalstate as gs
+            marker = self._revet_marker()
+            try:
+                done_today = set(marker.read_text(encoding="utf-8").split()) if marker.exists() else set()
+            except OSError:
+                return 0  # fail closed: a marker that cannot be read means no new vote
+            file = self.home / SHADOW_FILE
+            shadow.settle(self.root, file)
+            auto = bool(getattr(self.p, "panel_approves", False))
+            kw = dict(shadow_file=file, auto=auto, out=self.out, environ=self.environ, needed=self.p.panel_after)
+            if self.post is not None:
+                kw["post"] = self.post
+            lines, voted, stopped = [], 0, 0
+            for goal in waiting:
+                if goal in done_today or voted >= MAX_JUDGED:
+                    continue
+                guide = gs.read_goal(self.root, goal).get("guide")
+                if not self.seated(guide):
+                    continue
+                try:  # marked before the vote: a vote that fails still counts for the day, and a marker that cannot be written votes nothing
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    with open(marker, "a", encoding="utf-8") as f:
+                        f.write(goal + "\n")
+                except OSError:
+                    continue
+                age = self._plan_age_days(goal)
+                if auto and age is not None and age > REVET_MAX_DAYS:
+                    if self.stop_refused_plan(goal, why="the plan waited more than %d days" % REVET_MAX_DAYS):
+                        stopped += 1
+                        lines.append(REVET_STOPPED.format(goal=goal, reason="plan_old"))
+                    continue
+                more = {"builders": tuple(self.p.builders)} if getattr(self.p, "builders", ()) else {}
+                if getattr(self.p, "testers", ()):
+                    more["testers"] = tuple(self.p.testers)
+                jl = judgelog.JudgeLog(self.out)
+                what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw, **more,
+                                                **({"run": jl.run} if plan is None else {}))
+                jl.summary(f"goal {goal}")
+                voted += 1
+                lines.append(REVET_VOTED.format(goal=goal, word=what))
+                if auto and what == "refuse" and self.stop_refused_plan(goal):
+                    stopped += 1
+                    lines.append(REVET_STOPPED.format(goal=goal, reason="judges_refuse"))
+            if voted or stopped:
+                self.out(REVET_HEAD.format(n=len(waiting), m=voted, k=stopped))
+                for line in lines:
+                    self.out(line)
+            return voted
+        except Exception as e:  # noqa: BLE001  the class only, never the text
+            self.out(f"Project {self.p.id}: the waiting plans could not be voted again (fault {type(e).__name__}).")
+            return 0
+
     def vote_waiting(self, plan=None, answer=None) -> int:
         """For a project that names a panel: the two judges vote on each plan that waits for approval and on each task
         that needs an answer, once each, at most MAX_JUDGED after a slice. Every vote is a shadow row next to what the
@@ -1371,7 +1453,7 @@ class Driver:
             self.out(f"Project {self.p.id}: what goal {goal} task {task} left could not be cleared.")
             return False
 
-    def stop_refused_plan(self, goal) -> bool:
+    def stop_refused_plan(self, goal, why=None) -> bool:
         """A plan both judges refuse, when the panel acts: the goal is stopped with umwayi's own `goal stop`. A plan that
         waits keeps the loop from planning anything else, so a refused one would end all new work. Its queue row stays
         open and `goal next` passes it over from then on: it waits for the owner. A stop only makes things safer."""
@@ -1380,12 +1462,14 @@ class Driver:
                 return False
         except Exception:  # noqa: BLE001
             return False
-        self.out(f"Project {self.p.id}: the panel refused the plan of goal {goal}, so the goal was stopped. Its queue row stays open.")
+        self.out(f"Project {self.p.id}: the panel refused the plan of goal {goal}, so the goal was stopped. Its queue row stays open."
+                 if why is None else f"Project {self.p.id}: the panel stopped goal {goal} ({why}). Its queue row stays open.")
         try:
             logbook.append(self.root, logbook.Entry(
                 shadow.log_today(self.root, self.today()), "umwayi deploy",
                 f"Refused plan stop of project {self.p.id}: goal {goal} was stopped",
-                "both judges of the panel refused its plan; it was stopped with umwayi goal stop",
+                "both judges of the panel refused its plan; it was stopped with umwayi goal stop" if why is None
+                else f"the plan waited too long ({why}); it was stopped with umwayi goal stop",
                 "Nothing else was changed by this entry."))
         except Exception:  # noqa: BLE001
             pass
