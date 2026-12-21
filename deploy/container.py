@@ -191,6 +191,7 @@ _BEARER = re.compile(r"(?i)\bbearer\s+\S+")
 _AFTER_WORD = re.compile(r"(?i)(\b(?:\w+[_-])?(?:token|key|secret|password)\b[^:=\n]*)[:=].*$")  # G-0379: api_key=, db-password: too
 _RUN = re.compile(r"[A-Za-z0-9_\-]{20,}")
 _UUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")  # G-0409: a session or thread id
+_LONGID = re.compile(r"\b(?:[A-Za-z]{2,10}[-_])?[0-9a-fA-F]{32,}\b")  # G-0410: hermes ids (`local-` and 64 hex), thread ids: one kept character, shown as `<id>`
 _ID_MARK = "\x02"
 # G-0321: the head is built from an ALLOWLIST. Only these characters survive, so a secret in a shape that no pattern knew
 # cannot pass: any other character is dropped, and any run of 20 or more token characters becomes `<redacted>` whatever
@@ -214,13 +215,13 @@ def scrub_head(text) -> str | None:
         return None
     cleaned = _AFTER_WORD.sub(r"\1", first)  # the patterns see the line whole, before any character is dropped
     cleaned = _BEARER.sub("", _EMAIL.sub("", cleaned))
-    cleaned = _UUID.sub(_ID_MARK, cleaned)  # G-0409: an id is shown as `<id>` and counts as kept, so `session <id> not found` is not dropped as mostly a secret
+    cleaned = _LONGID.sub(_ID_MARK, _UUID.sub(_ID_MARK, cleaned))  # G-0409: an id is shown as `<id>` and counts as kept, so `session <id> not found` is not dropped as mostly a secret
     cleaned = "".join(c for c in cleaned if c in _KEEP)
     cleaned = _RUN.sub(_MARK, cleaned)
     cleaned = re.sub(_MARK + r"(?:\." + _MARK + r")+", _MARK, cleaned)
     cleaned = " ".join(cleaned.split())
     kept = len(cleaned.replace(_MARK, ""))
-    whole = len(_UUID.sub(_ID_MARK, first))  # G-0409: an id counts as one character here, so it does not make the line look like a secret
+    whole = len(_LONGID.sub(_ID_MARK, _UUID.sub(_ID_MARK, first)))  # G-0409: an id counts as one character here, so it does not make the line look like a secret
     if not kept or (whole - kept) * 2 > whole:
         return None
     return cleaned.replace(_MARK, PLACEHOLDER).replace(_ID_MARK, "<id>")[:STATUS_HEAD_MAX]
@@ -647,7 +648,7 @@ HERMES_LINE_FAILED = "project %s: Hermes: hand off failed (%s)"
 # provider"). `shared/nous_auth.json` is the Nous token store that `auth.json` mirrors (refresh tokens are single use, so a
 # stale copy forces a new sign in). `state.db` and its `-wal` hold the sessions that `hermes --resume ID` reads, and
 # `sessions/` holds transcripts. A WHITELIST: `.env` (it can hold an API key) and every other file are never copied.
-HERMES_STATE_FILES = ("auth.json", "config.yaml", "shared/nous_auth.json", "state.db", "state.db-wal")
+HERMES_STATE_FILES = ("auth.json", "config.yaml", "shared/nous_auth.json", "state.db", "state.db-wal", "state.db-shm")
 HERMES_SESSIONS = "sessions"
 HERMES_SESSIONS_NEWEST = 40  # the login folder is capped (deploy/logins.py): keep only the newest transcripts
 HERMES_FILE_CAP = 6 << 20  # one file over this is left out, so the login write back never refuses the whole folder (cap is 8 MiB)

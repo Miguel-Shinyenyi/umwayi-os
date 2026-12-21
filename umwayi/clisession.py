@@ -125,17 +125,34 @@ NAMES_DIAG = {
     "agy": (("Agy folder names", ".gemini/antigravity-cli"), ("Agy conversations folder names", ".gemini/antigravity-cli/conversations")),
 }
 SIGNIN_CONFLICT_LINE = "Session probe: %s signed in by its status command, but its headless turn asked for a login"  # G-0380
+_LOGIN_WORDS = re.compile(r"(?i)(sign.?in|log.?in|authenticat|unauthori[sz]ed|credential|\b401\b|\b403\b)")  # G-0410: words that really mean a login
 KIMI_FAILED = re.compile(r"(?i)prompt turn ended with reason:\s*failed")
+
+
+# G-0410: vibe prints `Reading API keys from the system keyring ...` on every turn. That is a notice, not a sign in problem, and its
+# words `API keys` made `Error: Session not found: <id>` count as `not_signed_in`, so a lost session was never created again.
+KEYRING_NOTICE = re.compile(r"(?im)^[^\n]*reading api keys from the system keyring[^\n]*$")
+# G-0410: the words of a session that is gone (a resume with an id the store no longer holds). It is a plain failure of the
+# resume, so the flow creates the session again. Codex says `no rollout found`, vibe `Session not found`, hermes and others
+# `no such session` or `unknown session`.
+SESSION_LOST = re.compile(r"(?i)(no rollout found|(session|thread|conversation|chat)\b[^\n]{0,40}\b(not found|no such|unknown|does not exist|not exist)"
+                          r"|no such (session|thread|conversation|chat)|unknown (session|thread|conversation|chat)"
+                          r"|(not found|unknown)[^\n]{0,20}\b(session|thread|conversation))")
 
 
 def fail_word(text) -> str:
     """The fixed word of a turn that gave no answer, from what it printed: `not_signed_in`, `failed` (kimi's own words) or
-    `no_answer`. Never a piece of the output."""
+    `no_answer`. Never a piece of the output. A session that is gone is `no_answer`, which the flow answers with a new session."""
     from umwayi import routeprobe
     if not isinstance(text, str):
         return "no_answer"
+    text = KEYRING_NOTICE.sub("", text)
     if routeprobe.SIGNIN.search(text) or SIGNIN_EXTRA.search(text):
-        return "not_signed_in"
+        if not (SESSION_LOST.search(text) and not _LOGIN_WORDS.search(text)):
+            return "not_signed_in"
+        return "no_answer"
+    if SESSION_LOST.search(text):
+        return "no_answer"
     return "failed" if KIMI_FAILED.search(text) else "no_answer"
 
 

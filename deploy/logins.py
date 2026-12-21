@@ -417,6 +417,10 @@ def write_back(mount, payload) -> tuple:
             continue
         tmp = os.path.join(os.path.dirname(dest), "." + os.path.basename(dest) + ".tmp")
         try:
+            os.unlink(tmp)  # G-0410: a leftover temporary file of an earlier write that stopped would make the exclusive open below fail for ever
+        except OSError:
+            pass
+        try:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
             try:
                 os.write(fd, bytes(data))

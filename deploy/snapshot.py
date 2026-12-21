@@ -96,14 +96,18 @@ LOGIN_EXCLUDES = tuple(path for paths in LOGIN_PATHS.values() for path in paths)
 # whole folder stays a sign in path. A file under `.vibe` with a credential like name is also left out of the snapshot (`_session_filter`).
 # Whether `unified` holds everything `vibe --resume ID` needs is unproven until a run.
 SESSION_PATHS = (".claude/projects", ".factory/sessions", ".copilot/session-state", ".kimi-code/sessions", ".grok/sessions",
-                 ".gemini/antigravity-cli/conversations", ".codex/sessions", ".vibe/logs/session/unified")
+                 ".gemini/antigravity-cli/conversations", ".codex/sessions", ".vibe/logs/session/unified", ".hermes/sessions")
 _VIBE_CRED_NAME = re.compile(r"(?i)auth|cred|token|secret|key|oauth|password")
 # G-0382 (the owner, 2026-12-20): codex keeps its thread state in a sqlite database inside `.codex`, beside its sign in file, and a
 # resume on Modal failed with "no rollout found" because nothing of it was kept. These three FILES (by name, the database and its
 # write ahead log and shared memory file) are kept; the folder around them stays a sign in path, so `auth.json`, its locks,
 # `config.toml` and `installation_id` stay out. A name with auth, token, credential or key never belongs here. Whether a resume
 # then works on Modal is unproven until a run.
-STATE_FILES = (".codex/state_5.sqlite", ".codex/state_5.sqlite-wal", ".codex/state_5.sqlite-shm")
+# G-0410: Hermes keeps its session database in `state.db` (with the write ahead log and the shared memory file) beside its sign in
+# files, and a new file is never collected by the login write back, so a Hermes session could never resume in the next slice. The
+# three files are kept like Codex's; `auth.json`, `config.yaml` and `shared/` stay sign in files and are never in a snapshot.
+STATE_FILES = (".codex/state_5.sqlite", ".codex/state_5.sqlite-wal", ".codex/state_5.sqlite-shm",
+               ".hermes/state.db", ".hermes/state.db-wal", ".hermes/state.db-shm")
 STATE_PARENTS = tuple(sorted({path.rsplit("/", 1)[0] for path in STATE_FILES}))
 SESSION_MAX_FILE = 50 * 1024 * 1024  # a session file over this is left out, so one runaway transcript cannot fill the Volume
 LEASE = "LEASE"

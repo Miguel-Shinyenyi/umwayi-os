@@ -4848,6 +4848,8 @@ Hermes state is carried by a whitelist (G-0408). UNVERIFIED on Modal: whether `s
 
 Vibe sessions are kept from `.vibe/logs/session/unified` only (G-0409). UNVERIFIED on Modal: whether that folder holds everything `vibe --resume ID` needs (the `continue-pointers` folder beside it is not kept), and whether it holds a credential like file (the snapshot drops a name with auth, cred, token, secret, key, oauth or password in it under `.vibe`). The refused line names a CLI and a fixed word only from the rules of `write_back`: a refusal that happens only when the write itself fails is printed as `not named`.
 
+Hermes sessions are kept by the project snapshot (G-0410): `state.db`, its `-wal` and `-shm` files and `sessions/`. UNVERIFIED on Modal: whether a copy of `state.db` taken at the end of a slice is consistent while Hermes may still hold it open, and whether `hermes --resume ID` finds the session after the restore. The `refused: N` of the login write back in round 5 (N was 2) was not named, because the write itself failed and the slice cannot see why; a leftover temporary file is now removed before a write, which may be the cause. Not confirmed.
+
 ## Agent aliases (G-0321), found while building it
 
 ### 553. an alias finds an agent by an old name, and only the readers listed here resolve it
