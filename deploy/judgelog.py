@@ -7,6 +7,7 @@ the wrapper returns what the inner call returned and re-raises what it raised, u
 
 Per judge: `Panel judge NAME: answered with a verdict (accept, ok).` or
 `Panel judge NAME: no verdict line (reply N chars, took S s, exit E, run WHY, limit words: yes|no, error class CLASS), why WORD.`
+(G-0425: a bad exit adds `exit class WORD` of `verdictwhy.EXIT_CLASSES`; exit 2 of a passable class is asked once more.)
 (G-0415: WORD is the first check of the verdict format that the reply failed, from `umwayi/verdictwhy.py`; never any reply text.)
 G-0415: a judge that ran to the end with exit 0, hit no usage limit and still gave no verdict line is asked ONE more time, in the
 same vote, with the exact line shape appended to the prompt (`Panel judge NAME: asking once more ...`). Every ask is counted.
@@ -80,11 +81,15 @@ class JudgeLog:
             code = note.get("exit")
             why = note.get("why") or "none"
             word = verdictwhy.why_not(reply, found[-1]) if found else None  # G-0415: a fixed word, never reply text
+            klass = note.get("klass")
             self.out(f"Panel judge {agent}: no verdict line (reply {len(reply)} chars, took {took} s, "
                      f"exit {code if isinstance(code, int) else 'none'}, run {why}, limit words: {'yes' if limit else 'no'}, "
-                     f"error class {fault or 'none'})" + (f", why {word}." if word else "."))
+                     f"error class {fault or 'none'}" + (f", exit class {klass}" if klass else "") + ")"
+                     + (f", why {word}." if word else "."))
             if word and not fault and not limit and why == "ran" and code in (0, None):
                 self._again = word  # G-0415: the run ended well and said nothing usable: one more ask is worth it
+            elif not fault and not limit and why == "ran" and code == 2 and klass and klass not in verdictwhy.NO_RETRY:
+                self._again = klass  # G-0425 (Q-1188): a bad exit of a kind that can pass (not a sign in, a model or an argument): one more ask
             if self.root is not None:  # G-0400 (Q-1154): the same facts, kept for the next plan and vote
                 failurectx.note(self.root, "silent_judge", agent=agent, cls="usage_limit" if limit else "no_answer",
                                 code=code if isinstance(code, int) else None, seconds=took, limit=limit)

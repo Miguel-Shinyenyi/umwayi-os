@@ -105,7 +105,7 @@ class AgentRunOutcomeTests(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.assertEqual(shadow._agent_run("/r", "u-opencode", "p"), "")
-        self.assertEqual(shadow.last_outcome(), {"why": "ran", "exit": 1, "limit": True})
+        self.assertEqual(shadow.last_outcome(), {"why": "ran", "exit": 1, "limit": True, "klass": "other"})  # G-0425: a bad exit also names its class
 
     def test_a_run_that_cannot_finish_notes_it_and_raises(self):
         patches = [mock.patch.object(shadow.subprocess, "run", side_effect=OSError("x")),

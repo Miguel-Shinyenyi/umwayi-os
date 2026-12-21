@@ -410,6 +410,7 @@
   "tests/test_g0422_approval_template.py": [],
   "tests/test_g0423_opencode_acp_session.py": [],
   "tests/test_g0424_paused_clis.py": [],
+  "tests/test_g0425_muse_noise_opencode_judge.py": [],
   "tests/test_g0426_spent_and_orient_order.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],

@@ -137,6 +137,23 @@ for _name in routeplatform.declared():
 MUSE_NO_CHAT = "agent: a Muse chat is not built: `agent run` starts `muse exec` (M2 part 2, step 2); `agent chat` is refused. Nothing was started."
 MUSE_VERSION_TIMEOUT = 15.0  # seconds for `muse --version`
 MUSE_OUTPUT_MAX = 1024 * 1024  # bytes of a Muse run's standard output kept for the model_gone scan (the first 1 MiB; every byte still reaches the terminal)
+_QUIET = [0]  # G-0425 (Q-1181): a count of callers that do not want a Muse run's event lines in their own standard output
+QUIET_LINE = "Muse run: %d event lines were read and not echoed."
+
+
+class quiet_events:
+    """A context for a caller that only warms a helper (orientation): inside it a Muse run is read and scanned as always but its raw
+    event lines (JSON) are not written to standard output; one fixed line with a count is written instead. A reader of a run's
+    standard output (the goal run, a judge) never uses it, so it still sees the events."""
+
+    def __enter__(self):
+        _QUIET[0] += 1
+        return self
+
+    def __exit__(self, *exc):
+        _QUIET[0] = max(0, _QUIET[0] - 1)
+        return False
+
 
 # Part 7: Claude Code over ACP (10.R11). The adapter is a pinned npm package in adapters/claude_acp/,
 # installed by the owner (`npm ci --ignore-scripts`); umwayi never runs npm. An ACP chat runs
@@ -3437,6 +3454,7 @@ class _Run:
                              name="umwayi-agent-stdin", daemon=True).start()
         if self.mode == RUN and (self.agent.platform == "muse" or self._route()) and self.proc.stdout is not None:
             self.muse_output = bytearray()
+            self._muse_quiet = _QUIET[0] > 0 and self.agent.platform == "muse"
             self._muse_thread = threading.Thread(target=self._muse_drain, name="umwayi-muse-drain",
                                                  daemon=True)
             self._muse_thread.start()
@@ -3445,6 +3463,7 @@ class _Run:
         """Read a Muse run's standard output to the end: every byte reaches the terminal, and the first
         MUSE_OUTPUT_MAX bytes are kept for the model_gone scan. Never raises."""
         out = self.proc.stdout
+        quiet, lines = getattr(self, "_muse_quiet", False), 0
         try:
             while True:
                 try:
@@ -3455,6 +3474,9 @@ class _Run:
                     break
                 if len(self.muse_output) < MUSE_OUTPUT_MAX:
                     self.muse_output += chunk[:MUSE_OUTPUT_MAX - len(self.muse_output)]
+                if quiet:
+                    lines += chunk.count(b"\n")
+                    continue  # G-0425: the caller only warms the helper; the events are scanned above and not echoed
                 if self._route():
                     continue  # G-0387: the JSON of a route run is not echoed: `_route_finish` writes the reply alone after the end
                 try:
@@ -3471,6 +3493,12 @@ class _Run:
                 out.close()
             except (OSError, ValueError):
                 pass
+            if quiet:
+                try:
+                    sys.stdout.write(QUIET_LINE % lines + "\n")
+                    sys.stdout.flush()
+                except (OSError, ValueError):
+                    pass
 
     def _route(self) -> bool:
         """G-0387: this start is a run of a route platform agent."""

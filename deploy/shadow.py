@@ -231,9 +231,11 @@ def forget_outcome() -> None:
     _LAST.clear()
 
 
-def _note(why: str, code=None, limit: bool = False) -> None:
+def _note(why: str, code=None, limit: bool = False, klass=None) -> None:
     _LAST.clear()
     _LAST.update(why=why, exit=code, limit=bool(limit))
+    if isinstance(klass, str):  # G-0425: a fixed word of `verdictwhy.EXIT_CLASSES` for a bad exit, never text
+        _LAST["klass"] = klass
 
 
 def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> str:
@@ -270,7 +272,10 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
         raise
     if seat is not None:
         seatwire.finish(root, seat, p.returncode, (p.stdout or "") + "\n" + (p.stderr or ""), user_text=user_text)
-    _note("ran", p.returncode, any(w in ((p.stdout or "") + "\n" + (p.stderr or "")).lower() for w in LIMIT_WORDS))
+    both = (p.stdout or "") + "\n" + (p.stderr or "")
+    from umwayi import verdictwhy
+    _note("ran", p.returncode, any(w in both.lower() for w in LIMIT_WORDS),
+          klass=verdictwhy.exit_class(both) if p.returncode not in (0, None) else None)
     from umwayi import muse  # a Muse run prints an event stream: its answer is inside the last event, not on a line
     if p.returncode != 0:
         if muse.no_credits(p.stdout):  # the owner, 2026-12-12: credits that ended stop Muse for the day and the owner is told

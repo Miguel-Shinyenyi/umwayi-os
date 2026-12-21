@@ -1516,6 +1516,10 @@
    "seconds": 8.7,
    "shard": 4
   },
+  "tests/test_g0425_muse_noise_opencode_judge.py": {
+   "seconds": 1.0,
+   "shard": 2
+  },
   "tests/test_g0426_spent_and_orient_order.py": {
    "seconds": 1.0,
    "shard": 6

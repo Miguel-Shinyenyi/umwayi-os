@@ -55,3 +55,29 @@ def why_not(text, nonce) -> str | None:
     if (data["verdict"] == panel.ACCEPT) != (codes == ["ok"]):
         return "accept_codes_not_ok"
     return None
+
+
+# G-0425 (Q-1188): why a judge run ended with a bad exit, in one fixed word. The text is the run's own output (never kept, never copied).
+EXIT_CLASSES = ("no_login", "no_model", "bad_args", "refused", "timed_out", "network", "other")
+NO_RETRY = ("no_login", "no_model", "bad_args", "refused")  # asking the same judge again cannot help these
+_EXIT_WORDS = (
+    ("no_login", ("not logged in", "not signed in", "sign in", "sign-in", "log in", "login", "unauthorized", "authentication", "credential",
+                  "401", "403")),
+    ("no_model", ("model not found", "unknown model", "no such model", "model is not available", "no model", "does not exist or you lack access",
+                  "providermodelnotfound")),
+    ("bad_args", ("usage:", "unknown option", "unrecognized", "invalid argument", "unknown argument", "unknown command")),
+    ("refused", ("refused", "not allowed", "nothing was started", "ask me first", "not usable", "permission denied")),
+    ("timed_out", ("timed out", "timeout")),
+    ("network", ("connection", "econnreset", "enotfound", "dns", "network", "unreachable")),
+)
+
+
+def exit_class(text) -> str:
+    """A word of EXIT_CLASSES for the output of a run that exited with a bad code. Pure, total, never returns any part of the text."""
+    if not isinstance(text, str):
+        return "other"
+    low = text.lower()
+    for word, needles in _EXIT_WORDS:
+        if any(n in low for n in needles):
+            return word
+    return "other"

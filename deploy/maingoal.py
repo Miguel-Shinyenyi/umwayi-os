@@ -1566,8 +1566,9 @@ def _warm_helpers(root, out) -> None:
     """The one hook of the orientation (G-0338, owner 2026-12-18): when the main goal is written or updated, every helper in use gets
     one context update turn in its one session (`umwayi/orient.py`, `on_main_goal`). It never fails the main goal change."""
     try:
-        from umwayi import orient
-        orient.on_main_goal(root, out=out)
+        from umwayi import agents, orient
+        with agents.quiet_events():  # G-0425 (Q-1181): a warm turn of Muse prints a count, not its event lines
+            orient.on_main_goal(root, out=out)
     except Exception:  # noqa: BLE001  the main goal is written; a warm up that cannot start is tried at the next start
         pass
 
