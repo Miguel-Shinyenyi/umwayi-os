@@ -6,9 +6,10 @@ its limit patterns. This module adds what a platform run needs on top: the argum
 words (one shared session per helper CLI and project, `umwayi/helpersession.py`), the read only or write words of the role, and
 how the reply and the session id are read from the output (`umwayi/clisession.py`).
 
-Stage 1: only the CLIs in `BUILT` can be started. Every other route CLI is declared as a platform name, so an agent row names it
-and `agent check` says so plainly, but a start is refused with the fixed sentence `NOT_BUILT`. A CLI is added to `BUILT` only when
-its create and resume shape, its reply reader and its read only words are written here and tested; it is never half wired.
+Only the CLIs in `BUILT` can be started. Every other route CLI is declared as a platform name, so an agent row names it and
+`agent check` says so plainly, but a start is refused with the fixed sentence `NOT_BUILT` and the reason of the smoke (`WHY_REFUSED`).
+A CLI is added to `BUILT` only when its create and resume shape, its reply reader and its read only words are written here and
+tested, and one real smoke on the Mac gave a verdict line through its own reader (G-0388); it is never half wired.
 
 A route run is cooperative: no hook runs inside the CLI. A reader (judge, guide, tester) is started with the CLI's own words that
 deny tools; a builder gets the write words only when its agent row says `writes: true`. See docs/helper-sessions.md."""
@@ -19,12 +20,21 @@ import re
 from umwayi import clisession
 from umwayi import routetable
 
-BUILT = ("copilot",)
+BUILT = ("copilot", "codex", "droid", "vibe", "antigravity")  # G-0388: each passed one real smoke on the Mac (a verdict line through its own reader)
 SKIPPED = ("ollama", "ollama-modal")  # local model servers, not helper CLIs of this kind
 NOT_BUILT = "agent: this route CLI is not built as a platform yet. Nothing was started."
 NO_SHAPE = "agent: this route CLI is not built as a platform yet (no session shape). Nothing was started."
 NOT_BUILT_WORD = "not built yet"
 NO_SHAPE_WORD = "not built yet (no session shape)"
+# G-0388: why a declared CLI is still refused, one fixed phrase each, from the smoke of 2026-12-21 on the Mac (never from a guess).
+WHY_REFUSED = {
+    "amp": "no read only words",
+    "kimi": "smoke failed: failed",
+    "grok": "smoke failed: not_signed_in",
+    "cursor": "smoke failed: not_signed_in",
+    "gemini": "smoke failed: no_answer",
+    "hermes": "no read only words",
+}
 SHAPE_OF = {"antigravity": "agy"}  # the route name of a CLI whose session shape has another word (`umwayi/clisession.py`)
 MAX_REPLY = 64 * 1024
 
@@ -34,6 +44,20 @@ MAX_REPLY = 64 * 1024
 _COPILOT_BASE = ("--no-auto-update", "--no-color", "--no-ask-user")
 _COPILOT_READ = ("--deny-tool=write", "--deny-tool=shell")
 _COPILOT_WRITE = ("--allow-tool=write", "--allow-tool=shell", "--deny-tool=shell(git push)")
+# G-0388 (the owner, 2026-12-21: "the other CLIs as well"): the words of the other built CLIs, each from the CLI's own `--help` on this Mac.
+#   codex `exec -s read-only|workspace-write`, `--json` prints JSONL (`thread_id`, an `agent_message` item). `exec resume` has no `-s`, so a
+#     codex run never resumes: each turn is a fresh thread (docs-parts/known-limits).
+#   droid `exec` is read only with no flag, `--auto medium` allows development operations, `-o json` prints one object with `result` and
+#     `session_id`, `-s ID` continues a session.
+#   vibe `--approval-policy ask` (a headless run cannot approve, so no tool call runs) for a reader, `--auto-approve` for a builder,
+#     `--output json` prints an array with `sessionId`, `--resume ID` continues.
+#   antigravity (the program `agy`) `--mode plan` for a reader, `--mode auto` for a builder, `--output-format json` prints `conversation_id` and `response`,
+#     `--conversation ID` continues.
+_CODEX_BASE = ("--skip-git-repo-check", "--json", "--color", "never")
+_DROID_WRITE = ("--auto", "medium")
+_VIBE_BASE = ("--trust",)
+_VIBE_READ = ("--approval-policy", "ask")
+_VIBE_WRITE = ("--auto-approve",)
 
 
 def declared() -> tuple:
@@ -48,11 +72,18 @@ def has_shape(name) -> bool:
 
 def refusal(name) -> str:
     """The fixed sentence for a start of a route CLI that is not built: `NO_SHAPE` when it has no session shape, else `NOT_BUILT`."""
-    return NOT_BUILT if has_shape(name) else NO_SHAPE
+    if not has_shape(name):
+        return NO_SHAPE
+    why = WHY_REFUSED.get(name)
+    return f"agent: this route CLI is not built as a platform yet ({why}). Nothing was started." if why else NOT_BUILT
 
 
 def refusal_word(name) -> str:
-    return NOT_BUILT_WORD if has_shape(name) else NO_SHAPE_WORD
+    """The fixed words of a start that is refused: `not built yet`, with the reason of the smoke when there is one."""
+    if not has_shape(name):
+        return NO_SHAPE_WORD
+    why = WHY_REFUSED.get(name)
+    return f"{NOT_BUILT_WORD} ({why})" if why else NOT_BUILT_WORD
 
 
 def is_route_platform(name) -> bool:
@@ -75,11 +106,29 @@ def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=Fa
     deny words, a builder the write words. Raises ValueError for a CLI that is not built."""
     if cli not in BUILT:
         raise ValueError(NOT_BUILT)
+    usable = resume and isinstance(session_id, str) and clisession.valid_id(session_id, SHAPE_OF.get(cli, cli))
     if cli == "copilot":
         words = list(_COPILOT_BASE) + list(_COPILOT_WRITE if write else _COPILOT_READ)
         words += ["--output-format", "json"]
-        if resume and isinstance(session_id, str) and clisession.valid_id(session_id, cli):
+        if usable:
             words += ["--resume", session_id]
+        return [command_path] + words + ["-p", prompt]
+    if cli == "codex":  # no resume: `exec resume` has no sandbox word, so every turn is a fresh thread with its own sandbox
+        return [command_path, "exec"] + list(_CODEX_BASE) + ["-s", "workspace-write" if write else "read-only", prompt]
+    if cli == "droid":
+        words = ["exec", "-o", "json"] + (list(_DROID_WRITE) if write else [])
+        if usable:
+            words += ["-s", session_id]
+        return [command_path] + words + [prompt]
+    if cli == "vibe":
+        words = list(_VIBE_BASE) + list(_VIBE_WRITE if write else _VIBE_READ) + ["--output", "json"]
+        if usable:
+            words += ["--resume", session_id]
+        return [command_path] + words + ["-p", prompt]
+    if cli == "antigravity":  # the program is `agy`; its session shape word is `agy`
+        words = ["--mode", "auto" if write else "plan", "--output-format", "json"]
+        if usable:
+            words += ["--conversation", session_id]
         return [command_path] + words + ["-p", prompt]
     raise ValueError(NOT_BUILT)
 
@@ -89,13 +138,13 @@ def reply_text(cli, stdout):
     `assistant.message` line). The echo of the prompt never counts."""
     if not isinstance(stdout, str):
         return None
-    text = clisession.answer_text(cli, stdout[:clisession.MAX_TEXT])
+    text = clisession.answer_text(SHAPE_OF.get(cli, cli), stdout[:clisession.MAX_TEXT])
     return None if text is None else text[:MAX_REPLY]
 
 
 def session_id(cli, stdout):
     """The session id a run printed, only when it is a whole UUID, else None."""
-    return clisession.read_id(cli, stdout) if isinstance(stdout, str) else None
+    return clisession.read_id(SHAPE_OF.get(cli, cli), stdout) if isinstance(stdout, str) else None
 
 
 def limit_hit(cli, text) -> bool:

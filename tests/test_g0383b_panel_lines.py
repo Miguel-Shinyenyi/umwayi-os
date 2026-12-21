@@ -215,7 +215,7 @@ class RouteCliTests(unittest.TestCase):
                 self.assertFalse(routetable.accepted(root, name))
             self.assertFalse(routetable.enabled(root, "copilot"))  # accepted, but no probe is recorded: still disabled
 
-    def test_the_project_role_lists_are_valid_json_names_of_agents_and_hold_no_route(self):
+    def test_the_project_role_lists_are_valid_json_names_of_agents_and_hold_no_bare_route(self):
         import json
         raw = json.loads((Path(__file__).resolve().parent.parent / "deploy" / "projects.json").read_text(encoding="utf-8"))
         for project in raw["projects"]:
@@ -224,15 +224,14 @@ class RouteCliTests(unittest.TestCase):
                 self.assertEqual(len(names), len(set(names)), key)
                 for name in names:
                     self.assertRegex(name, r"^u-[a-z0-9-]+$")
-                    self.assertNotIn(name, ("copilot", "droid", "u-copilot", "u-droid"))
+                    self.assertNotIn(name, ("copilot", "droid"))  # G-0388: a bare route name is no agent; u-copilot is (OpenCode benched, 2026-12-21)
 
     def test_the_hint_is_printed_only_for_a_route_that_is_not_accepted_and_says_there_is_no_agent_row(self):
         from deploy import container
         src = Path(container.__file__).read_text(encoding="utf-8")
         self.assertIn("if not routetable.accepted(root, route):", src)
         self.assertNotIn("add its agent row to agents.yaml", src)
-        doc = (Path(__file__).resolve().parent.parent / "docs" / "modal-deploy.md").read_text(encoding="utf-8")
-        self.assertIn("It has no agent row: a route is not an agent platform", doc)
+        self.assertNotIn("it has no agent row", src)  # G-0388: a built route platform has agent rows (docs/helper-sessions.md)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ refused with 64. Task 10.46 added the gate checks (test_agents_opencode_gate.py)
 
 import unittest
 
+from umwayi import routeplatform
 from umwayi import agents
 
 from tests.agents.support import CLAUDE_AGENT, KIRO_AGENT, REPO, AgentCase
@@ -71,7 +72,7 @@ class PlatformTableTests(unittest.TestCase):
         self.assertEqual(p.hook, "adapters/stdio/hook.py")  # the plugin runs the layer 9 generic adapter
 
     def test_the_other_two_platforms_are_unchanged(self):
-        self.assertEqual(sorted(agents.PLATFORMS), ["claude-code", "kiro", "muse", "opencode"])
+        self.assertEqual(sorted(p for p in agents.PLATFORMS if p not in routeplatform.declared()), ["claude-code", "kiro", "muse", "opencode"])  # G-0387: the route CLIs are platforms too
         self.assertEqual(agents.PLATFORMS["claude-code"].transports, ("cli", "acp"))
         self.assertEqual(agents.PLATFORMS["kiro"].transports, ("cli", "acp"))
         self.assertEqual(agents.PLATFORMS["claude-code"].commands, ("claude",))
@@ -225,7 +226,7 @@ def rejected():
            "provider is only for platform opencode", 8)
     yield ("model for kiro", KIRO_AGENT.replace("{transport}", "cli") + "    model: ollama/x\n",
            "model is only for platform opencode", 8)
-    yield ("provider and model for an unknown platform", oc(platform="codex", command="codex"),
+    yield ("provider and model for an unknown platform", oc(platform="nothing", command="nothing"),
            "platform must be one of: claude-code, kiro, opencode", 3)
 
 

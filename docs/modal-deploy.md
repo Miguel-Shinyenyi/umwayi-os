@@ -363,7 +363,7 @@ A helper counts as in use only when something shows it works. The slice does not
 - **Cost.** A probe uses the owner's subscription requests. The budget governor does not count it. One line says so before the first probe.
 - **The word.** `UMWAYI_PROBE=0` turns it off, `UMWAYI_PROBE=1` turns it on. With no word it is on inside a Modal container (`MODAL_IS_REMOTE=1`) and off anywhere else.
 - **Lines.** `probe NAME: works (model M)` or `probe NAME: did not work (WORD)` with one fixed word: `missing`, `timed_out`, `not_signed_in`, `limit` or `no_answer`. Then one line `helpers in use: N working (...), M signed in and not probed (...), K not signed in (...)`. A CLI with no status command (Antigravity, Droid) counts as working once its probe worked. `umwayi agent caps` shows the helpers whose fresh probe got an answer.
-- **What the owner still does.** A working route CLI (copilot, droid, agy, codex) joins the shuffle only with the owner's line `accept NAME` in `.umwayi/routes-accepted.txt`, after a probe that answered; then it takes a seat when a helper reaches a usage limit (`umwayi/routeswitch.py`). Copilot is an agent platform since G-0387 (cooperative, no hook; a row `platform: copilot` is accepted, see `docs/helper-sessions.md`, `Copilot agent rows`); the other route CLIs are declared platforms that a start refuses as `not built yet` (auggie and qwen: `not built yet (no session shape)`). The slice prints one line for each working route CLI that is not accepted.
+- **What the owner still does.** A working route CLI (copilot, droid, agy, codex) joins the shuffle only with the owner's line `accept NAME` in `.umwayi/routes-accepted.txt`, after a probe that answered; then it takes a seat when a helper reaches a usage limit (`umwayi/routeswitch.py`). Copilot, codex, droid, vibe and antigravity are agent platforms since G-0387 and G-0388 (cooperative, no hook; rows in `docs/helper-sessions.md`, `Copilot agent rows`; copilot sits in OpenCode's places, OpenCode is benched); the other route CLIs are declared platforms that a start refuses as `not built yet (REASON of its smoke)` (auggie and qwen: `not built yet (no session shape)`). The slice prints one line for each working route CLI that is not accepted.
 
 ## Session probe (G-0370)
 
@@ -531,11 +531,11 @@ absent from every child, and a test sets such names and checks that none reaches
 
 | List | File and line | Who may read it |
 | --- | --- | --- |
-| `CHILD_TOKEN_NAMES` (`GH_TOKEN`, `GITHUB_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`) | `deploy/container.py:34` | only the `goal next` child of the queue goal starts (`seedqueue.child_env`) |
-| `HELPER_VARS` (`CLAUDE_CODE_OAUTH_TOKEN`) | `deploy/container.py:37` | the Claude status check and the Claude turn, and only when the project is the admin's |
+| `CHILD_TOKEN_NAMES` (`GH_TOKEN`, `GITHUB_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`) | `deploy/container.py:35` | only the `goal next` child of the queue goal starts (`seedqueue.child_env`) |
+| `HELPER_VARS` (`CLAUDE_CODE_OAUTH_TOKEN`) | `deploy/container.py:38` | the Claude status check and the Claude turn, and only when the project is the admin's |
 | `CHILD_ENV_NAMES` (the plain environment names) | `deploy/seedqueue.py:110` | the `goal next` child |
 
-`umwayi/agents.py:169` holds a different list with the same name, `CHILD_ENV_NAMES`, for the helpers a goal run starts. It is not the
+`umwayi/agents.py:175` holds a different list with the same name, `CHILD_ENV_NAMES`, for the helpers a goal run starts. It is not the
 list of the slice's children. A test reads each line above and fails when a definition moves, so the table cannot go stale.
 `GH_TOKEN` and `GITHUB_TOKEN` reach the `goal next` child and no other child. The Claude token reaches the Claude status check and
 the Claude turn of the admin's project, and no other CLI. No other secret name reaches any child.

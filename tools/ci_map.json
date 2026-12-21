@@ -372,6 +372,7 @@
   "tests/test_g0385_judge_outcome_log.py": [],
   "tests/test_g0386_boot_ceiling.py": ["docs", "docs-parts"],
   "tests/test_g0387_route_platforms.py": [],
+  "tests/test_g0388_route_platforms_more.py": ["docs"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

@@ -24,13 +24,13 @@ Every helper is ASSUMED to resume until a real run shows it cannot (owner, 2026-
 | Muse | yes (`muse exec`) | `exec --session-id <UUID>` "Use a specific session id"; `muse resume --last` and `muse resume <session-ref>` (interactive) | `exec` carries the same `--session-id UUID` at every start. It takes part unless the agent says `session: false`. Whether `exec` resumes an existing id is checked by the first real run |
 | Kiro | yes (`kiro-cli chat --no-interactive`) | `--resume`, `--resume-id <SESSION_ID>`, `--list-sessions` | Kiro makes its own id, so the first start has no flag and later starts pass `--resume` (the most recent conversation of the directory). A task worktree is another directory: open question below |
 | OpenCode | yes, as `opencode acp` | `opencode run`: `--continue`, `--session ID` (not used here); `opencode acp --help` shows none | unchanged: no flag. A resume over ACP (`session/load`) is not built |
-| Codex | no run path | `codex resume [SESSION_ID]`, `codex exec resume`, `--last` | listed for when it gets a run path |
-| Copilot | no run path | `--resume`, `--continue` | same |
+| Codex | yes (`codex exec`, G-0388) | `codex resume [SESSION_ID]`, `codex exec resume`, `--last` | no resume: `exec resume` has no sandbox word, so each turn is a fresh thread |
+| Copilot | yes (`copilot -p`, G-0387) | `--resume`, `--continue` | the first turn has no id; the id it prints is passed back as `--resume ID` |
 | Kimi | no run path | `-S, --session [id]`, `-c, --continue` | same |
 | Amp | no run path | `amp threads continue`, `amp last` | same |
-| Droid | no run path | `exec -s, --session-id <id>`, `-r, --resume [sessionId]`, `--last` | same |
-| Vibe | no run path | `--session-id <UUID>`, `--resume [<RESUME>]`, `-c` | same |
-| Agy | no run path | `--conversation`, `--resume`, `-c, --continue` | same |
+| Droid | yes (`droid exec`, G-0388) | `exec -s, --session-id <id>`, `-r, --resume [sessionId]`, `--last` | the id of the first turn is passed back as `-s ID` |
+| Vibe | yes (`vibe -p`, G-0388) | `--session-id <UUID>`, `--resume [<RESUME>]`, `-c` | the id of the first turn is passed back as `--resume ID` |
+| Agy | yes (`agy -p`, platform word `antigravity`, G-0388) | `--conversation`, `--resume`, `-c, --continue` | the `conversation_id` of the first turn is passed back as `--conversation ID` |
 
 ### The orientation
 
@@ -76,13 +76,14 @@ run on a real helper, and the flip is an edit of this table (a test lists every 
 | muse | Muse | `exec --session-id` | unverified (assumed until a real run) |
 | kiro | Kiro | `--resume` | unverified (assumed until a real run) |
 | opencode | OpenCode | none used here (`opencode acp`) | unverified (assumed until a real run) |
-| codex | Codex | no run path yet | unverified (assumed until a real run) |
-| copilot | Copilot | no run path yet | unverified (assumed until a real run) |
+| codex | Codex | none: a fresh thread each turn | unverified (assumed until a real run) |
+| copilot | Copilot | `--resume` | unverified (assumed until a real run) |
 | kimi | Kimi | no run path yet | unverified (assumed until a real run) |
 | amp | Amp | no run path yet | unverified (assumed until a real run) |
-| droid | Droid | no run path yet | unverified (assumed until a real run) |
-| vibe | Vibe | no run path yet | unverified (assumed until a real run) |
+| droid | Droid | `-s` | unverified (assumed until a real run) |
+| vibe | Vibe | `--resume` | unverified (assumed until a real run) |
 | agy | Agy | no run path yet | unverified (assumed until a real run) |
+| antigravity | Antigravity (the program `agy`) | `--conversation` | unverified (assumed until a real run) |
 
 ## Decisions log
 
@@ -143,21 +144,35 @@ reason line of a JSON turn now shows the text of the `error` field. Kimi is left
 
 ## Copilot agent rows
 
-**Route CLIs as platforms (G-0387, owner order of 2026-12-21).** Copilot is an agent platform like OpenCode and Muse. Every CLI of the
-route table has a platform word; only the ones in `routeplatform.BUILT` (now `copilot`) can be started. A start of another one is
-refused: `not built yet`, and for auggie and qwen (no session shape in `umwayi/clisession.py`) `not built yet (no session shape)`.
-A route run is **cooperative**: no hook runs inside the CLI. A reader (judge, guide, tester) is started with `--deny-tool=write
---deny-tool=shell --no-ask-user`; a builder (agent row `writes: true`) with `--allow-tool=write --allow-tool=shell
---deny-tool=shell(git push)`. The words were read from `copilot --help` (1.0.128); the builder words were not run against a real
-build.
+**Route CLIs as platforms (G-0387, G-0388, owner orders of 2026-12-21).** Copilot and the other route CLIs are agent platforms like
+OpenCode and Muse. Every CLI of the route table has a platform word; only the ones in `routeplatform.BUILT` can be started: `copilot`,
+`codex`, `droid`, `vibe` and `antigravity` (the program `agy`). Each one passed one real smoke on the Mac on 2026-12-21: one trivial
+read only judge prompt through its own argument list and reader answered with a verdict line, and the session id was read. A start of
+another one is refused with the fixed reason of its smoke: amp and hermes `no read only words`, kimi `smoke failed: failed`, grok and
+cursor `smoke failed: not_signed_in`, gemini `smoke failed: no_answer`; auggie and qwen `no session shape`. A CLI moves into `BUILT`
+only when its smoke passes and its read only words are in its own help.
 
-**One session.** `u-copilot` and `u-copilot-build` are two agent names with two permission modes, not two sessions: both resolve to
-the one record `shared-copilot`, with the role told in each turn (`Role: NAME`, then the scribe duty). The first turn has no id; the
-id the CLI prints (`data.sessionId` of the `session.start` line) is kept in the record and passed back as `--resume ID`. A busy turn
-waits on the record lock and is never a second session. A read only turn and a writes turn differ only in the flags at the start.
+A route run is **cooperative**: no hook runs inside the CLI. The words of each role come from the CLI's own `--help`:
 
-The two rows (new, for the owner's `agents.yaml` of each root; `WORKDIR` is the agent work folder of that root, the same as the
-`u-opencode` rows):
+| Platform | Reader (judge, guide, tester) | Builder (agent row `writes: true`) | Resume |
+| --- | --- | --- | --- |
+| copilot | `--deny-tool=write --deny-tool=shell --no-ask-user` | `--allow-tool=write --allow-tool=shell --deny-tool=shell(git push)` | `--resume ID` |
+| codex | `exec -s read-only` | `exec -s workspace-write` | none: `exec resume` has no sandbox word, so every turn is a fresh thread |
+| droid | none needed: `exec` is read only by default | `--auto medium` | `-s ID` |
+| vibe | `--approval-policy ask` (a headless run cannot approve) | `--auto-approve` | `--resume ID` |
+| antigravity | `--mode plan` | `--mode auto` | `--conversation ID` |
+
+The builder words were not run against a real build.
+
+**One session.** The two agent names of one platform (`u-NAME` and `u-NAME-build`) are two permission modes, not two sessions: both
+resolve to the one record `shared-NAME`, with the role told in each turn (`Role: NAME`, then the scribe duty). The first turn has no
+id; the id the CLI prints is kept in the record and passed back with the resume word above. A busy turn waits on the record lock and is
+never a second session. A read only turn and a writes turn differ only in the flags at the start. The platform `antigravity` has the
+record `shared-antigravity`.
+
+**The rows** (new, for the owner's `agents.yaml` of each root; `WORKDIR` is the agent work folder of that root, the same as the
+`u-opencode` rows). OpenCode is benched by the owner's order of 2026-12-21: its rows and its adapter stay, and it is out of the role
+lists of `deploy/projects.json`. To seat it back, put `u-opencode` and `u-opencode-build` in place of `u-copilot` and `u-copilot-build`.
 
 ```yaml
   - name: u-copilot
@@ -171,12 +186,57 @@ The two rows (new, for the owner's `agents.yaml` of each root; `WORKDIR` is the 
     workdir: WORKDIR
     timeout_minutes: 140
     writes: true
+  - name: u-codex
+    platform: codex
+    command: codex
+    workdir: WORKDIR
+    timeout_minutes: 10
+  - name: u-codex-build
+    platform: codex
+    command: codex
+    workdir: WORKDIR
+    timeout_minutes: 140
+    writes: true
+  - name: u-droid
+    platform: droid
+    command: droid
+    workdir: WORKDIR
+    timeout_minutes: 10
+  - name: u-droid-build
+    platform: droid
+    command: droid
+    workdir: WORKDIR
+    timeout_minutes: 140
+    writes: true
+  - name: u-vibe
+    platform: vibe
+    command: vibe
+    workdir: WORKDIR
+    timeout_minutes: 10
+  - name: u-vibe-build
+    platform: vibe
+    command: vibe
+    workdir: WORKDIR
+    timeout_minutes: 140
+    writes: true
+  - name: u-agy
+    platform: antigravity
+    command: agy
+    workdir: WORKDIR
+    timeout_minutes: 10
+  - name: u-agy-build
+    platform: antigravity
+    command: agy
+    workdir: WORKDIR
+    timeout_minutes: 140
+    writes: true
 ```
 
-**What else must change before copilot sits where OpenCode sat** (each is an owner file or a seeded file, so none is done here):
-`rules.yaml` names its agents (`type: agent_run` and `goal-agents-start` list `u-opencode` and `u-opencode-build`): add `u-copilot`
-and `u-copilot-build` to both lists, or every start is asked. `umwayi/panel.py` has `PANEL_PLATFORMS = ("claude-code", "muse",
-"opencode")`: a panel judge of platform `copilot` is refused until `copilot` is added there. Then `deploy/projects.json` project
-`self`: replace `u-opencode` by `u-copilot` in `guides` and `testers` (and, after the panel rule, `panel`) and `u-opencode-build` by
-`u-copilot-build` in `builders`; bench OpenCode by leaving it out. The root's `agents.yaml` and `rules.yaml` reach Modal only by
-`modal volume put` into `seed/`.
+**What the owner still does outside this repo.** The root's `rules.yaml` names its agents (the rules `agent_run` and `goal-agents-start` list
+`u-opencode` and `u-opencode-build`): add `u-copilot` and `u-copilot-build` (and any other row above that a project uses) to both lists,
+or every start is asked. The repo's own `rules.yaml` names no agent. The root's `agents.yaml` and `rules.yaml` reach Modal only by
+`modal volume put` into `seed/`. `umwayi/panel.py` and `deploy/projects.json` are done in this repository (G-0388).
+
+**The budget needs nothing for a route platform.** `units.yaml` has no entry for OpenCode either: a run of a platform that units.yaml does
+not declare is read at the unknown worst case (`units.reading`), the same for every route platform, and open mode lifts the day limits
+(`tests/test_g0388_route_platforms_more.py`). No provider word is needed in `units.yaml` or `credits.yaml`.

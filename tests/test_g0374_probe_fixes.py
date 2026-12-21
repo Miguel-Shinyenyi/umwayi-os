@@ -327,7 +327,8 @@ class CliIdStaysInTheRecordTests(Base):
             for path in (base / folder).rglob("*.py"):
                 if "cli_id" in path.read_text(encoding="utf-8"):
                     holders.add(str(path.relative_to(base)))
-        self.assertEqual(holders, {"umwayi/helpersession.py", "umwayi/clisession.py", "deploy/container.py"})
+        self.assertEqual(holders, {"umwayi/helpersession.py", "umwayi/clisession.py", "deploy/container.py",
+                                   "umwayi/agents.py"})  # G-0387: a route platform run keeps its printed id in the record through agents.py
 
     def test_no_probe_line_shows_a_kept_session_id(self):
         run = Runner(oc_rule)

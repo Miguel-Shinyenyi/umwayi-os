@@ -554,7 +554,7 @@ class UnitTests(unittest.TestCase):
                           "tool": "Bash"})
         self.assertEqual(agents.permission_action("k", call, "kiro")["platform"], "kiro")
         with self.assertRaises(UsageError):
-            agents.permission_action("x", call, "codex")
+            agents.permission_action("x", call, "nothing")
 
     def test_safe_text_keeps_newline_and_tab(self):
         self.assertEqual(acp.safe_text("a\nb\tc é ✓"), "a\nb\tc é ✓")

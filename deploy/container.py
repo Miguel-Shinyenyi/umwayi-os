@@ -23,6 +23,7 @@ import uuid
 
 from deploy import driver, logins as login_store, seed, snapshot
 from umwayi import muse as muse_route
+from umwayi import routeplatform
 
 TOOL = driver.TOOL
 LABEL = "cooperative"
@@ -1198,8 +1199,11 @@ def helpers_in_use(project, on_volume, which, environ, out, now=None) -> None:
         if route is None:
             continue
         if not routetable.accepted(root, route):  # G-0383: a route is no agent platform, so an agent row cannot exist for it
+            # G-0388: a built route platform has agent rows (docs/helper-sessions.md); a route that is only declared is refused at a start
+            has_rows = "it can also sit in a panel, guide, tester or builder seat through an agent row (docs/helper-sessions.md)" \
+                if routeplatform.is_built(route) else "it is not built as an agent platform yet, a start of it says `not built yet`"
             out(f"project {project.id}: to use {cli} in the shuffle, accept it: the owner types `accept {route}` in "
-                ".umwayi/routes-accepted.txt, and it then takes a seat when a helper reaches a usage limit; it has no agent row "
+                f".umwayi/routes-accepted.txt, and it then takes a seat when a helper reaches a usage limit; {has_rows} "
                 "(docs/modal-deploy.md).")
 
 

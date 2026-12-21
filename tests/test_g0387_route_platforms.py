@@ -38,15 +38,15 @@ class TableTests(unittest.TestCase):
         self.assertNotIn("ollama", routeplatform.declared())
         self.assertNotIn("ollama-modal", routeplatform.declared())
 
-    def test_only_copilot_is_built_and_auggie_and_qwen_have_no_shape(self):
-        self.assertEqual(routeplatform.BUILT, ("copilot",))
+    def test_five_are_built_and_auggie_and_qwen_have_no_shape(self):  # G-0388: codex, droid, vibe and antigravity passed their smoke too
+        self.assertEqual(routeplatform.BUILT, ("copilot", "codex", "droid", "vibe", "antigravity"))
         for name in routeplatform.declared():
             self.assertEqual(routeplatform.has_shape(name), name not in ("auggie", "qwen"), name)
         self.assertEqual(routeplatform.refusal_word("auggie"), "not built yet (no session shape)")
         self.assertEqual(routeplatform.refusal_word("qwen"), "not built yet (no session shape)")
-        self.assertEqual(routeplatform.refusal_word("codex"), "not built yet")
+        self.assertEqual(routeplatform.refusal_word("gemini"), "not built yet (smoke failed: no_answer)")
         self.assertIn("no session shape", routeplatform.refusal("qwen"))
-        self.assertNotIn("no session shape", routeplatform.refusal("codex"))
+        self.assertNotIn("no session shape", routeplatform.refusal("gemini"))
 
     def test_antigravity_uses_the_agy_shape(self):
         self.assertTrue(routeplatform.has_shape("antigravity"))
@@ -88,10 +88,10 @@ class RowTests(unittest.TestCase):
         self.assertTrue(problems)
 
     def test_an_unbuilt_cli_has_a_row_but_cannot_start(self):
-        got, problems = self.parse([("x", "codex", "codex", ""), ("y", "auggie", "auggie", "")])
+        got, problems = self.parse([("x", "gemini", "gemini", ""), ("y", "auggie", "auggie", "")])
         self.assertEqual(problems, [])
         with self.assertRaises(agents.UsageError) as e1:
-            agents.build_argv(got[0], agents.RUN, "/x/codex", Path(self.root), "python3", prompt="hello")
+            agents.build_argv(got[0], agents.RUN, "/x/gemini", Path(self.root), "python3", prompt="hello")
         self.assertIn("not built as a platform yet", str(e1.exception))
         self.assertNotIn("no session shape", str(e1.exception))
         with self.assertRaises(agents.UsageError) as e2:
@@ -128,7 +128,7 @@ class ArgvTests(unittest.TestCase):
 
     def test_an_unbuilt_cli_raises(self):
         with self.assertRaises(ValueError):
-            routeplatform.exec_argv("codex", "/x/codex", "P")
+            routeplatform.exec_argv("gemini", "/x/gemini", "P")
 
     def test_build_argv_uses_the_session_record_id_to_resume(self):
         agent = agents.Agent("u-copilot", "copilot", "copilot", "cli", "/tmp")
@@ -258,9 +258,9 @@ class ChecksTests(unittest.TestCase):
         self.assertTrue(gate.gated)
 
     def test_an_unbuilt_cli_fails_the_built_check_with_the_fixed_word(self):
-        gate = self.gate("codex", "codex")
+        gate = self.gate("gemini", "gemini")
         self.assertFalse(gate.gated)
-        self.assertEqual((gate.checks[0].name, gate.checks[0].ok, gate.checks[0].detail), ("built", False, "not built yet"))
+        self.assertEqual((gate.checks[0].name, gate.checks[0].ok, gate.checks[0].detail), ("built", False, "not built yet (smoke failed: no_answer)"))
         gate = self.gate("auggie", "auggie")
         self.assertEqual(gate.checks[0].detail, "not built yet (no session shape)")
 

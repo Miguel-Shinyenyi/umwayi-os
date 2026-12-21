@@ -28,7 +28,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from umwayi import kill, logbook, rules, watched
+from umwayi import kill, logbook, routeplatform, rules, watched
 
 SOURCE = "umwayi panel"
 TAG = "UMWAYI-VERDICT"
@@ -79,7 +79,9 @@ def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False
 # 2026-12-12: "switch the panel number dynamically, in case later on I add other helpers, it is easy to add and remove
 # helpers from the panel list"). To let a new helper sit, add its platform word here; to seat or unseat one, change the
 # project's panel list only.
-PANEL_PLATFORMS = ("claude-code", "muse", "opencode")
+# G-0388 (the owner, 2026-12-21: "build copilot as a platform ... and any other route CLI like opencode"): a route platform that is BUILT
+# (`umwayi/routeplatform.py`, one real smoke passed) may sit on a panel too. A route CLI that is only declared is refused.
+PANEL_PLATFORMS = ("claude-code", "muse", "opencode") + tuple(routeplatform.BUILT)
 MIN_PANEL = 2
 SHADOW_NEEDED = 20
 VETO_MINUTES = 3  # the owner, 2026-12-12: "the veto window is too long for now make 3 minutes" (it was 30)

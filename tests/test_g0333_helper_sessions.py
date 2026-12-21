@@ -99,7 +99,7 @@ class RuleTests(unittest.TestCase):
             self.assertFalse(hs.applies(platform, False))
 
     def test_platforms_with_no_session_flag_do_not(self):
-        for platform in ("opencode", "codex"):
+        for platform in ("opencode", "amp", "kimi"):  # G-0388: codex is a built route platform and takes part
             self.assertFalse(hs.applies(platform, True))
 
     def test_no_platform_is_listed_as_unable_to_resume_without_a_recorded_fact(self):
@@ -566,7 +566,7 @@ class WiringTests(unittest.TestCase):
         self.assertIn("with helpersession.use(root, a.name, a.platform", start)
         self.assertIn("result = run.go()", start)
         self.assertLess(start.index("with helpersession.use"), start.index("run.go()"))
-        self.assertIn("sess.note_start()", start)
+        self.assertIn("sess.note_start(", start)  # G-0387: with the id a route CLI printed
         self.assertIn("helpersession.redirect_names", body)
         self.assertIn("helpersession.LINE_SKIPPED", body)
 
