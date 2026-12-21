@@ -1531,7 +1531,7 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
     if routeplatform.is_route_platform(agent.platform):  # G-0387: a route CLI run, the prompt last; never a chat, a login or a flag of the owner's
         if mode != RUN or model is not None or effort is not None:
             raise UsageError("agent: a route platform takes no chat, login, model or effort option here. Nothing was started.")
-        if not routeplatform.is_built(agent.platform):
+        if not routeplatform.is_startable(agent.platform):  # G-0391: a trial CLI starts too
             raise UsageError(routeplatform.refusal(agent.platform))
         sid = (getattr(session, "record", None) or {}).get("cli_id") if session is not None and checked_session(agent) is not False else None
         resume = bool(session is not None and getattr(session, "resume", False) and isinstance(sid, str) and sid)
@@ -2108,8 +2108,7 @@ def _route_checks(agent: Agent, plat: Platform, gate: Gate) -> Gate:
     `enforced_env`. The sign in line comes from `umwayi/signincheck.py` (a status command it knows is run by the container, not here):
     a CLI with no read only status command says so, and the first run shows it. Enforcement is always cooperative."""
     done = _recorder(gate, ["built", "command", "version", "sign in", "enforcement"])
-    if not done("built", routeplatform.is_built(agent.platform),
-                "a start is allowed" if routeplatform.is_built(agent.platform) else routeplatform.refusal_word(agent.platform)):
+    if not done("built", routeplatform.is_startable(agent.platform), routeplatform.check_detail(agent.platform)):
         return gate
     found = shutil.which(agent.command)
     if not (found and os.path.isabs(found)):
@@ -2336,7 +2335,7 @@ def check_agent(root, name: str, given: str | None = None, home: Path | None = N
         lines.append(f"Gated: the checks of Muse agent {agent.name} passed. {MUSE_NO_CHAT.removeprefix('agent: ')}")
         return Result(0, lines)
     if routeplatform.is_route_platform(agent.platform):  # G-0387: a route CLI takes a run only, never a chat; say what a run would start
-        if not routeplatform.is_built(agent.platform):
+        if not routeplatform.is_startable(agent.platform):
             lines.append(f"Not gated: {routeplatform.refusal(agent.platform)}. Nothing was started.")
             return Result(2, lines)
         argv, _ = build_argv(agent, RUN, gate.command_path, root, python_path(), prompt="PROMPT")

@@ -40,7 +40,7 @@ class RouteCheckTests(unittest.TestCase):
         self.assertIn("Gated: the checks of copilot agent u-x passed.", text)
 
     def test_an_unbuilt_route_agent_is_not_gated_with_its_fixed_word(self):
-        result = self.check("gemini", "gemini")
+        result = self.check("auggie", "auggie")  # G-0391: gemini is TRIAL now; auggie has no session shape
         self.assertEqual(result.code, 2)
         self.assertIn("not built yet", "\n".join(result.lines))
 

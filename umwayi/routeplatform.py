@@ -6,10 +6,11 @@ its limit patterns. This module adds what a platform run needs on top: the argum
 words (one shared session per helper CLI and project, `umwayi/helpersession.py`), the read only or write words of the role, and
 how the reply and the session id are read from the output (`umwayi/clisession.py`).
 
-Only the CLIs in `BUILT` can be started. Every other route CLI is declared as a platform name, so an agent row names it and
-`agent check` says so plainly, but a start is refused with the fixed sentence `NOT_BUILT` and the reason of the smoke (`WHY_REFUSED`).
-A CLI is added to `BUILT` only when its create and resume shape, its reply reader and its read only words are written here and
-tested, and one real smoke on the Mac gave a verdict line through its own reader (G-0388); it is never half wired.
+A CLI in `BUILT` is proven: one real smoke on the Mac gave a verdict line through its own reader (G-0388). A CLI in `TRIAL` (G-0391,
+the owner, 2026-12-21: "you cannot create agents from amp, grok, cursor?") has a session shape and the words of its own `--help`, but no
+proof yet: it may start, and a failure is logged as a queue row and shuffles the seat. A CLI with no session shape (auggie, qwen) is
+declared and refused with `NO_SHAPE`. A role that cannot be made read only (`NO_READ_ONLY`: amp, hermes) is refused as a reader with
+a fixed word; a builder of the same CLI may run. Nothing is half wired.
 
 A route run is cooperative: no hook runs inside the CLI. A reader (judge, guide, tester) is started with the CLI's own words that
 deny tools; a builder gets the write words only when its agent row says `writes: true`. See docs/helper-sessions.md."""
@@ -21,20 +22,17 @@ from umwayi import clisession
 from umwayi import routetable
 
 BUILT = ("copilot", "codex", "droid", "vibe", "antigravity")  # G-0388: each passed one real smoke on the Mac (a verdict line through its own reader)
+TRIAL = ("amp", "cursor", "gemini", "grok", "hermes", "kimi")  # G-0391: a shape and the words of the CLI's own --help, not proven yet
+NO_READ_ONLY = ("amp", "hermes")  # their --help has no word that makes a run read only: only a builder (writes: true) may start
+TRIAL_DETAIL = "trial (not proven yet; a failure is logged and shuffled)"
+NO_READ_ONLY_WORD = "not built yet (no read only words)"
 SKIPPED = ("ollama", "ollama-modal")  # local model servers, not helper CLIs of this kind
 NOT_BUILT = "agent: this route CLI is not built as a platform yet. Nothing was started."
 NO_SHAPE = "agent: this route CLI is not built as a platform yet (no session shape). Nothing was started."
 NOT_BUILT_WORD = "not built yet"
 NO_SHAPE_WORD = "not built yet (no session shape)"
 # G-0388: why a declared CLI is still refused, one fixed phrase each, from the smoke of 2026-12-21 on the Mac (never from a guess).
-WHY_REFUSED = {
-    "amp": "no read only words",
-    "kimi": "smoke failed: failed",
-    "grok": "smoke failed: not_signed_in",
-    "cursor": "smoke failed: not_signed_in",
-    "gemini": "smoke failed: no_answer",
-    "hermes": "no read only words",
-}
+WHY_REFUSED = {}  # G-0391: a smoke that failed on the Mac no longer refuses a start; a trial CLI starts and its failure is logged
 SHAPE_OF = {"antigravity": "agy"}  # the route name of a CLI whose session shape has another word (`umwayi/clisession.py`)
 MAX_REPLY = 64 * 1024
 
@@ -58,11 +56,38 @@ _DROID_WRITE = ("--auto", "medium")
 _VIBE_BASE = ("--trust",)
 _VIBE_READ = ("--approval-policy", "ask")
 _VIBE_WRITE = ("--auto-approve",)
+# G-0391: the words of the trial CLIs, each from the CLI's own `--help` on this Mac (saved in the clihelp folder), never guessed.
+#   amp `-x PROMPT --stream-json` runs one turn; `threads continue ID -x PROMPT --stream-json` resumes; no read only word exists.
+#   cursor (the program `agent`) `--mode ask` is read only Q&A, `--force` allows commands, `--trust` skips the workspace question,
+#     `-p --output-format json` prints JSON, `--resume ID` continues.
+#   gemini `--approval-mode plan` is its read only mode, `--approval-mode yolo` approves every tool, `--skip-trust`, `-p`, `-r latest`.
+#   grok `--permission-mode plan` for a reader, `--always-approve` for a builder, `--output-format json`, `-r ID`, `-p`.
+#   hermes `chat --oneshot -q PROMPT`, `--yolo` for a builder, `--resume ID`; no read only word exists.
+#   kimi `--plan` for a reader, `--yolo` (Ask When Needed) for a builder, `-S ID` resumes, `-p PROMPT`.
 
 
 def declared() -> tuple:
     """Every route CLI that has a platform name: the route table's names without the local model servers."""
     return tuple(n for n in routetable.names() if n not in SKIPPED)
+
+
+def status(name) -> str:
+    """`built`, `trial` or `refused` (no session shape, or not a route platform)."""
+    if name in BUILT:
+        return "built"
+    if name in TRIAL and has_shape(name):
+        return "trial"
+    return "refused"
+
+
+def is_startable(name) -> bool:
+    """True for a built CLI and for a trial CLI: both may start. A CLI with no shape never does."""
+    return status(name) in ("built", "trial")
+
+
+def reader_refusal(name):
+    """The fixed words of a read only role (judge, guide, tester) that cannot start: a CLI with no read only word, else None."""
+    return NO_READ_ONLY_WORD if name in NO_READ_ONLY else None
 
 
 def has_shape(name) -> bool:
@@ -94,6 +119,15 @@ def is_built(name) -> bool:
     return isinstance(name, str) and name in BUILT
 
 
+def check_detail(name) -> str:
+    """The detail of the `built` check: the fixed words of a start that is allowed (built or trial) or refused."""
+    if is_built(name):
+        return "a start is allowed"
+    if status(name) == "trial":
+        return TRIAL_DETAIL
+    return refusal_word(name)
+
+
 def command_of(name):
     """The program word of a route CLI, from the route table, or None."""
     route = routetable.get(name)
@@ -104,8 +138,10 @@ def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=Fa
     """The argument list of one run of a BUILT CLI, the prompt last (the caller passes `skip=len(argv) - 1` to the flag guard).
     `session_id` is the id the CLI printed in its first turn (never one of ours); `resume` says to continue it. A reader gets the
     deny words, a builder the write words. Raises ValueError for a CLI that is not built."""
-    if cli not in BUILT:
-        raise ValueError(NOT_BUILT)
+    if not is_startable(cli):
+        raise ValueError(refusal(cli))
+    if not write and reader_refusal(cli):
+        raise ValueError(f"agent: this route CLI is not built as a platform yet (no read only words). Nothing was started.")
     usable = resume and isinstance(session_id, str) and clisession.valid_id(session_id, SHAPE_OF.get(cli, cli))
     if cli == "copilot":
         words = list(_COPILOT_BASE) + list(_COPILOT_WRITE if write else _COPILOT_READ)
@@ -129,6 +165,32 @@ def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=Fa
         words = ["--mode", "auto" if write else "plan", "--output-format", "json"]
         if usable:
             words += ["--conversation", session_id]
+        return [command_path] + words + ["-p", prompt]
+    if cli == "amp":  # no read only word: the caller refused a reader above
+        if usable:
+            return [command_path, "threads", "continue", session_id, "-x", prompt, "--stream-json"]
+        return [command_path, "-x", prompt, "--stream-json"]
+    if cli == "cursor":  # the program `agent`
+        words = ["--trust", "--force" if write else "--mode"] + ([] if write else ["ask"]) + ["-p", prompt, "--output-format", "json"]
+        if usable:
+            words += ["--resume", session_id]
+        return [command_path] + words
+    if cli == "gemini":
+        words = ["--skip-trust", "--approval-mode", "yolo" if write else "plan"]
+        if usable:
+            words += ["-r", "latest"]
+        return [command_path] + words + ["-p", prompt]
+    if cli == "grok":
+        words = ["--output-format", "json"] + (["--always-approve"] if write else ["--permission-mode", "plan"])
+        if usable:
+            words += ["-r", session_id]
+        return [command_path] + words + ["-p", prompt]
+    if cli == "hermes":  # no read only word: the caller refused a reader above
+        return [command_path, "chat", "--oneshot", "--yolo"] + (["--resume", session_id] if usable else []) + ["-q", prompt]
+    if cli == "kimi":
+        words = ["--yolo"] if write else ["--plan"]
+        if usable:
+            words += ["-S", session_id]
         return [command_path] + words + ["-p", prompt]
     raise ValueError(NOT_BUILT)
 

@@ -589,7 +589,7 @@ def _agent(ctx, name, what):
         raise Refused(f"The {what} {name} is not an agent of agents.yaml. Nothing changed.") from None
 
 
-OWN_MODEL = ("opencode", "muse") + routeplatform.BUILT  # platforms whose model is not chosen through umwayi, and that take no effort (G-0387: a built route CLI)
+OWN_MODEL = ("opencode", "muse") + routeplatform.BUILT + routeplatform.TRIAL  # platforms whose model is not chosen through umwayi, and that take no effort (G-0387: a built route CLI)
 MUSE_MODEL = "muse"  # the model word recorded for a Muse builder: Muse Code picks its own model
 
 

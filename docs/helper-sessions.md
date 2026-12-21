@@ -260,3 +260,34 @@ Switch: `python3 -m deploy.container switch PROJECT shared_sessions on` (or `off
 modes; nothing else builds one. The slice prints `Session mode: ...` once with the number of records of the current mode. Records of
 the other mode stay on disk and are never read by this mode, so switching back resumes them. The history folders the snapshot keeps are per CLI
 and serve both modes.
+
+## Trial route platforms and the failure shuffle (G-0391, Q-1142, Q-1143, Q-1144)
+
+The owner asked on 2026-12-21: "you cannot create agents from amp, grok, cursor?" An agent row can be made for every route CLI. The
+route platform table (`umwayi/routeplatform.py`) now has three states:
+
+- `built`: copilot, codex, droid, vibe, antigravity. One real smoke on the Mac gave a verdict line.
+- `trial`: amp, cursor, gemini, grok, hermes, kimi. The CLI has a session shape and the words of its own `--help`, and has not been
+  proven. `agent check` says `trial (not proven yet; a failure is logged and shuffled)` and a start is allowed.
+- `refused`: auggie, qwen. They have no session shape, so a start says `not built yet (no session shape)`.
+
+Words of a trial run (each from the CLI's own help):
+
+| CLI | reader | builder (`writes: true`) | resume |
+|---|---|---|---|
+| amp | none: refused as a reader (`no read only words`) | `-x PROMPT --stream-json` | `threads continue ID -x PROMPT --stream-json` |
+| cursor (program `agent`) | `--trust --mode ask -p PROMPT --output-format json` | `--force` in place of `--mode ask` | `--resume ID` |
+| gemini | `--skip-trust --approval-mode plan -p PROMPT` | `--approval-mode yolo` | `-r latest` |
+| grok | `--output-format json --permission-mode plan -p PROMPT` | `--always-approve` in place of the permission mode | `-r ID` |
+| hermes | none: refused as a reader | `chat --oneshot --yolo -q PROMPT` | `--resume ID` |
+| kimi | `--plan -p PROMPT` | `--yolo` | `-S ID` |
+
+The first run of a trial CLI shows whether these words work. A run that fails is not hidden:
+
+1. A builder run of a route CLI that ends with an error and no usage limit message queues one task row, `Goal G task T had a helper CLI
+   fail, so the seat was shuffled and the task waits for another try`, with the platform word and fixed text only (no run output).
+2. The seat shuffles at once (`seats.builder_failed`, swap at the first failure). The failed helper stays used up for one hour.
+3. The next start of the task takes the next fresh helper. When no helper is free the line says `Ask me first`.
+4. An accepted trial CLI takes a seat with no probe record (`routeswitch.trial_seat`). A built CLI still needs its probe.
+
+A failure still counts the same way for a built CLI. The panel does not seat a trial CLI (`PANEL_PLATFORMS` holds built ones only).

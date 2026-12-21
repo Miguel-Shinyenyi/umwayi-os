@@ -52,7 +52,7 @@ class TableTests(unittest.TestCase):
             self.assertEqual(routeplatform.has_shape(name), name not in ("auggie", "qwen"), name)
         self.assertEqual(routeplatform.refusal_word("auggie"), "not built yet (no session shape)")
         self.assertEqual(routeplatform.refusal_word("qwen"), "not built yet (no session shape)")
-        self.assertEqual(routeplatform.refusal_word("gemini"), "not built yet (smoke failed: no_answer)")
+        self.assertEqual(routeplatform.refusal_word("gemini"), "not built yet")  # G-0391: gemini is TRIAL and starts; this word is unused
         self.assertIn("no session shape", routeplatform.refusal("qwen"))
         self.assertNotIn("no session shape", routeplatform.refusal("gemini"))
 
@@ -95,13 +95,11 @@ class RowTests(unittest.TestCase):
         _, problems = self.parse([("u-copilot", "copilot", "codex", "")])
         self.assertTrue(problems)
 
-    def test_an_unbuilt_cli_has_a_row_but_cannot_start(self):
+    def test_a_cli_with_no_shape_has_a_row_but_cannot_start_and_a_trial_one_can(self):
         got, problems = self.parse([("x", "gemini", "gemini", ""), ("y", "auggie", "auggie", "")])
         self.assertEqual(problems, [])
-        with self.assertRaises(agents.UsageError) as e1:
-            agents.build_argv(got[0], agents.RUN, "/x/gemini", Path(self.root), "python3", prompt="hello")
-        self.assertIn("not built as a platform yet", str(e1.exception))
-        self.assertNotIn("no session shape", str(e1.exception))
+        argv = agents.build_argv(got[0], agents.RUN, "/x/gemini", Path(self.root), "python3", prompt="hello")[0]  # G-0391: trial starts
+        self.assertEqual(argv[-1], "hello")
         with self.assertRaises(agents.UsageError) as e2:
             agents.build_argv(got[1], agents.RUN, "/x/auggie", Path(self.root), "python3", prompt="hello")
         self.assertIn("no session shape", str(e2.exception))
@@ -136,7 +134,7 @@ class ArgvTests(unittest.TestCase):
 
     def test_an_unbuilt_cli_raises(self):
         with self.assertRaises(ValueError):
-            routeplatform.exec_argv("gemini", "/x/gemini", "P")
+            routeplatform.exec_argv("auggie", "/x/auggie", "P")  # G-0391: gemini is TRIAL and starts; auggie has no session shape
 
     def test_build_argv_uses_the_session_record_id_to_resume(self):
         agent = agents.Agent("u-copilot", "copilot", "copilot", "cli", "/tmp")
@@ -266,10 +264,11 @@ class ChecksTests(unittest.TestCase):
         self.assertTrue(gate.gated)
 
     def test_an_unbuilt_cli_fails_the_built_check_with_the_fixed_word(self):
-        gate = self.gate("gemini", "gemini")
-        self.assertFalse(gate.gated)
-        self.assertEqual((gate.checks[0].name, gate.checks[0].ok, gate.checks[0].detail), ("built", False, "not built yet (smoke failed: no_answer)"))
+        gate = self.gate("gemini", "gemini")  # G-0391: a trial CLI passes the first check with its own words
+        self.assertEqual((gate.checks[0].name, gate.checks[0].ok), ("built", True))
+        self.assertIn("trial", gate.checks[0].detail)
         gate = self.gate("auggie", "auggie")
+        self.assertFalse(gate.gated)
         self.assertEqual(gate.checks[0].detail, "not built yet (no session shape)")
 
     def test_a_missing_program_is_refused(self):

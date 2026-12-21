@@ -28,27 +28,17 @@ class BuiltTableTests(unittest.TestCase):
             self.assertTrue(routeplatform.is_built(name), name)
             self.assertIn(name, agents.PLATFORMS)
 
-    def test_every_refused_cli_has_one_fixed_reason(self):
-        refused = [n for n in routeplatform.declared() if n not in routeplatform.BUILT]
-        self.assertEqual(sorted(refused), ["amp", "auggie", "cursor", "gemini", "grok", "hermes", "kimi", "qwen"])
-        self.assertEqual(routeplatform.refusal_word("kimi"), "not built yet (smoke failed: failed)")
-        self.assertEqual(routeplatform.refusal_word("grok"), "not built yet (smoke failed: not_signed_in)")
-        self.assertEqual(routeplatform.refusal_word("cursor"), "not built yet (smoke failed: not_signed_in)")
-        self.assertEqual(routeplatform.refusal_word("gemini"), "not built yet (smoke failed: no_answer)")
-        self.assertEqual(routeplatform.refusal_word("amp"), "not built yet (no read only words)")
-        self.assertEqual(routeplatform.refusal_word("hermes"), "not built yet (no read only words)")
+    def test_the_refused_clis_are_the_two_with_no_session_shape(self):  # G-0391: the others are TRIAL and start
+        refused = [n for n in routeplatform.declared() if not routeplatform.is_startable(n)]
+        self.assertEqual(sorted(refused), ["auggie", "qwen"])
         self.assertEqual(routeplatform.refusal_word("auggie"), "not built yet (no session shape)")
         self.assertEqual(routeplatform.refusal_word("qwen"), "not built yet (no session shape)")
         for name in refused:
             self.assertIn("Nothing was started.", routeplatform.refusal(name))
-            self.assertNotIn(" yet. (", routeplatform.refusal(name))
             with self.assertRaises(ValueError):
                 routeplatform.exec_argv(name, "/x/" + name, "P")
+        self.assertEqual(routeplatform.WHY_REFUSED, {})
 
-    def test_every_refused_name_is_a_declared_route_with_a_reason_or_no_shape(self):
-        for name in routeplatform.declared():
-            if name not in routeplatform.BUILT:
-                self.assertTrue(name in routeplatform.WHY_REFUSED or not routeplatform.has_shape(name), name)
 
 
 class ArgvTests(unittest.TestCase):
@@ -143,12 +133,11 @@ class SeatingTests(unittest.TestCase):
         raw = json.loads((REPO / "deploy" / "projects.json").read_text(encoding="utf-8"))
         project = [p for p in raw["projects"] if p.get("id") == "self"][0]
         self.assertEqual(project["panel"], ["u-guide", "u-muse", "u-copilot"])
-        self.assertEqual(project["guides"], ["u-guide2", "u-muse", "u-copilot"])
-        self.assertEqual(project["builders"], ["u-builder", "u-muse-build", "u-copilot-build"])
-        self.assertEqual(project["testers"], ["u-tester", "u-muse", "u-copilot"])
-        for key in ("panel", "guides", "builders", "testers"):
-            for name in project[key]:
-                self.assertNotIn("opencode", name, key)  # OpenCode is benched by the owner order of 2026-12-21
+        self.assertEqual(project["guides"], ["u-guide2", "u-muse", "u-copilot", "u-opencode"])  # G-0391: OpenCode is unbenched
+        self.assertEqual(project["builders"], ["u-builder", "u-muse-build", "u-copilot-build", "u-opencode-build"])
+        self.assertEqual(project["testers"], ["u-tester", "u-muse", "u-copilot", "u-opencode"])
+        for name in project["panel"]:
+            self.assertNotIn("opencode", name)  # the panel holds three names; copilot sits where OpenCode sat
 
     def test_every_built_platform_shares_one_session_record_for_all_its_agent_names(self):
         for name in routeplatform.BUILT:

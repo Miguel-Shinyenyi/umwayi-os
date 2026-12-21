@@ -74,7 +74,7 @@ def start_line(agent_name, sess, omode, osize):
 LINE_SKIPPED = "Session: helper busy and no other helper free, the run was not started."
 LINE_LOCK_FAULT = "Session: the lock could not be taken, the run was not started."
 LINE_REDIRECT = "Session: helper %s is busy with another role, so helper %s took this run."
-PLATFORMS = ("claude-code", "muse", "kiro") + routeplatform.BUILT  # G-0387: a BUILT route platform has one shared session record too
+PLATFORMS = ("claude-code", "muse", "kiro") + routeplatform.BUILT + routeplatform.TRIAL  # G-0387: a BUILT route platform has one shared session record too
 CLI_PLATFORMS = ("opencode", "codex", "copilot", "kimi", "amp", "droid", "vibe", "agy", "cursor", "grok")  # G-0372: the session probe's CLIs (`use(cli=True)` only)
 NO_RESUME = ()  # platforms a real run showed cannot resume (empty: every helper is assumed to). An entry needs a recorded fact
 ENV_OFF = "UMWAYI_SESSIONS"  # `0` turns every helper session off (the tests of the old argv shapes use it); unset is on

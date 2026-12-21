@@ -63,7 +63,7 @@ from umwayi import agents, anyproject, budget, fsutil, goalbudget, goaldocs, goa
 from umwayi import goalci, goalclaim
 from umwayi import goalpacket as gp
 from umwayi import goalstate as gs, goalwatch as gw, goalwhy, goalworktree
-from umwayi import enforce, guardask, handover, kill, logbook, panel, rules, runlock, scribe, seats, taskqueue, units, usagepause, watched
+from umwayi import enforce, guardask, handover, kill, logbook, panel, routeplatform, rules, runlock, scribe, seats, taskqueue, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 try:
@@ -2365,6 +2365,24 @@ class _Run:
         if got.get("line"):
             self.say(got["line"])
 
+    def seat_failed(self, agent):
+        """G-0391 (Q-1144): a builder helper of a ROUTE platform ended with an error and no usage limit message. One queue row names the
+        platform so the fault is solved (fixed words, no run output), and the seat shuffles at once (`seats.builder_failed`), so the next
+        start of the task gets another helper. Never raises; no effect unless the builders are seated."""
+        if os.environ.get(SEATS_ENV) != "1":
+            return
+        try:
+            platform = agents.find(agents.load(self.root), agent).platform
+            if not routeplatform.is_route_platform(platform):
+                return
+            self.queue_gap("helper_failed", platform)
+            now = int(self.env.now()) if hasattr(self.env, "now") else int(time.time())
+            got = seats.builder_failed(self.root, platform, now)
+            if got.get("line"):
+                self.say(got["line"])
+        except Exception:  # noqa: BLE001
+            pass
+
     def model_effort(self, role):
         if role == "builder":
             return self.packet.model, self.packet.effort
@@ -2971,6 +2989,9 @@ class _Run:
             usage = getattr(res.reader, "usage", None)
             if usage is not None and role == "builder" and n == 0:
                 self.seat_limited(agent)  # G-0332: no effect unless the builders are seated
+            elif (role == "builder" and n == 0 and res.code not in (0, 3) and res.why is None
+                  and not (res.guard or res.broker_lost or res.unchecked or res.over)):
+                self.seat_failed(agent)  # G-0391: a route CLI that failed with no limit message is logged and shuffled
             if (res.code == 3 and res.why is None and getattr(res.reader, "saw_lock", False) and res.spent_uu == 0
                     and lock_races < LOCK_RACE_TRIES and not (res.guard or res.broker_lost or res.unchecked)):
                 lock_races += 1
