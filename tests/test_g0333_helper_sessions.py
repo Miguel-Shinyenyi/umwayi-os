@@ -107,7 +107,7 @@ class RuleTests(unittest.TestCase):
             self.assertFalse(hs.applies(platform, False))
 
     def test_platforms_with_no_session_flag_do_not(self):
-        for platform in ("opencode", "amp", "kimi"):  # G-0388: codex is a built route platform and takes part
+        for platform in ("opencode", "auggie", "qwen"):  # G-0388, G-0391: the built and trial route platforms take part; auggie and qwen have no session shape
             self.assertFalse(hs.applies(platform, True))
 
     def test_no_platform_is_listed_as_unable_to_resume_without_a_recorded_fact(self):
