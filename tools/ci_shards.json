@@ -1508,6 +1508,10 @@
    "seconds": 1.0,
    "shard": 4
   },
+  "tests/test_g0423_opencode_acp_session.py": {
+   "seconds": 1.0,
+   "shard": 2
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

@@ -42,6 +42,7 @@ METHOD_NOT_FOUND = -32601
 AUTH_REQUIRED = -32000
 ALLOW, REJECT, ASK = "allow", "reject", "ask"
 SIGN_IN = "Sign in with kiro-cli login, then try again."
+LOAD_NOTE = "Session: opencode load failed (%s), a new session was made"  # G-0423: the one fixed line of a load that did not work
 GATE_WAIT = 30.0  # seconds after session/new for gate_ready (part 7: the Claude Code canary)
 GATE_NOT_CONFIRMED = "the first gate could not be confirmed in the ACP session"
 MODEL_USED_UP = "the agent's model is used up for now"  # a fixed text; the agent's own error text is never logged
@@ -155,7 +156,7 @@ class Chat:
 
     def __init__(self, proc, out, owner, workdir: str, permission, tick, queue_lines, client_version: str,
                  tick_interval: float = 1.0, session_meta=None, gate_ready=None, set_mode=None, on_auth=None,
-                 expect_model=None, sign_in=None):
+                 expect_model=None, sign_in=None, load_id=None):
         self.proc = proc
         self.out = out  # the owner's screen
         self.owner = owner  # the owner's input, a file descriptor (stdin)
@@ -187,6 +188,11 @@ class Chat:
         # part 8 (OpenCode, 10.R13.11 and 10.R13.12); both None for Kiro and Claude Code
         self.expect_model = expect_model  # the model the session/new answer must name (option "model")
         self.sign_in = sign_in  # the line for an auth_required error, instead of the Kiro one
+        # G-0423: an id a session/new gave before; used with session/load only when the agent advertises loadSession
+        self.load_id = load_id if isinstance(load_id, str) and _SESSION_ID.match(load_id) else None
+        self.replaying = False  # True while session/load runs: the agent replays the old turns, and none of that is shown
+        self.loaded = False  # True when this chat took its session from session/load
+        self.load_note = None  # one fixed line when a load was tried and a new session was made instead
 
     # ------------------------------------------------------------ called from the SIGINT handler
 
@@ -320,7 +326,7 @@ class Chat:
                 if token is not None:
                     raise _Stop(token)
             return
-        if msg.get("method") != "session/update" or not isinstance(params, dict):
+        if msg.get("method") != "session/update" or not isinstance(params, dict) or self.replaying:
             return
         u = params.get("update")
         if not isinstance(u, dict):
@@ -451,8 +457,10 @@ class Chat:
         params = {"cwd": self.workdir, "mcpServers": []}
         if self.session_meta is not None:
             params["_meta"] = self.session_meta
-        new = self._call("session/new", params)
-        self._check_error(new, "session/new")
+        new = self._try_load(init, params) if self.load_id else None
+        if new is None:
+            new = self._call("session/new", params)
+            self._check_error(new, "session/new")
         sid = (new.get("result") or {}).get("sessionId") if isinstance(new.get("result"), dict) else None
         if not (isinstance(sid, str) and _SESSION_ID.match(sid)):
             raise _Failed("the agent gave no usable session id",
@@ -472,6 +480,26 @@ class Chat:
             answer = self._call("session/set_mode", {"sessionId": self.sid, "modeId": self.set_mode})
             if "error" in answer:
                 raise _Failed(MODE_REFUSED, ["The agent did not accept the default permission mode."])
+
+    def _try_load(self, init: dict, params: dict):
+        """G-0423: `session/load` of the saved id, when the initialize answer advertises `loadSession: true`. Returns the answer shaped
+        like a session/new answer (with the saved id) or None, and then the caller makes a new session; `load_note` holds the one
+        fixed line that says why. Any error is a load failure; a real sign in fault shows again at session/new."""
+        caps = (init.get("result") or {}).get("agentCapabilities") if isinstance(init.get("result"), dict) else None
+        if not (isinstance(caps, dict) and caps.get("loadSession") is True):
+            self.load_note = LOAD_NOTE % "not_advertised"
+            return None
+        self.replaying = True
+        try:
+            answer = self._call("session/load", dict(params, sessionId=self.load_id))
+        finally:
+            self.replaying = False
+        if "error" in answer:  # an auth error shows again at session/new, which ends the chat as before
+            self.load_note = LOAD_NOTE % "refused"
+            return None
+        result = answer.get("result") if isinstance(answer.get("result"), dict) else {}
+        self.loaded = True
+        return {"result": dict(result, sessionId=self.load_id)}
 
     def _check_model(self, result: dict) -> None:
         """The `model` config option must be there and its currentValue must be exactly the agent's model."""
@@ -555,13 +583,13 @@ class Run(Chat):
     run() returns ("done", stopReason) | ("failed", why, lines) | ("stopped", token)."""
 
     def __init__(self, proc, out, workdir: str, permission, tick, client_version: str, prompt: str,
-                 tick_interval: float = 1.0, gate_ready=None, expect_model=None, sign_in=None):
+                 tick_interval: float = 1.0, gate_ready=None, expect_model=None, sign_in=None, load_id=None):
         def no_ask(tool_call):  # R6: nobody is at the terminal, so Ask me first is a reject, never an allow
             verdict = permission(tool_call)
             return REJECT if verdict == ASK else verdict
 
         super().__init__(proc, out, None, workdir, no_ask, tick, lambda: [], client_version, tick_interval=tick_interval,
-                         gate_ready=gate_ready, expect_model=expect_model, sign_in=sign_in)
+                         gate_ready=gate_ready, expect_model=expect_model, sign_in=sign_in, load_id=load_id)
         self.prompt = prompt
 
     def say(self, text: str) -> None:

@@ -15,6 +15,7 @@ LIMITS_NAME = "limits_paused"  # G-0396 (owner 2026-12-21): ON by default while 
 LIMITS_ENV = "UMWAYI_LIMITS_PAUSED"
 JUDGE_NAME = "judge_probe"  # G-0417 (owner 2026-12-21): the judge probe. Not a spend switch of the four: it runs in every only-this run by itself (no owner step), in a normal slice only when its flag file is on.
 JUDGE_ENV = "UMWAYI_JUDGE_PROBE"
+ACP_ENV = "UMWAYI_ACP_PROBE"  # G-0423: the ACP probe (session/load of OpenCode): an only-this run runs it unless this says 0
 ALL_NAMES = NAMES + (MODE_NAME, LIMITS_NAME, JUDGE_NAME)  # what the owner's `switch` command accepts
 LINE_LIMITS_ON = ("Switch: limits_paused on (the Boot daily ceiling is counted and printed, not enforced, while the owner tests; "
                   "return the limits with: python3 -m deploy.container switch %s limits_paused off)")
@@ -49,6 +50,13 @@ def judge_is_on(environ, flags, only=False) -> bool:
     if word == "1" or bool(only):
         return True
     return JUDGE_NAME in (flags or ())
+
+
+def acp_is_on(environ, only=False) -> bool:
+    """G-0423: the ACP probe runs in an only-this run unless its environment variable says `0`; in a normal slice never (no flag file:
+    it is a probe, not a switch)."""
+    word = str((environ or {}).get(ACP_ENV, "")).strip()
+    return word != "0" and bool(only)
 
 
 LIMITS_DAYS = 3  # G-0399 (Q-1148, guide G-0356 point 1): the pause turns itself off after this many days from the day it was set

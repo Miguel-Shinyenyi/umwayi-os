@@ -922,6 +922,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             if (got or {}).get("judge_turns"):  # G-0417: the judge probe turns, measured apart
                 from deploy import judgeprobe
                 out(judgeprobe.SPENT_LINE % int(got["judge_turns"]))
+            if (got or {}).get("acp_turns"):  # G-0423: the ACP probe requests, measured apart
+                from deploy import acpprobe
+                out(acpprobe.SPENT_LINE % int(got["acp_turns"]))
             out(sessionprobe_only_line())
             result["exit"] = 0
             done.set()
@@ -1941,6 +1944,12 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
                 judge_probe_phase(project, on_volume, which, out, slice_s, now, begun, counts, turn, seen, cwd, rows_phase, sessions_on, cwd_root=cwd)
             except Exception:  # noqa: BLE001
                 out(f"project {project.id}: judge probe step failed, the slice goes on.")
+        if only and switches_acp_on(environ):  # G-0423: after the judge probe: can OpenCode take a session back with session/load?
+            try:
+                acp_probe_phase(project, on_volume, which, out, slice_s, now, begun, counts, run_capped, cwd, penv_of=lambda: dict(
+                    platform_env("opencode", project.home, cwd, environ or {}), USER=project.user, LOGNAME=project.user))
+            except Exception:  # noqa: BLE001
+                out(f"project {project.id}: ACP probe step failed, the slice goes on.")
         return counts
     finally:
         out(sessionprobe.summary(counts["created"], counts["resumed"], counts["failed"], counts["no_flag"], counts["given"]))
@@ -1991,6 +2000,46 @@ def judge_probe_phase(project, on_volume, which, out, slice_s, now, begun, count
         counts["judge_turns"] = counts["turns"] - before
         counts["turns"] = before
     return got
+
+
+def switches_acp_on(environ) -> bool:
+    from umwayi import switches
+    return switches.acp_is_on(environ, True)
+
+
+def acp_probe_phase(project, on_volume, which, out, slice_s, now, begun, counts, run_capped, cwd, penv_of) -> dict:
+    """G-0423: the ACP probe of an only-this run (`deploy/acpprobe.py`): `opencode acp` twice as the project user, `session/new` then
+    `session/load` of its id. Two requests, counted in `counts['acp_turns']`. Skipped with one fixed line when there is no time left."""
+    from deploy import acpprobe
+    found = _session_program("opencode", which)
+    if slice_s - int(now() - begun) < acpprobe.TURN_S + 30:
+        out(acpprobe.LINE_SKIPPED % "no_time")
+        return {"requests": 0, "result": "skipped"}
+
+    def run(argv, text):
+        import tempfile
+        with tempfile.TemporaryFile() as fh:
+            fh.write(text.encode("utf-8"))
+            fh.seek(0)
+            try:
+                done = run_capped(as_user(project, argv), cwd=cwd, env=penv_of(), stdin=fh, timeout=acpprobe.TURN_S)
+            except subprocess.TimeoutExpired as exc:  # the program may keep running after it answered: what it printed still counts
+                raw = getattr(exc, "output", b"") or b""
+                got = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+                return (True, got) if acpprobe.answers(got) else (False, "timed_out")
+            except (OSError, subprocess.SubprocessError, ValueError):
+                return False, "fault"
+        raw = getattr(done, "stdout", b"") or b""
+        return True, (raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw))[:routeprobe_max_out()]
+
+    got = acpprobe.step(out, found, run, cwd, ask_ok=True)
+    counts["acp_turns"] = got["requests"]
+    return got
+
+
+def routeprobe_max_out() -> int:
+    from umwayi import routeprobe
+    return routeprobe.MAX_OUT
 
 
 class _RowsOff(Exception):
