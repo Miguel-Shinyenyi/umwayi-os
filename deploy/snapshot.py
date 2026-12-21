@@ -443,13 +443,14 @@ def limits_word(store) -> str:
     if store is None:
         return ""
     try:
-        return (Path(store) / switches.flag_name(switches.LIMITS_NAME)).read_text(encoding="ascii").strip()[:8]
+        return (Path(store) / switches.flag_name(switches.LIMITS_NAME)).read_text(encoding="ascii").strip()[:24]  # G-0399: `on YYYY-MM-DD` or `off`
     except (OSError, ValueError):
         return ""
 
 
-def set_switch(store, name, on: bool) -> bool:
-    """Put the switch flag, or take it away. False when the name is unknown or the folder cannot be written."""
+def set_switch(store, name, on: bool, today=None) -> bool:
+    """Put the switch flag, or take it away. False when the name is unknown or the folder cannot be written. `today` (a date) is
+    written with `on` of limits_paused (G-0399): the pause ends LIMITS_DAYS days after it."""
     from umwayi import switches
     if name not in switches.ALL_NAMES:
         return False
@@ -457,7 +458,8 @@ def set_switch(store, name, on: bool) -> bool:
     try:
         if name == switches.LIMITS_NAME:  # G-0396: on by default, so the owner's choice is kept as a word, on or off
             Path(store).mkdir(parents=True, exist_ok=True)
-            path.write_text(("on" if on else "off") + "\n", encoding="ascii")
+            word = ("on" + (" " + today.isoformat() if on and today is not None else "")) if on else "off"
+            path.write_text(word + "\n", encoding="ascii")
         elif on:
             Path(store).mkdir(parents=True, exist_ok=True)
             path.write_text("on\n", encoding="ascii")

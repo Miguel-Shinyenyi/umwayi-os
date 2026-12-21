@@ -77,7 +77,7 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(snapshot.limits_word(self.store), "off")
         self.assertFalse(container.switch_states(self.project, self.store, {})[switches.LIMITS_NAME])
         container.switch_set(self.project, self.store, "limits_paused", True, out=lines.append)
-        self.assertEqual(snapshot.limits_word(self.store), "on")
+        self.assertRegex(snapshot.limits_word(self.store), r"^on \d{4}-\d\d-\d\d$")  # G-0399: the day it was set is kept
         self.assertTrue(container.switch_states(self.project, self.store, {})[switches.LIMITS_NAME])
 
     def test_the_environment_word_wins_both_ways(self):

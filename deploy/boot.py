@@ -32,11 +32,15 @@ DAY_LIMIT = False
 # daily cap cannot lift: the deployed app runs a slice every 6 hours with nobody there. Lower it by editing this number.
 # The word UMWAYI_BOOT_PER_DAY may lower it (a whole number from 0 up to this one; anything else is ignored). 0 means no start.
 BOOT_STARTS_PER_DAY = 6
+# G-0399 (Q-1148, guide G-0356 point 1): the pause of limits_paused cannot lift this one. Boot makes no more than this many starts in a UTC
+# day, paused or not, and no word can raise it. The counter is the one of the ceiling above.
+BOOT_HARD_STOP_PER_DAY = 12
 ENV_PER_DAY = "UMWAYI_BOOT_PER_DAY"
 ENV_PAUSED = "UMWAYI_LIMITS_PAUSED"  # G-0396: the container sets 1 while the owner's switch limits_paused is on (its default while testing)
 LINE_CEILING_PAUSED = ("Boot: the daily ceiling of {n} goal starts is paused by the owner (limits_paused); {t} of {n} starts "
                        "today, so this try goes on. The kill switch, the stop flag and one try per slice still hold.")
 COUNT_PREFIX = "boot-count-"  # one whole number a day in the root's .umwayi/, raised at a start and never lowered
+HARD_TOLD_PREFIX = "boot-hardstop-told-"  # G-0399
 TOLD_PREFIX = "boot-ceiling-told-"  # present once the ceiling was told to the owner today
 BOOT_TEXT = ("Read the open queue of this project and make a plan for the next small tasks, one task each. "
              "Change no file in this goal.")
@@ -52,6 +56,8 @@ LINE_SKIP_MARKER = ("Boot: skipped, a try was already made today (marker {marker
 LINE_SKIP_CEILING = ("Boot: skipped, the daily ceiling of {n} goal starts is reached (resets at 00:00 UTC); lower or raise it in "
                      "deploy/boot.py BOOT_STARTS_PER_DAY.")
 LINE_SKIP_COUNT = "Boot: skipped, the start counter of today could not be read, so the ceiling counts as reached."
+LINE_HARD_STOP = "Boot: hard stop of {n} starts a day reached; no start"
+TEXT_HARD_STOP = "Boot hard stop of {n} goal starts reached today, even with the limits paused."
 LINE_TODAY = "Boot today: {t} of {n} starts, {u} UU planned"
 TEXT_CEILING = "Boot ceiling of {n} goal starts reached today."
 LINE_SKIP_SLICE = "Boot: skipped, a try was already made in this slice."
@@ -151,7 +157,8 @@ def today_line(root, today, environ=None) -> str:
 def _tell_owner(root, today, text, environ) -> None:
     """One notify a day when the ceiling is first met: a flag file keeps the second slice from sending it again. The text is
     fixed words and a number; the topic is never read here (deploy/notify.py keeps it)."""
-    flag = Path(root) / MARKER_DIR / f"{TOLD_PREFIX}{today}"
+    prefix = HARD_TOLD_PREFIX if text.startswith("Boot hard stop") else TOLD_PREFIX  # G-0399: the hard stop is told once a day too, on its own flag
+    flag = Path(root) / MARKER_DIR / f"{prefix}{today}"
     if flag.exists():
         return
     try:
@@ -297,6 +304,10 @@ def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, to
             return False
         count, top = read_count(root, today), ceiling(environ)
         paused = str(environ.get(ENV_PAUSED, "")).strip() == "1"  # G-0396: counted and printed, not enforced, while the owner tests
+        if count is not None and count >= BOOT_HARD_STOP_PER_DAY:  # G-0399: the pause cannot lift this one
+            out(LINE_HARD_STOP.format(n=BOOT_HARD_STOP_PER_DAY))
+            (tell or _tell_owner)(root, today, TEXT_HARD_STOP.format(n=BOOT_HARD_STOP_PER_DAY), environ)
+            return False
         if count is not None and count >= top and paused:
             out(LINE_CEILING_PAUSED.format(n=top, t=count))
         elif count is None or count >= top:  # G-0386: the hard ceiling comes before every other skip; open mode cannot lift it

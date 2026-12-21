@@ -346,6 +346,41 @@ LINE_REFRESH = "Update: the main goal changed, read the new text below."
 UPDATE_ASK = ("This is a context update only. No action is required. Do not change any file, do not start any task, "
               "do not run any command. Reply with the single word ready.")
 LINE_WARM_FAILED = "Orientation: warm up failed for %s, it will be tried at its next start."
+LINE_WARM_FAILED_WHY = ("Orientation: warm up failed for %s (class %s, exit %s, %s s, limit words %s), "
+                        "it will be tried at its next start.")  # G-0399 (Q-1157, Q-1159): fixed words and numbers, never the reply
+WARM_CLASSES = ("not_signed_in", "no_session", "timeout", "exit_code", "refused_workspace", "no_answer", "other")
+_LIMIT_TEXT = ("usage limit", "limit reached", "rate limit", "quota")  # the words of umwayi/acp.py
+
+
+def warm_class(code, lines) -> tuple:
+    """G-0399: (class, limit words yes or no) of a warm turn that did not end with exit 0. Only the fact is kept: the class is one of
+    WARM_CLASSES, chosen from fixed phrases in the helper's own lines; no line, reply text or account is ever copied out."""
+    try:
+        text = "\n".join(str(x) for x in (lines or ())).lower()
+    except Exception:  # noqa: BLE001
+        text = ""
+    limit = "yes" if any(w in text for w in _LIMIT_TEXT) else "no"
+    if code is None:
+        return "timeout", limit
+    if "not signed in" in text or "sign in to" in text or "not logged in" in text:
+        return "not_signed_in", limit
+    if "refusing to resume in workspace" in text:
+        return "refused_workspace", limit
+    if "no session" in text or "session not found" in text or "no conversation found" in text:
+        return "no_session", limit
+    if "did not answer within" in text or "timed out" in text:
+        return "timeout", limit
+    if not text.strip():
+        return "no_answer", limit
+    return ("exit_code" if isinstance(code, int) and not isinstance(code, bool) and code != 0 else "other"), limit
+
+
+def warm_failed_line(name, code, lines, seconds) -> str:
+    cls, limit = warm_class(code, lines)
+    shown = code if isinstance(code, int) and not isinstance(code, bool) else "none"
+    return LINE_WARM_FAILED_WHY % (name, cls, shown, "%.1f" % seconds, limit)
+
+
 LINE_WARM_BUSY = "Orientation: %s is busy, skipped. It gets the update at its next start."
 LINE_WARM_LIMIT = "Orientation: %s is at its usage limit, skipped. It gets the update at its next start."
 LINE_WARM_NONE = "Orientation: %s holds no session here, so it gets the short text at every start."
@@ -391,12 +426,15 @@ def _one(root, helper, run, go, out, build_map, environ, now):
         if not go:
             out("orient %s: dry run, would send %d bytes%s" % (name, size, " (refresh)" if refresh else ""))
             return "dry"
-        done = getattr(run(name, text), "code", 1) == 0
+        began = time.monotonic()
+        result = run(name, text)
+        took = time.monotonic() - began
+        done = getattr(result, "code", 1) == 0
         if done:
             helpersession.set_oriented(root, name, size, helper.platform, given=fingerprints(root, None, reads_user_text(root, name)))  # no record to write into: the next start is a new session and gets it all
         if not done:
             helpersession.mark_stale(root, name, helper.platform)
-            out(LINE_WARM_FAILED % name)
+            out(warm_failed_line(name, getattr(result, "code", None), getattr(result, "lines", None), took))  # G-0399: why, in fixed words
             return "failed"
         out("orient %s: ok, %d bytes sent%s" % (name, size, " (refresh)" if refresh else ""))
         return "ran"

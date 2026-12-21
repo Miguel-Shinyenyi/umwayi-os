@@ -434,7 +434,7 @@ class WarmTests(Base):
         self.assertIn("oriented", hs.read_record(self.root, "shared-claude-code"))
         self.assertFalse(hs.is_stale(self.root, "c", "claude-code"))
         self.assertTrue(hs.is_stale(self.root, "m", "muse"))  # G-0382: the stale marker of a Muse agent is the shared one
-        self.assertIn(orient.LINE_WARM_FAILED % "m", self.lines)
+        self.assertIn("Orientation: warm up failed for m (class no_answer, exit 1, ", "\n".join(self.lines))  # G-0399: the reason words
 
     def test_a_busy_helper_is_skipped_and_marked_and_never_redirected(self):
         with hs.use(self.root, "c", "claude-code", environ=self.env, home=self.root):

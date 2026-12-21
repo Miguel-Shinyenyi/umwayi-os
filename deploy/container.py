@@ -650,13 +650,16 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         return dict(result, exit=3, why="not_enabled")
     from umwayi import switches
     try:
+        lim = limits_status(store, environ, persist=True)  # G-0399: the first slice that sees the pause keeps its day; the one where the days ran out keeps `off`
         first = switch_states(project, store, environ)
         only_first = snapshot.session_probe_only_asked(store)
     except (TypeError, OSError, ValueError):  # a store that cannot be read shows every switch off
-        first, only_first = {}, False
-    out(switches.first_line(first))  # G-0379: the state of the four switches is the FIRST line of every slice
+        first, only_first, lim = {}, False, {"until": None, "ended": False}
+    out(switches.first_line(first, lim.get("until").isoformat() if lim.get("until") is not None else None))  # G-0379: the state of the switches is the FIRST line of every slice (G-0399: LIMITS PAUSED until DATE)
+    if lim.get("ended"):  # G-0399: said once, on the slice where the pause ran out
+        out(switches.LINE_LIMITS_ENDED % (switches.LIMITS_DAYS, project.id))
     if only_first:  # G-0379: the owner sees the most an only-this run can spend before it starts
-        out(switches.expected_line(len(SESSION_CLIS)))
+        out(switches.expected_line(len(SESSION_CLIS), *session_creates(project, environ)))
     fallback = {}  # the Claude fallback call is a real model call: at most one per slice, both reports share this
     report = signin_report(project, environ, which, run, capture, fallback=fallback)
     for line in report["lines"]:  # one line per helper, names only, before anything is restored or started
@@ -737,6 +740,10 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         env[switches.LIMITS_ENV] = "1" if states.get(switches.LIMITS_NAME) else "0"  # G-0396: the driver child's Boot reads this word
         if states.get(switches.LIMITS_NAME):
             out(switches.LINE_LIMITS_ON % project.id)
+        count_c, per_c = session_creates(project, environ)
+        if per_c and count_c:  # G-0399 (Q-1152): the most new sessions this run can open, said before it starts
+            out(switches.CREATES_LINE % count_c)
+        out(gate_env_line(env))  # G-0399 (Q-1159): the names the Claude gate check would receive, never a value
         from umwayi import helpersession as _hs
         out(_hs.mode_line(os.path.join(project.home, "root"), environ))  # G-0390: one line, the mode and its record count
         env["UMWAYI_SEED_GOAL"] = "1" if states["seed_goal"] else "0"  # the driver child reads these two (the seed steps)
@@ -1771,11 +1778,38 @@ def switch_set(project, store, name, on, *, out=print) -> dict:
     if name not in switches.ALL_NAMES:
         out(f"project {project.id}: no switch named {name}; the names are {', '.join(switches.ALL_NAMES)}.")
         return {"exit": 64, "why": "no_such_switch"}
-    if not snapshot.set_switch(store, name, on):
+    import datetime
+    if not snapshot.set_switch(store, name, on, today=datetime.datetime.now(datetime.timezone.utc).date()):  # G-0399: limits_paused keeps the day it was set
         out(f"project {project.id}: the switch flag could not be written next to the snapshots.")
         return {"exit": 2, "why": "flag_not_written"}
     out(f"project {project.id}: switch {name} is now {'on' if on else 'off'}; it is read at the next slice.")
     return {"exit": 0, "why": None}
+
+
+def session_creates(project, environ) -> tuple:
+    """G-0399: (the number of agents in the root's agents.yaml, whether the session design is per agent). (0, per agent) when the file
+    cannot be read yet (the seed places it after the clone), so a first run says nothing it does not know."""
+    try:
+        from umwayi import agents, helpersession
+        per_agent = helpersession.mode(environ) == "per_agent"
+        return len(agents.load(os.path.join(project.home, "root"))), per_agent
+    except Exception:  # noqa: BLE001
+        return 0, False
+
+
+GATE_ENV_LINE = "Gate: claude child env names: %s; CLAUDE_CODE_OAUTH_TOKEN in them: %s"
+
+
+def gate_env_line(env) -> str:
+    """G-0399 (Q-1159): run 8 showed the gate refusing Claude as not signed in while the project user held the token. The Claude gate check
+    runs `claude auth status` in `agents.claude_env(environment)`, which drops the credential names. This says, from the environment the
+    driver child gets, which NAMES would reach that check and whether the token is among them. Names only, never a value."""
+    try:
+        from umwayi import agents
+        names = sorted(agents.claude_env(dict(env or {})))
+    except Exception:  # noqa: BLE001  a line about the gate never stops a slice
+        return GATE_ENV_LINE % ("unknown", "unknown")
+    return GATE_ENV_LINE % (", ".join(names) if names else "none", "yes" if "CLAUDE_CODE_OAUTH_TOKEN" in names else "no")
 
 
 def switch_states(project, store, environ) -> dict:
@@ -1785,8 +1819,27 @@ def switch_states(project, store, environ) -> dict:
     states = {n: switches.is_on(n, environ, flags) for n in switches.NAMES}
     if switches.mode_is_on(environ, flags):  # G-0390: present only when shared_sessions is on
         states[switches.MODE_NAME] = True
-    states[switches.LIMITS_NAME] = switches.limits_paused(environ, snapshot.limits_word(store))  # G-0396: on unless the owner turned it off
+    states[switches.LIMITS_NAME] = limits_status(store, environ)["paused"]  # G-0396: on unless the owner turned it off (G-0399: or its days ran out)
     return states
+
+
+def limits_status(store, environ, *, persist=False) -> dict:
+    """G-0399 (Q-1148): the pause of this slice from switches.limits_state, today in UTC. With `persist` the first slice that sees the
+    pause with no day writes `on DAY` into the flag file, and the slice where its days ran out writes `off` (so the end is told once).
+    A flag that cannot be written changes nothing else."""
+    import datetime
+    from umwayi import switches
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    state = switches.limits_state(environ, snapshot.limits_word(store), today)
+    if persist and store is not None and os.path.isdir(store):  # a store that is not there is not made here (no snapshot, no lease)
+        try:
+            if state["set_day"] is not None and state["paused"] and str(environ.get(switches.LIMITS_ENV, "")).strip() != "1":
+                snapshot.set_switch(store, switches.LIMITS_NAME, True, today=state["set_day"])
+            elif state["ended"] and str(environ.get(switches.LIMITS_ENV, "")).strip() != "1":
+                snapshot.set_switch(store, switches.LIMITS_NAME, False)
+        except (TypeError, OSError, ValueError):
+            pass
+    return state
 
 
 def session_probe_now(project, store, *, dry_run=False, environ=None, out=print, again=False) -> dict:
