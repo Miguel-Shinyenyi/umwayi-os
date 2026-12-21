@@ -204,6 +204,7 @@ class Chat:
         self.turn = None  # the id of the session/prompt in flight
         self.abandoned = set()  # prompt ids whose answer is no longer awaited
         self.sid = None
+        self.last_error = None  # G-0436: the `error` object of the last failed answer, for the run's private why lines (never printed here)
         self.interrupted = False
         self.mid_line = False
         self.tick_interval = tick_interval  # the same interval as the watcher in agents.py
@@ -450,6 +451,7 @@ class Chat:
         msg = self.responses.pop(self.turn)
         self.turn = None
         if "error" in msg:
+            self.last_error = msg.get("error")
             if self.sign_in is not None and self._is_auth_error(msg):
                 raise _Failed("the agent needs a sign in", [self.sign_in])
             raise _Failed("the agent answered a prompt with an error",
@@ -553,6 +555,7 @@ class Chat:
     def _check_error(self, msg: dict, method: str) -> None:
         if msg.get("error") is None:
             return
+        self.last_error = msg.get("error")
         if self._is_auth_error(msg):
             raise _Failed("the agent needs a sign in", [self.sign_in or SIGN_IN])
         raise _Failed(f"the agent answered {method} with an error",
@@ -628,6 +631,7 @@ class Run(Chat):
         msg = self.responses.pop(self.turn)
         self.turn = None
         if "error" in msg:
+            self.last_error = msg.get("error")
             if self.sign_in is not None and self._is_auth_error(msg):
                 raise _Failed("the agent needs a sign in", [self.sign_in])
             if _is_limit_error(msg):
