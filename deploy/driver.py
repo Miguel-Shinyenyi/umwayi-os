@@ -2196,6 +2196,9 @@ class Driver:
             except UmwayiError:
                 self.out(f"Project {self.p.id}: the open-mode pass could not be logged, but the slice starts.")
             self.out(line)
+            words = rootstate.spent_breakdown(self.root, self.today())
+            if words:
+                self.out(f"Project {self.p.id} spent, in parts: {words}.")
         if spent is None or (spent >= self.p.daily_cap_uu and not budget.open_mode(self.root, self.today())):
             projects_file = str(getattr(self, "projects_file", None) or pj.FILE)
             if spent is None:

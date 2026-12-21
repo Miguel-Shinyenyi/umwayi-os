@@ -35,6 +35,22 @@ def spent_today_uu(root, day: str) -> int | None:
     return -(-(d.used + d.reserved) // units.MICROS_PER_UU)
 
 
+def spent_breakdown(root, day: str) -> str | None:
+    """G-0426 (Q-1182): the words that explain the spent figure: used and still open (a reservation without a settle counts
+    in full, at the per run cap), and how much of used is measured, declared or unknown (a run with no usage reading counts at
+    limits.unknown_worst_case, never zero). Numbers only; None when the ledger cannot be read."""
+    root = Path(root)
+    if not (root / "LOGBOOK.md").exists():
+        return None
+    try:
+        d = budget.day_totals(budget.read_ledger(root), day)
+    except (UmwayiError, OSError):
+        return None
+    uu = lambda m: -(-m // units.MICROS_PER_UU)  # noqa: E731
+    return (f"used {uu(d.used)} UU (measured {uu(d.by_tag['measured'])}, declared {uu(d.by_tag['declared'])}, "
+            f"unknown {uu(d.by_tag['unknown'])}), open reservations {uu(d.reserved)} UU")
+
+
 def created_day(root, goal: str) -> datetime.date | None:
     """The UTC day a goal was created, from its goal file; None when it cannot be read."""
     try:
