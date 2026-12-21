@@ -191,13 +191,13 @@ class CliProbeTests(Base):
 
     def test_the_read_id_is_kept_in_the_record_and_used_to_resume(self):
         self.run_step(Fake())
-        self.assertEqual(helpersession.read_record(self.root, "codex")["cli_id"], UUID)
-        self.assertEqual(helpersession.read_record(self.root, "droid")["cli_id"], UUID)
-        self.assertEqual(helpersession.read_record(self.root, "amp")["cli_id"], THREAD)
-        self.assertEqual(helpersession.read_record(self.root, "cursor")["cli_id"], CHAT)
-        self.assertEqual(helpersession.read_record(self.root, "grok")["platform"], "grok")
-        self.assertIsInstance(helpersession.read_record(self.root, "codex").get("oriented"), dict)
-        self.assertIsNone(helpersession.read_record(self.root, "kimi"))  # nothing to resume: no record
+        self.assertEqual(helpersession.read_record(self.root, helpersession.session_name("codex", "codex"))["cli_id"], UUID)
+        self.assertEqual(helpersession.read_record(self.root, helpersession.session_name("droid", "droid"))["cli_id"], UUID)
+        self.assertEqual(helpersession.read_record(self.root, helpersession.session_name("amp", "amp"))["cli_id"], THREAD)
+        self.assertEqual(helpersession.read_record(self.root, helpersession.session_name("cursor", "cursor"))["cli_id"], CHAT)
+        self.assertEqual(helpersession.read_record(self.root, helpersession.session_name("grok", "grok"))["platform"], "grok")
+        self.assertIsInstance(helpersession.read_record(self.root, helpersession.session_name("codex", "codex")).get("oriented"), dict)
+        self.assertIsNone(helpersession.read_record(self.root, helpersession.session_name("kimi", "kimi")))  # nothing to resume: no record
         self.next_day()
         fake = Fake()
         counts = self.run_step(fake)
@@ -226,7 +226,7 @@ class CliProbeTests(Base):
         self.assertNotIn("--session-id", first)
         self.assertNotIn("--resume", first)
         self.assertEqual(second[second.index("--resume") + 1], UUID)  # the id the CLI made and printed
-        self.assertEqual(helpersession.read_record(self.root, "copilot")["cli_id"], UUID)
+        self.assertEqual(helpersession.read_record(self.root, helpersession.session_name("copilot", "copilot"))["cli_id"], UUID)
         self.assertIn("<orientation", " ".join(second))
 
     def test_a_resume_that_does_not_answer_is_created_again_with_the_line(self):
@@ -242,7 +242,7 @@ class CliProbeTests(Base):
         self.assertEqual(len(fake.of("vibe")), 3)  # the resume that failed, the create, the orientation turn
         self.assertNotIn("--session-id", fake.of("vibe")[1])
         self.assertIn(UUID, " ".join(fake.of("codex")[0]))  # tried the old id first
-        self.assertIsInstance(helpersession.read_record(self.root, "vibe").get("oriented"), dict)
+        self.assertIsInstance(helpersession.read_record(self.root, helpersession.session_name("vibe", "vibe")).get("oriented"), dict)
 
     def test_a_cli_that_prints_no_id_stays_in_the_probe_and_is_not_guessed(self):
         fake = Fake(no_id=("copilot", "vibe", "grok"))
@@ -250,7 +250,7 @@ class CliProbeTests(Base):
         text = self.text()
         for cli in ("copilot", "vibe", "grok"):
             self.assertIn(f"Session probe: {cli} created, session id not readable from its output, probed in a fresh turn (works)", text)
-            self.assertIsNone(helpersession.read_record(self.root, cli))  # no id, no record
+            self.assertIsNone(helpersession.read_record(self.root, helpersession.session_name(cli, cli)))  # no id, no record
         self.assertEqual(counts["failed"], 0)
         self.assertIn("copilot", counts["worked"])
 
@@ -259,7 +259,7 @@ class CliProbeTests(Base):
         counts = self.run_step(fake)
         self.assertIn("Session probe: opencode did not work (no_answer)", self.text())
         self.assertEqual(counts["failed"], 1)
-        self.assertIsNone(helpersession.read_record(self.root, "opencode"))
+        self.assertIsNone(helpersession.read_record(self.root, helpersession.session_name("opencode", "opencode")))
         self.assertNotIn("opencode", counts["worked"])
 
     def test_an_unreadable_id_keeps_the_helper_working_and_makes_no_record(self):
@@ -267,7 +267,7 @@ class CliProbeTests(Base):
         counts = self.run_step(fake)
         self.assertIn("Session probe: codex created, session id not readable from its output, probed in a fresh turn (works)", self.text())
         self.assertIn("codex", counts["worked"])
-        self.assertIsNone(helpersession.read_record(self.root, "codex"))
+        self.assertIsNone(helpersession.read_record(self.root, helpersession.session_name("codex", "codex")))
         self.assertEqual(len(fake.of("codex")), 1)  # no orientation turn: it would land in another session
 
     def test_a_junk_id_in_the_output_is_not_kept(self):
@@ -279,12 +279,12 @@ class CliProbeTests(Base):
                 return super().__call__(argv, **kw)
         self.run_step(Junk())
         self.assertIn("Session probe: codex created, session id not readable", self.text())
-        self.assertIsNone(helpersession.read_record(self.root, "codex"))
+        self.assertIsNone(helpersession.read_record(self.root, helpersession.session_name("codex", "codex")))
 
     def test_a_stored_junk_id_is_not_used_to_resume(self):
         self.run_step(Fake())
-        record = helpersession.read_record(self.root, "codex")
-        helpersession._write_record(self.root, "codex", dict(record, cli_id="--evil"))
+        record = helpersession.read_record(self.root, helpersession.session_name("codex", "codex"))
+        helpersession._write_record(self.root, helpersession.session_name("codex", "codex"), dict(record, cli_id="--evil"))
         self.next_day()
         fake = Fake()
         self.run_step(fake)

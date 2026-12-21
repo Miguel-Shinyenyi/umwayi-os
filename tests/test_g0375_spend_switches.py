@@ -98,7 +98,7 @@ class SliceTests(unittest.TestCase):
     def test_every_switch_off_spends_nothing_and_says_so_in_four_lines(self):
         step = self.go()
         step.assert_not_called()
-        lines = [x for x in self.out if x.startswith("Switch: ")]
+        lines = [x for x in self.out if x.startswith("Switch: ") and "limits_paused" not in x]  # G-0396: its own line, on by default
         self.assertEqual([x.split()[1] for x in lines], list(switches.NAMES))
         self.assertTrue(all(" off " in x for x in lines), lines)
         self.assertEqual((self.driver_env.get("UMWAYI_SEED_GOAL"), self.driver_env.get("UMWAYI_SEED_QUEUE")), ("0", "0"))

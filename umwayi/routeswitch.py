@@ -23,6 +23,7 @@ import re
 from pathlib import Path
 
 from umwayi import fsutil
+from umwayi import routeplatform
 from umwayi import routetable
 
 CONSTANT = "claude-code"
@@ -150,8 +151,16 @@ def pool(root) -> tuple:
     broken route table or state gives only the constant (which is never seated twice, so the pool is empty)."""
     if not routetable.names():
         return ()
-    extra = tuple(n for n in routetable.names() if routetable.enabled(root, n))
+    extra = tuple(n for n in routetable.names() if routetable.enabled(root, n) or trial_seat(root, n))
     return tuple(dict.fromkeys(BASE_POOL + extra))
+
+
+def trial_seat(root, name) -> bool:
+    """G-0391 (the owner, 2026-12-21: "accept them all in the shuffle"): a TRIAL route CLI the owner accepted takes a seat with no
+    probe record. Its first failure is logged and swaps it out (`seats.builder_failed`). A built CLI still needs its probe."""
+    route = routetable.get(name)
+    return (route is not None and not route.modal_step and name in routeplatform.TRIAL and routeplatform.has_shape(name)
+            and routetable.accepted(root, name))
 
 
 def is_fresh(state: dict, helper: str, now: int) -> bool:
@@ -214,7 +223,7 @@ def notice(seat: int, old: str, new) -> str:
 
 
 def on_run_end(root, seat: int, code: int, text: str, now: int, reset_s: int = DEFAULT_RESET_S,
-               user_text: bool = False, may_see=None) -> dict:
+               user_text: bool = False, may_see=None, swap_at: int = UNKNOWN_SWAP_AT) -> dict:
     """A helper in `seat` finished a run with `code` and `text`. Returns {"line", "switch"} (and "unknown" for a stop
     with no limit message).
       - exit 0: nothing happens (an earlier unknown stop of that helper is forgotten);
@@ -240,7 +249,7 @@ def on_run_end(root, seat: int, code: int, text: str, now: int, reset_s: int = D
                 return {"line": None, "switch": None}
             if kind == "unknown":
                 count = state["strikes"].get(old, 0) + 1
-                if count < UNKNOWN_SWAP_AT:
+                if count < swap_at:
                     state["strikes"][old] = count
                     write_state(root, state)
                     return {"line": LINE_UNKNOWN % (seat, old, code), "switch": None,

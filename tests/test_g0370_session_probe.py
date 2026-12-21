@@ -22,6 +22,14 @@ ALL = ("claude", "muse", "opencode", "codex", "copilot", "kimi", "amp", "droid",
 NOW = 1_800_000_000.0
 
 
+def setUpModule():  # G-0390 (Q-1146): per agent is the default; these tests describe the shared design, so they run with shared_sessions on
+    import os as _os
+    from unittest import mock as _mock
+    patcher = _mock.patch.dict(_os.environ, {"UMWAYI_SHARED_SESSIONS": "1"})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 class Done:
     def __init__(self, code=0, out=b"ready\n"):
         self.returncode, self.stdout = code, out

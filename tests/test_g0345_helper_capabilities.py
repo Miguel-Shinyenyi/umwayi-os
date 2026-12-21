@@ -99,7 +99,7 @@ class LockGroupTests(Base):
                 self.assertFalse(m.busy)
             with self.use("cc", "claude-code") as c:
                 self.assertFalse(c.busy)
-            self.assertIsNone(self.use("cx", "codex").__enter__())  # no group, no session: unchanged
+            self.assertIsNone(self.use("gm", "auggie").__enter__())  # no group, no session: unchanged (auggie is a route platform with no session shape)
 
     def test_same_group_member_twice_is_busy(self):
         with self.use("cur", "cursor") as a:

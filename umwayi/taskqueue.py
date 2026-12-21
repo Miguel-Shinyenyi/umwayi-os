@@ -672,6 +672,7 @@ GAP_PHRASES = {
     "fix_cap": "hit fix_cap, three fix tries failed",
     "failed": "failed and waits for another try",
     "lost": "was lost when its supervisor ended and waits to be planned again",
+    "helper_failed": "had a helper CLI fail, so the seat was shuffled and the task waits for another try",  # G-0391 (Q-1144)
 }
 _GAP_GOAL = re.compile(r"^G-[A-Z]?\d{4,}$")
 _GAP_TASK = re.compile(r"^T-\d{2}$")
@@ -711,6 +712,11 @@ def gap_recommendation(goal: str, task: str, gap: str, cause: str = "") -> str:
         word = cause if re.fullmatch(r"[a-z0-9_]{1,40}", cause or "") else "unknown"
         return (f"Cause: {word}. Read umwayi goal report {goal}, then run umwayi goal fix {goal} {task} --run on its "
                 "branch, not a new goal. Answering this queue item starts nothing.")
+    if gap == "helper_failed":  # G-0391: the failure is logged to be solved; the platform word is a fixed shape, never run output
+        word = cause if re.fullmatch(r"[a-z0-9_-]{1,40}", cause or "") else "unknown"
+        return (f"The helper CLI {word} ended a builder run with an error and no limit message. Its seat was shuffled to another "
+                f"helper. Read the run log of goal {goal} task {task}, solve the fault, then run agent check on its agent row so it "
+                "is tried again. Answering this queue item starts nothing.")
     if gap == "lost":  # G-0256: a killed supervisor (a container that ended, a machine that slept) loses no work silently
         return (f"The supervisor of goal {goal} task {task} ended while the task ran, so the task is stopped. Its branch and "
                 "worktree are kept. Plan the same work again as a new goal. Answering this queue item starts nothing.")

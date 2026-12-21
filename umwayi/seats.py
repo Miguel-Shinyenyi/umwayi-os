@@ -306,3 +306,27 @@ def _builder_limited(root, platform, now, reset_s: int = rsw.DEFAULT_RESET_S) ->
     except (OSError, ValueError):
         return {"line": LINE_NOT_WRITTEN}
     return {"line": got.get("line")}
+
+
+LINE_ALL_FAILED = "Ask me first: seat %d, helper %s failed and no other helper is free, so nothing more was started for this seat."
+LINE_BUILDER_FAILED = "Seat %d: helper %s failed with no limit message, so it is shuffled out and the next start gets another helper."
+
+
+def builder_failed(root, platform, now, reset_s: int = rsw.DEFAULT_RESET_S) -> dict:
+    """G-0391 (the owner, 2026-12-21: "the failure triggers the shuffle and a redo"): a builder of `platform` ended with an error and no
+    usage limit message. Unlike a stop the seat code only counts, the first failure swaps the helper (`swap_at=1`), and the helper stays
+    used up for `reset_s`. Returns {"line"} and never raises into the goal loop."""
+    try:
+        seat = seat_for(root, platform)
+        if seat is None or seat == 0:
+            return {"line": None}
+        state = rsw.read_state(root)
+        if not state["ok"] or state["seats"][seat] != platform:
+            return {"line": None}
+        got = rsw.on_run_end(root, seat, 1, "", int(now), reset_s, swap_at=1)
+        rec = got.get("switch")
+        if rec and not rec.get("to"):
+            return {"line": LINE_ALL_FAILED % (seat, platform)}
+        return {"line": (LINE_BUILDER_FAILED % (seat, platform)) if rec else got.get("line")}
+    except Exception as exc:  # noqa: BLE001  the seat code never stops a builder
+        return {"line": fault_line(LINE_BUILDER_LIMIT_FAULT, seat_label(root, platform), exc)}

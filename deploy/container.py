@@ -23,6 +23,7 @@ import uuid
 
 from deploy import driver, logins as login_store, seed, snapshot
 from umwayi import muse as muse_route
+from umwayi import routeplatform
 
 TOOL = driver.TOOL
 LABEL = "cooperative"
@@ -147,6 +148,8 @@ def child_environ(project, environ) -> dict:
         if environ.get(name) and not muse_route.is_key_variable(name):
             env[name] = environ[name]
     env["UMWAYI_CLAIM"] = "1"  # G-0352: a goal is claimed on the remote before it starts (umwayi/goalclaim.py); a word, never a value
+    if str((environ or {}).get("UMWAYI_SHARED_SESSIONS", "")).strip() == "1":  # G-0390: the shared session design reaches the child (a word, never a value)
+        env["UMWAYI_SHARED_SESSIONS"] = "1"
     return env
 
 
@@ -642,6 +645,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     environ = os.environ if environ is None else environ
     capture = _capture if capture is None and run is _run else capture  # a fake runner never gets the real capture
     result = {"project": project.id, "label": LABEL, "exit": None, "restored": None, "saved": None, "why": None}
+    mode_prev = []  # G-0390: the process environment word of the session design before this slice set it (restored at the end)
     if not project.enabled:
         return dict(result, exit=3, why="not_enabled")
     from umwayi import switches
@@ -682,7 +686,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     if note:
         out(f"Heads up: project {project.id}: {PIN_TEXT[note]} ({note}). The slice goes on.")
     if not snapshot.take_lease(store, int(now()), slice_s + 2 * MARGIN_S):
-        out(f"project {project.id}: another container holds the lease. Nothing was done.")
+        out(f"project {project.id}: another container holds the lease{lease_words(store, now())}. Nothing was done.")
         return dict(result, exit=0, why="lease_held")
     commit()
     started = now()
@@ -722,6 +726,19 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         from umwayi import switches
         for name in switches.NAMES:
             out(switches.line(name, states[name], project.id, len(SESSION_CLIS)))
+        mode_on = states.get(switches.MODE_NAME) is True  # G-0390 (Q-1146): the session design; per agent is the default, shared_sessions turns the shared one on
+        if mode_on:
+            out(switches.LINE_MODE_ON % project.id)
+            environ = dict(environ or {})
+            environ[switches.MODE_ENV] = "1"
+            env[switches.MODE_ENV] = "1"
+            mode_prev.append(os.environ.get(switches.MODE_ENV))  # the in process calls of the probe step read the process environment
+            os.environ[switches.MODE_ENV] = "1"
+        env[switches.LIMITS_ENV] = "1" if states.get(switches.LIMITS_NAME) else "0"  # G-0396: the driver child's Boot reads this word
+        if states.get(switches.LIMITS_NAME):
+            out(switches.LINE_LIMITS_ON % project.id)
+        from umwayi import helpersession as _hs
+        out(_hs.mode_line(os.path.join(project.home, "root"), environ))  # G-0390: one line, the mode and its record count
         env["UMWAYI_SEED_GOAL"] = "1" if states["seed_goal"] else "0"  # the driver child reads these two (the seed steps)
         env["UMWAYI_SEED_QUEUE"] = "1" if states["seed_queue"] else "0"
         got = {}
@@ -791,6 +808,11 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         return result
     finally:
         done.set()
+        if mode_prev:
+            if mode_prev[0] is None:
+                os.environ.pop("UMWAYI_SHARED_SESSIONS", None)
+            else:
+                os.environ["UMWAYI_SHARED_SESSIONS"] = mode_prev[0]
         if logins:  # whatever way the slice ended (an error, a kill signal), no copy stays in the home
             _end_logins(project, login_base, save_logins, logins_commit, out)
         _restore_term(previous)
@@ -843,6 +865,23 @@ def _restore_term(previous) -> None:
             pass
 
 
+LEASE_SLICE_WORDS = ("; that is longer than a shell holds it, so it comes from a slice: a fresh shell opened after the slice ends "
+                     "reads the Volume again")
+
+
+def lease_words(store, now) -> str:
+    """G-0386 (Q-1139): ` until YYYY-MM-DDTHH:MM:SSZ` from the number in the lease file, and, when that end is more than 4 hours
+    away, the words that it comes from a slice. Empty when the number cannot be read. Fixed words and one time, nothing else."""
+    try:
+        end = snapshot.lease_end(store)
+        if end is None:
+            return ""
+        when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(end))
+        return f" until {when}" + (LEASE_SLICE_WORDS if end - int(now) > SHELL_LEASE_S else "")
+    except Exception:  # noqa: BLE001  never raises: a store or a time that cannot be read gives the old message text
+        return ""
+
+
 SHELL_LEASE_S = 4 * 3600  # how long a session may hold the project: no slice starts meanwhile
 
 
@@ -856,7 +895,8 @@ def open_shell(project, store, *, run=_run, exists=user_exists, environ=None, co
     environ = os.environ if environ is None else environ
     result = {"project": project.id, "exit": None, "restored": None, "saved": None, "why": None}
     if not snapshot.take_lease(store, int(now()), SHELL_LEASE_S):
-        out(f"project {project.id}: another container holds the lease (a slice is running). Try again when it has ended.")
+        out(f"project {project.id}: another container holds the lease{lease_words(store, now())} (a slice is running). "
+            "Try again when it has ended.")
         return dict(result, exit=3, why="lease_held")
     commit()
     try:
@@ -1180,8 +1220,11 @@ def helpers_in_use(project, on_volume, which, environ, out, now=None) -> None:
         if route is None:
             continue
         if not routetable.accepted(root, route):  # G-0383: a route is no agent platform, so an agent row cannot exist for it
+            # G-0388: a built route platform has agent rows (docs/helper-sessions.md); a route that is only declared is refused at a start
+            has_rows = "it can also sit in a panel, guide, tester or builder seat through an agent row (docs/helper-sessions.md)" \
+                if routeplatform.is_built(route) else "it is not built as an agent platform yet, a start of it says `not built yet`"
             out(f"project {project.id}: to use {cli} in the shuffle, accept it: the owner types `accept {route}` in "
-                ".umwayi/routes-accepted.txt, and it then takes a seat when a helper reaches a usage limit; it has no agent row "
+                f".umwayi/routes-accepted.txt, and it then takes a seat when a helper reaches a usage limit; {has_rows} "
                 "(docs/modal-deploy.md).")
 
 
@@ -1711,14 +1754,14 @@ SESSION_PROBE_NEXT = ("project %s: the next slice runs the session probe alone: 
 
 def switches_names() -> tuple:
     from umwayi import switches
-    return switches.NAMES
+    return switches.ALL_NAMES  # G-0390: the spend switches and the session mode
 
 
 def switch_set(project, store, name, on, *, out=print) -> dict:
     """G-0375: the owner's command to turn one spend switch on or off (a flag file next to the snapshots, like STOP)."""
     from umwayi import switches
-    if name not in switches.NAMES:
-        out(f"project {project.id}: no switch named {name}; the names are {', '.join(switches.NAMES)}.")
+    if name not in switches.ALL_NAMES:
+        out(f"project {project.id}: no switch named {name}; the names are {', '.join(switches.ALL_NAMES)}.")
         return {"exit": 64, "why": "no_such_switch"}
     if not snapshot.set_switch(store, name, on):
         out(f"project {project.id}: the switch flag could not be written next to the snapshots.")
@@ -1731,7 +1774,11 @@ def switch_states(project, store, environ) -> dict:
     """G-0375: name -> True/False for the four spend switches of this slice."""
     from umwayi import switches
     flags = snapshot.switches_asked(store)
-    return {n: switches.is_on(n, environ, flags) for n in switches.NAMES}
+    states = {n: switches.is_on(n, environ, flags) for n in switches.NAMES}
+    if switches.mode_is_on(environ, flags):  # G-0390: present only when shared_sessions is on
+        states[switches.MODE_NAME] = True
+    states[switches.LIMITS_NAME] = switches.limits_paused(environ, snapshot.limits_word(store))  # G-0396: on unless the owner turned it off
+    return states
 
 
 def session_probe_now(project, store, *, dry_run=False, environ=None, out=print, again=False) -> dict:

@@ -26,6 +26,14 @@ CLAUDE_NAMES = ["u-guide2", "u-guide", "u-builder", "u-tester"]
 REFUSAL = b"session 3f2b8c1e-aaaa-4bbb-8ccc-1234567890ab was created in workspace /home/umwayi-self/.probe-cwd; refusing to resume it here\n"
 
 
+def setUpModule():  # G-0390 (Q-1146): per agent is the default; these tests describe the shared design, so they run with shared_sessions on
+    import os as _os
+    from unittest import mock as _mock
+    patcher = _mock.patch.dict(_os.environ, {"UMWAYI_SHARED_SESSIONS": "1"})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 def muse_names(root, platform, cli):
     return list(MUSE_NAMES) if cli == "muse" else [cli]
 
@@ -47,7 +55,8 @@ class NamesTests(unittest.TestCase):
         self.assertEqual(helpersession.SHARED_PLATFORMS, helpersession.PLATFORMS)
 
     def test_the_probe_clis_keep_their_one_name_each(self):
-        self.assertEqual(helpersession.session_name("codex", "codex"), "codex")
+        self.assertEqual(helpersession.session_name("auggie", "auggie"), "auggie")  # a CLI that is not a platform keeps its own name (G-0391: kimi is a trial platform now)
+        self.assertEqual(helpersession.session_name("codex", "codex"), "shared-codex")  # G-0388: codex is a platform now, one shared record
 
     def test_the_role_line_has_the_role_and_the_fixed_scribe_duty(self):
         line = helpersession.role_line("u-muse2", "muse")

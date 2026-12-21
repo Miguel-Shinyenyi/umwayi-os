@@ -158,7 +158,8 @@ def _parts_text(content):
 
 def answer_text(cli, text):
     """G-0381: the reply a JSON turn printed, or None. copilot: `data.content` of the last `assistant.message` line. vibe: the last
-    message with the role `assistant` of its array. agy: `response` of its one object. amp: `result` of the `result` line.
+    message with the role `assistant` of its array. agy: `response` of its one object. amp: `result` of the `result` line. codex (G-0388):
+    the `text` of the last `agent_message` item. droid (G-0388): `result` of its `result` object.
     The echo of the prompt (copilot `user.message`, vibe role `user`, amp `user`) never counts."""
     if not isinstance(text, str):
         return None
@@ -176,6 +177,11 @@ def answer_text(cli, text):
                 found = item["response"]
             elif cli == "amp" and item.get("type") == "result" and isinstance(item.get("result"), str):
                 found = item["result"]
+            elif cli == "codex" and item.get("type") == "item.completed" and isinstance(item.get("item"), dict) \
+                    and item["item"].get("type") == "agent_message" and isinstance(item["item"].get("text"), str):
+                found = item["item"]["text"]  # G-0388: a `codex exec --json` line; the last agent message is the reply
+            elif cli == "droid" and item.get("type") == "result" and isinstance(item.get("result"), str):
+                found = item["result"]  # G-0388: `droid exec -o json` prints one object with `result` and `session_id`
     return found
 
 

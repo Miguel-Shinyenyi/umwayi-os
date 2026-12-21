@@ -33,7 +33,7 @@ import time
 import uuid
 from pathlib import Path
 
-from umwayi import routetable
+from umwayi import routeplatform, routetable
 from umwayi.datarule import reads_user_text
 
 STATE_DIR = ".umwayi/sessions"
@@ -74,7 +74,7 @@ def start_line(agent_name, sess, omode, osize):
 LINE_SKIPPED = "Session: helper busy and no other helper free, the run was not started."
 LINE_LOCK_FAULT = "Session: the lock could not be taken, the run was not started."
 LINE_REDIRECT = "Session: helper %s is busy with another role, so helper %s took this run."
-PLATFORMS = ("claude-code", "muse", "kiro")
+PLATFORMS = ("claude-code", "muse", "kiro") + routeplatform.BUILT + routeplatform.TRIAL  # G-0387: a BUILT route platform has one shared session record too
 CLI_PLATFORMS = ("opencode", "codex", "copilot", "kimi", "amp", "droid", "vibe", "agy", "cursor", "grok")  # G-0372: the session probe's CLIs (`use(cli=True)` only)
 NO_RESUME = ()  # platforms a real run showed cannot resume (empty: every helper is assumed to). An entry needs a recorded fact
 ENV_OFF = "UMWAYI_SESSIONS"  # `0` turns every helper session off (the tests of the old argv shapes use it); unset is on
@@ -103,11 +103,65 @@ SHARED_PREFIX = "shared-"
 SCRIBE_LINE = ("While you work in this role, keep notes on what you build and keep the code map current as you go.")  # fixed text, in every turn
 
 
-def session_name(agent_name, platform=None) -> str:
-    """G-0382 (Q-1105): the name of the record, lock and id of an agent's session. One per helper CLI and project for the platforms of
-    SHARED_PLATFORMS (the role is told in every turn: `role_line`), else one per agent name. Old per-agent records of a shared
-    platform are never read again and never deleted."""
-    return SHARED_PREFIX + platform if platform in SHARED_PLATFORMS else str(agent_name)
+ENV_SHARED = "UMWAYI_SHARED_SESSIONS"  # G-0390 (Q-1146): `1` turns the shared design on; no word turns it off (the flag file decides, then per agent)
+NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+MODE_SHARED, MODE_PER_AGENT = "shared", "per_agent"
+LINE_MODE = {MODE_SHARED: "Session mode: shared (one session per CLI; shared_sessions is on), %d record(s) of this mode",
+             MODE_PER_AGENT: "Session mode: per_agent (own session per agent name; shared_sessions is off), %d record(s) of this mode"}
+
+
+class SessionNameError(ValueError):
+    """G-0390: an agent name that cannot be a record name in per agent mode. Nothing is started for it."""
+
+
+def shared(environ=None) -> bool:
+    """G-0390 (Q-1146, the owner 2026-12-21): both session designs are built in. PER AGENT is the DEFAULT: every agent name has its own
+    session, its own id, its own context and code map. SHARED (G-0382): one session per helper CLI and project. The owner switches
+    with `python3 -m deploy.container switch PROJECT shared_sessions on|off`; the container passes the state on in this
+    environment word. Only the word `1` is on."""
+    for env in ((os.environ,) if environ is None else (environ, os.environ)):  # a given environment first, then the process's own
+        if str(env.get(ENV_SHARED, "")).strip() == "1":
+            return True
+    return False
+
+
+def per_agent(environ=None) -> bool:
+    return not shared(environ)
+
+
+def mode(environ=None) -> str:
+    return MODE_SHARED if shared(environ) else MODE_PER_AGENT
+
+
+def session_name(agent_name, platform=None, environ=None) -> str:
+    """G-0382 (Q-1105) and G-0390 (Q-1146): the name of the record, lock and id of an agent's session, in ONE place. Per agent mode (the
+    default): the agent's own name for every platform, which must be a clean name for a platform that could be shared (else
+    SessionNameError). Shared mode: one record per helper CLI and project for the platforms of SHARED_PLATFORMS (the role is told in
+    every turn: `role_line`), else one per agent name. Records of the other mode are never read again by this one and never
+    deleted, so switching back resumes them."""
+    if platform in SHARED_PLATFORMS and shared(environ):
+        return SHARED_PREFIX + platform
+    name = str(agent_name)
+    if platform in SHARED_PLATFORMS and NAME_RE.fullmatch(name) is None:
+        raise SessionNameError("the agent name cannot be a session record name")
+    return name
+
+
+def records_in_mode(root, environ=None) -> int:
+    """How many session records of the current mode exist in the root (names only, no read of a record). Shared mode counts the
+    `shared-*` records; per agent mode counts every other record (an OpenCode record has its agent name in both modes)."""
+    try:
+        names = [x.name[:-5] for x in _dir(root).iterdir() if x.is_file() and x.name.endswith(".json")]
+    except OSError:
+        return 0
+    if per_agent(environ):
+        return sum(1 for n in names if not n.startswith(SHARED_PREFIX))
+    return sum(1 for n in names if n.startswith(SHARED_PREFIX))
+
+
+def mode_line(root, environ=None) -> str:
+    """G-0390: the one fixed line of a slice that names the session mode and how many records the root has in it."""
+    return LINE_MODE[mode(environ)] % records_in_mode(root, environ)
 
 
 def role_line(agent_name, platform=None, duty=True) -> str:
@@ -250,7 +304,7 @@ class Session:
     @property
     def key(self) -> str:
         """G-0382: the record, lock and id name of this session: the one name every agent of the helper CLI has."""
-        return session_name(self.agent_name, self.platform)
+        return getattr(self, "_key", None) or session_name(self.agent_name, self.platform)
 
     def note_start(self, cli_id=None, fresh=False, cwd=None) -> bool:
         """Write down that the session exists now. Only the holder of the lock writes. False when it could not be written.
@@ -324,13 +378,19 @@ class use:
         # G-0372: a probe of a route of a lock group (cursor, grok) keeps its record and holds the group's one lock
         # G-0382: one record, lock and id for every agent of a helper CLI. The one session serves one turn at a time: a turn that finds
         # it locked waits for the lock (`wait_s`), then is busy. There is never a second session.
-        key = session_name(name, platform)
+        try:
+            key = session_name(name, platform, environ)
+        except SessionNameError:  # G-0390: per agent mode and a name that cannot be a record: nothing is started for it
+            bad = Session(root, name, platform, project, 0, helper_session_id(project, "refused", 0), False, None, None, False)
+            bad.fault = True
+            return bad
         locked = self._lock(root, "group-" + group if self.cli and group else key, wait_s, poll_s, sleep, clock)
         record = read_record(root, key) if locked else None
         generation = record["generation"] if record and record.get("project") == project else 0
         sid = helper_session_id(project, key, generation)
         if not locked:
             held = Session(root, name, platform, project, generation, sid, False, None, None, False)
+            held._key = key
             held.fault = self.fault
             return held
         line, resume = None, False
@@ -343,7 +403,9 @@ class use:
                     line = LINE_LOST
             else:
                 resume = True
-        return Session(root, name, platform, project, generation, sid, resume, line, record, True)
+        made = Session(root, name, platform, project, generation, sid, resume, line, record, True)
+        made._key = key
+        return made
 
     def _group_only(self, root, group, name, platform, environ, wait_s, poll_s, sleep, clock):
         """G-0345: a route of a lock group (cursor and grok share `agent-host`) takes the group's one lock and no session

@@ -340,8 +340,8 @@ class RefusalNamesTheSamePlatformsTests(unittest.TestCase):
             self.assertIn(name, text)
 
     def test_a_route_name_is_answered_with_where_it_can_be_used(self):
-        text = self.refusal("codex")
-        self.assertIn("codex is a free route, not an agent platform yet", text)
+        text = self.refusal("ollama")  # G-0387: the route CLIs of agent platforms are platforms now; a local model server stays a route
+        self.assertIn("ollama is a free route, not an agent platform yet", text)
 
     def test_every_name_platform_names_returns_appears_in_the_refusal(self):
         text = self.refusal("nosuch")

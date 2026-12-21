@@ -24,13 +24,13 @@ Every helper is ASSUMED to resume until a real run shows it cannot (owner, 2026-
 | Muse | yes (`muse exec`) | `exec --session-id <UUID>` "Use a specific session id"; `muse resume --last` and `muse resume <session-ref>` (interactive) | `exec` carries the same `--session-id UUID` at every start. It takes part unless the agent says `session: false`. Whether `exec` resumes an existing id is checked by the first real run |
 | Kiro | yes (`kiro-cli chat --no-interactive`) | `--resume`, `--resume-id <SESSION_ID>`, `--list-sessions` | Kiro makes its own id, so the first start has no flag and later starts pass `--resume` (the most recent conversation of the directory). A task worktree is another directory: open question below |
 | OpenCode | yes, as `opencode acp` | `opencode run`: `--continue`, `--session ID` (not used here); `opencode acp --help` shows none | unchanged: no flag. A resume over ACP (`session/load`) is not built |
-| Codex | no run path | `codex resume [SESSION_ID]`, `codex exec resume`, `--last` | listed for when it gets a run path |
-| Copilot | no run path | `--resume`, `--continue` | same |
+| Codex | yes (`codex exec`, G-0388) | `codex resume [SESSION_ID]`, `codex exec resume`, `--last` | no resume: `exec resume` has no sandbox word, so each turn is a fresh thread |
+| Copilot | yes (`copilot -p`, G-0387) | `--resume`, `--continue` | the first turn has no id; the id it prints is passed back as `--resume ID` |
 | Kimi | no run path | `-S, --session [id]`, `-c, --continue` | same |
 | Amp | no run path | `amp threads continue`, `amp last` | same |
-| Droid | no run path | `exec -s, --session-id <id>`, `-r, --resume [sessionId]`, `--last` | same |
-| Vibe | no run path | `--session-id <UUID>`, `--resume [<RESUME>]`, `-c` | same |
-| Agy | no run path | `--conversation`, `--resume`, `-c, --continue` | same |
+| Droid | yes (`droid exec`, G-0388) | `exec -s, --session-id <id>`, `-r, --resume [sessionId]`, `--last` | the id of the first turn is passed back as `-s ID` |
+| Vibe | yes (`vibe -p`, G-0388) | `--session-id <UUID>`, `--resume [<RESUME>]`, `-c` | the id of the first turn is passed back as `--resume ID` |
+| Agy | yes (`agy -p`, platform word `antigravity`, G-0388) | `--conversation`, `--resume`, `-c, --continue` | the `conversation_id` of the first turn is passed back as `--conversation ID` |
 
 ### The orientation
 
@@ -76,13 +76,18 @@ run on a real helper, and the flip is an edit of this table (a test lists every 
 | muse | Muse | `exec --session-id` | unverified (assumed until a real run) |
 | kiro | Kiro | `--resume` | unverified (assumed until a real run) |
 | opencode | OpenCode | none used here (`opencode acp`) | unverified (assumed until a real run) |
-| codex | Codex | no run path yet | unverified (assumed until a real run) |
-| copilot | Copilot | no run path yet | unverified (assumed until a real run) |
+| codex | Codex | none: a fresh thread each turn | unverified (assumed until a real run) |
+| copilot | Copilot | `--resume` | unverified (assumed until a real run) |
 | kimi | Kimi | no run path yet | unverified (assumed until a real run) |
 | amp | Amp | no run path yet | unverified (assumed until a real run) |
-| droid | Droid | no run path yet | unverified (assumed until a real run) |
-| vibe | Vibe | no run path yet | unverified (assumed until a real run) |
+| droid | Droid | `-s` | unverified (assumed until a real run) |
+| vibe | Vibe | `--resume` | unverified (assumed until a real run) |
 | agy | Agy | no run path yet | unverified (assumed until a real run) |
+| antigravity | Antigravity (the program `agy`) | `--conversation` | unverified (assumed until a real run) |
+| cursor | Cursor agent | `--resume ID` | unverified (trial, assumed until a real run) |
+| gemini | Gemini | `--resume ID` | unverified (trial, assumed until a real run) |
+| grok | Grok | `-r ID` | unverified (trial, assumed until a real run) |
+| hermes | Hermes | `--resume ID` | unverified (trial, assumed until a real run) |
 
 ## Decisions log
 
@@ -140,3 +145,153 @@ oauth or password in it is left out and counted), so the next run shows what the
 conversation not found`: its own folder `.gemini/antigravity-cli/conversations` (one sqlite file per conversation on the owner's Mac,
 names only) is now kept, and the sign in files of agy (`oauth_creds.json`, `google_accounts.json`) sit one level up in `.gemini`. The
 reason line of a JSON turn now shows the text of the `error` field. Kimi is left alone.
+
+## Copilot agent rows
+
+**Route CLIs as platforms (G-0387, G-0388, owner orders of 2026-12-21).** Copilot and the other route CLIs are agent platforms like
+OpenCode and Muse. Every CLI of the route table has a platform word; only the ones in `routeplatform.BUILT` can be started: `copilot`,
+`codex`, `droid`, `vibe` and `antigravity` (the program `agy`). Each one passed one real smoke on the Mac on 2026-12-21: one trivial
+read only judge prompt through its own argument list and reader answered with a verdict line, and the session id was read. A start of
+another one is refused with the fixed reason of its smoke: amp and hermes `no read only words`, kimi `smoke failed: failed`, grok and
+cursor `smoke failed: not_signed_in`, gemini `smoke failed: no_answer`; auggie and qwen `no session shape`. A CLI moves into `BUILT`
+only when its smoke passes and its read only words are in its own help.
+
+A route run is **cooperative**: no hook runs inside the CLI. The words of each role come from the CLI's own `--help`:
+
+| Platform | Reader (judge, guide, tester) | Builder (agent row `writes: true`) | Resume |
+| --- | --- | --- | --- |
+| copilot | `--deny-tool=write --deny-tool=shell --no-ask-user` | `--allow-tool=write --allow-tool=shell --deny-tool=shell(git push)` | `--resume ID` |
+| codex | `exec -s read-only` | `exec -s workspace-write` | none: `exec resume` has no sandbox word, so every turn is a fresh thread |
+| droid | none needed: `exec` is read only by default | `--auto medium` | `-s ID` |
+| vibe | `--approval-policy ask` (a headless run cannot approve) | `--auto-approve` | `--resume ID` |
+| antigravity | `--mode plan` | `--mode auto` | `--conversation ID` |
+
+The builder words were not run against a real build.
+
+**One session.** The two agent names of one platform (`u-NAME` and `u-NAME-build`) are two permission modes, not two sessions: both
+resolve to the one record `shared-NAME`, with the role told in each turn (`Role: NAME`, then the scribe duty). The first turn has no
+id; the id the CLI prints is kept in the record and passed back with the resume word above. A busy turn waits on the record lock and is
+never a second session. A read only turn and a writes turn differ only in the flags at the start. The platform `antigravity` has the
+record `shared-antigravity`.
+
+**The rows** (new, for the owner's `agents.yaml` of each root; `WORKDIR` is the agent work folder of that root, the same as the
+`u-opencode` rows). OpenCode is benched by the owner's order of 2026-12-21: its rows and its adapter stay, and it is out of the role
+lists of `deploy/projects.json`. To seat it back, put `u-opencode` and `u-opencode-build` in place of `u-copilot` and `u-copilot-build`.
+
+```yaml
+  - name: u-copilot
+    platform: copilot
+    command: copilot
+    workdir: WORKDIR
+    timeout_minutes: 10
+  - name: u-copilot-build
+    platform: copilot
+    command: copilot
+    workdir: WORKDIR
+    timeout_minutes: 140
+    writes: true
+  - name: u-codex
+    platform: codex
+    command: codex
+    workdir: WORKDIR
+    timeout_minutes: 10
+  - name: u-codex-build
+    platform: codex
+    command: codex
+    workdir: WORKDIR
+    timeout_minutes: 140
+    writes: true
+  - name: u-droid
+    platform: droid
+    command: droid
+    workdir: WORKDIR
+    timeout_minutes: 10
+  - name: u-droid-build
+    platform: droid
+    command: droid
+    workdir: WORKDIR
+    timeout_minutes: 140
+    writes: true
+  - name: u-vibe
+    platform: vibe
+    command: vibe
+    workdir: WORKDIR
+    timeout_minutes: 10
+  - name: u-vibe-build
+    platform: vibe
+    command: vibe
+    workdir: WORKDIR
+    timeout_minutes: 140
+    writes: true
+  - name: u-agy
+    platform: antigravity
+    command: agy
+    workdir: WORKDIR
+    timeout_minutes: 10
+  - name: u-agy-build
+    platform: antigravity
+    command: agy
+    workdir: WORKDIR
+    timeout_minutes: 140
+    writes: true
+```
+
+**What the owner still does outside this repo.** The root's `rules.yaml` names its agents (the rules `agent_run` and `goal-agents-start` list
+`u-opencode` and `u-opencode-build`): add `u-copilot` and `u-copilot-build` (and any other row above that a project uses) to both lists,
+or every start is asked. The repo's own `rules.yaml` names no agent. The root's `agents.yaml` and `rules.yaml` reach Modal only by
+`modal volume put` into `seed/`. `umwayi/panel.py` and `deploy/projects.json` are done in this repository (G-0388).
+
+**The budget needs nothing for a route platform.** `units.yaml` has no entry for OpenCode either: a run of a platform that units.yaml does
+not declare is read at the unknown worst case (`units.reading`), the same for every route platform, and open mode lifts the day limits
+(`tests/test_g0388_route_platforms_more.py`). No provider word is needed in `units.yaml` or `credits.yaml`.
+
+## Two session designs and the owner's switch (G-0390, Q-1146)
+
+The owner ordered on 2026-12-21 that both designs are built in, can be switched, and that PER AGENT is the default.
+
+| | Per agent (default) | Shared (`shared_sessions` on) |
+| --- | --- | --- |
+| Records | one per agent name: `u-guide`, `u-builder`, `u-tester` are three | one per helper CLI and project: `shared-NAME` |
+| Session id | one per agent | one |
+| Context and code map | given to each agent's own session, again after a change, a goal change, 60 turns or 6 days, counted per record | the same rule, one count for the CLI |
+| Role | `Role: NAME` and the scribe line every turn | the same lines every turn |
+| Two agents of one CLI at once | yes, the lock is per record | no, the record lock serialises them |
+| Tester and builder | separate sessions | the tester shares the builder's session |
+| Cost | one create and one orientation per agent name | one create and one orientation per CLI |
+
+Switch: `python3 -m deploy.container switch PROJECT shared_sessions on` (or `off`), read at the next slice. A local run takes
+`UMWAYI_SHARED_SESSIONS=1`, which can only turn it on. One function, `helpersession.session_name`, gives the record name in both
+modes; nothing else builds one. The slice prints `Session mode: ...` once with the number of records of the current mode. Records of
+the other mode stay on disk and are never read by this mode, so switching back resumes them. The history folders the snapshot keeps are per CLI
+and serve both modes.
+
+## Trial route platforms and the failure shuffle (G-0391, Q-1142, Q-1143, Q-1144)
+
+The owner asked on 2026-12-21: "you cannot create agents from amp, grok, cursor?" An agent row can be made for every route CLI. The
+route platform table (`umwayi/routeplatform.py`) now has three states:
+
+- `built`: copilot, codex, droid, vibe, antigravity. One real smoke on the Mac gave a verdict line.
+- `trial`: amp, cursor, gemini, grok, hermes, kimi. The CLI has a session shape and the words of its own `--help`, and has not been
+  proven. `agent check` says `trial (not proven yet; a failure is logged and shuffled)` and a start is allowed.
+- `refused`: auggie, qwen. They have no session shape, so a start says `not built yet (no session shape)`.
+
+Words of a trial run (each from the CLI's own help):
+
+| CLI | reader | builder (`writes: true`) | resume |
+|---|---|---|---|
+| amp | none: refused as a reader (`no read only words`) | `-x PROMPT --stream-json` | `threads continue ID -x PROMPT --stream-json` |
+| cursor (program `agent`) | `--trust --mode ask -p PROMPT --output-format json` | `--force` in place of `--mode ask` | `--resume ID` |
+| gemini | `--skip-trust --approval-mode plan -p PROMPT` | `--approval-mode yolo` | `-r latest` |
+| grok | `--output-format json --permission-mode plan -p PROMPT` | `--always-approve` in place of the permission mode | `-r ID` |
+| hermes | none: refused as a reader | `chat --oneshot --yolo -q PROMPT` | `--resume ID` |
+| kimi | `--plan -p PROMPT` | `--yolo` | `-S ID` |
+
+The first run of a trial CLI shows whether these words work. A run that fails is not hidden:
+
+1. A builder run of a route CLI that ends with an error and no usage limit message queues one task row, `Goal G task T had a helper CLI
+   fail, so the seat was shuffled and the task waits for another try`, with the platform word and fixed text only (no run output).
+2. The seat shuffles at once (`seats.builder_failed`, swap at the first failure). The failed helper stays used up for one hour.
+3. The next start of the task takes the next fresh helper. When no helper is free the line says `Ask me first`.
+4. An accepted trial CLI takes a seat with no probe record (`routeswitch.trial_seat`). A built CLI still needs its probe.
+
+A failure still counts the same way for a built CLI. The panel does not seat a trial CLI (`PANEL_PLATFORMS` holds built ones only).

@@ -61,7 +61,7 @@ def rows_still_needed(rows, cls, needed):
     from umwayi import panel
     if not panel.needed_ok(needed):
         needed = panel.SHADOW_NEEDED
-    mine = [r for r in rows or () if isinstance(r, dict) and r.get("class") == cls]
+    mine = [r for r in rows or () if isinstance(r, dict) and r.get("class") == cls and not panel.is_silent(r)]
     if any(r.get("match") is False for r in mine):
         return None
     good = [r for r in mine if r.get("match") is True]
@@ -734,6 +734,7 @@ class Driver:
         if problem:
             self.out(f"No: project {self.p.id} could not be prepared ({problem}). Nothing was started.")
             return Result(2, problem)
+        self.print_boot_today()
         self.care_root()
         self.record_merged()
         self.care_goals()
@@ -916,6 +917,16 @@ class Driver:
         except Exception:  # noqa: BLE001  a report line never stops the slice
             pass
 
+    def print_boot_today(self) -> None:
+        """G-0386 (guide G-0354 point 3, Q-1123): `Boot today: T of N starts, U UU planned`, the first line the driver prints. The
+        container prints the switch line before the root is restored, and the counter lives in the root, so this line follows it
+        directly. A report line never stops the slice."""
+        try:
+            from deploy import boot
+            self.out(f"[{self.p.id}] " + boot.today_line(self.root, self.today(), self.environ))
+        except Exception:  # noqa: BLE001
+            pass
+
     def print_spent(self) -> None:
         """G-0376 (guide G-0347 point 4): one line with the MEASURED requests of each spending step of this slice. The container
         measured the session probe and the model rows and passed the two numbers in the environment; this slice measured the seed
@@ -947,6 +958,7 @@ class Driver:
                 except (OSError, subprocess.SubprocessError):
                     return -1
             seams.setdefault("run", start)
+            seams.setdefault("stop", start)  # G-0397 (Q-1137): Boot stops its own goal that got no plan, with the same runner
             seams.setdefault("rows_needed", self.rows_needed("plan"))  # G-0383 (Q-1114): said next to the waiting plan
             return boot.step(root=self.root, project_id=self.p.id, guides=getattr(self.p, "guides", ()),
                              panel_approves=bool(getattr(self.p, "panel_approves", False)),
@@ -1310,6 +1322,15 @@ class Driver:
         except Exception:  # noqa: BLE001
             return None
 
+    def silent_rows(self, cls) -> int:
+        """How many rows of the class are silent (a judge gave no verdict) and so are not counted. 0 when unreadable."""
+        try:
+            from umwayi import panel
+            rows = shadow.read_rows(self.home / SHADOW_FILE)
+            return sum(1 for r in rows if isinstance(r, dict) and r.get("class") == cls and panel.is_silent(r))
+        except Exception:  # noqa: BLE001
+            return 0
+
     def _rows_line(self) -> None:
         """One line per class that waits and still needs shadow rows (G-0383, Q-1113): the owner sees when the panel may act."""
         try:
@@ -1319,7 +1340,9 @@ class Driver:
             for cls in waits:
                 n = self.rows_needed(cls)
                 if n:
-                    self.out(LINE_ROWS.format(n=n, cls=cls))
+                    line = LINE_ROWS.format(n=n, cls=cls)
+                    m = self.silent_rows(cls)
+                    self.out(line[:-1] + f" ({m} silent rows are not counted)." if m else line)
         except Exception:  # noqa: BLE001
             pass
 

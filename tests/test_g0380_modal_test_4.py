@@ -21,6 +21,14 @@ from umwayi import clisession, helpersession, modelrows
 FAKE = "tok" + "en-" + "FAKE-0123456789abcdef"  # built by concatenation: no key-shaped literal
 
 
+def setUpModule():  # G-0390 (Q-1146): per agent is the default; these tests describe the shared design, so they run with shared_sessions on
+    import os as _os
+    from unittest import mock as _mock
+    patcher = _mock.patch.dict(_os.environ, {"UMWAYI_SHARED_SESSIONS": "1"})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 def put(home, rel, data=b"x"):
     path = Path(home) / rel
     path.parent.mkdir(parents=True, exist_ok=True)

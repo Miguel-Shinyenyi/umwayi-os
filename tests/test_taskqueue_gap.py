@@ -21,12 +21,13 @@ EXPECTED_GAP_PHRASES = {
     "fix_cap": "hit fix_cap, three fix tries failed",
     "failed": "failed and waits for another try",
     "lost": "was lost when its supervisor ended and waits to be planned again",
+    "helper_failed": "had a helper CLI fail, so the seat was shuffled and the task waits for another try",  # G-0391
 }
 
 # Gap keys produced outside this registry's own module: goalrun.py calls
 # queue_gap("known_limit"), queue_gap("failed", cause) and
 # queue_gap("fix_cap"), and add_lost queues "lost" for stopped tasks.
-PRODUCER_GAPS = ("known_limit", "failed", "fix_cap", "lost")
+PRODUCER_GAPS = ("known_limit", "failed", "fix_cap", "lost", "helper_failed")  # G-0391: goalrun.seat_failed
 
 
 class GapRegistryTest(unittest.TestCase):

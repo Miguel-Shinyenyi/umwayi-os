@@ -12,7 +12,7 @@ import time
 import unittest
 from pathlib import Path
 
-from umwayi import agents
+from umwayi import agents, routeplatform
 from umwayi.errors import UsageError
 
 from tests.agents.support import CLAUDE_AGENT, KIRO_AGENT, REPO, SECRET, AgentCase, copy_src, tree_state
@@ -427,7 +427,7 @@ class ArgumentListTests(unittest.TestCase):
         self.assertEqual(agents._assert_allowed(["/bin/claude", "--bare"], skip=1), ["/bin/claude", "--bare"])
 
     def test_the_platform_table_is_fixed(self):
-        self.assertEqual(sorted(agents.PLATFORMS), ["claude-code", "kiro", "muse", "opencode"])  # opencode: part 8 (10.43); muse: M2 part 2, step 1
+        self.assertEqual(sorted(agents.PLATFORMS), sorted(["claude-code", "kiro", "muse", "opencode"] + list(routeplatform.declared())))  # G-0387: the route CLIs are platforms too  # opencode: part 8 (10.43); muse: M2 part 2, step 1
         self.assertEqual(agents.PLATFORMS["claude-code"].commands, ("claude",))
         self.assertEqual(agents.PLATFORMS["kiro"].commands, ("kiro-cli",))
         self.assertEqual(agents.PLATFORMS["opencode"].commands, ("opencode",))

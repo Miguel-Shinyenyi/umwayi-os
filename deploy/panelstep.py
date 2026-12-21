@@ -856,6 +856,34 @@ class _Args:
         self.__dict__.update(kw)
 
 
+REVOTE_LINE = "Panel revote: judge {silent} was silent; {seat} sits in for it (round 2 of the {what} vote)."
+REVOTE_NONE = "Panel revote: no judge of another platform can sit in; the owner decides."
+
+
+def _revote(root, builder, names, roles, first, second, round_n, what, out, ask):
+    """Q-1131 (owner, 2026-12-21: the panel takes a revote when a judge is silent or hits a usage limit). One revote at most:
+    each silent judge is seated out for the next member of the panel list of another platform (`shadow.reseat_next`,
+    only from `shadow.JUDGE_RESUME_PLATFORMS`), and `ask(new roles)` asks both judges of the new roles again (the judge that
+    answered may be asked a second time: a second answer costs one request and keeps the vote one of two different
+    helpers). With no member to sit in, nothing is asked and the vote stands as it was. Returns the roles, the two
+    votes and the round that count."""
+    silent = [agent for agent, v in zip(roles.judges, (first, second)) if not isinstance(v, panel.Verdict)]
+    if not silent:
+        return roles, first, second, round_n
+    try:
+        new = shadow._reseated(root, builder, names, roles, silent)
+    except Exception:  # noqa: BLE001  closed: with no seat the vote is as it was
+        new = roles
+    moved = [(old, seat) for old, seat in zip(roles.judges, new.judges) if old != seat]
+    if not moved:
+        out(REVOTE_NONE)
+        return roles, first, second, round_n
+    for old, seat in moved:
+        out(REVOTE_LINE.format(silent=old, seat=seat, what=what))
+    first, second, round_n = ask(new)
+    return new, first, second, round_n
+
+
 def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None, post=None,
          seed=None, shadow_file=None, auto=False, approve=_approve_as_before, needed=panel.SHADOW_NEEDED,
          builders=(), testers=()) -> str:
@@ -868,6 +896,8 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
     when = shadow.log_today(root, when)
     used_seed = seed or secrets.token_hex(16)
     roles = shadow.judges_for(builder, names, used_seed, f"plan {goal}", root=root)
+    if shadow.seats_line(roles):
+        out(shadow.seats_line(roles))
     try:
         data = _plan_text(root, goal)
     except (UmwayiError, OSError, KeyError, TypeError, AttributeError):
@@ -876,12 +906,15 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
         planned = _plan_files(root, goal)
     except (UmwayiError, OSError, KeyError, TypeError):
         planned = None
-    first, second, round_n = _vote_text(root, f"the plan of goal {goal}",
-                                        "Accept only when each task is small, has a check that can fail, names its files, and "
-                                        "no task touches a file only the owner decides. Lines that start with read by umwayi "
-                                        "in the tree are facts about the files, read by code: reject with the code scope when "
-                                        "the files a task lists cannot hold the change it names, and name that file in your "
-                                        "line.", roles, run, data=data, changed=planned, planned=[])
+    def ask(r):
+        return _vote_text(root, f"the plan of goal {goal}",
+                          "Accept only when each task is small, has a check that can fail, names its files, and "
+                          "no task touches a file only the owner decides. Lines that start with read by umwayi "
+                          "in the tree are facts about the files, read by code: reject with the code scope when "
+                          "the files a task lists cannot hold the change it names, and name that file in your "
+                          "line.", r, run, data=data, changed=planned, planned=[])
+    first, second, round_n = ask(roles)
+    roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "plan", out, ask)
     what = panel.decide_plan(first, second, round_n)
     panel_result = {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER)
 
@@ -1033,15 +1066,20 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     Any other reason (another rule, a budget, a guard file, a config, the fix cap) always goes to the owner."""
     when = shadow.log_today(root, when)
     roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}", root=root)
+    if shadow.seats_line(roles):
+        out(shadow.seats_line(roles))
     try:
         data = _task_text(root, goal, task)
     except (UmwayiError, OSError, KeyError, TypeError, AttributeError):
         data = None
     files = _task_plan_files(root, goal, task)
-    first, second, round_n = _vote_text(root, f"goal {goal} task {task}, which waits for an answer",
-                                        "Accept means the answer yes is safe and inside the task; reject means no. Reject "
-                                        "anything about rules, budgets, secrets, workflows or publishing outside the repo.",
-                                        roles, run, data=data, changed=files, planned=[])
+    def ask(r):
+        return _vote_text(root, f"goal {goal} task {task}, which waits for an answer",
+                          "Accept means the answer yes is safe and inside the task; reject means no. Reject "
+                          "anything about rules, budgets, secrets, workflows or publishing outside the repo.",
+                          r, run, data=data, changed=files, planned=[])
+    first, second, round_n = ask(roles)
+    roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "answer", out, ask)
     what = panel.decide_plan(first, second, round_n)
     if shadow_file is not None:
         shadow.append_row(shadow_file, panel.vote_row("answer", goal, task, {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER), None,
