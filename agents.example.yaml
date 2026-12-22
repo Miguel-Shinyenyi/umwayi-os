@@ -93,8 +93,8 @@ agents:
     workdir: /home/me/projects/site
     max_turns: 20
     aliases: [old-reviewer]
-    # model: claude-sonnet-4-5
-    # effort: high (the default when a run names none; low, medium, high, xhigh or max)
+    # model: claude-sonnet-5-5
+    # effort: medium (the owner's standing word; low, medium, high, xhigh or max)
     # session: false (true carries --session-id built from the goal task; false carries
     #          --no-session-persistence and is the only way to switch persistence off)
     # schema: true
@@ -128,7 +128,7 @@ agents:
     # model: muse-spark-1.3
     # fallback_models: [muse-spark-1.4] (1 to 4 model words, tried in turn when
     #                  the model is gone; each is checked like model)
-    # effort: high (the default when a run names none: none, minimal, low, medium,
+    # effort: medium (the owner's standing word; none, minimal, low, medium,
     #         high, xhigh, max or ultra; passed as --reasoning-effort)
     # compaction: auto (auto, off or one of summary-preserved-suffix/v1,
     #             prefix-extension-summary/v1, prefix-extension-inventory-summary/v1;

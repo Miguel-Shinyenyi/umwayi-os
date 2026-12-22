@@ -229,6 +229,10 @@ Owner, 2026-12-22: "avoid needs you with loops that recheck 5 times ... the agen
 - **Pull request votes** read a reply with text and no verdict line as a real reject `unclear` (G-0440 rule), carry the three context blocks and the sentence `Always end with one verdict line, even when unsure.`; `deploy/judgelog.py` says `gave no verdict line, counted as reject (unclear)` and writes no `silent_judge` note for it.
 - **Private records.** A merge tool exit 2 or 3 leaves `How it ended: merge tool exit N` and up to 12 scrubbed `Merge tool output: LINE` lines in the owner's why file; a failed helper warm up leaves its class words and the last 3 scrubbed helper lines in `.umwayi/warmup-why.log` (0600). Neither reaches the public log.
 
+## Models of a route CLI (G-0444)
+
+The owner, 2026-12-22: a swap is triggered only by a model usage limit. Droid, Vibe, Codex and Antigravity may name further model words in agents.yaml (`models:`, 1 to 8 plain ids, never `default`). The CLI's own model, with no model flag, is always the first candidate. A failed run whose end class is `usage_limit` marks the model used up for the day in `.umwayi/models-used-up.json` (the OpenCode file, key `default` for the CLI's own model) and the run is done again with the next one. Any other failure keeps the model. The word goes out with the CLI's own flag from `routetable` (`-m` for Droid and Codex, `--model` for Vibe and Antigravity). A named Codex model starts a fresh thread. No new route is made. Standing words: Claude Code `claude-sonnet-5-5`, Muse `muse-spark-1.3`, effort `medium` for every helper.
+
 ## Open questions
 
 - **Q-p1.** Which three agent names form the panel, and which of them may build? Recommendation: decide after each has one recorded read only judge run.

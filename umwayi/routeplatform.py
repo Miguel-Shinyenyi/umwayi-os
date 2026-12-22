@@ -69,6 +69,29 @@ _VIBE_WRITE = ("--auto-approve",)
 #   kimi `--plan` for a reader, `--yolo` (Ask When Needed) for a builder, `-S ID` resumes, `-p PROMPT`.
 
 
+# G-0444 (the owner, 2026-12-22: "use the models as they are until usage limit response and switch between them"): a CLI that has
+# a model flag in the route table may be given further model words in agents.yaml (`models:`). The first candidate is always the
+# CLI's own default (no model flag, as every run is now); a further word is sent only after a usage limit reply of the one before.
+MODEL_PLATFORMS = ("codex", "droid", "vibe", "antigravity")
+MODEL_WORD_RULE = "1 to 64 letters, digits, '.', '_', ':', '/' or '-', not starting with '-', and not the word default"
+_MODEL_WORD = re.compile(r"[A-Za-z0-9._/:][A-Za-z0-9._/:-]{0,63}")
+
+
+def model_word_ok(word) -> bool:
+    """True for a model word that fits the CLI's flag form (a plain id, never a flag, never `default`, which names the CLI's own)."""
+    return isinstance(word, str) and word != "default" and _MODEL_WORD.fullmatch(word) is not None
+
+
+def model_words(cli, model) -> list:
+    """The model flag and word of one run: the route table's own flag for the CLI. Nothing for no model (the CLI's own default)."""
+    if model is None:
+        return []
+    route = routetable.get(cli)
+    if cli not in MODEL_PLATFORMS or route is None or not route.model_flag or not model_word_ok(model):
+        raise ValueError("agent: this route CLI takes no such model word. Nothing was started.")
+    return [route.model_flag, model]
+
+
 def declared() -> tuple:
     """Every route CLI that has a platform name: the route table's names without the local model servers."""
     return tuple(n for n in routetable.names() if n not in SKIPPED)
@@ -141,7 +164,7 @@ def command_of(name):
     return None if route is None else route.command
 
 
-def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=False) -> list:
+def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=False, model=None) -> list:
     """The argument list of one run of a BUILT CLI, the prompt last (the caller passes `skip=len(argv) - 1` to the flag guard).
     `session_id` is the id the CLI printed in its first turn (never one of ours); `resume` says to continue it. A reader gets the
     deny words, a builder the write words. Raises ValueError for a CLI that is not built."""
@@ -150,6 +173,9 @@ def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=Fa
     if not write and reader_refusal(cli):
         raise ValueError(f"agent: this route CLI is not built as a platform yet (no read only words). Nothing was started.")
     usable = resume and isinstance(session_id, str) and clisession.valid_id(session_id, SHAPE_OF.get(cli, cli))
+    mwords = model_words(cli, model)  # G-0444: empty for the CLI's own model
+    if mwords and cli == "codex":
+        usable = False  # `exec resume` has no model word in the help read so far: a run with a named model starts a fresh thread
     if cli == "copilot":
         words = list(_COPILOT_BASE) + list(_COPILOT_WRITE if write else _COPILOT_READ)
         words += ["--output-format", "json"]
@@ -161,19 +187,19 @@ def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=Fa
         # (codex 0.178.0). Only a READER resumes: a builder thread has a write sandbox, so a builder starts a fresh thread each turn.
         if usable and not write:
             return [command_path, "exec", "resume", "--skip-git-repo-check", "--json", session_id, prompt]
-        return [command_path, "exec"] + list(_CODEX_BASE) + ["-s", "workspace-write" if write else "read-only", prompt]
+        return [command_path, "exec"] + mwords + list(_CODEX_BASE) + ["-s", "workspace-write" if write else "read-only", prompt]
     if cli == "droid":
-        words = ["exec", "-o", "json"] + (list(_DROID_WRITE) if write else [])
+        words = ["exec"] + mwords + ["-o", "json"] + (list(_DROID_WRITE) if write else [])
         if usable:
             words += ["-s", session_id]
         return [command_path] + words + [prompt]
     if cli == "vibe":
-        words = list(_VIBE_BASE) + list(_VIBE_WRITE if write else _VIBE_READ) + ["--output", "json"]
+        words = list(_VIBE_BASE) + list(_VIBE_WRITE if write else _VIBE_READ) + ["--output", "json"] + mwords
         if usable:
             words += ["--resume", session_id]
         return [command_path] + words + ["-p", prompt]
     if cli == "antigravity":  # the program is `agy`; its session shape word is `agy`
-        words = ["--mode", "auto" if write else "plan", "--output-format", "json"]
+        words = ["--mode", "auto" if write else "plan", "--output-format", "json"] + mwords
         if usable:
             words += ["--conversation", session_id]
         return [command_path] + words + ["-p", prompt]

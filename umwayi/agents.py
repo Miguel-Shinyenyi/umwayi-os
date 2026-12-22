@@ -209,6 +209,15 @@ CHILD_ENV_NAMES = ("HOME", "USER", "LOGNAME", "PATH", "SHELL", "LANG", "LANGUAGE
                    "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR")
 CHILD_ENV_SET = {"CLAUDE_AGENT_ACP_PROTOCOL": "v1"}
 
+
+ROUTE_DEFAULT_MODEL = "default"  # G-0444: the memory key of a route CLI's own model (no model flag), the first candidate of its turn
+
+
+def route_usage_limit(code) -> bool:
+    """G-0444 (the owner, 2026-12-22: "a swap is triggered only by a model usage limit"): True only for a failed route run whose
+    end class is `usage_limit`. A good exit, or any other class (no_login, bad_args, network, other), never moves a model."""
+    return isinstance(code, int) and code != 0 and _LAST_ROUTE.get("klass") == "usage_limit"
+
 # Part 7c (10.R12.6): credentials that would make a Claude Code run or cli chat pay by something other than the
 # owner's Claude subscription. Removed from umwayi's environment for `agent run` and the cli chat; values never read.
 CLAUDE_CREDENTIAL_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN",
@@ -779,8 +788,13 @@ def check_text(text: str, root: Path) -> tuple:
                             "agents", i, "model")
         models = item.get("models")
         if "models" in item:
-            if pname != "opencode":
-                problem(f"{label}: models is only for platform opencode", "agents", i, "models")
+            if pname in routeplatform.MODEL_PLATFORMS:  # G-0444: the model words of a route CLI, in the CLI's own flag form
+                if not (isinstance(models, list) and 0 < len(models) <= MAX_MODELS
+                        and all(routeplatform.model_word_ok(m) for m in models) and len(set(models)) == len(models)):
+                    problem(f"{label}: models must be a list of 1 to {MAX_MODELS} further model words of this CLI "
+                            f"({routeplatform.MODEL_WORD_RULE}), each named once", "agents", i, "models")
+            elif pname != "opencode":
+                problem(f"{label}: models is only for platform opencode, {', '.join(routeplatform.MODEL_PLATFORMS)}", "agents", i, "models")
             elif not (isinstance(models, list) and 0 < len(models) <= MAX_MODELS
                       and all(isinstance(m, str) and _OPENCODE_MODEL.fullmatch(m) for m in models)
                       and len(set(models)) == len(models) and model not in models):
@@ -949,7 +963,7 @@ def check_text(text: str, root: Path) -> tuple:
                                 tuple(env_keep) if isinstance(env_keep, list) else (), confine is True,
                                 token_env if isinstance(token_env, str) and pname == "claude-code" else None,
                                 writes is True and (pname == "muse" or routeplatform.is_route_platform(pname)),
-                                tuple(models) if isinstance(models, list) and pname == "opencode" else (),
+                                tuple(models) if isinstance(models, list) and (pname == "opencode" or pname in routeplatform.MODEL_PLATFORMS) else (),
                                 tuple(fallbacks) if isinstance(fallbacks, list) and pname == "muse" else (),
                                 compaction if isinstance(compaction, str) and pname == "muse" else None,
                                 tool_bytes if isinstance(tool_bytes, int) and not isinstance(tool_bytes, bool)
@@ -1601,7 +1615,7 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
         resume = bool(session is not None and getattr(session, "resume", False) and isinstance(sid, str) and sid)
         try:
             argv = routeplatform.exec_argv(agent.platform, command_path, prompt if prompt is not None else "", sid, resume,
-                                           write=getattr(agent, "writes", False) is True)
+                                           write=getattr(agent, "writes", False) is True, model=getattr(agent, "model", None))
         except ValueError as e:
             raise UsageError(str(e)) from None
         return _assert_allowed(argv, skip=len(argv) - 1, platform=agent.platform), None
@@ -4149,7 +4163,9 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
             problem = None  # an invalid units.yaml is refused (64, one entry) by the run itself
         if problem is not None:
             raise UsageError(f"agent: {problem}. Nothing was started.")
-    if agent.platform == "opencode" and modelturn.all_used_up(root, agent, str(clock())[:10]):
+    route_turn = agent.platform in routeplatform.MODEL_PLATFORMS and bool(agent.models)  # G-0444: a route CLI with further model words
+    turn_base = replace(agent, model=ROUTE_DEFAULT_MODEL) if route_turn else agent  # its own default model is the first candidate
+    if (agent.platform == "opencode" or route_turn) and modelturn.all_used_up(root, turn_base, str(clock())[:10]):
         return Result(2, [f"Agent {agent.name}: every model is used-up for today. Nothing was started. (exit 2)"])
 
     def start(a, text, wait_s, opts=None):
@@ -4246,7 +4262,7 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
             lines.append(fallback_line(agent.name, gone, nxt))
             using = replace(agent, model=nxt)
 
-    if agent.platform != "opencode" or not agent.models:
+    if (agent.platform != "opencode" and not route_turn) or not agent.models:
         return once(agent)[1]
     # The owner, 2026-12-12: "have it change across the free multiple models when one is used up". A model that answers
     # that its usage limit is reached is written down for the day, and the run is done again with the next model of the
@@ -4254,23 +4270,29 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
     # Notes for the model that takes over (the owner, 2026-12-12). In a task's worktree the working model is asked to keep
     # its own notes; when a model is stopped, umwayi writes what the folder holds and hands it, with those notes, to the next.
     today, lines, note = str(clock())[:10], [], ""
-    ask = modelturn.NOTES_ASK if workdir is not None else ""
+    ask = modelturn.NOTES_ASK if workdir is not None and (agent.platform == "opencode" or agent.writes is True) else ""
     if ask:
         modelturn._exclude_notes(agent.workdir)
     for _ in range(1 + len(agent.models)):
-        using = replace(agent, model=modelturn.model_now(root, agent, today))
+        using = replace(turn_base, model=modelturn.model_now(root, turn_base, today))
         text = (note + "\n\nThe task:\n\n" if note else "") + prompt + ask
         if len(text.encode("utf-8")) > MAX_PROMPT_BYTES:
             text = prompt  # the task itself always fits: it was checked above
-        run, result = once(using, text)
-        if not getattr(run, "model_used_up", False):
+        if route_turn:  # G-0444: the model word of this turn; the CLI's own default sends no model flag
+            forget_route()
+            run, result = once(replace(using, model=None if using.model == ROUTE_DEFAULT_MODEL else using.model), text)
+            used = route_usage_limit(result.code)
+        else:
+            run, result = once(using, text)
+            used = getattr(run, "model_used_up", False)
+        if not used:
             return Result(result.code, lines + list(result.lines))
         note = modelturn.handover_note(root, using, using.model, today)
         if modelturn.keep_handover(root, agent, note):
             lines.append(f"Agent {agent.name}: a handover note for the next model is in "
                          f"{kill.STATE_DIR}/{modelturn.HANDOVER_DIR}/{agent.name}.md.")
-        kept = modelturn.mark_used_up(root, agent, using.model, today)
-        after = modelturn.model_now(root, agent, today)
+        kept = modelturn.mark_used_up(root, turn_base, using.model, today)
+        after = modelturn.model_now(root, turn_base, today)
         if not kept or after == using.model or modelturn._used_up(root).get(agent.name, {}).get(after) == today:
             return Result(result.code, lines + list(result.lines)
                           + [f"Agent {agent.name}: no further model is left for today." if kept else
