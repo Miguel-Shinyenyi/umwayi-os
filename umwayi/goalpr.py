@@ -253,8 +253,7 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
         f"the guide checked the result against the plan and accepted it. umwayi pushed the branch and opened this pull request as a "
         "draft. The goal loop does not merge it. A running goal loop may mark the pull request ready once, so that CI starts.",
         "",
-        "Like a carpenter's piece that a second carpenter has measured before it leaves the shop. That picture stops being true in "
-        "one place: the second carpenter only measured what the checks name, so a fault outside the checks can still be here.",
+        "The second helper only measured what the checks name, so a fault outside the checks can still be here.",
         "",
         "What the owner checks by hand: the diff, the checks below, and whether the change is what the goal asked for.",
     ]

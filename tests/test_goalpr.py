@@ -50,7 +50,7 @@ class TextTests(unittest.TestCase):
         story = body[body.index("## Story"):body.index("## How it was built")]
         self.assertIn("Think of a train that halts between two stations", story)
         self.assertIn("Told by the builder u-builder, an AI helper", story)
-        self.assertNotIn("carpenter", body)
+        self.assertNotIn("only measured what the checks name", body)
         self.assertIn("passed 2 of the 2 acceptance checks", story)
         failures, _warnings = pr_story.check("pull_request", body)  # the real check of CI passes it
         self.assertEqual(failures, [])
@@ -59,7 +59,7 @@ class TextTests(unittest.TestCase):
         fixed = self.text()[1]
         for bad in (None, "", "Too short to be a story.", "word " * 2000, 7, "\n\n".join(["a paragraph of some words"] * 30)):
             self.assertEqual(goalpr.pr_text(GOAL, TASK, TASKFILE, GOALFILE, VERDICTS, 5, story=bad)[1], fixed, str(bad)[:30])
-        self.assertIn("carpenter", fixed)
+        self.assertIn("only measured what the checks name", fixed)
         self.assertIn("or by the panel under the owner's rule", fixed)   # true also when the panel approved the plan
         self.assertNotIn("only the owner merges it", fixed)              # the panel may merge under the owner's rule
 
@@ -131,14 +131,14 @@ class TextTests(unittest.TestCase):
             _title, body = goalbranch.pr_text("root", GOAL, ["T-01", "T-02"])
         first, second = body.split("# G-0012 T-02")
         self.assertIn("Think of a train that halts between two stations", first)
-        self.assertNotIn("carpenter", first)
-        self.assertIn("carpenter", second)                    # no story of the builder: the fixed one stands
+        self.assertNotIn("only measured what the checks name", first)
+        self.assertIn("only measured what the checks name", second)                    # no story of the builder: the fixed one stands
         self.assertNotIn(goalpr.VIDEO_HEAD, body)
 
     def test_the_builder_is_asked_for_the_story(self):
         from umwayi import goalrun
         self.assertIn("The free text is the story of this change", goalrun._STATUS_FORMAT)
-        self.assertIn("one everyday picture that fits this change and no other", goalrun._STATUS_FORMAT)
+        self.assertNotIn("everyday picture", goalrun._STATUS_FORMAT)
 
     def test_the_story_prompt_has_the_plain_words_rule(self):
         from umwayi import goalrun

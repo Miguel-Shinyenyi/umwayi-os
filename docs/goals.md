@@ -225,7 +225,7 @@ Test: `tests/test_goalpublish_after_number.py`.
 
 ### A draft marked ready (G-0131)
 
-**The story of the pull request is the builder's own** (the owner, 2026-12-12; `goalpr.story_of`, `goalpr.builder_story`). The builder is asked to write, as the free text of its status file, the story of its change for a reader who is not an engineer: what was missing, one everyday picture that fits this change, where the picture stops, and what the change does not do. When the pull request is opened that text becomes its `## Story`, with one line that says an AI helper told it and one line on how it was made.
+**The story of the pull request is the builder's own** (the owner, 2026-12-12; `goalpr.story_of`, `goalpr.builder_story`). The builder is asked to write, as the free text of its status file, the story of its change for a reader who is not an engineer: what was missing, what the change does, and what the change does not do, in plain words with no comparison or metaphor (the owner, 2026-12-22). When the pull request is opened that text becomes its `## Story`, with one line that says an AI helper told it and one line on how it was made.
 
 - **Cleaned first.** Each paragraph is one line; a pipe, a backquote, an angle bracket, an at sign and a heading mark are taken out, so the text cannot make a table, a tag, a heading or a mention.
 - **Fallback.** A story that is missing, under 100 words, over 3000 characters or unreadable is not used: the fixed story stands, as before.
