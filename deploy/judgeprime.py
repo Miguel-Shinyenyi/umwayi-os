@@ -1,0 +1,149 @@
+"""G-0446 (the owner, 2026-12-22: silent judges are the major issue, "if a session is maintained and resumed it answers just as
+before"): what a judge run is given before its vote, and what is kept when it says nothing.
+
+1. THE PRIMER. A judge seat holder resumes its helper's one session (`umwayi/helpersession.py`), so a vote prompt lands in a session
+   that may have answered a long line of other work. Before a judge's FIRST vote of a session (a new session, a session not primed
+   today, or another helper in the seat), one short turn in the same session teaches the answer shape: its role, the verdict line
+   with one worked example in the real form of the nonce, and `Always end with one verdict line, even when unsure.` The reply is
+   thrown away and is no vote. A primer that fails never fails the vote. The record of the session (`.umwayi/sessions/NAME.json`)
+   keeps `judge_primed` with the day, so one primer goes out per session and day, not per vote. A helper whose platform has no
+   resumable session of this kind gets the same shape lines in front of the vote prompt itself, on every vote.
+2. THE PRIVATE LOG. A judge run that exits badly or whose output holds no verdict tag leaves one note in `.umwayi/panel-judge-why.log`
+   (0600, the last 200 lines, scrubbed, never in git, never in the slice log): the day, the judge, the exit code, the seconds, the
+   exit class and the last six lines of the run, each cut to 200 characters.
+
+This module starts no program: the caller hands it `turn(text)`, which runs one turn of the helper and returns its exit code."""
+from __future__ import annotations
+
+import os
+import time
+from pathlib import Path
+
+from umwayi import helpersession, panel, sessionfacts
+
+OFF = "UMWAYI_JUDGE_PRIMER"  # `0` turns the primer off
+PRIMER_ASK = "This is a primer for your role, not a vote. Reply with the single word ready."
+EXAMPLE_NONCE = "0123456789abcdef"  # the form of a real nonce: 16 hex digits (`secrets.token_hex(8)`)
+SHAPE = (
+    "Your role: you are a judge on a panel. You only read. You never write a file and never run a command that writes.\n"
+    f"Each vote ends with exactly one verdict line, and nothing after it: {panel.TAG} NONCE "
+    '{"verdict": "accept" or "reject", "codes": [...], "line": "one short sentence"}\n'
+    "NONCE is the 16 digit word the vote gives on its last line. An accept has the one code ok. A reject uses codes of the vote's list.\n"
+    f'Example with a made up nonce: {panel.TAG} {EXAMPLE_NONCE} {{"verdict": "accept", "codes": ["ok"], "line": "The change does what it says."}}\n'
+    "Always end with one verdict line, even when unsure."
+)
+LINE_NEW = "Panel: judge %s session primed (new session)."
+LINE_NEW_DAY = "Panel: judge %s session primed (resumed, not primed today)."
+LINE_HELD = "Panel: judge %s session primed (resumed, already primed)."
+LINE_FAILED = "Panel: judge %s session primer failed, the vote goes on."
+WHY_FILE = ".umwayi/panel-judge-why.log"
+WHY_LINES = 200
+WHY_TAIL = 6
+VOTE_START = "You are a judge"
+
+
+def today() -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime())
+
+
+def is_vote(prompt) -> bool:
+    return isinstance(prompt, str) and prompt.startswith(VOTE_START)
+
+
+def primer_text() -> str:
+    return "Primer, no vote yet.\n" + SHAPE + "\n" + PRIMER_ASK
+
+
+def with_shape(prompt: str) -> str:
+    """The vote prompt with the shape lines in front (for a helper that cannot hold a separate primer turn)."""
+    return "Answer shape of a judge:\n" + SHAPE + "\n\n" + prompt
+
+
+def _session(root, helper):
+    """(record key, platform, takes part) of the helper's session, or None when agents.yaml cannot be read."""
+    try:
+        from umwayi import agents
+        a = agents.find(agents.load(root), helper)
+        platform = a.platform
+        if not helpersession.applies(platform, getattr(a, "session", None)):
+            return platform, None
+        return platform, helpersession.session_name(helper, platform)
+    except Exception:  # noqa: BLE001  closed: the vote is asked as before
+        return None
+
+
+def session_state(root, helper):
+    """G-0449: `new`, `resumed` or `none` for the session a judge run of `helper` uses, read from the session record (counts and keys,
+    never text), or None when agents.yaml cannot say. Never raises."""
+    try:
+        found = _session(root, helper)
+        if found is None:
+            return None
+        key = found[1]
+        if key is None:
+            return "none"
+        record = helpersession.read_record(root, key)
+        return "resumed" if record and record.get("count", 0) > 0 else "new"
+    except Exception:  # noqa: BLE001
+        return None
+
+
+LINE_SESSION = "Session: %s %s (judge run)"
+
+
+def before_vote(root, name: str, helper: str, prompt: str, turn, resume_platforms, out=print) -> str:
+    """The prompt to send for this vote. May run the primer turn first through `turn(text)` (exit code, or an exception). Never raises."""
+    try:
+        if os.environ.get(OFF) == "0" or not is_vote(prompt):
+            return prompt
+        found = _session(root, helper)
+        if found is None:
+            return prompt
+        platform, key = found
+        if key is None or platform not in resume_platforms:
+            return with_shape(prompt)
+        record = helpersession.read_record(root, key)
+        day = today()
+        resumed = bool(record and record.get("count", 0) > 0)
+        if resumed and record.get(helpersession.PRIMED_KEY) == day:
+            out(LINE_HELD % name)
+            return prompt
+        try:
+            ok = turn(primer_text()) == 0
+        except Exception:  # noqa: BLE001  a primer that fails never fails the vote
+            ok = False
+        if ok and helpersession.set_judge_primed(root, key, day):
+            out((LINE_NEW_DAY if resumed else LINE_NEW) % name)
+        else:
+            out(LINE_FAILED % name)
+        return prompt
+    except Exception:  # noqa: BLE001
+        return prompt
+
+
+def keep_why(root, name, code, seconds, klass, text, now=None) -> bool:
+    """Private note of a judge run that was silent or had no verdict tag. True when written. A fault here is never an error."""
+    try:
+        home, user = os.path.expanduser("~"), os.environ.get("USER", "")
+        tail = [ln.strip() for ln in str(text or "").splitlines() if ln.strip()][-WHY_TAIL:]
+        head = "%s judge %s: exit %s, %.1f s, class %s" % (
+            time.strftime("%Y-%m-%d", time.gmtime(time.time() if now is None else now)), name,
+            code if isinstance(code, int) and not isinstance(code, bool) else "none", seconds, klass or "none")
+        new = [head] + ["  line, data: " + sessionfacts._scrub(ln, home, user)[:200] for ln in tail]
+        path = Path(root) / WHY_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            old = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            old = []
+        keep = (old + new)[-WHY_LINES:]
+        tmp = path.with_name(path.name + ".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        try:
+            os.write(fd, ("\n".join(keep) + "\n").encode("utf-8", "replace"))
+        finally:
+            os.close(fd)
+        os.replace(tmp, path)
+        return True
+    except Exception:  # noqa: BLE001
+        return False

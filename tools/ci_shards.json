@@ -1560,6 +1560,82 @@
    "seconds": 8.6,
    "shard": 1
   },
+  "tests/test_g0437_panel_answers_needs_you.py": {
+   "seconds": 8.6,
+   "shard": 5
+  },
+  "tests/test_g0437b_role_rotation.py": {
+   "seconds": 8.6,
+   "shard": 6
+  },
+  "tests/test_g0438_catalog_not_ready.py": {
+   "seconds": 8.6,
+   "shard": 2
+  },
+  "tests/test_g0439_needs_you_switch.py": {
+   "seconds": 8.6,
+   "shard": 4
+  },
+  "tests/test_g0440_replans_no_silent_judge.py": {
+   "seconds": 8.6,
+   "shard": 3
+  },
+  "tests/test_g0441_recheck_loops.py": {
+   "seconds": 8.6,
+   "shard": 1
+  },
+  "tests/test_g0442_merge_identity.py": {
+   "seconds": 8.6,
+   "shard": 5
+  },
+  "tests/test_g0442_session_stores.py": {
+   "seconds": 8.6,
+   "shard": 6
+  },
+  "tests/test_g0443_pending_rows.py": {
+   "seconds": 8.6,
+   "shard": 2
+  },
+  "tests/test_g0444_model_switch.py": {
+   "seconds": 8.6,
+   "shard": 4
+  },
+  "tests/test_g0445_droid_usage_limit.py": {
+   "seconds": 8.6,
+   "shard": 3
+  },
+  "tests/test_g0446_silent_judges.py": {
+   "seconds": 8.6,
+   "shard": 1
+  },
+  "tests/test_g0447_all_role_rotation.py": {
+   "seconds": 8.6,
+   "shard": 5
+  },
+  "tests/test_g0448_model_rotation_all.py": {
+   "seconds": 8.6,
+   "shard": 6
+  },
+  "tests/test_g0449_limits_session_muse.py": {
+   "seconds": 8.6,
+   "shard": 2
+  },
+  "tests/test_g0450_session_holding.py": {
+   "seconds": 8.6,
+   "shard": 4
+  },
+  "tests/test_g0451_pins_warm.py": {
+   "seconds": 8.6,
+   "shard": 3
+  },
+  "tests/test_g0453_judge_breaker.py": {
+   "seconds": 8.6,
+   "shard": 1
+  },
+  "tests/test_g0454_droid_gate_muse_folder.py": {
+   "seconds": 8.6,
+   "shard": 5
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

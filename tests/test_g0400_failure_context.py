@@ -88,7 +88,7 @@ class WiringTests(unittest.TestCase):
 
     def test_a_silent_judge_writes_a_row_and_an_answering_judge_does_not(self):
         lines = []
-        clock = iter([1.0, 2.5, 3.0, 4.0])
+        clock = iter([1.0, 2.5, 3.0, 4.0, 5.0, 6.0])  # G-0449: a silent judge is asked twice (G-0446, one word), and still gives ONE row
         log = judgelog.JudgeLog(lines.append, inner=lambda root, agent, p: "", clock=lambda: next(clock))
         log.run(self.root, "u-muse", "You are a judge.\nNonce: ab12cd34")
         got = failurectx.read_rows(self.root)

@@ -165,7 +165,7 @@ class ShadowTests(unittest.TestCase):
         answers = self.answers.get(agent, ["accept"])
         verdict = answers[min(len([a for a, _r in self.asked if a == agent]) - 1, len(answers) - 1)]
         if verdict is None:
-            return "I could not decide."
+            return ""  # G-0441: text with no verdict line is a reject now; only no text is silent
         return line(nonce, verdict, ["ok"] if verdict == "accept" else ["tests_missing"], "x")
 
     def judge(self, number=7, builder="claude-code"):

@@ -100,6 +100,21 @@ def session_worked(root, cli, now=None) -> bool:
     return _age_ok({"when": row.get("day")}, now)
 
 
+def recorded(root, cli, route=None) -> bool:
+    """G-0439: any record at all of this CLI, a route probe record or a session probe row, whether it worked or not."""
+    if route is not None and _record(root, route) is not None:
+        return True
+    return isinstance(sessionprobe.load(root).get(cli), dict)
+
+
+def not_working(root, cli, route=None, now=None) -> bool:
+    """G-0439: True when the helpers-in-use facts hold a record of this CLI and none of them says it worked. With no record at
+    all it is False (nothing is known, so nothing is skipped)."""
+    if (route is not None and worked(root, route, now)) or session_worked(root, cli, now):
+        return False
+    return recorded(root, cli, route)
+
+
 def groups(root, clis, route_of, signed, now=None) -> tuple:
     """Fall `clis` (installed CLI names) into (working, signed in and not probed, not signed in). `route_of` maps a CLI to
     its route name (a CLI that is no route has none and counts as working when signed in: it is a seat helper). A CLI

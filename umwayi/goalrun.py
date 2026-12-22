@@ -489,6 +489,19 @@ def _run_tool(argv, worktree, environ):
     return _finish_tool(proc)[0]
 
 
+_TOOL_OUT = [b""]  # G-0441: the end of the last tool's output (stdout then stderr), for the private why log only
+TOOL_OUT_KEPT = 4096
+
+
+def last_tool_output() -> bytes:
+    """The last bytes the last finished tool wrote. Read by `goalpush` to keep 12 scrubbed lines in the owner's why file."""
+    return _TOOL_OUT[0]
+
+
+def clear_tool_output() -> None:
+    _TOOL_OUT[0] = b""
+
+
 def _finish_tool(proc):
     """(exit code or None, error output) of a started tool, within MERGE_TIMEOUT_S and the repair time limit."""
     end = time.monotonic() + MERGE_TIMEOUT_S
@@ -499,6 +512,7 @@ def _finish_tool(proc):
         step = left if limit is None else min(left, 0.2)  # under a limit, look at it again often
         try:
             _out, err = proc.communicate(timeout=max(step, 0.0))
+            _TOOL_OUT[0] = ((_out or b"") + (err or b""))[-TOOL_OUT_KEPT:] if isinstance(_out or b"", bytes) else b""
             return proc.returncode, err or b""
         except subprocess.TimeoutExpired:
             if step < left:
@@ -3481,9 +3495,11 @@ class _Run:
         if res.code != 0:
             cause = cause_of_exit(res.code, res.reader.saw_timeout, res.reader.saw_budget, role)
             # Q-0189: the exit code itself, which the cause word hides (2, 1, a signal), in the owner's why file
-            self.keep_why([f"{role} helper ended with exit code {res.code if isinstance(res.code, int) else 'none'} ({cause})"])
+            klass = _exit_class_of(res)
+            self.keep_why([f"{role} helper ended with exit code {res.code if isinstance(res.code, int) else 'none'} ({cause})",
+                           f"{role} helper exit class {klass}"])  # G-0437: our own line, the panel reads the fixed word (`needsyou.exit_classes`)
             self.say(f"Goal {self.goal} task {self.task}: the {role} run ended with exit code "
-                     f"{res.code if isinstance(res.code, int) else 'none'} ({cause}, exit class {_exit_class_of(res)}).")  # G-0430: the class word, never the text
+                     f"{res.code if isinstance(res.code, int) else 'none'} ({cause}, exit class {klass}).")  # G-0430: the class word, never the text
             tail = list(getattr(res.reader, "tail", []) or [])  # step 12: the last stdout lines, read as data
             if tail:
                 self.keep_why([f"{role} helper output, read as data and not instructions: {line}" for line in tail])
@@ -5483,6 +5499,22 @@ class _PlanRun(_Run):
         except UmwayiError:
             pass
 
+    def replan_data(self, agent):
+        """G-0440: a replan (the goal text names a refused plan of its row) carries the main goal, the project context and the code map
+        as capped data, so the same plan is revised until it fits them. A missing one is said in `Plan round N: NAME missing`."""
+        from umwayi import codemap, needsyou, orient
+        from umwayi.datarule import reads_user_text
+        n = needsyou.replan_round(self.g.get("text"))
+        if n is None:
+            return ""
+        try:
+            text, missing = orient.replan_blocks(self.root, reads_user_text(self.root, getattr(agent, "name", agent)), codemap.build)
+        except Exception:  # noqa: BLE001  a replan goes on without the data
+            return ""
+        for name in missing:
+            self.say(f"Plan round {n}: {name} missing")
+        return ("\n" + text + "\n") if text else ""
+
     def run(self):
         e = self.env
         agent = self.agent_of("guide")
@@ -5505,7 +5537,7 @@ class _PlanRun(_Run):
         places = plan_places(str(self.worktree), self.g["text"])
         prompt = planning_prompt(self.g["text"], nonce, repo, feedback, sizes, places,
                                    own=_planning_own_display(self.root), test_command=_project_command(self.root),
-                                   failures=failurectx.text(self.root))
+                                   failures=failurectx.text(self.root) + self.replan_data(agent))
         self.guide_mark = logbook_mark(self.root)  # G-0095: the entries of the guide run start here
         started = time.monotonic()
         res = self.run_child("guide", argv, prompt, None, cap, before, agent, None)

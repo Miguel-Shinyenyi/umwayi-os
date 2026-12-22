@@ -30,6 +30,12 @@ class SkippedDeployLineTests(unittest.TestCase):
         self.assertIn("Deploy skipped: the tests run on main for ${TESTS_SHA:0:7} ended ${TESTS_CONCLUSION}", job)
         self.assertIn("Nothing was deployed.", job)
 
+    def test_a_skipped_deploy_ends_red_except_after_a_cancelled_tests_run(self):
+        run = skipped_job().split("run: |")[1]
+        self.assertIn('if [ "$TESTS_CONCLUSION" != "cancelled" ]; then', run)
+        self.assertIn("::error::Deploy skipped", run)
+        self.assertIn("exit 1", run)
+
     def test_the_job_has_no_secret_no_checkout_no_token_and_no_permission(self):
         job = skipped_job()
         self.assertNotIn("secrets.", job)

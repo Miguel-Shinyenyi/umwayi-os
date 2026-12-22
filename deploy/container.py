@@ -21,7 +21,7 @@ import threading
 import time
 import uuid
 
-from deploy import driver, logins as login_store, seed, snapshot
+from deploy import driver, logins as login_store, seed, sessionstore, snapshot
 from umwayi import muse as muse_route
 from umwayi import routeplatform
 
@@ -147,6 +147,8 @@ def child_environ(project, environ) -> dict:
             continue
         if environ.get(name) and not muse_route.is_key_variable(name):
             env[name] = environ[name]
+    env["UMWAYI_ALL_HELPERS"] = "0" if str((environ or {}).get("UMWAYI_ALL_HELPERS", "")).strip() == "0" else "1"  # G-0451a: every helper that is on takes part in the role draws (umwayi/roleseats.py)
+    env["UMWAYI_PIN_MODELS"] = "0" if str((environ or {}).get("UMWAYI_PIN_MODELS", "")).strip() == "0" else "1"  # G-0452: Claude Code and Muse runs use the agent's own pin (umwayi/agents.py PIN_ENV)
     env["UMWAYI_CLAIM"] = "1"  # G-0352: a goal is claimed on the remote before it starts (umwayi/goalclaim.py); a word, never a value
     if token_allowed(project, environ):  # G-0402: the admin's project only; a word, never a value (umwayi/agents.py cooperative_container)
         env["UMWAYI_COOPERATIVE_CONTAINER"] = "1"
@@ -421,6 +423,91 @@ def import_opencode(project, run, capture, out, which=None):
     if code != 0 and head:
         out(f'project {project.id}: opencode import status_head: "{head}"')
     return code
+
+
+CATALOG_WARM_S = 30  # G-0438: seconds `opencode models` may take at the start of a slice
+
+
+def _models_run(argv, env, cwd, timeout):
+    """The one start of `opencode models`: (exit code, number of output lines). The output is counted and never kept."""
+    done = subprocess.run(_found(argv), env=env, cwd=cwd, timeout=timeout, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, check=False)
+    return done.returncode, len(done.stdout.decode("utf-8", "replace").splitlines())
+
+
+def warm_opencode_catalog(project, out, which=None, runner=None, clock=time.monotonic):
+    """G-0438 (e2e six): `opencode acp` loads its model catalog in the background; a `session/new` that arrives first is answered with
+    `CatalogNotReady`. After the import succeeded, `opencode models` is run once as the project user, so the background service
+    holds the catalog before the first agent starts. One fixed line with a count; no model name. A failure or a timeout is
+    printed as one line and the slice goes on. Returns the exit code, or None when it could not run."""
+    found = (which or shutil.which)("opencode") or "opencode"
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user, "LOGNAME": project.user,
+           "LANG": "C.UTF-8"}
+    argv = runuser_argv(project.user, [found, "models"])
+    begun = clock()
+    try:
+        code, count = (runner or _models_run)(argv, env, project.home, CATALOG_WARM_S)
+    except subprocess.TimeoutExpired:
+        out(f"project {project.id}: OpenCode catalog warm up failed (exit timeout)")
+        return None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        out(f"project {project.id}: OpenCode catalog warm up failed (exit none)")
+        return None
+    if code != 0:
+        out(f"project {project.id}: OpenCode catalog warm up failed (exit {code})")
+        return code
+    out(f"project {project.id}: OpenCode catalog: {count} models listed (exit {code}, {max(0, int(clock() - begun))} s)")
+    return code
+
+
+LINE_CATALOG_AGENT = "OpenCode catalog: %d models listed for %s"
+
+
+def warm_opencode_agents(project, out, which=None, runner=None, agents_of=None, chown=os.chown) -> int:
+    """G-0451 point 3: an OpenCode agent runs on its OWN database (`umwayi/opencodesession.py`, `OPENCODE_DB`), so the warm up of the
+    catalog fills that database, once per OpenCode agent, with the same allow listed environment as the plain warm up. One fixed line each:
+    `OpenCode catalog: N models listed for NAME`. A failure is one line and the slice goes on. Returns how many agents were warmed.
+    `UMWAYI_OPENCODE_OWN_DB=0` turns the own databases (and this warm up) off."""
+    from umwayi import opencodesession
+    if os.environ.get("UMWAYI_OPENCODE_OWN_DB") == "0":
+        return 0
+    root = os.path.join(project.home, "root")
+    try:
+        if agents_of is not None:
+            names = list(agents_of(root))
+        else:
+            from pathlib import Path
+            from umwayi import agents as agent_file
+            names = [a.name for a in agent_file.load(Path(root)) if a.platform == "opencode"]
+    except Exception:  # noqa: BLE001  no readable agents.yaml: nothing to warm
+        return 0
+    found = (which or shutil.which)("opencode") or "opencode"
+    done = 0
+    for name in names:
+        db = opencodesession.db_path(root, name)
+        if db is None or not opencodesession.ensure_dir(root):
+            continue
+        ids = _user_ids(project)
+        if ids is not None:
+            try:
+                for part in (os.path.dirname(db), os.path.dirname(os.path.dirname(db))):
+                    chown(part, *ids)
+            except OSError:
+                pass
+        env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user, "LOGNAME": project.user,
+               "LANG": "C.UTF-8"}
+        argv = runuser_argv(project.user, ["env", f"OPENCODE_DB={db}", found, "models"])
+        try:
+            code, count = (runner or _models_run)(argv, env, project.home, CATALOG_WARM_S)
+        except (subprocess.SubprocessError, OSError, ValueError):
+            out(f"project {project.id}: OpenCode catalog warm up failed for {name} (exit none)")
+            continue
+        if code != 0:
+            out(f"project {project.id}: OpenCode catalog warm up failed for {name} (exit {code})")
+            continue
+        out(LINE_CATALOG_AGENT % (count, name))
+        done += 1
+    return done
 
 
 def _user_exists(project) -> bool:
@@ -714,6 +801,16 @@ def _hermes_copy(src_base, dst_base, rel, *, only_changed=False) -> bool:
     return True
 
 
+def _user_ids(project):
+    """(uid, gid) of the project's user, or None when there is no such user (a test with a fake runner)."""
+    try:
+        import pwd
+        found = pwd.getpwnam(project.user)
+        return found.pw_uid, found.pw_gid
+    except (KeyError, ImportError, TypeError):
+        return None
+
+
 def hermes_handoff(project, run=_run, out=print) -> str:
     """Hand `/opt/hermes` to the project user and put the owner's Hermes state (sign in, provider choice, sessions) into its data
     root. One fixed line, plus a count line when state files were placed. Returns `absent`, `handed` or `failed`. It never raises
@@ -858,6 +955,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             result["restored"] = snapshot.restore(store, project.home)
         if not ensure_user(project, run, exists):
             return dict(result, exit=2, why="user_not_made")
+        # G-0450: the helper session stores come back from the Volume AFTER the snapshot, so an old snapshot never rolls a session back
+        sessionstore.restore(store, project.home, _user_ids(project), chown, out)
         staged = seed.apply(store, project.home, (owner_of or _owner_of)(project), chown, out, project.id)
         if staged is not None:
             result["seed"] = staged
@@ -867,6 +966,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             imported = import_opencode(project, run, capture, out, which)
             if imported is not None:
                 result["opencode_import"] = imported
+            if imported == 0:
+                warm_opencode_catalog(project, out, which)  # G-0438
             again = signin_report(project, environ, which, run, capture, fallback=fallback,
                                   opencode_ok=imported == 0 and bool(on_volume.get("opencode")))
             for text in again["lines"]:
@@ -877,6 +978,10 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
                 out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[NO_SIGN_IN]}. Nothing was started.")
                 return dict(result, exit=3, why=NO_SIGN_IN)
         hermes_handoff(project, run, out)  # G-0404: before anything starts as the project user
+        try:
+            warm_opencode_agents(project, out, which)  # G-0451: the catalog of each OpenCode agent's own database
+        except Exception:  # noqa: BLE001  a warm up never stops a slice
+            pass
         mirror_flag(project, store)
         env = child_environ(project, environ)
         env[VERSIONS_ENV], env[PIN_ENV] = result["helpers"], pin or "none"  # the driver writes them into the logbook
@@ -901,6 +1006,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             env[switches.LIMITS_UNTIL_ENV] = lim["until"].isoformat()  # G-0421: the last day, so the main goal pass can say it
         if states.get(switches.LIMITS_NAME):
             out(switches.LINE_LIMITS_ON % project.id)
+        needs_on = states.get(switches.NEEDS_YOU_NAME) is not False  # G-0439: on by default
+        env[switches.NEEDS_YOU_ENV] = "1" if needs_on else "0"  # the driver child reads this word (umwayi/needsyou.py enabled)
+        out((switches.LINE_NEEDS_YOU_ON if needs_on else switches.LINE_NEEDS_YOU_OFF) % project.id)
         count_c, per_c = session_creates(project, environ)
         if per_c and count_c:  # G-0399 (Q-1152): the most new sessions this run can open, said before it starts
             out(switches.CREATES_LINE % count_c)
@@ -946,6 +1054,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
                               owner=(owner_of or _owner_of)(project), probe=probe)
             driver_s = max(60, slice_s - int(used))  # the driver gets the slice that is left
 
+        kept_stores = {}  # G-0450: the signature of each session unit as last copied out
+
         def keep_flag():
             waited = 0
             while not done.wait(FLAG_EVERY_S):
@@ -954,6 +1064,11 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
                         reload()
                     mirror_flag(project, store)
                 except Exception:  # noqa: BLE001  a Volume that cannot be read again leaves the flag as it was
+                    pass
+                try:  # G-0450: a store a helper run changed is copied out within a minute, so a killed slice loses at most one run
+                    if sessionstore.save_changed(store, project.home, kept_stores, out):
+                        commit()
+                except Exception:  # noqa: BLE001
                     pass
                 waited += FLAG_EVERY_S
                 if waited >= LIVE_SNAPSHOT_S and not done.is_set():
@@ -971,6 +1086,11 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         except subprocess.TimeoutExpired:
             result["exit"], result["why"] = 2, "driver_timeout"
         done.set()
+        try:  # G-0450: the last copy of the session stores, whatever the snapshot does
+            if sessionstore.save_changed(store, project.home, kept_stores, out, force=True):
+                commit()
+        except Exception:  # noqa: BLE001
+            pass
         if logins:  # the sign ins leave the home before the snapshot is written
             _note_refused(result, _end_logins(project, login_base, save_logins, logins_commit, out))
         skipped = snapshot.sessions_over_cap(project.home)  # G-0344 point 1: a session file over the cap is left out, and said
@@ -2151,6 +2271,7 @@ def switch_states(project, store, environ) -> dict:
     states = {n: switches.is_on(n, environ, flags) for n in switches.NAMES}
     if switches.mode_is_on(environ, flags):  # G-0390: present only when shared_sessions is on
         states[switches.MODE_NAME] = True
+    states[switches.NEEDS_YOU_NAME] = switches.needs_you_is_on(environ, snapshot.needs_you_word(store))  # G-0439: on unless the owner turned it off
     states[switches.LIMITS_NAME] = limits_status(store, environ)["paused"]  # G-0396: on unless the owner turned it off (G-0399: or its days ran out)
     return states
 

@@ -81,7 +81,7 @@ class JudgeLogTests(unittest.TestCase):
         self.log.run("/r", "u-guide", prompt())
         self.log.run("/r", "u-opencode", prompt())
         self.log.summary("goal G-M0006")
-        self.assertEqual(self.lines[-1], "Panel vote of goal G-M0006: u-guide accept (ok), u-opencode silent; 2 asks.")
+        self.assertEqual(self.lines[-1], "Panel vote of goal G-M0006: u-guide accept (ok), u-opencode reject (unclear); 3 asks.")  # G-0446: an empty reply is asked for one word, then it is a real reject
 
     def test_no_vote_line_when_no_judge_was_asked(self):
         self.log.summary("goal G-M0006")
@@ -90,8 +90,10 @@ class JudgeLogTests(unittest.TestCase):
     def test_a_broken_out_never_breaks_a_vote(self):
         def bad(_line):
             raise RuntimeError("x")
-        log = judgelog.JudgeLog(bad, inner=lambda r, a, p: "kept")
-        self.assertEqual(log.run("/r", "u-guide", prompt()), "kept")
+        log = judgelog.JudgeLog(bad, inner=lambda r, a, p: verdict())
+        self.assertEqual(log.run("/r", "u-guide", prompt()), verdict())
+        silent = judgelog.JudgeLog(bad, inner=lambda r, a, p: "kept")  # G-0446: a broken out never breaks the one word ask either
+        self.assertEqual(silent.run("/r", "u-guide", prompt()), judgelog.GAVE_NOTHING)
         log.summary("goal G-1")
 
 
@@ -144,7 +146,7 @@ class DriverWiringTests(base.Case):
         self.assertIn("run", seen)
         self.assertIn("Panel judge a: answered with a verdict (accept, ok).", self.out)
         self.assertTrue(any(line.startswith("Panel judge b: no verdict line") for line in self.out))
-        self.assertIn("Panel vote of goal G-0007: a accept (ok), b silent; 2 asks.", self.out)
+        self.assertIn("Panel vote of goal G-0007: a accept (ok), b reject (unclear); 3 asks.", self.out)
 
     def test_a_fake_plan_is_given_no_run_and_no_summary_line_is_made(self):
         seen = {}

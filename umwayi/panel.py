@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from umwayi import kill, logbook, routeplatform, rules, watched
+from umwayi.rolerotation import take
 
 SOURCE = "umwayi panel"
 TAG = "UMWAYI-VERDICT"
@@ -62,14 +63,17 @@ def read_only_block(blocked) -> bool:
 PLAIN_REASON = "leftover"  # the owner, 2026-12-14 (fewer asks): a leftover wait with nothing in the way is a retry too
 
 
-def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False) -> bool:
+def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False, swap=False) -> bool:
     """May the panel answer a task that needs the owner? A retry (busy, stale) as before; once for a task, an
     `ask` whose block is `read_only_block`; and, once for a task, a `leftover` wait that is `plain`: the caller looked
     and nothing is left over but the task's own branch (`panelstep.plain_leftover`), so a yes only starts the task again
     where its work is; and, once for a task, an `unclear` wait whose recorded tester verdicts all passed
     (`panelstep.tester_all_passed`), so a yes only answers a result the tester already passed. `earlier`: how many
     votes on an answer this task already had. A second such wait goes to the owner: a task that stops the same way
-    twice needs a person."""
+    twice needs a person. G-0437: and, once for a task, a `fix_cap` wait when `swap` is True: the caller found that the last tries
+    ended in a helper fault and that another builder can go on (`needsyou.infra_failure`, `needsyou.next_builder`)."""
+    if reason == "fix_cap":
+        return swap is True and earlier == 0
     if reason == PLAIN_REASON:
         return plain is True and earlier == 0
     if reason == "unclear":
@@ -81,7 +85,9 @@ def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False
 # project's panel list only.
 # G-0388 (the owner, 2026-12-21: "build copilot as a platform ... and any other route CLI like opencode"): a route platform that is BUILT
 # (`umwayi/routeplatform.py`, one real smoke passed) may sit on a panel too. A route CLI that is only declared is refused.
-PANEL_PLATFORMS = ("claude-code", "muse", "opencode") + tuple(routeplatform.BUILT)
+# G-0446 (the owner, 2026-12-22: every helper that is on by default takes part in all role rotations): the trial CLIs (cursor, grok, hermes)
+# may sit on a panel too. A CLI with no read only word (`routeplatform.NO_READ_ONLY`: amp, hermes) builds, but is never a judge.
+PANEL_PLATFORMS = ("claude-code", "muse", "opencode") + tuple(routeplatform.BUILT) + tuple(routeplatform.TRIAL)
 MIN_PANEL = 2
 SHADOW_NEEDED = 20
 VETO_MINUTES = 3  # the owner, 2026-12-12: "the veto window is too long for now make 3 minutes" (it was 30)
@@ -125,7 +131,8 @@ class Roles:
     same_helper: bool = False  # one judge is of the author's helper (a panel of two helpers)
     reserve: str | None = None  # the third seat: the first to sit in for a judge that stays silent (drawn with the two)
     vote: int | None = None  # the vote number of the rotation that gave the drawn seats (None: drawn by the seed alone)
-    constant: str | None = None  # the judge of the constant seat, when this vote has one
+    constant: str | None = None  # not used since G-0437 (the owner removed the constant seat, 2026-12-22): always None
+    repeats: tuple = ()  # the seats (`rolerotation` words) held by the same helper as last time because no other candidate was left
 
 
 @dataclass(frozen=True)
@@ -161,7 +168,7 @@ def platforms_problem(platforms) -> str | None:
     return None if ok else "not_three_platforms"
 
 
-def _drawn(by_helper, rank, closed, pool, vote) -> list:
+def _drawn(by_helper, rank, closed, pool, vote, used=None) -> list:
     """The agents that may take the drawn seats, one per helper, in the order of the draw: by the seed alone when `vote`
     is None, else a rotation over the helpers (in the order of `pool`): the vote number moves the start by two places, so
     the next vote seats the next two helpers and every helper sits before one sits again."""
@@ -169,11 +176,14 @@ def _drawn(by_helper, rank, closed, pool, vote) -> list:
     if vote is None:
         return sorted((min(by_helper[p], key=rank) for p in helpers), key=rank)
     helpers.sort(key=lambda p: (list(pool).index(p) if pool is not None else 0, p))
+    if used is not None:  # G-0446: least recently used first; a helper never seated comes before any that was
+        helpers.sort(key=lambda p: used.get(p, -1))
+        return [min(by_helper[p], key=rank) for p in helpers]
     start = (2 * vote) % len(helpers) if helpers else 0
     return [min(by_helper[p], key=rank) for p in helpers[start:] + helpers[:start]]
 
 
-def pick(seed: str, key: str, author: str, author_platform, members, constant=None, pool=None, vote=None) -> Roles:
+def pick(seed: str, key: str, author: str, author_platform, members, constant=None, pool=None, vote=None, last=None, used=None) -> Roles:
     """The two judges of one vote, by helper. `members` are the panel's (name, platform) pairs that may judge. The author
     is never a judge. Each helper other than the author's gives at most one judge, drawn by the seed among its agents.
 
@@ -182,11 +192,13 @@ def pick(seed: str, key: str, author: str, author_platform, members, constant=No
     judge and the second is another agent of the author's helper, never the author; `same_helper` is then true, because
     that judge shares the author's blind spots, and the caller writes it down.
 
-    Constant seat (the owner, 2026-12-21): when `constant` names a helper (claude-code) that has an agent on the panel and
-    is not the author's, that helper's agent is always the first judge. The second judge is drawn fresh for each vote
-    among the other helpers, and the third seat, `reserve`, is drawn with it and is the first to sit in for a silent
-    judge. Only helpers of `pool` (those that can resume their session) are drawn. If the author is of the constant
-    helper, or the panel has no such agent, or too few helpers remain, the draw is the plain one above."""
+    Rotation (G-0437, the owner, 2026-12-22: no constant seat, no helper twice in a row in one role): with a `vote` number and a
+    `pool` (the helpers that can resume their session) the other helpers take the seats in turn, one agent each. A seat is not
+    given to the helper that held it last time (`last`: seat word -> helper, from `rolerotation`); only when no other helper is left
+    does that helper sit again, and the seat is named in `Roles.repeats`. `constant` is kept for old callers and is not used.
+    G-0446: with `used` (helper word -> tick of its last judge seat, `rolerotation.used`) the helpers take the seats LEAST RECENTLY USED
+    first, a helper never seated before any that was; the rule above (never the helper that held the same seat last) stays hard.
+    With no vote or too few helpers the draw is the plain one above."""
     if not isinstance(seed, str) or not _SEED.fullmatch(seed):
         raise PanelError("the seed is 16 to 64 hex digits")
     if not isinstance(author, str) or not _NAME.fullmatch(author) or author_platform not in PANEL_PLATFORMS:
@@ -194,18 +206,24 @@ def pick(seed: str, key: str, author: str, author_platform, members, constant=No
     rank = lambda n: hashlib.sha256(f"{seed}|{key}|{n}".encode()).hexdigest()  # noqa: E731
     by_helper = {}
     for n, p in members:
-        if p in PANEL_PLATFORMS and n != author and isinstance(n, str) and _NAME.fullmatch(n):
+        if p in PANEL_PLATFORMS and p not in routeplatform.NO_READ_ONLY and n != author and isinstance(n, str) and _NAME.fullmatch(n):
             by_helper.setdefault(p, set()).add(n)
     others = sorted((min(names, key=rank) for p, names in by_helper.items() if p != author_platform), key=rank)
-    if constant and constant != author_platform and by_helper.get(constant):
-        fixed = min(by_helper[constant], key=rank)
-        drawn = _drawn(by_helper, rank, (author_platform, constant), pool, vote)
-        if drawn:
-            return Roles(author, (fixed, drawn[0]), False, drawn[1] if len(drawn) > 1 else None, vote, fixed)
-    if constant and constant == author_platform and vote is not None:
-        drawn = _drawn(by_helper, rank, (author_platform,), pool, vote)
+    if vote is not None and pool is not None:
+        drawn = _drawn(by_helper, rank, (author_platform,), pool, vote, used)
         if len(drawn) >= 2:
-            return Roles(author, (drawn[0], drawn[1]), False, drawn[2] if len(drawn) > 2 else None, vote, None)
+            plat = {n: p for n, p in members}
+            helper_of = plat.get
+            left, seats, repeats = list(drawn), [], []
+            for seat in ("judge1", "judge2", "reserve"):
+                got, again = take(left, (last or {}).get(seat), helper_of)
+                if got is None:
+                    break
+                left.remove(got)
+                seats.append(got)
+                if again:
+                    repeats.append(seat)
+            return Roles(author, (seats[0], seats[1]), False, seats[2] if len(seats) > 2 else None, vote, None, tuple(repeats))
     if len(others) >= 2:
         reserve = others[2] if len(others) > 2 else None
         return Roles(author, (others[0], others[1]), False, reserve)
@@ -256,6 +274,43 @@ def parse_verdict(text: str, nonce: str) -> Verdict | None:
     if (data["verdict"] == ACCEPT) != (codes == ["ok"]):  # an accept has the one code ok; a reject says why
         return None
     return Verdict(data["verdict"], tuple(codes), line)
+
+
+_ACCEPT_WORDS = ("accept", "accepted", "approve", "approved", "yes")
+_REJECT_WORDS = ("reject", "rejected", "refuse", "refused", "no")
+_HEAD_WORDS, _TAIL_WORDS = 3, 5  # how many words at the start and at the end of a reply are read for a verdict word
+UNCLEAR_LINE = "no verdict line in the reply"
+
+
+def _edge_found(words) -> set:
+    found = set()
+    for w in words:
+        if w in _ACCEPT_WORDS:
+            found.add(ACCEPT)
+        elif w in _REJECT_WORDS:
+            found.add(REJECT)
+    return found
+
+
+def parse_lenient(text, nonce: str) -> tuple:
+    """G-0440 (owner, 2026-12-22: a bad response is better than no response). (verdict, how): `how` is `strict` for a well formed
+    verdict line (`parse_verdict`), `read` when a reply with text and no such line has one verdict word (accept, approve, yes /
+    reject, refuse, no) near its end, else near its start, and `unclear` when it has none or both: then the verdict is a fixed
+    reject with the code `unclear`. A reply with no text at all gives (None, `silent`): only that judge is silent. The codes of a
+    read reject are the code words the reply names, else `unclear`; a read accept has the code ok."""
+    strict = parse_verdict(text, nonce)
+    if strict is not None:
+        return strict, "strict"
+    if not isinstance(text, str) or not text.strip():
+        return None, "silent"
+    words = [w.strip(".,;:!?()[]{}\"'*`_-") for w in text.lower().split()]
+    found = _edge_found(words[-_TAIL_WORDS:]) or _edge_found(words[:_HEAD_WORDS])
+    if len(found) != 1:
+        return Verdict(REJECT, ("unclear",), UNCLEAR_LINE), "unclear"
+    if ACCEPT in found:
+        return Verdict(ACCEPT, ("ok",), "verdict word read from the reply"), "read"
+    named = [c for c in CODES if c in words][:5]
+    return Verdict(REJECT, tuple(named) or ("unclear",), "verdict word read from the reply"), "read"
 
 
 def decide(first: Verdict | None, second: Verdict | None, round_n: int = 1) -> tuple:
@@ -422,7 +477,8 @@ def may_turn_on(rows, cls: str, needed: int = SHADOW_NEEDED) -> tuple:
     condition of a merge, an approval or an answer still holds. A number that is not allowed counts as 20."""
     if not needed_ok(needed):
         needed = SHADOW_NEEDED
-    mine = [r for r in rows or () if isinstance(r, dict) and r.get("class") == cls and not is_silent(r)]
+    mine = [r for r in rows or () if isinstance(r, dict) and r.get("class") == cls and not is_silent(r)
+            and r.get("match") is not None]  # G-0443: a vote the owner has not decided yet says nothing about agreement, like a silent one
     good = [r for r in mine if r.get("match") is True and not (r.get("panel") == MERGE and r.get("fixed_later"))]
     if needed == 0:
         return True, len(good)

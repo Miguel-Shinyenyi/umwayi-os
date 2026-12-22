@@ -266,7 +266,7 @@ class UnclearAnswerStepTests(PanelCase):
             self.write_tester_events(goal, verdicts)
             self.assertFalse(panelstep.tester_all_passed(self.root, goal, "T-01"), verdicts)
 
-    def test_an_unclear_wait_with_all_checks_passed_is_answered_once(self):
+    def test_an_unclear_wait_with_all_checks_passed_is_answered_again_by_the_panel(self):
         self.rows("answer")
         self.allow("panel_answer")
         goal = self.needs_owner("unclear")
@@ -275,8 +275,9 @@ class UnclearAnswerStepTests(PanelCase):
         self.assertEqual(self.vote(goal), "answered_yes", self.out + self.err)
         self.assertEqual(self.task_state(goal), ("queued", "answered"))
         gs.change_state(self.root, goal, "T-01", "needs owner", "unclear", when=self.when, now=int(self.clock()))
-        self.assertNotIn("answered", self.vote(goal), "a second such wait goes to the owner")
-        self.assertEqual(self.task_state(goal)[0], "needs owner")
+        # G-0441 (owner 2026-12-22): a wait is not the owner's; the panel answers it again, up to 5 times per task and reason
+        self.assertIn("answered", self.vote(goal), "a second such wait is answered again, not handed to the owner")
+        self.assertEqual(self.task_state(goal)[0], "queued")
 
     def test_an_unclear_wait_with_a_failed_check_goes_to_the_owner(self):
         self.rows("answer")

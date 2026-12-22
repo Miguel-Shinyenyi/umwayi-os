@@ -25,6 +25,12 @@ OC = """  - name: oc-guide
 class GuideTurnTests(cs.CmdCase):
     def setUp(self):
         super().setUp()
+        # G-0447: these tests prove the turn over the project's own list; the extra helpers of `roleseats.pool` are tested in test_g0447
+        from unittest import mock
+        from umwayi import roleseats
+        patch = mock.patch.object(roleseats, "pool", lambda root, kind, listed, environ=None: tuple(listed))
+        patch.start()
+        self.addCleanup(patch.stop)
         path = self.root / "agents.yaml"
         path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + OC.replace("{work}", str(self.work)),
                         encoding="utf-8")
