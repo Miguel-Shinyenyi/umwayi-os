@@ -4174,6 +4174,7 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
     workdir (W9.6b) is a worktree umwayi made; the helper then works in it in place of the workdir of agents.yaml."""
     root = _root(root)
     agent = find(load(root, given), name)
+    own_dir = agent.workdir  # G-0454: the agent's own folder, before a goal worktree replaces it
     _opencode_run_options(agent, model, effort)
     if agent.platform == "opencode":
         model = None  # the agent's own model is the one in the inline config; nothing is passed on the command line
@@ -4211,8 +4212,8 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
         """One start of agent `a`, holding the lock of its helper's one session. (run, result), or None when that helper is
         busy (another role holds its session): nothing was started then."""
         with helpersession.use(root, a.name, a.platform, session=getattr(a, "session", None), wait_s=wait_s) as sess:
-            if sess is not None and sess.made_elsewhere():  # G-0398 (Q-1156): a Muse session made in the probe folder cannot resume here
-                sess.create_here()
+            if sess is not None and sess.made_elsewhere(a.workdir, own_dir):  # G-0398 (Q-1156): a Muse session made in the probe folder cannot resume here; G-0454: nor in another folder (a goal worktree)
+                sess.create_here(foreign=sess.record is not None and (sess.record or {}).get("cwd") != "probe")
             if sess is not None and sess.busy:
                 if getattr(sess, "fault", False):  # the lock file could not be opened: no run, no redirect, no wait (G-0328)
                     if not kill.stopped(kill.state(root)):
@@ -4254,7 +4255,7 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
                         made_id = helpersession.new_claude_id(claude_before, claude_home)
                     if a.platform == "codex" and getattr(a, "writes", False) is True:
                         made_id = None  # a builder thread has a write sandbox: a reader never resumes it
-                    sess.note_start(cli_id=made_id, cwd="agent" if a.platform == "muse" else None)  # G-0398 (Q-1156): a Muse agent run always works in its own workdir
+                    sess.note_start(cli_id=made_id, cwd="agent" if a.platform == "muse" else None, folder=a.workdir)  # G-0398 (Q-1156): a Muse agent run always works in its own workdir
                     if made_id is None and a.platform in helpersession.OWN_ID_PLATFORMS and not sess.resume and result.code == 0:
                         result = Result(result.code, [helpersession.LINE_NO_ID % a.name] + list(result.lines))
                     if omode in ("full", "refresh"):  # G-0382: a refresh is recorded too, with the hashes of what was given

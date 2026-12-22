@@ -93,6 +93,11 @@ def project_key(root, environ=None) -> str:
     return "root-" + hashlib.sha256(real.encode("utf-8", "replace")).hexdigest()[:16]
 
 
+def folder_word(folder) -> str:
+    """G-0454: a short hash of a working folder (no path is kept in a record)."""
+    return hashlib.sha256(str(folder).encode("utf-8")).hexdigest()[:16]
+
+
 def helper_session_id(project, agent_name: str, generation: int = 0) -> str:
     """The same project, helper and generation always give the same UUID; any other gives another."""
     text = "\0".join(("umwayi-helper-session", str(project), str(agent_name), str(int(generation))))
@@ -340,12 +345,14 @@ class Session:
         """G-0382: the record, lock and id name of this session: the one name every agent of the helper CLI has."""
         return getattr(self, "_key", None) or session_name(self.agent_name, self.platform)
 
-    def note_start(self, cli_id=None, fresh=False, cwd=None) -> bool:
+    foreign = False  # G-0454: this run works in another folder than the one the Muse session was made in; it makes a session of its own and leaves the record alone
+
+    def note_start(self, cli_id=None, fresh=False, cwd=None, folder=None) -> bool:
         """Write down that the session exists now. Only the holder of the lock writes. False when it could not be written.
         G-0372: `cli_id` is the id a CLI printed (the CLIs that cannot be given one), kept as `cli_id`; `fresh` drops an old one.
         G-0380 (Q-1081): `cwd` is one of `CWD_WORDS`, the working folder the session was created in (Muse resumes a session only
         in the folder it was made in); an older word stays when none is given."""
-        if not self.locked:
+        if not self.locked or self.foreign:
             return False
         old = self.record or {}
         started = old.get("started") or time.strftime("%Y-%m-%d", time.gmtime())
@@ -362,16 +369,29 @@ class Session:
         where = cwd if cwd in CWD_WORDS else (None if fresh or old.get("generation") != self.generation else old.get("cwd"))
         if where in CWD_WORDS:
             record["cwd"] = where
+        if self.platform == "muse":  # G-0454: the folder the session was made in, as a hash (Muse resumes a session only in that folder)
+            word = folder_word(folder) if folder else (None if fresh or old.get("generation") != self.generation else old.get("folder"))
+            if word:
+                record["folder"] = word
         return _write_record(self.root, self.key, record)
 
-    def made_elsewhere(self) -> bool:
+    def made_elsewhere(self, folder=None, own=None) -> bool:
         """G-0398 (Q-1156): True for a Muse session the record says was made in the probe folder. Muse resumes a session only in the
-        folder it was made in, and an agent run always works in its own workdir, so such a run creates a session of its own."""
-        return self.platform == "muse" and bool(self.resume) and (self.record or {}).get("cwd") == "probe"
+        folder it was made in, and an agent run always works in its own workdir, so such a run creates a session of its own.
+        G-0454: also true when `folder` (the folder of this run, a goal worktree for a task builder) is not the folder the session was
+        made in (`folder` of the record; `own`, the agent's own workdir, when the record names none)."""
+        if not (self.platform == "muse" and bool(self.resume)):
+            return False
+        if (self.record or {}).get("cwd") == "probe":
+            return True
+        made = (self.record or {}).get("folder") or (folder_word(own) if own else None)
+        return bool(folder and made and folder_word(folder) != made)
 
-    def create_here(self) -> None:
-        """Forget the id of a session made elsewhere: this start creates one (no resume word); `note_start` then keeps the new id."""
+    def create_here(self, foreign=False) -> None:
+        """Forget the id of a session made elsewhere: this start creates one (no resume word); `note_start` then keeps the new id.
+        G-0454: `foreign` (another folder) leaves the record of the agent's own session untouched."""
         self.resume, self.flags = False, []
+        self.foreign = bool(foreign)
 
     def new_generation(self) -> bool:
         """G-0381 (Q-1090): drop this helper's session and start a new one: the next generation, so a new id (`helper_session_id`),
@@ -392,7 +412,7 @@ class Session:
     def note_oriented(self, size: int) -> bool:
         """Add `oriented` (the date and the size of the text, nothing else) to the record. Only the lock holder writes, and only
         after note_start wrote the record of a run that started."""
-        if not self.locked:
+        if not self.locked or self.foreign:
             return False
         return set_oriented(self.root, self.key, size, given=getattr(self, "given", None))
 

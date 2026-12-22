@@ -70,6 +70,9 @@ def _r(name, label, command, flags, roles, patterns, reset, data="unverified", c
 
 
 _ALL = ("builder", "reviewer", "guide", "tester")
+# G-0454: Droid's free pool used up is answered `402 {"detail":"You're out of free usage. ...","title":"Payment Required","code":"free_droid_core_unavailable"}` with exit 2.
+# That is a usage limit (the model rotation moves on, and when every model says it the helper is out for the day). A bare 402 counts only beside the word payment or usage.
+_FREE_USED_UP = (r"(?i)out of free usage", r"(?i)free_droid_core_unavailable", r"(?i)payment required", r"(?is)\b402\b.{0,200}(payment|usage)", r"(?is)(payment|usage).{0,200}\b402\b")
 _RATE = (r"(?i)rate.?limit", r"(?i)usage.?limit", r"(?i)quota", r"(?i)too many requests", r"\b429\b")  # G-0445: Droid says `"error_code":"usage_limit"`, with an underscore
 
 ROUTES = {
@@ -98,7 +101,7 @@ ROUTES = {
     "amp": _r("amp", "Amp", "amp", ("-x",), ("reviewer", "tester"), _RATE + (r"(?i)out of credits",), "unverified", model_flag="--model",
                 effort_flag=("--effort", "{effort}"), signin="amp login",
                 candidates=("openai/gpt-6-luna", "anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-5", None)),
-    "droid": _r("droid", "Droid", "droid", ("exec",), _ALL, _RATE, "unverified", model_flag="-m", effort_flag=("-r", "{effort}"), prefix_len=1),
+    "droid": _r("droid", "Droid", "droid", ("exec",), _ALL, _RATE + _FREE_USED_UP, "unverified", model_flag="-m", effort_flag=("-r", "{effort}"), prefix_len=1),
     # G-0345 (owner, 2026-12-19): Cursor and Grok are both kept and never run at once. Since 2026-12-19 the x.ai installer links
     # `grok`, `agent`, `gork` and `cursor-agent` to one shared program, so `agent-host` is one lock group. Every flag below is
     # from the CLI's own help read on 2026-12-19, not from a run: `verified` stays False until a probe answers.

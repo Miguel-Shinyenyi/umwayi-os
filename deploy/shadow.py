@@ -268,7 +268,7 @@ def log_today(root, when: str | None = None) -> str:
 SEAT_FAULT_LINE = "seats: the seat code failed, so a run that carries a user's text was not started"
 
 
-LIMIT_WORDS = ("usage limit", "limit reached", "rate limit", "quota")  # the words of umwayi/acp.py `_LIMIT_WORDS`
+LIMIT_WORDS = ("usage limit", "limit reached", "rate limit", "quota", "out of free usage")  # G-0454: Droid's free pool used up;  the words of umwayi/acp.py `_LIMIT_WORDS`
 _LAST: dict = {}
 
 

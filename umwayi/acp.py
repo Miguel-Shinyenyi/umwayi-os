@@ -43,6 +43,7 @@ AUTH_REQUIRED = -32000
 ALLOW, REJECT, ASK = "allow", "reject", "ask"
 SIGN_IN = "Sign in with kiro-cli login, then try again."
 LOAD_NOTE = "Session: opencode load failed (%s), a new session was made"  # G-0423: the one fixed line of a load that did not work
+LOAD_GATE_WAIT = 8.0  # G-0454: seconds a LOADED session gets to confirm the gate; a load fires no session start event, so the plugin may stay silent, and then a new session is made
 GATE_WAIT = 30.0  # seconds after session/new for gate_ready (part 7: the Claude Code canary)
 GATE_NOT_CONFIRMED = "the first gate could not be confirmed in the ACP session"
 MODEL_USED_UP = "the agent's model is used up for now"  # a fixed text; the agent's own error text is never logged
@@ -518,6 +519,13 @@ class Chat:
         if self.session_meta is not None:
             params["_meta"] = self.session_meta
         new = self._try_load(init, params) if self.load_id else None
+        if new is not None and self.gate_ready is not None:  # G-0454: a loaded session must confirm the gate too, or a new one is made in this run
+            self.sid = self.load_id
+            if not self._gate_within(LOAD_GATE_WAIT):
+                self.loaded = False
+                self.sid = None
+                self.load_note = LOAD_NOTE % "gate_not_confirmed"
+                new = None
         if new is None:
             first_ask = time.monotonic()
             new = self._call("session/new", params)
@@ -543,17 +551,23 @@ class Chat:
         if self.expect_model is not None:  # before anything of the owner is sent
             self._check_model(new["result"])
         if self.gate_ready is not None:  # nothing of the owner is sent before the gate is confirmed
-            deadline = time.monotonic() + GATE_WAIT
-            while not self.gate_ready():
-                if time.monotonic() >= deadline:
-                    raise _Failed(GATE_NOT_CONFIRMED, ["The first gate could not be confirmed in the ACP session. "
-                                                       "Nothing was sent."])
-                self._pump()  # the watcher still runs; owner lines wait in self.lines
-                self.interrupted = False
+            if not self._gate_within(GATE_WAIT):
+                raise _Failed(GATE_NOT_CONFIRMED, ["The first gate could not be confirmed in the ACP session. "
+                                                   "Nothing was sent."])
         if self.set_mode is not None:
             answer = self._call("session/set_mode", {"sessionId": self.sid, "modeId": self.set_mode})
             if "error" in answer:
                 raise _Failed(MODE_REFUSED, ["The agent did not accept the default permission mode."])
+
+    def _gate_within(self, seconds: float) -> bool:
+        """True once gate_ready says yes, False after `seconds`. The watcher still runs; owner lines wait in self.lines."""
+        deadline = time.monotonic() + seconds
+        while not self.gate_ready():
+            if time.monotonic() >= deadline:
+                return False
+            self._pump()
+            self.interrupted = False
+        return True
 
     def _try_load(self, init: dict, params: dict):
         """G-0423: `session/load` of the saved id, when the initialize answer advertises `loadSession: true`. Returns the answer shaped
