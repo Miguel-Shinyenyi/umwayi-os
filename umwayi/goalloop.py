@@ -100,7 +100,7 @@ import threading
 import time
 
 from umwayi import budget, fsutil, goal as gl, goalci, goalclaim, goalcombine, goalconflict, goaldraw, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, treedraw, treesync
-from umwayi import goalbranch, goalsync, guidance, kill, rolerotation, rules, taskqueue, trouble, units
+from umwayi import goalbranch, goalsync, guidance, kill, rolerotation, roleseats, rules, taskqueue, trouble, units
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK = gl.OK, gl.NO, gl.ASK
@@ -1792,7 +1792,10 @@ def _guide_turn(ctx, g, environ=None) -> tuple:
             last, last_words = g["guide"], (g["guide_model"], g["guide_effort"])
         else:
             last, last_words = sg["guide"], (sg.get("guide_model") or "", sg.get("guide_effort") or "")
-        start = (names.index(last) + 1) % len(names) if last in names else 0
+        names = roleseats.pool(ctx.root, "guide", names, environ) or names  # G-0447: every helper that is on and can read takes part
+        names = tuple(roleseats.lru(ctx.root, "guide", names, lambda n: getattr(listed.get(n), "platform", None)))  # longest ago first
+        names = tuple(n for n in names if n != last) + ((last,) if last in names else ())  # the last guide sits only when no other is left
+        start = 0
         held = rolerotation.last_helpers(ctx.root).get("guide")  # G-0439: the guide is drawn through the role record; no record, the old turn
         # a helper skip only when a guide of another helper is left; with all guides of one helper the old turn by agent stays
         skip = held is not None and any(getattr(listed.get(n), "platform", None) not in (None, held) for n in names)
@@ -1832,6 +1835,7 @@ def _note_guide(ctx, guide) -> None:
         if rolerotation.last_helpers(ctx.root).get("guide") == plat:  # `_guide_turn` skips that helper, so it is the one left
             ctx.say(rolerotation.repeat_line(guide, "guide"))
         rolerotation.save(ctx.root, "guide", guide, plat)
+        roleseats.mark(ctx.root, "guide", plat)  # G-0447
     except (UmwayiError, OSError, KeyError, TypeError, ValueError):
         return
 

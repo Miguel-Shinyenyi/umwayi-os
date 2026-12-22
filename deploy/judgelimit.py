@@ -22,14 +22,10 @@ def today() -> str:
 
 
 def out_today(root, day=None) -> set:
-    """The names at their limit today. Unreadable or another day: none."""
-    try:
-        data = json.loads((Path(root) / FILE).read_text(encoding="utf-8"))
-        if data.get("day") != (day or today()):
-            return set()
-        return {n for n in data.get("names", []) if isinstance(n, str) and _NAME.fullmatch(n)}
-    except (OSError, ValueError, AttributeError, TypeError):
-        return set()
+    """The names at their limit today. Unreadable or another day: none. (G-0447: the reading lives in `umwayi/roleseats.py`, which
+    the builder, tester and guide draws also use.)"""
+    from umwayi import roleseats
+    return roleseats.out_today(root, day or today())
 
 
 def mark(root, name, day=None) -> bool:

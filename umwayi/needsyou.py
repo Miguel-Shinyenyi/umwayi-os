@@ -18,7 +18,7 @@ from __future__ import annotations
 import os
 import re
 
-from umwayi import rolerotation, clienable, fsutil, probecount, routetable, goalgit as gg, goalpacket as gp, goalstate as gs, goalwhy, goalworktree, kill
+from umwayi import rolerotation, roleseats, clienable, fsutil, probecount, routetable, goalgit as gg, goalpacket as gp, goalstate as gs, goalwhy, goalworktree, kill
 from umwayi.errors import UmwayiError
 
 ENV = "UMWAYI_NEEDS_YOU_PANEL"
@@ -269,7 +269,8 @@ def next_builder(root, goal, task, builders, environ=None):
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
         return None
     listed = _platforms(root)
-    names = [b for b in builders if isinstance(b, str)]
+    names = list(roleseats.pool(root, "builder", [b for b in builders if isinstance(b, str)], environ) or [b for b in builders if isinstance(b, str)])  # G-0447
+    gone = roleseats.out_today(root)
     if current not in names:
         names = names + [current]
     start = names.index(current)
@@ -277,7 +278,7 @@ def next_builder(root, goal, task, builders, environ=None):
     fit = []
     for name in names[start + 1:] + names[:start]:
         plat = listed.get(name)
-        if plat is None or plat == failed or not gp.roles_ok(guide, name, tester):
+        if plat is None or plat == failed or name in gone or not gp.roles_ok(guide, name, tester):
             continue
         if not clienable.agent_is_on(plat, environ):
             continue
@@ -287,7 +288,7 @@ def next_builder(root, goal, task, builders, environ=None):
             continue
         fit.append(name)
     # G-0437: not the helper that held the builder seat last time, unless it is the only one left
-    ordered, _again = rolerotation.order(fit, rolerotation.last_helpers(root).get("builder"), listed.get)
+    ordered, _again = rolerotation.order(roleseats.lru(root, "builder", fit, listed.get), rolerotation.last_helpers(root).get("builder"), listed.get)  # G-0447
     return ordered[0] if ordered else None
 
 
@@ -306,6 +307,7 @@ def swap_builder(root, goal, task, name) -> bool:
         new["builder"] = name
         gs.write_task(root, goal, task, dict(t, **{gs.ROLES_KEY: new}))
         rolerotation.save(root, "builder", name, _platforms(root).get(name, ""))
+        roleseats.mark(root, "builder", _platforms(root).get(name, ""))  # G-0447
         return True
     except (UmwayiError, OSError, KeyError, TypeError, ValueError):
         return False

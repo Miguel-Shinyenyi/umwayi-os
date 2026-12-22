@@ -238,6 +238,12 @@ class BuilderTurnTests(Case):
 
     def setUp(self):
         super().setUp()
+        # G-0447: these tests prove the turn over the project's own list; the extra helpers of `roleseats.pool` are tested in test_g0447
+        from unittest import mock
+        from umwayi import roleseats
+        patch = mock.patch.object(roleseats, "pool", lambda root, kind, listed, environ=None: tuple(listed))
+        patch.start()
+        self.addCleanup(patch.stop)
         path = self.root / "agents.yaml"
         path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + MORE_AGENTS.replace("{work}", str(self.work)),
                         encoding="utf-8")
@@ -344,6 +350,11 @@ class TaskTurnTests(Case):
 
     def setUp(self):
         super().setUp()
+        from unittest import mock as _mock
+        from umwayi import roleseats as _rs
+        _p = _mock.patch.object(_rs, "pool", lambda root, kind, listed, environ=None: tuple(listed))  # G-0447: the turn over the given list
+        _p.start()
+        self.addCleanup(_p.stop)
         path = self.root / "agents.yaml"
         path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + MORE_AGENTS.replace("{work}", str(self.work)),
                         encoding="utf-8")

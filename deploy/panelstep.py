@@ -40,7 +40,7 @@ import time
 from pathlib import Path
 
 from deploy import notify, review, shadow
-from umwayi import failurectx, kill, logbook, needsyou, panel, queuedecide, rolerotation, rules
+from umwayi import failurectx, kill, logbook, needsyou, panel, queuedecide, rolerotation, roleseats, rules
 from umwayi.errors import UmwayiError
 
 VETO_FILE = "STOP-MERGE"
@@ -842,8 +842,10 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
             last_roles = {"builder": template["last_builder"], "tester": template["last_tester"]}
         held = rolerotation.last_helpers(root)  # G-0437: no helper twice in a row in one role
         helper_of = needsyou._platforms(root).get
+        builders = roleseats.pool(root, "builder", builders)  # G-0447: every helper that is on and can write takes part
+        testers = roleseats.pool(root, "tester", testers)  # G-0447: every helper that is on and can read takes part
         if builders:
-            tries = [(b, _builder_words(root, b, approved)) for b in next_builders(builders, last_roles["builder"], (mine.get("guide"), last_roles["tester"]))]
+            tries = [(b, _builder_words(root, b, approved)) for b in roleseats.lru(root, "builder", next_builders(builders, last_roles["builder"], (mine.get("guide"),)), helper_of)]  # G-0447: longest ago first; the last goal's tester may build this one (the tester of THIS goal is drawn after, never the builder)
             tries = [(b, w) for b, w in tries if w is not None]
             order, builder_repeat = rolerotation.order([b for b, _w in tries], held.get("builder"), helper_of)
             tries = [next(t for t in tries if t[0] == b) for b in order]
@@ -853,7 +855,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                       else (tasks[0]["packet"].get("model") or None, tasks[0]["packet"].get("effort") or None))]
         last = (g["tester"], (g.get("tester_model") or "", g.get("tester_effort") or ""))
         for builder, (builder_model, builder_effort) in tries:
-            turn = [(t, _tester_words(root, t, approved)) for t in next_builders(testers, last_roles["tester"], (builder, mine.get("guide")))]
+            turn = [(t, _tester_words(root, t, approved)) for t in roleseats.lru(root, "tester", next_builders(testers, last_roles["tester"], (builder, mine.get("guide"))), helper_of)]
             turn = [(t, w) for t, w in turn if w is not None]
             t_order, tester_repeat = rolerotation.order([t for t, _w in turn], held.get("tester"), helper_of)  # G-0439: the repeat line only when no other candidate was left
             turn = [next(t for t in turn if t[0] == n) for n in t_order][:1]  # the next tester not of the last holder's helper, then the last one as the fall back
@@ -881,6 +883,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                         if only_left[role] and held.get(role) is not None and helper_of(who) == held[role]:
                             out(rolerotation.repeat_line(who, role))
                         rolerotation.save(root, role, who, helper_of(who) or "")
+                        roleseats.mark(root, role, helper_of(who) or "")  # G-0447
                     if builders:
                         out(f"Panel: the builder of goal {goal} is {builder}: the builders of this project take turns.")
                     if testers:
