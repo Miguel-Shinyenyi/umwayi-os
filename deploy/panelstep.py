@@ -1128,6 +1128,10 @@ def _replan_step(root, goal: str, first, second, auto, environ, out):
         if not needsyou.note_refused(root, goal, n, words, titles):
             return None
         _day_gate(root, environ, quiet.append, count_it=True)  # G-0492: the one count of this replan, after the last way out
+        for line in quiet:  # G-0494: the line of a paused limit says the count is not enforced; the owner testing needs it in the log
+            if "counted, not enforced" in line:
+                out(line)
+                break
         out(needsyou.round_line(n, goal, words))
         return "replan"
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
