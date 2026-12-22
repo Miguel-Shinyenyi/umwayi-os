@@ -3,6 +3,7 @@ All with fakes: a fake clock and fake judges that count asks and seconds; no Mod
 import dataclasses
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -118,7 +119,8 @@ class PrimerOutTests(unittest.TestCase):
     def test_agent_run_spends_one_process_not_two_and_the_judge_is_marked_out(self):
         root = tempfile.mkdtemp()
         procs = []
-        refusal = "umwayi: nothing was started (exit 2): every model is used up until 2026-12-22 18:33 UTC"
+        later = time.strftime("%Y-%m-%d %H:%M", time.gmtime(time.time() + 3600))  # the return time must lie in the future on any day
+        refusal = f"umwayi: nothing was started (exit 2): every model is used up until {later} UTC"
 
         def fake_proc(r, helper, text):
             procs.append(text)
