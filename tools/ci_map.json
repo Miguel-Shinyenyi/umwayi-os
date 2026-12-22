@@ -445,6 +445,7 @@
   "tests/test_g0458_judge_not_builder.py": [],
   "tests/test_g0459_auto_hard_stop.py": ["umwayi.json"],
   "tests/test_g0460_session_text.py": [],
+  "tests/test_g0461_replan_data_e2e.py": ["umwayi.json"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
