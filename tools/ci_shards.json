@@ -1668,6 +1668,18 @@
    "seconds": 8.6,
    "shard": 2
   },
+  "tests/test_g0466_limit_marks_agent.py": {
+   "seconds": 8.6,
+   "shard": 4
+  },
+  "tests/test_g0466_load_model_again.py": {
+   "seconds": 8.6,
+   "shard": 3
+  },
+  "tests/test_g0467_hermes_not_read_only.py": {
+   "seconds": 8.6,
+   "shard": 1
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

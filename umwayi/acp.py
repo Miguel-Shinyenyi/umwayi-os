@@ -549,6 +549,8 @@ class Chat:
                           ["The agent gave no usable session id. The chat ended (exit 2)."])
         self.sid = sid
         if self.expect_model is not None:  # before anything of the owner is sent
+            if self.loaded:  # G-0466 (opencode issue 70825): a loaded session may drop the chosen model, so it is chosen again
+                new = {"result": self._choose_model_again(new["result"])}
             self._check_model(new["result"])
         if self.gate_ready is not None:  # nothing of the owner is sent before the gate is confirmed
             if not self._gate_within(GATE_WAIT):
@@ -588,6 +590,29 @@ class Chat:
         result = answer.get("result") if isinstance(answer.get("result"), dict) else {}
         self.loaded = True
         return {"result": dict(result, sessionId=self.load_id)}
+
+    def _choose_model_again(self, result: dict) -> dict:
+        """G-0466: after `session/load`, send the model choice again when the answer does not already name the agent's model. The
+        stable `session/set_config_option` (configId `model`) when the answer lists the `model` option or no `models` block; the older
+        `session/set_model` (modelId) when the answer has only a `models` block. Returns the answer's result with the new option list
+        (or a `model` option made from the accepted choice). A refusal ends the chat like a wrong model (MODEL_MISMATCH)."""
+        options = result.get("configOptions")
+        for o in options if isinstance(options, list) else []:
+            if isinstance(o, dict) and o.get("id") == MODEL_OPTION and o.get("currentValue") == self.expect_model:
+                return result
+        if not isinstance(options, list) and isinstance(result.get("models"), dict):
+            if result["models"].get("currentModelId") == self.expect_model:
+                return dict(result, configOptions=[{"id": MODEL_OPTION, "currentValue": self.expect_model}])
+            answer = self._call("session/set_model", {"sessionId": self.sid, "modelId": self.expect_model})
+        else:
+            answer = self._call("session/set_config_option", {"sessionId": self.sid, "configId": MODEL_OPTION, "value": self.expect_model})
+        if "error" in answer:
+            raise _Failed(MODEL_MISMATCH, [f"The agent did not take the model {safe_text(self.expect_model)} after loading the session. "
+                                           "The chat ended (exit 2)."])
+        got = answer.get("result") if isinstance(answer.get("result"), dict) else {}
+        if isinstance(got.get("configOptions"), list):
+            return dict(result, configOptions=got["configOptions"])
+        return dict(result, configOptions=[{"id": MODEL_OPTION, "currentValue": self.expect_model}])  # accepted without a list: the choice stands
 
     def _check_model(self, result: dict) -> None:
         """The `model` config option must be there and its currentValue must be exactly the agent's model."""

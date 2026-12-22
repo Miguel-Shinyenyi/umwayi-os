@@ -122,7 +122,7 @@ class WarmTests(unittest.TestCase):
             n = container.warm_opencode_agents(self.PROJECT, lines.append, which=lambda name: "/usr/bin/opencode", runner=fake,
                                                agents_of=lambda root: ["oc-a", "oc-b"])
         self.assertEqual(n, 2)
-        self.assertEqual(lines, ["OpenCode catalog: 29 models listed for oc-a", "OpenCode catalog: 29 models listed for oc-b"])
+        self.assertEqual(lines, ["OpenCode warm up: oc-a ok (0 s)", "OpenCode warm up: oc-b ok (0 s)"])
         for (argv, env), name in zip(calls, ("oc-a", "oc-b")):
             self.assertIn(f"OPENCODE_DB={self.PROJECT.home}/root/.umwayi/opencode/{name}.db".replace("/private", ""), " ".join(argv).replace("/private", ""))
             self.assertEqual(argv[-2:], ["/usr/bin/opencode", "models"])
@@ -134,8 +134,16 @@ class WarmTests(unittest.TestCase):
             n = container.warm_opencode_agents(self.PROJECT, lines.append, which=lambda name: "oc", runner=lambda *a: next(results),
                                                agents_of=lambda root: ["oc-a", "oc-b"])
         self.assertEqual(n, 1)
-        self.assertEqual(lines[0], "project self: OpenCode catalog warm up failed for oc-a (exit 1)")
-        self.assertEqual(lines[1], "OpenCode catalog: 5 models listed for oc-b")
+        self.assertEqual(lines, ["OpenCode warm up: oc-a failed (0 s)", "OpenCode warm up: oc-b ok (0 s)"])  # G-0466
+
+    def test_g0466_no_agent_found_is_one_line_not_silence(self):
+        lines = []
+        self.assertEqual(container.warm_opencode_agents(self.PROJECT, lines.append, agents_of=lambda root: []), 0)
+        self.assertEqual(lines, ["OpenCode warm up: no OpenCode agent found (none listed)"])
+        lines.clear()
+        self.assertEqual(container.warm_opencode_agents(self.PROJECT, lines.append), 0)  # no agents.yaml in the temp root
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("OpenCode warm up: no OpenCode agent found"))
 
     def test_the_switch_turns_it_off(self):
         with mock.patch.dict("os.environ", {"UMWAYI_OPENCODE_OWN_DB": "0"}):

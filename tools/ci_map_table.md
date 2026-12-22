@@ -251,6 +251,8 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0457_panel_guarantees.py` | `adapters`, `umwayi.json` |
 | `tests/test_g0459_auto_hard_stop.py` | `umwayi.json` |
 | `tests/test_g0461_replan_data_e2e.py` | `umwayi.json` |
+| `tests/test_g0466_limit_marks_agent.py` | `adapters` |
+| `tests/test_g0467_hermes_not_read_only.py` | `docs` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |
