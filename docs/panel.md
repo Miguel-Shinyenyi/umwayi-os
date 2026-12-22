@@ -61,7 +61,7 @@ A pull request that goes to the owner for a reason outside the vote (the never l
   3. the head holds the tip of main (Q-0469): `git rev-list --count HEAD..origin/main` is 0, else the step refuses with `behind_main` and no judge runs, before the number check below;
   4. both judges accept, after at most one second round; two rejects go back to the builder as a fix try; so does the first split of a task, once; a later split goes to the owner;
   5. CI is green, there is no conflict, the logbook chain is whole, and the three agents differ;
-  6. shadow mode has at least 20 rows of the pull request's class, the newest 20 all matching the owner (G-0418: an old disagreement no longer blocks for ever, a new one resets the count), none fixed afterwards;
+  6. shadow mode has at least 20 rows of the pull request's class, the newest 20 all matching the owner (G-0418: an old disagreement no longer blocks for ever, a new one resets the count), none fixed afterwards; a row with no owner decision yet counts like a silent row, for nobody (G-0443);
   7. the rules gate answers Yes to `goal_merge` for that class, with its entry written. With no Yes rule of the owner this is Ask me first, and nothing merges;
   8. the owner is told over ntfy and has the veto window (3 minutes; the owner, 2026-12-12: 30 was too long for now): a file `STOP-MERGE` in the root, or the kill switch, stops it;
   9. the head is still the one that was judged and still holds the tip of main. The merge command names that head, so a pull request that moved, or that main moved past in the window, is not merged.

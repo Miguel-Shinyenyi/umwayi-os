@@ -470,7 +470,8 @@ def may_turn_on(rows, cls: str, needed: int = SHADOW_NEEDED) -> tuple:
     condition of a merge, an approval or an answer still holds. A number that is not allowed counts as 20."""
     if not needed_ok(needed):
         needed = SHADOW_NEEDED
-    mine = [r for r in rows or () if isinstance(r, dict) and r.get("class") == cls and not is_silent(r)]
+    mine = [r for r in rows or () if isinstance(r, dict) and r.get("class") == cls and not is_silent(r)
+            and r.get("match") is not None]  # G-0443: a vote the owner has not decided yet says nothing about agreement, like a silent one
     good = [r for r in mine if r.get("match") is True and not (r.get("panel") == MERGE and r.get("fixed_later"))]
     if needed == 0:
         return True, len(good)

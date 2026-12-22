@@ -429,6 +429,7 @@
   "tests/test_g0441_recheck_loops.py": ["umwayi.json"],
   "tests/test_g0442_merge_identity.py": [],
   "tests/test_g0442_session_stores.py": [],
+  "tests/test_g0443_pending_rows.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
