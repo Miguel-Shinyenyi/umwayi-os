@@ -1,0 +1,263 @@
+"""G-0450 (owner, 2026-12-22: "it needs to be outside the slice so that the slices starting and ending do not affect it"): the helper
+session stores kept on the project Volume OUTSIDE the numbered snapshots.
+
+What is kept (a unit each): the per agent OpenCode databases and id records and the umwayi ledgers of `<root>/.umwayi` (key: the agent
+name), and the CLI session folders and state databases of `snapshot.SESSION_PATHS` and `snapshot.STATE_FILES` (key: the path). They run
+on the container's own disk during a slice (file locks work there, SQLite never runs on the Volume) and are copied to
+`<store>/sessions/` by a plain file copy: a temporary name, a flush, a rename; a SQLite file by `VACUUM INTO` (a consistent copy, never
+a copy of an open database). A restore at the start of a slice runs AFTER the snapshot restore and puts the store's copy over what the
+snapshot gave, so an old snapshot never rolls a session back. Copies go out after a change (the parent checks `changed` every minute, the
+place that already sees the home while the driver runs), on the half hour and at the end of a slice.
+
+Caps: a database 20 MB, a folder unit 50 MB, the whole store 400 MB (the oldest unit goes first). Never a login: nothing under
+`snapshot.LOGIN_PATHS` that is not a session path is copied, and an OpenCode database with a `credential` or `account` table that has a
+row is refused (the table names and a row count are read, never a value). Files are 0600, folders 0700. Fixed lines:
+`Session store: restored N agents (X KB).` and `Session store: saved NAME (X KB).`"""
+from __future__ import annotations
+
+import os
+import shutil
+import sqlite3
+import stat as _stat
+from pathlib import Path
+
+from deploy import snapshot
+
+STORE = "sessions"
+DB_CAP = 20 * 1024 * 1024
+UNIT_CAP = 50 * 1024 * 1024
+TOTAL_CAP = 400 * 1024 * 1024
+LINE_RESTORED = "Session store: restored %d agents (%d KB)."
+LINE_SAVED = "Session store: saved %s (%d KB)."
+LINE_REFUSED = "Session store: %s not saved (it holds a sign in table with rows)."
+_CRED_TABLES = ("credential", "account", "control_account")
+_PREFIX_ROOT, _PREFIX_HOME = "root", "home"
+
+
+def _units(home) -> list:
+    """(key, kind, source Path, relative path under the store) of everything that may be kept. Names only."""
+    home = Path(home)
+    out = []
+    umw = home / "root" / ".umwayi"
+    for sub in ("opencode", "sessions"):
+        folder = umw / sub
+        try:
+            names = sorted(p for p in folder.iterdir() if p.is_file() and not p.is_symlink() and not p.name.endswith((".tmp", "-wal", "-shm")))
+        except OSError:
+            continue
+        for p in names:
+            key = p.name.split(".", 1)[0]
+            out.append((key, "db" if p.suffix == ".db" else "file", p, Path(_PREFIX_ROOT) / ".umwayi" / sub / p.name))
+    for rel in snapshot.SESSION_PATHS:
+        p = home / rel
+        if p.is_dir() and not p.is_symlink():
+            out.append((rel, "tree", p, Path(_PREFIX_HOME) / rel))
+    for rel in snapshot.STATE_FILES:
+        p = home / rel
+        if not rel.endswith(("-wal", "-shm")) and p.is_file() and not p.is_symlink():
+            out.append((rel, "db", p, Path(_PREFIX_HOME) / rel))
+    return out
+
+
+def _signature(path: Path, kind: str):
+    try:
+        if kind != "tree":
+            st = path.stat()
+            wal = path.with_name(path.name + "-wal")
+            return (st.st_size, st.st_mtime_ns, wal.stat().st_mtime_ns if wal.exists() else 0)
+        size, newest = 0, 0
+        for dirpath, dirs, files in os.walk(path, followlinks=False):
+            dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(dirpath, d))]
+            for f in files:
+                try:
+                    st = os.lstat(os.path.join(dirpath, f))
+                except OSError:
+                    continue
+                size += st.st_size
+                newest = max(newest, st.st_mtime_ns)
+        return (size, newest, 0)
+    except OSError:
+        return None
+
+
+def credential_rows(db: Path) -> int:
+    """How many rows the sign in tables of a database hold: table names and a count, never a value. -1 when it cannot be read."""
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        try:
+            names = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            return sum(con.execute(f'SELECT count(*) FROM "{t}"').fetchone()[0] for t in _CRED_TABLES if t in names)
+        finally:
+            con.close()
+    except (sqlite3.Error, OSError):
+        return -1
+
+
+def _write_atomic(dest: Path, writer) -> bool:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(dest.parent, 0o700)
+    tmp = dest.with_name(dest.name + ".tmp")
+    try:
+        tmp.unlink()
+    except OSError:
+        pass
+    writer(tmp)
+    fd = os.open(tmp, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, dest)
+    return True
+
+
+def _copy_db(src: Path, dest: Path) -> bool:
+    """A consistent copy of a SQLite file: VACUUM INTO a temporary name, then a rename."""
+    def writer(tmp):
+        con = sqlite3.connect(f"file:{src}?mode=ro", uri=True, timeout=10)
+        try:
+            con.execute("VACUUM INTO ?", (str(tmp),))
+        finally:
+            con.close()
+    return _write_atomic(dest, writer)
+
+
+def _copy_tree(src: Path, dest: Path, cap: int) -> int:
+    """Copy the plain files of a folder (no link, no file over the unit cap, a file named like a credential never). Bytes copied, or -1 over the cap."""
+    total = 0
+    files = []
+    for dirpath, dirs, names in os.walk(src, followlinks=False):
+        dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(dirpath, d))]
+        for n in names:
+            full = Path(dirpath) / n
+            try:
+                st = os.lstat(full)
+            except OSError:
+                continue
+            if not stat_regular(st) or st.st_size > snapshot.SESSION_MAX_FILE:
+                continue
+            files.append((full, st.st_size))
+            total += st.st_size
+    if total > cap:
+        return -1
+    for full, _size in files:
+        rel = full.relative_to(src)
+        _write_atomic(dest / rel, lambda tmp, f=full: (shutil.copyfile(f, tmp), shutil.copystat(f, tmp)))
+    return total
+
+
+def stat_regular(st) -> bool:
+    return _stat.S_ISREG(st.st_mode)
+
+
+def _save_unit(store, unit):
+    key, kind, src, rel = unit
+    dest = Path(store) / STORE / rel
+    if kind == "db":
+        if src.stat().st_size > DB_CAP * 2:
+            return None
+        if rel.parts[:3] == (_PREFIX_ROOT, ".umwayi", "opencode") and credential_rows(src) != 0:
+            return "refused"
+        _copy_db(src, dest)
+        got = dest.stat().st_size
+        if got > DB_CAP:
+            dest.unlink()
+            return None
+        return got
+    if kind == "file":
+        _write_atomic(dest, lambda tmp: shutil.copyfile(src, tmp))
+        return dest.stat().st_size
+    if dest.exists():
+        shutil.rmtree(dest, ignore_errors=True)
+    got = _copy_tree(src, dest, UNIT_CAP)
+    return None if got < 0 else got
+
+
+def save_changed(store, home, seen: dict, out=print, force: bool = False) -> int:
+    """Copy every unit whose signature changed since `seen` (a dict the caller keeps), or all with `force`. Returns how many were saved.
+    Never raises: a unit that cannot be copied is left as the store had it."""
+    saved = 0
+    try:
+        for unit in _units(home):
+            key, kind, src, rel = unit
+            sig = _signature(src, kind)
+            if sig is None or (not force and seen.get(str(rel)) == sig):
+                continue
+            try:
+                got = _save_unit(store, unit)
+            except (OSError, sqlite3.Error, ValueError):
+                continue
+            seen[str(rel)] = sig
+            if got == "refused":
+                out(LINE_REFUSED % key)
+            elif got is not None:
+                saved += 1
+                out(LINE_SAVED % (key, max(1, int(got) // 1024)))
+        _trim(store)
+    except Exception:  # noqa: BLE001  a copy that cannot be made never stops a slice
+        pass
+    return saved
+
+
+def _trim(store) -> None:
+    """The whole store is at most TOTAL_CAP: the oldest files go first."""
+    base = Path(store) / STORE
+    files = []
+    for dirpath, _dirs, names in os.walk(base):
+        for n in names:
+            p = Path(dirpath) / n
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            files.append((st.st_mtime, st.st_size, p))
+    total = sum(f[1] for f in files)
+    for _m, size, p in sorted(files):
+        if total <= TOTAL_CAP:
+            break
+        try:
+            p.unlink()
+            total -= size
+        except OSError:
+            pass
+
+
+def restore(store, home, owner=None, chown=None, out=print) -> int:
+    """Copy the store into `home` over whatever the snapshot gave, at the start of a slice and before any helper runs. Returns how many
+    agents (units) came back. `owner` is (uid, gid) for `chown`, both optional. Never raises."""
+    base = Path(store) / STORE
+    count, total = 0, 0
+    try:
+        if not base.is_dir():
+            return 0
+        for dirpath, _dirs, names in os.walk(base):
+            for n in names:
+                if n.endswith(".tmp"):
+                    continue
+                src = Path(dirpath) / n
+                rel = src.relative_to(base)
+                dest = Path(home) / rel.relative_to(rel.parts[0]) if rel.parts[0] == _PREFIX_HOME else Path(home) / "root" / rel.relative_to(_PREFIX_ROOT)
+                if snapshot.is_login_path(str(dest.relative_to(home))) or src.is_symlink():
+                    continue
+                try:
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = dest.with_name(dest.name + ".restore")
+                    shutil.copyfile(src, tmp)
+                    os.chmod(tmp, 0o600)
+                    os.replace(tmp, dest)
+                    if owner is not None and chown is not None:
+                        part = dest
+                        while part != Path(home) and Path(home) in part.parents:
+                            chown(part, *owner)
+                            part = part.parent
+                    count += 1
+                    total += dest.stat().st_size
+                except OSError:
+                    continue
+        agents = {p.name.split(".", 1)[0] for p in base.rglob("*") if p.is_file() and not p.name.endswith(".tmp")}
+        if count:
+            out(LINE_RESTORED % (len(agents), max(1, total // 1024)))
+        return len(agents) if count else 0
+    except Exception:  # noqa: BLE001
+        return 0

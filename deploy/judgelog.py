@@ -140,6 +140,9 @@ class JudgeLog:
             v, how = panel.parse_lenient(text, found[-1]) if (found and isinstance(text, str)) else (None, "silent")
             if v is not None and v.verdict in ("accept", "reject") and how == "strict":
                 self.last[agent] = v
+                if isinstance(root_for_ledger := self.root, (str, bytes)) or hasattr(root_for_ledger, "__fspath__"):
+                    from umwayi import sessionledger  # G-0450: the verdict word stays in the agent's ledger
+                    sessionledger.note(root_for_ledger, agent, "judge", "verdict " + v.verdict)
                 codes = _codes(v)
                 self.out(f"Panel judge {agent}: answered with a verdict ({v.verdict}{', ' + codes if codes else ''}).")
                 return

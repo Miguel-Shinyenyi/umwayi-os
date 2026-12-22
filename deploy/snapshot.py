@@ -168,8 +168,17 @@ def session_parents() -> tuple:
     return tuple(out)
 
 
+STORE_ONLY = ("root/.umwayi/opencode",)  # G-0450: the per agent OpenCode databases live in the session store (`deploy/sessionstore.py`), never in a snapshot
+
+
+def is_store_only(name: str) -> bool:
+    """True for a path that only the session store keeps (a database of 15 MB or more per agent, never a login)."""
+    rel = _rel(name)
+    return any(rel == path or rel.startswith(path + "/") for path in STORE_ONLY)
+
+
 def _without_logins(info: tarfile.TarInfo):
-    return None if is_login_path(info.name) else info
+    return None if is_login_path(info.name) or is_store_only(info.name) else info
 
 
 def _session_filter(info: tarfile.TarInfo):
@@ -344,6 +353,7 @@ def restore(store, home) -> int | None:
                 # (G-0364: the plain folder entry above a session path, `.claude`, is kept; what else is in it is not)
                 # G-0382: the `.codex` entry is kept only with a state file inside it (an empty one is a sign in folder)
                 state_dirs = {_rel(m.name).rsplit("/", 1)[0] for m in members if _rel(m.name) in STATE_FILES}
+                members = [m for m in members if not is_store_only(m.name)]
                 members = [m for m in members if (not is_login_path(m.name) or (m.isdir() and _rel(m.name) in session_parents()
                                                   and (_rel(m.name) in state_dirs or _rel(m.name) not in STATE_PARENTS)))
                            and not (m.islnk() and is_login_path(m.linkname))]

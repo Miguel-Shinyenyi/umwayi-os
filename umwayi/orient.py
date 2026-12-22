@@ -333,7 +333,15 @@ def for_start(root, agent, session, prompt, build_map=None, environ=None):
     if role and not prompt.startswith("<orientation"):  # a warm turn carries its own text
         text = role + out[0]
         if len(text.encode("utf-8")) <= MAX_PROMPT:
-            return (text,) + tuple(out[1:])
+            out = (text,) + tuple(out[1:])
+    if session is None or not getattr(session, "resume", False):  # G-0450: the helper's own session is new: its ledger stands in for the conversation
+        try:
+            from umwayi import sessionledger
+            led = sessionledger.prefix(root, getattr(agent, "name", None))
+            if led and len((led + out[0]).encode("utf-8")) <= MAX_PROMPT:
+                out = (led + out[0],) + tuple(out[1:])
+        except Exception:  # noqa: BLE001  a ledger never stops a start
+            pass
     return out
 
 

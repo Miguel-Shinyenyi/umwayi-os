@@ -63,7 +63,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from umwayi import __version__, acp, agentflags, budget, clienable, codemap, confine, credits, helpersession, kill, logbook, miniyaml, modelturn, muse, orient, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, watched
+from umwayi import __version__, acp, agentflags, budget, clienable, codemap, confine, credits, helpersession, kill, logbook, miniyaml, modelturn, muse, opencodesession, orient, sessionledger, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 AGENTS_FILE = "agents.yaml"
@@ -316,7 +316,7 @@ OPENCODE_PLUGIN_DIR = "adapters/opencode/plugin"  # the umwayi plugin, written i
 OPENCODE_CONFIG_VAR = "OPENCODE_CONFIG_CONTENT"  # the one OPENCODE_ name the child gets, set by umwayi
 # The child environment of every OpenCode program (10.R13.4): the names of 10.R11.9 without the two Claude Code
 # ones (CLAUDE_CONFIG_DIR, CLAUDE_AGENT_ACP_PROTOCOL), each only if set. Nothing else is passed: no provider key,
-# no cloud variable, no OPENCODE_ name (among them OPENCODE_API_KEY, OPENCODE_CONFIG, OPENCODE_CONFIG_DIR,
+# no cloud variable, no OPENCODE_ name of the environment (G-0450: umwayi itself sets OPENCODE_DB to the agent's own database path; among them OPENCODE_API_KEY, OPENCODE_CONFIG, OPENCODE_CONFIG_DIR,
 # OPENCODE_DB, OPENCODE_PASSWORD and OPENCODE_DISABLE_PROJECT_CONFIG), no NODE_OPTIONS, NODE_PATH or BUN_ name.
 OPENCODE_ENV_NAMES = ("HOME", "USER", "LOGNAME", "PATH", "SHELL", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE",
                       "LC_MESSAGES", "TZ", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
@@ -3448,6 +3448,10 @@ class _Run:
             env = login_env(os.environ)  # the allow list plus only what a browser sign-in needs (10.R12.9)
         elif self._opencode():
             env = opencode_env(os.environ, self.opencode_config)  # the allow list of 10.R13.4 and the inline config
+            if self.mode == RUN and getattr(self, "prompt", None) is not None and os.environ.get("UMWAYI_OPENCODE_OWN_DB") != "0" and opencodesession.ensure_dir(self.root):  # G-0450: the agent's own database; a planted OPENCODE_DB of the environment is still never passed
+                env["OPENCODE_DB"] = opencodesession.db_path(self.root, self.agent.name) or ""
+                if not env["OPENCODE_DB"]:
+                    del env["OPENCODE_DB"]
         elif self._claude_acp():
             env = child_env(os.environ)  # the allow list of 10.R11.9
         elif enforced:
@@ -3975,10 +3979,13 @@ class _Run:
         agent's message text on standard output, and the end at the first answer. The process is then stopped as after a
         chat. No second prompt, no retry; an Ask me first is rejected."""
         a = self.agent
+        load = opencodesession.saved_id(self.root, a.name, a.workdir)  # G-0450: the session of the last run, loaded again when the agent has its database
         run = acp.Run(self.proc, out=self.out or sys.stdout, workdir=a.workdir, permission=self._permission, tick=self._tick,
                       client_version=__version__, prompt=self.prompt, tick_interval=WATCH_INTERVAL,
-                      gate_ready=self._opencode_ready, expect_model=a.model, sign_in=OPENCODE_SIGN_IN)
+                      gate_ready=self._opencode_ready, expect_model=a.model, sign_in=OPENCODE_SIGN_IN, load_id=load)
         outcome = run.run()
+        if getattr(run, "sid", None):
+            opencodesession.save_id(self.root, a.name, run.sid, a.workdir)
         if outcome[0] == "stopped":
             return self._tick_stop(outcome[1])
         if outcome[0] == "failed":
@@ -4214,6 +4221,10 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
                        worktree=None if workdir is None else os.path.basename(a.workdir), scope_file=scope_file,
                        task_id=task_id, session=sess)
             result = run.go()
+            try:  # G-0450: one fixed fact in the agent's ledger (an exit word and the day), for a helper whose own session is lost
+                sessionledger.note(root, a.name, "agent", "run exit %d" % int(result.code), day=str(clock())[:10])
+            except Exception:  # noqa: BLE001
+                pass
             try:  # G-0449: a usage limit in any role writes the at-limit record that every draw reads (an agent with `models:` turns instead)
                 if result.code != 0 and not a.models and (getattr(run, "model_used_up", False) is True
                                                            or (a.platform in routeplatform.declared() and _LAST_ROUTE.get("klass") == "usage_limit")):

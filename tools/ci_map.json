@@ -436,6 +436,7 @@
   "tests/test_g0447_all_role_rotation.py": [],
   "tests/test_g0448_model_rotation_all.py": [],
   "tests/test_g0449_limits_session_muse.py": [],
+  "tests/test_g0450_session_holding.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

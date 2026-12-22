@@ -152,7 +152,7 @@ def records_in_mode(root, environ=None) -> int:
     """How many session records of the current mode exist in the root (names only, no read of a record). Shared mode counts the
     `shared-*` records; per agent mode counts every other record (an OpenCode record has its agent name in both modes)."""
     try:
-        names = [x.name[:-5] for x in _dir(root).iterdir() if x.is_file() and x.name.endswith(".json")]
+        names = [x.name[:-5] for x in _dir(root).iterdir() if x.is_file() and x.name.endswith(".json") and "." not in x.name[:-5]]  # G-0450: a ledger or an OpenCode id file (NAME.ledger.json) is no record
     except OSError:
         return 0
     if per_agent(environ):

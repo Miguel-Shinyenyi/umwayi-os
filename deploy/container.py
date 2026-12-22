@@ -21,7 +21,7 @@ import threading
 import time
 import uuid
 
-from deploy import driver, logins as login_store, seed, snapshot
+from deploy import driver, logins as login_store, seed, sessionstore, snapshot
 from umwayi import muse as muse_route
 from umwayi import routeplatform
 
@@ -749,6 +749,16 @@ def _hermes_copy(src_base, dst_base, rel, *, only_changed=False) -> bool:
     return True
 
 
+def _user_ids(project):
+    """(uid, gid) of the project's user, or None when there is no such user (a test with a fake runner)."""
+    try:
+        import pwd
+        found = pwd.getpwnam(project.user)
+        return found.pw_uid, found.pw_gid
+    except (KeyError, ImportError, TypeError):
+        return None
+
+
 def hermes_handoff(project, run=_run, out=print) -> str:
     """Hand `/opt/hermes` to the project user and put the owner's Hermes state (sign in, provider choice, sessions) into its data
     root. One fixed line, plus a count line when state files were placed. Returns `absent`, `handed` or `failed`. It never raises
@@ -893,6 +903,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             result["restored"] = snapshot.restore(store, project.home)
         if not ensure_user(project, run, exists):
             return dict(result, exit=2, why="user_not_made")
+        # G-0450: the helper session stores come back from the Volume AFTER the snapshot, so an old snapshot never rolls a session back
+        sessionstore.restore(store, project.home, _user_ids(project), chown, out)
         staged = seed.apply(store, project.home, (owner_of or _owner_of)(project), chown, out, project.id)
         if staged is not None:
             result["seed"] = staged
@@ -986,6 +998,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
                               owner=(owner_of or _owner_of)(project), probe=probe)
             driver_s = max(60, slice_s - int(used))  # the driver gets the slice that is left
 
+        kept_stores = {}  # G-0450: the signature of each session unit as last copied out
+
         def keep_flag():
             waited = 0
             while not done.wait(FLAG_EVERY_S):
@@ -994,6 +1008,11 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
                         reload()
                     mirror_flag(project, store)
                 except Exception:  # noqa: BLE001  a Volume that cannot be read again leaves the flag as it was
+                    pass
+                try:  # G-0450: a store a helper run changed is copied out within a minute, so a killed slice loses at most one run
+                    if sessionstore.save_changed(store, project.home, kept_stores, out):
+                        commit()
+                except Exception:  # noqa: BLE001
                     pass
                 waited += FLAG_EVERY_S
                 if waited >= LIVE_SNAPSHOT_S and not done.is_set():
@@ -1011,6 +1030,11 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         except subprocess.TimeoutExpired:
             result["exit"], result["why"] = 2, "driver_timeout"
         done.set()
+        try:  # G-0450: the last copy of the session stores, whatever the snapshot does
+            if sessionstore.save_changed(store, project.home, kept_stores, out, force=True):
+                commit()
+        except Exception:  # noqa: BLE001
+            pass
         if logins:  # the sign ins leave the home before the snapshot is written
             _note_refused(result, _end_logins(project, login_base, save_logins, logins_commit, out))
         skipped = snapshot.sessions_over_cap(project.home)  # G-0344 point 1: a session file over the cap is left out, and said
