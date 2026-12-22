@@ -7,6 +7,7 @@ https://code.claude.com/docs/en/errors (lists `You've hit your session limit`, `
 OpenCode (`Free usage exceeded, subscribe to Go`, no time named): https://github.com/anomalyco/opencode/issues/32391"""
 import json
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from umwayi import limitwindows as lw, verdictwhy
@@ -35,6 +36,17 @@ class ClockTests(unittest.TestCase):
     def test_zone_in_brackets(self):
         self.assertEqual(self.wait("You've hit your limit \u00b7 resets 8pm (Europe/Berlin)"), 11 * 3600)  # 19:00 UTC in January
         self.assertEqual(self.wait("You've hit your limit \u00b7 resets 4:30pm (Asia/Calcutta)"), 3 * 3600)  # 16:30 IST is 11:00 UTC
+
+    def test_a_legacy_zone_name_is_read_when_the_machine_has_only_the_new_name(self):
+        import zoneinfo
+        real = zoneinfo.ZoneInfo
+
+        def only_new(name, *a, **k):
+            if name == "Asia/Calcutta":
+                raise zoneinfo.ZoneInfoNotFoundError(name)  # a tz data without the legacy links
+            return real(name, *a, **k)
+        with mock.patch("zoneinfo.ZoneInfo", only_new):
+            self.assertEqual(self.wait("resets 4:30pm (Asia/Calcutta)"), 3 * 3600)
 
     def test_utc_word(self):
         self.assertEqual(self.wait("resets 3pm UTC"), 7 * 3600)

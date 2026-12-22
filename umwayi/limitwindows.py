@@ -88,10 +88,8 @@ def _clock(text, now):
         return None
     zone = m.group(4)
     if zone:
-        try:
-            from zoneinfo import ZoneInfo
-            tz = ZoneInfo(zone)
-        except Exception:  # unknown zone, or no zone data on this machine
+        tz = _zone(zone)
+        if tz is None:  # unknown zone, or no zone data on this machine
             return None
         local = datetime.datetime.fromtimestamp(now, tz)
         cand = local.replace(hour=hh, minute=mm, second=0, microsecond=0)
@@ -102,6 +100,29 @@ def _clock(text, now):
     t = time.gmtime(now)
     found = calendar.timegm((t.tm_year, t.tm_mon, t.tm_mday, hh, mm, 0))
     return found + 86400 if found <= now + MIN_S else found
+
+
+# The Claude Code CLI prints some zones by their old names (`Asia/Calcutta` in a real report). A machine whose tz data has no
+# legacy links (a newer Ubuntu image keeps them in a separate package) knows only the new name, so the new name is tried second.
+LEGACY_ZONES = {"Asia/Calcutta": "Asia/Kolkata", "Asia/Saigon": "Asia/Ho_Chi_Minh", "Asia/Katmandu": "Asia/Kathmandu",
+                "Asia/Rangoon": "Asia/Yangon", "Asia/Dacca": "Asia/Dhaka", "Europe/Kiev": "Europe/Kyiv",
+                "America/Buenos_Aires": "America/Argentina/Buenos_Aires"}
+
+
+def _zone(name):
+    """The `zoneinfo` zone of a name, the old name's new spelling second; None when neither is known here."""
+    try:
+        from zoneinfo import ZoneInfo
+    except ImportError:
+        return None
+    for word in (name, LEGACY_ZONES.get(name)):
+        if not word:
+            continue
+        try:
+            return ZoneInfo(word)
+        except Exception:
+            continue
+    return None
 
 
 def parse_reset(text, now) -> int | None:
