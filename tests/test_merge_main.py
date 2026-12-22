@@ -85,12 +85,24 @@ def tearDownModule():
         _SEED.pop("path", None)
 
 
+def _shrink_status_log(seed):
+    """Q-1222: drop every status part that has no limits part, then rebuild. The tests check merge behaviour, not the real
+    log, and the real log sits just under the 600 line cap, so one more row there broke these tests."""
+    keep = {p.name for p in (seed / "docs-parts" / "known-limits").glob("*.md")}
+    for p in (seed / "docs-parts" / "status-log").glob("*.md"):
+        if not p.name.startswith("00-") and p.name not in keep:
+            p.unlink()
+    r = subprocess.run([sys.executable, "-m", "umwayi", "goal", "docs", "build"], cwd=seed, capture_output=True, text=True, env=ENV)
+    assert r.returncode == 0, ("docs build", r.stdout, r.stderr)
+
+
 def _make_seed(base):
     seed = base / "seed"
     seed.mkdir()
     archive = subprocess.run(["git", "archive", "HEAD"], cwd=REPO, capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         tar.extractall(seed)
+    _shrink_status_log(seed)
     for name in ("generated_files.py", "generated_files.json", "merge_main.py", "ci_map.py", "ci_shards.py", "ci_map_table.md"):
         shutil.copy2(REPO / "tools" / name, seed / "tools" / name)
     for args in (("tools.ci_map", "update"), ("tools.ci_shards", "assign-missing"), ("tools.ci_shards", "rebalance"), ("tools.ci_map", "table", "--write")):
