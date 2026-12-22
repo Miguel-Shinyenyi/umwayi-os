@@ -304,8 +304,6 @@ Research of 2026-12-22 (web, vendor docs where there are any; the help text of e
 
 Where a source is third party or conflicting, the table value is a guess that the probe corrects (a failed probe waits an hour). Not verified against a real limit message of each helper.
 
-## What the panel guarantees (G-0457)
-
 ## What the panel guarantees (G-0457, closed in G-0463)
 
 Four promises, each pinned by `tests/test_g0457_panel_guarantees.py`, which reads the real code (a real git repository for the second).
