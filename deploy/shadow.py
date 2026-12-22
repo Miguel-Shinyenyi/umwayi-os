@@ -39,9 +39,9 @@ TOOL = str(Path(__file__).resolve().parent.parent)
 RESULTS = "panel-shadow.jsonl"
 # G-0486: the most one judge process (the primer turn, or the ask) may run. Measured valid answers, e2e 11 and 12: 13 to 47 s. Refused runs
 # that cost a vote: droid 60.6 s (primer), Muse 266.6 s (`agent run` tries each model of the helper in turn, and the CLI waits on its own
-# network retries inside each try). 60 s is 1.3 times the slowest valid answer seen; the old 1800 s let a judge that was going nowhere
+# network retries inside each try). 90 s is about twice the slowest valid answer seen (47 s), with room for a first primer on Modal; the old 1800 s let a judge that was going nowhere
 # eat the slice. A run that is cut with no output at all is `slow_start` (below); one that had printed is the `timeout` class of G-0481.
-JUDGE_TIMEOUT_S = 60
+JUDGE_TIMEOUT_S = 90
 MIN_ASK_S = 20  # G-0453b: a judge turn near the end of the slice still gets this long
 DEADLINE = None  # G-0453b: the slice's own deadline on the monotonic clock, set by the driver while a slice runs
 
