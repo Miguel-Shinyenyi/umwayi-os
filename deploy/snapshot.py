@@ -466,6 +466,17 @@ def limits_word(store) -> str:
         return ""
 
 
+def needs_you_word(store) -> str:
+    """G-0439: the word the owner kept for needs_you_panel (`on` or `off`), or "" when none (the default is on)."""
+    from umwayi import switches
+    if store is None:
+        return ""
+    try:
+        return (Path(store) / switches.flag_name(switches.NEEDS_YOU_NAME)).read_text(encoding="ascii").strip()[:8]
+    except (OSError, ValueError):
+        return ""
+
+
 def set_switch(store, name, on: bool, today=None) -> bool:
     """Put the switch flag, or take it away. False when the name is unknown or the folder cannot be written. `today` (a date) is
     written with `on` of limits_paused (G-0399): the pause ends LIMITS_DAYS days after it."""
@@ -474,7 +485,10 @@ def set_switch(store, name, on: bool, today=None) -> bool:
         return False
     path = Path(store) / switches.flag_name(name)
     try:
-        if name == switches.LIMITS_NAME:  # G-0396: on by default, so the owner's choice is kept as a word, on or off
+        if name == switches.NEEDS_YOU_NAME:  # G-0439: on by default, so the owner's choice is kept as a word, on or off
+            Path(store).mkdir(parents=True, exist_ok=True)
+            path.write_text(("on" if on else "off") + "\n", encoding="ascii")
+        elif name == switches.LIMITS_NAME:  # G-0396: on by default, so the owner's choice is kept as a word, on or off
             Path(store).mkdir(parents=True, exist_ok=True)
             word = ("on" + (" " + today.isoformat() if on and today is not None else "")) if on else "off"
             path.write_text(word + "\n", encoding="ascii")

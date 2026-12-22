@@ -18,7 +18,7 @@ from __future__ import annotations
 import os
 import re
 
-from umwayi import rolerotation, clienable, fsutil, goalgit as gg, goalpacket as gp, goalstate as gs, goalwhy, goalworktree, kill
+from umwayi import rolerotation, clienable, fsutil, probecount, routetable, goalgit as gg, goalpacket as gp, goalstate as gs, goalwhy, goalworktree, kill
 from umwayi.errors import UmwayiError
 
 ENV = "UMWAYI_NEEDS_YOU_PANEL"
@@ -188,6 +188,10 @@ def next_builder(root, goal, task, builders, environ=None):
         if plat is None or plat == failed or not gp.roles_ok(guide, name, tester):
             continue
         if not clienable.agent_is_on(plat, environ):
+            continue
+        cli = clienable.cli_of(plat)  # G-0439: not a helper whose recorded probes say it does not work (no record: not skipped)
+        route = next((w for w in (plat, cli) if routetable.get(w) is not None), None)
+        if probecount.not_working(root, cli, route):
             continue
         fit.append(name)
     # G-0437: not the helper that held the builder seat last time, unless it is the only one left

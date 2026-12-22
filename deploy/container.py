@@ -938,6 +938,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             env[switches.LIMITS_UNTIL_ENV] = lim["until"].isoformat()  # G-0421: the last day, so the main goal pass can say it
         if states.get(switches.LIMITS_NAME):
             out(switches.LINE_LIMITS_ON % project.id)
+        needs_on = states.get(switches.NEEDS_YOU_NAME) is not False  # G-0439: on by default
+        env[switches.NEEDS_YOU_ENV] = "1" if needs_on else "0"  # the driver child reads this word (umwayi/needsyou.py enabled)
+        out((switches.LINE_NEEDS_YOU_ON if needs_on else switches.LINE_NEEDS_YOU_OFF) % project.id)
         count_c, per_c = session_creates(project, environ)
         if per_c and count_c:  # G-0399 (Q-1152): the most new sessions this run can open, said before it starts
             out(switches.CREATES_LINE % count_c)
@@ -2188,6 +2191,7 @@ def switch_states(project, store, environ) -> dict:
     states = {n: switches.is_on(n, environ, flags) for n in switches.NAMES}
     if switches.mode_is_on(environ, flags):  # G-0390: present only when shared_sessions is on
         states[switches.MODE_NAME] = True
+    states[switches.NEEDS_YOU_NAME] = switches.needs_you_is_on(environ, snapshot.needs_you_word(store))  # G-0439: on unless the owner turned it off
     states[switches.LIMITS_NAME] = limits_status(store, environ)["paused"]  # G-0396: on unless the owner turned it off (G-0399: or its days ran out)
     return states
 

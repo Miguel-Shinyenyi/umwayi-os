@@ -817,16 +817,18 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         if builders:
             tries = [(b, _builder_words(root, b, approved)) for b in next_builders(builders, last_roles["builder"], (mine.get("guide"), last_roles["tester"]))]
             tries = [(b, w) for b, w in tries if w is not None]
-            order, _again = rolerotation.order([b for b, _w in tries], held.get("builder"), helper_of)
+            order, builder_repeat = rolerotation.order([b for b, _w in tries], held.get("builder"), helper_of)
             tries = [next(t for t in tries if t[0] == b) for b in order]
         else:
+            builder_repeat = True  # one builder only: it is the only candidate
             tries = [(g["builder"], g["_template_words"] if template is not None
                       else (tasks[0]["packet"].get("model") or None, tasks[0]["packet"].get("effort") or None))]
         last = (g["tester"], (g.get("tester_model") or "", g.get("tester_effort") or ""))
         for builder, (builder_model, builder_effort) in tries:
             turn = [(t, _tester_words(root, t, approved)) for t in next_builders(testers, last_roles["tester"], (builder, mine.get("guide")))]
             turn = [(t, w) for t, w in turn if w is not None]
-            turn = [next(t for t in turn if t[0] == n) for n in rolerotation.order([t for t, _w in turn], held.get("tester"), helper_of)[0]][:1]  # the next tester not of the last holder's helper, then the last one as the fall back
+            t_order, tester_repeat = rolerotation.order([t for t, _w in turn], held.get("tester"), helper_of)  # G-0439: the repeat line only when no other candidate was left
+            turn = [next(t for t in turn if t[0] == n) for n in t_order][:1]  # the next tester not of the last holder's helper, then the last one as the fall back
             why = ""
             for tester, (tester_model, tester_effort) in turn + ([last] if last[0] != builder and last not in turn else []):
                 quiet = bool(builders) or bool(testers)
@@ -846,8 +848,9 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                     if code == 0:
                         break
                 if code == 0 and bool(gs.read_goal(Path(root), goal).get("approved")):
+                    only_left = {"builder": builder_repeat, "tester": tester_repeat if turn and turn[0][0] == tester else not turn}
                     for role, who in (("builder", builder), ("tester", tester)):  # G-0437
-                        if held.get(role) is not None and helper_of(who) == held[role]:
+                        if only_left[role] and held.get(role) is not None and helper_of(who) == held[role]:
                             out(rolerotation.repeat_line(who, role))
                         rolerotation.save(root, role, who, helper_of(who) or "")
                     if builders:
@@ -931,6 +934,33 @@ def _revote(root, builder, names, roles, first, second, round_n, what, out, ask,
     return new, first, second, round_n
 
 
+LINE_DAY_HELD = "Needs you: the day ceiling of {n} goal starts is reached ({t} today), so this step goes to the owner."
+LINE_DAY_PAUSED = "Needs you: the day ceiling of {n} goal starts is counted, not enforced (limits paused); {t} of {n} today, so this step goes on."
+
+
+def _day_gate(root, environ, out, count_it=False) -> bool:
+    """G-0439: True when a replan or an automatic answer may go on. It reuses the day ceiling of Boot (`boot.ceiling`, `boot.read_count`,
+    `boot.BOOT_HARD_STOP_PER_DAY`) and its pause (`goalgrow.limits_pause`, the word `UMWAYI_LIMITS_PAUSED`), as every other loop step does:
+    while the limits are paused the ceiling is counted and printed, not enforced; else a count at or over the ceiling, or a counter that
+    cannot be read, stops the step. The hard stop of Boot is never lifted. `count_it` (a replan is a goal start) counts one more today."""
+    import datetime
+    from deploy import boot
+    from umwayi import goalgrow
+    today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    count, top = boot.read_count(root, today), boot.ceiling(environ)
+    if count is None or count >= boot.BOOT_HARD_STOP_PER_DAY:
+        out(LINE_DAY_HELD.format(n=top, t="?" if count is None else count))
+        return False
+    if count >= top:
+        if goalgrow.limits_pause(environ, today) is None:
+            out(LINE_DAY_HELD.format(n=top, t=count))
+            return False
+        out(LINE_DAY_PAUSED.format(n=top, t=count))
+    if count_it:
+        boot.raise_count(root, today)
+    return True
+
+
 def _replan_step(root, goal: str, first, second, auto, environ, out):
     """G-0437 (owner, 2026-12-22): both seated judges refused the plan with a reason word. For a goal planned from a queue row, with
     rounds left (`needsyou.MAX_PLAN_ROUNDS`, the first plan is round 1), the reasons and the refused task sentences are written
@@ -946,6 +976,8 @@ def _replan_step(root, goal: str, first, second, auto, environ, out):
         m = gl._ROW_OF.match(text)
         words = needsyou.reason_counts(first, second)
         if m is None or not words or kill.stopped(kill.state(Path(root))):
+            return None
+        if not _day_gate(root, environ, out, count_it=True):
             return None
         n = len(gl._row_goals(ctx).get(m.group(1), [])) or 1
         titles = needsyou.plan_titles(root, goal)
@@ -1240,6 +1272,7 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
         plain = plain or step[0] == needsyou.LEFTOVER
         if (panel.may_answer(reason, blocked, earlier, plain, tester_ok, swap=step[0] == needsyou.FIX_CAP)
                 and panel.may_turn_on(rows, "answer", needed)[0]
+                and (not needsyou.enabled(environ) or _day_gate(root, environ, out))  # G-0439
                 and _give_after(root, goal, task, word, out, give, step, when)):
             out(f"Panel: both judges say {word} for goal {goal} task {task} ({reason}), and it is answered.")
             return "answered_" + word

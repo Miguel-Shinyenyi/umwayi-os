@@ -16,7 +16,13 @@ LIMITS_ENV = "UMWAYI_LIMITS_PAUSED"
 JUDGE_NAME = "judge_probe"  # G-0417 (owner 2026-12-21): the judge probe. Not a spend switch of the four: it runs in every only-this run by itself (no owner step), in a normal slice only when its flag file is on.
 JUDGE_ENV = "UMWAYI_JUDGE_PROBE"
 ACP_ENV = "UMWAYI_ACP_PROBE"  # G-0423: the ACP probe (session/load of OpenCode): an only-this run runs it unless this says 0
-ALL_NAMES = NAMES + (MODE_NAME, LIMITS_NAME, JUDGE_NAME)  # what the owner's `switch` command accepts
+NEEDS_YOU_NAME = "needs_you_panel"  # G-0439 (owner 2026-12-22): ON by default. On: the panel answers the needs you list before the owner (umwayi/needsyou.py). Off: every wait goes to the owner.
+NEEDS_YOU_ENV = "UMWAYI_NEEDS_YOU_PANEL"  # the container sets 1 or 0 for the driver child; the word 0 is always off, 1 always on
+ALL_NAMES = NAMES + (MODE_NAME, LIMITS_NAME, JUDGE_NAME, NEEDS_YOU_NAME)  # what the owner's `switch` command accepts
+LINE_NEEDS_YOU_ON = ("Switch: needs_you_panel on (the panel answers the needs you list before the owner; "
+                     "turn off with: python3 -m deploy.container switch %s needs_you_panel off)")
+LINE_NEEDS_YOU_OFF = ("Switch: needs_you_panel off (every wait on the needs you list goes to the owner; "
+                      "turn on with: python3 -m deploy.container switch %s needs_you_panel on)")
 LINE_LIMITS_ON = ("Switch: limits_paused on (the Boot daily ceiling is counted and printed, not enforced, while the owner tests; "
                   "return the limits with: python3 -m deploy.container switch %s limits_paused off)")
 LINE_MODE_ON = ("Switch: shared_sessions on (one session per CLI, shared by every agent name of it; "
@@ -50,6 +56,15 @@ def judge_is_on(environ, flags, only=False) -> bool:
     if word == "1" or bool(only):
         return True
     return JUDGE_NAME in (flags or ())
+
+
+def needs_you_is_on(environ, word) -> bool:
+    """G-0439: the needs you panel is on by default. The environment word `0` is off and `1` is on; else the flag word of the file next
+    to the snapshots: `off` is off, no file or any other word is on."""
+    env = str((environ or {}).get(NEEDS_YOU_ENV, "")).strip()
+    if env in ("0", "1"):
+        return env == "1"
+    return str(word or "").strip() != "off"
 
 
 def acp_is_on(environ, only=False) -> bool:

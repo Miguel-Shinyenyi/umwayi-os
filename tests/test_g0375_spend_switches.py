@@ -98,10 +98,12 @@ class SliceTests(unittest.TestCase):
     def test_every_switch_off_spends_nothing_and_says_so_in_four_lines(self):
         step = self.go()
         step.assert_not_called()
-        lines = [x for x in self.out if x.startswith("Switch: ") and "limits_paused" not in x]  # G-0396: its own line, on by default
+        lines = [x for x in self.out if x.startswith("Switch: ") and "limits_paused" not in x and "needs_you_panel" not in x]  # G-0396, G-0439: their own lines, on by default
         self.assertEqual([x.split()[1] for x in lines], list(switches.NAMES))
         self.assertTrue(all(" off " in x for x in lines), lines)
         self.assertEqual((self.driver_env.get("UMWAYI_SEED_GOAL"), self.driver_env.get("UMWAYI_SEED_QUEUE")), ("0", "0"))
+        self.assertIn(switches.LINE_NEEDS_YOU_ON % "toy", self.out)  # G-0439: on by default, one line and one word for the driver
+        self.assertEqual(self.driver_env.get("UMWAYI_NEEDS_YOU_PANEL"), "1")
 
     def test_the_session_switch_runs_the_sessions_and_not_the_rows(self):
         snapshot.set_switch(self.store, "session_probe", True)
