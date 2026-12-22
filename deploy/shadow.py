@@ -207,6 +207,7 @@ def judge_prompt(number: int, nonce: str, others=None, diff: str | None = None, 
     lines = [
         f"You are a judge of pull request #{number} of this repository. You only read: change no file, run no command "
         "that writes, push nothing, comment nothing.",
+        judgeprime.TOP_LINE,  # G-0470: the verdict line instruction at the top too, as in the plan and answer votes (G-0455)
         ("Use no tool. Judge from the text below." if diff is not None else
          "Read the change (git diff against main), the tests it adds or changes, and the docs it touches."),
         "Accept only when the change does what its description says, has tests that would fail without it, stays in "

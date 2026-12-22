@@ -451,6 +451,7 @@
   "tests/test_g0466_limit_marks_agent.py": ["adapters"],
   "tests/test_g0466_load_model_again.py": [],
   "tests/test_g0467_hermes_not_read_only.py": ["docs"],
+  "tests/test_g0470_limit_texts.py": [],
   "tests/test_g0471_judge_reason.py": [],
   "tests/test_g0472_refusal.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],

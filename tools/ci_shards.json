@@ -1680,6 +1680,10 @@
    "seconds": 8.6,
    "shard": 1
   },
+  "tests/test_g0470_limit_texts.py": {
+   "seconds": 8.6,
+   "shard": 2
+  },
   "tests/test_g0471_judge_reason.py": {
    "seconds": 8.6,
    "shard": 5

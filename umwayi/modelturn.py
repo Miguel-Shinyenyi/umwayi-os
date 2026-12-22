@@ -128,6 +128,7 @@ def note_usage_limit(root, agent_name: str, today: str, platform=None, text="", 
     try:
         from umwayi import roleseats
         t = _now(now)
+        roleseats.log_limit_text(root, agent_name, text, t)
         return bool(roleseats.mark_out(root, agent_name, until=limitwindows.parse_reset(text, t), now=t, window=limitwindows.window_s(platform, t)))
     except Exception:  # noqa: BLE001
         return False
@@ -192,6 +193,11 @@ def mark_used_up(root, agent, model: str, today: str, until=None, now=None, text
     its helper's window (G-0456); a model that was out before and fails again waits one hour. False when it could not be written: the next run
     then tries that model again, and nothing else is lost."""
     t = _now(now)
+    try:
+        from umwayi import roleseats
+        roleseats.log_limit_text(root, agent.name, text, t)
+    except Exception:  # noqa: BLE001  the audit note never stops a mark
+        pass
     try:
         before = model_now(root, agent, today, t)  # the working model before this mark
     except Exception:  # noqa: BLE001  then no switch is logged; the mark is still written

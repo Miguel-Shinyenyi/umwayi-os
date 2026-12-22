@@ -19,7 +19,7 @@ import re
 import time
 from pathlib import Path
 
-from umwayi import clienable, fsutil, limitwindows, probecount, rolerotation, routeplatform, routetable
+from umwayi import clienable, fsutil, limitwindows, probecount, rolerotation, routeplatform, routetable, scribe
 from umwayi.errors import UmwayiError
 
 KINDS = ("builder", "tester", "guide")
@@ -27,6 +27,8 @@ HELPERS = ("claude-code", "muse", "opencode") + tuple(routeplatform.BUILT) + tup
 LIMIT_FILE = ".umwayi/judges-at-limit.json"
 HELPER_FILE = ".umwayi/helpers-at-limit.json"  # G-0448: the helpers (platform words) whose every free model is used up, and the day
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+TEXT_LOG = ".umwayi/limit-texts.log"  # G-0470: one raw limit text per agent per day, to audit a wrong parse
+TEXT_LINE_MAX, TEXT_LOG_MAX = 300, 64 * 1024
 NEVER = -1  # the tick of a helper that never held a seat of the kind: it sorts first
 
 
@@ -90,6 +92,35 @@ def set_mark(root, rel, key, name, until=None, day=None, now=None, window=None) 
             until = int(t) + int(window or limitwindows.DEFAULT_S)
     marks[name] = max(int(until), marks.get(name, 0)) if marks.get(name, 0) > t else int(until)
     return _write_until(root, rel, marks, t)
+
+
+def log_limit_text(root, name, text, now=None) -> bool:
+    """G-0470: write the limit text an agent answered with, once per agent per UTC day, to `.umwayi/limit-texts.log` (mode 600, one line
+    `DAY NAME TEXT`, at most 300 characters, scrubbed by `scribe.scrub_message`: keys, emails and paths gone). A second text of the
+    same agent on the same day is not written. True when a line was written; never raises."""
+    try:
+        if not isinstance(name, str) or not _NAME.fullmatch(name) or not isinstance(text, str) or not text.strip():
+            return False
+        t = time.time() if now is None else now
+        day = time.strftime("%Y-%m-%d", time.gmtime(t))
+        head = f"{day} {name} "
+        path = Path(root) / TEXT_LOG
+        if path.is_symlink() or path.parent.is_symlink():
+            return False
+        old = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+        if len(old) > TEXT_LOG_MAX or any(line.startswith(head) for line in old.splitlines()):
+            return False
+        line = (head + scribe.scrub_message(text, limit=TEXT_LINE_MAX))[:TEXT_LINE_MAX]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+        try:
+            os.write(fd, (line + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+        os.chmod(path, 0o600)
+        return True
+    except (OSError, ValueError, TypeError, UmwayiError):
+        return False
 
 
 def live(marks, now) -> set:
