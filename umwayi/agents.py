@@ -63,7 +63,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from umwayi import __version__, acp, agentflags, budget, clienable, codemap, confine, credits, helpersession, kill, logbook, miniyaml, modelturn, muse, opencodesession, orient, sessionledger, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, watched
+from umwayi import __version__, acp, agentflags, budget, clienable, codemap, confine, credits, helpersession, kill, limitwindows, logbook, miniyaml, modelturn, muse, opencodesession, orient, sessionledger, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 AGENTS_FILE = "agents.yaml"
@@ -4206,7 +4206,7 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
     muse_turn = agent.platform == "muse" and bool(agent.models) and not agent.fallback_models  # G-0449: further Muse models, only on a usage limit
     turn_base = replace(agent, model=ROUTE_DEFAULT_MODEL) if route_turn else (replace(agent, model=agent.model or MUSE_FIRST_MODEL) if muse_turn else agent)  # its own default model is the first candidate
     if (agent.platform == "opencode" or route_turn or muse_turn) and modelturn.all_used_up(root, turn_base, str(clock())[:10]):
-        return Result(2, [f"Agent {agent.name}: every model is used-up for today. Nothing was started. (exit 2)"])
+        return Result(2, [f"Agent {agent.name}: every model is used up until {limitwindows.back_text(modelturn.back_at(root, turn_base, str(clock())[:10]) or time.time() + limitwindows.DEFAULT_S)}. Nothing was started. (exit 2)"])
 
     def start(a, text, wait_s, opts=None):
         """One start of agent `a`, holding the lock of its helper's one session. (run, result), or None when that helper is
@@ -4241,7 +4241,7 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
             try:  # G-0449: a usage limit in any role writes the at-limit record that every draw reads (an agent with `models:` turns instead)
                 if result.code != 0 and not a.models and (getattr(run, "model_used_up", False) is True
                                                            or (a.platform in routeplatform.declared() and _LAST_ROUTE.get("klass") == "usage_limit")):
-                    modelturn.note_usage_limit(root, a.name, str(clock())[:10])
+                    modelturn.note_usage_limit(root, a.name, str(clock())[:10], platform=a.platform, text="\n".join(str(x) for x in result.lines[-20:]))
             except Exception:  # noqa: BLE001  a record that cannot be written never changes a run
                 pass
             if sess is not None:
@@ -4342,11 +4342,11 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
         if modelturn.keep_handover(root, agent, note):
             lines.append(f"Agent {agent.name}: a handover note for the next model is in "
                          f"{kill.STATE_DIR}/{modelturn.HANDOVER_DIR}/{agent.name}.md.")
-        kept = modelturn.mark_used_up(root, turn_base, using.model, today)
+        kept = modelturn.mark_used_up(root, turn_base, using.model, today, text="\n".join(str(x) for x in result.lines[-20:]))
         after = modelturn.model_now(root, turn_base, today)
-        if not kept or after == using.model or modelturn._used_up(root).get(agent.name, {}).get(after) == today:
+        if not kept or after == using.model or modelturn.all_used_up(root, turn_base, today):
             if kept and modelturn.mark_helper_limit(root, turn_base, today):  # G-0448: every model is used up, the helper is out for the day
-                lines.append(modelturn.HELPER_LINE % agent.name)
+                lines.append(modelturn.HELPER_LINE % (agent.name, limitwindows.back_text(modelturn.back_at(root, turn_base, today))))
             return Result(result.code, lines + list(result.lines)
                           + [f"Agent {agent.name}: no further model is left for today." if kept else
                              f"Agent {agent.name}: the used up model could not be written down, so no other one was tried."])

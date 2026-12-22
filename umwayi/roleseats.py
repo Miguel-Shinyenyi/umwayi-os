@@ -9,7 +9,7 @@ Who is eligible, by kind:
   tester   a helper that can start as a reader (not `routeplatform.NO_READ_ONLY`: amp, hermes) and an agent that does not write.
   guide    the same as the tester.
 Every pool also needs the helper's CLI switched on (`clienable`), no recorded failing probe (`probecount`), and the agent not at its
-usage limit today (the `.umwayi/judges-at-limit.json` day record). The rules that stay: no helper twice in a row in one seat
+usage limit now (the `.umwayi/judges-at-limit.json` record of return times, G-0456). The rules that stay: no helper twice in a row in one seat
 (`rolerotation.order`), a goal's guide, builder and tester are three different agents, and a swap happens only on a usage limit."""
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ import re
 import time
 from pathlib import Path
 
-from umwayi import clienable, fsutil, probecount, rolerotation, routeplatform, routetable
+from umwayi import clienable, fsutil, limitwindows, probecount, rolerotation, routeplatform, routetable
 from umwayi.errors import UmwayiError
 
 KINDS = ("builder", "tester", "guide")
@@ -34,52 +34,100 @@ def today() -> str:
     return time.strftime("%Y-%m-%d", time.gmtime())
 
 
-def _day_names(root, rel, key, day) -> set:
+def _clock(day, now) -> float:
+    """The time a read counts from: `now` when given, else the start of `day` plus a second (an old caller that names a day), else the real time."""
+    if now is not None:
+        return now
+    if day:
+        start = limitwindows.start_of_day(day)
+        if start:
+            return start + 1
+    return time.time()
+
+
+def read_until(root, rel, key) -> dict:
+    """{name: return epoch} of a mark file, expired entries too. The old form (`day` and a list of names) reads as until the end of that day."""
     try:
         data = json.loads((Path(root) / rel).read_text(encoding="utf-8"))
-        if data.get("day") != day:
-            return set()
-        return {n for n in data.get(key, []) if isinstance(n, str) and _NAME.fullmatch(n)}
+        out = {}
+        for n, t in (data.get("until") or {}).items():
+            if isinstance(n, str) and _NAME.fullmatch(n) and isinstance(t, int) and not isinstance(t, bool) and t > 0:
+                out[n] = t
+        end = limitwindows.end_of_day(data.get("day")) if data.get("day") else 0
+        for n in data.get(key, []) if end else []:
+            if isinstance(n, str) and _NAME.fullmatch(n):
+                out[n] = max(out.get(n, 0), end)
+        return out
     except (OSError, ValueError, AttributeError, TypeError):
-        return set()
+        return {}
 
 
-def _write_day(root, rel, key, names, day) -> bool:
+def _write_until(root, rel, marks, now) -> bool:
     try:
+        keep = {n: t for n, t in marks.items() if t > now - limitwindows.RETAIN_S}  # an expired mark is kept a while: a limit right after it is a failed probe
         path = Path(root) / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        body = json.dumps({"day": day, key: sorted(names)[:32]}, sort_keys=True) + "\n"
+        body = json.dumps({"until": dict(sorted(keep.items())[:64])}, sort_keys=True) + "\n"
         fsutil.atomic_write(path, body.encode("utf-8"), 0o600)
         return True
     except (OSError, UmwayiError, ValueError):
         return False
 
 
-def helpers_out(root, day=None) -> set:
-    """G-0448: the helpers (platform words) at their usage limit today because every free model of theirs is used up. Another day: none."""
-    return _day_names(root, HELPER_FILE, "helpers", day or today())
+def set_mark(root, rel, key, name, until=None, day=None, now=None, window=None) -> bool:
+    """Mark `name` out until a time. `until` (epoch) wins; an old caller's `day` means the end of that day; a name that had a mark before
+    (a probe that failed again) waits `limitwindows.PROBE_S`; any other waits `window` seconds (default one hour)."""
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
+        return False
+    t = time.time() if now is None else now
+    marks = read_until(root, rel, key)
+    if until is None:
+        if day:
+            until = limitwindows.end_of_day(day)
+        elif name in marks:
+            until = int(t) + limitwindows.PROBE_S
+        else:
+            until = int(t) + int(window or limitwindows.DEFAULT_S)
+    marks[name] = max(int(until), marks.get(name, 0)) if marks.get(name, 0) > t else int(until)
+    return _write_until(root, rel, marks, t)
 
 
-def mark_helper(root, helper, day=None) -> bool:
-    day = day or today()
-    return isinstance(helper, str) and _NAME.fullmatch(helper) is not None and _write_day(root, HELPER_FILE, "helpers", helpers_out(root, day) | {helper}, day)
+def live(marks, now) -> set:
+    return {n for n, t in marks.items() if t > now}
 
 
-def mark_out(root, name, day=None) -> bool:
-    """The agent `name` is at its usage limit today (the judge day record)."""
-    day = day or today()
-    return isinstance(name, str) and _NAME.fullmatch(name) is not None and _write_day(root, LIMIT_FILE, "names", out_today_names(root, day) | {name}, day)
+def helpers_out(root, day=None, now=None) -> set:
+    """G-0448: the helpers (platform words) whose every free model is used up and that are not back yet."""
+    return live(read_until(root, HELPER_FILE, "helpers"), _clock(day, now))
 
 
-def out_today_names(root, day=None) -> set:
-    return _day_names(root, LIMIT_FILE, "names", day or today())
+def mark_helper(root, helper, day=None, until=None, now=None, window=None) -> bool:
+    return isinstance(helper, str) and _NAME.fullmatch(helper) is not None and set_mark(root, HELPER_FILE, "helpers", helper, until, day, now, window)
 
 
-def out_today(root, day=None) -> set:
-    """The agent names at their usage limit today: those in the judge day record (`deploy/judgelimit.py`) and every agent of a helper
-    whose every free model is used up (G-0448). Unreadable or another day: none."""
-    names = out_today_names(root, day)
-    helpers = helpers_out(root, day)
+def mark_out(root, name, day=None, until=None, now=None, window=None) -> bool:
+    """The agent `name` is at its usage limit until `until` (the judge record; G-0456: a return time, not a day)."""
+    return isinstance(name, str) and _NAME.fullmatch(name) is not None and set_mark(root, LIMIT_FILE, "names", name, until, day, now, window)
+
+
+def out_today_names(root, day=None, now=None) -> set:
+    return live(read_until(root, LIMIT_FILE, "names"), _clock(day, now))
+
+
+def back_at(root, name):
+    """The return epoch of an agent that is out now (its own mark or its helper's), or None. Reads only."""
+    t = time.time()
+    own = read_until(root, LIMIT_FILE, "names").get(name)
+    return own if own and own > t else None
+
+
+def out_today(root, day=None, now=None) -> set:
+    """The agent names at their usage limit now: those in the judge record (`deploy/judgelimit.py`) whose return time has not passed, and every
+    agent of a helper whose every free model is used up (G-0448) and that is not back. After the return time the agent is back in the
+    rotation and its next ask is the probe (G-0456). Unreadable: none."""
+    t = _clock(day, now)
+    names = out_today_names(root, day, now)
+    helpers = helpers_out(root, day, now)
     if helpers:
         try:
             from umwayi import agents

@@ -489,7 +489,7 @@ def limited(root, helper, now) -> bool:
     cannot be read counts as not limited."""
     try:
         from umwayi import modelturn
-        return helper.platform == "opencode" and modelturn.all_used_up(root, helper, time.strftime("%Y-%m-%d", time.gmtime(now)))
+        return helper.platform == "opencode" and modelturn.all_used_up(root, helper, time.strftime("%Y-%m-%d", time.gmtime(now)), now)
     except Exception:
         return False
 

@@ -266,6 +266,36 @@ Evidence of the e2e eight slice on Modal (code `e1fc431e`): `u-opencode` gave no
 
 Test: `tests/test_g0453_judge_breaker.py`. Guarded files changed by owner order: `deploy/driver.py`, `deploy/panelstep.py`, `deploy/shadow.py`, `deploy/judgelog.py` (new: `deploy/judgeslice.py`).
 
+## Return times for usage limits (G-0456)
+
+The owner, 2026-12-22: "you don't mark it out for the day, free usage limits are restored after a specific time period for each agent; research and know when to have the helper back in rotation, or probe every hour." This replaces the day marks of G-0446, G-0448 and G-0449 (`judges-at-limit.json`, `helpers-at-limit.json`, `models-used-up.json`): every mark now holds the epoch at which the agent, helper or model is tried again.
+
+- **Which time.** (a) The time the limit message names (`limitwindows.parse_reset`: "resets in 3 hours", "try again in 2h 15m", "retry after 90 seconds", `Retry-After: 120`, "resets at 14:00 UTC", an ISO date, an epoch after the word reset; a time under a minute or over 35 days away is not trusted). (b) Else the helper's own window from the table below. (c) A helper that is not in the table waits one hour.
+- **Half open probe.** After the return time the agent is back in the rotation. Its next real ask is the probe. If that ask hits the limit again the mark is set for one hour (or the parsed time). No extra request is made. A mark that expired is kept 12 hours so a limit right after the return reads as a failed probe.
+- **Models.** A model that said its limit is out until its own time. When every model of an agent is out, the agent and its helper are out until the EARLIEST return time of its models. The first model that is back takes the probe.
+- **Old files.** A day record (`day` and names, or a day word per model) reads as out until the end of that UTC day and never crashes; the next write puts the new form in its place.
+- **Lines.** `Panel: judge NAME is at its usage limit, back in the rotation at YYYY-MM-DD HH:MM UTC, the reserve sits in.`, `Panel: judge NAME is at its usage limit, back at ..., rotation seats SEAT and the vote is asked again.`, `Helper NAME: every free model is used up until ..., the next helper takes the seat.` and `Agent NAME: every model is used up until .... Nothing was started. (exit 2)`.
+
+Research of 2026-12-22 (web, vendor docs where there are any; the help text of each installed CLI was read for names only and none names a reset time: `grok usage`, `agy usage` and `hermes usage` print the account windows):
+
+| Helper | Window used | Source |
+|---|---|---|
+| claude-code | 18000 s (5 h) | rolling 5 hour session window, weekly limit separate (support.claude.com limit reset; datacamp.com/tutorial/claude-code-usage-limits) |
+| codex | 18000 s (5 h) | rolling 5 hour window and a weekly one (help.openai.com/en/articles/20001507; developers.openai.com/codex/pricing); `/status` shows the time |
+| muse | 18000 s (5 h) | Muse Code limits run on a 5 hour and a weekly window, size unpublished (toolcolumn.com/learn/meta-muse-usage-limits-by-plan; third party) |
+| kimi | 18000 s (5 h) | rolling 5 hour usage window (kimi.com/en/help/kimi-code/benefits, kimi.com/en/help/membership/membership-update-rules) |
+| copilot | start of next month UTC | premium request counters reset on the 1st of the month 00:00 UTC (docs.github.com copilot about-premium-requests) |
+| cursor | 86400 s (24 h) | monthly on the billing date, a staff reply says weekly for Free; not fixed (cursor.com/help/models-and-usage/usage-limits); probed once a day |
+| grok | 7200 s (2 h) | short rolling window about 2 hours and a weekly pool, free reset unpublished (docs.x.ai FAQ; fast.io/resources/grok-rate-limit-reset, third party) |
+| amp | 3600 s (1 h) | free credit grant refreshes hourly, up to 10 USD a day (ampcode.com/news/amp-free-frontier, 2026-01; later pauses reported) |
+| droid | 3600 s (1 h) | free pool answered 402 free_droid_core_unavailable; no free reset time published (docs.factory.ai/pricing); probed hourly |
+| opencode | 3600 s (1 h) | free models answer 429 FreeUsageLimitError; no reset time published, the console shows it (opencode.ai/docs/zen); probed hourly |
+| vibe | 3600 s (1 h) | free mode has the lowest limits, plan budget monthly, no free reset time published (help.mistral.ai/en/articles/698531); probed hourly |
+| agy | 3600 s (1 h) | paid plans refresh every 5 hours (blog.google antigravity rate limits); free tier unpublished, so probed hourly |
+| hermes | 3600 s (1 h) | depends on the provider behind it; `hermes usage` shows account windows (its own help); probed hourly |
+
+Where a source is third party or conflicting, the table value is a guess that the probe corrects (a failed probe waits an hour). Not verified against a real limit message of each helper.
+
 ## Open questions
 
 - **Q-p1.** Which three agent names form the panel, and which of them may build? Recommendation: decide after each has one recorded read only judge run.

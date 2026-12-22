@@ -935,7 +935,7 @@ REVOTE_LINE = "Panel revote: judge {silent} was silent; {seat} sits in for it (r
 REVOTE_NONE = "Panel revote: no judge of another platform can sit in; the owner decides."
 
 
-LINE_LIMIT_SEAT = "Panel: judge {old} is at its usage limit today, rotation seats {seat} and the vote is asked again."
+LINE_LIMIT_SEAT = "Panel: judge {old} is at its usage limit, back at {back}, rotation seats {seat} and the vote is asked again."
 
 
 def _revote_line(root, old, seat, what) -> str:
@@ -943,7 +943,8 @@ def _revote_line(root, old, seat, what) -> str:
     try:
         from deploy import judgelimit
         if old in judgelimit.out_today(root):
-            return LINE_LIMIT_SEAT.format(old=old, seat=seat)
+            from umwayi import limitwindows, roleseats
+            return LINE_LIMIT_SEAT.format(old=old, seat=seat, back=limitwindows.back_text(roleseats.back_at(root, old) or time.time() + limitwindows.DEFAULT_S))
     except Exception:  # noqa: BLE001
         pass
     return REVOTE_LINE.format(silent=old, seat=seat, what=what)

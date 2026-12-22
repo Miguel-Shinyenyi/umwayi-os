@@ -7,6 +7,7 @@ import contextlib
 import json
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -141,8 +142,11 @@ class TurnTests(unittest.TestCase):
     def test_a_usage_limit_moves_to_the_next_model_and_is_remembered(self):
         r = self.go((1, "usage_limit"), (0, "other"))
         self.assertEqual((r.code, _FakeRun.seen), (0, [None, "m-two"]))
-        self.assertEqual(self.marks(), {"d": {"default": TODAY}})
-        self.go((0, "other"))  # the next run of the same day starts on the second candidate
+        marks = self.marks()  # G-0456: the model is remembered with the time it is tried again, not a day
+        self.assertEqual(list(marks), ["d"])
+        self.assertEqual(list(marks["d"]), ["default"])
+        self.assertTrue(time.time() < marks["d"]["default"] <= time.time() + 40 * 86400, marks)
+        self.go((0, "other"))  # the next run before that time starts on the second candidate
         self.assertEqual(_FakeRun.seen[-1], "m-two")
 
     def test_every_other_failure_stays_on_the_current_model(self):
