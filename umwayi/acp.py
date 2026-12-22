@@ -132,6 +132,7 @@ class _Stop(Exception):
 # G-0431 (e2e four): `opencode acp` answered session/new with an error on Modal and the line named nothing. The line now adds the JSON-RPC
 # error code (an integer) and ONE fixed class word from the error's message words. The message itself is never printed or kept.
 _ERROR_CLASSES = (
+    ("catalog_not_ready", ("catalognotready", "no models are available", "catalog not ready")),  # G-0438 (e2e six)
     ("auth_required", ("auth", "login", "log in", "sign in", "sign-in", "unauthorized", "credential", "api key")),
     ("rate_limited", ("rate limit", "rate-limit", "quota", "usage limit", "too many requests", "limit reached")),
     ("model_not_found", ("model not found", "unknown model", "no such model", "model is not available", "providermodelnotfound",
@@ -156,6 +157,27 @@ def error_tag(msg) -> str:
         text = ""
     word = next((w for w, needles in _ERROR_CLASSES if any(n in text for n in needles)), "other")
     return f" (code {shown}, class {word})"
+
+
+# G-0438 (e2e six): `opencode acp` loads its model catalog in the background after it starts. A `session/new` that arrives first is
+# answered with `No models are available` and the error name `CatalogNotReady`. A cold process in a slice hits it; a warm shell does not.
+# The client waits and asks again, six times at most; each wait is one fixed line. No agent text is printed or kept.
+CATALOG_WAITS = (2, 4, 6, 8, 10, 12)  # seconds before each of the six new asks (42 s in all)
+CATALOG_LINE = "The agent said its model catalog is not ready (try {n} of 6), waiting {s} s.\n"
+CATALOG_GIVE_UP = "The model catalog never became ready (6 tries)."
+
+
+def catalog_not_ready(msg) -> bool:
+    """True when an answer is the error of a model catalog that is not loaded yet: the error name CatalogNotReady in its data or the words
+    `No models are available` in its message. Pure and total."""
+    err = msg.get("error") if isinstance(msg, dict) else None
+    if not isinstance(err, dict):
+        return False
+    data = err.get("data")
+    if isinstance(data, dict) and data.get("errorName") == "CatalogNotReady":
+        return True
+    message = err.get("message")
+    return isinstance(message, str) and "no models are available" in message.lower()
 
 
 def _is_limit_error(msg: dict) -> bool:
@@ -223,6 +245,9 @@ class Chat:
         self.replaying = False  # True while session/load runs: the agent replays the old turns, and none of that is shown
         self.loaded = False  # True when this chat took its session from session/load
         self.load_note = None  # one fixed line when a load was tried and a new session was made instead
+        self.pause = None  # G-0438: a test replaces the wait of the catalog retry (a function of the seconds)
+        self.catalog_gave_up = False
+        self.catalog_notes = []  # G-0438: the fixed retry lines (a Run prints only the agent's text, so agents.py reads these)
 
     # ------------------------------------------------------------ called from the SIGINT handler
 
@@ -491,6 +516,14 @@ class Chat:
         new = self._try_load(init, params) if self.load_id else None
         if new is None:
             new = self._call("session/new", params)
+            for number, seconds in enumerate(CATALOG_WAITS, 1):  # G-0438: the catalog loads in the background
+                if not catalog_not_ready(new):
+                    break
+                self.catalog_notes.append(CATALOG_LINE.format(n=number, s=seconds).rstrip("\n"))
+                self.say(CATALOG_LINE.format(n=number, s=seconds))
+                self._wait(seconds)
+                new = self._call("session/new", params)
+            self.catalog_gave_up = catalog_not_ready(new)
             self._check_error(new, "session/new")
         sid = (new.get("result") or {}).get("sessionId") if isinstance(new.get("result"), dict) else None
         if not (isinstance(sid, str) and _SESSION_ID.match(sid)):
@@ -552,14 +585,26 @@ class Chat:
         text = err.get("message") if isinstance(err, dict) and isinstance(err.get("message"), str) else ""
         return code == AUTH_REQUIRED or "auth" in text.lower()
 
+    def _wait(self, seconds: float) -> None:
+        """G-0438: wait `seconds` while the watcher still runs (the kill switch and the time limit are looked at every second)."""
+        if self.pause is not None:
+            self.pause(seconds)
+            return
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self._pump()
+            self.interrupted = False
+
     def _check_error(self, msg: dict, method: str) -> None:
         if msg.get("error") is None:
             return
         self.last_error = msg.get("error")
         if self._is_auth_error(msg):
             raise _Failed("the agent needs a sign in", [self.sign_in or SIGN_IN])
-        raise _Failed(f"the agent answered {method} with an error",
-                      [f"The agent answered {method} with an error{error_tag(msg)}. The chat ended (exit 2)."])
+        lines = [f"The agent answered {method} with an error{error_tag(msg)}. The chat ended (exit 2)."]
+        if method == "session/new" and getattr(self, "catalog_gave_up", False):
+            lines.append(CATALOG_GIVE_UP)
+        raise _Failed(f"the agent answered {method} with an error", lines)
 
     def run(self):
         threading.Thread(target=self._read_agent, name="umwayi-acp-agent", daemon=True).start()

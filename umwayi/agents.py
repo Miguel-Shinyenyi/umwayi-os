@@ -3959,11 +3959,14 @@ class _Run:
                                f"within {acp.GATE_WAIT:.0f} s of session/new; the agent was stopped",
                                "No prompt was sent.")
             else:
+                outcome = (outcome[0], outcome[1], list(getattr(run, "catalog_notes", [])) + list(outcome[2]))  # G-0438: the retry lines first
                 self.model_used_up = outcome[1] == acp.MODEL_USED_UP  # `run_agent` then takes the agent's next model
                 why = self.log(f"ACP run of agent {a.name} ended: {outcome[1]}"
                                + (f" (model {a.model})" if self.model_used_up else ""), "the agent was stopped", NOT_LOGGED)
             return self.result(2, sessionfacts.with_words(sessionfacts.with_facts(outcome[2], a.workdir), getattr(run, "last_error", None), a.workdir), why)
         self._track()  # what it started, before its exit orphans it
+        for note in getattr(run, "catalog_notes", []):  # G-0438: the retry lines of a catalog that was not ready; not on stdout, which is the answer
+            print(note, file=sys.stderr)
         self._end_line(run)
         try:
             self.proc.stdin.close()

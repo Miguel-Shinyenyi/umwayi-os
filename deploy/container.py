@@ -423,6 +423,41 @@ def import_opencode(project, run, capture, out, which=None):
     return code
 
 
+CATALOG_WARM_S = 30  # G-0438: seconds `opencode models` may take at the start of a slice
+
+
+def _models_run(argv, env, cwd, timeout):
+    """The one start of `opencode models`: (exit code, number of output lines). The output is counted and never kept."""
+    done = subprocess.run(_found(argv), env=env, cwd=cwd, timeout=timeout, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, check=False)
+    return done.returncode, len(done.stdout.decode("utf-8", "replace").splitlines())
+
+
+def warm_opencode_catalog(project, out, which=None, runner=None, clock=time.monotonic):
+    """G-0438 (e2e six): `opencode acp` loads its model catalog in the background; a `session/new` that arrives first is answered with
+    `CatalogNotReady`. After the import succeeded, `opencode models` is run once as the project user, so the background service
+    holds the catalog before the first agent starts. One fixed line with a count; no model name. A failure or a timeout is
+    printed as one line and the slice goes on. Returns the exit code, or None when it could not run."""
+    found = (which or shutil.which)("opencode") or "opencode"
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user, "LOGNAME": project.user,
+           "LANG": "C.UTF-8"}
+    argv = runuser_argv(project.user, [found, "models"])
+    begun = clock()
+    try:
+        code, count = (runner or _models_run)(argv, env, project.home, CATALOG_WARM_S)
+    except subprocess.TimeoutExpired:
+        out(f"project {project.id}: OpenCode catalog warm up failed (exit timeout)")
+        return None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        out(f"project {project.id}: OpenCode catalog warm up failed (exit none)")
+        return None
+    if code != 0:
+        out(f"project {project.id}: OpenCode catalog warm up failed (exit {code})")
+        return code
+    out(f"project {project.id}: OpenCode catalog: {count} models listed (exit {code}, {max(0, int(clock() - begun))} s)")
+    return code
+
+
 def _user_exists(project) -> bool:
     """Whether the project's user is in the passwd file. The first sign in report of a slice runs before `ensure_user`, so on a
     new container the user is not there yet and `runuser` fails for that reason alone (Q-0900)."""
@@ -867,6 +902,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             imported = import_opencode(project, run, capture, out, which)
             if imported is not None:
                 result["opencode_import"] = imported
+            if imported == 0:
+                warm_opencode_catalog(project, out, which)  # G-0438
             again = signin_report(project, environ, which, run, capture, fallback=fallback,
                                   opencode_ok=imported == 0 and bool(on_volume.get("opencode")))
             for text in again["lines"]:
