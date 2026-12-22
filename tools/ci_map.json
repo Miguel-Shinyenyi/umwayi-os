@@ -441,6 +441,7 @@
   "tests/test_g0453_judge_breaker.py": [],
   "tests/test_g0454_droid_gate_muse_folder.py": [],
   "tests/test_g0456_return_times.py": [],
+  "tests/test_g0457_panel_guarantees.py": ["adapters", "umwayi.json"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
