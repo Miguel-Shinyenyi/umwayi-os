@@ -42,6 +42,7 @@ METHOD_NOT_FOUND = -32601
 AUTH_REQUIRED = -32000
 ALLOW, REJECT, ASK = "allow", "reject", "ask"
 SIGN_IN = "Sign in with kiro-cli login, then try again."
+LOAD_NOTE = "Session: opencode load failed (%s), a new session was made"  # G-0423: the one fixed line of a load that did not work
 GATE_WAIT = 30.0  # seconds after session/new for gate_ready (part 7: the Claude Code canary)
 GATE_NOT_CONFIRMED = "the first gate could not be confirmed in the ACP session"
 MODEL_USED_UP = "the agent's model is used up for now"  # a fixed text; the agent's own error text is never logged
@@ -128,6 +129,35 @@ class _Stop(Exception):
         self.token = token
 
 
+# G-0431 (e2e four): `opencode acp` answered session/new with an error on Modal and the line named nothing. The line now adds the JSON-RPC
+# error code (an integer) and ONE fixed class word from the error's message words. The message itself is never printed or kept.
+_ERROR_CLASSES = (
+    ("auth_required", ("auth", "login", "log in", "sign in", "sign-in", "unauthorized", "credential", "api key")),
+    ("rate_limited", ("rate limit", "rate-limit", "quota", "usage limit", "too many requests", "limit reached")),
+    ("model_not_found", ("model not found", "unknown model", "no such model", "model is not available", "providermodelnotfound",
+                         "model_not_found")),
+    ("invalid_cwd", ("cwd", "directory", "no such file", "enoent", "not a git")),
+    ("bad_params", ("param", "invalid", "schema", "validation", "required")),
+    ("internal", ("internal",)),
+)
+
+
+def error_tag(msg) -> str:
+    """` (code N, class WORD)` for the error of an answer: the integer code (or `none`) and a word of _ERROR_CLASSES or `other`.
+    Pure and total. Nothing of the message or data is returned."""
+    err = msg.get("error") if isinstance(msg, dict) else None
+    if not isinstance(err, dict):
+        return ""
+    code = err.get("code")
+    shown = str(code) if isinstance(code, int) and not isinstance(code, bool) and abs(code) < 10**9 else "none"
+    try:
+        text = json.dumps([err.get("message"), err.get("data")])[:4000].lower()
+    except (TypeError, ValueError):
+        text = ""
+    word = next((w for w, needles in _ERROR_CLASSES if any(n in text for n in needles)), "other")
+    return f" (code {shown}, class {word})"
+
+
 def _is_limit_error(msg: dict) -> bool:
     """True when the error of an answer says that the model's usage limit is reached (seen with OpenCode's free
     models, 2026-12-12: `Free usage limit reached`). Only these words are looked for, in the message and the data."""
@@ -155,7 +185,7 @@ class Chat:
 
     def __init__(self, proc, out, owner, workdir: str, permission, tick, queue_lines, client_version: str,
                  tick_interval: float = 1.0, session_meta=None, gate_ready=None, set_mode=None, on_auth=None,
-                 expect_model=None, sign_in=None):
+                 expect_model=None, sign_in=None, load_id=None):
         self.proc = proc
         self.out = out  # the owner's screen
         self.owner = owner  # the owner's input, a file descriptor (stdin)
@@ -174,6 +204,7 @@ class Chat:
         self.turn = None  # the id of the session/prompt in flight
         self.abandoned = set()  # prompt ids whose answer is no longer awaited
         self.sid = None
+        self.last_error = None  # G-0436: the `error` object of the last failed answer, for the run's private why lines (never printed here)
         self.interrupted = False
         self.mid_line = False
         self.tick_interval = tick_interval  # the same interval as the watcher in agents.py
@@ -187,6 +218,11 @@ class Chat:
         # part 8 (OpenCode, 10.R13.11 and 10.R13.12); both None for Kiro and Claude Code
         self.expect_model = expect_model  # the model the session/new answer must name (option "model")
         self.sign_in = sign_in  # the line for an auth_required error, instead of the Kiro one
+        # G-0423: an id a session/new gave before; used with session/load only when the agent advertises loadSession
+        self.load_id = load_id if isinstance(load_id, str) and _SESSION_ID.match(load_id) else None
+        self.replaying = False  # True while session/load runs: the agent replays the old turns, and none of that is shown
+        self.loaded = False  # True when this chat took its session from session/load
+        self.load_note = None  # one fixed line when a load was tried and a new session was made instead
 
     # ------------------------------------------------------------ called from the SIGINT handler
 
@@ -320,7 +356,7 @@ class Chat:
                 if token is not None:
                     raise _Stop(token)
             return
-        if msg.get("method") != "session/update" or not isinstance(params, dict):
+        if msg.get("method") != "session/update" or not isinstance(params, dict) or self.replaying:
             return
         u = params.get("update")
         if not isinstance(u, dict):
@@ -415,10 +451,11 @@ class Chat:
         msg = self.responses.pop(self.turn)
         self.turn = None
         if "error" in msg:
+            self.last_error = msg.get("error")
             if self.sign_in is not None and self._is_auth_error(msg):
                 raise _Failed("the agent needs a sign in", [self.sign_in])
             raise _Failed("the agent answered a prompt with an error",
-                          ["The agent answered the prompt with an error. The chat ended (exit 2)."])
+                          [f"The agent answered the prompt with an error{error_tag(msg)}. The chat ended (exit 2)."])
         result = msg.get("result") if isinstance(msg.get("result"), dict) else {}
         reason = result.get("stopReason") if isinstance(result.get("stopReason"), str) else "(none)"
         self.say(f"[stop reason: {safe_text(reason)}]\n")
@@ -451,8 +488,10 @@ class Chat:
         params = {"cwd": self.workdir, "mcpServers": []}
         if self.session_meta is not None:
             params["_meta"] = self.session_meta
-        new = self._call("session/new", params)
-        self._check_error(new, "session/new")
+        new = self._try_load(init, params) if self.load_id else None
+        if new is None:
+            new = self._call("session/new", params)
+            self._check_error(new, "session/new")
         sid = (new.get("result") or {}).get("sessionId") if isinstance(new.get("result"), dict) else None
         if not (isinstance(sid, str) and _SESSION_ID.match(sid)):
             raise _Failed("the agent gave no usable session id",
@@ -472,6 +511,26 @@ class Chat:
             answer = self._call("session/set_mode", {"sessionId": self.sid, "modeId": self.set_mode})
             if "error" in answer:
                 raise _Failed(MODE_REFUSED, ["The agent did not accept the default permission mode."])
+
+    def _try_load(self, init: dict, params: dict):
+        """G-0423: `session/load` of the saved id, when the initialize answer advertises `loadSession: true`. Returns the answer shaped
+        like a session/new answer (with the saved id) or None, and then the caller makes a new session; `load_note` holds the one
+        fixed line that says why. Any error is a load failure; a real sign in fault shows again at session/new."""
+        caps = (init.get("result") or {}).get("agentCapabilities") if isinstance(init.get("result"), dict) else None
+        if not (isinstance(caps, dict) and caps.get("loadSession") is True):
+            self.load_note = LOAD_NOTE % "not_advertised"
+            return None
+        self.replaying = True
+        try:
+            answer = self._call("session/load", dict(params, sessionId=self.load_id))
+        finally:
+            self.replaying = False
+        if "error" in answer:  # an auth error shows again at session/new, which ends the chat as before
+            self.load_note = LOAD_NOTE % "refused"
+            return None
+        result = answer.get("result") if isinstance(answer.get("result"), dict) else {}
+        self.loaded = True
+        return {"result": dict(result, sessionId=self.load_id)}
 
     def _check_model(self, result: dict) -> None:
         """The `model` config option must be there and its currentValue must be exactly the agent's model."""
@@ -496,10 +555,11 @@ class Chat:
     def _check_error(self, msg: dict, method: str) -> None:
         if msg.get("error") is None:
             return
+        self.last_error = msg.get("error")
         if self._is_auth_error(msg):
             raise _Failed("the agent needs a sign in", [self.sign_in or SIGN_IN])
         raise _Failed(f"the agent answered {method} with an error",
-                      [f"The agent answered {method} with an error. The chat ended (exit 2)."])
+                      [f"The agent answered {method} with an error{error_tag(msg)}. The chat ended (exit 2)."])
 
     def run(self):
         threading.Thread(target=self._read_agent, name="umwayi-acp-agent", daemon=True).start()
@@ -555,13 +615,13 @@ class Run(Chat):
     run() returns ("done", stopReason) | ("failed", why, lines) | ("stopped", token)."""
 
     def __init__(self, proc, out, workdir: str, permission, tick, client_version: str, prompt: str,
-                 tick_interval: float = 1.0, gate_ready=None, expect_model=None, sign_in=None):
+                 tick_interval: float = 1.0, gate_ready=None, expect_model=None, sign_in=None, load_id=None):
         def no_ask(tool_call):  # R6: nobody is at the terminal, so Ask me first is a reject, never an allow
             verdict = permission(tool_call)
             return REJECT if verdict == ASK else verdict
 
         super().__init__(proc, out, None, workdir, no_ask, tick, lambda: [], client_version, tick_interval=tick_interval,
-                         gate_ready=gate_ready, expect_model=expect_model, sign_in=sign_in)
+                         gate_ready=gate_ready, expect_model=expect_model, sign_in=sign_in, load_id=load_id)
         self.prompt = prompt
 
     def say(self, text: str) -> None:
@@ -571,13 +631,14 @@ class Run(Chat):
         msg = self.responses.pop(self.turn)
         self.turn = None
         if "error" in msg:
+            self.last_error = msg.get("error")
             if self.sign_in is not None and self._is_auth_error(msg):
                 raise _Failed("the agent needs a sign in", [self.sign_in])
             if _is_limit_error(msg):
                 raise _Failed(MODEL_USED_UP, ["The agent's model answered that its usage limit is reached. The run "
                                               "ended (exit 2)."])
             raise _Failed("the agent answered the prompt with an error",
-                          ["The agent answered the prompt with an error. The run ended (exit 2)."])
+                          [f"The agent answered the prompt with an error{error_tag(msg)}. The run ended (exit 2)."])
         result = msg.get("result") if isinstance(msg.get("result"), dict) else {}
         reason = result.get("stopReason") if isinstance(result.get("stopReason"), str) else "(none)"
         return ("done", safe_text(reason)[:40])

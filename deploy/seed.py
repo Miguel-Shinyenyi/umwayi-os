@@ -42,6 +42,10 @@ REPLACE_NAMES = ("main-goal.md", "agents.yaml", "autonomy.yaml")
 # holds: a staged copy REPLACES the generic one, on a first seed too. Each is then hidden from git with `skip-worktree` (as on the
 # owner's machine), or the root would count as changed and the fast forward of the next slice would be refused.
 REPLACE_TRACKED = ("rules.yaml", "units.yaml")
+# G-0419 (the owner, 2026-12-21): the panel's earlier shadow rows travel to the project as a MERGE file, never a replace. The staged
+# file goes into `<home>/panel-shadow.jsonl` (where the driver reads it), not into the root.
+SHADOW_ROWS = "panel-shadow.jsonl"
+TEMPLATE_NAME = "approval-template.json"  # G-0422: the facts the panel copies for a first approval, placed in `<root>/.umwayi/`
 WORKTREES_SUFFIX = "-worktrees"  # umwayi/goalgit.py SUFFIX: the goal worktrees live in `<root real path>-worktrees`
 # `cwd__prefix: /abs/...-worktrees[/more]` (also `path__prefix`, `input_path__prefix`); group 3 is the worktree root part.
 PREFIX_LINE = re.compile(r"""^(\s*(?:-\s+)?(?:cwd|path|input_path)__prefix:\s*)(["']?)(/[^"'#\r\n]*?-worktrees)([^"'#\r\n]*?)(\2)(\s*(?:#.*)?)$""")
@@ -401,6 +405,120 @@ def _keep_copy(home, target, rel, today) -> bool:
         return False
 
 
+def _row_key(row: dict) -> str:
+    return str(row.get("id") or f"pr:{row.get('pr')}")
+
+
+def _json_rows(path):
+    """(rows, dropped) of a JSON lines file: `(line, key)` for each line that is a JSON object, and how many lines were not.
+    A line that is only white space is not counted."""
+    import json
+    rows, dropped = [], 0
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None, 0
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            dropped += 1
+            continue
+        if isinstance(row, dict):
+            rows.append((line, _row_key(row)))
+        else:
+            dropped += 1
+    return rows, dropped
+
+
+def merge_shadow_rows(home, staged, out, project_id: str):
+    """G-0419: merge the staged shadow rows into `<home>/panel-shadow.jsonl`. The staged rows come first (older), then every
+    row that is already there. A staged row is left out when its exact line is already kept or when the project already
+    has a row of the same key (`id`, or `pr:N`): the project's own rows are the newer state. A line that is not a JSON
+    object is dropped. The result is written under a temporary name and renamed, mode 0600. Running it again changes nothing.
+    One line of counts, never a row. Returns `(added, already, dropped)`, or None when the staged file is refused (a symlink,
+    not a regular file, over MAX_FILE) or cannot be read."""
+    staged, target = Path(staged), Path(home) / SHADOW_ROWS
+    try:
+        refused = (staged.is_symlink() or not staged.is_file() or staged.stat().st_size > MAX_FILE
+                   or target.is_symlink() or (os.path.lexists(target) and not target.is_file()))
+    except OSError:
+        refused = True
+    if refused:
+        out(f"project {project_id}: seed shadow rows: the staged file was refused.")
+        return None
+    new_rows, dropped_new = _json_rows(staged)
+    old_rows, dropped_old = _json_rows(target) if os.path.lexists(target) else ([], 0)
+    if new_rows is None or old_rows is None:
+        out(f"project {project_id}: seed shadow rows: the staged file was refused.")
+        return None
+    keys = {key for _line, key in old_rows}
+    seen = {line for line, _key in old_rows}
+    added, already, merged = 0, 0, []
+    for line, key in new_rows:
+        if key in keys or line in seen:
+            already += 1
+            continue
+        seen.add(line)
+        merged.append(line)
+        added += 1
+    merged.extend(line for line, _key in old_rows)
+    text = "".join(line + "\n" for line in merged)
+    dropped = dropped_new + dropped_old
+    if len(text.encode("utf-8")) > MAX_FILE:
+        out(f"project {project_id}: seed shadow rows: the staged file was refused.")
+        return None
+    current = None
+    try:
+        current = target.read_text(encoding="utf-8") if target.is_file() else None
+    except (OSError, UnicodeError):
+        current = None
+    if current != text:
+        temp = target.with_name(target.name + ".seed-new")
+        temp.write_text(text, encoding="utf-8")
+        temp.chmod(0o600)
+        os.replace(temp, target)
+    out(f"project {project_id}: seed shadow rows: added {added}, already there {already}, dropped {dropped}")
+    return added, already, dropped
+
+
+def place_template(root, staged, out, project_id: str):
+    """G-0422: place the staged approval template into `<root>/.umwayi/approval-template.json`. Never when the root has an
+    approved goal of its own (`kept`, the panel copies that one). A file that does not fit the schema, a symlink or a file over
+    the size limit is `refused`. A template already there is replaced only when the staged one has a newer `built` stamp.
+    Written under a temporary name and renamed, mode 0600, folder 0700. One line, never a value. Returns the word."""
+    from umwayi import approvaltemplate as at
+    root, staged = Path(root), Path(staged)
+    word, why = "placed", ""
+    try:
+        if staged.is_symlink() or not staged.is_file() or staged.stat().st_size > at.MAX_BYTES:
+            word, why = "refused", "kind"
+        else:
+            new = at.parse(staged.read_text(encoding="utf-8"))
+            if new is None:
+                word, why = "refused", "schema"
+            elif at.build(root) is not None:
+                word, why = "kept", "own_approval"
+            else:
+                target = at.path_of(root)
+                if os.path.lexists(target):
+                    old = at.read(root)
+                    if target.is_symlink() or not target.is_file():
+                        word, why = "refused", "symlink"
+                    elif old is not None and old["built"] >= new["built"]:
+                        word, why = "kept", "same_or_newer"
+                if word == "placed":
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.parent.chmod(0o700)
+                    at.write(new, target)
+    except (OSError, UnicodeError):
+        word, why = "refused", "unreadable"
+    out(f"project {project_id}: seed approval template: {word}" + (f" ({why})" if why else ""))
+    return word
+
+
 def place(home, root, out, project_id: str, git=None, today=None):
     """Copy each staged file that is absent from `root` into it (step two of two, above). None when nothing is staged or
     the root does not exist yet (the staging stays for the next start). Otherwise `{"placed": n, "skipped": m}` and one
@@ -424,6 +542,15 @@ def place(home, root, out, project_id: str, git=None, today=None):
         if not safe_rel(rel) or not _regular(path):
             skipped += 1
             why["kind"] = why.get("kind", 0) + 1
+            continue
+        if rel == SHADOW_ROWS:  # G-0419: a merge file in the home, not a file of the root
+            try:
+                merge_shadow_rows(home, path, out, project_id)
+            except OSError:
+                out(f"project {project_id}: seed shadow rows: the merge could not be written.")
+            continue
+        if rel == TEMPLATE_NAME:  # G-0422: a file of `.umwayi/`, placed by its own rule
+            place_template(root, path, out, project_id)
             continue
         target = root / rel
         if os.path.lexists(target) and (rel in REPLACE_TRACKED or (replace_on and rel in REPLACE_NAMES)):

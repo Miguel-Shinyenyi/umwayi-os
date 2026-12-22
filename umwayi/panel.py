@@ -413,7 +413,10 @@ def needed_ok(needed) -> bool:
 
 def may_turn_on(rows, cls: str, needed: int = SHADOW_NEEDED) -> tuple:
     """(True or False, how many rows of the class match). True only when at least `needed` rows of the class exist,
-    every one matches the owner's decision, and no pull request the panel would have merged needed a fix afterwards.
+    the newest `needed` of them all match the owner's decision (G-0418, the owner, 2026-12-21: a disagreement long ago no
+    longer blocks the panel for ever, the way a canary promotes on its latest checks; a new disagreement resets the count at
+    once), and no pull request the panel would have merged ever needed a fix afterwards. The number returned counts every
+    matching row of the class.
     `needed` is the project's own number (0 to 20, 20 when not given; the owner, 2026-12-12). With 0 the owner asks for
     no shadow rows at all: the panel acts from its first vote, and earlier rows are not counted against it. Every other
     condition of a merge, an approval or an answer still holds. A number that is not allowed counts as 20."""
@@ -423,7 +426,9 @@ def may_turn_on(rows, cls: str, needed: int = SHADOW_NEEDED) -> tuple:
     good = [r for r in mine if r.get("match") is True and not (r.get("panel") == MERGE and r.get("fixed_later"))]
     if needed == 0:
         return True, len(good)
-    return (len(mine) >= needed and len(good) == len(mine)), len(good)
+    newest = mine[-needed:]
+    fixed = any(r.get("panel") == MERGE and r.get("fixed_later") for r in mine)  # G-0418: a merge that needed a fix stays a block
+    return (len(mine) >= needed and not fixed and all(r.get("match") is True for r in newest)), len(good)
 
 
 def votes_of(roles: Roles, first, second) -> list:

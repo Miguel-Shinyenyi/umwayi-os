@@ -15,7 +15,7 @@ shadow mode: the pull requests already merged or closed, next to what the owner 
 pull request or cannot be read is said and passed over. It stops at the kill switch.
 
 `report` prints, for each class, how many rows match the owner's decision and whether the class could be turned on
-(at least 20 rows, all matching, none fixed afterwards). Turning it on is the owner's Yes rule, never this file.
+(at least 20 rows, the newest 20 all matching, none ever fixed afterwards). Turning it on is the owner's Yes rule, never this file.
 
 A judge's answer is read for one verdict line only. Its text is never run, shown or stored beyond the fixed codes.
 """
@@ -231,9 +231,11 @@ def forget_outcome() -> None:
     _LAST.clear()
 
 
-def _note(why: str, code=None, limit: bool = False) -> None:
+def _note(why: str, code=None, limit: bool = False, klass=None) -> None:
     _LAST.clear()
     _LAST.update(why=why, exit=code, limit=bool(limit))
+    if isinstance(klass, str):  # G-0425: a fixed word of `verdictwhy.EXIT_CLASSES` for a bad exit, never text
+        _LAST["klass"] = klass
 
 
 def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> str:
@@ -270,7 +272,10 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
         raise
     if seat is not None:
         seatwire.finish(root, seat, p.returncode, (p.stdout or "") + "\n" + (p.stderr or ""), user_text=user_text)
-    _note("ran", p.returncode, any(w in ((p.stdout or "") + "\n" + (p.stderr or "")).lower() for w in LIMIT_WORDS))
+    both = (p.stdout or "") + "\n" + (p.stderr or "")
+    from umwayi import verdictwhy
+    _note("ran", p.returncode, any(w in both.lower() for w in LIMIT_WORDS),
+          klass=verdictwhy.exit_class(both) if p.returncode not in (0, None) else None)
     from umwayi import muse  # a Muse run prints an event stream: its answer is inside the last event, not on a line
     if p.returncode != 0:
         if muse.no_credits(p.stdout):  # the owner, 2026-12-12: credits that ended stop Muse for the day and the owner is told
@@ -1363,7 +1368,7 @@ def report(file=RESULTS, needed: int = panel.SHADOW_NEEDED) -> list:
         total = sum(1 for r in rows if r["class"] == cls)
         wait = sum(1 for r in waiting if r.get("class") == cls)
         lines.append(f"  {cls}: {good} of {total} match the owner, {wait} waiting; needs {needed}"
-                     + (", all matching. " if needed else ": the panel acts from its first vote. ")
+                     + (", the newest all matching. " if needed else ": the panel acts from its first vote. ")
                      + ("The owner's Yes rule decides." if ok else "Not yet."))
     last = list(newest.items())[-REPORT_LAST:]
     if last:

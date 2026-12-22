@@ -75,7 +75,7 @@ class DueTests(Base):
 
     def test_at_most_three_are_probed_in_the_order_of_the_table(self):
         self.probe()
-        self.assertEqual(self.swept, ["codex", "copilot", "kimi"])
+        self.assertEqual(self.swept, ["codex", "copilot", "droid"])  # G-0424: kimi is paused
         self.assertEqual(sum("probe_routes: this probe is NOT counted" in ln for ln in self.out), 1)
 
     def test_only_signed_in_installed_clis_are_probed(self):

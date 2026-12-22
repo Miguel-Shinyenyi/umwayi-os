@@ -27,6 +27,14 @@ SECRETS = {"AWS_SECRET_ACCESS_KEY": "x", "OPENAI_API_KEY": "x", "NTFY_TOPIC": "x
            "GITLAB_TOKEN": "x", "UMWAYI_ADMIN_KEY": "x"}
 
 
+def setUpModule():
+    """G-0427: kimi and amp are off by default (the free rule); these tests still exercise their probe code."""
+    from unittest import mock as _mock
+    patch = _mock.patch("deploy.container.cli_on", return_value=True)
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 class Runner:
     """A fake runner: `rule(words)` returns a Done or None (then the turn answers `ready`). Records argv and the env it was given."""
 

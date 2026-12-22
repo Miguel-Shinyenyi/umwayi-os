@@ -19,7 +19,7 @@ from unittest import mock
 from deploy import container, snapshot
 from umwayi import helpersession, sessionprobe
 
-ALL = ("claude", "muse", "opencode", "codex", "copilot", "kimi", "amp", "droid", "vibe", "agy", "cursor", "grok")
+ALL = ("claude", "muse", "opencode", "codex", "copilot", "droid", "vibe", "agy", "cursor", "grok")
 NOW = 1_800_000_000.0
 
 
@@ -71,7 +71,7 @@ class Base(unittest.TestCase):
         self.root = str(self.home / "root")
         self.p = types.SimpleNamespace(id="toy", user="umwayi-toy", home=str(self.home), enabled=True, owner=None)
         self.lines = []
-        self.signed = {c: True for c in ALL}
+        self.signed = {c: True for c in ALL + ("kimi", "amp")}  # G-0427: both are off by default, but the tests that switch them on need them signed
 
     def step(self, runner, **kw):
         patches = [mock.patch("deploy.container.as_user", side_effect=lambda p, a: a),
@@ -89,14 +89,14 @@ class Base(unittest.TestCase):
 
 
 class ProbeAllTests(Base):
-    def test_all_twelve_helpers_are_probed(self):
+    def test_all_ten_helpers_are_probed(self):
         run = Fake(self.home)
         counts = self.step(run)
         text = self.text()
         for cli in ALL:
             self.assertIn(f"Session probe: {cli} ", text, cli)
         self.assertEqual(counts["created"], 2)  # G-0378: claude and muse keep their own ids; every other CLI makes its id and prints it
-        self.assertEqual(counts["no_flag"], 10)  # this fake prints no id: opencode, codex, copilot, vibe, grok, kimi, amp, droid, agy, cursor
+        self.assertEqual(counts["no_flag"], 8)  # this fake prints no id: opencode, codex, copilot, vibe, grok, droid, agy, cursor (G-0424: kimi and amp are paused)
         self.assertEqual(counts["given"], 2)
 
     def test_create_then_orientation_turn_is_recorded(self):
@@ -137,7 +137,7 @@ class ProbeAllTests(Base):
     def test_no_flag_cli_says_so(self):
         self.step(Fake(self.home))
         self.assertIn("Session probe: cursor created, session id not readable from its output, probed in a fresh turn (works)", self.text())
-        self.assertIn("Session probe: kimi created, session id not readable from its output, probed in a fresh turn (works)", self.text())
+        self.assertIn("Session probe: droid created, session id not readable from its output, probed in a fresh turn (works)", self.text())
 
     def test_unsigned_helper_is_not_probed(self):
         self.signed["codex"] = False
@@ -146,7 +146,7 @@ class ProbeAllTests(Base):
 
     def test_summary_numbers(self):
         self.step(Fake(self.home, fail=("muse",)))
-        self.assertIn("Session probes: 1 created, 0 resumed, 1 failed, 10 without a session flag; context and code map "
+        self.assertIn("Session probes: 1 created, 0 resumed, 1 failed, 8 without a session flag; context and code map "
                       "given to 1", self.text())
 
     def test_free_route_text_has_no_private_text(self):

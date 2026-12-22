@@ -31,7 +31,7 @@ LINE_PUSHED = "Main goal: pushed through main goal creation from the seed (sha %
 LINE_NO_PANEL = ("Main goal: the seeded main goal was not pushed, no guide and two judges are seated for this project "
                  "(source: %s). It is tried again at the next slice.")
 LINE_FAILED = "Main goal: the seeded main goal was not pushed (%s). It is tried again at the next slice."
-LINE_WARMED = "Orientation: warmed %d, skipped %d, failed %d (of %d helpers), before the main goal was pushed."
+LINE_WARMED = "Orientation: warmed %d, skipped %d, failed %d (of %d helpers), before the grow pass; their context holds the text of main-goal.md."  # G-0426 (Q-1186): the order is right, the helpers need the context to answer the grow asks; the old words said the goal was not pushed
 
 
 def sha_of(path) -> str | None:
@@ -123,7 +123,9 @@ def step(root, out=print, *, warm=None, grow=None, resolve=None, today=None, env
         if warm is None:
             from umwayi import orient
             warm = orient.on_main_goal
-        words = list(warm(root, out=out) or [])
+        from umwayi import agents
+        with agents.quiet_events():  # G-0425 (Q-1181): a warm turn of Muse prints a count, not its event lines
+            words = list(warm(root, out=out) or [])
         out(LINE_WARMED % (words.count("ran"), words.count("skipped"), words.count("failed"), len(words)))
         if spent is not None:
             spent.append(words.count("ran"))

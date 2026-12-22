@@ -81,18 +81,18 @@ class FileTests(unittest.TestCase):
         self.assertTrue(all(0 <= p.panel_after <= 20 for p in pj.load()))  # G-0369: self sets 3, the owner's number
         self.assertEqual(pj.find(pj.load(), "self").panel_after, 3)
 
-    def test_builders_are_one_to_six_different_agent_names_of_a_project_with_a_panel(self):
+    def test_builders_are_one_to_twelve_different_agent_names_of_a_project_with_a_panel(self):
         # the owner, 2026-12-12: the builders take turns when the panel approves a plan
         with_panel = dict(GOOD, panel=["a", "b", "c"])
         self.assertEqual(pj.find(pj.parse(text(SELF, with_panel)), "toy").builders, ())
         self.assertEqual(pj.find(pj.parse(text(SELF, dict(with_panel, builders=[]))), "toy").builders, ())
         self.assertEqual(pj.find(pj.parse(text(SELF, dict(with_panel, builders=["x", "y"]))), "toy").builders, ("x", "y"))
-        for bad in (["x", "x"], ["x y"], "x", [1], ["a", "b", "c", "d", "e", "f", "g"], True):
+        for bad in (["x", "x"], ["x y"], "x", [1], list("abcdefghijklm"), True):  # G-0424: twelve at most
             with self.assertRaises(pj.ProjectsError, msg=bad):
                 pj.parse(text(SELF, dict(with_panel, builders=bad)))
         with self.assertRaises(pj.ProjectsError):
             pj.parse(text(SELF, dict(GOOD, builders=["x"])))  # no panel: nobody approves, so nobody takes turns
-        self.assertTrue(all(len(set(p.builders)) == len(p.builders) <= 6 for p in pj.load()))  # G-0369: self names its builders
+        self.assertTrue(all(len(set(p.builders)) == len(p.builders) <= 12 for p in pj.load()))  # G-0369: self names its builders
         self.assertTrue(pj.find(pj.load(), "self").builders)
 
     def test_testers_and_guides_are_lists_of_the_same_kind(self):
@@ -101,7 +101,7 @@ class FileTests(unittest.TestCase):
         for key in ("testers", "guides"):
             self.assertEqual(getattr(pj.find(pj.parse(text(SELF, with_panel)), "toy"), key), ())
             self.assertEqual(getattr(pj.find(pj.parse(text(SELF, dict(with_panel, **{key: ["x", "y"]}))), "toy"), key), ("x", "y"))
-            for bad in ("x", ["x", "x"], [1], ["a b"], list("abcdefg")):
+            for bad in ("x", ["x", "x"], [1], ["a b"], list("abcdefghijklm")):
                 with self.assertRaises(pj.ProjectsError):
                     pj.parse(text(SELF, dict(with_panel, **{key: bad})))
             with self.assertRaises(pj.ProjectsError):
