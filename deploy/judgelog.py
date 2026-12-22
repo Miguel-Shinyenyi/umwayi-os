@@ -76,12 +76,14 @@ class JudgeLog:
                 codes = _codes(v)
                 self.out(f"Panel judge {agent}: answered with a verdict ({v.verdict}{', ' + codes if codes else ''}).")
                 return
-            if v is not None and v.verdict in ("accept", "reject"):  # G-0441: text with no verdict line is a verdict, not a silent judge
+            limit_text = isinstance(text, str) and any(w in text.lower() for w in shadow.LIMIT_WORDS)
+            if v is not None and v.verdict in ("accept", "reject") and not (how == "unclear" and limit_text):
+                # G-0441: text with no verdict line is a verdict, not a silent judge; limit words with no verdict stay a LIMIT (below)
                 self.last[agent] = v
                 self.out(f"Panel judge {agent}: " + (LINE_UNCLEAR if how == "unclear" else LINE_READ % v.verdict))
                 if how == "unclear" and self.retry and agent not in self.retried and (note := shadow.last_outcome()) \
                         and note.get("why") == "ran" and note.get("exit") in (0, None) and not fault:
-                    self._again = "unclear"
+                    self._again = verdictwhy.why_not(text, found[-1]) or "unclear"  # the fixed word of why, as G-0415
                 return
             self.last[agent] = None
             note = shadow.last_outcome()

@@ -1105,7 +1105,11 @@ def vote(root: str, number: int, roles: panel.Roles, run=_code_run, nonce=lambda
         n = nonce()
         context = context_block(root, agent, ctx_cache) if root is not None else ""
         # G-0441: a reply with text and no verdict line is a real reject `unclear`; only no text is silent (`parse_lenient`)
-        return panel.parse_lenient(run(root, agent, judge_prompt(number, n, others, diff, goals, scope_note, context)), n)[0]
+        reply = run(root, agent, judge_prompt(number, n, others, diff, goals, scope_note, context))
+        v, how = panel.parse_lenient(reply, n)
+        if how == "unclear" and any(w in reply.lower() for w in LIMIT_WORDS):
+            return None  # a reply with limit words and no verdict is a limit: the judge is silent, not a reject
+        return v
 
     def ask_again(name):
         return ask(name, None, SCOPE_NOTE)

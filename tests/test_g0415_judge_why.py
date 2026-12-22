@@ -88,8 +88,8 @@ class RetryTests(unittest.TestCase):
         fake = Fake([f"{SECRET} prose only", f"{SECRET} more prose"])
         self.log(fake).run("/r", "u-copilot", prompt())
         first = self.lines[0]
-        self.assertIn("no verdict line (reply ", first)
-        self.assertTrue(first.endswith(", why no_tag_line."), first)
+        # G-0441: text with no verdict line is a reject (unclear) with a fixed line; the reply text is never printed
+        self.assertIn("gave no verdict line, counted as reject (unclear)", first)
         self.assertNotIn(SECRET, " ".join(self.lines))
 
     def test_one_more_ask_with_the_shape_and_its_answer_is_used(self):
