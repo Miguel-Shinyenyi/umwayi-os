@@ -771,6 +771,17 @@ class Driver:
         if faults:
             self.out(f"Project {self.p.id}: Seat faults: {faults}")
 
+    def cost_summary(self) -> None:
+        """G-0484 (guide review G-0365, point 2): one line at the end of a slice with the spend of each task that reached
+        review or merged today, and their total. Nothing when there were none. A failure never stops the slice."""
+        try:
+            from umwayi import goalcost
+            line = goalcost.cost_line(self.root, self.today())
+            if line:
+                self.out(f"Project {self.p.id}: {line}")
+        except Exception:  # noqa: BLE001
+            pass
+
     def run(self) -> Result:
         self._slice_deadline, shadow.DEADLINE = None, None  # G-0453b: set again by `slice`
         self._reserve_start, self._reserve_s, self._step_until, self._later_pending, self._done_first = None, 0, None, [], 0
@@ -809,6 +820,7 @@ class Driver:
         panel_from = self.mono()
         self._slice_why = result.reason  # G-0468: `queue_turn` reads how the loop ended
         self.seat_summary()
+        self.cost_summary()
         self.review_wait()  # the review lane of this slice ends before the steps after it: never two at once
         self.tell(before)
         self.make_clip()

@@ -193,7 +193,7 @@ def _log_line(word: str, title: str, text: str, topic: str, log, clock) -> None:
     as it could name the URL, and the topic is masked. A log or clock that fails changes nothing for the caller."""
     try:
         when = clock().astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        log(f"{when} notify {word}: {title}: {text}".replace(topic, "***"))
+        log(_mask(f"{when} notify {word}: {title}: {text}", topic))
     except Exception:  # noqa: BLE001
         pass
 
@@ -237,9 +237,20 @@ def _record_time(clock) -> str:
         return ""
 
 
+MIN_MASK_SUBSTRING = 4
+
+
 def _mask(text: str, topic: str) -> str:
+    """The text with the topic replaced by `***`. G-0484 rule: a topic of 4 or more characters is masked wherever it
+    stands, also inside a longer word (a leak in a word is still a leak). A topic under 4 characters (a mistake in the
+    environment: a usable topic has 16 to 64) is masked only as a whole token, with no letter, digit, `_` or `-` on
+    either side, so a topic of one or two characters never blanks every such letter of the text."""
     try:
-        return text.replace(topic, "***") if topic else text
+        if not topic:
+            return text
+        if len(topic) < MIN_MASK_SUBSTRING:
+            return re.sub(rf"(?<![A-Za-z0-9_-]){re.escape(topic)}(?![A-Za-z0-9_-])", "***", text)
+        return text.replace(topic, "***")
     except Exception:  # noqa: BLE001
         return text
 

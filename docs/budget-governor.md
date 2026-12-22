@@ -79,6 +79,16 @@ The ledger reserves and settles as today. Each time a limit would have stopped s
 
 Tasks that wait only because a budget was spent are not restarted by this step. The loop's wait text says what sets each going again: `umwayi goal answer GOAL TASK yes` (needs owner), `umwayi goal fix GOAL TASK --run` (failed), a new `umwayi goal start` (a stopped goal is not reopened). In open mode a runaway loop is bounded only by `per_run`, the fix cap and the provider's own limits.
 
+### Why a task can end over its UU (guide review G-0365, G-0484)
+
+In open mode a task runs past its task budget by design. It is the owner's setting (`limits.mode: open` in `units.yaml`; the other word is `capped`, and capped is the default when the key is absent). When a task has nothing left, each further run starts with the per-run cap (`limits.per_run`; 600 UU in the reviewed run) and umwayi logs one line that names the limit. A run settles after it ends, so a task can finish over its budget by up to one run's cost. The review of PR 543 saw this: 137 of 120 UU, 17 UU over. In capped mode the same task stops at its UU (`task_budget_spent`, the task fails).
+
+The guide's check runs beside the tester, not after it, and has its own cap from the same task budget. Its spend is part of the task's total. Where the 17 UU went is told by the line `Spent per role: builder N UU, tester N UU, check N UU` of the goal report, when the task file has the measured figures. The event log keeps the cap of each run, not its spend, so a spend per run is not known.
+
+Since G-0484 the goal report ends the part of each over-budget task, in open mode only, with one fixed line: `Budget: task T of G spent N UU of M UU (over by K)`. Tests: `tests/test_g0484_review543.py` (capped stops at its UU, open logs the overrun). The mode default is unchanged.
+
+The slice summary has one more line since G-0484: `Goal PR cost: G-M0011 T-01 624 of 772 UU, G-M0033 T-01 137 of 120 UU; day total N UU`. It lists the tasks that reached review or merged that day, from the task files (`spent_uu`, the packet's `budget_uu`). The day total is the sum of those tasks, not the ledger's day spend.
+
 ## Decisions log
 
 Newest first. Each row names where it was decided.

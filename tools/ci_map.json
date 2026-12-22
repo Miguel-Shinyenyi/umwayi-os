@@ -466,6 +466,7 @@
   "tests/test_g0483_loop_interrupt.py": [],
   "tests/test_g0483_model_check.py": [],
   "tests/test_g0483_route_roles.py": [],
+  "tests/test_g0484_review543.py": ["umwayi.json"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

@@ -1719,6 +1719,19 @@ def _open_spend_line(kind: str, spent_uu: int, budget_uu) -> str:
     return f"- Spent: {spent_uu} UU of {budget_uu} UU; open mode (not enforced)"
 
 
+def overrun_text(goal: str, task: str, spent_uu: int, budget_uu: int) -> str:
+    """G-0484 (guide review G-0365, point 1): the one fixed line for a task that spent more than its budget."""
+    return f"Budget: task {task} of {goal} spent {spent_uu} UU of {budget_uu} UU (over by {spent_uu - budget_uu})"
+
+
+def _overrun_line(is_open: bool, goal: str, task: str, spent_uu: int, budget_uu) -> list:
+    """G-0484: the overrun line, last in the task's part of the report, in open mode only and only when the task spent
+    more than its budget. In capped mode a task stops at its UU, so the line never shows there."""
+    if is_open and isinstance(budget_uu, int) and budget_uu > 0 and spent_uu > budget_uu:
+        return [overrun_text(goal, task, spent_uu, budget_uu)]
+    return []
+
+
 def _open_plan_line(used_uu: int, budget_uu, refused, refused_words: str) -> str:
     """Muse try 6, step 19: the planning-run line in open mode, with the refusal words when the plan was refused."""
     if budget_uu and used_uu > budget_uu:
@@ -1740,6 +1753,7 @@ def report_lines(ctx, goal):
              f"tester {g['tester'] or '(none)'}.", ""]
     needs, review, causes = [], [], _causes(ctx)
     bases = _start_bases(ctx, goal)
+    is_open = _open_mode(ctx)  # G-0484: read once; the overrun line below is for open mode only
     for task in gs.list_tasks(ctx.root, goal):
         t = gs.read_task(ctx.root, goal, task)
         p = gp.packet_from_dict(t["packet"])
@@ -1777,7 +1791,8 @@ def report_lines(ctx, goal):
                   f"- Files changed: {_files_changed(ctx, goal, task, bases.get(task) or t['base'])}",
                   "- The tester's verdicts: " + (", ".join(f"{n} {v}" for n, v in verdicts) or "none"),
                   f"- The guide's word: {guide_word or 'none'}",
-                  f"- Skipped log lines: {len(skipped)}", ""]
+                  f"- Skipped log lines: {len(skipped)}",
+                  *_overrun_line(is_open, goal, task, int(t.get("spent_uu") or 0), p.budget_uu), ""]
         if t["state"] == "needs owner":
             needs.append(f"{task} ({t['reason']})")
         if t["state"] == "in review":
