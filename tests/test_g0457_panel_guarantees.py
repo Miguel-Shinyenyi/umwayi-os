@@ -104,12 +104,60 @@ class NeverTableTests(QueueCase):
     def test_a_closed_pull_request_wait_stays_with_the_owner_end_to_end(self):
         self.check_owner_wait("pr_closed")
 
-    def test_the_reason_word_unclear_is_shared_by_owner_causes_today(self):
-        """FINDING: `guard_file_changed`, `unchecked_tool_call` and `broker_lost` are the owner's in `needsyou.TABLE`, but a task that waits for
-        one of them has the reason word `unclear`, and `answer` reads only the reason word, so recorded passing tester verdicts open it."""
-        owner = [c for c in needsyou.needs_owner_causes() if needsyou.who(c) == needsyou.OWNER and gp.CAUSES[c][1] == "unclear"]
-        self.assertEqual(sorted(owner), ["broker_lost", "guard_file_changed", "unchecked_tool_call"])
-        self.assertTrue(panel.may_answer("unclear", tester_passed=True))
+    def unclear_with_cause(self, cause):
+        goal = self.g_approved()
+        facts = [("cause", {"word": cause})] if cause else None
+        gs.change_state(self.root, goal, "T-01", "needs owner", "unclear", when=self.when, now=self.clock(), facts=facts)
+        self.rows("answer")
+        self.allow("panel_answer")
+        self.terminal = False
+        return goal
+
+    def check_cause(self, cause, answered):
+        """G-0463: the reason word is `unclear` for all of these and the tester verdicts all passed."""
+        goal = self.unclear_with_cause(cause)
+        with mock.patch.object(panelstep, "tester_all_passed", lambda r, g, t: True):
+            got = panelstep.answer(self.root, goal, "T-01", "claude-build", NAMES, run=self.judge, when=self.when, out=self.out.append,
+                                   seed="ab" * 8, shadow_file=self.shadow, auto=True, builders=LIST)
+        self.assertEqual(got.startswith("answered"), answered, (cause, got, self.out))
+        self.assertEqual(self.task_state(goal)[0], "queued" if answered else "needs owner")
+
+    def test_guard_file_changed_is_never_answered_though_the_reason_is_unclear_and_the_tester_passed(self):
+        self.check_cause("guard_file_changed", False)
+
+    def test_unchecked_tool_call_is_never_answered(self):
+        self.check_cause("unchecked_tool_call", False)
+
+    def test_broker_lost_is_never_answered(self):
+        self.check_cause("broker_lost", False)
+
+    def test_a_panel_cause_with_the_same_reason_word_is_still_answered(self):
+        self.check_cause("check_unclear", True)
+
+    def test_an_unclear_wait_that_names_no_cause_is_closed(self):
+        self.check_cause(None, False)
+
+    def test_an_unreadable_cause_is_closed_for_every_reason(self):
+        for reason in ("busy", "unclear", "ask"):
+            self.assertEqual(needsyou.owner_cause(self.root, "G-0099", "T-01", reason), "unreadable")
+        with mock.patch.object(needsyou.gs, "view", side_effect=OSError("x")):
+            self.assertEqual(needsyou.owner_cause(self.root, "G-0001", "T-01", "busy"), "unreadable")
+
+    def test_the_owner_causes_of_the_table_are_all_closed_by_owner_cause(self):
+        for cause in needsyou.needs_owner_causes():
+            view = {"G-1": mock.Mock(tasks={"T-01": mock.Mock(cause=cause)})}
+            with mock.patch.object(needsyou.gs, "view", lambda root: view):
+                got = needsyou.owner_cause(self.root, "G-1", "T-01", gp.CAUSES[cause][1])
+            self.assertEqual(got is not None, needsyou.who(cause) == needsyou.OWNER, cause)
+
+    def test_the_word_match_covers_the_forms_and_not_other_words(self):
+        row = lambda text: type("R", (), {"title": text, "recommendation": ""})
+        for text, hit in (("It was deleted", "delete"), ("deleting the log", "delete"), ("Deletion of a branch", "delete"), ("destroyed data", "destroy"),
+                          ("destroying it", "destroy"), ("publishing the page", "publish"), ("Published already", "publish"), ("posting to a site", "post"),
+                          ("posted it", "post"), ("Delete it", "delete"), ("posts", "post")):
+            self.assertEqual(queuedecide.never_word(row(text)), hit, text)
+        for text in ("postgres", "postpone it", "the poster", "a lamppost", "republishing", "undeleted", "post-merge check", "Keep the keyboard map", "Use a monkey"):
+            self.assertIsNone(queuedecide.never_word(row(text)), text)
 
 
 class RemoveKeepsWorkTests(tw.GitGoalCase):
@@ -238,30 +286,41 @@ class LogbookNamesJudgesTests(Fresh):
             self.assertNotIn('"line"', e.added)
             self.assertNotIn("one short sentence", e.added)
 
-    def test_the_answered_entry_itself_names_no_judge_today(self):
-        """FINDING: the entry `answered G T cause` says `Checked: none`; the judges are named in the vote entry before it, which is a
-        separate entry, and `shadow.log_vote` swallows a write failure, so a failed write leaves an answer with no vote entry."""
+    def test_the_answered_entry_names_the_two_judges(self):
         goal = self.cap_goal("no_model", "no_model")
         self.run_vote(goal)
         e = [e for e in self.entries() if e.added == "answered %s T-01 fix_cap" % goal][0]
-        self.assertNotIn("muse-code", e.added + e.checked)
+        self.assertIn("judges muse-code and opencode both said accept", e.checked)
+
+    def test_when_the_vote_cannot_be_logged_no_automatic_answer_stands(self):
+        goal = self.cap_goal("no_model", "no_model")
+        given = []
         with mock.patch.object(panelstep.shadow, "log_vote", lambda *a, **k: False):
-            self.terminal = True
-            goal2 = self.cap_goal("no_model", "no_model")
-            self.assertEqual(self.run_vote(goal2)[0], "answered_yes")
+            got = self.vote(goal, builders=LIST, give=lambda root, g, t, word, out: given.append(word) or True)
+        self.assertFalse(got.startswith("answered"), got)
+        self.assertEqual((given, self.task_state(goal)[0]), ([], "needs owner"))
+        self.assertTrue(any("could not be written to the logbook" in o for o in self.out), self.out)
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")[gs.ROLES_KEY]["builder"], "old-build")
 
 
 class QueueLogbookTests(QueueCase):
-    def test_a_queue_answer_names_the_judges_in_the_driver_line_only_today(self):
-        """FINDING: `queue_decisions` never calls `shadow.log_vote`, and `taskqueue.answer` writes `The answer text is stored in queue.md`;
-        no logbook entry names the two judges of a queue answer. The fixed line to the driver's log does."""
+    def test_a_queue_answer_has_a_vote_entry_that_names_both_judges_before_the_answer(self):
         row = self.row("Rename the helper file")
         self.assertEqual(self.run_rows(), ["answered"], self.out)
-        line = [l for l in self.out if l.startswith("Queue decision %s: the panel answered" % row.id)]
-        self.assertEqual(len(line), 1)
-        self.assertTrue("muse-code" in line[0] and "opencode" in line[0], line[0])
-        self.assertEqual([e for e in self.entries() if e.added.startswith("Panel vote on")], [])
-        self.assertFalse(any("muse-code" in e.added + e.checked + e.not_done for e in self.entries()))
+        entries = self.entries()
+        votes = [i for i, e in enumerate(entries) if e.added.startswith("Panel vote on queue decision %s:" % row.id)]
+        answers = [i for i, e in enumerate(entries) if e.source == "umwayi queue answer"]
+        self.assertEqual((len(votes), len(answers)), (1, 1))
+        self.assertLess(votes[0], answers[0])
+        self.assertTrue("muse-code accept" in entries[votes[0]].added and "opencode accept" in entries[votes[0]].added, entries[votes[0]].added)
+
+    def test_when_the_vote_cannot_be_logged_the_row_is_not_answered(self):
+        row = self.row("Rename the helper file")
+        with mock.patch.object(panelstep.shadow, "log_vote", lambda *a, **k: False), mock.patch.object(taskqueue, "answer") as answered:
+            self.assertEqual(self.run_rows(), ["owner"], self.out)
+        self.assertFalse(answered.called)
+        self.assertEqual(self.status(row), "open")
+        self.assertTrue(any("the vote could not be written to the logbook" in l for l in self.out))
 
 
 class OffWordAndKillTests(Fresh):
@@ -310,13 +369,33 @@ class OffWordAndKillTests(Fresh):
     def test_the_kill_switch_stops_the_leftover_step(self):
         self.check_killed("leftover")
 
-    def test_the_word_zero_does_not_stop_a_busy_retry_today(self):
-        """FINDING: the word 0 turns off the G-0437 and G-0441 additions (the clean leftover and fix_cap steps, rechecks, queue decisions,
-        plan rounds). A `busy` or `stale` retry, a read only `ask` and an `unclear` wait with passing tester verdicts are older answers; they
-        stay on the owner's Yes rule for `panel_answer` and the kill switch, not on this word."""
-        goal = self.needs_owner("busy")
-        self.assertEqual(self.vote(goal, environ={"UMWAYI_NEEDS_YOU_PANEL": "0"}), "answered_yes", self.out)
-        self.assertEqual(self.task_state(goal)[0], "queued")
+    def check_off_old(self, reason, **patches):
+        goal = self.fresh(reason)
+        with mock.patch.object(panelstep, "tester_all_passed", lambda r, g, t: True):
+            got = self.vote(goal, environ={"UMWAYI_NEEDS_YOU_PANEL": "0"})
+        self.assertFalse(got.startswith("answered"), (reason, got))
+        self.assertEqual(self.task_state(goal)[0], "needs owner")
+        self.assertTrue(any("the switch word 0 is on" in o for o in self.out), self.out)
+
+    def test_the_word_zero_stops_the_busy_retry(self):
+        self.check_off_old("busy")
+
+    def test_the_word_zero_stops_the_stale_retry(self):
+        self.check_off_old("stale")
+
+    def test_the_word_zero_stops_an_unclear_wait_with_a_tester_pass(self):
+        self.check_off_old("unclear")
+
+    def test_the_word_zero_stops_a_read_only_ask(self):
+        goal = self.fresh("ask")
+        with mock.patch.object(panel, "read_only_block", lambda b: True):
+            got = self.vote(goal, environ={"UMWAYI_NEEDS_YOU_PANEL": "0"})
+        self.assertFalse(got.startswith("answered"), got)
+        self.assertEqual(self.task_state(goal)[0], "needs owner")
+
+    def test_without_the_word_zero_the_busy_retry_is_answered(self):
+        goal = self.fresh("busy")
+        self.assertEqual(self.vote(goal), "answered_yes", self.out)
 
 
 class OffWordQueueTests(QueueCase):

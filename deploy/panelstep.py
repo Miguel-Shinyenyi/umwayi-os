@@ -1304,7 +1304,7 @@ def _count_recheck(root, goal: str, task: str, reason, word: str, step, out) -> 
         out(needsyou.LINE_RECHECK % (n, needsyou.MAX_RECHECKS, goal, task, reason, action or ("answered " + word)))
 
 
-def _give_after(root, goal: str, task: str, word: str, out, give, step, when) -> bool:
+def _give_after(root, goal: str, task: str, word: str, out, give, step, when, judges=()) -> bool:
     """G-0437: the step of `_needs_you_step` (the worktree removed, or the builder changed), then the answer `give` makes. The cause is
     marked first, so a failed try is not repeated by itself. One fixed line and one logbook entry say what the panel did."""
     cause, detail = step
@@ -1324,8 +1324,9 @@ def _give_after(root, goal: str, task: str, word: str, out, give, step, when) ->
         return False
     out(needsyou.LINE_ANSWERED % (goal, task, cause, action))
     try:
+        named = ("judges %s and %s both said accept" % tuple(judges[:2])) if len(judges) >= 2 else "none"  # G-0463: the entry names the two judges
         logbook.append(root, logbook.Entry(shadow.log_today(root, when), "umwayi panel", "answered %s %s %s" % (goal, task, cause),
-                                           "none", "nothing"))
+                                           named, "nothing"))
     except Exception:  # noqa: BLE001 the entry is visibility only
         pass
     return True
@@ -1374,7 +1375,7 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     if shadow_file is not None:
         shadow.append_row(shadow_file, panel.vote_row("answer", goal, task, {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER), None,
                                                       roles=roles, first=first, second=second, round_n=round_n))
-    shadow.log_vote(root, f"the answer for goal {goal} task {task}", roles, first, second, round_n, what, when)
+    logged = shadow.log_vote(root, f"the answer for goal {goal} task {task}", roles, first, second, round_n, what, when)
     if auto and what in ("approve", "refuse"):
         from umwayi import goalstate as gs
         try:
@@ -1393,10 +1394,18 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
         plain = plain or step[0] == needsyou.LEFTOVER
         again = needsyou.enabled(environ) and needsyou.recheckable(reason) and needsyou.recheck_left(root, goal, task, reason)
         earlier = 0 if again else earlier  # G-0441: up to 5 rechecks per task and reason, each one a fresh vote
+        # G-0463: three more closed doors. The word 0 of UMWAYI_NEEDS_YOU_PANEL stops every automatic answer (the older retries too); the cause
+        # of the wait, not only its reason word, must not be the owner's; and the vote must be in the logbook, naming the judges.
+        shut = None if needsyou.enabled(environ) else "the switch word 0 is on"
+        shut = shut or (("the cause is the owner's (%s)" % c) if (c := needsyou.owner_cause(root, goal, task, reason)) else None)
+        shut = shut or (None if logged else "the vote could not be written to the logbook")
+        if shut:
+            out(f"Panel: both judges say {word} for goal {goal} task {task}. It waits for the owner ({shut}).")
+            return word
         if (panel.may_answer(reason, blocked, earlier, plain, tester_ok, swap=step[0] == needsyou.FIX_CAP)
                 and panel.may_turn_on(rows, "answer", needed)[0]
                 and (not needsyou.enabled(environ) or _day_gate(root, environ, out))  # G-0439
-                and _give_after(root, goal, task, word, out, give, step, when)):
+                and _give_after(root, goal, task, word, out, give, step, when, roles.judges)):
             _count_recheck(root, goal, task, reason, word, step, out)
             out(f"Panel: both judges say {word} for goal {goal} task {task} ({reason}), and it is answered.")
             return "answered_" + word
@@ -1459,6 +1468,11 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                 return _vote_text(root, f"queue decision {row.id}", QUEUE_QUESTION, r, run, data=text, changed=None, planned=[], out=out)
             first, second, round_n = ask(roles)
             roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "queue", out, ask)
+            said = queuedecide.meaning(first, second) or "split"  # G-0463: the vote is in the logbook, naming the two judges, before any answer
+            if not shadow.log_vote(root, f"queue decision {row.id}", roles, first, second, round_n, said, when):
+                out(queuedecide.LINE_OWNER % (row.id, "the vote could not be written to the logbook"))
+                done.append("owner")
+                continue
             done.append(queuedecide.settle(root, row, first, second, roles.judges, shadow.log_today(root, when), out, allowed))
         except (panel.PanelError, UmwayiError, OSError):
             out(queuedecide.LINE_OWNER % (row.id, "no panel could be seated"))
