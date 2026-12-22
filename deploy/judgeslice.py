@@ -54,8 +54,9 @@ def out_slice(root) -> set:
     return set(_read(root)["out"])
 
 
-def fail(root, name) -> bool:
-    """One bad run of `name`. True when this run put it out for the slice (the second in a row)."""
+def fail(root, name, immediate=False) -> bool:
+    """One bad run of `name`. True when this run put it out for the slice (the second in a row, or the first with `immediate`:
+    G-0471, a run that ended on a sign in or plan fault, which asking again cannot mend)."""
     if not isinstance(name, str) or not _NAME.fullmatch(name):
         return False
     record = _read(root)
@@ -63,7 +64,7 @@ def fail(root, name) -> bool:
         return False
     n = record["count"].get(name, 0) + 1
     record["count"][name] = n
-    newly = n >= LIMIT
+    newly = n >= LIMIT or bool(immediate)
     if newly:
         record["out"] = sorted(set(record["out"]) | {name})[:MAX_NAMES]
     _write(root, record)

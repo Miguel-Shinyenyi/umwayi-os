@@ -224,8 +224,9 @@ def judge_prompt(number: int, nonce: str, others=None, diff: str | None = None, 
                      "change your verdict.")
     if scope_note:
         lines.append(scope_note)
-    lines.append(f"End with exactly one line, and nothing after it: {panel.TAG} {nonce} "
+    lines.append(f"End with exactly one verdict line, and nothing after it but the reason line below: {panel.TAG} {nonce} "
                  '{"verdict": "accept" or "reject", "codes": [...], "line": "one short sentence"}')
+    lines.append(panel.REASON_ASK)  # G-0471
     lines.append(ALWAYS_VERDICT)
     lines.append(f"Nonce: {nonce}")
     return "\n".join(lines)
@@ -337,7 +338,7 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
     both = (p.stdout or "") + "\n" + (p.stderr or "")
     from umwayi import verdictwhy
     _note("ran", p.returncode, any(w in both.lower() for w in LIMIT_WORDS),
-          klass=verdictwhy.exit_class(both) if p.returncode not in (0, None) else None)
+          klass=verdictwhy.run_class(both) if p.returncode not in (0, None) else None)
     if vote and (p.returncode != 0 or panel.TAG not in both):  # G-0446: the private note of a silent judge run
         judgeprime.keep_why(root, agent, p.returncode, time.monotonic() - began, _LAST.get("klass"), both)
     from umwayi import muse  # a Muse run prints an event stream: its answer is inside the last event, not on a line

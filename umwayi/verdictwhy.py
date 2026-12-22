@@ -29,11 +29,10 @@ def why_not(text, nonce) -> str | None:
         return "empty_reply"
     if not isinstance(nonce, str) or not panel._NONCE.fullmatch(nonce):
         return "no_tag_line"
-    prefix = f"{panel.TAG} {nonce} "
-    lines = text.split("\n")
-    found = [ln[len(prefix):] for ln in lines if ln.startswith(prefix)]
+    found, lines = panel.tag_lines(text, nonce)  # G-0471: the same reading as the parser (fence, quote, bold marks)
+    found = [rest for _i, rest in found]
     if not found:
-        return "wrong_nonce" if any(ln.startswith(panel.TAG + " ") for ln in lines) else "no_tag_line"
+        return "wrong_nonce" if any(ln.lstrip(panel._MD_LEAD).startswith(panel.TAG + " ") for ln in lines) else "no_tag_line"
     if len(found) != 1:
         return "tag_line_twice"
     if len(found[0].encode("utf-8", "replace")) > panel.MAX_VERDICT_BYTES:
@@ -42,7 +41,7 @@ def why_not(text, nonce) -> str | None:
         data = json.loads(found[0])
     except ValueError:
         return "bad_json"
-    if not isinstance(data, dict) or set(data) != {"verdict", "codes", "line"}:
+    if not isinstance(data, dict) or not {"verdict", "codes", "line"} <= set(data) <= {"verdict", "codes", "line", "reason"}:
         return "wrong_keys"
     if data["verdict"] not in (panel.ACCEPT, panel.REJECT):
         return "bad_verdict"
@@ -58,9 +57,10 @@ def why_not(text, nonce) -> str | None:
 
 
 # G-0425 (Q-1188): why a judge run ended with a bad exit, in one fixed word. The text is the run's own output (never kept, never copied).
-EXIT_CLASSES = ("usage_limit", "no_login", "catalog_not_ready", "no_model", "bad_args", "refused", "acp_closed", "acp_session", "acp_prompt", "timed_out", "network", "other")
+EXIT_CLASSES = ("usage_limit", "no_login", "catalog_not_ready", "no_model", "bad_args", "refused", "acp_closed", "acp_session", "acp_prompt", "timed_out", "network", "no_output", "other")
 NO_RETRY = ("usage_limit", "no_login", "no_model", "bad_args", "refused")  # asking the same judge again cannot help these
 _EXIT_WORDS = (
+    ("no_login", ("no active subscription", "no_active_subscription")),  # G-0471: Droid's real 402 with no plan (read on the Mac, 2026-12-22): an account fault, not a used up pool; before usage_limit, whose `payment required` also fits it
     ("usage_limit", ("class rate_limited", "usage limit", "limit reached", "rate limit", "quota reached", "individual quota", "resource_exhausted", "too many requests",
                      "increase your limits", "out of credits",
                      "out of free usage", "free_droid_core_unavailable", "payment required",
@@ -78,6 +78,12 @@ _EXIT_WORDS = (
     ("timed_out", ("timed out", "timeout")),
     ("network", ("connection", "econnreset", "enotfound", "dns", "network", "unreachable")),
 )
+
+
+def run_class(text) -> str:
+    """G-0471: `exit_class` of the output of a judge run with a bad exit, and `no_output` when the run printed nothing at all (Droid, exit 2,
+    no text: e2e ten). Pure, total, never returns any part of the text."""
+    return "no_output" if isinstance(text, str) and not text.strip() else exit_class(text)
 
 
 def exit_class(text) -> str:

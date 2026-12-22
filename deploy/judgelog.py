@@ -46,17 +46,19 @@ class JudgeLog:
         self.retry, self.retried, self._again = retry, set(), None  # G-0415: one more ask per silent judge per vote
         self.unavailable, self.one_word = set(), set()  # G-0446: judges out for this vote; judges asked for one word
         self.noted = set()  # G-0449: one failure row per silent judge and vote, whatever the number of asks
+        self.hard = set()  # G-0471: judges whose last bad run was a sign in or plan fault (exit class no_login): out for the slice after one run
         self.bad = {}  # G-0453: judge -> True when its last call ended with a non-zero exit and no verdict, False when it answered
 
     def run(self, root, agent, prompt, *args, **kw):
         """G-0453: one judge run. A judge whose runs end with no verdict and a non-zero exit twice in a row is out for the slice
         (`deploy/judgeslice.py`); one that answered starts its count again."""
         self.bad.pop(agent, None)
+        self.hard.discard(agent)
         text = self._run(root, agent, prompt, *args, **kw)
         try:
             if isinstance(root, (str, bytes)) or hasattr(root, "__fspath__"):
                 if self.bad.get(agent) is True:
-                    if judgeslice.fail(root, agent):
+                    if judgeslice.fail(root, agent, immediate=agent in self.hard):
                         self.out(judgeslice.LINE % agent)
                 elif self.bad.get(agent) is False:
                     judgeslice.ok(root, agent)
@@ -189,6 +191,8 @@ class JudgeLog:
                     from umwayi import sessionledger  # G-0450: the verdict word stays in the agent's ledger
                     sessionledger.note(root_for_ledger, agent, "judge", "verdict " + v.verdict)
                 codes = _codes(v)
+                if v.reason and self.root is not None:
+                    judgeprime.keep_reason(self.root, agent, v)  # G-0471: the judge's own reason, in the private note only
                 self.out(f"Panel judge {agent}: answered with a verdict ({v.verdict}{', ' + codes if codes else ''}).")
                 return
             limit_text = isinstance(text, str) and any(w in text.lower() for w in shadow.LIMIT_WORDS)
@@ -211,6 +215,8 @@ class JudgeLog:
             klass = note.get("klass")
             if (isinstance(code, int) and code != 0 and klass != "usage_limit" and not limit) or fault == "TimeoutExpired":
                 self.bad[agent] = True  # G-0453
+                if klass == "no_login" and isinstance(code, int):
+                    self.hard.add(agent)  # G-0471
             else:
                 self.bad.pop(agent, None)  # no answer, but not a failed run either: it neither counts nor resets
             self.out(f"Panel judge {agent}: no verdict line (reply {len(reply)} chars, took {took} s, "

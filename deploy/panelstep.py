@@ -652,7 +652,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
         if scope_note:
             lines.append(scope_note)
         lines += [f'End with exactly one line: {panel.TAG} {n} {{"verdict": "accept" or "reject", "codes": [...], "line": "one short sentence"}}',
-                  ALWAYS_VERDICT, f"Nonce: {n}"]
+                  panel.REASON_ASK, ALWAYS_VERDICT, f"Nonce: {n}"]  # G-0471
         reply = run(str(root), agent, "\n".join(lines))
         if out is None:
             return panel.parse_verdict(reply, n)

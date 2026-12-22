@@ -140,6 +140,7 @@ class Verdict:
     verdict: str
     codes: tuple
     line: str
+    reason: str = ""  # G-0471: the judge's own short reason (`reason:` line), scrubbed and capped; "" when it gave none
 
 
 def draw(seed: str, names, key: str = "") -> Roles:
@@ -251,20 +252,69 @@ def role_entry(when: str, goal: str, task: str, seed: str, roles: Roles) -> logb
                          "Nothing was started, merged or approved by this entry.")
 
 
+_MD_LEAD = " \t>*_`-\u2022#"  # G-0471: what a chat helper puts in front of a line: quote mark, bullet, bold, code tick
+_MD_TAIL = " \t*_`"
+MAX_REASON = 200
+REASON_ASK = ("Before you answer, look in the text above for the fact or file that decides it. After the verdict line add one last line: "
+              "reason: why, in one sentence of at most 200 characters. A reply with no reason line still counts.")  # G-0471
+MAX_REASON_LOG = 80  # the form in the logbook vote entry
+_REASON_LINE = re.compile(r"(?i)reason\s*\**\s*:\s*(.*)")
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_KEYISH = re.compile(r"(?i)\b(?:sk|pk|ghp|gho|ghs|github_pat|xox[a-z]|akia|glpat|ya29|bearer)[-_ ]?[A-Za-z0-9._-]{8,}|\b[A-Za-z0-9_-]{32,}\b")
+
+
+def scrub_reason(text, cap: int = MAX_REASON) -> str:
+    """G-0471: a judge's reason as one safe line: control characters out, emails and key shaped words replaced, runs of space
+    folded, at most `cap` characters. Total: anything that is not text gives the empty text."""
+    if not isinstance(text, str):
+        return ""
+    text = "".join(c if c.isprintable() else " " for c in text[:4 * MAX_REASON])
+    text = _EMAIL.sub("[email]", text)
+    text = _KEYISH.sub("[key]", text)
+    text = " ".join(text.split()).replace("|", "/")
+    return text[:cap].rstrip()
+
+
+def tag_lines(text: str, nonce: str) -> tuple:
+    """G-0471: (the verdict lines of a reply as (index, rest of the line), all lines). A line counts when, after the quote mark,
+    bullet, bold or code ticks that a chat helper puts around it (real shapes: a fence, a quote, `**...**`), it starts with
+    the tag and the nonce. Every such line counts, so a line quoted twice is two (`tag_line_twice`, as before)."""
+    prefix = f"{TAG} {nonce} "
+    lines = text.split("\n")
+    found = []
+    for i, ln in enumerate(lines):
+        norm = ln if ln.startswith(prefix) else ln.lstrip(_MD_LEAD).rstrip(_MD_TAIL)
+        if norm.startswith(prefix):
+            found.append((i, norm[len(prefix):]))
+    return found, lines
+
+
+def _reason_after(lines, index) -> str:
+    """The `reason:` line within the three lines after the verdict line (blank lines and a fence skipped), scrubbed. "" when none."""
+    for ln in lines[index + 1:index + 4]:
+        norm = ln.strip().lstrip(_MD_LEAD)
+        if not norm or norm.startswith("```"):
+            continue
+        m = _REASON_LINE.fullmatch(norm.rstrip(_MD_TAIL))
+        return scrub_reason(m.group(1).strip(_MD_TAIL + " ")) if m else ""
+    return ""
+
+
 def parse_verdict(text: str, nonce: str) -> Verdict | None:
     """The verdict of a judge's output, or None when there is not exactly one well formed verdict line with this nonce.
-    None is never an accept: the caller treats it as no verdict."""
+    None is never an accept: the caller treats it as no verdict. G-0471: the line may sit in a code fence, a quote or bold
+    marks, and may be followed by a `reason:` line (or a `reason` key) that is read, scrubbed and capped; no reason is fine."""
     if not isinstance(text, str) or not isinstance(nonce, str) or not _NONCE.fullmatch(nonce):
         return None
-    prefix = f"{TAG} {nonce} "
-    found = [ln[len(prefix):] for ln in text.split("\n") if ln.startswith(prefix)]
-    if len(found) != 1 or len(found[0].encode("utf-8", "replace")) > MAX_VERDICT_BYTES:
+    found, lines = tag_lines(text, nonce)
+    if len(found) != 1 or len(found[0][1].encode("utf-8", "replace")) > MAX_VERDICT_BYTES:
         return None
     try:
-        data = json.loads(found[0])
+        data = json.loads(found[0][1])
     except ValueError:
         return None
-    if not isinstance(data, dict) or set(data) != {"verdict", "codes", "line"} or data["verdict"] not in (ACCEPT, REJECT):
+    if not isinstance(data, dict) or not {"verdict", "codes", "line"} <= set(data) <= {"verdict", "codes", "line", "reason"} \
+            or data["verdict"] not in (ACCEPT, REJECT):
         return None
     codes, line = data["codes"], data["line"]
     if not isinstance(codes, list) or not 1 <= len(codes) <= 5 or not all(c in CODES for c in codes) or len(set(codes)) != len(codes):
@@ -273,7 +323,8 @@ def parse_verdict(text: str, nonce: str) -> Verdict | None:
         return None
     if (data["verdict"] == ACCEPT) != (codes == ["ok"]):  # an accept has the one code ok; a reject says why
         return None
-    return Verdict(data["verdict"], tuple(codes), line)
+    reason = scrub_reason(data.get("reason")) or _reason_after(lines, found[0][0])
+    return Verdict(data["verdict"], tuple(codes), line, reason)
 
 
 _ACCEPT_WORDS = ("accept", "accepted", "approve", "approved", "yes")
@@ -502,11 +553,12 @@ def votes_of(roles: Roles, first, second) -> list:
 
 def vote_entry(when: str, subject: str, roles: Roles, first, second, round_n: int, result: str) -> logbook.Entry:
     """The logbook entry of one vote: who judged, each verdict with its codes, the round and the result. Fixed words and
-    names only: a judge's own sentence is not written here."""
+    names only: a judge's own sentence is not written here; only its scrubbed reason, cut to MAX_REASON_LOG (G-0471)."""
     if not _PRINTABLE.fullmatch(subject) or "|" in subject:
         raise PanelError("the subject of a vote is one short printable line")
-    said = "; ".join(f"{v['agent']} {v['verdict']}" + (f" ({', '.join(v['codes'])})" if v["codes"] else "")
-                     for v in votes_of(roles, first, second))
+    reasons = [scrub_reason(getattr(v, "reason", ""), MAX_REASON_LOG).replace(";", ",") if isinstance(v, Verdict) else "" for v in (first, second)]  # G-0471
+    said = "; ".join(f"{v['agent']} {v['verdict']}" + (f" ({', '.join(v['codes'])})" if v["codes"] else "") + (f" [reason: {r}]" if r else "")
+                     for v, r in zip(votes_of(roles, first, second), reasons))
     return logbook.Entry(when, SOURCE, f"Panel vote on {subject}: {said}; round {round_n}; result {result}",
                          f"the author {roles.builder} did not judge; each verdict line carried the nonce of its own prompt"
                          + ("; one judge is of the author's helper (a panel of two helpers)" if roles.same_helper else ""),
