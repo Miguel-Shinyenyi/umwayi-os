@@ -121,8 +121,10 @@ class SeatingTests(unittest.TestCase):
     def test_the_panel_may_seat_every_built_route_platform_and_the_old_three(self):
         for name in ("claude-code", "muse", "opencode") + tuple(routeplatform.BUILT):
             self.assertIn(name, panel.PANEL_PLATFORMS, name)
-        for name in ("amp", "kimi", "grok", "cursor", "gemini", "hermes", "auggie", "qwen"):
+        for name in ("amp", "kimi", "gemini", "auggie", "qwen"):
             self.assertNotIn(name, panel.PANEL_PLATFORMS, name)
+        for name in routeplatform.TRIAL:  # G-0446: the trial CLIs (cursor, grok, hermes) sit on a panel too; hermes never judges (no read only word)
+            self.assertIn(name, panel.PANEL_PLATFORMS, name)
 
     def test_a_panel_of_claude_muse_and_copilot_is_valid(self):
         self.assertIsNone(panel.platforms_problem(["claude-code", "muse", "copilot"]))

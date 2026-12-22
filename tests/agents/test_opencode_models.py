@@ -95,18 +95,21 @@ class TheFileAndTheTurnTests(RunCase):
                 agents.load(self.root)
 
     def test_the_model_in_use_is_the_first_one_not_used_up_today(self):
+        import calendar
         self.models(B, C)
         [agent] = agents.load(self.root)
         (self.root / kill.STATE_DIR).mkdir(exist_ok=True)
-        self.assertEqual(modelturn.model_now(self.root, agent, "2026-12-12"), A)
-        self.assertTrue(modelturn.mark_used_up(self.root, agent, A, "2026-12-12"))
-        self.assertEqual(modelturn.model_now(self.root, agent, "2026-12-12"), B)
-        self.assertEqual(modelturn.model_now(self.root, agent, "2026-12-13"), A)  # a new day: the first one again
-        modelturn.mark_used_up(self.root, agent, B, "2026-12-12")
-        modelturn.mark_used_up(self.root, agent, C, "2026-12-12")
-        self.assertEqual(modelturn.model_now(self.root, agent, "2026-12-12"), A)  # every one used up: the first again
+        t0 = calendar.timegm((2026, 12, 12, 12, 0, 0))  # G-0456: a mark holds a return time, so the clock is fixed here
+        day = "2026-12-12"
+        self.assertEqual(modelturn.model_now(self.root, agent, day, t0), A)
+        self.assertTrue(modelturn.mark_used_up(self.root, agent, A, day, now=t0))
+        self.assertEqual(modelturn.model_now(self.root, agent, day, t0), B)
+        self.assertEqual(modelturn.model_now(self.root, agent, "2026-12-13", t0 + 36 * 3600), A)  # after the return time: the first one again
+        modelturn.mark_used_up(self.root, agent, B, day, now=t0)
+        modelturn.mark_used_up(self.root, agent, C, day, now=t0)
+        self.assertEqual(modelturn.model_now(self.root, agent, day, t0), A)  # every one used up: the first again
         (self.root / kill.STATE_DIR / modelturn.MODELS_USED_UP).write_text("not json", encoding="utf-8")
-        self.assertEqual(modelturn.model_now(self.root, agent, "2026-12-12"), A)  # an unreadable file changes nothing
+        self.assertEqual(modelturn.model_now(self.root, agent, day, t0), A)  # an unreadable file changes nothing
 
     def test_a_used_up_model_is_written_down_and_the_run_is_done_again_with_the_next_one(self):
         self.models(B, C)
@@ -188,7 +191,7 @@ class TheFileAndTheTurnTests(RunCase):
         self.mark(self.today(), A, B)
         r = self.run_run("Vote.", acp_spec={"turns": [[{"chunk": "never"}]]})
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("used-up", r.stdout + r.stderr)
+        self.assertIn("used up until", r.stdout + r.stderr)
         self.assertIn("Nothing was started", r.stdout + r.stderr)
         self.assertEqual(self.prompts(), [])
 

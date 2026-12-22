@@ -135,8 +135,12 @@ class PromptTests(unittest.TestCase):
         self.assertTrue(text.endswith("Nonce: N\n"))
 
     def test_with_no_map_and_no_feedback_the_prompt_is_as_before(self):
-        self.assertEqual(gr.planning_prompt("Make the thing.", "N"), gr._planning_text("Make the thing.", "N"))
-        self.assertNotIn("Map of the repo", gr.planning_prompt("Make the thing.", "N"))
+        from umwayi import diligence  # G-0464: the one fixed block of the guide is the only addition
+        text = gr.planning_prompt("Make the thing.", "N")
+        self.assertIn(diligence.block("guide"), text)
+        self.assertEqual(text.replace(diligence.block("guide"), "", 1).count("Diligence (fixed words from umwayi)"), 0)
+        self.assertNotIn("Map of the repo", text)
+        self.assertTrue(text.startswith(gr._planning_text("Make the thing.", "N")[:200]))
 
     def test_the_feedback_is_fixed_sentences_for_fixed_words_only(self):
         lines = gr.refusal_lines(gp.PLACE, ["scope", "unclear"])

@@ -57,6 +57,9 @@ TAIL = 20
 TIMEOUT = 1800
 
 
+IDENT_NAME, IDENT_EMAIL = "umwayi-os supervisor", "umwayi-os@invalid"
+
+
 class Stop(Exception):
     """End the run with `code`. `restore` says whether the tree must be put back first."""
 
@@ -69,6 +72,19 @@ class Git:
     def __init__(self, root):
         self.root = root
         self.env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true", "LC_ALL": "C", "LANG": "C"}
+        self.env.update(self._identity())
+
+    def _identity(self):
+        """G-0442 (Q-1204): when git can name no author or committer (the publish step gives no global config, and a container has no
+        address to guess), the merge commit failed with exit 2. Then, and only then, the same fixed words as the supervisor's commits."""
+        found = {}
+        for var, names in (("GIT_AUTHOR_IDENT", ("AUTHOR",)), ("GIT_COMMITTER_IDENT", ("COMMITTER",))):
+            r = subprocess.run(["git", "var", var], cwd=self.root, capture_output=True, env=self.env)
+            if r.returncode != 0:
+                for who in names:
+                    found[f"GIT_{who}_NAME"] = IDENT_NAME
+                    found[f"GIT_{who}_EMAIL"] = IDENT_EMAIL
+        return found
 
     def run(self, *args, data=None):
         return subprocess.run(["git", *args], cwd=self.root, capture_output=True, env=self.env, input=data)

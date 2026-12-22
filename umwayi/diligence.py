@@ -1,0 +1,42 @@
+"""G-0464: one short block that the builder, tester and guide prompts carry, and one for the judges.
+
+Owner order 2026-12-22: helpers do their research from the context and the code map, and look at how a current proven system
+solves the same problem. BLOCK says so to a builder, a tester and a guide. JUDGE_BLOCK tells a judge to check the report's `Read:`
+and `Research:` lines and to reject a weak solution. No code enforces either one: the judges decide.
+
+Pure text: no network, no subprocess, no file."""
+
+from __future__ import annotations
+
+MAX_CHARS = 900
+JUDGE_MAX_CHARS = 700  # the argv helpers (copilot, vibe, codex, kimi, hermes, droid) take the whole prompt as one word: keep this short
+
+BLOCK = (
+    "Diligence (fixed words from umwayi):\n"
+    "1. Read the context file and the code map you are given first. Name the files you read. Do not guess a path or a name "
+    "that the code map lists.\n"
+    "2. Before you design a mechanism, look at how a current proven system solves the same problem (for example Linux, a "
+    "scheduler, a merge queue, a circuit breaker, git, or an open source tool this machine has). Use the CLIs here and your web "
+    "search. Do not rebuild what a tool already does.\n"
+    "3. Do the small steps in order, run the checks and report their real output.\n"
+    "{tail}"
+)
+REPORT_TAIL = ("Near the end of your report print two lines: `Read: FILE, FILE` and "
+               "`Research: SYSTEM, copied: WHAT` (or `Research: none found, because REASON`).\n")
+GUIDE_TAIL = "Your answer is the plan only: name the system of each task in its prior_art line.\n"
+
+
+JUDGE_BLOCK = (
+    "Diligence of a judge (fixed words from umwayi): read the context file and the code map you are given. Check the report "
+    "for its `Read:` and `Research:` lines. Look at how a current proven system solves the same problem (a CLI on this machine "
+    "or web search, only if you have one, and only to read). Reject, with a reason word, when the solution is weaker than what "
+    "such a system does, or when the builder gave no Research line. Never accept a weak solution only because the tests pass.\n"
+)
+
+
+def block(role: str = "builder") -> str:
+    """The block of a role. The guide's answer is a plan that is parsed, so it gets no report lines; a builder and a tester do.
+    A judge gets JUDGE_BLOCK instead, which the prompt of a vote adds outside its capped data blocks."""
+    if role == "judge":
+        return JUDGE_BLOCK
+    return BLOCK.format(tail=GUIDE_TAIL if role == "guide" else REPORT_TAIL)

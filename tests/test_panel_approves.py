@@ -13,7 +13,7 @@ from tests.goal import runsupport as rs
 from tests.test_panel import NAMES, SEED, fake_platforms, line
 from umwayi import goal as gl
 from umwayi import goalstate as gs
-from umwayi import panel
+from umwayi import needsyou, panel
 
 YES = "  - id: {id}\n    title: the panel may\n    text: Allowed.\n    verdict: yes\n    matchers:\n      type: {type}\n"
 
@@ -238,6 +238,12 @@ class BuilderTurnTests(Case):
 
     def setUp(self):
         super().setUp()
+        # G-0447: these tests prove the turn over the project's own list; the extra helpers of `roleseats.pool` are tested in test_g0447
+        from unittest import mock
+        from umwayi import roleseats
+        patch = mock.patch.object(roleseats, "pool", lambda root, kind, listed, environ=None: tuple(listed))
+        patch.start()
+        self.addCleanup(patch.stop)
         path = self.root / "agents.yaml"
         path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + MORE_AGENTS.replace("{work}", str(self.work)),
                         encoding="utf-8")
@@ -264,7 +270,8 @@ class BuilderTurnTests(Case):
         turns = ("claude-build", "oc-build", "claude-build2")
         self.assertEqual(self.approve(turns), (True, "oc-build", "ollama/m", ""))  # OpenCode runs its own model, no effort
         self.assertEqual(self.approve(turns), (True, "claude-build2", "sonnet", "high"))  # what the owner chose for that helper
-        self.assertEqual(self.approve(turns), (True, "claude-build", "sonnet", "high"))
+        # G-0437: claude-build2 and claude-build are one helper, so the helper that built last is not drawn again: OpenCode builds
+        self.assertEqual(self.approve(turns), (True, "oc-build", "ollama/m", ""))
         self.assertEqual(sum("take turns" in line for line in self.said), 3)
 
     def test_a_builder_goal_approve_refuses_is_passed_and_the_next_one_builds(self):
@@ -343,6 +350,11 @@ class TaskTurnTests(Case):
 
     def setUp(self):
         super().setUp()
+        from unittest import mock as _mock
+        from umwayi import roleseats as _rs
+        _p = _mock.patch.object(_rs, "pool", lambda root, kind, listed, environ=None: tuple(listed))  # G-0447: the turn over the given list
+        _p.start()
+        self.addCleanup(_p.stop)
         path = self.root / "agents.yaml"
         path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + MORE_AGENTS.replace("{work}", str(self.work)),
                         encoding="utf-8")
@@ -369,8 +381,9 @@ class TaskTurnTests(Case):
         for r in roles:
             self.assertNotEqual(r["builder"], r["tester"])
         # the next goal goes on from the builder of the last task, not from the goal's first builder
+        # G-0437: and the helper that held the builder seat of the last goal (OpenCode) is not drawn again at once
         _goal, roles = self.approve(builders, tasks=1)
-        self.assertEqual([r["builder"] for r in roles], ["oc-build"])
+        self.assertEqual([r["builder"] for r in roles], ["claude-build2"])
 
     def test_the_testers_take_turns_for_each_task_and_never_test_their_own_build(self):
         self.g_approved()
@@ -474,7 +487,11 @@ class AnswerStepTests(Case):
         self.assertEqual(self.vote(goal), "answered_yes", self.out + self.err)
         self.assertEqual(self.task_state(goal), ("queued", "answered"))
         gs.change_state(self.root, goal, "T-01", "needs owner", "leftover", when=self.when, now=int(self.clock()))
-        self.assertNotIn("answered", self.vote(goal), "a second such wait goes to the owner")
+        self.assertEqual(self.vote(goal), "answered_yes", "G-0441: a second such wait is a recheck, the owner gets it after 5")
+        for _i in range(4):
+            needsyou.bump(self.root, goal, "T-01", "leftover")
+        gs.change_state(self.root, goal, "T-01", "needs owner", "leftover", when=self.when, now=int(self.clock()))
+        self.assertNotIn("answered", self.vote(goal), "the sixth wait goes to the owner")
         self.assertEqual(self.task_state(goal)[0], "needs owner")
 
 
@@ -525,7 +542,13 @@ class ReadOnlyAskTests(AnswerStepTests):
         gs.change_state(self.root, goal, "T-01", "running", "start", when=self.when, now=self.clock())
         gs.change_state(self.root, goal, "T-01", "needs owner", "ask", when=self.when, now=self.clock(), blocked=blocked,
                         facts=[gs.blocked_fact(blocked)], recommendation="A rule said No to a call of the builder.")
-        self.assertNotIn("answered", self.vote(goal))
+        self.assertEqual(self.vote(goal), "answered_yes", "G-0441: a recheck")
+        for _i in range(4):
+            needsyou.bump(self.root, goal, "T-01", "ask")
+        gs.change_state(self.root, goal, "T-01", "running", "start", when=self.when, now=self.clock())
+        gs.change_state(self.root, goal, "T-01", "needs owner", "ask", when=self.when, now=self.clock(), blocked=blocked,
+                        facts=[gs.blocked_fact(blocked)], recommendation="A rule said No to a call of the builder.")
+        self.assertNotIn("answered", self.vote(goal), "after 5 rechecks the owner gets it")
         self.assertEqual(self.task_state(goal)[0], "needs owner")
 
     def test_it_still_needs_the_owners_yes_rule_and_the_matching_rows(self):
@@ -591,7 +614,11 @@ class PlanVoteShadowRowTests(Case):
             return line(nonce, "accept", ["ok"], "fine")
         self.assertEqual(panelstep.plan(self.root, goal2, "claude-guide", ["claude-guide", "muse-code", "opencode"],
                                         run=silent_run, when=self.when, out=self.out.append, seed=SEED,
-                                        shadow_file=self.shadow, auto=True), "owner")
+                                        shadow_file=self.shadow, auto=True), "wait")  # G-0437: a silent judge makes the vote wait
+        calls.clear()
+        self.assertEqual(panelstep.plan(self.root, goal2, "claude-guide", ["claude-guide", "muse-code", "opencode"],
+                                        run=silent_run, when=self.when, out=self.out.append, seed=SEED,
+                                        shadow_file=self.shadow, auto=False), "owner")
         row = shadow.read_rows(self.shadow)[-1]
         self.assertEqual(row["word"], "judge_silent")
         self.assertTrue(any("judge_silent" in found for found in self.out))

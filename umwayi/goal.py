@@ -56,7 +56,7 @@ from pathlib import Path
 
 from umwayi import agents, anyproject, budget, enforce, fsutil, goalbudget, goaldocs, goalgit as gg, goallog
 from umwayi import goalclaim, goalpacket as gp, goalrun as gr, goalstate as gs
-from umwayi import goalfix, goalpropose as gpr
+from umwayi import goalfix, goalpropose as gpr, needsyou
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
 from umwayi import goalwhy, goalworktree, routeplatform
 from umwayi.errors import ConfigError, UmwayiError, UsageError
@@ -400,7 +400,11 @@ def _next_row(ctx):
                 ctx.say(f"Queue row {row.id} is done (goal {done}) but could not be closed. It is passed over.")
             continue
         turned_down = next((name for name, g in goals if g["plan"] is not None and g["stopped"] and not g["approved"]), None)
-        if turned_down is not None:
+        # G-0437: a plan the judges refused with reasons (`plan_rounds` in its record) is planned again from the row until the
+        # last round (`gs.MAX_PLAN_ROUNDS`); after that, or for any other stop, the row waits for the owner
+        replan = turned_down is not None and all(isinstance(g.get(gs.ROUNDS_KEY), int) and g[gs.ROUNDS_KEY] < gs.MAX_PLAN_ROUNDS
+                                                 for name, g in goals if g["plan"] is not None and g["stopped"] and not g["approved"])
+        if turned_down is not None and not replan:
             # a whole plan was made from this row and then stopped before any approval: the panel's judges refused it, or
             # the owner stopped it. The same text gives the same plan again, so the row waits for the owner.
             ctx.say(f"Queue row {row.id} had a plan that was stopped before it was approved (goal {turned_down}). "
@@ -409,7 +413,7 @@ def _next_row(ctx):
         words = [("refused" if g["refused"] else _goal_word(ctx, name)) for name, g in goals]
         if any(w not in ("refused", "stopped") for w in words):
             continue  # a goal of this row waits for approval, is approved or runs
-        if len(goals) >= MAX_ROW_PLANS:
+        if len(goals) >= (gs.MAX_PLAN_ROUNDS if replan else MAX_ROW_PLANS):
             ctx.say(f"Queue row {row.id} was planned {len(goals)} times with no plan that could be built ({', '.join(n for n, _g in goals)}). "
                     "It is passed over and waits for the owner.")
             continue
@@ -438,6 +442,12 @@ def _next_text(ctx):
     more = " ".join((row.recommendation or "").split())
     if more:
         text = (text + ". What the row says: " + more)[:gs.MAX_TEXT]
+    try:  # G-0437: the judges' reasons of the newest refused plan of this row, as data after the row's own words
+        earlier = [g for _n, g in _row_goals(ctx).get(row.id, []) if g.get(gs.REASONS_KEY)]
+        if earlier:
+            text = (text[:gs.MAX_TEXT - 700] + needsyou.replan_block(earlier[-1]))[:gs.MAX_TEXT]
+    except UmwayiError:
+        pass
     if not text.isprintable():
         text = "".join(c if c.isprintable() else " " for c in text)
     return text

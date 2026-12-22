@@ -43,6 +43,7 @@ AUTH_REQUIRED = -32000
 ALLOW, REJECT, ASK = "allow", "reject", "ask"
 SIGN_IN = "Sign in with kiro-cli login, then try again."
 LOAD_NOTE = "Session: opencode load failed (%s), a new session was made"  # G-0423: the one fixed line of a load that did not work
+LOAD_GATE_WAIT = 8.0  # G-0454: seconds a LOADED session gets to confirm the gate; a load fires no session start event, so the plugin may stay silent, and then a new session is made
 GATE_WAIT = 30.0  # seconds after session/new for gate_ready (part 7: the Claude Code canary)
 GATE_NOT_CONFIRMED = "the first gate could not be confirmed in the ACP session"
 MODEL_USED_UP = "the agent's model is used up for now"  # a fixed text; the agent's own error text is never logged
@@ -132,6 +133,7 @@ class _Stop(Exception):
 # G-0431 (e2e four): `opencode acp` answered session/new with an error on Modal and the line named nothing. The line now adds the JSON-RPC
 # error code (an integer) and ONE fixed class word from the error's message words. The message itself is never printed or kept.
 _ERROR_CLASSES = (
+    ("catalog_not_ready", ("catalognotready", "no models are available", "catalog not ready")),  # G-0438 (e2e six)
     ("auth_required", ("auth", "login", "log in", "sign in", "sign-in", "unauthorized", "credential", "api key")),
     ("rate_limited", ("rate limit", "rate-limit", "quota", "usage limit", "too many requests", "limit reached")),
     ("model_not_found", ("model not found", "unknown model", "no such model", "model is not available", "providermodelnotfound",
@@ -156,6 +158,28 @@ def error_tag(msg) -> str:
         text = ""
     word = next((w for w, needles in _ERROR_CLASSES if any(n in text for n in needles)), "other")
     return f" (code {shown}, class {word})"
+
+
+# G-0438 (e2e six): `opencode acp` loads its model catalog in the background after it starts. A `session/new` that arrives first is
+# answered with `No models are available` and the error name `CatalogNotReady`. A cold process in a slice hits it; a warm shell does not.
+# The client waits and asks again, six times at most; each wait is one fixed line. No agent text is printed or kept.
+CATALOG_WAITS = (2, 4, 6, 8, 10, 12)  # seconds before each of the six new asks (42 s in all)
+CATALOG_LINE = "The agent said its model catalog is not ready (try {n} of 6), waiting {s} s.\n"
+CATALOG_GIVE_UP = "The model catalog never became ready (6 tries)."
+CATALOG_FACTS = "Catalog facts: initialize answered in %.1f s, session/new asked %d times over %.1f s, last error name %s."  # G-0446: numbers and one plain word
+
+
+def catalog_not_ready(msg) -> bool:
+    """True when an answer is the error of a model catalog that is not loaded yet: the error name CatalogNotReady in its data or the words
+    `No models are available` in its message. Pure and total."""
+    err = msg.get("error") if isinstance(msg, dict) else None
+    if not isinstance(err, dict):
+        return False
+    data = err.get("data")
+    if isinstance(data, dict) and data.get("errorName") == "CatalogNotReady":
+        return True
+    message = err.get("message")
+    return isinstance(message, str) and "no models are available" in message.lower()
 
 
 def _is_limit_error(msg: dict) -> bool:
@@ -223,6 +247,10 @@ class Chat:
         self.replaying = False  # True while session/load runs: the agent replays the old turns, and none of that is shown
         self.loaded = False  # True when this chat took its session from session/load
         self.load_note = None  # one fixed line when a load was tried and a new session was made instead
+        self.pause = None  # G-0438: a test replaces the wait of the catalog retry (a function of the seconds)
+        self.catalog_gave_up = False
+        self.catalog_facts = []  # G-0446: one fixed line of numbers when the catalog never became ready (private why file)
+        self.catalog_notes = []  # G-0438: the fixed retry lines (a Run prints only the agent's text, so agents.py reads these)
 
     # ------------------------------------------------------------ called from the SIGINT handler
 
@@ -477,8 +505,10 @@ class Chat:
     # ------------------------------------------------------------ the chat
 
     def _start_session(self) -> None:
+        began = time.monotonic()
         init = self._call("initialize", {"protocolVersion": PROTOCOL_VERSION, "clientCapabilities": {},
                                          "clientInfo": {"name": "umwayi", "version": self.client_version}})
+        init_s = time.monotonic() - began
         self._check_error(init, "initialize")
         version = (init.get("result") or {}).get("protocolVersion") if isinstance(init.get("result"), dict) else None
         if not (isinstance(version, int) and not isinstance(version, bool) and version == PROTOCOL_VERSION):
@@ -489,8 +519,29 @@ class Chat:
         if self.session_meta is not None:
             params["_meta"] = self.session_meta
         new = self._try_load(init, params) if self.load_id else None
+        if new is not None and self.gate_ready is not None:  # G-0454: a loaded session must confirm the gate too, or a new one is made in this run
+            self.sid = self.load_id
+            if not self._gate_within(LOAD_GATE_WAIT):
+                self.loaded = False
+                self.sid = None
+                self.load_note = LOAD_NOTE % "gate_not_confirmed"
+                new = None
         if new is None:
+            first_ask = time.monotonic()
             new = self._call("session/new", params)
+            for number, seconds in enumerate(CATALOG_WAITS, 1):  # G-0438: the catalog loads in the background
+                if not catalog_not_ready(new):
+                    break
+                self.catalog_notes.append(CATALOG_LINE.format(n=number, s=seconds).rstrip("\n"))
+                self.say(CATALOG_LINE.format(n=number, s=seconds))
+                self._wait(seconds)
+                new = self._call("session/new", params)
+            self.catalog_gave_up = catalog_not_ready(new)
+            if self.catalog_gave_up:  # G-0446: what the next Modal run must show: how long, how often, and the error name
+                data = (new.get("error") or {}).get("data")
+                name = data.get("errorName") if isinstance(data, dict) else None
+                word = name if isinstance(name, str) and re.fullmatch(r"[A-Za-z]{1,40}", name) else "other"
+                self.catalog_facts.append(CATALOG_FACTS % (init_s, len(CATALOG_WAITS) + 1, time.monotonic() - first_ask, word))
             self._check_error(new, "session/new")
         sid = (new.get("result") or {}).get("sessionId") if isinstance(new.get("result"), dict) else None
         if not (isinstance(sid, str) and _SESSION_ID.match(sid)):
@@ -498,19 +549,27 @@ class Chat:
                           ["The agent gave no usable session id. The chat ended (exit 2)."])
         self.sid = sid
         if self.expect_model is not None:  # before anything of the owner is sent
+            if self.loaded:  # G-0466 (opencode issue 70825): a loaded session may drop the chosen model, so it is chosen again
+                new = {"result": self._choose_model_again(new["result"])}
             self._check_model(new["result"])
         if self.gate_ready is not None:  # nothing of the owner is sent before the gate is confirmed
-            deadline = time.monotonic() + GATE_WAIT
-            while not self.gate_ready():
-                if time.monotonic() >= deadline:
-                    raise _Failed(GATE_NOT_CONFIRMED, ["The first gate could not be confirmed in the ACP session. "
-                                                       "Nothing was sent."])
-                self._pump()  # the watcher still runs; owner lines wait in self.lines
-                self.interrupted = False
+            if not self._gate_within(GATE_WAIT):
+                raise _Failed(GATE_NOT_CONFIRMED, ["The first gate could not be confirmed in the ACP session. "
+                                                   "Nothing was sent."])
         if self.set_mode is not None:
             answer = self._call("session/set_mode", {"sessionId": self.sid, "modeId": self.set_mode})
             if "error" in answer:
                 raise _Failed(MODE_REFUSED, ["The agent did not accept the default permission mode."])
+
+    def _gate_within(self, seconds: float) -> bool:
+        """True once gate_ready says yes, False after `seconds`. The watcher still runs; owner lines wait in self.lines."""
+        deadline = time.monotonic() + seconds
+        while not self.gate_ready():
+            if time.monotonic() >= deadline:
+                return False
+            self._pump()
+            self.interrupted = False
+        return True
 
     def _try_load(self, init: dict, params: dict):
         """G-0423: `session/load` of the saved id, when the initialize answer advertises `loadSession: true`. Returns the answer shaped
@@ -532,6 +591,29 @@ class Chat:
         self.loaded = True
         return {"result": dict(result, sessionId=self.load_id)}
 
+    def _choose_model_again(self, result: dict) -> dict:
+        """G-0466: after `session/load`, send the model choice again when the answer does not already name the agent's model. The
+        stable `session/set_config_option` (configId `model`) when the answer lists the `model` option or no `models` block; the older
+        `session/set_model` (modelId) when the answer has only a `models` block. Returns the answer's result with the new option list
+        (or a `model` option made from the accepted choice). A refusal ends the chat like a wrong model (MODEL_MISMATCH)."""
+        options = result.get("configOptions")
+        for o in options if isinstance(options, list) else []:
+            if isinstance(o, dict) and o.get("id") == MODEL_OPTION and o.get("currentValue") == self.expect_model:
+                return result
+        if not isinstance(options, list) and isinstance(result.get("models"), dict):
+            if result["models"].get("currentModelId") == self.expect_model:
+                return dict(result, configOptions=[{"id": MODEL_OPTION, "currentValue": self.expect_model}])
+            answer = self._call("session/set_model", {"sessionId": self.sid, "modelId": self.expect_model})
+        else:
+            answer = self._call("session/set_config_option", {"sessionId": self.sid, "configId": MODEL_OPTION, "value": self.expect_model})
+        if "error" in answer:
+            raise _Failed(MODEL_MISMATCH, [f"The agent did not take the model {safe_text(self.expect_model)} after loading the session. "
+                                           "The chat ended (exit 2)."])
+        got = answer.get("result") if isinstance(answer.get("result"), dict) else {}
+        if isinstance(got.get("configOptions"), list):
+            return dict(result, configOptions=got["configOptions"])
+        return dict(result, configOptions=[{"id": MODEL_OPTION, "currentValue": self.expect_model}])  # accepted without a list: the choice stands
+
     def _check_model(self, result: dict) -> None:
         """The `model` config option must be there and its currentValue must be exactly the agent's model."""
         options = result.get("configOptions")
@@ -552,14 +634,26 @@ class Chat:
         text = err.get("message") if isinstance(err, dict) and isinstance(err.get("message"), str) else ""
         return code == AUTH_REQUIRED or "auth" in text.lower()
 
+    def _wait(self, seconds: float) -> None:
+        """G-0438: wait `seconds` while the watcher still runs (the kill switch and the time limit are looked at every second)."""
+        if self.pause is not None:
+            self.pause(seconds)
+            return
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self._pump()
+            self.interrupted = False
+
     def _check_error(self, msg: dict, method: str) -> None:
         if msg.get("error") is None:
             return
         self.last_error = msg.get("error")
         if self._is_auth_error(msg):
             raise _Failed("the agent needs a sign in", [self.sign_in or SIGN_IN])
-        raise _Failed(f"the agent answered {method} with an error",
-                      [f"The agent answered {method} with an error{error_tag(msg)}. The chat ended (exit 2)."])
+        lines = [f"The agent answered {method} with an error{error_tag(msg)}. The chat ended (exit 2)."]
+        if method == "session/new" and getattr(self, "catalog_gave_up", False):
+            lines.append(CATALOG_GIVE_UP)
+        raise _Failed(f"the agent answered {method} with an error", lines)
 
     def run(self):
         threading.Thread(target=self._read_agent, name="umwayi-acp-agent", daemon=True).start()

@@ -1,0 +1,198 @@
+"""G-0447 (owner, 2026-12-22: "include cursor grok and hermes, every helper that is on by default should be in use in all role
+rotations"). The builder, tester and guide seats are drawn like the judge seats of G-0446: every eligible helper takes part and each
+draw seats the one that held THAT KIND of seat longest ago (never seated first). Pure reads of the project's agent list and the
+role record (`umwayi/rolerotation.py`); this module starts no program.
+
+Who is eligible, by kind:
+  builder  a helper that can write: a Muse or route CLI agent with `writes: true`, or any Claude Code or OpenCode agent.
+           Hermes builds only, so it is in this pool and in no other.
+  tester   a helper that can start as a reader (not `routeplatform.NO_READ_ONLY`: amp, hermes) and an agent that does not write.
+  guide    the same as the tester.
+Every pool also needs the helper's CLI switched on (`clienable`), no recorded failing probe (`probecount`), and the agent not at its
+usage limit now (the `.umwayi/judges-at-limit.json` record of return times, G-0456). The rules that stay: no helper twice in a row in one seat
+(`rolerotation.order`), a goal's guide, builder and tester are three different agents, and a swap happens only on a usage limit."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from pathlib import Path
+
+from umwayi import clienable, fsutil, limitwindows, probecount, rolerotation, routeplatform, routetable
+from umwayi.errors import UmwayiError
+
+KINDS = ("builder", "tester", "guide")
+HELPERS = ("claude-code", "muse", "opencode") + tuple(routeplatform.BUILT) + tuple(routeplatform.TRIAL)
+LIMIT_FILE = ".umwayi/judges-at-limit.json"
+HELPER_FILE = ".umwayi/helpers-at-limit.json"  # G-0448: the helpers (platform words) whose every free model is used up, and the day
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+NEVER = -1  # the tick of a helper that never held a seat of the kind: it sorts first
+
+
+def today() -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime())
+
+
+def _clock(day, now) -> float:
+    """The time a read counts from: `now` when given, else the start of `day` plus a second (an old caller that names a day), else the real time."""
+    if now is not None:
+        return now
+    if day:
+        start = limitwindows.start_of_day(day)
+        if start:
+            return start + 1
+    return time.time()
+
+
+def read_until(root, rel, key) -> dict:
+    """{name: return epoch} of a mark file, expired entries too. The old form (`day` and a list of names) reads as until the end of that day."""
+    try:
+        data = json.loads((Path(root) / rel).read_text(encoding="utf-8"))
+        out = {}
+        for n, t in (data.get("until") or {}).items():
+            if isinstance(n, str) and _NAME.fullmatch(n) and isinstance(t, int) and not isinstance(t, bool) and t > 0:
+                out[n] = t
+        end = limitwindows.end_of_day(data.get("day")) if data.get("day") else 0
+        for n in data.get(key, []) if end else []:
+            if isinstance(n, str) and _NAME.fullmatch(n):
+                out[n] = max(out.get(n, 0), end)
+        return out
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
+def _write_until(root, rel, marks, now) -> bool:
+    try:
+        keep = {n: t for n, t in marks.items() if t > now - limitwindows.RETAIN_S}  # an expired mark is kept a while: a limit right after it is a failed probe
+        path = Path(root) / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        body = json.dumps({"until": dict(sorted(keep.items())[:64])}, sort_keys=True) + "\n"
+        fsutil.atomic_write(path, body.encode("utf-8"), 0o600)
+        return True
+    except (OSError, UmwayiError, ValueError):
+        return False
+
+
+def set_mark(root, rel, key, name, until=None, day=None, now=None, window=None) -> bool:
+    """Mark `name` out until a time. `until` (epoch) wins; an old caller's `day` means the end of that day; a name that had a mark before
+    (a probe that failed again) waits `limitwindows.PROBE_S`; any other waits `window` seconds (default one hour)."""
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
+        return False
+    t = time.time() if now is None else now
+    marks = read_until(root, rel, key)
+    if until is None:
+        if day:
+            until = limitwindows.end_of_day(day)
+        elif name in marks:
+            until = int(t) + limitwindows.PROBE_S
+        else:
+            until = int(t) + int(window or limitwindows.DEFAULT_S)
+    marks[name] = max(int(until), marks.get(name, 0)) if marks.get(name, 0) > t else int(until)
+    return _write_until(root, rel, marks, t)
+
+
+def live(marks, now) -> set:
+    return {n for n, t in marks.items() if t > now}
+
+
+def helpers_out(root, day=None, now=None) -> set:
+    """G-0448: the helpers (platform words) whose every free model is used up and that are not back yet."""
+    return live(read_until(root, HELPER_FILE, "helpers"), _clock(day, now))
+
+
+def mark_helper(root, helper, day=None, until=None, now=None, window=None) -> bool:
+    return isinstance(helper, str) and _NAME.fullmatch(helper) is not None and set_mark(root, HELPER_FILE, "helpers", helper, until, day, now, window)
+
+
+def mark_out(root, name, day=None, until=None, now=None, window=None) -> bool:
+    """The agent `name` is at its usage limit until `until` (the judge record; G-0456: a return time, not a day)."""
+    return isinstance(name, str) and _NAME.fullmatch(name) is not None and set_mark(root, LIMIT_FILE, "names", name, until, day, now, window)
+
+
+def out_today_names(root, day=None, now=None) -> set:
+    return live(read_until(root, LIMIT_FILE, "names"), _clock(day, now))
+
+
+def back_at(root, name):
+    """The return epoch of an agent that is out now (its own mark or its helper's), or None. Reads only."""
+    t = time.time()
+    own = read_until(root, LIMIT_FILE, "names").get(name)
+    return own if own and own > t else None
+
+
+def out_today(root, day=None, now=None) -> set:
+    """The agent names at their usage limit now: those in the judge record (`deploy/judgelimit.py`) whose return time has not passed, and every
+    agent of a helper whose every free model is used up (G-0448) and that is not back. After the return time the agent is back in the
+    rotation and its next ask is the probe (G-0456). Unreadable: none."""
+    t = _clock(day, now)
+    names = out_today_names(root, day, now)
+    helpers = helpers_out(root, day, now)
+    if helpers:
+        try:
+            from umwayi import agents
+            names = names | {a.name for a in agents.load(Path(root)) if a.platform in helpers}
+        except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
+            pass
+    return names
+
+
+def fits(agent, kind) -> bool:
+    """True when this agent may hold a seat of `kind` (the table above)."""
+    plat = getattr(agent, "platform", None)
+    if plat not in HELPERS or kind not in KINDS:
+        return False
+    writes = bool(getattr(agent, "writes", False))
+    if kind == "builder":
+        return writes or plat in ("claude-code", "opencode")
+    return plat not in routeplatform.NO_READ_ONLY and not writes
+
+
+def eligible(root, kind, environ=None) -> list:
+    """The agent names of the project's agents.yaml that may hold a seat of `kind` today, in file order. Empty when the list cannot
+    be read (nothing is invented)."""
+    try:
+        from umwayi import agents
+        loaded = agents.load(Path(root))
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
+        return []
+    gone = out_today(root)
+    out = []
+    for a in loaded:
+        if a.name in gone or not fits(a, kind) or not clienable.agent_is_on(a.platform, environ):
+            continue
+        cli = clienable.cli_of(a.platform)
+        route = next((w for w in (a.platform, cli) if routetable.get(w) is not None), None)
+        if probecount.not_working(root, cli, route):
+            continue
+        out.append(a.name)
+    return out
+
+
+ALL_ENV = "UMWAYI_ALL_HELPERS"  # `1`: the pools take every eligible helper; the container sets it for the driver, so a test or a run by hand keeps the owner's list as it is
+
+
+def pool(root, kind, listed, environ=None) -> tuple:
+    """The project's own list (the owner's order and names stay), minus the agents at their usage limit today. With `UMWAYI_ALL_HELPERS=1`
+    (set by the container for every slice) and a list of two or more names, every other eligible agent is added after it; a list of
+    exactly one name is a deliberate constant and stays that one. With no list the project has not opted in to turns and the result is none."""
+    names = [n for n in (listed or ()) if isinstance(n, str)]
+    if not names:
+        return ()
+    gone = out_today(root)
+    env = os.environ if environ is None else environ
+    extra = [n for n in eligible(root, kind, environ) if n not in names] if len(names) >= 2 and str(env.get(ALL_ENV, "")).strip() == "1" else []
+    return tuple(n for n in names + extra if n not in gone)
+
+
+def lru(root, kind, names, helper_of) -> list:
+    """`names` with the agents of the helper that held a seat of `kind` longest ago first, a helper never seated before any that was;
+    the order of `names` breaks a tie. `helper_of`: agent name -> helper word."""
+    ticks = rolerotation.used(root, kind)
+    names = list(names)
+    return sorted(names, key=lambda n: (ticks.get(helper_of(n) or "", NEVER), names.index(n)))
+
+
+def mark(root, kind, helper) -> bool:
+    """The helper now holds a seat of `kind`: it is the most recently used one."""
+    return bool(helper) and rolerotation.mark_used(root, kind, [helper])

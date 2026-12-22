@@ -77,8 +77,7 @@ LOGIN_EXCLUDES = tuple(path for paths in LOGIN_PATHS.values() for path in paths)
 # stays out (unverified: Muse takes `--session-id` but where it keeps the history is not known here). Names only.
 # G-0380 (Q-1082): the history folders that the owner's own Mac showed by name on 2026-12-20 (names only, no file opened, none of
 # them holds a file named like a credential): droid `.factory/sessions`, copilot `.copilot/session-state`, kimi `.kimi-code/sessions`,
-# grok `.grok/sessions`. NOT kept, and why: codex (no sessions folder was found, its state is a database next to `auth.json`), muse
-# (no history folder was found outside `.config/muse`), vibe (`.vibe/logs/session` holds `.install-keys.json`: a hard stop), agy and amp
+# grok `.grok/sessions`. NOT kept, and why: codex (no sessions folder was found, its state is a database next to `auth.json`), vibe (`.vibe/logs/session` holds `.install-keys.json`: a hard stop), agy and amp
 # (the session store was not found by name), opencode (its history is in the database that also holds its login, owner rule).
 # Whether a resume then works on a container is unverified.
 # G-0383 (Q-1112, the seventh Modal run): agy said "conversation not found" on a resume because its conversations are not kept. On the
@@ -95,8 +94,14 @@ LOGIN_EXCLUDES = tuple(path for paths in LOGIN_PATHS.values() for path in paths)
 # Only that sub folder is kept, never `.vibe/logs/session` whole: G-0380 found `.install-keys.json` directly in it (a hard stop), so the
 # whole folder stays a sign in path. A file under `.vibe` with a credential like name is also left out of the snapshot (`_session_filter`).
 # Whether `unified` holds everything `vibe --resume ID` needs is unproven until a run.
+# G-0442 (owner order 2026-12-22, from the owner's Mac, folder names only, no file opened): Muse keeps one folder per session under
+# `.local/share/muse/sessions/YYYY/MM/DD/ID` (its login sits in `.config/muse/auth.json`, a different tree); Cursor keeps one folder per
+# chat under `.cursor/chats/HASH/ID` with `meta.json` and `store.db`. No file name in either holds auth, token, credential, key or
+# secret. Not kept: Muse `session-index.db` (an index, whether a resume needs it is unproven) and Cursor `.cursor/projects/*/agent-transcripts`
+# (a log). Whether a resume then works on Modal is unproven until a run.
 SESSION_PATHS = (".claude/projects", ".factory/sessions", ".copilot/session-state", ".kimi-code/sessions", ".grok/sessions",
-                 ".gemini/antigravity-cli/conversations", ".codex/sessions", ".vibe/logs/session/unified", ".hermes/sessions")
+                 ".gemini/antigravity-cli/conversations", ".codex/sessions", ".vibe/logs/session/unified", ".hermes/sessions",
+                 ".local/share/muse/sessions", ".cursor/chats")
 _VIBE_CRED_NAME = re.compile(r"(?i)auth|cred|token|secret|key|oauth|password")
 # G-0382 (the owner, 2026-12-20): codex keeps its thread state in a sqlite database inside `.codex`, beside its sign in file, and a
 # resume on Modal failed with "no rollout found" because nothing of it was kept. These three FILES (by name, the database and its
@@ -163,8 +168,17 @@ def session_parents() -> tuple:
     return tuple(out)
 
 
+STORE_ONLY = ("root/.umwayi/opencode",)  # G-0450: the per agent OpenCode databases live in the session store (`deploy/sessionstore.py`), never in a snapshot
+
+
+def is_store_only(name: str) -> bool:
+    """True for a path that only the session store keeps (a database of 15 MB or more per agent, never a login)."""
+    rel = _rel(name)
+    return any(rel == path or rel.startswith(path + "/") for path in STORE_ONLY)
+
+
 def _without_logins(info: tarfile.TarInfo):
-    return None if is_login_path(info.name) else info
+    return None if is_login_path(info.name) or is_store_only(info.name) else info
 
 
 def _session_filter(info: tarfile.TarInfo):
@@ -339,6 +353,7 @@ def restore(store, home) -> int | None:
                 # (G-0364: the plain folder entry above a session path, `.claude`, is kept; what else is in it is not)
                 # G-0382: the `.codex` entry is kept only with a state file inside it (an empty one is a sign in folder)
                 state_dirs = {_rel(m.name).rsplit("/", 1)[0] for m in members if _rel(m.name) in STATE_FILES}
+                members = [m for m in members if not is_store_only(m.name)]
                 members = [m for m in members if (not is_login_path(m.name) or (m.isdir() and _rel(m.name) in session_parents()
                                                   and (_rel(m.name) in state_dirs or _rel(m.name) not in STATE_PARENTS)))
                            and not (m.islnk() and is_login_path(m.linkname))]
@@ -466,6 +481,17 @@ def limits_word(store) -> str:
         return ""
 
 
+def needs_you_word(store) -> str:
+    """G-0439: the word the owner kept for needs_you_panel (`on` or `off`), or "" when none (the default is on)."""
+    from umwayi import switches
+    if store is None:
+        return ""
+    try:
+        return (Path(store) / switches.flag_name(switches.NEEDS_YOU_NAME)).read_text(encoding="ascii").strip()[:8]
+    except (OSError, ValueError):
+        return ""
+
+
 def set_switch(store, name, on: bool, today=None) -> bool:
     """Put the switch flag, or take it away. False when the name is unknown or the folder cannot be written. `today` (a date) is
     written with `on` of limits_paused (G-0399): the pause ends LIMITS_DAYS days after it."""
@@ -474,7 +500,10 @@ def set_switch(store, name, on: bool, today=None) -> bool:
         return False
     path = Path(store) / switches.flag_name(name)
     try:
-        if name == switches.LIMITS_NAME:  # G-0396: on by default, so the owner's choice is kept as a word, on or off
+        if name == switches.NEEDS_YOU_NAME:  # G-0439: on by default, so the owner's choice is kept as a word, on or off
+            Path(store).mkdir(parents=True, exist_ok=True)
+            path.write_text(("on" if on else "off") + "\n", encoding="ascii")
+        elif name == switches.LIMITS_NAME:  # G-0396: on by default, so the owner's choice is kept as a word, on or off
             Path(store).mkdir(parents=True, exist_ok=True)
             word = ("on" + (" " + today.isoformat() if on and today is not None else "")) if on else "off"
             path.write_text(word + "\n", encoding="ascii")

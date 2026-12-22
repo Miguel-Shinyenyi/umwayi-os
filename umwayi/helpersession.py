@@ -80,6 +80,7 @@ NO_RESUME = ()  # platforms a real run showed cannot resume (empty: every helper
 ENV_OFF = "UMWAYI_SESSIONS"  # `0` turns every helper session off (the tests of the old argv shapes use it); unset is on
 ENV_SEATS = "UMWAYI_SEATS"  # the container sets it: the busy redirect works only with seats, as the builder seats do
 _KEYS = ("agent", "platform", "project", "generation", "started", "count")
+PRIMED_KEY = "judge_primed"  # G-0446: the day a judge's primer turn was given in this session (deploy/judgeprime.py)
 
 
 def project_key(root, environ=None) -> str:
@@ -90,6 +91,11 @@ def project_key(root, environ=None) -> str:
         return word
     real = os.path.realpath(str(root))
     return "root-" + hashlib.sha256(real.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def folder_word(folder) -> str:
+    """G-0454: a short hash of a working folder (no path is kept in a record)."""
+    return hashlib.sha256(str(folder).encode("utf-8")).hexdigest()[:16]
 
 
 def helper_session_id(project, agent_name: str, generation: int = 0) -> str:
@@ -151,7 +157,7 @@ def records_in_mode(root, environ=None) -> int:
     """How many session records of the current mode exist in the root (names only, no read of a record). Shared mode counts the
     `shared-*` records; per agent mode counts every other record (an OpenCode record has its agent name in both modes)."""
     try:
-        names = [x.name[:-5] for x in _dir(root).iterdir() if x.is_file() and x.name.endswith(".json")]
+        names = [x.name[:-5] for x in _dir(root).iterdir() if x.is_file() and x.name.endswith(".json") and "." not in x.name[:-5]]  # G-0450: a ledger or an OpenCode id file (NAME.ledger.json) is no record
     except OSError:
         return 0
     if per_agent(environ):
@@ -267,6 +273,15 @@ def set_oriented(root, agent_name: str, size: int, platform=None, given=None) ->
     return done
 
 
+def set_judge_primed(root, agent_name: str, day: str) -> bool:
+    """G-0446: write `judge_primed` (a day, nothing else) into the record. False when there is no record or it cannot be written."""
+    record = read_record(root, agent_name)
+    if record is None or not (isinstance(day, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", day)):
+        return False
+    record[PRIMED_KEY] = day
+    return _write_record(root, agent_name, record)
+
+
 def claude_session_exists(session_id: str, home) -> bool:
     """Whether Claude Code's own store holds this session: a file named ID.jsonl under HOME/.claude/projects/*/. Only the
     name is looked at, never a content. A lost store reads as no session."""
@@ -277,6 +292,7 @@ def claude_session_exists(session_id: str, home) -> bool:
         return False
 
 
+FOLDER_PLATFORMS = ("claude-code", "muse")  # G-0454, G-0466: a resumed session is bound to the folder it was made in: one session per agent per folder
 OWN_ID_PLATFORMS = ("claude-code", "muse")  # G-0398 (Q-1160): the CLI makes these ids too; umwayi grabs them from the CLI (they were derived by a hash before)
 LINE_NO_ID = "Session: %s printed no id, the next start creates a session again."
 _UUID_RE = re.compile(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}")
@@ -330,12 +346,14 @@ class Session:
         """G-0382: the record, lock and id name of this session: the one name every agent of the helper CLI has."""
         return getattr(self, "_key", None) or session_name(self.agent_name, self.platform)
 
-    def note_start(self, cli_id=None, fresh=False, cwd=None) -> bool:
+    foreign = False  # G-0454: this run works in another folder than the one the Muse session was made in; it makes a session of its own and leaves the record alone
+
+    def note_start(self, cli_id=None, fresh=False, cwd=None, folder=None) -> bool:
         """Write down that the session exists now. Only the holder of the lock writes. False when it could not be written.
         G-0372: `cli_id` is the id a CLI printed (the CLIs that cannot be given one), kept as `cli_id`; `fresh` drops an old one.
         G-0380 (Q-1081): `cwd` is one of `CWD_WORDS`, the working folder the session was created in (Muse resumes a session only
         in the folder it was made in); an older word stays when none is given."""
-        if not self.locked:
+        if not self.locked or self.foreign:
             return False
         old = self.record or {}
         started = old.get("started") or time.strftime("%Y-%m-%d", time.gmtime())
@@ -344,22 +362,37 @@ class Session:
                   "generation": self.generation, "started": started, "count": count}
         if old.get("generation") == self.generation and isinstance(old.get("oriented"), dict) and not fresh:
             record["oriented"] = old["oriented"]
+        if old.get("generation") == self.generation and isinstance(old.get(PRIMED_KEY), str) and not fresh:
+            record[PRIMED_KEY] = old[PRIMED_KEY]
         kept = cli_id or (None if fresh or old.get("generation") != self.generation else old.get("cli_id"))
         if isinstance(kept, str) and kept:
             record["cli_id"] = kept
         where = cwd if cwd in CWD_WORDS else (None if fresh or old.get("generation") != self.generation else old.get("cwd"))
         if where in CWD_WORDS:
             record["cwd"] = where
+        if self.platform in FOLDER_PLATFORMS:  # G-0454, G-0466: the folder the session was made in, as a hash (Muse and Claude Code resume a session only in that folder)
+            word = folder_word(folder) if folder else (None if fresh or old.get("generation") != self.generation else old.get("folder"))
+            if word:
+                record["folder"] = word
         return _write_record(self.root, self.key, record)
 
-    def made_elsewhere(self) -> bool:
+    def made_elsewhere(self, folder=None, own=None) -> bool:
         """G-0398 (Q-1156): True for a Muse session the record says was made in the probe folder. Muse resumes a session only in the
-        folder it was made in, and an agent run always works in its own workdir, so such a run creates a session of its own."""
-        return self.platform == "muse" and bool(self.resume) and (self.record or {}).get("cwd") == "probe"
+        folder it was made in, and an agent run always works in its own workdir, so such a run creates a session of its own.
+        G-0454: also true when `folder` (the folder of this run, a goal worktree for a task builder) is not the folder the session was
+        made in (`folder` of the record; `own`, the agent's own workdir, when the record names none)."""
+        if not (self.platform in FOLDER_PLATFORMS and bool(self.resume)):
+            return False
+        if self.platform == "muse" and (self.record or {}).get("cwd") == "probe":
+            return True
+        made = (self.record or {}).get("folder") or (folder_word(own) if own else None)
+        return bool(folder and made and folder_word(folder) != made)
 
-    def create_here(self) -> None:
-        """Forget the id of a session made elsewhere: this start creates one (no resume word); `note_start` then keeps the new id."""
+    def create_here(self, foreign=False) -> None:
+        """Forget the id of a session made elsewhere: this start creates one (no resume word); `note_start` then keeps the new id.
+        G-0454: `foreign` (another folder) leaves the record of the agent's own session untouched."""
         self.resume, self.flags = False, []
+        self.foreign = bool(foreign)
 
     def new_generation(self) -> bool:
         """G-0381 (Q-1090): drop this helper's session and start a new one: the next generation, so a new id (`helper_session_id`),
@@ -380,7 +413,7 @@ class Session:
     def note_oriented(self, size: int) -> bool:
         """Add `oriented` (the date and the size of the text, nothing else) to the record. Only the lock holder writes, and only
         after note_start wrote the record of a run that started."""
-        if not self.locked:
+        if not self.locked or self.foreign:
             return False
         return set_oriented(self.root, self.key, size, given=getattr(self, "given", None))
 

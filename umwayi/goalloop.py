@@ -100,7 +100,7 @@ import threading
 import time
 
 from umwayi import budget, fsutil, goal as gl, goalci, goalclaim, goalcombine, goalconflict, goaldraw, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, treedraw, treesync
-from umwayi import goalbranch, goalsync, guidance, kill, rules, taskqueue, trouble, units
+from umwayi import goalbranch, goalsync, guidance, kill, rolerotation, roleseats, rules, taskqueue, trouble, units
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK = gl.OK, gl.NO, gl.ASK
@@ -1792,8 +1792,16 @@ def _guide_turn(ctx, g, environ=None) -> tuple:
             last, last_words = g["guide"], (g["guide_model"], g["guide_effort"])
         else:
             last, last_words = sg["guide"], (sg.get("guide_model") or "", sg.get("guide_effort") or "")
-        start = (names.index(last) + 1) % len(names) if last in names else 0
+        names = roleseats.pool(ctx.root, "guide", names, environ) or names  # G-0447: every helper that is on and can read takes part
+        names = tuple(roleseats.lru(ctx.root, "guide", names, lambda n: getattr(listed.get(n), "platform", None)))  # longest ago first
+        names = tuple(n for n in names if n != last) + ((last,) if last in names else ())  # the last guide sits only when no other is left
+        start = 0
+        held = rolerotation.last_helpers(ctx.root).get("guide")  # G-0439: the guide is drawn through the role record; no record, the old turn
+        # a helper skip only when a guide of another helper is left; with all guides of one helper the old turn by agent stays
+        skip = held is not None and any(getattr(listed.get(n), "platform", None) not in (None, held) for n in names)
         for name in names[start:] + names[:start]:
+            if skip and getattr(listed.get(name), "platform", None) == held:
+                continue  # the helper that held the guide seat last time sits out, unless no other candidate is left (the end below)
             if name == last:
                 return (last,) + last_words
             if name == g["guide"]:
@@ -1814,6 +1822,22 @@ def _guide_turn(ctx, g, environ=None) -> tuple:
         return (last,) + last_words
     except (UmwayiError, OSError, KeyError, TypeError, ValueError):
         return same
+
+
+def _note_guide(ctx, guide) -> None:
+    """G-0439: the guide of the goal about to be planned is written into the role record (`umwayi/rolerotation.py`), and a repeat
+    (no other candidate was left) prints the one fixed line. Nothing readable, or a guide that is not listed, changes nothing."""
+    try:
+        from umwayi import agents
+        plat = {a.name: a.platform for a in agents.load(ctx.root)}.get(guide)
+        if plat is None:
+            return
+        if rolerotation.last_helpers(ctx.root).get("guide") == plat:  # `_guide_turn` skips that helper, so it is the one left
+            ctx.say(rolerotation.repeat_line(guide, "guide"))
+        rolerotation.save(ctx.root, "guide", guide, plat)
+        roleseats.mark(ctx.root, "guide", plat)  # G-0447
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+        return
 
 
 def _wants_plan(ctx, goal, held=None):
@@ -2046,6 +2070,7 @@ def _plan_once(ctx, goal, g, st):
             else:
                 guide, guide_model, guide_effort = _guide_turn(ctx, g)
                 used = guide
+                _note_guide(ctx, guide)  # G-0439
                 if guide != g["guide"]:
                     ctx.say(f"Loop: the guide of the next goal is {guide}: the guides of this project take turns.")
                 code = gl.next_goal(held, guide, g["plan_budget_uu"], guide_model, guide_effort)

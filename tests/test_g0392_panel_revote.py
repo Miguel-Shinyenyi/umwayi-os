@@ -139,7 +139,7 @@ class MergeStepIsUnchangedTests(unittest.TestCase):
 
     def test_the_merge_step_does_not_call_the_plan_revote(self):
         source = Path(panelstep.__file__).read_text(encoding="utf-8")
-        self.assertEqual(source.count("_revote("), 3)  # its definition and the two calls, in plan and answer only
+        self.assertEqual(source.count("_revote("), 5)  # its definition and the calls in plan, answer, queue_decisions (G-0441) and the split rechecks (G-0446) only; never the merge step
 
 
 if __name__ == "__main__":

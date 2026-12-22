@@ -1,5 +1,5 @@
-"""G-0394 (Q-1132; owner, 2026-12-21): the Claude Code seat is constant, two seats shuffle on every vote, and a silent row
-is never an agreeing row. Names and platforms here are made up."""
+"""G-0394 (Q-1132; owner, 2026-12-21): two seats shuffle on every vote, and a silent row is never an agreeing row. G-0437 (owner,
+2026-12-22) removed the constant Claude Code seat: every seat shuffles and no helper sits in the same seat twice in a row. Names and platforms here are made up."""
 import unittest
 
 from deploy import shadow
@@ -12,20 +12,23 @@ MEMBERS = [("claude-g", "claude-code"), ("muse-a", "muse"), ("opencode-a", "open
 POOL = shadow.JUDGE_RESUME_PLATFORMS
 
 
-def pick(author, plat, members=MEMBERS, key="k", seed=SEED):
-    return panel.pick(seed, key, author, plat, members, constant="claude-code", pool=POOL)
+def pick(author, plat, members=MEMBERS, key="k", seed=SEED, vote=None):
+    return panel.pick(seed, key, author, plat, members, pool=POOL, vote=vote)
 
 
 class SeatTests(unittest.TestCase):
-    def test_claude_is_always_the_first_judge(self):
-        for i in range(30):
-            r = pick("muse-a", "muse", key=f"k{i}")
-            self.assertEqual(r.judges[0], "claude-g")
+    def test_there_is_no_constant_seat(self):
+        firsts = {pick("muse-a", "muse", key=f"k{i}", vote=i).judges[0] for i in range(12)}
+        self.assertGreater(len(firsts), 1)
+        self.assertIn("claude-g", {j for i in range(12) for j in pick("muse-a", "muse", key=f"k{i}", vote=i).judges})
+        for i in range(12):
+            r = pick("muse-a", "muse", key=f"k{i}", vote=i)
+            self.assertIsNone(r.constant)
             self.assertNotIn("muse-a", (*r.judges, r.reserve))
             self.assertEqual(len({*r.judges, r.reserve}), 3)
 
     def test_the_other_seats_shuffle(self):
-        seen = {pick("muse-a", "muse", key=f"k{i}").judges[1] for i in range(60)}
+        seen = {pick("muse-a", "muse", key=f"k{i}", vote=i).judges[1] for i in range(60)}
         self.assertGreater(len(seen), 1)
 
     def test_author_claude_draws_two(self):
@@ -45,15 +48,15 @@ class SeatTests(unittest.TestCase):
         b = panel.pick(SEED, "k", "muse-a", "muse", members)
         self.assertEqual(a.judges, b.judges)
 
-    def test_the_reserve_sits_in_first(self):
-        r = pick("muse-a", "muse")
+    def test_the_reserve_is_drawn_with_the_two(self):
+        r = pick("muse-a", "muse", vote=3)
         self.assertIsNotNone(r.reserve)
-        self.assertEqual(r.judges[0], "claude-g")
+        self.assertNotIn(r.reserve, r.judges)
 
 
 class RotationTests(unittest.TestCase):
     def votes(self, author, plat, n=8, start=5):
-        return [panel.pick(SEED, f"k{i}", author, plat, MEMBERS, constant="claude-code", pool=POOL, vote=start + i)
+        return [panel.pick(SEED, f"k{i}", author, plat, MEMBERS, pool=POOL, vote=start + i)
                 for i in range(n)]
 
     def test_every_pool_member_sits_and_none_twice_in_a_row(self):
@@ -65,25 +68,23 @@ class RotationTests(unittest.TestCase):
         for i in range(0, 8, 2):  # every member before one repeats
             self.assertEqual(len(sat[i] | sat[i + 1]), 4)
 
-    def test_constant_seat_rotation_with_a_non_claude_author_skips_it(self):
+    def test_the_rotation_with_a_non_claude_author_seats_claude_too(self):
         rs = self.votes("muse-a", "muse")
         seated = set()
         for r in rs:
-            self.assertEqual(r.judges[0], "claude-g")
             self.assertNotIn("muse-a", (*r.judges, r.reserve))
-            seated |= set(r.judges[1:]) | {r.reserve}
-        self.assertEqual(seated, {"opencode-a", "copilot-a", "droid-a"})
-        self.assertEqual({r.judges[1] for r in rs}, {"opencode-a", "copilot-a", "droid-a"})
+            seated |= set(r.judges) | {r.reserve}
+        self.assertEqual(seated, {"claude-g", "opencode-a", "copilot-a", "droid-a"})
 
     def test_no_vote_is_the_seed_draw(self):
-        a = panel.pick(SEED, "k", "muse-a", "muse", MEMBERS, constant="claude-code", pool=POOL)
+        a = panel.pick(SEED, "k", "muse-a", "muse", MEMBERS, pool=POOL)
         self.assertIsNone(a.vote)
 
     def test_line(self):
         r = pick("muse-a", "muse")
         r = panel.Roles(r.builder, r.judges, False, r.reserve, 7, r.constant)
-        self.assertTrue(shadow.seats_line(r).startswith("Panel seats: constant claude-g, drawn "))
-        self.assertTrue(shadow.seats_line(r).endswith("(vote 7 of the rotation)."))
+        self.assertEqual(shadow.seats_line(r), f"Panel seats: judges {r.judges[0]} and {r.judges[1]}, reserve {r.reserve or 'none'} (vote 7 of the rotation).")
+        self.assertNotIn("constant", shadow.seats_line(r))
         self.assertIsNone(shadow.seats_line(pick("muse-a", "muse")))
 
 

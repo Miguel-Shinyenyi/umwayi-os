@@ -113,3 +113,9 @@ jobs:
           TESTS_EVENT: ${{ github.event.workflow_run.event }}
         run: |
           echo "Deploy skipped: the tests run on main for ${TESTS_SHA:0:7} ended ${TESTS_CONCLUSION} (event ${TESTS_EVENT}). Nothing was deployed." | tee -a "$GITHUB_STEP_SUMMARY"
+          # G-0442 (Q-1200, the owner's order 2026-12-22): a deploy that did not happen is not a green run. Only a cancelled tests
+          # run (a newer push replaced it) stays green: the newer push has its own tests run and its own deploy.
+          if [ "$TESTS_CONCLUSION" != "cancelled" ]; then
+            echo "::error::Deploy skipped: the tests run on main for ${TESTS_SHA:0:7} ended ${TESTS_CONCLUSION}. Nothing was deployed."
+            exit 1
+          fi

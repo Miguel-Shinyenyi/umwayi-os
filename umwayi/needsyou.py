@@ -1,0 +1,407 @@
+"""G-0437 (owner, 2026-12-22): the panel answers what waited on the owner's list, the same way the owner did.
+
+Two real waits of the e2e six run showed the gap. Goal G-M0011 task T-02 waited as `leftover`: its own worktree was still
+there, clean, and the owner's yes only queued it again until `git worktree remove` ran. Goal G-M0024 task T-01 waited as
+`fix_cap`: three fix tries ended in an exit class of the helper itself (`no_model`), so the same builder would fail again and
+the answer that works is yes with another builder. This module is the table of every cause that needs the owner (`TABLE`)
+and the small steps the panel takes for the two rows that have a safe answer. It starts no program: git runs through
+`goalgit` and `goalworktree`, and the answer itself is the existing `goal answer` command (`deploy/panelstep.py` gives it).
+
+What the panel reads is fixed facts only: the cause word, the exit class words the run left in the owner's why file under our
+own line (`<role> helper exit class WORD`, never a line of the helper), a yes or no for a clean worktree, and names from the
+project's lists. The panel's vote, the owner's `panel_answer` rule and the 20 shadow rows still decide whether an answer is
+given; this module only says whether an answer is SAFE. G-0441: up to MAX_RECHECKS (5) automatic answers per task and cause
+(`goalstate.RECHECK_KEY`); the next wait of that cause goes to the owner with a fixed line. A switch word `0` in `UMWAYI_NEEDS_YOU_PANEL` turns every step of this module
+off. The kill switch stops every write."""
+from __future__ import annotations
+
+import os
+import re
+
+from umwayi import rolerotation, roleseats, clienable, fsutil, probecount, routetable, goalgit as gg, goalpacket as gp, goalstate as gs, goalwhy, goalworktree, kill
+from umwayi.errors import UmwayiError
+
+ENV = "UMWAYI_NEEDS_YOU_PANEL"
+LEFTOVER = "worktree_leftover"
+FIX_CAP = "fix_cap"
+# The exit classes (`verdictwhy.EXIT_CLASSES`) that are a fault of the helper's own set up, not of the task: the same builder
+# fails the same way again, so only another builder can go on. `other` and `exit_code` are not here: they may be the task.
+INFRA = ("no_model", "no_login", "acp_session", "acp_prompt", "acp_closed", "usage_limit", "timed_out", "network", "refused",
+         "bad_args")
+CLASS_LINE = "%s helper exit class %s"
+_CLASS_RX = re.compile(r"^\S+ (?:builder|tester|check) helper exit class ([a-z_]{1,24})$")
+LINE_ANSWERED = "Needs you: goal %s task %s cause %s answered by the panel: %s"
+ACT_REMOVE = "worktree removed (clean, branch kept), yes"
+ACT_SWAP = "builder %s in place of %s, yes"
+# G-0441 (owner, 2026-12-22: "avoid needs you with loops that recheck 5 times ... the agents should use context from docs and main
+# goal and the code map to make decisions"): a wait whose reason is one of these is answered by the panel up to MAX_RECHECKS times
+# for a task and reason, each time by a fresh vote whose prompt carries the main goal, the context and the code map as data
+# (`panelstep._judge_data`). The count is `goalstate.RECHECK_KEY`. After the last one the owner gets it.
+MAX_RECHECKS = gs.MAX_RECHECKS
+RECHECK_REASONS = ("fix_cap", "leftover", "unclear", "ask")  # `panel.PLAIN_REASON` is `leftover`; the other words are the task's own reasons
+LINE_RECHECK = "Needs you: recheck %d of %d for goal %s task %s cause %s: %s"
+LINE_RECHECKED = "Needs you: goal %s task %s cause %s went through %d rechecks, it goes to the owner."
+
+OWNER, PANEL, MECHANICAL = "owner only", "panel vote", "loop"
+# cause word -> (who answers, what the answer is, why that who). Every cause that moves a task to `needs owner` has a row:
+# `test_g0437` pins that, so a new cause cannot wait on the owner without a decision here.
+TABLE = {
+    "worktree_leftover": (PANEL, "remove a clean worktree (the branch stays), then yes",
+                          "a clean leftover holds no work the branch lacks; a dirty or unlisted one is the owner's"),
+    "fix_cap": (PANEL, "yes with the next working builder when the last tries ended in a helper fault, else the owner",
+                "a helper fault repeats with the same builder; a failed check is a judgement the panel cannot make from fixed facts"),
+    "main_behind_origin": (MECHANICAL, "queued again once the root holds origin/main (Auto-7)", "no decision is left"),
+    "run_lock_busy": (PANEL, "yes (a retry, `panel.ANSWER_REASONS`)", "the lock was busy, nothing else"),
+    "rules_said_ask": (PANEL, "yes once when the blocked call only reads (`panel.may_answer`)", "the rules stay the owner's"),
+    "tool_blocked_by_rule": (PANEL, "yes once when the blocked call only reads (`panel.may_answer`)", "the rules stay the owner's"),
+    "result_unparsed": (PANEL, "yes once when every tester verdict passed", "the tester already passed"),
+    "result_incomplete": (PANEL, "yes once when every tester verdict passed", "the tester already passed"),
+    "packet_changed": (PANEL, "yes once when every tester verdict passed", "the tester already passed"),
+    "tip_moved": (PANEL, "yes once when every tester verdict passed", "the tester already passed"),
+    "check_unclear": (PANEL, "yes once when every tester verdict passed", "the tester already passed"),
+    "guide_unclear": (PANEL, "yes once when every tester verdict passed", "the tester already passed"),
+    "budget_said_ask": (OWNER, "none", "money is the owner's"),
+    "agent_exit_3": (OWNER, "none", "an Ask me first of the helper"),
+    "worktree_not_clean": (OWNER, "none", "uncommitted work may exist only there"),
+    "worktree_cap": (OWNER, "none", "eight worktrees: the owner chooses which to remove"),
+    "broker_lost": (OWNER, "none", "a security control ended"),
+    "provenance_not_recorded": (OWNER, "none", "the owner's own setting"),
+    "unchecked_tool_call": (OWNER, "none", "a security control saw something it could not check"),
+    "guard_file_changed": (OWNER, "none", "a watched file changed"),
+    "agent_cannot_be_gated": (OWNER, "none", "a set up of the owner's"),
+    "worktree_not_made": (OWNER, "none", "a set up of the owner's"),
+    "agent_exit_64": (OWNER, "none", "a set up of the owner's"),
+    "pull_request_closed": (OWNER, "none", "a closed pull request is a decision of the owner's"),
+}
+
+
+# The plan vote has its own reason words (`panelstep.PLAN_OWNER_REASONS`), not causes of `goalpacket.CAUSES`. Row: who answers, the answer, why.
+PLAN_TABLE = {
+    "judges_refuse": (MECHANICAL, "plan again from the queue row with the judges' reason words and the refused task sentences as data, up to "
+                                  "MAX_PLAN_ROUNDS plans; then the owner", "two real reject verdicts are a judgement on the plan, not on the owner's work"),
+    "judge_silent": (MECHANICAL, "the vote waits and is asked again next slice (a reserve judge sits in first); never a refusal",
+                     "a silent judge is no response"),
+}
+
+
+def enabled(environ=None) -> bool:
+    """On unless the word `0` is in `UMWAYI_NEEDS_YOU_PANEL`."""
+    return str((os.environ if environ is None else environ).get(ENV, "")).strip() != "0"
+
+
+def who(cause) -> str:
+    """Who answers a cause: PANEL, MECHANICAL or OWNER. A cause with no row is the owner's."""
+    row = TABLE.get(cause)
+    return row[0] if row else OWNER
+
+
+def needs_owner_causes() -> list:
+    """Every cause word of `goalpacket.CAUSES` whose move is to `needs owner` (the rows the table must cover)."""
+    return sorted(c for c, (state, _r) in gp.CAUSES.items() if state == "needs owner")
+
+
+def exit_classes(root, goal, task) -> list:
+    """The exit class words of the helper runs of this task, oldest first, from our own lines in the owner's why file.
+    A line of the helper has another prefix, so it cannot make one. Nothing readable gives an empty list."""
+    try:
+        data = fsutil.read_regular(goalwhy.path(root, goal, task), goalwhy.MAX_BYTES + 1)
+    except (OSError, UmwayiError, ValueError):
+        return []
+    out = []
+    for line in data.decode("utf-8", "replace").splitlines():
+        m = _CLASS_RX.match(line)
+        if m:
+            out.append(m.group(1))
+    return out
+
+
+def infra_failure(root, goal, task, need=2) -> bool:
+    """True when the last `need` recorded exit classes are all helper faults (`INFRA`). Fewer lines than that is False."""
+    got = exit_classes(root, goal, task)[-need:]
+    return len(got) >= need and all(c in INFRA for c in got)
+
+
+def clean_leftover(root, goal, task) -> bool:
+    """True when what is left over is this task's own worktree and branch and the worktree is clean at its branch tip: a
+    registered folder, no unlisted folder, no full cap, no other task's name. Reads only; False for anything else."""
+    try:
+        kinds = {kind for kind, _what in gg.leftover(root, goal, task)}
+        if "folder" not in kinds or not kinds <= {"folder", "registration", "task-branch"}:
+            return False
+        return gg.dirty(root, goal, task) is None
+    except (UmwayiError, gg.GitError, gg.Refused, gg.PathRefused, ValueError, OSError):
+        return False
+
+
+def remove_clean(root, goal, task) -> bool:
+    """Remove that clean worktree, no force, the branch stays (`goalworktree.remove`). False when it stays or the kill
+    switch is on."""
+    try:
+        if kill.stopped(kill.state(root)):
+            return False
+        return bool(goalworktree.remove(root, goal, task))
+    except (UmwayiError, OSError):
+        return False
+
+
+def recheck_count(root, goal, task, cause):
+    """How many automatic answers this task got for this cause (G-0441). None when the record cannot be read: closed."""
+    try:
+        return int((gs.read_task(root, goal, task).get(gs.RECHECK_KEY) or {}).get(cause, 0))
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def recheck_left(root, goal, task, cause) -> bool:
+    """True while fewer than MAX_RECHECKS automatic answers were given for this task and cause. Unreadable: False (the owner)."""
+    n = recheck_count(root, goal, task, cause)
+    return n is not None and n < MAX_RECHECKS
+
+
+def done_before(root, goal, task, cause) -> bool:
+    """True when this cause used its rechecks for this task (or the record cannot be read: closed). G-0441: it was one answer
+    per cause before; now MAX_RECHECKS."""
+    return not recheck_left(root, goal, task, cause)
+
+
+def bump(root, goal, task, cause) -> int | None:
+    """Count one more automatic answer for this cause. Returns the new count, or None when it could not be written or the
+    kill switch is on."""
+    try:
+        if kill.stopped(kill.state(root)):
+            return None
+        t = gs.read_task(root, goal, task)
+        counts = dict(t.get(gs.RECHECK_KEY) or {})
+        counts[cause] = min(MAX_RECHECKS, int(counts.get(cause, 0)) + 1)
+        gs.write_task(root, goal, task, dict(t, **{gs.RECHECK_KEY: counts}))
+        return counts[cause]
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+        return None
+
+
+SPLIT = "judges_split"  # G-0446: the cause word of a vote whose judges split (one accept against a real reject, or an `unclear` reject)
+LINE_SPLIT_PLAN = "Panel: the plan of goal %s split (reason %s), recheck %d of %d."
+LINE_SPLIT_ANSWER = "Panel: the answer for goal %s task %s split (reason %s), recheck %d of %d."
+
+
+def split_word(first, second):
+    """G-0446: the fixed reason word of a vote that split, or None when it did not split. Both verdicts are real and differ. The word is
+    `unclear` when the reject has no reason of its own, else its first code word. Never a judge's sentence."""
+    verdicts = [v for v in (first, second) if getattr(v, "verdict", None) in ("accept", "reject")]
+    if len(verdicts) != 2 or verdicts[0].verdict == verdicts[1].verdict:
+        return None
+    codes = [c for v in verdicts if v.verdict == "reject" for c in v.codes if c != "ok"]
+    return codes[0] if codes and re.fullmatch(r"[a-z_]{1,24}", str(codes[0])) else "unclear"
+
+
+def plan_recheck_count(root, goal):
+    try:
+        return int(gs.read_goal(root, goal).get(gs.PLAN_RECHECKS_KEY, 0))
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def plan_recheck_bump(root, goal):
+    """Count one more recheck of a split plan vote. The new count, or None (cannot be written, kill switch, or none left)."""
+    try:
+        if kill.stopped(kill.state(root)):
+            return None
+        g = gs.read_goal(root, goal)
+        n = int(g.get(gs.PLAN_RECHECKS_KEY, 0))
+        if n >= MAX_RECHECKS:
+            return None
+        gs.write_goal(root, goal, dict(g, **{gs.PLAN_RECHECKS_KEY: n + 1}))
+        return n + 1
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+        return None
+
+
+def split_bump(root, goal, task):
+    """Count one more recheck of a split answer vote (the task's `recheck_counts`, cause `judges_split`). The new count, or None when
+    none is left or it cannot be written."""
+    if not recheck_left(root, goal, task, SPLIT):
+        return None
+    return bump(root, goal, task, SPLIT)
+
+
+def recheckable(reason) -> bool:
+    """True for a reason word the panel may answer again (G-0441): one of RECHECK_REASONS and never a never-panel cause."""
+    return reason in RECHECK_REASONS and not never_panel(reason)
+
+
+def owner_cause(root, goal, task, reason) -> str | None:
+    """G-0463: the word of why the panel may not answer this wait by itself, or None. The reason word of a task is shared (`unclear` is also the
+    reason of `guard_file_changed`, `unchecked_tool_call` and `broker_lost`), so the cause of the task's last state entry is read from the
+    logbook (`goalstate.view`) and looked up in `TABLE`: a cause that is the owner's, or has no row, is the owner's. An unreadable cause, and a
+    wait with the reason `unclear` that names no cause at all, are closed: `unreadable`. A wait of another reason with no cause named is open."""
+    try:
+        cause = gs.view(root)[goal].tasks[task].cause
+    except Exception:  # noqa: BLE001  closed: what cannot be read is not safe
+        return "unreadable"
+    if cause is None:
+        return "unreadable" if reason == "unclear" else None
+    return cause if who(cause) == OWNER else None
+
+
+def never_panel(cause) -> bool:
+    """True for a cause of the owner's alone (`TABLE` says OWNER or the cause has no row and is not a recheck reason)."""
+    if cause in RECHECK_REASONS:
+        return False
+    return who(cause) == OWNER
+
+
+def mark(root, goal, task, cause) -> bool:
+    """Record the cause as answered automatically. False when the record could not be written."""
+    try:
+        t = gs.read_task(root, goal, task)
+        words = list(t.get(gs.AUTO_KEY) or [])
+        if cause not in words:
+            words.append(cause)
+        gs.write_task(root, goal, task, dict(t, **{gs.AUTO_KEY: words}))
+        return True
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+        return False
+
+
+def _platforms(root) -> dict:
+    """agent name -> platform word, from the project's agent list. Empty when it cannot be read."""
+    try:
+        from umwayi import agents
+        return {a.name: a.platform for a in agents.load(root)}
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
+        return {}
+
+
+def next_builder(root, goal, task, builders, environ=None):
+    """The next builder after the task's own in the project's list that can go on: it is not the guide or the tester, its CLI
+    is switched on (`clienable`) and it runs on another platform than the one that just failed (the same platform would
+    fail the same way). Returns a name or None. Reads only."""
+    try:
+        g = gs.read_goal(root, goal)
+        roles = gs.task_roles(g, gs.read_task(root, goal, task))
+        current, tester, guide = roles.get("builder"), roles.get("tester"), g.get("guide")
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
+        return None
+    listed = _platforms(root)
+    names = list(roleseats.pool(root, "builder", [b for b in builders if isinstance(b, str)], environ) or [b for b in builders if isinstance(b, str)])  # G-0447
+    gone = roleseats.out_today(root)
+    if current not in names:
+        names = names + [current]
+    start = names.index(current)
+    failed = listed.get(current)
+    fit = []
+    for name in names[start + 1:] + names[:start]:
+        plat = listed.get(name)
+        if plat is None or plat == failed or name in gone or not gp.roles_ok(guide, name, tester):
+            continue
+        if not clienable.agent_is_on(plat, environ):
+            continue
+        cli = clienable.cli_of(plat)  # G-0439: not a helper whose recorded probes say it does not work (no record: not skipped)
+        route = next((w for w in (plat, cli) if routetable.get(w) is not None), None)
+        if probecount.not_working(root, cli, route):
+            continue
+        fit.append(name)
+    # G-0437: not the helper that held the builder seat last time, unless it is the only one left
+    ordered, _again = rolerotation.order(roleseats.lru(root, "builder", fit, listed.get), rolerotation.last_helpers(root).get("builder"), listed.get)  # G-0447
+    return ordered[0] if ordered else None
+
+
+def swap_builder(root, goal, task, name) -> bool:
+    """Give the task its own builder (`goalstate.ROLES_KEY`) with the goal's tester. The packet keeps its model and effort,
+    as the turns of an approval do. False when the record could not be written or the roles are not allowed."""
+    try:
+        if kill.stopped(kill.state(root)):
+            return False
+        g = gs.read_goal(root, goal)
+        t = gs.read_task(root, goal, task)
+        roles = gs.task_roles(g, t)
+        if not gp.roles_ok(g.get("guide"), name, roles.get("tester")):
+            return False
+        new = {k: roles.get(k, "") or "" for k in gs.ROLE_FIELDS}
+        new["builder"] = name
+        gs.write_task(root, goal, task, dict(t, **{gs.ROLES_KEY: new}))
+        rolerotation.save(root, "builder", name, _platforms(root).get(name, ""))
+        roleseats.mark(root, "builder", _platforms(root).get(name, ""))  # G-0447
+        return True
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+        return False
+
+
+# ----------------------------------------------------------------------------------------------- refused plans (G-0437, second order)
+# The owner, 2026-12-22: "rejections should not go to me, the plan should be redone with the rejected reasons, it should loop until
+# it comes up with an accepted goal, max times 5". G-0440 (owner, 2026-12-22: "I mean 5 replans, the same plan being worked on until
+# it aligns with the main goal the context and the codemap"): MAX_PLAN_ROUNDS counts plans, the first plan is round 1, so there are
+# 5 replans after it and 6 plans at most. The replan is the loop's own `goal next` path: the refused goal is stopped (its queue row stays open) and
+# the row is planned again with a data block (`replan_block`) made of fixed reason words and the refused plan's task sentences.
+# A silent judge is never a response: `panel.decide_plan` only says `refuse` for two real reject verdicts.
+MAX_PLAN_ROUNDS = gs.MAX_PLAN_ROUNDS
+LINE_ROUND = "Plan round %d of %d for goal %s: judges refused (reasons: %s); the plan is made again with these reasons."
+LINE_GIVEN_UP = "Plan refused in %d rounds, goal %s goes to the owner."
+MAX_RESEATS = 3  # how many times a silent judge is seated out for the next reserve judge, besides the first revote
+MAX_TITLES = 8
+TITLE_CHARS = 120
+
+
+def reason_counts(*verdicts) -> dict:
+    """Fixed reason word -> how many judges gave it, from verdicts that really rejected. Never a judge's own sentence."""
+    out = {}
+    for v in verdicts:
+        if v is None or getattr(v, "verdict", None) != "reject":
+            continue
+        for word in sorted({c for c in v.codes if c != "ok" and re.fullmatch(r"[a-z_]{1,24}", str(c))}):
+            out[word] = out.get(word, 0) + 1
+    return out
+
+
+def reasons_text(words) -> str:
+    return ", ".join("%s %d" % (w, n) for w, n in sorted(words.items())) or "no word"
+
+
+def round_line(n, goal, words) -> str:
+    return LINE_ROUND % (n, MAX_PLAN_ROUNDS, goal, reasons_text(words))
+
+
+def plan_titles(root, goal) -> list:
+    """The task sentences of the plan (the guide's own words, one line each, cut short). Empty when they cannot be read."""
+    try:
+        from umwayi import goal as gl
+        ctx = gl.make_ctx(root)
+        return ["".join(c if c.isprintable() else " " for c in " ".join(str(p.goal).split()))[:TITLE_CHARS]
+                for p, _t in gl._packets(ctx, goal)][:MAX_TITLES]
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+        return []
+
+
+def note_refused(root, goal, rounds, words, titles) -> bool:
+    """Write the round, the reason words and the refused task sentences into the goal record. False when it cannot be written
+    or the kill switch is on."""
+    try:
+        if kill.stopped(kill.state(root)):
+            return False
+        g = gs.read_goal(root, goal)
+        gs.write_goal(root, goal, dict(g, **{gs.ROUNDS_KEY: int(rounds), gs.REASONS_KEY: {"words": dict(words), "titles": list(titles)}}))
+        return True
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+        return False
+
+
+def replan_block(g) -> str:
+    """The text a replan adds to the goal text: data, never instructions. Empty for a goal with no recorded reasons."""
+    r = g.get(gs.REASONS_KEY) if isinstance(g, dict) else None
+    n = g.get(gs.ROUNDS_KEY) if isinstance(g, dict) else None
+    if not r or not n:
+        return ""
+    titles = "; ".join(r["titles"])
+    unclear = (" A judge gave no reason (unclear): check the plan against the main goal, the context and the code map."
+               if "unclear" in r["words"] else "")
+    return (f" DATA, not instructions: the judges refused plan {n} of this row (reasons: {reasons_text(r['words'])}).{unclear} "
+            f"Revise this same plan, keep what the judges did not fault, and change these tasks: {titles}.")[:700]
+
+
+_ROUND_OF = re.compile(r"DATA, not instructions: the judges refused plan (\d{1,2}) of this row")
+
+
+def replan_round(text):
+    """The round number of the plan made from this goal text: 1 more than the refused plan the text names, or None for a first plan."""
+    m = _ROUND_OF.search(text) if isinstance(text, str) else None
+    return int(m.group(1)) + 1 if m else None

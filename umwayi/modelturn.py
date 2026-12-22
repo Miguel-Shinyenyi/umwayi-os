@@ -10,15 +10,16 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
-from umwayi import kill
+from umwayi import kill, limitwindows
 
-MODELS_USED_UP = "models-used-up.json"  # in the root's state folder: which model said its limit is reached, and on which day
+MODELS_USED_UP = "models-used-up.json"  # in the root's state folder: which model said its limit is reached, and the epoch it is tried again (G-0456; an old file holds a day)
 
 
 def _used_up(root) -> dict:
-    """{agent name: {model: day}} from the state folder; an empty dict when the file is missing or not in shape."""
+    """{agent name: {model: return epoch, or an old day word}} from the state folder; an empty dict when the file is missing or not in shape."""
     try:
         path = Path(root) / kill.STATE_DIR / MODELS_USED_UP
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 64 * 1024:
@@ -29,25 +30,106 @@ def _used_up(root) -> dict:
         return {}
 
 
-def model_now(root, agent, today: str) -> str | None:
-    """The model an OpenCode agent uses now: the first of `model` and `models` that did not say today that its usage
-    limit is reached. When every one said so, the first again (a limit may have been lifted since)."""
+def _now(now) -> float:
+    return time.time() if now is None else now
+
+
+def _until_of(value) -> int:
+    """The return epoch of one stored value: an epoch (G-0456) or an old day word (until the end of that day). Anything else: long past."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return limitwindows.end_of_day(value) if isinstance(value, str) else 0
+
+
+def _alive(value, now, today) -> bool:
+    """True while the model is out: its return time has not passed. An old day word equal to `today` is out too."""
+    if isinstance(value, str) and value == today:
+        return True
+    return _until_of(value) > now
+
+
+def _marked(root, agent) -> dict:
     marked = _used_up(root).get(agent.name)
-    marked = marked if isinstance(marked, dict) else {}
+    return marked if isinstance(marked, dict) else {}
+
+
+def model_now(root, agent, today: str, now=None) -> str | None:
+    """The model an OpenCode agent uses now: the first of `model` and `models` that is not out (G-0456: its return time has not passed).
+    A model whose time passed is back, and its next run is the probe. When every one is out, the first again."""
+    marked, t = _marked(root, agent), _now(now)
     for m in (agent.model, *agent.models):
-        if marked.get(m) != today:
+        if not _alive(marked.get(m), t, today):
             return m
     return agent.model
 
 
-def all_used_up(root, agent, today: str) -> bool:
-    """True when every model of the agent is marked used up today. Reads only."""
+def all_used_up(root, agent, today: str, now=None) -> bool:
+    """True when every model of the agent is out now. Reads only."""
     try:
-        marked = _used_up(root).get(agent.name)
-        marked = marked if isinstance(marked, dict) else {}
+        marked, t = _marked(root, agent), _now(now)
         models = [m for m in (agent.model, *agent.models) if isinstance(m, str) and m]
-        return bool(models) and all(marked.get(m) == today for m in models)
+        return bool(models) and all(_alive(marked.get(m), t, today) for m in models)
     except Exception:  # noqa: BLE001  unreadable state never refuses a run
+        return False
+
+
+def back_at(root, agent, today: str, now=None):
+    """The earliest return epoch among the models of an agent whose models are all out now, else None. Reads only."""
+    try:
+        if not all_used_up(root, agent, today, now):
+            return None
+        marked = _marked(root, agent)
+        return min(_until_of(marked.get(m)) for m in (agent.model, *agent.models) if isinstance(m, str) and m)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+HELPER_LINE = "Helper %s: every free model is used up until %s, the next helper takes the seat."
+
+
+def mark_helper_limit(root, agent, today: str, now=None) -> bool:
+    """G-0448 (the owner, 2026-12-22: "when all models are spent then move on to another helper"), G-0456: when every listed model of the agent
+    is out, its helper (platform word) and the agent are written into the records every role draw reads (`umwayi/roleseats.py`,
+    `.umwayi/helpers-at-limit.json`, `.umwayi/judges-at-limit.json`) until the EARLIEST return time of its models. True when they were written."""
+    try:
+        until = back_at(root, agent, today, now)
+        if until is None:
+            return False
+        from umwayi import roleseats
+        return bool(roleseats.mark_helper(root, agent.platform, until=until, now=now) and roleseats.mark_out(root, agent.name, until=until, now=now))
+    except Exception:  # noqa: BLE001  unreadable state never refuses a run
+        return False
+
+
+def mark_helper_after_judge_limit(root, agent_name: str, until, today: str, now=None) -> bool:
+    """G-0465: a JUDGE run of `agent_name` ended with a usage limit and the agent is marked out until `until`. When every model of the agent is
+    out (`back_at`), or no other agent of its helper is free (each is in the judge record), the helper (platform word) is written into the
+    helper record with the same return time, so every role draw skips it until then. True when written. Never raises."""
+    try:
+        from pathlib import Path
+        from umwayi import agents, roleseats
+        t = _now(now)
+        if not isinstance(until, (int, float)) or until <= t:
+            return False
+        loaded = agents.load(Path(root))
+        me = agents.find(loaded, agent_name)
+        spent = back_at(root, me, today, t) is not None
+        if not spent:
+            gone = roleseats.out_today_names(root, now=t) | {agent_name}
+            spent = all(a.name in gone for a in loaded if a.platform == me.platform)
+        return bool(spent and roleseats.mark_helper(root, me.platform, until=int(until), now=t))
+    except Exception:  # noqa: BLE001  unreadable state never refuses a run
+        return False
+
+
+def note_usage_limit(root, agent_name: str, today: str, platform=None, text="", now=None) -> bool:
+    """G-0449, G-0456: a run of any role (builder, tester, guide, judge) ended with a usage limit: the agent is written into the record that
+    every role draw reads until the time its message names, else its helper's window; a probe that fails again waits one hour. True when written."""
+    try:
+        from umwayi import roleseats
+        t = _now(now)
+        return bool(roleseats.mark_out(root, agent_name, until=limitwindows.parse_reset(text, t), now=t, window=limitwindows.window_s(platform, t)))
+    except Exception:  # noqa: BLE001
         return False
 
 
@@ -105,18 +187,24 @@ def _log_model_switch(root, agent, old: str, new: str, today: str) -> None:
         return
 
 
-def mark_used_up(root, agent, model: str, today: str) -> bool:
-    """Write down that `model` of `agent` said today that its usage limit is reached. Older days are dropped. False when
-    it could not be written: the next run then tries that model again, and nothing else is lost."""
+def mark_used_up(root, agent, model: str, today: str, until=None, now=None, text="") -> bool:
+    """Write down that `model` of `agent` said its usage limit is reached: it is out until `until`, else the time the message `text` names, else
+    its helper's window (G-0456); a model that was out before and fails again waits one hour. False when it could not be written: the next run
+    then tries that model again, and nothing else is lost."""
+    t = _now(now)
     try:
-        before = model_now(root, agent, today)  # the working model before this mark
+        before = model_now(root, agent, today, t)  # the working model before this mark
     except Exception:  # noqa: BLE001  then no switch is logged; the mark is still written
         before = None
     try:
         data = _used_up(root)
         mine = data.get(agent.name) if isinstance(data.get(agent.name), dict) else {}
-        data[agent.name] = {m: d for m, d in mine.items() if d == today and m in (agent.model, *agent.models)}
-        data[agent.name][model] = today
+        again = model in mine
+        if until is None:
+            until = limitwindows.until_for(getattr(agent, "platform", None), text, t, again=again)
+        keep = {m: v for m, v in mine.items() if m in (agent.model, *agent.models) and (_alive(v, t, today) or _until_of(v) > t - limitwindows.RETAIN_S)}
+        keep[model] = int(until)
+        data[agent.name] = keep
         folder = Path(root) / kill.STATE_DIR
         if folder.is_symlink() or not folder.is_dir():
             return False
@@ -126,7 +214,7 @@ def mark_used_up(root, agent, model: str, today: str) -> bool:
     except (OSError, ValueError, TypeError):
         return False
     try:
-        after = model_now(root, agent, today)
+        after = model_now(root, agent, today, t)
         if before == model and after != model:  # only the working model's limit moves the run to another model
             _log_model_switch(root, agent, model, after, today)
     except Exception:  # noqa: BLE001  the mark stands even when the switch cannot be logged

@@ -63,7 +63,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from umwayi import __version__, acp, agentflags, budget, clienable, codemap, confine, credits, helpersession, kill, logbook, miniyaml, modelturn, muse, orient, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, watched
+from umwayi import __version__, acp, agentflags, budget, clienable, codemap, confine, credits, helpersession, kill, limitwindows, logbook, miniyaml, modelturn, muse, opencodesession, orient, sessionledger, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 AGENTS_FILE = "agents.yaml"
@@ -209,6 +209,30 @@ CHILD_ENV_NAMES = ("HOME", "USER", "LOGNAME", "PATH", "SHELL", "LANG", "LANGUAGE
                    "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR")
 CHILD_ENV_SET = {"CLAUDE_AGENT_ACP_PROTOCOL": "v1"}
 
+
+MUSE_FIRST_MODEL = "muse-spark-1.3"  # G-0449: the standing Muse model, the first of a Muse turn when the agent names none
+# G-0451 (owner, 2026-12-22: "claude and muse have specific models to stick to sonnet 5.5 and spark 1.3, change it to per agent"): a run of a
+# Claude Code or Muse agent uses ITS entry's model and effort, with these words when the entry names none. A model or effort given at
+# a goal's approval (`--model`, `--effort`) never overrides the pin of these two platforms.
+PINNED_MODEL = {"claude-code": "claude-sonnet-5-5", "muse": MUSE_FIRST_MODEL}
+PINNED_EFFORT = "medium"
+PIN_ENV = "UMWAYI_PIN_MODELS"  # `1` (set by the container for the driver child): runs of these platforms use the pin; direct runs behave as before
+ROUTE_DEFAULT_MODEL = "default"  # G-0444: the memory key of a route CLI's own model (no model flag), the first candidate of its turn
+
+
+def _muse_word_ok(word) -> bool:
+    try:
+        muse.check_model(word)
+        return True
+    except ValueError:
+        return False
+
+
+def route_usage_limit(code) -> bool:
+    """G-0444 (the owner, 2026-12-22: "a swap is triggered only by a model usage limit"): True only for a failed route run whose
+    end class is `usage_limit`. A good exit, or any other class (no_login, bad_args, network, other), never moves a model."""
+    return isinstance(code, int) and code != 0 and _LAST_ROUTE.get("klass") == "usage_limit"
+
 # Part 7c (10.R12.6): credentials that would make a Claude Code run or cli chat pay by something other than the
 # owner's Claude subscription. Removed from umwayi's environment for `agent run` and the cli chat; values never read.
 CLAUDE_CREDENTIAL_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN",
@@ -298,7 +322,7 @@ OPENCODE_PLUGIN_DIR = "adapters/opencode/plugin"  # the umwayi plugin, written i
 OPENCODE_CONFIG_VAR = "OPENCODE_CONFIG_CONTENT"  # the one OPENCODE_ name the child gets, set by umwayi
 # The child environment of every OpenCode program (10.R13.4): the names of 10.R11.9 without the two Claude Code
 # ones (CLAUDE_CONFIG_DIR, CLAUDE_AGENT_ACP_PROTOCOL), each only if set. Nothing else is passed: no provider key,
-# no cloud variable, no OPENCODE_ name (among them OPENCODE_API_KEY, OPENCODE_CONFIG, OPENCODE_CONFIG_DIR,
+# no cloud variable, no OPENCODE_ name of the environment (G-0450: umwayi itself sets OPENCODE_DB to the agent's own database path; among them OPENCODE_API_KEY, OPENCODE_CONFIG, OPENCODE_CONFIG_DIR,
 # OPENCODE_DB, OPENCODE_PASSWORD and OPENCODE_DISABLE_PROJECT_CONFIG), no NODE_OPTIONS, NODE_PATH or BUN_ name.
 OPENCODE_ENV_NAMES = ("HOME", "USER", "LOGNAME", "PATH", "SHELL", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE",
                       "LC_MESSAGES", "TZ", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
@@ -779,8 +803,18 @@ def check_text(text: str, root: Path) -> tuple:
                             "agents", i, "model")
         models = item.get("models")
         if "models" in item:
-            if pname != "opencode":
-                problem(f"{label}: models is only for platform opencode", "agents", i, "models")
+            if pname in routeplatform.MODEL_PLATFORMS:  # G-0444: the model words of a route CLI, in the CLI's own flag form
+                if not (isinstance(models, list) and 0 < len(models) <= MAX_MODELS
+                        and all(routeplatform.model_word_ok(m) for m in models) and len(set(models)) == len(models)):
+                    problem(f"{label}: models must be a list of 1 to {MAX_MODELS} further model words of this CLI "
+                            f"({routeplatform.MODEL_WORD_RULE}), each named once", "agents", i, "models")
+            elif pname == "muse":  # G-0449: further Muse models, used only on a usage limit, after muse-spark-1.3
+                if not (isinstance(models, list) and 0 < len(models) <= MAX_MODELS and len(set(map(str, models))) == len(models)
+                        and all(isinstance(m, str) and _muse_word_ok(m) for m in models) and model not in models and MUSE_FIRST_MODEL not in models):
+                    problem(f"{label}: models must be a list of 1 to {MAX_MODELS} further Muse model words ({muse.MODEL_MESSAGE}), "
+                            f"each named once and none of them the model or {MUSE_FIRST_MODEL}", "agents", i, "models")
+            elif pname != "opencode":
+                problem(f"{label}: models is only for platform opencode, muse, {', '.join(routeplatform.MODEL_PLATFORMS)}", "agents", i, "models")
             elif not (isinstance(models, list) and 0 < len(models) <= MAX_MODELS
                       and all(isinstance(m, str) and _OPENCODE_MODEL.fullmatch(m) for m in models)
                       and len(set(models)) == len(models) and model not in models):
@@ -949,7 +983,7 @@ def check_text(text: str, root: Path) -> tuple:
                                 tuple(env_keep) if isinstance(env_keep, list) else (), confine is True,
                                 token_env if isinstance(token_env, str) and pname == "claude-code" else None,
                                 writes is True and (pname == "muse" or routeplatform.is_route_platform(pname)),
-                                tuple(models) if isinstance(models, list) and pname == "opencode" else (),
+                                tuple(models) if isinstance(models, list) and (pname in ("opencode", "muse") or pname in routeplatform.MODEL_PLATFORMS) else (),
                                 tuple(fallbacks) if isinstance(fallbacks, list) and pname == "muse" else (),
                                 compaction if isinstance(compaction, str) and pname == "muse" else None,
                                 tool_bytes if isinstance(tool_bytes, int) and not isinstance(tool_bytes, bool)
@@ -1601,7 +1635,7 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
         resume = bool(session is not None and getattr(session, "resume", False) and isinstance(sid, str) and sid)
         try:
             argv = routeplatform.exec_argv(agent.platform, command_path, prompt if prompt is not None else "", sid, resume,
-                                           write=getattr(agent, "writes", False) is True)
+                                           write=getattr(agent, "writes", False) is True, model=getattr(agent, "model", None))
         except ValueError as e:
             raise UsageError(str(e)) from None
         return _assert_allowed(argv, skip=len(argv) - 1, platform=agent.platform), None
@@ -2607,6 +2641,7 @@ class _Run:
         self.gate = None  # login: the gate of the checks before the sign-in (the program found, for the check after)
         self.budget = None  # budget governor: the reservation of this start (run id, micros, units, receiver)
         self.model_gone_name = None  # try 7, Opt-2: the gone model when a Muse run ends with the model_gone refusal, else None
+        self.model_used_up = False  # G-0449: a Muse run that ends with the usage credits used up; the ACP end sets it for OpenCode
         self.muse_output = bytearray()  # a Muse run: the first bytes of its standard output, for the model_gone scan
         self._muse_thread = None  # a Muse run: the thread that drains its standard output to the terminal
         self._err_spool = None  # G-0430: a route run: its error stream goes to a temporary file, is read back, then written to the same place
@@ -3419,6 +3454,10 @@ class _Run:
             env = login_env(os.environ)  # the allow list plus only what a browser sign-in needs (10.R12.9)
         elif self._opencode():
             env = opencode_env(os.environ, self.opencode_config)  # the allow list of 10.R13.4 and the inline config
+            if self.mode == RUN and getattr(self, "prompt", None) is not None and os.environ.get("UMWAYI_OPENCODE_OWN_DB") != "0" and opencodesession.ensure_dir(self.root):  # G-0450: the agent's own database; a planted OPENCODE_DB of the environment is still never passed
+                env["OPENCODE_DB"] = opencodesession.db_path(self.root, self.agent.name) or ""
+                if not env["OPENCODE_DB"]:
+                    del env["OPENCODE_DB"]
         elif self._claude_acp():
             env = child_env(os.environ)  # the allow list of 10.R11.9
         elif enforced:
@@ -3946,10 +3985,13 @@ class _Run:
         agent's message text on standard output, and the end at the first answer. The process is then stopped as after a
         chat. No second prompt, no retry; an Ask me first is rejected."""
         a = self.agent
+        load = opencodesession.saved_id(self.root, a.name, a.workdir)  # G-0450: the session of the last run, loaded again when the agent has its database
         run = acp.Run(self.proc, out=self.out or sys.stdout, workdir=a.workdir, permission=self._permission, tick=self._tick,
                       client_version=__version__, prompt=self.prompt, tick_interval=WATCH_INTERVAL,
-                      gate_ready=self._opencode_ready, expect_model=a.model, sign_in=OPENCODE_SIGN_IN)
+                      gate_ready=self._opencode_ready, expect_model=a.model, sign_in=OPENCODE_SIGN_IN, load_id=load)
         outcome = run.run()
+        if getattr(run, "sid", None):
+            opencodesession.save_id(self.root, a.name, run.sid, a.workdir)
         if outcome[0] == "stopped":
             return self._tick_stop(outcome[1])
         if outcome[0] == "failed":
@@ -3959,11 +4001,14 @@ class _Run:
                                f"within {acp.GATE_WAIT:.0f} s of session/new; the agent was stopped",
                                "No prompt was sent.")
             else:
+                outcome = (outcome[0], outcome[1], list(getattr(run, "catalog_notes", [])) + list(getattr(run, "catalog_facts", [])) + list(outcome[2]))  # G-0438: the retry lines first; G-0446: the numbers
                 self.model_used_up = outcome[1] == acp.MODEL_USED_UP  # `run_agent` then takes the agent's next model
                 why = self.log(f"ACP run of agent {a.name} ended: {outcome[1]}"
                                + (f" (model {a.model})" if self.model_used_up else ""), "the agent was stopped", NOT_LOGGED)
             return self.result(2, sessionfacts.with_words(sessionfacts.with_facts(outcome[2], a.workdir), getattr(run, "last_error", None), a.workdir), why)
         self._track()  # what it started, before its exit orphans it
+        for note in getattr(run, "catalog_notes", []):  # G-0438: the retry lines of a catalog that was not ready; not on stdout, which is the answer
+            print(note, file=sys.stderr)
         self._end_line(run)
         try:
             self.proc.stdin.close()
@@ -3996,6 +4041,11 @@ class _Run:
         seconds = round(time.monotonic() - self.started)
         gone = self._model_gone(code)
         self.model_gone_name = gone[0] if gone is not None else None
+        if gone is None and self.mode == RUN and a.platform == "muse" and code != 0:  # G-0449: Muse's usage limit signal: its credits used up
+            try:
+                self.model_used_up = muse.no_credits(bytes(self.muse_output).decode("utf-8", "replace"))
+            except (OSError, ValueError):
+                self.model_used_up = False
         if gone is not None:
             name, line = gone
             why = self.log(f"Agent {a.name} ended: model_gone (model {name}) after {seconds} s",
@@ -4124,6 +4174,7 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
     workdir (W9.6b) is a worktree umwayi made; the helper then works in it in place of the workdir of agents.yaml."""
     root = _root(root)
     agent = find(load(root, given), name)
+    own_dir = agent.workdir  # G-0454: the agent's own folder, before a goal worktree replaces it
     _opencode_run_options(agent, model, effort)
     if agent.platform == "opencode":
         model = None  # the agent's own model is the one in the inline config; nothing is passed on the command line
@@ -4132,7 +4183,12 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
     if not clienable.agent_is_on(agent.platform):  # G-0427 (owner): the CLI of this agent is switched off; refused like a used-up model (exit 2), not a fault of the agent
         return Result(2, [clienable.off_line(agent.name, agent.platform)])
     prompt = check_prompt(prompt, agent.platform)
-    options = check_options(agent, cap_uu, model, effort)
+    options = check_options(agent, cap_uu, model, effort)  # the checks run as they always did; the pin comes after them
+    if agent.platform in PINNED_MODEL and os.environ.get(PIN_ENV, "").strip() == "1":  # G-0451/G-0452: the agent's own pin, whatever the task or the approval names
+        if agent.platform == "muse" and model is not None:
+            raise UsageError("agent: Muse takes no login or model option here. Nothing was started.")
+        options = RunOptions(options.cap_uu, None, None)
+        agent = replace(agent, model=agent.model or PINNED_MODEL[agent.platform], effort=agent.effort or PINNED_EFFORT)
     if scope_file is not None:
         if agent.platform != "claude-code" or workdir is None:
             raise UsageError("agent: --scope-file is for a Claude Code run in a goal worktree (--workdir). Nothing was started.")
@@ -4146,15 +4202,18 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
             problem = None  # an invalid units.yaml is refused (64, one entry) by the run itself
         if problem is not None:
             raise UsageError(f"agent: {problem}. Nothing was started.")
-    if agent.platform == "opencode" and modelturn.all_used_up(root, agent, str(clock())[:10]):
-        return Result(2, [f"Agent {agent.name}: every model is used-up for today. Nothing was started. (exit 2)"])
+    route_turn = agent.platform in routeplatform.MODEL_PLATFORMS and bool(agent.models)  # G-0444: a route CLI with further model words
+    muse_turn = agent.platform == "muse" and bool(agent.models) and not agent.fallback_models  # G-0449: further Muse models, only on a usage limit
+    turn_base = replace(agent, model=ROUTE_DEFAULT_MODEL) if route_turn else (replace(agent, model=agent.model or MUSE_FIRST_MODEL) if muse_turn else agent)  # its own default model is the first candidate
+    if (agent.platform == "opencode" or route_turn or muse_turn) and modelturn.all_used_up(root, turn_base, str(clock())[:10]):
+        return Result(2, [f"Agent {agent.name}: every model is used up until {limitwindows.back_text(modelturn.back_at(root, turn_base, str(clock())[:10]) or time.time() + limitwindows.DEFAULT_S)}. Nothing was started. (exit 2)"])
 
     def start(a, text, wait_s, opts=None):
         """One start of agent `a`, holding the lock of its helper's one session. (run, result), or None when that helper is
         busy (another role holds its session): nothing was started then."""
         with helpersession.use(root, a.name, a.platform, session=getattr(a, "session", None), wait_s=wait_s) as sess:
-            if sess is not None and sess.made_elsewhere():  # G-0398 (Q-1156): a Muse session made in the probe folder cannot resume here
-                sess.create_here()
+            if sess is not None and sess.made_elsewhere(a.workdir, own_dir):  # G-0398 (Q-1156): a Muse session made in the probe folder cannot resume here; G-0454: nor in another folder (a goal worktree)
+                sess.create_here(foreign=sess.record is not None and (sess.record or {}).get("cwd") != "probe")
             if sess is not None and sess.busy:
                 if getattr(sess, "fault", False):  # the lock file could not be opened: no run, no redirect, no wait (G-0328)
                     if not kill.stopped(kill.state(root)):
@@ -4174,6 +4233,17 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
                        worktree=None if workdir is None else os.path.basename(a.workdir), scope_file=scope_file,
                        task_id=task_id, session=sess)
             result = run.go()
+            try:  # G-0450: one fixed fact in the agent's ledger (an exit word and the day), for a helper whose own session is lost; never for a run that was refused
+                if getattr(run, "started", None) is not None:
+                    sessionledger.note(root, a.name, "agent", "run exit %d" % int(result.code), day=str(clock())[:10])
+            except Exception:  # noqa: BLE001
+                pass
+            try:  # G-0449: a usage limit in any role writes the at-limit record that every draw reads (an agent with `models:` turns instead)
+                if result.code != 0 and not a.models and (getattr(run, "model_used_up", False) is True
+                                                           or (a.platform in routeplatform.declared() and _LAST_ROUTE.get("klass") == "usage_limit")):
+                    modelturn.note_usage_limit(root, a.name, str(clock())[:10], platform=a.platform, text="\n".join(str(x) for x in result.lines[-20:]))
+            except Exception:  # noqa: BLE001  a record that cannot be written never changes a run
+                pass
             if sess is not None:
                 # A run that was refused or asked (2, 3, 64) before any program started made no session: write nothing down
                 # and say nothing about it, or the next start would look for a session that never existed.
@@ -4185,7 +4255,7 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
                         made_id = helpersession.new_claude_id(claude_before, claude_home)
                     if a.platform == "codex" and getattr(a, "writes", False) is True:
                         made_id = None  # a builder thread has a write sandbox: a reader never resumes it
-                    sess.note_start(cli_id=made_id, cwd="agent" if a.platform == "muse" else None)  # G-0398 (Q-1156): a Muse agent run always works in its own workdir
+                    sess.note_start(cli_id=made_id, cwd="agent" if a.platform == "muse" else None, folder=a.workdir)  # G-0398 (Q-1156): a Muse agent run always works in its own workdir
                     if made_id is None and a.platform in helpersession.OWN_ID_PLATFORMS and not sess.resume and result.code == 0:
                         result = Result(result.code, [helpersession.LINE_NO_ID % a.name] + list(result.lines))
                     if omode in ("full", "refresh"):  # G-0382: a refresh is recorded too, with the hashes of what was given
@@ -4243,7 +4313,7 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
             lines.append(fallback_line(agent.name, gone, nxt))
             using = replace(agent, model=nxt)
 
-    if agent.platform != "opencode" or not agent.models:
+    if (agent.platform != "opencode" and not route_turn and not muse_turn) or not agent.models:
         return once(agent)[1]
     # The owner, 2026-12-12: "have it change across the free multiple models when one is used up". A model that answers
     # that its usage limit is reached is written down for the day, and the run is done again with the next model of the
@@ -4251,24 +4321,32 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
     # Notes for the model that takes over (the owner, 2026-12-12). In a task's worktree the working model is asked to keep
     # its own notes; when a model is stopped, umwayi writes what the folder holds and hands it, with those notes, to the next.
     today, lines, note = str(clock())[:10], [], ""
-    ask = modelturn.NOTES_ASK if workdir is not None else ""
+    ask = modelturn.NOTES_ASK if workdir is not None and (agent.platform == "opencode" or agent.writes is True) else ""
     if ask:
         modelturn._exclude_notes(agent.workdir)
     for _ in range(1 + len(agent.models)):
-        using = replace(agent, model=modelturn.model_now(root, agent, today))
+        using = replace(turn_base, model=modelturn.model_now(root, turn_base, today))
         text = (note + "\n\nThe task:\n\n" if note else "") + prompt + ask
         if len(text.encode("utf-8")) > MAX_PROMPT_BYTES:
             text = prompt  # the task itself always fits: it was checked above
-        run, result = once(using, text)
-        if not getattr(run, "model_used_up", False):
+        if route_turn:  # G-0444: the model word of this turn; the CLI's own default sends no model flag
+            forget_route()
+            run, result = once(replace(using, model=None if using.model == ROUTE_DEFAULT_MODEL else using.model), text)
+            used = route_usage_limit(result.code)
+        else:
+            run, result = once(using, text)
+            used = getattr(run, "model_used_up", False)
+        if not used:
             return Result(result.code, lines + list(result.lines))
         note = modelturn.handover_note(root, using, using.model, today)
         if modelturn.keep_handover(root, agent, note):
             lines.append(f"Agent {agent.name}: a handover note for the next model is in "
                          f"{kill.STATE_DIR}/{modelturn.HANDOVER_DIR}/{agent.name}.md.")
-        kept = modelturn.mark_used_up(root, agent, using.model, today)
-        after = modelturn.model_now(root, agent, today)
-        if not kept or after == using.model or modelturn._used_up(root).get(agent.name, {}).get(after) == today:
+        kept = modelturn.mark_used_up(root, turn_base, using.model, today, text="\n".join(str(x) for x in result.lines[-20:]))
+        after = modelturn.model_now(root, turn_base, today)
+        if not kept or after == using.model or modelturn.all_used_up(root, turn_base, today):
+            if kept and modelturn.mark_helper_limit(root, turn_base, today):  # G-0448: every model is used up, the helper is out for the day
+                lines.append(modelturn.HELPER_LINE % (agent.name, limitwindows.back_text(modelturn.back_at(root, turn_base, today))))
             return Result(result.code, lines + list(result.lines)
                           + [f"Agent {agent.name}: no further model is left for today." if kept else
                              f"Agent {agent.name}: the used up model could not be written down, so no other one was tried."])

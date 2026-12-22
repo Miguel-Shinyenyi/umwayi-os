@@ -130,6 +130,39 @@ def _git(argv: list, home: bool = False) -> tuple:
     return gg._spawn(argv, home=home)
 
 
+MERGE_OUTPUT_LINES = 12
+MERGE_OUTPUT_CHARS = 200
+
+
+def _clear_output() -> None:
+    from umwayi import goalrun
+    goalrun.clear_tool_output()
+
+
+def merge_output_lines() -> list:
+    """G-0441 (Q-1204, Q-1212): the last MERGE_OUTPUT_LINES lines of the last tool output, each scrubbed (tokens, Bearer words, home paths,
+    emails: `sessionfacts._scrub`) and cut to MERGE_OUTPUT_CHARS. For the private why file only. Nothing readable gives none."""
+    try:
+        from umwayi import goalrun, sessionfacts
+        text = goalrun.last_tool_output().decode("utf-8", "replace")
+        home = os.path.expanduser("~")
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip()][-MERGE_OUTPUT_LINES:]
+        return [sessionfacts._scrub(ln, home, os.environ.get("USER", ""))[:MERGE_OUTPUT_CHARS] for ln in lines]
+    except Exception:  # noqa: BLE001  a record about a failure never causes one
+        return []
+
+
+def _keep_output(root, when, goal, task, code) -> None:
+    """After a merge tool exit 2 or 3: `How it ended: merge tool exit N` and the scrubbed output lines into the owner's why file (0600)."""
+    try:
+        from umwayi import goalwhy
+        lines = merge_output_lines()
+        if lines:
+            goalwhy.write(root, goal, task, when, [f"How it ended: {merge_class_of(code)}"] + [f"Merge tool output: {x}" for x in lines])
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _merge_tool(worktree: str, environ: dict):
     """The one way this module starts the merge tool: goalrun's `_merge_main` (fixed argument list, no shell). Returns its
     exit code, or None when it could not start or ran too long. A test replaces it."""
@@ -502,6 +535,7 @@ def _run_merge(root, when: str, goal: str, task: str, path: str, tip: str) -> tu
         return "unlogged", None
     ran, code = 0, None
     _MERGE_CLASS[0] = "not run"
+    _clear_output()
     try:
         if not kill.stopped(kill.state(root)):
             ran = 1
@@ -514,6 +548,8 @@ def _run_merge(root, when: str, goal: str, task: str, path: str, tip: str) -> tu
         return "kill", code
     if not recorded:
         return "unlogged", code
+    if code in (2, 3):
+        _keep_output(root, when, goal, task, code)
     if code == ASK_FIRST:  # a conflict, perhaps one where both sides only add lines (G-0069 T-02)
         return goalconflict.resolve(root, goal, task, path, tip,
                                     lambda what, counts: _log(root, when, goal, task, what, counts,

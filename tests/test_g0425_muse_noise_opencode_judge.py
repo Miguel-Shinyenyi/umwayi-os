@@ -137,9 +137,15 @@ class Exit2(unittest.TestCase):
             self.assertEqual(len(fake.prompts), 1, klass)
 
     def test_other_bad_exits_and_limits_are_not_asked_again(self):
-        for fake in (Fake([""], code=1), Fake([""], limit=True), Fake([""], code=3)):
+        # G-0449: a usage limit is out for the vote and is never asked again. A failed run of no special class (exit 1 or 3) is asked
+        # ONCE for one word since G-0446 (`JudgeLog._repair`, pinned by tests/test_g0415_judge_why.py), and not a third time.
+        fake = Fake([""], limit=True)
+        self.run_judge(fake)
+        self.assertEqual(len(fake.prompts), 1)
+        for code in (1, 3):
+            fake = Fake(["", ""], code=code)
             self.run_judge(fake)
-            self.assertEqual(len(fake.prompts), 1)
+            self.assertEqual(len(fake.prompts), 2, code)
 
     def test_an_exit_0_line_is_unchanged(self):
         shadow.forget_outcome()
