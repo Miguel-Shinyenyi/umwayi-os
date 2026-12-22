@@ -7,6 +7,7 @@ Standard library only, a temporary folder per test, the system git for the merge
 """
 
 import contextlib
+import datetime
 import dataclasses
 import io
 import os
@@ -741,6 +742,179 @@ class SourceTests(unittest.TestCase):
         files += [p for p in (REPO / "docs-parts").rglob("*.md")] if (REPO / "docs-parts").is_dir() else []
         for p in files:
             self.assertNotIn(EM, p.read_text(encoding="utf-8"), p.name)
+
+
+class ArchiveTests(unittest.TestCase):
+    """G-0479: a log of 590 lines or more is cut to 580 by `build` (never by `check`): the oldest status parts without a
+    limits part move into docs/status-log-archive.md, newest first, and their files are removed."""
+
+    ARCHIVE = "docs/status-log-archive.md"
+    LINE = "docs: archived {n} status rows into docs/status-log-archive.md"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = make_root(Path(self._tmp.name) / "r")
+
+    def fill(self, root, total, pinned=(), first=1, prefix="p"):
+        """Status parts until the built log has `total` lines. Part n is dated n days after 2026-01-01, so the oldest is p001."""
+        have = len(goaldocs.plan(root).status.rstrip("\n").split("\n"))
+        made = range(first, first + total - have)
+        if pinned == "all":
+            pinned = made
+        for n in made:
+            day = (datetime.date(2024, 1, 1) + datetime.timedelta(days=n)).isoformat()
+            put(root, f"docs-parts/status-log/{prefix}{n:03d}.md", status_part(date=day, what=f"Row {prefix}{n:03d}."))
+        for n in pinned:
+            put(root, f"docs-parts/known-limits/{prefix}{n:03d}.md", limits_part(title=f"Limit {n}"))
+        return root
+
+    def lines(self, rel="docs/status-log.md"):
+        return len((self.root / rel).read_text().rstrip("\n").split("\n"))
+
+    def parts(self):
+        return sorted(p.name for p in (self.root / "docs-parts/status-log").glob("*.md") if not p.name.startswith("00-"))
+
+    def test_592_lines_build_to_580_and_the_oldest_twelve_move(self):
+        self.fill(self.root, 592)
+        r = goaldocs.build(self.root)
+        self.assertEqual(r.code, 0, r.lines)
+        self.assertIn(self.LINE.format(n=12), r.lines)
+        self.assertEqual(self.lines(), 580)
+        archive = (self.root / self.ARCHIVE).read_text()
+        rows = [x for x in archive.split("\n") if x.startswith("| 2024")]
+        self.assertEqual(len(rows), 12)
+        self.assertEqual([re.search(r"Row (p\d+)\.", x).group(1) for x in rows], [f"p{n:03d}" for n in range(12, 0, -1)])
+        self.assertIn("[status log](status-log.md)", archive)
+        self.assertNotIn("Row p001.", (self.root / "docs/status-log.md").read_text())
+        self.assertIn("Row p013.", (self.root / "docs/status-log.md").read_text())
+        self.assertNotIn("p001.md", self.parts())
+        self.assertIn("p013.md", self.parts())
+        self.assertEqual(goaldocs.check(self.root).code, 0)
+
+    def test_a_second_build_writes_nothing(self):
+        self.fill(self.root, 592)
+        goaldocs.build(self.root)
+        before = snapshot(self.root)
+        r = goaldocs.build(self.root)
+        self.assertEqual(r.code, 0, r.lines)
+        self.assertTrue(r.lines[0].startswith("docs: up to date"), r.lines)
+        self.assertFalse(any("archived" in x for x in r.lines))
+        self.assertEqual(snapshot(self.root), before)
+
+    def test_the_check_never_archives(self):
+        self.fill(self.root, 592)
+        goaldocs.build(self.root)  # archives; now plant 595 lines again by hand
+        self.fill(self.root, 597, first=100, prefix="q")
+        before = snapshot(self.root)
+        self.assertEqual(goaldocs.check(self.root).code, 2)  # the log is stale, and that is all the check says
+        self.assertEqual(snapshot(self.root), before)
+
+    def test_a_log_under_590_is_left_alone(self):
+        self.fill(self.root, 589)
+        r = goaldocs.build(self.root)
+        self.assertFalse(any("archived" in x for x in r.lines))
+        self.assertFalse((self.root / self.ARCHIVE).exists())
+        self.assertEqual(len(self.parts()), 589 - len(SAMPLE_STATUS.rstrip("\n").split("\n")))
+
+    def test_a_part_with_a_limits_part_of_its_id_stays(self):
+        self.fill(self.root, 592, pinned=(1, 2, 5))
+        r = goaldocs.build(self.root)
+        self.assertEqual(r.code, 0, r.lines)
+        self.assertEqual(self.lines(), 580)
+        for n in (1, 2, 5):
+            self.assertIn(f"p{n:03d}.md", self.parts())
+            self.assertIn(f"Row p{n:03d}.", (self.root / "docs/status-log.md").read_text())
+            self.assertNotIn(f"Row p{n:03d}.", (self.root / self.ARCHIVE).read_text())
+        self.assertIn("Row p015.", (self.root / self.ARCHIVE).read_text())  # 12 moved: p003, p004, p006 to p014, and p015
+        self.assertTrue(all(self.parts().count(f"p{n:03d}.md") == 0 for n in (3, 4, 6)))
+
+    def test_nothing_that_can_move_and_600_lines_is_refused_with_a_text(self):
+        self.fill(self.root, 601, pinned="all")
+        before = snapshot(self.root)
+        r = goaldocs.build(self.root)
+        self.assertEqual(r.code, 2)
+        self.assertTrue(any("cannot get under 600" in x for x in r.lines), r.lines)
+        numbered = {k for k in snapshot(self.root) if k.startswith("docs-parts/known-limits")}
+        self.assertEqual({k: v for k, v in snapshot(self.root).items() if k not in numbered},
+                         {k: v for k, v in before.items() if k not in numbered})
+
+    def test_all_pinned_between_590_and_599_is_a_build_that_moves_nothing(self):
+        self.fill(self.root, 595, pinned="all")
+        r = goaldocs.build(self.root)
+        self.assertEqual(r.code, 0, r.lines)
+        self.assertFalse((self.root / self.ARCHIVE).exists())
+
+    def test_the_archive_would_pass_600_lines_is_refused(self):
+        self.fill(self.root, 592)
+        rows = "".join(f"| 2025-01-01 | 1 | Old row {n}. | |\n" for n in range(595))
+        put(self.root, self.ARCHIVE, goaldocs.ARCHIVE_HEAD + rows)
+        before = snapshot(self.root)
+        r = goaldocs.build(self.root)
+        self.assertEqual(r.code, 2)
+        self.assertTrue(any("status-log-archive.md would have" in x for x in r.lines), r.lines)
+        self.assertEqual(snapshot(self.root), before)
+
+    def test_a_second_archive_puts_the_newer_rows_above_the_older_ones(self):
+        self.fill(self.root, 592)
+        goaldocs.build(self.root)
+        first = (self.root / self.ARCHIVE).read_text()
+        self.fill(self.root, 592, first=200, prefix="q")
+        r = goaldocs.build(self.root)
+        self.assertEqual(r.code, 0, r.lines)
+        text = (self.root / self.ARCHIVE).read_text()
+        self.assertTrue(text.endswith(first.split(goaldocs._TABLE_SEP + "\n", 1)[1]), text)
+        self.assertEqual(self.lines(self.ARCHIVE), len(first.rstrip("\n").split("\n")) + 12)
+        self.assertEqual(self.lines(), 580)
+
+    def test_a_build_stopped_after_the_archive_does_not_put_a_row_there_twice(self):
+        self.fill(self.root, 592)
+        plan = goaldocs.plan(self.root, archive=True)
+        (self.root / self.ARCHIVE).write_text(plan.archive)  # the archive written, the part files still there
+        r = goaldocs.build(self.root)
+        self.assertEqual(r.code, 0, r.lines)
+        self.assertEqual((self.root / self.ARCHIVE).read_text().count("Row p001."), 1)
+        self.assertEqual(self.lines(), 580)
+
+    def test_the_text_around_the_table_of_an_existing_archive_is_kept(self):
+        self.fill(self.root, 592)
+        page = ("# Archive\n\n## Purpose\n\nOld rows.\n\n## Current state\n\n" + goaldocs.ARCHIVE_HEAD.split("\n\n", 2)[2]
+                + "| 2025-01-01 | 1 | Old row. | |\n\n## Decisions log\n\n- a decision\n")
+        put(self.root, self.ARCHIVE, page)
+        self.assertEqual(goaldocs.build(self.root).code, 0)
+        text = (self.root / self.ARCHIVE).read_text()
+        self.assertTrue(text.startswith("# Archive\n\n## Purpose\n\nOld rows.\n\n## Current state\n\n| date | PR |"))
+        self.assertTrue(text.endswith("| 2025-01-01 | 1 | Old row. | |\n\n## Decisions log\n\n- a decision\n"))
+        self.assertEqual(text.count("| 2024-"), 12)
+        self.assertEqual(goaldocs.build(self.root).lines[0][:15], "docs: up to dat")
+
+    def test_a_bad_archive_file_refuses(self):
+        put(self.root, self.ARCHIVE, "# Status log archive\n\nno table\n")
+        self.assertEqual(goaldocs.build(self.root).code, 2)
+        self.assertEqual(goaldocs.check(self.root).code, 2)
+
+    def test_two_branches_that_each_add_a_part_after_an_archive_build_the_same_log(self):
+        self.fill(self.root, 592)
+        goaldocs.build(self.root)
+        base = snapshot(self.root)
+        a, b = Path(self._tmp.name) / "a", Path(self._tmp.name) / "b"
+        for r in (a, b):
+            shutil.copytree(self.root, r)
+        put(a, "docs-parts/status-log/Wa.md", status_part(date="2026-12-01", what="Task Wa done."))
+        put(b, "docs-parts/status-log/Wb.md", status_part(date="2026-12-02", what="Task Wb done."))
+        goaldocs.build(a)
+        goaldocs.build(b)
+        self.assertEqual((a / self.ARCHIVE).read_bytes(), base[self.ARCHIVE])  # neither branch touches the archive
+        self.assertEqual((b / self.ARCHIVE).read_bytes(), base[self.ARCHIVE])
+        merged = Path(self._tmp.name) / "m"  # what git does with them: the union of the part files
+        shutil.copytree(a, merged)
+        shutil.copy(b / "docs-parts/status-log/Wb.md", merged / "docs-parts/status-log/Wb.md")
+        r = goaldocs.build(merged)
+        self.assertEqual(r.code, 0, r.lines)
+        text = (merged / "docs/status-log.md").read_text()
+        self.assertEqual((text.count("Task Wa done."), text.count("Task Wb done.")), (1, 1))
+        self.assertEqual((merged / self.ARCHIVE).read_bytes(), base[self.ARCHIVE])
+        self.assertFalse(any("archived" in x for x in r.lines))
 
 
 if __name__ == "__main__":

@@ -20,9 +20,9 @@ class RealListTests(unittest.TestCase):
     def setUp(self):
         self.entries = gf.load()
 
-    def test_the_real_list_loads_and_names_the_seven_files_in_this_order(self):
+    def test_the_real_list_loads_and_names_the_eight_files_in_this_order(self):
         self.assertEqual([e["path"] for e in self.entries],
-                         ["docs/status-log.md", "docs/KNOWN-LIMITS.md", "tools/ci_map.json", "tools/ci_shards.json", "tools/ci_map_table.md",
+                         ["docs/status-log.md", "docs/status-log-archive.md", "docs/KNOWN-LIMITS.md", "tools/ci_map.json", "tools/ci_shards.json", "tools/ci_map_table.md",
                           "ui/src/data/cli-map.json", "ui/dist/build.json"])  # the cli map before the page built from it (Q-0190)
 
     def test_the_progress_page_is_not_listed_because_it_is_built_and_not_committed(self):
@@ -36,6 +36,9 @@ class RealListTests(unittest.TestCase):
         by = {e["path"]: e for e in self.entries}
         docs = [["python", "-m", "umwayi", "goal", "docs", "build"]]
         self.assertEqual([c["argv"] for c in by["docs/status-log.md"]["regenerate"]], docs)
+        self.assertEqual(by["docs/status-log-archive.md"]["regenerate"], by["docs/status-log.md"]["regenerate"])  # G-0479
+        self.assertEqual(by["docs/status-log-archive.md"]["verify"], by["docs/status-log.md"]["verify"])
+        self.assertEqual(by["docs/status-log-archive.md"]["writes"], ["docs-parts"])
         self.assertEqual([c["argv"] for c in by["docs/KNOWN-LIMITS.md"]["verify"]], [["python", "-m", "umwayi", "goal", "docs", "check"]])
         self.assertEqual([c["argv"] for c in by["tools/ci_map_table.md"]["regenerate"]], [["python", "-m", "tools.ci_map", "table", "--write"]])
         self.assertEqual([c["argv"] for c in by["tools/ci_shards.json"]["regenerate"]], [["python", "-m", "tools.ci_shards", "assign-missing"], ["python", "-m", "tools.ci_shards", "rebalance"]])
