@@ -117,8 +117,7 @@ def log_limit_text(root, name, text, now=None) -> bool:
             os.write(fd, (line + "\n").encode("utf-8"))
         finally:
             os.close(fd)
-        os.chmod(path, 0o600)
-        return True
+        return True  # the file is made with mode 600 above; no chmod outside the places that make a file
     except (OSError, ValueError, TypeError, UmwayiError):
         return False
 

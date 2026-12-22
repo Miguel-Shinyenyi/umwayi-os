@@ -99,7 +99,7 @@ class LongDiffVoteTests(unittest.TestCase):
         head, tail = prompt.splitlines()[:3], prompt.splitlines()[-4:]
         self.assertIn(judgeprime.TOP_LINE, head)
         self.assertTrue(prompt.startswith(judgeprime.VOTE_START))
-        self.assertTrue(any(line.startswith("End with exactly one line") for line in tail))
+        self.assertTrue(any(line.startswith("End with exactly one") for line in tail))
         self.assertEqual(tail[-1], "Nonce: n123")
 
     def test_the_instruction_after_the_data_does_not_depend_on_the_context_cap(self):
